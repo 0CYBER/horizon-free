@@ -420,7 +420,11 @@ impl Game<'_> {
         for (i, f) in self.item_frames.iter().enumerate() {
             let mut canceled = false;
             self.native_client_targeting(
-                if f.glow { "glow_item_frame" } else { "item_frame" },
+                if f.glow {
+                    "glow_item_frame"
+                } else {
+                    "item_frame"
+                },
                 f.id as i32,
                 &mut canceled,
             );

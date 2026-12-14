@@ -266,6 +266,14 @@ impl PermissionHost for Game<'_> {
 }
 
 impl Game<'_> {
+    pub(super) fn copy_region_permissions(&mut self, from: &Game<'_>) {
+        let lists = from.server_lists.clone();
+        let levels = self
+            .permission_query_state
+            .level_source(move |uuid| listed_level(lists.as_ref(), uuid));
+        self.permission_service = from.permission_service.for_region(levels);
+    }
+
     /// Gathers this server's permission nodes and handlers and selects the handler
     /// `configured_handler` names (`permission-handler`; empty selects the built-in one). Asked
     /// once per server start, after the operator list is read and before `server_starting`. The

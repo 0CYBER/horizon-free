@@ -1737,7 +1737,7 @@ impl Game<'_> {
         let map = stack
             .data()
             .and_then(|d| d.map_id)
-            .and_then(|id| self.maps.data.get(&id))
+            .and_then(|id| self.maps.data.get(id))
             .map(|m| (m.locked, m.scale));
         for text in
             horizon_client::item_tooltip::map_id_lines(stack, &display, advanced, map, &translate)

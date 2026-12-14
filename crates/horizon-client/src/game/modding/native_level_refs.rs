@@ -1340,7 +1340,7 @@ impl Game<'_> {
             return false;
         }
         self.map(id)
-            .and_then(|map| map.paint(colors))
+            .and_then(|mut map| map.paint(colors))
             .unwrap_or(false)
     }
     /// Reads the per-map mod data entry stored under `key` on map `id`.
@@ -1359,7 +1359,7 @@ impl Game<'_> {
         } else {
             self.maps
                 .data
-                .get(&id)
+                .get(id)
                 .and_then(|map| map.custom_data.get(key).cloned())
         }
     }
@@ -1370,7 +1370,7 @@ impl Game<'_> {
             return false;
         }
         match self.map(id) {
-            Some(map) => {
+            Some(mut map) => {
                 map.set_locked(locked);
                 true
             }
@@ -1389,7 +1389,7 @@ impl Game<'_> {
             return false;
         }
         match self.map(id) {
-            Some(map) => map.set_custom_data(key, data),
+            Some(mut map) => map.set_custom_data(key, data),
             None => false,
         }
     }

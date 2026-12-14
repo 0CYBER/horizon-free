@@ -4,14 +4,28 @@ use super::play_input::input_source_for;
 use crate::game::execution_role::ExecutionRole;
 use horizon_client::input_source::{Factory, InputHost, InputSource};
 use horizon_hooks::input::Slot;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// `std::cell::Cell` over a lock, so a source that shares it with the test is `Send` as `InputSource` asks.
+#[derive(Default)]
+struct Cell<T>(std::sync::Mutex<T>);
+impl<T: Copy> Cell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+    fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
+}
 
 /// Counts what it builds; each source counts its own frames.
 struct Counting(AtomicUsize);
 
-struct Built(Rc<Cell<u32>>);
+struct Built(Arc<Cell<u32>>);
 
 impl InputSource for Built {
     fn frame(&mut self, _host: &dyn InputHost) {
@@ -20,13 +34,13 @@ impl InputSource for Built {
 }
 
 thread_local! {
-    static BUILT: std::cell::RefCell<Vec<Rc<Cell<u32>>>> = const { std::cell::RefCell::new(Vec::new()) };
+    static BUILT: std::cell::RefCell<Vec<Arc<Cell<u32>>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 impl Factory for Counting {
     fn build(&self) -> Box<dyn InputSource> {
         self.0.fetch_add(1, Ordering::Relaxed);
-        let frames = Rc::new(Cell::new(0));
+        let frames = Arc::new(Cell::new(0));
         BUILT.with(|built| built.borrow_mut().push(frames.clone()));
         Box::new(Built(frames))
     }

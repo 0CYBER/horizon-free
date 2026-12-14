@@ -506,6 +506,50 @@ impl ChunkMap {
         }
         previous
     }
+    /// Makes the grid serve the column at `key`, which is in `columns` already (what `insert` does after it adds
+    /// one): a map that was lent chunks, or got them back, reads them by `get` like any other. `new` is whether
+    /// the column was not in `columns` before.
+    fn cache_slot(&mut self, key: Key, new: bool) {
+        let Some(cached) = self.columns.get(&key).map(Arc::clone) else {
+            return;
+        };
+        if self.grid_mask == 0 {
+            self.rebuild_grid(4);
+        } else if self.columns.len() > 2048 && self.grid_shift < 7 {
+            self.rebuild_grid(7);
+        } else if self.columns.len() > 128 && self.grid_shift < 6 {
+            self.rebuild_grid(6);
+        } else {
+            let idx = self.grid_idx(key.0, key.1);
+            let packed = pack_key(key.0, key.1);
+            let slot = &mut self.grid[idx];
+            match (new, slot.chunk.is_none()) {
+                (true, false) => self.grid_missing += 1,
+                (false, true) => self.grid_missing -= 1,
+                _ => {}
+            }
+            *slot = CachedSlot {
+                key_packed: packed,
+                chunk: Some(cached),
+            };
+        }
+    }
+    /// Takes the grid's handle on a column that has just left `columns` (what `remove` does for it), keeping
+    /// the count of columns the grid does not hold exact.
+    fn forget_slot(&mut self, key: Key) {
+        let in_grid = self.grid_mask != 0 && {
+            let idx = self.grid_idx(key.0, key.1);
+            let slot = &mut self.grid[idx];
+            let held = slot.chunk.is_some() && slot.key_packed == pack_key(key.0, key.1);
+            if held {
+                slot.chunk = None;
+            }
+            held
+        };
+        if !in_grid {
+            self.grid_missing -= 1;
+        }
+    }
     pub fn remove(&mut self, key: &Key) -> Option<Arc<Chunk>> {
         let removed_from_grid = if self.grid_mask != 0 {
             let idx = self.grid_idx(key.0, key.1);
@@ -605,6 +649,81 @@ impl ChunkMap {
             *key,
         );
         Some(chunk)
+    }
+    /// The chunks `region_of` assigns to a region, moved out into one map each (`regions` of them), for the
+    /// regions' ticks on threads of their own. Not a membership change: nothing is recorded here, `near` keeps
+    /// counting them, and [`ChunkMap::take_back`] puts them back as they were. To a region every chunk not lent
+    /// to it is not loaded.
+    pub fn lend(
+        &mut self,
+        regions: usize,
+        region_of: impl Fn(Key) -> Option<usize>,
+        scope: Option<&[Key]>,
+    ) -> Vec<ChunkMap> {
+        let mut out: Vec<ChunkMap> = (0..regions)
+            .map(|_| {
+                let mut part = ChunkMap::default();
+                part.attachment_observer = self.attachment_observer.clone();
+                part
+            })
+            .collect();
+        let mut gone = Vec::new();
+        let (fresh, near) = (&mut self.fresh, &self.near);
+        let mut take = |key: Key, chunk: Arc<Chunk>| {
+            let r = region_of(key).expect("extracted for its region");
+            gone.push(key);
+            if fresh.remove(&key) {
+                out[r].fresh.insert(key);
+            }
+            // The count of resident neighbours as the whole map has it: a region owns a ring of chunks around the
+            // ones it ticks, so only the edge of what it owns counts neighbours it was not lent.
+            if let Some(&n) = near.get(&key) {
+                out[r].near.insert(key, n);
+            }
+            out[r].columns.insert(key, chunk);
+            out[r].cache_slot(key, true);
+        };
+        match scope {
+            // Only the chunks of `scope` can go: each is looked up, the map is not walked.
+            Some(keys) => {
+                for &key in keys {
+                    if region_of(key).is_some()
+                        && let Some(chunk) = self.columns.remove(&key)
+                    {
+                        take(key, chunk);
+                    }
+                }
+            }
+            None => {
+                for (key, chunk) in self.columns.extract_if(|key, _| region_of(*key).is_some()) {
+                    take(key, chunk);
+                }
+            }
+        }
+        // The grid kept a handle on each: a lent column must read as absent here, and a handle left behind would
+        // also make the region's first write copy the whole column.
+        for key in gone {
+            self.forget_slot(key);
+        }
+        out
+    }
+    /// The chunks [`ChunkMap::lend`] lent, back (a region's tick never loads or drops a chunk).
+    pub fn take_back(&mut self, mut lent: ChunkMap) {
+        if lent.touched_all != 0 || lent.touched_base != 0 {
+            self.touch_all();
+        } else {
+            // Every returned column, not only the ones touched while lent: `lend` logged none, so a consumer
+            // that fell back to a full re-read during the lend rebuilt without them and would never read an
+            // untouched one again.
+            for key in lent.columns.keys().copied().collect::<Vec<_>>() {
+                self.touch(key);
+            }
+        }
+        self.fresh.extend(lent.fresh.drain());
+        for (key, chunk) in lent.columns.drain() {
+            let new = self.columns.insert(key, chunk).is_none();
+            self.cache_slot(key, new);
+        }
     }
     pub fn values_mut(&mut self) -> ValuesMut<'_, Key, Arc<Chunk>> {
         self.touch_all();
@@ -890,6 +1009,99 @@ mod tests {
         map.insert((3, 5), payload());
         drop(map);
         assert_eq!(*drops.lock().unwrap(), [true; 3]);
+    }
+
+    #[test]
+    fn lent_chunks_leave_and_come_back_without_a_membership_change() {
+        let mut map = ChunkMap::default();
+        for x in 0..4 {
+            map.insert((x, 0), Arc::new(Chunk::empty(0, 0)));
+        }
+        let revision = map.membership_revision();
+        let parts = map.lend(2, |(x, _)| Some((x / 2) as usize), None);
+        assert_eq!(map.len(), 0);
+        assert_eq!(parts[0].len(), 2);
+        assert_eq!(parts[1].len(), 2);
+        // A region sees only what it was lent: its edge chunk is not surrounded by the other region's.
+        assert!(!parts[0].surrounded((0, 0)));
+        for part in parts {
+            map.take_back(part);
+        }
+        assert_eq!(map.len(), 4);
+        assert_eq!(map.membership_revision(), revision);
+    }
+
+    #[test]
+    fn a_lend_scoped_to_a_region_takes_what_the_whole_walk_takes() {
+        let build = || {
+            let mut map = ChunkMap::default();
+            for x in 0..8 {
+                map.insert((x, 0), Arc::new(Chunk::empty(0, 0)));
+            }
+            map
+        };
+        // Region 0 owns chunks 2..=5; the scope names a few more that are not loaded or not its.
+        let region = |(x, _): (i32, i32)| (2..=5).contains(&x).then_some(0);
+        let scope = [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0), (50, 0)];
+        let (mut walked, mut scoped) = (build(), build());
+        let by_walk = walked.lend(1, region, None);
+        let by_scope = scoped.lend(1, region, Some(&scope));
+        let keys = |m: &ChunkMap| {
+            let mut k: Vec<_> = m.keys().copied().collect();
+            k.sort();
+            k
+        };
+        assert_eq!(keys(&by_scope[0]), [(2, 0), (3, 0), (4, 0), (5, 0)]);
+        assert_eq!(keys(&by_scope[0]), keys(&by_walk[0]));
+        assert_eq!(keys(&scoped), keys(&walked));
+        assert_eq!(keys(&scoped), [(0, 0), (1, 0), (6, 0), (7, 0)]);
+        // The lookup grid agrees with the columns on both sides.
+        assert!(by_scope[0].get(&(3, 0)).is_some() && scoped.get(&(3, 0)).is_none());
+        assert!(scoped.get(&(1, 0)).is_some());
+    }
+
+    #[test]
+    fn lent_columns_read_by_get_where_they_are_and_nowhere_else() {
+        let mut map = ChunkMap::default();
+        for x in 0..4 {
+            map.insert((x, 0), Arc::new(Chunk::empty(x, 0)));
+        }
+        let mut parts = map.lend(2, |(x, _)| Some((x / 2) as usize), None);
+        // A lent column is gone from the map it left, whatever its lookup grid remembers, and found in the map it
+        // went to.
+        assert!(map.get(&(0, 0)).is_none());
+        assert!(!map.contains_key(&(3, 0)));
+        assert!(parts[0].get(&(1, 0)).is_some());
+        assert!(parts[0].get(&(2, 0)).is_none());
+        assert!(parts[1].contains_key(&(3, 0)));
+        // A column a region edits is the edited one when it comes back, by `get` too.
+        Arc::make_mut(parts[1].get_mut(&(3, 0)).unwrap()).lit = true;
+        for part in parts {
+            map.take_back(part);
+        }
+        assert!(map.get(&(3, 0)).unwrap().lit);
+        assert!(!map.get(&(0, 0)).unwrap().lit);
+    }
+
+    #[test]
+    fn columns_back_from_a_lend_are_all_in_the_touch_log() {
+        let mut map = ChunkMap::default();
+        for x in 0..3 {
+            map.insert((x, 0), Arc::new(Chunk::empty(0, 0)));
+        }
+        let cursor = map.touch_cursor();
+        let parts = map.lend(1, |_| Some(0), None);
+        for part in parts {
+            map.take_back(part);
+        }
+        // Nothing was touched while lent, yet a consumer that re-read during the lend missed these columns.
+        let mut seen: Vec<_> = map
+            .touched_since(cursor)
+            .expect("log kept")
+            .copied()
+            .collect();
+        seen.sort();
+        assert_eq!(seen, vec![(0, 0), (1, 0), (2, 0)]);
     }
 
     #[test]

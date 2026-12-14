@@ -595,9 +595,35 @@ impl Game<'_> {
         (config.map_or(Dim::Overworld, |c| c.dim), config)
     }
 
+    /// Whether the player `conn` goes through an End portal on a vehicle (`vehicle`, or the note a region's
+    /// hand-off left of the mount they sat on). `Entity.teleportCrossDimension` takes a vehicle's passengers
+    /// along: only the vehicle asks `EndPortalBlock.getPortalDestination`, which gives a vehicle (not a
+    /// player) the world spawn, and its riders are put down relative to it and ride it again
+    /// (`TeleportTransition.asPassenger` skips `ServerPlayer.teleport`'s `removeVehicle`). Their own respawn
+    /// point is never asked, so a rider and their vehicle land together, whichever game holds that point.
+    fn rides_out_of_the_end(&self, conn: u32, vehicle: Option<u32>) -> bool {
+        vehicle.is_some()
+            || self
+                .lan
+                .as_ref()
+                .and_then(|h| h.hub.guest(conn))
+                .is_some_and(|g| g.saved_vehicle.is_some())
+    }
+
     /// The respawn point of the trip a player has just started: its block is
     /// resolved once the level it names has loaded (`arrive_server_trips`).
-    fn trip_respawn(&mut self, conn: u32, respawn: Option<RespawnConfig>) {
+    pub(super) fn trip_respawn(&mut self, conn: u32, respawn: Option<RespawnConfig>) {
+        // A region's trip waits for the end of its tick, to be the server thread's (region_entities.rs).
+        if let Some(trip) = self
+            .regions
+            .crossing
+            .trips
+            .iter_mut()
+            .find(|(c, _)| *c == conn)
+        {
+            trip.1.respawn = respawn;
+            return;
+        }
         if let Some(config) = respawn
             && let Some(trip) = self.server_trips.iter_mut().find(|t| t.is(conn))
         {
@@ -608,6 +634,10 @@ impl Game<'_> {
     /// Whether an exit portal already stands in the plan's dimension
     /// (`PortalForcer.findClosestPortalPosition`), searched without building.
     fn spectator_exit_exists(&mut self, plan: &Plan) -> bool {
+        // A region's game holds its level alone: the server's game looks for the exit as the trip begins.
+        if self.regions.link.is_some() {
+            return true;
+        }
         let source = self.dim;
         if self.enter_level(plan.dim).is_err() {
             return false;
@@ -959,7 +989,23 @@ impl Game<'_> {
             }
             // An End portal's exit is found as a player's (its own respawn
             // point out of the End).
-            let (target, plan) = (plan.dim, (!plan.end).then_some(plan));
+            let (target, rider_plan) = (plan.dim, (!plan.end).then_some(plan));
+            // A region's game holds one level: the vehicle goes as an arrival to the game that owns its exit,
+            // and its players by their own hand-off, with no landing. The same for the server's game when the
+            // level it goes to has resident regions: the rider is taken over by the region that owns where they
+            // land, and a vehicle left to arrive with their trip would be lost (`arrive_server_trips` drops a trip
+            // whose player a region has).
+            let regions_take = self.regions.link.is_some()
+                || self
+                    .regions
+                    .resident
+                    .get(&target)
+                    .is_some_and(|set| !set.games.is_empty());
+            if regions_take && target != self.dim {
+                self.hand_off_ridden_vehicle(vehicle, entry, plan, &riders);
+                continue;
+            }
+            let plan = rider_plan;
             for conn in riders {
                 if !self
                     .lan
@@ -974,6 +1020,49 @@ impl Game<'_> {
                 }
                 self.start_server_trip(conn, target, plan, false);
             }
+        }
+    }
+
+    /// The vehicle `vehicle` that server players `riders` ride, in a region's game, through the portal at `entry`
+    /// along `plan`: it leaves as an arrival (the whole tree, with its saved data, UUIDs and portal state), and
+    /// each rider begins their trip as any player's, handed off with the UUID of the mount they sat on in
+    /// `Guest::saved_vehicle`. Wherever each lands, a game that holds both the rider and the mount puts them
+    /// together again (`restore_guest_vehicles`), whichever arrived first.
+    fn hand_off_ridden_vehicle(
+        &mut self,
+        vehicle: u32,
+        entry: BlockPos,
+        plan: Plan,
+        riders: &[u32],
+    ) {
+        let mut mounts: Vec<(u32, [i32; 4])> = Vec::new();
+        for &conn in riders {
+            let mount = self
+                .lan
+                .as_ref()
+                .and_then(|h| h.hub.guest(conn))
+                .and_then(|g| g.vehicle)
+                .filter(|&m| self.vehicle_tree_contains_mount(vehicle, m));
+            if let Some(mount) = mount {
+                mounts.push((conn, self.uuid_for(mount)));
+            }
+        }
+        if mounts.is_empty() || !self.send_ridden_vehicle_through_portal(vehicle, entry, plan) {
+            return;
+        }
+        let (target, rider_plan) = (plan.dim, (!plan.end).then_some(plan));
+        for (conn, mount) in mounts {
+            if let Some(host) = self.lan.as_mut()
+                && let Some(i) = host.hub.guests.iter().position(|g| g.conn == conn)
+            {
+                host.hub.guests.update(i, |g| {
+                    g.vehicle = None;
+                    g.vehicle_good = None;
+                    g.saved_vehicle = Some(mount);
+                    g.saved_vehicle_waited = 0;
+                });
+            }
+            self.start_server_trip(conn, target, rider_plan, false);
         }
     }
 
@@ -1117,6 +1206,11 @@ impl Game<'_> {
         plan: Option<Plan>,
         credits_respawn: bool,
     ) {
+        // A region's game holds one level: the trip is the server thread's, which takes the player over for it
+        // (region_handoff.rs), with no landing.
+        if target != self.dim && self.hand_portal_trip(conn, target, plan, credits_respawn) {
+            return;
+        }
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -1153,8 +1247,8 @@ impl Game<'_> {
             )
         };
         self.end_portal_travel = end;
-        // Leaving the End: the player's own respawn point.
-        let own = if end {
+        // Leaving the End: the player's own respawn point, unless they ride a vehicle.
+        let own = if end && !self.rides_out_of_the_end(conn, vehicle) {
             self.as_guest(conn, |g| g.end_destination(target)).flatten()
         } else {
             None
@@ -1379,10 +1473,11 @@ impl Game<'_> {
     /// TeleportTransition.missingRespawnBlock: the world spawn, in the
     /// Overworld.
     fn respawn_at_world_spawn(&mut self, conn: u32, missing: RespawnConfig) {
-        let at = self.level.world_spawn.map_or(
-            self.spawn.map_or([0.5, 80.0, 0.5], |s| [s.x, s.y, s.z]),
-            |[x, y, z]| [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5],
-        );
+        // The shared spawn, with the End exit's one fallback (`fallback_spawn`): neither set
+        // lands at the same origin column a vehicle out of the End lands at, never a second
+        // default of its own.
+        let s = super::end::fallback_spawn(self.spawn, self.level.world_spawn);
+        let at = [s.x, s.y, s.z];
         self.level_teleports.push(LevelTeleport {
             conn,
             dim: Dim::Overworld,
@@ -1400,7 +1495,7 @@ impl Game<'_> {
     /// the End (keeping the player's motion and look): straight to an exact
     /// exit, else once the destination has loaded around the player, who
     /// waits there (its exit is found among those blocks, or built).
-    fn start_gateway_trip(&mut self, conn: u32, gateway: [i32; 3]) {
+    pub(super) fn start_gateway_trip(&mut self, conn: u32, gateway: [i32; 3]) {
         let Some(i) = self
             .lan
             .as_ref()
@@ -1414,6 +1509,48 @@ impl Game<'_> {
         }
         let at = [destination.x, destination.y, destination.z];
         let origin = self.guest_position_or(conn, at);
+        // A region's game holds its own ground alone: a jump to an exit outside it is the player's hand-off to
+        // the place it lands, with no landing; the game that holds them there makes the trip.
+        if let Some(link) = self.regions.link.clone() {
+            let chunk = (
+                (destination.x.floor() as i32) >> 4,
+                (destination.z.floor() as i32) >> 4,
+            );
+            let mine = self.world.chunks.contains_key(&chunk)
+                && link
+                    .shared
+                    .map
+                    .owner_of_chunk(chunk)
+                    .is_some_and(|o| o.id == link.id);
+            if !mine {
+                let uuid = self.lan.as_ref().map(|h| h.hub.guests[i].uuid);
+                let Some(uuid) = uuid else {
+                    return;
+                };
+                if !matches!(job, GatewayJob::Known { exact: true, .. }) {
+                    self.regions
+                        .tasks
+                        .note_gateway(super::region_tasks::GatewayHandoff {
+                            conn,
+                            dim: self.dim,
+                            job,
+                            destination: at,
+                            origin,
+                            since: self.regions.tasks.now(),
+                        });
+                }
+                self.teleport_player_task(
+                    uuid,
+                    super::region_tasks::Arrival {
+                        dim: self.dim,
+                        position: at,
+                        rotation: None,
+                        keep_motion: true,
+                    },
+                );
+                return;
+            }
+        }
         // Relative.union(DELTA, ROTATION).
         if let Some(host) = self.lan.as_mut() {
             host.hub.teleport_keeping_motion(i, at);
@@ -1444,10 +1581,71 @@ impl Game<'_> {
         });
     }
 
+    /// The gateway jumps a region handed off with their players ([`Game::start_gateway_trip`]), for the players
+    /// this game holds at the exit: a region game, or the server's game in a level with no resident regions (in
+    /// one with regions, the player is placed in the region that owns the exit first). Each becomes the trip that
+    /// finds or builds the exit once its chunks have loaded, and holds the player until then.
+    pub(super) fn adopt_gateway_trips(&mut self) {
+        let dim = self.dim;
+        if self.regions.link.is_none() && self.regions.resident.contains_key(&dim) {
+            return;
+        }
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        let held: Vec<u32> = host
+            .hub
+            .guests
+            .iter()
+            .filter(|g| host.hub.here(g))
+            .map(|g| g.conn)
+            .collect();
+        for note in self
+            .regions
+            .tasks
+            .take_gateways(|n| n.dim == dim && held.contains(&n.conn))
+        {
+            if let Some(c) = note.job.source_chunk()
+                && !self.end.areas.contains(&c)
+            {
+                self.end.areas.push(c);
+                self.streaming.extra.push((c, 1));
+            }
+            // The arrival's own hold for the chunks gives way to this trip.
+            self.server_trips.retain(|t| !t.is(note.conn));
+            self.server_trips.push(Trip {
+                conn: note.conn,
+                dim,
+                source: dim,
+                target: Vec3::new(
+                    note.destination[0],
+                    note.destination[1],
+                    note.destination[2],
+                ),
+                end: false,
+                plan: None,
+                vehicle: None,
+                gateway: Some(note.job),
+                respawn: None,
+                consume: false,
+                world_spawn: false,
+                missing: None,
+                finder: None,
+                placed: false,
+                hold: true,
+                left: None,
+                origin: note.origin,
+                cause: Some("end_gateway"),
+                with: None,
+            });
+        }
+    }
+
     /// The trips into the level in place whose destination has loaded
     /// around their target: the exit (the Nether portal found or built, the
     /// End platform, the Overworld's spawn column) and the teleport there.
     fn arrive_server_trips(&mut self) {
+        self.adopt_gateway_trips();
         self.follow_command_arrivals();
         let mut k = 0;
         while k < self.server_trips.len() {
@@ -1587,11 +1785,13 @@ impl Game<'_> {
                     }
                 }
             } else if trip.end {
-                let guest_arrival =
-                    self.as_guest(trip.conn, |g| g.end_arrival(trip.target, &mut trip.finder));
+                let own_point = !self.rides_out_of_the_end(trip.conn, trip.vehicle);
+                let guest_arrival = self.as_guest(trip.conn, |g| {
+                    g.end_arrival(trip.target, &mut trip.finder, own_point)
+                });
                 let arrival = match guest_arrival {
                     Some(arrival) => arrival,
-                    None => self.end_arrival(trip.target, &mut trip.finder),
+                    None => self.end_arrival(trip.target, &mut trip.finder, own_point),
                 };
                 match arrival {
                     Ok(Some((at, turned))) => {
@@ -1818,8 +2018,55 @@ impl Game<'_> {
                 return;
             };
             let Some(i) = host.hub.guests.iter().position(|g| g.conn == t.conn) else {
+                // A player a region holds (a native mod's teleport of them, run here): their region moves them,
+                // as it does for a command's teleport (`teleport_player_task`), with no region brought home.
+                let away = host
+                    .hub
+                    .lan
+                    .shared
+                    .roster_others(|c| host.hub.guest(c).is_some())
+                    .into_iter()
+                    .find(|e| e.conn == t.conn);
+                if let Some(e) = away {
+                    let (uuid, arrival) = (
+                        e.uuid,
+                        super::region_tasks::Arrival {
+                            dim: t.dim,
+                            position: t.at,
+                            rotation: t.rotation,
+                            keep_motion: false,
+                        },
+                    );
+                    self.regions.tasks.entity(
+                        uuid,
+                        move |owner| owner.teleport_player_task(uuid, arrival),
+                        None,
+                    );
+                    continue;
+                }
+                log::warn!(
+                    "dropped a teleport to {} for connection {}: no player in the server hub",
+                    t.dim.id(),
+                    t.conn
+                );
                 continue;
             };
+            // A region's game holds one level: its player goes where the teleport puts them by the same hand-off
+            // as a command's teleport (`teleport_player_task`), to the region that owns the place or the server
+            // thread, with no region brought home.
+            if self.regions.link.is_some() {
+                let uuid = host.hub.guests[i].uuid;
+                self.teleport_player_task(
+                    uuid,
+                    super::region_tasks::Arrival {
+                        dim: t.dim,
+                        position: t.at,
+                        rotation: t.rotation,
+                        keep_motion: false,
+                    },
+                );
+                continue;
+            }
             // The level in place comes back once the move is made; `source` is
             // the level the player leaves, their own for a pearl's owner.
             let place = self.dim;

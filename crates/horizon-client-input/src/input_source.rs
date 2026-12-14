@@ -37,8 +37,9 @@ pub trait InputHost {
 /// A device beyond the keyboard and mouse that plays the game (a controller), as gameplay asks
 /// it. A platform crate implements it and [`register`]s a [`Factory`]; each `Game` builds its own
 /// source, so each splitscreen player has one. Every method has the answer of no device, so a
-/// source implements only what it does.
-pub trait InputSource {
+/// source implements only what it does. `Send`: a server's region games move between threads, and every `Game`
+/// is `Send`.
+pub trait InputSource: Send {
     /// Once per frame, before the frame's input is read.
     fn frame(&mut self, _host: &dyn InputHost) {}
     /// The analog move vector (`[left, forward]`, -1..1) while the source moves the player.

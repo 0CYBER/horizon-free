@@ -41,6 +41,12 @@ impl Game<'_> {
     /// Internal object lookup, including a passenger refused level residency.
     /// This is deliberately separate from `level_entity` and native handle queries.
     pub(in crate::game) fn mob_object(&self, id: u32) -> Option<&Mob> {
+        if let Some(index) = self.save_index() {
+            return index
+                .mob_first(id)
+                .map(|i| &self.mobs[i])
+                .or_else(|| self.persist.off_level.get(&id).and_then(OffLevel::as_mob));
+        }
         self.mobs
             .iter()
             .find(|mob| mob.id == id)
@@ -61,9 +67,10 @@ impl Game<'_> {
     /// A boat object, resident or retained by a passenger graph.
     /// Selectors, tracking and ticking keep iterating `boats` instead.
     pub(in crate::game) fn boat_object(&self, id: u32) -> Option<&crate::game::boats::Boat> {
-        self.boats
-            .iter()
-            .find(|boat| boat.id == id)
+        let resident = self.save_index().is_none_or(|index| index.has_boat(id));
+        resident
+            .then(|| self.boats.iter().find(|boat| boat.id == id))
+            .flatten()
             .or_else(|| self.persist.off_level.get(&id).and_then(OffLevel::as_boat))
     }
 
@@ -73,9 +80,10 @@ impl Game<'_> {
         &self,
         id: u32,
     ) -> Option<&crate::game::minecarts::Minecart> {
-        self.carts
-            .iter()
-            .find(|cart| cart.id == id)
+        let resident = self.save_index().is_none_or(|index| index.has_cart(id));
+        resident
+            .then(|| self.carts.iter().find(|cart| cart.id == id))
+            .flatten()
             .or_else(|| self.persist.off_level.get(&id).and_then(OffLevel::as_cart))
     }
 
@@ -652,6 +660,9 @@ impl Game<'_> {
     /// `Passengers`, after the passengers it kept from loading. Discarded
     /// passengers cannot save even before their list entry is swept.
     pub(super) fn mob_passenger_objects(&self, id: u32) -> Vec<MobObject> {
+        if self.save_index().is_some_and(|index| !index.is_mounted(id)) {
+            return Vec::new();
+        }
         let mut riders: Vec<(i64, u32, MobObject)> = self
             .mobs
             .iter()
@@ -862,17 +873,17 @@ impl Game<'_> {
     }
 
     pub(super) fn mob_object_slot(&self, id: u32) -> Option<MobObject> {
-        self.mobs
-            .iter()
-            .position(|mob| mob.id == id)
-            .map(MobObject::Resident)
-            .or_else(|| {
-                self.persist
-                    .off_level
-                    .get(&id)
-                    .and_then(OffLevel::as_mob)
-                    .map(|_| MobObject::OffLevel(id))
-            })
+        let first = match self.save_index() {
+            Some(index) => index.mob_first(id),
+            None => self.mobs.iter().position(|mob| mob.id == id),
+        };
+        first.map(MobObject::Resident).or_else(|| {
+            self.persist
+                .off_level
+                .get(&id)
+                .and_then(OffLevel::as_mob)
+                .map(|_| MobObject::OffLevel(id))
+        })
     }
 
     pub(super) fn mob_object_slots(&self) -> impl Iterator<Item = MobObject> + '_ {

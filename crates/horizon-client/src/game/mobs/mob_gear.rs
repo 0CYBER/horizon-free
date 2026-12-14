@@ -18,8 +18,6 @@ use horizon_client::{
 use horizon_core::random::RandomSource;
 use {horizon_core::nbt::Tag, horizon_world::loot::EntityLootParams};
 
-
-
 /// The mobs that call `populateDefaultEquipmentEnchantments` when they spawn.
 impl Game<'_> {
     /// `Mob.equip(EquipmentTable)` for a spawner's `equipment`: the loot table
@@ -151,7 +149,10 @@ impl Game<'_> {
             RaiderType::Vindicator => {
                 let picked = if enchant {
                     if wave > raid::num_groups(2) {
-                        provider_picks("minecraft:raid/vindicator_post_wave_5", "minecraft:iron_axe")
+                        provider_picks(
+                            "minecraft:raid/vindicator_post_wave_5",
+                            "minecraft:iron_axe",
+                        )
                     } else {
                         provider_picks("minecraft:raid/vindicator", "minecraft:iron_axe")
                     }

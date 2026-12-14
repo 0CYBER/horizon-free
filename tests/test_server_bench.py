@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 from tools.server_bench import drain, engine_memory, parse_args, spread, spread_points, worker_utilization
 from tools.server_bench import (DONE, PERF, PUMPKIN_READY, RUN_RECORD, TICK_AVERAGE, TICK_PERCENTILES, finish_profile,
-                                pumpkin_config, report_line, start_profile, work)
+                                pumpkin_config, report_line, start_profile, stopped_lines, work)
 
 
 def run(server, bots, sent, new, waited=0.0, behaviour="mixed"):
@@ -51,6 +51,16 @@ class ServerBenchLogTests(unittest.TestCase):
                      '[02:53:58 INFO]: Done (29.649s)! For help, type "help"']:
             self.assertTrue(re.search(DONE, line), line)
         self.assertFalse(re.search(DONE, '[02:53:58 INFO]: Preparing spawn area: Done (12%)'))
+
+    def test_a_game_the_supervisor_restarted_fails_the_run(self):
+        # From a regions run that stopped (the benchmark then measured the empty server it restarted).
+        lines = ["[23:26:08] [Server thread/INFO]: ticking 150 regions for 150 players",
+                 "[23:26:08] [Server thread/ERROR]: entity residency operation did not finish",
+                 "[23:26:08] [Server thread/INFO]: Stopping server",
+                 "[23:26:13] [Supervisor/WARN]: The game stopped unexpectedly (exit status: 1); restarting in 5 s"]
+        [stopped] = stopped_lines(lines)
+        self.assertIn("entity residency operation did not finish", stopped)
+        self.assertEqual(stopped_lines(lines[:3]), [])
 
     def test_paper_answers_tick_query_as_vanilla_does(self):
         # Paper 26.3 build 205, from a smoke run of this tool.
@@ -381,3 +391,78 @@ class BotStderrTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ServerBenchWorldTests(unittest.TestCase):
+    def test_region_windows_sum_the_profile_windows(self):
+        from tools.server_bench import region_windows
+        line = ('[20:37:12] [Server thread/INFO]: regions: region ticks 0 (avg 0.0 p95 0.0 p99 0.0 max 0.0 ms), global 2.0 ms, '
+                'regions 30.0 ms (avg), split ticks {n} (avg 91.0 ms, 1154.7 ms max); tick avg 91.0 p50 60.0 p95 245.5 '
+                'p99 1142.8 max 1154.7 ms; per tick: split 25.5, other 1.0; landed for: {why}')
+        lines = [line.format(n=199, why='no host 7'), 'unrelated', line.format(n=1, why='no host 3'),
+                 line.format(n=0, why='')]
+        got = region_windows(lines)
+        self.assertEqual((got['windows'], got['ticks'], got['split_ticks'], got['split_share']), (3, 600, 200, 0.333))
+        self.assertEqual(got['reasons'], {'no host': 10})
+        self.assertIsNone(region_windows(['no profile here']))
+
+    def test_region_events_are_independent_of_server_split_ticks(self):
+        from tools.server_bench import region_windows
+        got = region_windows(['regions: region 2 split off region 3 in 15.250 ms',
+                              'regions: region 2 split off region 4 in 52.125 ms',
+                              'regions: region 5 merged into region 6',
+                              'regions: region ticks 40 (avg 1.0 p95 1.0 p99 1.0 max 1.0 ms), '
+                              'split ticks 0 (avg 0.0 ms, 0.0 ms max); landed for: '])
+        self.assertEqual(got['split_ticks'], 0)
+        self.assertEqual(got['splits'], {'count': 2, 'timed': 2, 'p99_ms': 52.125, 'max_ms': 52.125})
+        self.assertEqual(got['merges'], {'count': 1, 'timed': 0})
+
+    def test_region_windows_read_the_regions_own_ticks(self):
+        from tools.server_bench import region_windows
+        line = ('regions: region ticks {n} (avg {avg} p95 40.0 p99 {p99} max 90.0 ms), global 2.0 ms, regions 0.0 ms (avg), '
+                'split ticks 0 (avg 0.0 ms, 0.0 ms max); tick avg 3.0 p50 2.0 p95 5.0 p99 9.0 max 12.0 ms; per tick: '
+                'split 0.0, other 1.0; landed for: ')
+        got = region_windows([line.format(n=300, avg='10.0', p99='60.0'), line.format(n=100, avg='30.0', p99='45.0')])
+        self.assertEqual(got['region_ticks'], {'ticks': 400, 'average': 15.0, 'p95': 40.0, 'p99': 60.0, 'max': 90.0})
+        self.assertEqual(got['windows'], 2)
+
+    def test_problems_count_only_those_that_appear(self):
+        from tools.server_bench import problems
+        lines = ['x entity ids exhausted: 1', 'entity ids exhausted again', 'fine', 'Horizon crashed: entity pass is lifted']
+        self.assertEqual(problems(lines), {'entity_ids_exhausted': 2, 'entity_pass_lifted': 1})
+
+    def test_a_copied_server_toml_is_local_without_backups_or_a_webhook(self):
+        from tools.server_bench import harden_toml
+        text = ('[server]\nbind = ""\nonline_mode = true\n\n[backups]\nevery = "6h"\nkeep = 2\n\n[panel]\nbind = "127.0.0.1:8130"\n\n'
+                '[discord]\nwebhook = "https://example.invalid/hook"\nenabled = true\n\n[regions]\nenabled = true\n')
+        out = tomllib.loads(harden_toml(text))
+        self.assertEqual((out['server']['bind'], out['server']['online_mode']), ('127.0.0.1', False))
+        self.assertEqual((out['backups']['every'], out['backups']['keep']), ('0', 2))
+        self.assertNotIn('discord', out)
+        self.assertTrue(out['regions']['enabled'])
+        # Bots on another machine need the server to listen beyond this one.
+        self.assertEqual(tomllib.loads(harden_toml(text, bots_via=True))['server']['bind'], '')
+
+    def test_a_world_is_copied_whole_and_without_its_lock(self):
+        from tools.server_bench import copy_world
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / 'source'
+            (source / 'region').mkdir(parents=True)
+            (source / 'level.dat').write_bytes(b'level')
+            (source / 'region' / 'r.0.0.mca').write_bytes(b'chunks')
+            (source / 'session.lock').write_bytes(b'lock')
+            target = Path(tmp) / 'run' / 'world'
+            target.parent.mkdir()
+            copy_world(source, target)
+            self.assertEqual((target / 'region' / 'r.0.0.mca').read_bytes(), b'chunks')
+            self.assertFalse((target / 'session.lock').exists())
+            (target / 'level.dat').write_bytes(b'changed by the run')
+            self.assertEqual((source / 'level.dat').read_bytes(), b'level')
+            with self.assertRaises(RuntimeError):
+                copy_world(Path(tmp) / 'region', Path(tmp) / 'elsewhere')
+
+    def test_regions_alternate_in_the_opposite_order_every_second_round(self):
+        from tools.server_bench import sides
+        self.assertEqual([sides('horizon', 'alternate', r) for r in range(3)], [[False, True], [True, False], [False, True]])
+        self.assertEqual(sides('horizon', 'on', 0), [None])
+        self.assertEqual(sides('vanilla', 'alternate', 0), [None])

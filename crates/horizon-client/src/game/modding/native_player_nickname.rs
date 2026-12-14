@@ -6,8 +6,10 @@ impl Game<'_> {
     /// The player's nickname, None when they have none; the outer None is a stale or
     /// offline player, or no server list.
     pub(super) fn player_nickname(&self, player: PlayerRef) -> Option<Option<String>> {
+        // Also one another region holds: what a mod there set reaches this one at its next tick.
         let online = self.native_acting_player() == Some(player)
-            || self.online_player_record(player).is_some();
+            || self.online_player_record(player).is_some()
+            || self.far_of(player).is_some();
         if !online {
             return None;
         }

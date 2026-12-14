@@ -73,6 +73,33 @@ pub trait PlayersServerHost {
         request: &PlayerInventoryMove,
     ) -> Result<(), PlayerInventoryError>;
     /// Side: server.
+    /// Take the exact stack an inventory snapshot showed out of one inventory, putting it nowhere:
+    /// the caller holds it (the stack it passed) and hands it on with `server_give_inventory_stack`,
+    /// in this game or, with regions on, in another region's through `schedule_entity_task`. Live or
+    /// the existing player file, as `server_move_inventory_stack`. Refuses with no change if the slot
+    /// no longer holds `expected`, or with `Elsewhere` for a player another region holds. Call
+    /// outside a transaction and a player swap.
+    #[access(WorldOnly)]
+    fn server_take_inventory_stack(
+        &mut self,
+        uuid: u128,
+        kind: PlayerInventoryKind,
+        slot: u32,
+        expected: &ItemStack,
+    ) -> Result<(), PlayerInventoryError>;
+    /// Side: server.
+    /// Put one complete stack into one inventory where it fits whole: onto equal stacks first, then
+    /// empty slots, the 36 main slots for a player inventory. Live or the existing player file, as
+    /// `server_move_inventory_stack`. Refuses with no change if it cannot fit, or with `Elsewhere`
+    /// for a player another region holds. Call outside a transaction and a player swap.
+    #[access(WorldOnly)]
+    fn server_give_inventory_stack(
+        &mut self,
+        uuid: u128,
+        kind: PlayerInventoryKind,
+        stack: &ItemStack,
+    ) -> Result<(), PlayerInventoryError>;
+    /// Side: server.
     /// Define or replace a view owned by the calling mod. Its ID is local to that mod.
     /// An identical definition does nothing. Replacing rules refreshes every selection of that ID.
     #[access(WorldOnly)]

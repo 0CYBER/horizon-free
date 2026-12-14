@@ -1,0 +1,977 @@
+//! Work that crosses regions: the task queues, and the questions one region asks another.
+//!
+//! A region never reaches into another region's game. What it needs done there it sends as a task, and the owner
+//! runs it at the start of its next tick, on its own thread, as Folia's schedulers do:
+//!
+//! - a **region queue** (one per [`RegionId`](super::region_map::RegionId); [`SERVER`] is the server thread's own
+//!   game): what is for the region and not for one thing in it;
+//! - an **entity queue** (one per entity UUID): follows the entity wherever it goes. The queue is not kept in
+//!   any region, so a region that hands the entity to another, or merges into it, takes nothing with it and
+//!   loses nothing: whichever game holds the entity at its next tick runs the task. A task whose entity is gone
+//!   for good (it left the server, or died) runs its `retired` half instead, on the server thread.
+//!
+//! A task is a closure over the owner's [`Game`]. It may queue more tasks, send an answer back through a channel
+//! it captured, or hand a player to another region ([`HandOff`], delivered by `region_handoff.rs`).
+use super::region_map::RegionId;
+use super::{Dim, Game};
+use horizon_client::command::args::Selector;
+use horizon_core::fast_hash::FxHashMap;
+use std::collections::VecDeque;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+/// The region queue of the server thread's own game: what no region owns.
+pub(super) const SERVER: RegionId = 0;
+
+/// Server ticks an entity's task waits for its owner before it is retired: a player who left, an entity that
+/// died or sits in a level nobody holds. Five seconds.
+const ENTITY_TASK_TICKS: u64 = 100;
+
+/// Server ticks a question to another region may take before it is taken as unanswered.
+const QUESTION_TICKS: u64 = 100;
+
+/// Server ticks a command that ran in several regions waits for the regions' answers before it tells what it has:
+/// a region that does not answer (it merged, or came home, or lags far behind) is not waited for longer.
+const GATHER_TICKS: u64 = 40;
+
+/// What a task does with its owner's game.
+pub(super) type Work = Box<dyn for<'a, 'b> FnOnce(&'a mut Game<'b>) + Send + 'static>;
+
+/// One queued task: what to run, and what to run instead when its owner is gone.
+pub(super) struct Task {
+    run: Work,
+    retired: Option<Work>,
+    /// The server tick it was queued in.
+    since: u64,
+}
+
+/// What one region made of a command that ran in several (game/administration/commands/region_scatter.rs): whether
+/// it did anything, and what it told the person who typed it.
+#[derive(Default)]
+pub(super) struct Outcome {
+    pub ok: bool,
+    pub lines: Vec<horizon_client::text::Text>,
+    /// The command's result there (what `execute store result` stores), added up over the regions.
+    pub result: i32,
+    /// The answers the region that ran it is still owed by the games it sent the command on to (a command routed
+    /// to the server's game that reaches players in regions): the gather waits for them too.
+    pub more: Vec<(std::sync::mpsc::Receiver<Outcome>, usize)>,
+}
+
+/// One command on its way to several games (region_scatter.rs): where it was typed, where it was sent, and which
+/// have run it. A merge of two regions waits while one of them has run it and the other has not, or the survivor
+/// would run it again on the entities that already had it.
+pub(super) struct Spread {
+    origin: RegionId,
+    targets: Vec<RegionId>,
+    ran: Mutex<Vec<RegionId>>,
+}
+
+impl Spread {
+    /// The game `id` has run the command.
+    pub(super) fn ran_in(&self, id: RegionId) {
+        lock(&self.ran).push(id);
+    }
+    fn has_run(&self, id: RegionId) -> bool {
+        id == self.origin || lock(&self.ran).contains(&id)
+    }
+    fn waits_in(&self, id: RegionId) -> bool {
+        self.targets.contains(&id) && !lock(&self.ran).contains(&id)
+    }
+}
+
+/// What a command that ran in several regions tells in the end, from every region's [`Outcome`]: the lines of the
+/// regions where it did something, or, where it did nothing anywhere, those of the region that was asked first.
+pub(super) fn merged_lines(local: Outcome, got: Vec<Outcome>) -> Vec<horizon_client::text::Text> {
+    if local.ok || got.iter().any(|o| o.ok) {
+        std::iter::once(local)
+            .chain(got)
+            .filter(|o| o.ok)
+            .flat_map(|o| o.lines)
+            .collect()
+    } else if local.lines.is_empty() {
+        got.into_iter()
+            .find(|o| !o.lines.is_empty())
+            .map(|o| o.lines)
+            .unwrap_or_default()
+    } else {
+        local.lines
+    }
+}
+
+/// How a held command ends: with its own region's outcome and every other region's that came in time.
+pub(super) type Finish =
+    Box<dyn for<'a, 'b> FnOnce(&'a mut Game<'b>, Outcome, Vec<Outcome>) + Send + 'static>;
+
+/// A command that ran in several regions, waiting for their answers.
+pub(super) struct Gather {
+    /// The channels the regions answer on, and how many answers each is owed.
+    pub parts: Vec<(std::sync::mpsc::Receiver<Outcome>, usize)>,
+    got: Vec<Outcome>,
+    since: u64,
+    local: Outcome,
+    finish: Finish,
+}
+
+/// A player on their way to the region that holds `arrival`'s place.
+pub(super) struct HandOff {
+    pub kit: super::lan::PlayerKit,
+    /// The level the player left.
+    pub from: Dim,
+    pub arrival: Arrival,
+    /// A trip through a portal into another level the player began in a region: the server's game makes it
+    /// (`start_server_trip`), from the player's place in `from`.
+    pub trip: Option<PortalTrip>,
+    /// A dead player whose respawn point is in another level: the server thread's game respawns them there, in
+    /// the level they died in (`arrival` is where they lie).
+    pub respawn: bool,
+}
+
+/// A player's trip through a nether or end portal, handed from a region to the server thread.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PortalTrip {
+    pub target: Dim,
+    pub plan: Option<super::nether_portal::Plan>,
+    pub credits_respawn: bool,
+    /// Out of the End: the player's own point, which the trip takes them to.
+    pub respawn: Option<super::respawn_anchor::RespawnConfig>,
+}
+
+/// An End gateway's jump a region began for a player whose exit is not in its own ground. The player is handed off
+/// to the place the jump lands ([`Game::teleport_player_task`]); the game that holds them there makes the jump's
+/// trip from this note (`Game::adopt_gateway_trips`: it finds or builds the exit once its chunks have loaded).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GatewayHandoff {
+    pub conn: u32,
+    pub dim: Dim,
+    pub job: super::end::GatewayJob,
+    pub destination: [f64; 3],
+    /// Where the player stood when they entered the gateway.
+    pub origin: [f64; 3],
+    /// The server tick it was noted in: a note for a player who left before arriving is dropped.
+    pub since: u64,
+}
+
+/// How many server ticks a gateway note waits for its player to arrive.
+const GATEWAY_NOTE_TICKS: u64 = 1200;
+
+/// Where a handed-off player appears: a place in a level, with the rotation they keep (None: their own).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Arrival {
+    pub dim: Dim,
+    pub position: [f64; 3],
+    pub rotation: Option<[f32; 2]>,
+    /// The player keeps their motion and look, as an End gateway's jump keeps them (`Relative.DELTA` and
+    /// `Relative.ROTATION`); every other arrival leaves them still.
+    pub keep_motion: bool,
+}
+
+/// Every queue of a server, shared by all its games.
+#[derive(Default)]
+pub(super) struct Tasks {
+    regions: Mutex<FxHashMap<RegionId, VecDeque<Task>>>,
+    entities: Mutex<FxHashMap<u128, VecDeque<Task>>>,
+    /// Players handed off by a region's task, for the server thread to deliver at a tick boundary.
+    handoffs: Mutex<Vec<HandOff>>,
+    /// End gateway jumps handed off with a player, for the game that holds them at the exit to finish.
+    gateways: Mutex<Vec<GatewayHandoff>>,
+    /// Entity tasks queued: a tick with none does not look at who its game holds.
+    queued: AtomicUsize,
+    /// Server ticks so far (for the age of a task).
+    clock: AtomicU64,
+    /// The regions that tick on a thread of their own this tick (the server thread's game, [`SERVER`], besides),
+    /// as the server thread last counted them: where a command that reaches every region sends its tasks.
+    live: Mutex<Vec<RegionId>>,
+    /// Commands that ran in several regions and wait for their answers (the server thread tells them).
+    gathers: Mutex<Vec<Gather>>,
+    /// Numbers a command that ran in several regions, so a game that gets its task twice runs it once.
+    scatters: AtomicU64,
+    /// The commands on their way to several games that some game may still run.
+    spreads: Mutex<Vec<std::sync::Weak<Spread>>>,
+    /// Each level's map of who owns which section, while its regions tick on their own threads: where a command
+    /// on a place runs (`owner`).
+    maps: Mutex<FxHashMap<Dim, std::sync::Arc<super::regions::SetShared>>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Tasks {
+    /// A task for `region`: it runs at that region's next tick.
+    pub(super) fn region(
+        &self,
+        region: RegionId,
+        run: impl for<'a, 'b> FnOnce(&'a mut Game<'b>) + Send + 'static,
+    ) {
+        let since = self.now();
+        lock(&self.regions)
+            .entry(region)
+            .or_default()
+            .push_back(Task {
+                run: Box::new(run),
+                retired: None,
+                since,
+            });
+    }
+
+    /// A task for the entity with `uuid`: it runs at the next tick of the game that holds it, whichever that is
+    /// by then. `retired` runs instead, on the server thread, when no game holds the entity for good.
+    pub(super) fn entity(
+        &self,
+        uuid: u128,
+        run: impl for<'a, 'b> FnOnce(&'a mut Game<'b>) + Send + 'static,
+        retired: Option<Work>,
+    ) {
+        let since = self.now();
+        lock(&self.entities)
+            .entry(uuid)
+            .or_default()
+            .push_back(Task {
+                run: Box::new(run),
+                retired,
+                since,
+            });
+        self.queued.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The region's queued tasks, oldest first.
+    pub(super) fn take_region(&self, region: RegionId) -> Vec<Task> {
+        lock(&self.regions)
+            .remove(&region)
+            .map_or_else(Vec::new, Vec::from)
+    }
+
+    /// Whether any entity has a task queued.
+    pub(super) fn has_entity_tasks(&self) -> bool {
+        self.queued.load(Ordering::Relaxed) > 0
+    }
+
+    /// The queued tasks of the entities `holds` says the asking game holds, oldest first.
+    pub(super) fn take_entities(&self, holds: impl Fn(u128) -> bool) -> Vec<Task> {
+        let mut out = Vec::new();
+        let mut entities = lock(&self.entities);
+        entities.retain(|&uuid, queue| {
+            if !holds(uuid) {
+                return true;
+            }
+            out.extend(queue.drain(..));
+            false
+        });
+        self.queued.fetch_sub(out.len(), Ordering::Relaxed);
+        out
+    }
+
+    /// The tasks of `from`, now `to`'s: the region merged into it.
+    pub(super) fn merge_region(&self, from: RegionId, to: RegionId) {
+        let mut regions = lock(&self.regions);
+        if let Some(mut queue) = regions.remove(&from) {
+            regions.entry(to).or_default().append(&mut queue);
+        }
+    }
+
+    /// The entity tasks nobody has run in [`ENTITY_TASK_TICKS`]: their owner is gone.
+    pub(super) fn expired(&self) -> Vec<Task> {
+        let now = self.now();
+        let mut out = Vec::new();
+        let mut entities = lock(&self.entities);
+        entities.retain(|_, queue| {
+            while queue
+                .front()
+                .is_some_and(|t| now.saturating_sub(t.since) >= ENTITY_TASK_TICKS)
+            {
+                out.extend(queue.pop_front());
+            }
+            !queue.is_empty()
+        });
+        self.queued.fetch_sub(out.len(), Ordering::Relaxed);
+        out
+    }
+
+    /// How many tasks wait in the queue of `region`.
+    #[cfg(test)]
+    pub(super) fn region_len(&self, region: RegionId) -> usize {
+        lock(&self.regions).get(&region).map_or(0, VecDeque::len)
+    }
+
+    /// How many tasks wait in the queue of the entity `uuid`.
+    #[cfg(test)]
+    pub(super) fn entity_len(&self, uuid: u128) -> usize {
+        lock(&self.entities).get(&uuid).map_or(0, VecDeque::len)
+    }
+
+    /// The regions ticking on their own threads, as of the server thread's last count.
+    pub(super) fn set_live(&self, ids: Vec<RegionId>) {
+        *lock(&self.live) = ids;
+    }
+
+    /// The regions ticking on their own threads.
+    pub(super) fn live(&self) -> Vec<RegionId> {
+        lock(&self.live).clone()
+    }
+
+    /// Whether any region ticks on a thread of its own: a command has other games to look in.
+    pub(super) fn any_live(&self) -> bool {
+        !lock(&self.live).is_empty()
+    }
+
+    /// A number for a command that runs in several regions.
+    pub(super) fn next_scatter(&self) -> u64 {
+        self.scatters.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// A command on its way from `origin` to `targets`: kept while some task holds it.
+    pub(super) fn spread(
+        &self,
+        origin: RegionId,
+        targets: Vec<RegionId>,
+    ) -> std::sync::Arc<Spread> {
+        let spread = std::sync::Arc::new(Spread {
+            origin,
+            targets,
+            ran: Mutex::new(Vec::new()),
+        });
+        let mut all = lock(&self.spreads);
+        all.retain(|w| w.strong_count() > 0);
+        all.push(std::sync::Arc::downgrade(&spread));
+        spread
+    }
+
+    /// Whether merging regions `a` and `b` now would run a command twice for some entity: one of them has run it,
+    /// the other has it queued still.
+    pub(super) fn merge_would_repeat(&self, a: RegionId, b: RegionId) -> bool {
+        let mut all = lock(&self.spreads);
+        all.retain(|w| w.strong_count() > 0);
+        all.iter()
+            .filter_map(std::sync::Weak::upgrade)
+            .any(|s| (s.has_run(a) && s.waits_in(b)) || (s.has_run(b) && s.waits_in(a)))
+    }
+
+    /// The map of the level `dim`'s regions (None: its regions are home, or it has none).
+    pub(super) fn set_level_map(
+        &self,
+        dim: Dim,
+        shared: Option<std::sync::Arc<super::regions::SetShared>>,
+    ) {
+        let mut maps = lock(&self.maps);
+        match shared {
+            Some(s) => {
+                maps.insert(dim, s);
+            }
+            None => {
+                maps.remove(&dim);
+            }
+        }
+    }
+
+    /// The level whose regions share `shared` has none out any more.
+    pub(super) fn forget_level_map(&self, shared: &std::sync::Arc<super::regions::SetShared>) {
+        lock(&self.maps).retain(|_, s| !std::sync::Arc::ptr_eq(s, shared));
+    }
+
+    /// The game that owns the chunk `chunk` of the level `dim`: the region that holds it, or [`SERVER`] for the
+    /// ground no region owns (and every chunk of a level with no region out).
+    pub(super) fn owner(&self, dim: Dim, chunk: (i32, i32)) -> RegionId {
+        let maps = lock(&self.maps);
+        let Some(shared) = maps.get(&dim) else {
+            return SERVER;
+        };
+        if shared.server_owns(chunk) {
+            return SERVER;
+        }
+        shared.map.owner_of_chunk(chunk).map_or(SERVER, |o| o.id)
+    }
+
+    /// A command that ran in several regions waits for what they answer.
+    pub(super) fn gather(
+        &self,
+        parts: Vec<(std::sync::mpsc::Receiver<Outcome>, usize)>,
+        local: Outcome,
+        finish: Finish,
+    ) {
+        let since = self.now();
+        lock(&self.gathers).push(Gather {
+            parts,
+            got: Vec::new(),
+            since,
+            local,
+            finish,
+        });
+    }
+
+    /// The gathered commands that have every answer, or have waited long enough, with what came in.
+    fn finished_gathers(&self) -> Vec<(Finish, Outcome, Vec<Outcome>)> {
+        let now = self.now();
+        let mut gathers = lock(&self.gathers);
+        if gathers.is_empty() {
+            return Vec::new();
+        }
+        let mut done = Vec::new();
+        let mut waiting = Vec::new();
+        for mut g in gathers.drain(..) {
+            let mut owed = 0;
+            // An answer may bring channels of its own: the games its region sent the command on to.
+            let mut k = 0;
+            while k < g.parts.len() {
+                owed += g.parts[k].1;
+                while let Ok(mut o) = g.parts[k].0.try_recv() {
+                    g.parts.append(&mut o.more);
+                    g.got.push(o);
+                }
+                k += 1;
+            }
+            if g.got.len() >= owed || now.saturating_sub(g.since) >= GATHER_TICKS {
+                done.push((g.finish, g.local, g.got));
+            } else {
+                waiting.push(g);
+            }
+        }
+        *gathers = waiting;
+        done
+    }
+
+    /// One more server tick has begun.
+    pub(super) fn tick(&self) {
+        self.clock.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(super) fn now(&self) -> u64 {
+        self.clock.load(Ordering::Relaxed)
+    }
+
+    /// A player a region's task handed off.
+    pub(super) fn hand_off(&self, hand_off: HandOff) {
+        lock(&self.handoffs).push(hand_off);
+    }
+
+    /// A gateway jump handed off with its player.
+    pub(super) fn note_gateway(&self, note: GatewayHandoff) {
+        let mut all = lock(&self.gateways);
+        all.retain(|n| n.conn != note.conn);
+        all.push(note);
+    }
+
+    /// The gateway notes `wanted` says are for the caller; notes that waited too long are dropped.
+    pub(super) fn take_gateways(
+        &self,
+        wanted: impl Fn(&GatewayHandoff) -> bool,
+    ) -> Vec<GatewayHandoff> {
+        let mut all = lock(&self.gateways);
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let now = self.now();
+        all.retain(|n| now.saturating_sub(n.since) <= GATEWAY_NOTE_TICKS);
+        let (take, keep): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *all).into_iter().partition(wanted);
+        *all = keep;
+        take
+    }
+
+    /// The handed-off players `wanted` says are for the caller, in the order they were handed off.
+    pub(super) fn take_handoffs(&self, wanted: impl Fn(&HandOff) -> bool) -> Vec<HandOff> {
+        let mut all = lock(&self.handoffs);
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let (take, keep): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut *all).into_iter().partition(wanted);
+        *all = keep;
+        take
+    }
+}
+
+/// Where a player another region holds stands, as that region reports it.
+pub(super) struct Place {
+    pub name: String,
+    pub dim: Dim,
+    pub position: [f64; 3],
+    pub rotation: [f32; 2],
+}
+
+/// What asking another region about a player has come to.
+pub(super) enum Answer {
+    Ready(Place),
+    /// Asked, no answer yet: the command that wants it tries again next tick.
+    Asked,
+    /// The player is gone, or their region never answered.
+    Gone,
+}
+
+/// A question waiting for its answer: the channel the region answers on, and the server tick it was asked in.
+pub(super) type Question = (std::sync::mpsc::Receiver<Option<Place>>, u64);
+
+impl Game<'_> {
+    /// Runs what is queued for this game at the start of its tick: the tasks of its region, then those of the
+    /// entities it holds (a player in its hub, an entity of its level).
+    pub(super) fn run_region_tasks(&mut self) {
+        let tasks = std::sync::Arc::clone(&self.regions.tasks);
+        let id = self.regions.link.as_ref().map_or(SERVER, |l| l.id);
+        // A command that ran in several regions has been held by its tick's end or never will be.
+        self.regions.scatter_rx.clear();
+        self.regions.routed_away = false;
+        for task in tasks.take_region(id) {
+            (task.run)(self);
+        }
+        if tasks.has_entity_tasks() {
+            for task in tasks.take_entities(|uuid| self.holds_entity(uuid)) {
+                (task.run)(self);
+            }
+        }
+        // The commands whose picks every game has answered (region_scatter.rs).
+        self.run_answered_picks();
+        // Parcels held for a save round written since, and the entities parcels brought after one.
+        self.release_held_parcels();
+        self.write_crossed_entities();
+    }
+
+    /// The server thread's tick: counts it, and retires the entity tasks whose entity nobody holds any more.
+    pub(super) fn run_server_tasks(&mut self) {
+        self.regions.tasks.tick();
+        self.regions.tasks.set_live(self.live_region_ids());
+        for task in self.regions.tasks.expired() {
+            if let Some(retired) = task.retired {
+                retired(self);
+            }
+        }
+        self.run_region_tasks();
+        // The commands that asked another region something, run again with what it answered since.
+        self.retry_deferred_commands();
+        // The commands that ran in several regions, told with what the regions answered.
+        for (finish, local, got) in self.regions.tasks.finished_gathers() {
+            finish(self, local, got);
+        }
+    }
+
+    /// Whether this game holds the entity `uuid`: a player placed in its hub, or an entity of its level.
+    pub(super) fn holds_entity(&self, uuid: u128) -> bool {
+        self.lan
+            .as_ref()
+            .is_some_and(|h| h.hub.guests.iter().any(|g| g.uuid == uuid && g.placed))
+            || self.target_by_uuid(uuid).is_some()
+    }
+
+    /// Whether this game owns chunk `chunk` of `dim` for the tasks queued on it: the region that owns it, or the
+    /// server's game for a chunk no region owns (and every chunk with regions off).
+    pub(super) fn owns_chunk_for_tasks(&self, dim: Dim, chunk: (i32, i32)) -> bool {
+        let id = self.regions.link.as_ref().map_or(SERVER, |l| l.id);
+        self.regions.tasks.owner(dim, chunk) == id
+    }
+
+    /// Where the player `uuid` stands, when this game holds them.
+    pub(super) fn place_of_player(&self, uuid: u128) -> Option<Place> {
+        let g = self
+            .lan
+            .as_ref()?
+            .hub
+            .guests
+            .iter()
+            .find(|g| g.uuid == uuid && g.placed)?;
+        Some(Place {
+            name: g.name.clone(),
+            dim: Dim::from_id(&g.dimension),
+            position: g.position,
+            rotation: [g.yaw, g.pitch],
+        })
+    }
+
+    /// The place of a player in another region, asked of the region that holds them: the answer comes with a
+    /// later call, once their region has run the question at its next tick. `Gone` when they left or their region
+    /// does not answer.
+    pub(super) fn place_of_remote(&mut self, uuid: u128) -> Answer {
+        let now = self.regions.tasks.now();
+        let Some((rx, asked)) = self.regions.questions.get(&uuid) else {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let gone = tx.clone();
+            self.regions.tasks.entity(
+                uuid,
+                move |owner| {
+                    let _ = tx.send(owner.place_of_player(uuid));
+                },
+                Some(Box::new(move |_| {
+                    let _ = gone.send(None);
+                })),
+            );
+            self.regions.questions.insert(uuid, (rx, now));
+            return Answer::Asked;
+        };
+        let answer = match rx.try_recv() {
+            Ok(Some(place)) => Answer::Ready(place),
+            Ok(None) | Err(std::sync::mpsc::TryRecvError::Disconnected) => Answer::Gone,
+            Err(std::sync::mpsc::TryRecvError::Empty)
+                if now.saturating_sub(*asked) >= QUESTION_TICKS =>
+            {
+                Answer::Gone
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => return Answer::Asked,
+        };
+        self.regions.questions.remove(&uuid);
+        answer
+    }
+
+    /// A selector that names a player who is in another region (by name or UUID) and is not here: their UUID and
+    /// name.
+    pub(super) fn remote_player_of(&self, selector: &Selector) -> Option<(u128, String)> {
+        if selector.player_name.is_none() && selector.uuid.is_none() {
+            return None;
+        }
+        self.lan
+            .as_ref()?
+            .hub
+            .roster_other_player(selector.player_name.as_deref(), selector.uuid)
+    }
+
+    /// The command being run waits for another region's answer: it is held and run again next tick, without
+    /// the error its failed run would tell. Only a command typed by a player and made of nothing but the
+    /// teleport is held (`deferrable`): one run again from the start must not repeat what it did before.
+    pub(super) fn defer_command(&mut self) -> bool {
+        std::mem::take(&mut self.regions.deferrable) && {
+            self.regions.command_deferred = true;
+            true
+        }
+    }
+
+    /// A command that asked another region something, held to run again.
+    pub(super) fn hold_command(&mut self, c: super::lan_actions::GuestCommand) {
+        let now = self.regions.tasks.now();
+        let first = self.regions.deferred_since.unwrap_or(now);
+        if let Some(host) = self.lan.as_mut() {
+            host.deferred_commands.push((c, first, now));
+        }
+    }
+
+    /// The commands held for another region's answer, run again: once per server tick each.
+    pub(super) fn retry_deferred_commands(&mut self) {
+        let now = self.regions.tasks.now();
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        if host.deferred_commands.is_empty() {
+            return;
+        }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut host.deferred_commands)
+            .into_iter()
+            .partition(|(_, _, last)| *last < now);
+        host.deferred_commands = wait;
+        for (c, first, _) in due {
+            self.regions.deferred_since = Some(first);
+            self.run_guest_command(c);
+        }
+        self.regions.deferred_since = None;
+    }
+
+    /// Teleports the player `uuid`, a player of this game, to `arrival`:
+    ///
+    /// - at once when the place is in this game's own part of the level;
+    /// - in the part of another region of the level: handed to that region, as a task it runs at its next tick
+    ///   (`adopt_player`), without the server thread;
+    /// - in no region's part, or in another level: handed to the server thread ([`HandOff`]), which makes the
+    ///   region or the level teleport.
+    pub(super) fn teleport_player_task(&mut self, uuid: u128, arrival: Arrival) {
+        let Some(conn) = self
+            .lan
+            .as_ref()
+            .and_then(|h| h.hub.guests.iter().find(|g| g.uuid == uuid && g.placed))
+            .map(|g| g.conn)
+        else {
+            return;
+        };
+        let chunk = (
+            (arrival.position[0].floor() as i32) >> 4,
+            (arrival.position[2].floor() as i32) >> 4,
+        );
+        let target = super::commands::Target::Guest(conn);
+        let Some(link) = self.regions.link.clone() else {
+            // The server thread's game holds the level it ticks; a place in another level is a level
+            // teleport.
+            self.arrive_player(target, arrival);
+            return;
+        };
+        let owner = (arrival.dim == self.dim)
+            .then(|| link.shared.map.owner_of_chunk(chunk))
+            .flatten();
+        if owner.is_some_and(|o| o.id == link.id) && self.world.chunks.contains_key(&chunk) {
+            self.arrive_player(target, arrival);
+            return;
+        }
+        let dim = self.dim;
+        let Some(kit) = self.lan.as_mut().and_then(|h| h.take_player_kit(conn, dim)) else {
+            return;
+        };
+        self.bind_lan_residents();
+        self.regions.conns_dirty = true;
+        match owner {
+            Some(o) if o.id != link.id => {
+                self.regions
+                    .tasks
+                    .region(o.id, move |region| region.adopt_player(kit, arrival));
+            }
+            _ => self.regions.tasks.hand_off(HandOff {
+                kit,
+                from: dim,
+                arrival,
+                trip: None,
+                respawn: false,
+            }),
+        }
+    }
+
+    /// A player another region handed to this one, put at `arrival`. Run by the region that owns the place at
+    /// its next tick; when that region has gone home meanwhile, by the server thread's game.
+    pub(super) fn adopt_player(&mut self, kit: super::lan::PlayerKit, arrival: Arrival) {
+        let conn = kit.guest.conn;
+        let dim = self.dim;
+        let on_server = self.regions.link.is_none();
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        host.give_player_kit(kit, dim);
+        if on_server {
+            host.hub.release_away_conns(&[conn]);
+            self.forget_away_conn(conn);
+        }
+        self.bind_lan_residents();
+        self.regions.conns_dirty = true;
+        self.arrive_player(super::commands::Target::Guest(conn), arrival);
+    }
+
+    /// Puts the player `target` (held by this game) at `arrival`: within the level in place, or into another
+    /// level.
+    pub(super) fn arrive_player(&mut self, target: super::commands::Target, arrival: Arrival) {
+        // The same teleport as an End gateway's jump within a game (`start_gateway_trip`): the hub moves the
+        // player and tells their client to keep its motion and look, and the game's own body is left as it is.
+        if arrival.keep_motion
+            && let super::commands::Target::Guest(conn) = target
+            && let Some(host) = self.lan.as_mut()
+            && let Some(i) = host
+                .hub
+                .guests
+                .iter()
+                .position(|g| g.conn == conn && g.dimension == arrival.dim.id())
+        {
+            host.hub.teleport_keeping_motion(i, arrival.position);
+            return;
+        }
+        let rotation = arrival.rotation;
+        let moved = self
+            .teleport_across(
+                target,
+                arrival.dim,
+                arrival.position,
+                rotation,
+                true,
+                super::vehicle_teleport::TeleportMotion::Stop,
+            )
+            .unwrap_or(false);
+        if !moved {
+            self.teleport_to(target, arrival.position, rotation, true);
+        }
+    }
+}
+
+/// Whether a command line is a teleport (`/tp`, `/teleport`, with or without the namespace).
+pub(super) fn is_teleport_command(line: &str) -> bool {
+    let word = line
+        .trim_start_matches('/')
+        .split(' ')
+        .next()
+        .unwrap_or_default();
+    matches!(
+        word,
+        "tp" | "teleport" | "minecraft:tp" | "minecraft:teleport"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicU32;
+
+    /// Counts how often a closure ran, the one way to see a task's effect without a game.
+    fn counter() -> (Arc<AtomicU32>, impl Fn() -> u32) {
+        let n = Arc::new(AtomicU32::new(0));
+        let read = Arc::clone(&n);
+        (n, move || read.load(Ordering::Relaxed))
+    }
+
+    fn hit(n: &Arc<AtomicU32>) -> impl for<'a, 'b> FnOnce(&'a mut Game<'b>) + Send + 'static {
+        let n = Arc::clone(n);
+        move |_| {
+            n.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn a_region_queue_hands_its_tasks_over_once_in_order() {
+        let tasks = Tasks::default();
+        let (n, _read) = counter();
+        tasks.region(4, hit(&n));
+        tasks.region(4, hit(&n));
+        tasks.region(5, hit(&n));
+        assert_eq!(tasks.region_len(4), 2);
+        assert_eq!(tasks.take_region(4).len(), 2);
+        assert!(tasks.take_region(4).is_empty(), "a task is taken once");
+        assert_eq!(
+            tasks.region_len(5),
+            1,
+            "another region's queue is untouched"
+        );
+    }
+
+    #[test]
+    fn merged_regions_keep_the_tasks_queued_for_the_one_that_went() {
+        let tasks = Tasks::default();
+        let (n, _read) = counter();
+        tasks.region(4, hit(&n));
+        tasks.region(7, hit(&n));
+        tasks.merge_region(7, 4);
+        assert_eq!(tasks.region_len(7), 0);
+        assert_eq!(tasks.region_len(4), 2);
+    }
+
+    #[test]
+    fn an_entity_queue_follows_the_entity_to_whichever_game_holds_it() {
+        let tasks = Tasks::default();
+        let (n, _read) = counter();
+        tasks.entity(0xA, hit(&n), None);
+        tasks.entity(0xA, hit(&n), None);
+        tasks.entity(0xB, hit(&n), None);
+        assert!(tasks.has_entity_tasks());
+        // A game that holds neither takes nothing and leaves everything queued.
+        assert!(tasks.take_entities(|_| false).is_empty());
+        assert_eq!(tasks.entity_len(0xA), 2);
+        // The entity is handed to another game: that one holds it now, and takes its tasks.
+        assert_eq!(tasks.take_entities(|uuid| uuid == 0xA).len(), 2);
+        assert_eq!(tasks.entity_len(0xA), 0);
+        assert_eq!(tasks.entity_len(0xB), 1);
+        assert_eq!(tasks.take_entities(|_| true).len(), 1);
+        assert!(!tasks.has_entity_tasks(), "nothing is left queued");
+    }
+
+    #[test]
+    fn two_regions_merge_only_when_neither_has_run_a_command_the_other_still_has_queued() {
+        let tasks = Tasks::default();
+        // Typed in region 3, sent to 4 and 5.
+        let spread = tasks.spread(3, vec![4, 5]);
+        assert!(
+            tasks.merge_would_repeat(3, 4),
+            "3 ran it, 4 has it queued: merged, 4 would run it again on 3's entities"
+        );
+        assert!(
+            !tasks.merge_would_repeat(4, 5),
+            "neither ran it: the survivor runs it once"
+        );
+        spread.ran_in(4);
+        assert!(!tasks.merge_would_repeat(3, 4), "both have run it");
+        assert!(tasks.merge_would_repeat(4, 5), "4 ran it, 5 has not yet");
+        spread.ran_in(5);
+        assert!(!tasks.merge_would_repeat(4, 5));
+        drop(spread);
+        let _again = tasks.spread(3, vec![4]);
+        drop(_again);
+        assert!(
+            !tasks.merge_would_repeat(3, 4),
+            "a command no task holds any more holds no merge back"
+        );
+    }
+
+    fn said(ok: bool, what: &str) -> Outcome {
+        Outcome {
+            ok,
+            lines: vec![horizon_client::text::Text::literal(what)],
+            ..Outcome::default()
+        }
+    }
+
+    fn plain(lines: Vec<horizon_client::text::Text>) -> Vec<String> {
+        lines.iter().map(|l| l.plain()).collect()
+    }
+
+    #[test]
+    fn a_command_that_did_something_in_a_region_tells_what_those_regions_said_and_not_the_failures()
+    {
+        // Alpha's own region found nobody: its "No entity was found" is dropped for the region that gave.
+        let told = merged_lines(
+            said(false, "No entity was found"),
+            vec![
+                said(true, "Gave 3 [Diamond] to Bob"),
+                said(false, "No entity was found"),
+            ],
+        );
+        assert_eq!(plain(told), ["Gave 3 [Diamond] to Bob"]);
+        // Done in two regions: both are told, the sender's own first.
+        let told = merged_lines(said(true, "Killed Alpha"), vec![said(true, "Killed Bob")]);
+        assert_eq!(plain(told), ["Killed Alpha", "Killed Bob"]);
+    }
+
+    #[test]
+    fn a_command_that_did_nothing_anywhere_tells_its_own_regions_failure() {
+        let told = merged_lines(
+            said(false, "No entity was found"),
+            vec![said(false, "another region's"), Outcome::default()],
+        );
+        assert_eq!(plain(told), ["No entity was found"]);
+        // Its own region said nothing (it never looked): the first failure that came in stands.
+        let told = merged_lines(
+            Outcome::default(),
+            vec![
+                Outcome::default(),
+                said(false, "Unknown or incomplete command"),
+            ],
+        );
+        assert_eq!(plain(told), ["Unknown or incomplete command"]);
+    }
+
+    #[test]
+    fn a_held_command_is_told_once_every_region_answered_or_after_its_wait() {
+        let tasks = Tasks::default();
+        let (tx_a, rx_a) = std::sync::mpsc::channel();
+        let (tx_b, rx_b) = std::sync::mpsc::channel();
+        tasks.gather(
+            vec![(rx_a, 1), (rx_b, 2)],
+            said(true, "here"),
+            Box::new(|_, _, _| {}),
+        );
+        assert!(tasks.finished_gathers().is_empty(), "nobody answered yet");
+        tx_a.send(said(true, "a")).unwrap();
+        tx_b.send(said(false, "b1")).unwrap();
+        assert!(
+            tasks.finished_gathers().is_empty(),
+            "one answer of three is owed still"
+        );
+        tx_b.send(said(true, "b2")).unwrap();
+        let done = tasks.finished_gathers();
+        assert_eq!(done.len(), 1);
+        assert_eq!(done[0].2.len(), 3, "all three answers came with it");
+        assert!(tasks.finished_gathers().is_empty(), "it is told once");
+
+        // A region that never answers is not waited for beyond GATHER_TICKS.
+        let (_keep, rx) = std::sync::mpsc::channel::<Outcome>();
+        tasks.gather(vec![(rx, 4)], said(false, "x"), Box::new(|_, _, _| {}));
+        for _ in 0..GATHER_TICKS - 1 {
+            tasks.tick();
+        }
+        assert!(tasks.finished_gathers().is_empty());
+        tasks.tick();
+        let done = tasks.finished_gathers();
+        assert_eq!(done.len(), 1);
+        assert!(done[0].2.is_empty());
+    }
+
+    #[test]
+    fn an_entity_task_nobody_runs_is_retired_after_its_time() {
+        let tasks = Tasks::default();
+        let (n, _read) = counter();
+        tasks.entity(0xA, hit(&n), Some(Box::new(hit(&n))));
+        for _ in 0..ENTITY_TASK_TICKS - 1 {
+            tasks.tick();
+        }
+        assert!(tasks.expired().is_empty(), "not yet");
+        tasks.tick();
+        let gone = tasks.expired();
+        assert_eq!(gone.len(), 1);
+        assert!(gone[0].retired.is_some());
+        assert!(!tasks.has_entity_tasks());
+    }
+}

@@ -496,11 +496,7 @@ impl Game<'_> {
                 if this.world.block_entities.get(&pos).is_some()
                     && this.world.block_entities.warn_invalid_once(ticker)
                 {
-                    let kind_name = this
-                        .world
-                        .block_entities
-                        .get(&pos)
-                        .map_or("?", ticker_name);
+                    let kind_name = this.world.block_entities.get(&pos).map_or("?", ticker_name);
                     let state = this.world.block(pos.0, pos.1, pos.2);
                     let state_name = this
                         .pack
@@ -510,7 +506,9 @@ impl Game<'_> {
                         .map_or("?", |definition| &*definition.name);
                     log::warn!(
                         "Horizon: Block entity {kind_name} @ ({}, {}, {}) state {state_name} invalid for ticking:",
-                        pos.0, pos.1, pos.2
+                        pos.0,
+                        pos.1,
+                        pos.2
                     );
                 }
                 continue;

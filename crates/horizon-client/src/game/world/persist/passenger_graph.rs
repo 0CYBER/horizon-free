@@ -25,10 +25,13 @@ pub(super) fn take_passengers(tag: &mut Tag) -> Option<Tag> {
 impl Game<'_> {
     pub(in crate::game) fn passenger_present(&self, id: u32) -> bool {
         self.level_entity(id as i32).is_some_and(|t| match t {
-            Target::Mob(id) => self
-                .mobs
-                .iter()
-                .any(|m| m.id == id && m.alive() && !m.removed),
+            Target::Mob(id) => match self.save_index() {
+                Some(index) => index.has_live_mob(id),
+                None => self
+                    .mobs
+                    .iter()
+                    .any(|m| m.id == id && m.alive() && !m.removed),
+            },
             _ => true,
         })
     }
@@ -49,6 +52,13 @@ impl Game<'_> {
         }
         if !self.passenger_object_present(id) {
             return None;
+        }
+        if let Some(index) = self.save_index() {
+            return index
+                .slot_vehicles(id)
+                .iter()
+                .copied()
+                .find(|&vehicle| self.passenger_object_present(vehicle));
         }
         // The slot test first: presence walks the level's mobs, boats and carts, so asking it of
         // every vehicle with riders made each lookup cost all vehicles times all entities.

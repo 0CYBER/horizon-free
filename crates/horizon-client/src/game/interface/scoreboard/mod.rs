@@ -176,6 +176,52 @@ impl Game<'_> {
         self.score.stopwatches = horizon_client::stopwatches::Stopwatches::load(&self.world_root);
         self.sync_score_registries();
     }
+    /// A region game's board and storage are the server's as lent; from its next tick on it reads the global
+    /// tick's snapshot of them (global_scores.rs).
+    pub(super) fn lend_scoreboard_from(&mut self, from: &Game<'_>) {
+        if from.score.loaded {
+            self.adopt_shared_scores(Some(&from.score.board), Some(&from.score.storage));
+        } else {
+            self.load_scoreboard();
+        }
+        self.regions.scores.forget_snapshot();
+    }
+    /// The board and storage a region reads: the global tick's (with this region's own changes the snapshot does
+    /// not hold yet, which the caller applies after). Never read from disk afterwards.
+    pub(super) fn adopt_shared_scores(
+        &mut self,
+        board: Option<&Scoreboard>,
+        storage: Option<&horizon_client::command_storage::CommandStorage>,
+    ) {
+        self.score.loaded = true;
+        if let Some(b) = board
+            && self.score.board != *b
+        {
+            self.score.board.clone_from(b);
+            self.sync_hub_teams();
+        }
+        if let Some(s) = storage
+            && !self.score.storage.same_contents(s)
+        {
+            self.score.storage.clone_from(s);
+        }
+    }
+    /// The teams this game's players' names are shown with (chat, the tab list, death messages): the board's.
+    /// The server's game sets them as it sends the board ([`Game::lan_sync_scoreboard`]); a region, when its copy
+    /// of the board changes.
+    pub(super) fn sync_hub_teams(&mut self) {
+        if let Some(host) = self.lan.as_mut()
+            && host.hub.teams != self.score.board.teams
+        {
+            host.hub.teams.clone_from(&self.score.board.teams);
+        }
+    }
+    /// What region game `w` changed of the board, the storage and the boss bars and the global tick has not taken
+    /// in yet is the server's now: its region comes home.
+    pub(super) fn merge_region_scores(&mut self, w: &mut Game<'_>) {
+        w.send_score_changes();
+        self.take_in_score_changes();
+    }
     pub(super) fn save_scoreboard(&mut self) {
         if !self.score.loaded || self.remote.is_some() {
             return;
@@ -228,7 +274,7 @@ impl Game<'_> {
     // ---- score holders ---------------------------------------------------
 
     /// `ScoreHolder.getScoreboardName`: the player's name, an entity's UUID.
-    pub(super) fn holder_name(&mut self, t: Target) -> Option<String> {
+    pub(in crate::game) fn holder_name(&mut self, t: Target) -> Option<String> {
         match t {
             Target::Player => Some(self.acting_player_name().to_owned()),
             Target::Guest(conn) => self.command_guest(conn).map(|g| g.name.clone()),
@@ -264,7 +310,7 @@ impl Game<'_> {
             Target::Knot(id) => self.persist.uuids.get(&id).map(|&u| uuid_text(u)),
         }
     }
-    fn holder_for(&mut self, t: Target) -> Option<Holder> {
+    pub(in crate::game) fn holder_for(&mut self, t: Target) -> Option<Holder> {
         let name = self.holder_name(t)?;
         let shown = feedback_name(self.target_name(t), &name);
         Some(Holder {
@@ -514,11 +560,13 @@ impl Game<'_> {
     /// what changed on the board since it was last sent it (all of it on
     /// joining), lan/scoreboard.rs.
     pub(super) fn lan_sync_scoreboard(&mut self) {
-        if self
-            .lan
-            .as_ref()
-            .is_none_or(|host| host.hub.guests.iter().all(|g| !g.placed))
-        {
+        // The region has a snapshot; the server sends scoreboard updates.
+        if self.regions.worker {
+            return;
+        }
+        if self.lan.as_ref().is_none_or(|host| {
+            host.hub.guests.iter().all(|g| !g.placed) && !host.hub.has_roster_others()
+        }) {
             return;
         }
         self.load_scoreboard();
@@ -527,6 +575,7 @@ impl Game<'_> {
         };
         host.hub.teams.clone_from(&self.score.board.teams);
         let view = horizon_client::lan::scoreboard::View::of(&self.score.board);
+        host.hub.sync_scoreboard_others(&view);
         host.hub.guests.update_where(
             // The rows the closure below would leave as they are are not edited.
             |g| g.placed && (!g.scoreboard_synced || g.scoreboard != view),
@@ -1254,6 +1303,10 @@ impl Env for GameEnv<'_, '_> {
         &mut self.g.score.board
     }
     fn select(&mut self, selector: &Selector) -> Vec<Holder> {
+        // Found where the command was typed, among every region's players too (region_scatter.rs, `holder_pins`).
+        if let Some(found) = self.g.pinned_holders(selector) {
+            return found;
+        }
         let found = self.g.select(selector);
         found
             .into_iter()

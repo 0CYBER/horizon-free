@@ -56,9 +56,12 @@ impl Game<'_> {
     /// player keeps their permission level even while their body is unavailable.
     /// None for a stale or unavailable player.
     pub(super) fn player_permission_level(&self, player: PlayerRef) -> Option<u8> {
-        let read = self
+        let Some(read) = self
             .player_handle_read(player)
-            .or_else(|| self.online_player_record(player).map(PlayerRead::Guest))?;
+            .or_else(|| self.online_player_record(player).map(PlayerRead::Guest))
+        else {
+            return Some(self.far_of(player)?.permission);
+        };
         Some(match read {
             PlayerRead::Guest(g) => g.permission,
             PlayerRead::Acting { .. } if self.lan_acting.is_some() => self.ui.registries.permission,

@@ -417,7 +417,7 @@ fn resource_gated_map_on_banner_fires_once_and_toggles_the_real_marker() {
                     ]
                 );
             });
-            let map = &g.maps.data[&42];
+            let map = g.maps.data.get(42).unwrap();
             if marked {
                 assert_eq!(map.banners.len(), 1);
                 assert_eq!(map.banners[0].pos, hit.pos);
@@ -425,6 +425,7 @@ fn resource_gated_map_on_banner_fires_once_and_toggles_the_real_marker() {
             } else {
                 assert!(map.banners.is_empty());
             }
+            drop(map);
             g.as_guest(12, |g| assert_eq!(g.held(), Some(&stack)))
                 .unwrap();
         }

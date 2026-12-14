@@ -250,6 +250,7 @@ impl<T> ResidentSlot<T> {
     pub fn bind_visibility(&mut self, sink: &visibility::Visibility) {
         self.2 = Some(sink.clone());
     }
+    #[track_caller]
     pub fn visibility_lease(&self) -> Option<visibility::Lease> {
         self.2.as_ref().map(|s| s.enter())
     }
@@ -474,6 +475,10 @@ impl<T: Joined> ResidentList<T> {
     pub fn retain_mut(&mut self, keep: impl FnMut(&mut T) -> bool) {
         self.0.retain_where(keep);
     }
+    /// The owners `take` selects, removed in list order; the others keep their place and their membership.
+    pub fn extract_if(&mut self, take: impl FnMut(&T) -> bool) -> std::vec::IntoIter<T> {
+        self.0.extract_if(take)
+    }
     pub fn clear(&mut self) {
         self.0.clear();
     }
@@ -548,6 +553,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     }
     /// Lease a bare extraction or a held-out local copy. `extract` returns T,
     /// so its caller must hold this across put_back OR permanent retirement.
+    #[track_caller]
     pub fn visibility_lease(&self) -> Option<visibility::Lease> {
         self.3.as_ref().map(|b| b.sink.enter())
     }
@@ -639,6 +645,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
         }
     }
     /// Lift a whole pass, leaving an empty spawn buffer behind.
+    #[track_caller]
     pub fn lift(&mut self) -> Self {
         self.written();
         let mut taken = std::mem::take(self);

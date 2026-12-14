@@ -161,6 +161,9 @@ pub(super) struct Fight {
     /// whether a player was behind it.
     last_blow: Option<(DamageKind, bool)>,
     pub(super) dirty: bool,
+    /// With regions on (game/runtime/region_level_data.rs): another game of the server holds the End's fight (the
+    /// region that owns the island, or the server's), so this one neither reads, ticks nor writes one.
+    elsewhere: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Respawn {
@@ -258,6 +261,22 @@ fn respawn_crystals_to_nbt(list: &[RespawnCrystal]) -> Vec<(&'static str, Tag)> 
     out
 }
 impl Fight {
+    /// The fight of a game that does not hold the End's: another game of the server does.
+    pub(super) fn elsewhere() -> Self {
+        Self {
+            loaded: true,
+            elsewhere: true,
+            ..Self::default()
+        }
+    }
+    /// Another game of the server holds the End's fight.
+    pub(super) fn is_elsewhere(&self) -> bool {
+        self.elsewhere
+    }
+    /// Whether the fight needs its arena whole in one region: the dragon is alive, or a respawn is under way.
+    pub(super) fn keeps_arena_whole(&self) -> bool {
+        self.loaded && !self.elsewhere && (!self.killed || self.respawn.is_some())
+    }
     /// `EnderDragonFight.tick`'s ticket condition: the fight's boss bar has a
     /// player (`dragonEvent.getPlayers()` is not empty), which holds the
     /// arena's `TicketType.DRAGON` ticket. The bar is scanned every 20 ticks,
@@ -1498,7 +1517,7 @@ impl Game<'_> {
         })
     }
     pub(super) fn save_fight(&mut self) {
-        if !self.fight.loaded || !self.fight.dirty {
+        if !self.fight.loaded || !self.fight.dirty || self.fight.elsewhere {
             return;
         }
         // A crystal found where an older file put one is saved by its UUID.
@@ -1675,6 +1694,10 @@ impl Game<'_> {
         // null there, but `EnderDragon.aiStep` still flies it.
         if !self.dimension_type().has_ender_dragon_fight {
             self.tick_dragon();
+            return;
+        }
+        // Another game holds the End's fight (regions on): the region that owns the island ticks it.
+        if self.fight.elsewhere {
             return;
         }
         self.load_fight();

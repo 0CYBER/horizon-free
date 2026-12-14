@@ -77,6 +77,9 @@ pub struct VanillaTerrain {
     saved_checked: std::sync::Mutex<
         crate::fast_hash::FxHashMap<String, crate::fast_hash::FxHashMap<(i32, i32), i32>>,
     >,
+    /// Held by an exploration map's search from its skip check to the reference it adds: two regions that make a
+    /// map at once never point both at the same start (`getMaxReferences` is one).
+    map_search: std::sync::Mutex<()>,
     /// The world preset the terrain was generated with (`minecraft:normal`
     /// unless a saved world says otherwise); far decoration uses it too.
     preset: String,
@@ -548,6 +551,7 @@ impl VanillaTerrain {
             seed,
             referenced: Default::default(),
             saved_checked: Default::default(),
+            map_search: Default::default(),
             reference_file: Default::default(),
             saved_references: Default::default(),
             preset: preset.to_owned(),
@@ -790,6 +794,7 @@ impl VanillaTerrain {
         if !skip_known {
             return self.locate(names, from, radius);
         }
+        let _search = self.map_search.lock().unwrap_or_else(|e| e.into_inner());
         let saved = self
             .saved_references
             .lock()

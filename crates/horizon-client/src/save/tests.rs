@@ -2137,6 +2137,53 @@ fn region_files_kept_open_stay_under_vanillas_cache_size() {
     drop(held);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_late_border_proto_cannot_replace_a_finished_chunk_until_deleted() {
+    let Some(root) = std::env::var_os("HORIZON_TEST_RESOURCES").map(PathBuf::from) else {
+        return;
+    };
+    let assets = crate::assets::Assets::load(&root).unwrap();
+    let biomes = Arc::new(
+        Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
+            root,
+        ))
+        .unwrap(),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let open = || SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    let save = open();
+    let proto = |x| SavedProto {
+        column: Chunk::empty(x, -33),
+        decorated: true,
+        block_entities: Vec::new(),
+        entities: Vec::new(),
+    };
+    let full = Arc::new(Chunk::empty(-1, -33));
+    save.save_later(&[full], assets.registry, &biomes).unwrap();
+    // An overlapping border arrives while the full write may still be pending.
+    save.save_protos(vec![proto(-1)], assets.registry, &biomes)
+        .unwrap();
+    save.flush().unwrap();
+    // Another arrives after the writer has evicted its pending snapshot.
+    // A different region with the same local column index is independent.
+    save.save_protos(vec![proto(-1), proto(31)], assets.registry, &biomes)
+        .unwrap();
+    save.flush().unwrap();
+    assert!(save.saved_chunk_is_full(-1, -33));
+    assert!(save.load_proto(31, -33, assets.registry, &biomes).is_some());
+    save.delete_chunks(&[(-1, -33)]).unwrap();
+    save.save_protos(vec![proto(-1)], assets.registry, &biomes)
+        .unwrap();
+    save.flush().unwrap();
+    drop(save);
+    assert!(
+        open()
+            .load_proto(-1, -33, assets.registry, &biomes)
+            .is_some()
+    );
+}
+
 #[test]
 fn write_completion_polls_without_waiting_and_keeps_latest_snapshot() {
     let dir = std::env::temp_dir().join(format!("horizon-save-poll-{}", std::process::id()));

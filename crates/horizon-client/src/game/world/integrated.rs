@@ -72,7 +72,7 @@ pub(super) fn take_server_core() -> Option<horizon_threads::server_core::ServerC
 /// The server thread's stack size: [`SERVER_THREAD_STACK`], or what `RUST_MIN_STACK` asks for
 /// when that is larger. std reads the variable only for a thread spawned without a size, and
 /// harnesses raise it for this thread (`tools/test_wind_burst_hook.py`, the parity tools).
-fn server_thread_stack() -> usize {
+pub(in crate::game) fn server_thread_stack() -> usize {
     static SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *SIZE.get_or_init(|| stack_for(std::env::var("RUST_MIN_STACK").ok().as_deref()))
 }
@@ -1173,6 +1173,7 @@ impl Game<'_> {
     /// `MinecraftServer.stopServer`: the players are saved and sent away,
     /// then the world is saved.
     pub(super) fn stop_integrated(&mut self, crashed: bool) -> Result<()> {
+        self.land_residents();
         // The integrated server's nameToIdCache goes with the server.
         super::dedicated::clear_user_cache();
         // Abort background terrain generation/decoration on shutdown, matching vanilla behavior.
@@ -1649,7 +1650,7 @@ impl Game<'_> {
     }
 }
 
-fn server_game(
+pub(super) fn server_game(
     res: &Arc<Resources>,
     pack: PackResources,
     options: Options,

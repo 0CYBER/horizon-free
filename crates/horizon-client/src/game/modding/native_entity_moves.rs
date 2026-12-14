@@ -720,7 +720,15 @@ mod tests {
             assert_eq!(villager.extra.home, Some([17, 64, 1]));
             assert_eq!(villager.extra.bed, Some([18, 64, 2]));
             assert_eq!(villager.extra.meeting, Some([19, 64, 3]));
-            let mem = &villager.extra.villager.as_ref().unwrap().brain.as_ref().unwrap().mem;
+            let mem = &villager
+                .extra
+                .villager
+                .as_ref()
+                .unwrap()
+                .brain
+                .as_ref()
+                .unwrap()
+                .mem;
             assert_eq!(mem.job_site.value(), Some([17, 64, 1]));
             assert_eq!(mem.home.value(), Some([18, 64, 2]));
             assert_eq!(mem.meeting_point.value(), Some([19, 64, 3]));

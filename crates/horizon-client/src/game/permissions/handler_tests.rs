@@ -303,3 +303,24 @@ fn the_providing_mod_sees_the_default_the_node_was_declared_with() {
         ]
     );
 }
+
+#[test]
+fn a_region_keeps_the_selected_mod_policy_even_for_operators() {
+    let mut service = PermissionService::new();
+    let gate = node(PermissionValueType::Boolean);
+    service
+        .register_node(gate.clone(), NodeDefault::Level(PermissionLevel::All))
+        .unwrap();
+    let ids = gathered(&[("garden.policy", "garden")]);
+    gather_handlers(&mut service, &ids, "garden.policy").unwrap();
+    let mut region = service.for_region(std::sync::Arc::new(|_, _| PermissionLevel::Admins));
+    let mut reply = Reply {
+        mod_id: "garden",
+        value: Some(|| Ok(PermissionValue::Boolean(false))),
+        providers: vec![],
+    };
+    assert_eq!(
+        region.query_with(&gate, Some(7), 7, &[], &mut reply),
+        Ok(PermissionValue::Boolean(false))
+    );
+}

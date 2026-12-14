@@ -216,7 +216,9 @@ pub trait Commands {
     /// happens at the next tick's start, as the console's. Whether it ran
     /// without failing. During a guest's turn, live players (including the
     /// acting player) are reachable; displaced outer players are excluded
-    /// from name, UUID and selector resolution on this path only.
+    /// from name, UUID and selector resolution on this path only. With
+    /// regions on, what the command works on in another region is done
+    /// there at that region's next tick: true then, whatever it does there.
     fn run_command(&mut self, line: &str) -> bool {
         crate::world::phase::unprovided(
             "Commands::run_command",

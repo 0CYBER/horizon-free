@@ -31,6 +31,13 @@ impl ModPermissionHandler {
 }
 
 impl PermissionHandler for ModPermissionHandler {
+    fn for_region(
+        &self,
+        _levels: super::permission_service::LevelSource,
+    ) -> Option<Box<dyn PermissionHandler>> {
+        Some(Box::new(Self::new(&self.id, &self.owner)))
+    }
+
     fn id(&self) -> &str {
         &self.id
     }

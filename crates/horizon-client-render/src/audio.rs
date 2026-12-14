@@ -851,8 +851,24 @@ impl Drop for StreamDecode {
 }
 /// The open output stream. A build without the `audio` feature (the server build, which must not
 /// need libasound) never has one.
+///
+/// A thread of its own holds cpal's stream: CoreAudio's is not `Send`, and a `Game`, which holds its
+/// `Audio`, has to be, since regions move server games between threads. Dropping this stops that
+/// thread and waits for it, so the device is let go before a new stream opens, as before.
 #[cfg(feature = "audio")]
-type Stream = cpal::Stream;
+struct Stream {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+#[cfg(feature = "audio")]
+impl Drop for Stream {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 #[cfg(not(feature = "audio"))]
 type Stream = std::convert::Infallible;
 /// A level sound retained for the network broadcaster, in playback order.
@@ -2205,7 +2221,7 @@ struct StreamToken {
 
 #[cfg(feature = "audio")]
 struct OpenedOutput {
-    stream: Stream,
+    stream: cpal::Stream,
     output: AudioOutput,
     token: Arc<StreamToken>,
 }
@@ -2213,7 +2229,7 @@ struct OpenedOutput {
 impl OpenedOutput {
     // The candidate already plays silence. Only let it mix (and allow its
     // error callback to update liveness) after the old tap has detached.
-    fn activate(self, mixer: &Mutex<Mixer>, retire_old_tap: impl FnOnce()) -> Result<Stream> {
+    fn activate(self, mixer: &Mutex<Mixer>, retire_old_tap: impl FnOnce()) -> Result<cpal::Stream> {
         let mut m = mixer.lock().map_err(|_| "the audio mixer is unavailable")?;
         if self
             .token
@@ -2527,14 +2543,7 @@ impl Audio {
         }
         let mixer = Arc::new(Mutex::new(Mixer::default()));
         let opened = if output {
-            Self::open_named(mixer.clone(), target_device).and_then(|candidate| {
-                #[cfg(feature = "audio")]
-                {
-                    candidate.activate(&mixer, || {})
-                }
-                #[cfg(not(feature = "audio"))]
-                match candidate {}
-            })
+            Self::open_output(mixer.clone(), target_device)
         } else {
             Err("no output on a dedicated server".into())
         };
@@ -2611,6 +2620,60 @@ impl Audio {
     fn open_named(_: Arc<Mutex<Mixer>>, _: &str) -> Result<OpenedOutput> {
         Err("this build has no sound output (built without the `audio` feature)".into())
     }
+    /// Opens the output on a thread that then holds it (`Stream`).
+    #[cfg(feature = "audio")]
+    fn open_output(mixer: Arc<Mutex<Mixer>>, target: &str) -> Result<Stream> {
+        Self::open_output_with(mixer, target, Self::open_named)
+    }
+    /// [`Self::open_output`] with the opener `change_output` is given: the
+    /// candidate is opened and activated on the holding thread, which is
+    /// the only thread the cpal stream ever touches.
+    #[cfg(feature = "audio")]
+    fn open_output_with(
+        mixer: Arc<Mutex<Mixer>>,
+        target: &str,
+        open: impl FnOnce(Arc<Mutex<Mixer>>, &str) -> Result<OpenedOutput> + Send + 'static,
+    ) -> Result<Stream> {
+        let target = target.to_owned();
+        let (opened_tx, opened_rx) = std::sync::mpsc::channel();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("Audio output".into())
+            .spawn(move || {
+                match open(mixer.clone(), &target)
+                    .and_then(|candidate| candidate.activate(&mixer, || {}))
+                {
+                    Ok(stream) => {
+                        let _ = opened_tx.send(Ok(()));
+                        // Until the `Audio` lets go of it: its sender drops.
+                        let _ = stopped.recv();
+                        drop(stream);
+                    }
+                    Err(e) => {
+                        let _ = opened_tx.send(Err(e.to_string()));
+                    }
+                }
+            })?;
+        let opened = opened_rx.recv();
+        match opened {
+            Ok(Ok(())) => Ok(Stream {
+                stop: Some(stop),
+                thread: Some(thread),
+            }),
+            Ok(Err(e)) => {
+                let _ = thread.join();
+                Err(e.into())
+            }
+            Err(_) => {
+                let _ = thread.join();
+                Err("the audio output thread stopped".into())
+            }
+        }
+    }
+    #[cfg(not(feature = "audio"))]
+    fn open_output(mixer: Arc<Mutex<Mixer>>, target: &str) -> Result<Stream> {
+        Self::open_named(mixer, target).and_then(|candidate| match candidate {})
+    }
     #[cfg(feature = "audio")]
     fn open_named(mixer: Arc<Mutex<Mixer>>, target: &str) -> Result<OpenedOutput> {
         if let Some(reason) = output_disabled(|name| std::env::var_os(name)) {
@@ -2672,13 +2735,19 @@ impl Audio {
     fn change_output(
         &mut self,
         name: &str,
-        open: impl FnOnce(Arc<Mutex<Mixer>>, &str) -> Result<OpenedOutput>,
+        open: impl FnOnce(Arc<Mutex<Mixer>>, &str) -> Result<OpenedOutput> + Send + 'static,
     ) -> Result<()> {
-        let candidate = open(self.backend.mixer.clone(), name)?;
-        let recorder = &mut self.recorder;
-        self._stream = Some(candidate.activate(&self.backend.mixer, || {
-            recorder.close(Some("the audio output device changed during capture"));
-        })?);
+        self._stream = Some(Self::open_output_with(
+            self.backend.mixer.clone(),
+            name,
+            open,
+        )?);
+        // The threaded open activated the candidate (detaching the capture
+        // tap under the mixer lock) before it reported success, so closing
+        // the recorder here ends the capture without recording across the
+        // device change.
+        self.recorder
+            .close(Some("the audio output device changed during capture"));
         self.device_name = name.to_owned();
         self.backend.live = true;
         self.engine.loaded = true;

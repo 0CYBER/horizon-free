@@ -60,6 +60,11 @@ pub(crate) trait ModAnswers {
 /// The one policy that answers every node of a server. It is `Send` because the service that
 /// holds it lives in the game.
 pub(crate) trait PermissionHandler: Send {
+    /// A worker needs its own live operator levels. Unknown handlers fail closed.
+    fn for_region(&self, _levels: LevelSource) -> Option<Box<dyn PermissionHandler>> {
+        None
+    }
+
     /// The handler's id, as the server configuration names it.
     fn id(&self) -> &str;
 
@@ -111,6 +116,16 @@ impl Default for PermissionService {
 }
 
 impl PermissionService {
+    /// Copy the selected policy without running the server-start hooks again.
+    pub(crate) fn for_region(&self, levels: LevelSource) -> Self {
+        Self {
+            nodes: self.nodes.clone(),
+            handler: self.handler.as_ref().and_then(|h| h.for_region(levels)),
+            gathered: self.gathered,
+            ..Self::new()
+        }
+    }
+
     /// An empty service that answers nothing until its gathering finishes.
     pub(crate) fn new() -> Self {
         Self {
@@ -387,6 +402,13 @@ struct DefaultHandler {
 }
 
 impl PermissionHandler for DefaultHandler {
+    fn for_region(&self, levels: LevelSource) -> Option<Box<dyn PermissionHandler>> {
+        Some(Box::new(Self {
+            defaults: self.defaults.clone(),
+            levels: Some(levels),
+        }))
+    }
+
     fn id(&self) -> &str {
         DEFAULT_HANDLER_ID
     }

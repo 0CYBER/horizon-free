@@ -56,3 +56,4 @@ horizon-client-render options_ui::tests::classic_hover_draws_the_selected_option
 horizon-client-render options_ui::tests::the_new_video_options_read_as_vanilla_words_them lib daily resources
 horizon-client-render pack_screen::footer_label_tests::the_footer_draws_in_every_language_file lib daily resources
 horizon-client-render streaming::tests::late_generated_saves_yield_before_writing_in_all_receive_loops lib daily resources
+horizon-client-render streaming::tests::a_streamer_reads_a_saved_column_it_does_not_own_once lib daily resources

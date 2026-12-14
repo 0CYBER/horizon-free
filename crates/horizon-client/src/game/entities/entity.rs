@@ -1639,6 +1639,22 @@ impl Game<'_> {
         });
         alive
     }
+    /// Bounded diagnostics for a region with live entities but no entity records.
+    pub(super) fn empty_entity_save_details(&self) -> Vec<String> {
+        let mut details = Vec::new();
+        for_each_entity!(entity_lists_of!(self), entity => {
+            if !entity.is_removed() && details.len() < 8 {
+                let pos = entity.position();
+                let key = ((pos.x.floor() as i32) >> 4, (pos.z.floor() as i32) >> 4);
+                let kind = std::any::type_name_of_val(entity).rsplit("::").next().unwrap_or("?");
+                let held = self.world.chunks.contains_key(&key);
+                let lent = self.streaming.lent.as_ref().is_some_and(|set| set.contains(&key));
+                details.push(format!("{kind} #{} held={held} lent={lent}", entity.id()));
+            }
+        });
+        details
+    }
+
     /// Saves every entity of every kind that lies in `keys` into `out`, by chunk.
     pub(super) fn save_every_entity(
         &mut self,

@@ -60,9 +60,40 @@ pub trait ModStateServerHost {
     /// ticks (`MinecraftServer.tell(new TickTask(getTickCount() + delay, ..))`; 0 and 1 both
     /// mean the next tick, and a paused server does not advance it). Tasks due together run in
     /// the order they were scheduled. Only inside a mod's hook; the task belongs to that mod and
-    /// is dropped with the world.
+    /// is dropped with the world. With regions on it runs on the global tick, on the server's
+    /// thread: the place for the server's own work, not for a player's or a chunk's
+    /// (`schedule_entity_task`, `schedule_chunk_task`).
     #[access(WorldOnly)]
     fn schedule_task(&mut self, delay_ticks: u32, token: u64) -> Result<TaskId, ScheduleError>;
+    /// Side: server.
+    /// `schedule_task` for one entity (Folia's `EntityScheduler`): `Hooks::scheduled_task` is
+    /// called with `token` after `delay_ticks` server ticks by the game that holds `entity`
+    /// then, at the start of its level's tick, so the hook reads and changes it, its chunk and
+    /// what stands near it as its own. With regions on that is the region it is in, wherever
+    /// it walked or was handed to since; with regions off, the server's tick of its level. A
+    /// task whose entity no game holds 100 ticks after it was due (it died, left or was
+    /// unloaded) is dropped. `Ok(None)` when the handle names no entity of this world.
+    #[access(WorldOnly)]
+    fn schedule_entity_task(
+        &mut self,
+        entity: EntityRef,
+        delay_ticks: u32,
+        token: u64,
+    ) -> Result<Option<TaskId>, ScheduleError>;
+    /// Side: server.
+    /// `schedule_task` for one chunk (Folia's `RegionScheduler`): `Hooks::scheduled_task` is
+    /// called with `token` after `delay_ticks` server ticks by the game that owns `chunk`
+    /// then, at the start of its level's tick. With regions on that is the region whose ground
+    /// it is in, or the server's thread for ground no region owns; with regions off, the
+    /// server's tick of its level. The chunk need not be loaded; the task waits until its
+    /// level ticks.
+    #[access(WorldOnly)]
+    fn schedule_chunk_task(
+        &mut self,
+        chunk: ChunkRef,
+        delay_ticks: u32,
+        token: u64,
+    ) -> Result<TaskId, ScheduleError>;
     /// Side: server.
     /// Withdraws a task the calling mod scheduled: true if it was still waiting.
     #[access(WorldOnly)]

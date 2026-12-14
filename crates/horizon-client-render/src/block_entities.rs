@@ -159,7 +159,7 @@ pub struct BlockEntities {
     /// (`updateBlockEntityTicker`: rebind, or remove without a ticker).
     replaced: FxHashSet<Pos>,
     /// `Ticking` by block state id; empty until the game builds it.
-    states: Vec<Ticking>,
+    states: Arc<[Ticking]>,
     /// The containers of mod blocks' block entities, by block state id;
     /// built with `states`.
     mod_containers: FxHashMap<u32, Arc<ModContainer>>,
@@ -193,6 +193,13 @@ pub struct BlockEntities {
     /// set), so the level's tick checks those alone instead of every sign.
     sign_editors: FxHashSet<Pos>,
     asleep: FxHashSet<Pos>,
+    /// A region's lent set records the slots it makes (true) and frees (false), for [`BlockEntities::take_back`].
+    journal: Option<Vec<(Pos, bool)>>,
+    /// The level's set: positions whose block entity a region holds (lent out). Its slots stay in the ticking
+    /// list, and a sweep must not take them for slots of removed block entities.
+    lent: FxHashSet<Pos>,
+    /// A region's set: the positions lent to it, for [`BlockEntities::take_back`] to release.
+    borrowed: Vec<Pos>,
     /// Cached awake subset of `tickers` with monotonic order keys, invalidated on change.
     awake_tickers: Option<Arc<Vec<(Pos, u32, u64)>>>,
     /// Monotonic counter bumped whenever any sleeping entity wakes so active loops pick it up.
@@ -511,7 +518,7 @@ impl BlockEntities {
         !self.states.is_empty()
     }
     pub fn set_states(&mut self, states: Vec<Ticking>) {
-        self.states = states;
+        self.states = states.into();
     }
     pub fn ticking(&self, state: u32) -> Ticking {
         self.states.get(state as usize).copied().unwrap_or_default()
@@ -564,6 +571,9 @@ impl BlockEntities {
     /// `Level.blockEntityTickers` before it, though its slot is only made
     /// at the next promotion.
     fn add(&mut self, pos: Pos) {
+        if let Some(journal) = self.journal.as_mut() {
+            journal.push((pos, true));
+        }
         let token = self.next();
         let joined = horizon_core::ticker_seq::next();
         self.pending.insert(pos, token);
@@ -584,6 +594,9 @@ impl BlockEntities {
     }
     /// `removeBlockEntityTicker`: no slot, made or pending.
     fn cancel(&mut self, pos: &Pos) {
+        if let Some(journal) = self.journal.as_mut() {
+            journal.push((*pos, false));
+        }
         self.wake(pos);
         if let Some(slot) = self.live.remove(pos) {
             self.freed = true;
@@ -592,6 +605,228 @@ impl BlockEntities {
         }
         if let Some(token) = self.pending.remove(pos) {
             self.withdrawn.insert(*pos, token);
+        }
+    }
+
+    /// The block entities each region's chunks hold, moved out into one set each (`regions` of them) with
+    /// everything kept by their position, and copies of their slots, for the regions' ticks on threads of their
+    /// own. A region's set keeps a journal of the slots it makes and frees; [`BlockEntities::take_back`] replays
+    /// it here, so the tick list stays this set's.
+    pub fn lend(
+        &mut self,
+        regions: usize,
+        region_of: impl Fn(Pos) -> Option<usize>,
+        scope: Option<&[(i32, i32)]>,
+    ) -> Vec<BlockEntities> {
+        let mut out: Vec<BlockEntities> = (0..regions)
+            .map(|_| {
+                let mut part = BlockEntities::default();
+                part.states = self.states.clone();
+                part.stateful_entities = self.stateful_entities.clone();
+                part.mod_containers = self.mod_containers.clone();
+                part.mod_fluids = self.mod_fluids.clone();
+                part.mod_energy = self.mod_energy.clone();
+                part.attachment_observer = self.attachment_observer.clone();
+                part.on_load_enabled = self.on_load_enabled;
+                part.next_slot = self.next_slot;
+                part.journal = Some(Vec::new());
+                part
+            })
+            .collect();
+        // Each region's share of the ticking list, in the list's order: without it a region's ticks would find
+        // nothing to tick.
+        let mut tickers: Vec<(Vec<(Pos, u32)>, Vec<u64>)> =
+            (0..regions).map(|_| (Vec::new(), Vec::new())).collect();
+        for (&(pos, slot), &order) in self.tickers.iter().zip(&self.ticker_orders) {
+            if let Some(r) = region_of(pos).filter(|&r| r < regions) {
+                tickers[r].0.push((pos, slot));
+                tickers[r].1.push(order);
+            }
+        }
+        for (r, (list, orders)) in tickers.into_iter().enumerate() {
+            out[r].tickers = Arc::new(list);
+            out[r].ticker_orders = orders;
+        }
+        // Sleepers leave with their regions below.
+        self.awake_tickers = None;
+        // Each region's map at its size from the start: a block entity is about a kilobyte, and a map that grew
+        // as they came moved every one of them again each time.
+        // The block entities that go: with a `scope` (the chunks a restricted split can reach) found by chunk, not
+        // by walking the whole map.
+        let moving: Vec<Pos> = match scope {
+            Some(chunks) => chunks
+                .iter()
+                .filter_map(|chunk| self.by_chunk.get(chunk))
+                .flatten()
+                .copied()
+                .filter(|pos| region_of(*pos).is_some_and(|r| r < regions))
+                .collect(),
+            None => self
+                .map
+                .keys()
+                .copied()
+                .filter(|pos| region_of(*pos).is_some_and(|r| r < regions))
+                .collect(),
+        };
+        let mut sizes = vec![0usize; regions];
+        for pos in &moving {
+            if let Some(r) = region_of(*pos) {
+                sizes[r] += 1;
+            }
+        }
+        for (r, n) in sizes.into_iter().enumerate() {
+            out[r].map.reserve(n);
+        }
+        // The slots made but not yet decided on go with their block entities: the server's tick would drop them
+        // as their block entity is not in its map, and the region's tick would never make them.
+        for (pos, token, order) in std::mem::take(&mut self.added) {
+            match region_of(pos).filter(|&r| r < regions) {
+                Some(r) => out[r].added.push((pos, token, order)),
+                None => self.added.push((pos, token, order)),
+            }
+        }
+        for pos in moving {
+            let Some((entity, revision)) = self.map.take(&pos) else {
+                continue;
+            };
+            let r = region_of(pos).expect("extracted for its region");
+            out[r].borrowed.push(pos);
+            self.lent.insert(pos);
+            if let Some(&slot) = self.live.get(&pos) {
+                out[r].live.insert(pos, slot);
+            }
+            if let Some(&token) = self.pending.get(&pos) {
+                out[r].pending.insert(pos, token);
+            }
+            if let Some(attached) = self.attachments.remove(&pos) {
+                out[r].attachments.insert(pos, attached);
+            }
+            let part = &mut out[r];
+            if let Some(generation) = self.generations.remove(&pos) {
+                part.generations.insert(pos, generation);
+            }
+            if let Some(snapshot) = self.client_snapshots.remove(&pos) {
+                part.client_snapshots.insert(pos, snapshot);
+            }
+            unindex_chunk(&mut self.by_chunk, &pos);
+            index_chunk(&mut part.by_chunk, pos);
+            forget_listed(&mut self.listed, &pos);
+            note_listed(&mut part.listed, pos, Some(&entity));
+            part.map.put(pos, entity, revision);
+        }
+        self.on_load.retain(|&(pos, generation)| {
+            if let Some(r) = region_of(pos).filter(|&r| r < regions) {
+                out[r].on_load.push_back((pos, generation));
+                false
+            } else {
+                true
+            }
+        });
+        for (pos, carried) in self.carried.extract_if(|pos, _| region_of(*pos).is_some()) {
+            out[region_of(pos).expect("extracted for its region")]
+                .carried
+                .insert(pos, carried);
+        }
+        for pos in self
+            .asleep
+            .extract_if(|p| region_of(*p).is_some())
+            .collect::<Vec<_>>()
+        {
+            if let Some(r) = region_of(pos) {
+                out[r].asleep.insert(pos);
+            }
+        }
+        for pos in self
+            .replaced
+            .extract_if(|p| region_of(*p).is_some())
+            .collect::<Vec<_>>()
+        {
+            if let Some(r) = region_of(pos) {
+                out[r].replaced.insert(pos);
+            }
+        }
+        for pos in self
+            .boxes
+            .extract_if(|p| region_of(*p).is_some())
+            .collect::<Vec<_>>()
+        {
+            if let Some(r) = region_of(pos) {
+                out[r].boxes.insert(pos);
+            }
+        }
+        for pos in self
+            .sign_editors
+            .extract_if(|p| region_of(*p).is_some())
+            .collect::<Vec<_>>()
+        {
+            if let Some(r) = region_of(pos) {
+                out[r].sign_editors.insert(pos);
+            }
+        }
+        for (chunk, set) in self.mods.iter_mut() {
+            for pos in set
+                .extract_if(|p| region_of(*p).is_some())
+                .collect::<Vec<_>>()
+            {
+                if let Some(r) = region_of(pos) {
+                    out[r].mods.entry(*chunk).or_default().insert(pos);
+                }
+            }
+        }
+        self.mods.retain(|_, set| !set.is_empty());
+        out
+    }
+
+    /// A region's set from [`BlockEntities::lend`] back: its block entities and what is kept by their position,
+    /// and the slots its ticks made and freed, in the order they did.
+    ///
+    /// The set that takes may be another region's (a merge: `absorb_region`). It did not lend these block entities,
+    /// so it keeps them as borrowed from the level, and it makes slots for the ones that tick in `region` and have
+    /// none here: a region's slots from its own lend are in no journal.
+    pub fn take_back(&mut self, mut region: BlockEntities) {
+        let taker_is_region = self.journal.is_some();
+        for pos in region.borrowed.drain(..) {
+            if !self.lent.remove(&pos) && taker_is_region {
+                self.borrowed.push(pos);
+            }
+        }
+        let ticking: Vec<Pos> = region.live.keys().copied().collect();
+        self.map.absorb(&mut region.map);
+        self.generations.extend(region.generations.drain());
+        self.attachments.extend(region.attachments.drain());
+        self.on_load.append(&mut region.on_load);
+        self.out.extend(region.out.drain());
+        self.replaced.extend(region.replaced.drain());
+        self.asleep.extend(region.asleep.drain());
+        self.awake_tickers = None;
+        self.boxes.extend(region.boxes.drain());
+        self.sign_editors.extend(region.sign_editors.drain());
+        self.carried.extend(region.carried.drain());
+        self.client_snapshots
+            .extend(region.client_snapshots.drain());
+        for (all, part) in self.listed.iter_mut().zip(&mut region.listed) {
+            all.extend(part.drain());
+        }
+        for (chunk, positions) in region.by_chunk.drain() {
+            self.by_chunk.entry(chunk).or_default().extend(positions);
+        }
+        for (chunk, set) in region.mods.drain() {
+            self.mods.entry(chunk).or_default().extend(set);
+        }
+        let journal = region.journal.take();
+        for (pos, made) in journal.unwrap_or_default() {
+            if made {
+                self.add(pos);
+            } else {
+                self.cancel(&pos);
+            }
+        }
+        // What ticked there and has no slot or pending one here (a part lent by another region, then absorbed, or
+        // a region that went home before the one it lent a part to): a new slot, decided at the next promotion.
+        for pos in ticking {
+            if !self.live.contains_key(&pos) && !self.pending.contains_key(&pos) {
+                self.add(pos);
+            }
         }
     }
 
@@ -1336,6 +1571,7 @@ impl BlockEntities {
         self.released.clear();
         self.withdrawn.clear();
         self.out.clear();
+        self.lent.clear();
         self.replaced.clear();
         self.carried.clear();
         self.client_snapshots.clear();
@@ -1430,6 +1666,10 @@ impl BlockEntities {
             Arc::make_mut(&mut self.tickers).push((pos, slot));
             self.ticker_orders.push(order);
             tickers_changed = true;
+            // A region's slot made here is made in the level's set too when the region goes home.
+            if let Some(journal) = self.journal.as_mut() {
+                journal.push((pos, true));
+            }
         }
         for pos in std::mem::take(&mut self.replaced) {
             if self.live.contains_key(&pos) && self.ticking(state(pos)) != Ticking::Yes {
@@ -1444,17 +1684,23 @@ impl BlockEntities {
         }
         self.retire_taken(|_| true);
         self.freed = false;
-        let (live, map, orders) = (&mut self.live, &self.map, &mut self.ticker_orders);
+        let (live, map, lent, orders) = (
+            &mut self.live,
+            &self.map,
+            &self.lent,
+            &mut self.ticker_orders,
+        );
         let mut read = 0usize;
         let mut write = 0usize;
         Arc::make_mut(&mut self.tickers).retain(|(p, slot)| {
             let order = orders[read];
             read += 1;
             let mine = live.get(p) == Some(slot);
-            if mine && !map.contains_key(p) {
+            if mine && !map.contains_key(p) && !lent.contains(p) {
                 live.remove(p);
             }
-            let keep = mine && map.contains_key(p);
+            // A lent block entity is in a region's map, not this one: its slot stays.
+            let keep = mine && (map.contains_key(p) || lent.contains(p));
             if keep {
                 orders[write] = order;
                 write += 1;
@@ -1712,6 +1958,114 @@ mod tests {
         let mut another = level();
         another.insert(p, hopper());
         assert_ne!(b.generation(&p), another.generation(&p));
+    }
+
+    /// A region's block entities go out with their slots and come back with the slots its tick made and freed.
+    #[test]
+    fn lent_block_entities_come_back_with_their_slot_changes() {
+        let mut b = level();
+        let states: HashMap<Pos, u32> = [((1, 64, 1), 1), ((17, 64, 1), 1)].into_iter().collect();
+        for pos in states.keys() {
+            b.insert(*pos, hopper());
+        }
+        assert_eq!(order(&mut b, &states).len(), 2);
+        // Two regions: chunk 0 and chunk 1.
+        let mut parts = b.lend(2, |p| Some((p.0 >> 4) as usize), None);
+        assert!(b.is_empty());
+        assert_eq!(parts[0].len(), 1);
+        assert_eq!(order(&mut parts[1], &states), vec![(17, 64, 1)]);
+        // Region 0's tick removes its block entity and region 1's places another.
+        parts[0].remove(&(1, 64, 1));
+        parts[1].insert((18, 64, 2), hopper());
+        for part in parts {
+            b.take_back(part);
+        }
+        let now: HashMap<Pos, u32> = [((17, 64, 1), 1), ((18, 64, 2), 1)].into_iter().collect();
+        let mut got = order(&mut b, &now);
+        got.sort();
+        assert_eq!(got, vec![(17, 64, 1), (18, 64, 2)]);
+        assert_eq!(b.len(), 2);
+    }
+
+    /// A region that absorbs another (a merge) takes its block entities with their slots, the ones it was lent
+    /// with included, and the level gets them back from the absorber whichever region goes home first.
+    #[test]
+    fn a_region_absorbed_by_another_hands_over_the_slots_it_was_lent() {
+        let (a, b) = ((1, 64, 1), (17, 64, 1));
+        let states: HashMap<Pos, u32> = [(a, 1), (b, 1)].into_iter().collect();
+        let mut level = level();
+        level.insert(a, hopper());
+        level.insert(b, hopper());
+        assert_eq!(order(&mut level, &states).len(), 2);
+        let mut parts = level.lend(2, |p| Some((p.0 >> 4) as usize), None);
+        let absorbed = parts.pop().unwrap();
+        let mut absorber = parts.pop().unwrap();
+        absorber.take_back(absorbed);
+        let mut got = order(&mut absorber, &states);
+        got.sort();
+        assert_eq!(
+            got,
+            [a, b],
+            "the absorber ticks the absorbed region's block entity"
+        );
+        assert!(
+            absorber
+                .tickers(|p| states[&p])
+                .iter()
+                .all(|t| absorber.is_live(*t))
+        );
+        // The absorber goes home: the level holds both, each with one live slot, and lends nothing out any more.
+        level.take_back(absorber);
+        assert!(level.lent.is_empty(), "no position stays lent");
+        let mut got = order(&mut level, &states);
+        got.sort();
+        assert_eq!(got, [a, b]);
+        assert!(
+            level
+                .tickers(|p| states[&p])
+                .iter()
+                .all(|t| level.is_live(*t))
+        );
+    }
+
+    /// A lend scoped to some chunks finds their block entities by chunk and lends what the whole walk would.
+    #[test]
+    fn a_scoped_lend_takes_the_block_entities_of_its_chunks() {
+        let (mine, also, other) = ((1, 64, 1), (2, 70, 3), (17, 64, 1));
+        let mut b = level();
+        for pos in [mine, also, other] {
+            b.insert(pos, hopper());
+        }
+        let region = |p: Pos| (p.0 >> 4 == 0).then_some(0);
+        // The scope names chunk 0 and a chunk that holds nothing.
+        let mut parts = b.lend(1, region, Some(&[(0, 0), (9, 9)]));
+        assert_eq!(parts[0].len(), 2);
+        assert!(parts[0].get(&mine).is_some() && parts[0].get(&also).is_some());
+        assert_eq!(b.len(), 1);
+        assert!(b.get(&other).is_some());
+        b.take_back(parts.remove(0));
+        assert_eq!(b.len(), 3);
+    }
+
+    /// A sweep of the level's ticking list, set off by another removal while a region holds block entities, keeps
+    /// the lent ones' slots.
+    #[test]
+    fn a_sweep_keeps_the_slots_of_lent_block_entities() {
+        let mut b = level();
+        let (lent, other) = ((1, 64, 1), (-17, 64, 1));
+        let states: HashMap<Pos, u32> = [(lent, 1), (other, 1)].into_iter().collect();
+        b.insert(lent, hopper());
+        b.insert(other, hopper());
+        assert_eq!(order(&mut b, &states).len(), 2);
+        // Only chunk 0 is lent; another block entity is removed and the list swept.
+        let mut parts = b.lend(1, |p| (p.0 >> 4 == 0).then_some(0), None);
+        b.remove(&other);
+        let swept = b.tickers(|p| states.get(&p).copied().unwrap_or(0));
+        assert_eq!(swept.iter().map(|(p, _)| *p).collect::<Vec<_>>(), [lent]);
+        b.take_back(parts.remove(0));
+        assert_eq!(order(&mut b, &states), [lent]);
+        let slot = b.tickers(|p| states.get(&p).copied().unwrap_or(0))[0];
+        assert!(b.is_live(slot));
     }
 
     /// Unloading a chunk removes its block entities and leaves the others'

@@ -132,7 +132,11 @@ impl Game<'_> {
     /// equipment, effects and health only as far as it draws them. API 382.
     pub(super) fn living(&self, entity: EntityRef) -> Option<LivingRef> {
         let living = LivingRef::new(entity);
-        self.native_living_read_target(living).map(|_| living)
+        match self.native_living_read_target(living) {
+            Some(_) => Some(living),
+            // A player another region holds: their health reads from the roster.
+            None => self.far_entity(entity).map(|_| living),
+        }
     }
     /// What a living handle names for a read that works on both sides: the
     /// server's entity, or on a client the local player (`Minecraft.player`),
@@ -555,7 +559,10 @@ impl Game<'_> {
     /// resolves: the hub is out for their action, and other players'
     /// handles read `None` until it is back.
     pub(super) fn living_health(&self, living: LivingRef) -> Option<f32> {
-        match self.native_living_read_target(living)? {
+        let Some(target) = self.native_living_read_target(living) else {
+            return Some(self.far_entity(living.entity())?.place?.health);
+        };
+        match target {
             Target::Player => Some(self.player.as_ref()?.health.health()),
             Target::Guest(conn) => Some(self.command_guest(conn)?.health),
             Target::Mob(id) => self

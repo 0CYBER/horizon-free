@@ -1,8 +1,28 @@
-//! The delayed tasks mods scheduled in the running world (`schedule_task`): a queue counted in
-//! server ticks, owned by the world's lifecycle and dropped with it.
+//! The delayed tasks mods scheduled in the running world (`schedule_task`, `schedule_entity_task`,
+//! `schedule_chunk_task`): one queue counted in the global tick's ticks, owned by the world's lifecycle and
+//! dropped with it. With regions on (docs/hosting.md), every game of the server shares it: a global task runs
+//! on the server's thread, an entity's in whichever game holds the entity when it comes due, a chunk's in the
+//! game that owns the chunk then.
 
+use super::Dim;
 use mod_api::{MAX_PENDING_TASKS, ScheduleError, TaskId};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// Where a task runs when it comes due.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TaskPlace {
+    /// The global tick: the server's thread, at the start of its tick.
+    Global,
+    /// The game that holds the entity with this UUID, at the start of its tick.
+    Entity(u128),
+    /// The game that owns this chunk of the level, at the start of its tick.
+    Chunk(Dim, (i32, i32)),
+}
+
+/// Ticks past its due tick an entity's task waits for a game that holds the entity before it is dropped: the
+/// entity left the server, died, or sits in a level nobody ticks. Five seconds, as the regions' own entity tasks.
+pub(super) const ENTITY_TASK_WAIT: u64 = 100;
 
 /// What a due task hands back: its id, the owning mod's `[mod] id` and the mod's token.
 pub(super) type DueTask = (TaskId, &'static str, u64);
@@ -32,7 +52,7 @@ pub(super) struct ScheduledTasks {
     now: u64,
     next_id: u64,
     /// Waiting tasks by due tick, then id (the order they were scheduled).
-    queue: BTreeMap<(u64, u64), (&'static str, u64)>,
+    queue: BTreeMap<(u64, u64), (&'static str, u64, TaskPlace)>,
     /// Each waiting task's due tick, to find it again on cancel.
     due: HashMap<u64, u64>,
     /// How many tasks each mod has waiting.
@@ -47,6 +67,17 @@ impl ScheduledTasks {
         delay_ticks: u32,
         token: u64,
     ) -> Result<TaskId, ScheduleError> {
+        self.schedule_at(owner, delay_ticks, token, TaskPlace::Global)
+    }
+
+    /// [`Self::schedule`] for a task that runs at `place`.
+    pub(super) fn schedule_at(
+        &mut self,
+        owner: Option<&'static str>,
+        delay_ticks: u32,
+        token: u64,
+        place: TaskPlace,
+    ) -> Result<TaskId, ScheduleError> {
         let owner = owner.ok_or(ScheduleError::NotInMod)?;
         let waiting = self.pending.entry(owner).or_insert(0);
         if *waiting >= MAX_PENDING_TASKS {
@@ -56,7 +87,7 @@ impl ScheduledTasks {
         self.next_id += 1;
         let id = self.next_id;
         let due = self.now.saturating_add(u64::from(delay_ticks.max(1)));
-        self.queue.insert((due, id), (owner, token));
+        self.queue.insert((due, id), (owner, token, place));
         self.due.insert(id, due);
         Ok(TaskId(id))
     }
@@ -83,16 +114,43 @@ impl ScheduledTasks {
     /// time, so a task whose hook panics leaves the rest queued. A task scheduled while others
     /// run is due on a later tick.
     pub(super) fn pop_due(&mut self) -> Option<DueTask> {
-        let (&(due, id), _) = self.queue.first_key_value()?;
-        if due > self.now {
-            return None;
-        }
-        let (owner, token) = self.queue.remove(&(due, id))?;
+        self.pop_due_where(|place| *place == TaskPlace::Global)
+    }
+
+    /// [`Self::pop_due`] among the tasks whose place `take` says the asking game holds.
+    pub(super) fn pop_due_where(&mut self, take: impl Fn(&TaskPlace) -> bool) -> Option<DueTask> {
+        let (due, id) = self
+            .queue
+            .range(..=(self.now, u64::MAX))
+            .find(|(_, task)| take(&task.2))
+            .map(|(&key, _)| key)?;
+        let (owner, token, _) = self.queue.remove(&(due, id))?;
         self.due.remove(&id);
         if let Some(waiting) = self.pending.get_mut(owner) {
             *waiting -= 1;
         }
         Some((TaskId(id), owner, token))
+    }
+
+    /// Whether any task is due that is not the global tick's: a region game looks for its own only then.
+    pub(super) fn has_placed_due(&self) -> bool {
+        self.queue
+            .range(..=(self.now, u64::MAX))
+            .any(|(_, task)| task.2 != TaskPlace::Global)
+    }
+
+    /// Drops the entity tasks [`ENTITY_TASK_WAIT`] ticks past their due tick: no game held their entity.
+    pub(super) fn drop_unheld(&mut self) {
+        let limit = self.now.saturating_sub(ENTITY_TASK_WAIT);
+        let stale: Vec<(u64, u64)> = self
+            .queue
+            .range(..(limit, 0))
+            .filter(|(_, task)| matches!(task.2, TaskPlace::Entity(_)))
+            .map(|(&key, _)| key)
+            .collect();
+        for (due, id) in stale {
+            self.remove(due, id);
+        }
     }
 
     /// The world closed or opened: nothing carries over.
@@ -101,12 +159,62 @@ impl ScheduledTasks {
     }
 
     fn remove(&mut self, due: u64, id: u64) {
-        if let Some((owner, _)) = self.queue.remove(&(due, id))
+        if let Some((owner, ..)) = self.queue.remove(&(due, id))
             && let Some(waiting) = self.pending.get_mut(owner)
         {
             *waiting -= 1;
         }
         self.due.remove(&id);
+    }
+}
+
+/// The queue as every game of a server holds it: a region game shares the server game's (`share_world_from`).
+#[derive(Clone, Default)]
+pub(super) struct SharedTasks(Arc<Mutex<ScheduledTasks>>);
+
+impl SharedTasks {
+    pub(super) fn lock(&self) -> MutexGuard<'_, ScheduledTasks> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    pub(super) fn schedule(
+        &self,
+        owner: Option<&'static str>,
+        delay_ticks: u32,
+        token: u64,
+    ) -> Result<TaskId, ScheduleError> {
+        self.lock().schedule(owner, delay_ticks, token)
+    }
+    pub(super) fn schedule_at(
+        &self,
+        owner: Option<&'static str>,
+        delay_ticks: u32,
+        token: u64,
+        place: TaskPlace,
+    ) -> Result<TaskId, ScheduleError> {
+        self.lock().schedule_at(owner, delay_ticks, token, place)
+    }
+    pub(super) fn cancel(&self, owner: Option<&'static str>, id: TaskId) -> bool {
+        self.lock().cancel(owner, id)
+    }
+    pub(super) fn begin_tick(&self) {
+        self.lock().begin_tick();
+    }
+    pub(super) fn pop_due(&self) -> Option<DueTask> {
+        self.lock().pop_due()
+    }
+    pub(super) fn pop_due_where(&self, take: impl Fn(&TaskPlace) -> bool) -> Option<DueTask> {
+        self.lock().pop_due_where(take)
+    }
+    pub(super) fn has_placed_due(&self) -> bool {
+        self.lock().has_placed_due()
+    }
+    pub(super) fn drop_unheld(&self) {
+        self.lock().drop_unheld();
+    }
+    pub(super) fn clear(&self) {
+        self.lock().clear();
     }
 }
 
@@ -203,6 +311,32 @@ mod tests {
         let mut tasks = ScheduledTasks::default();
         tasks.schedule(A, u32::MAX, 1).unwrap();
         assert!(advance(&mut tasks).is_empty());
+    }
+
+    #[test]
+    fn a_placed_task_runs_only_where_its_place_is_held_and_an_unheld_entitys_is_dropped() {
+        let mut tasks = ScheduledTasks::default();
+        let alex = TaskPlace::Entity(7);
+        let chunk = TaskPlace::Chunk(Dim::Nether, (3, -2));
+        tasks.schedule_at(A, 1, 1, alex).unwrap();
+        tasks.schedule_at(A, 1, 2, chunk).unwrap();
+        tasks.schedule(A, 1, 3).unwrap();
+        tasks.begin_tick();
+        // The global tick takes only its own; a game that holds the chunk takes the chunk's.
+        assert_eq!(tasks.pop_due().map(|t| t.2), Some(3));
+        assert!(tasks.pop_due().is_none());
+        assert!(tasks.has_placed_due());
+        assert_eq!(tasks.pop_due_where(|p| *p == chunk).map(|t| t.2), Some(2));
+        // Nobody holds Alex: the task waits, then is dropped.
+        for _ in 0..ENTITY_TASK_WAIT {
+            tasks.begin_tick();
+            tasks.drop_unheld();
+        }
+        assert!(tasks.has_placed_due());
+        tasks.begin_tick();
+        tasks.drop_unheld();
+        assert!(!tasks.has_placed_due());
+        assert!(tasks.pop_due_where(|_| true).is_none());
     }
 
     #[test]

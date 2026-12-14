@@ -1,0 +1,2 @@
+# A mod takes a stack from one inventory and gives it to another (the halves of a move between regions); a player another region holds is Elsewhere.
+horizon-client game::native_player_inventory_tests::a_stack_is_taken_from_one_player_and_given_to_another_and_a_far_player_is_elsewhere lib daily resources

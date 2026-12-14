@@ -146,7 +146,7 @@ mod tests {
                 for _ in 0..16 {
                     game.update_map(map_id);
                 }
-                let map = game.maps.data.get(&map_id).unwrap();
+                let map = game.maps.data.get(map_id).unwrap();
                 let color_at = |x: i32, z: i32| {
                     let img_x = (x + 64) as usize;
                     let img_y = (z + 64) as usize;

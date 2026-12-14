@@ -196,42 +196,61 @@ pub enum ProvenanceRequester {
 
 impl Hub {
     pub fn set_provenance(&mut self, sink: Option<Arc<dyn Sink>>) {
-        self.provenance = sink.map(|sink| Box::new(ProvenanceHost::new(sink)));
+        self.provenance =
+            sink.map(|sink| Arc::new(std::sync::Mutex::new(ProvenanceHost::new(sink))));
     }
 
-    pub fn provenance(&self) -> Option<&dyn Sink> {
-        self.provenance.as_ref().map(|host| host.sink.as_ref())
+    /// The shared host itself, locked: the server's hub and its regions' hold the same one.
+    fn provenance_lock(&self) -> Option<std::sync::MutexGuard<'_, ProvenanceHost>> {
+        self.provenance.as_ref().map(|host| {
+            host.lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        })
+    }
+
+    pub fn provenance(&self) -> Option<Arc<dyn Sink>> {
+        self.provenance_lock().map(|host| host.sink.clone())
     }
 
     /// The ledger itself, for a stop that marks it clean after the hub is gone.
     pub fn provenance_sink(&self) -> Option<Arc<dyn Sink>> {
-        self.provenance.as_ref().map(|host| host.sink.clone())
+        self.provenance()
     }
 
     pub fn provenance_on(&self) -> bool {
         self.provenance.is_some()
     }
 
-    pub fn provenance_host(&self) -> Option<&ProvenanceHost> {
-        self.provenance.as_deref()
+    pub fn provenance_host(&self) -> Option<std::sync::MutexGuard<'_, ProvenanceHost>> {
+        self.provenance_lock()
     }
 
-    pub fn provenance_host_mut(&mut self) -> Option<&mut ProvenanceHost> {
-        self.provenance.as_deref_mut()
+    /// The shared host itself, for a caller that locks it per use instead of holding the guard
+    /// across its work (`MintHost` in the game): the server's and its regions' one host.
+    pub fn provenance_shared(&self) -> Option<Arc<std::sync::Mutex<ProvenanceHost>>> {
+        self.provenance.clone()
+    }
+
+    pub fn provenance_host_mut(&mut self) -> Option<std::sync::MutexGuard<'_, ProvenanceHost>> {
+        self.provenance_lock()
     }
 
     pub fn provenance_parts(
         &mut self,
     ) -> (
         &mut super::guest_list::GuestList,
-        Option<&mut ProvenanceHost>,
+        Option<std::sync::MutexGuard<'_, ProvenanceHost>>,
     ) {
-        (&mut self.guests, self.provenance.as_deref_mut())
+        // The guard borrows `self.provenance` shared, the guests mutably: disjoint fields.
+        let host = self
+            .provenance
+            .as_ref()
+            .map(|h| h.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+        (&mut self.guests, host)
     }
 
     pub fn quarantine_enabled(&self) -> bool {
-        self.provenance
-            .as_ref()
+        self.provenance_lock()
             .is_some_and(|host| host.policy.quarantine)
     }
 
@@ -240,7 +259,10 @@ impl Hub {
         requester: ProvenanceRequester,
         query: &Query,
     ) -> Option<Report> {
-        let host = self.provenance.as_mut()?;
+        let shared = self.provenance.clone()?;
+        let mut host = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let now = Instant::now();
         host.expire_reports(now);
         if matches!(query, Query::Trace(_)) && host.pending_reports.len() >= MAX_PENDING_REPORTS {
@@ -263,9 +285,12 @@ impl Hub {
     }
 
     pub fn drain_provenance_reports(&mut self, mut console: impl FnMut(&str)) {
-        let Some(host) = self.provenance.as_mut() else {
+        let Some(shared) = self.provenance.clone() else {
             return;
         };
+        let mut host = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         host.expire_reports(Instant::now());
         if host.pending_reports.is_empty() {
             return;
@@ -323,9 +348,12 @@ impl Hub {
 
     pub fn drain_provenance_alerts(&mut self) {
         use horizon_core::nbt::Tag;
-        let Some(host) = self.provenance.as_mut() else {
+        let Some(shared) = self.provenance.clone() else {
             return;
         };
+        let mut host = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         host.refresh_standing();
         let sink = host.sink.as_ref();
         let mut alerts = Vec::new();
@@ -355,7 +383,10 @@ impl Hub {
         index: usize,
         max_stack: &dyn Fn(&ItemStack) -> u32,
     ) -> Option<Vec<Held>> {
-        let host = self.provenance.as_ref()?;
+        let shared = self.provenance.clone()?;
+        let host = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut view = host.snapshot(max_stack);
         self.guests
             .update(index, |guest| view.player(guest, true, true));
@@ -363,7 +394,7 @@ impl Hub {
     }
 
     pub fn mark_provenance_mod_write(&mut self, uuid: u128) {
-        if let Some(host) = self.provenance.as_mut() {
+        if let Some(mut host) = self.provenance_lock() {
             host.mod_writes.insert(uuid);
         }
     }
@@ -380,7 +411,7 @@ impl Hub {
     pub fn provenance_turn(&mut self, index: usize, max_stack: &dyn Fn(&ItemStack) -> u32) {
         let uuid = self.guests[index].uuid;
         if !self.provenance_turn_pending(index) {
-            if let Some(host) = self.provenance.as_mut()
+            if let Some(mut host) = self.provenance_lock()
                 && self.guests[index]
                     .provenance_observation
                     .as_ref()
@@ -390,9 +421,12 @@ impl Hub {
             }
             return;
         }
-        let Some(host) = self.provenance.as_mut() else {
+        let Some(shared) = self.provenance.clone() else {
             return;
         };
+        let mut host = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mod_write = host.mod_writes.remove(&uuid);
         let mut view = host.hygiene_and_collect(max_stack);
         let actor = self.guests.update(index, |guest| {
@@ -450,9 +484,12 @@ impl Hub {
         mint: MintSource,
         mut visit: impl FnMut(&mut View<'_>),
     ) {
-        let Some(host) = self.provenance.as_mut() else {
+        let Some(shared) = self.provenance.clone() else {
             return;
         };
+        let mut host = shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mod_write = host.mod_writes.remove(&self.guests[index].uuid);
         let (cause, by, closed) = if mod_write {
             (Cause::ModWrite, Some(Actor::Mod), false)

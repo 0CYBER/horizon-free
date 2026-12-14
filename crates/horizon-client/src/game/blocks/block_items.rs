@@ -345,7 +345,7 @@ impl Game<'_> {
         }
         let Some(lan) = self.lan.as_mut() else { return };
         let tick = lan.hub.ticks;
-        let Some(observer) = lan.hub.provenance_host_mut() else {
+        let Some(mut observer) = lan.hub.provenance_host_mut() else {
             return;
         };
         let Some(entity) = self.world.block_entities.get_mut(&key) else {

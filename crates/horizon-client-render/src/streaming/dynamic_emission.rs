@@ -9,10 +9,12 @@ use crate::{
 /// Whether the 3x3 a light job for (x, z) reads is all there: every
 /// neighbour a finished column whose `dynamic_light` cells are asked, or a
 /// decorated proto chunk past the area (the last FULL ring lights against
-/// neighbours at FEATURES, as `Streaming::light_region` reads them).
+/// neighbours at FEATURES, as `Streaming::light_region` reads them), or ground a region's streamer does not
+/// own (`foreign`), which `light_region` stands an empty column in for.
 pub(super) fn light_region_ready(
     world: &World,
     in_range: impl Fn(i32, i32) -> bool,
+    foreign: impl Fn(i32, i32) -> bool,
     decorated: &FxHashSet<(i32, i32)>,
     protos: &FxHashMap<(i32, i32), Option<Proto>>,
     x: i32,
@@ -22,6 +24,7 @@ pub(super) fn light_region_ready(
         for dx in 0..3 {
             let n = (x + dx - 1, z + dz - 1);
             if world.chunks.get(&n).is_some_and(|c| !c.dynamic_pending)
+                || (!world.chunks.contains_key(&n) && foreign(n.0, n.1))
                 || (!in_range(n.0, n.1)
                     && decorated.contains(&n)
                     && matches!(protos.get(&n), Some(Some(_))))
@@ -54,7 +57,9 @@ mod tests {
         }
         let none = FxHashSet::default();
         let protos = FxHashMap::default();
-        let ready = |world: &World| light_region_ready(world, |_, _| true, &none, &protos, 0, 0);
+        let ready = |world: &World| {
+            light_region_ready(world, |_, _| true, |_, _| false, &none, &protos, 0, 0)
+        };
         assert!(ready(&world));
         let corner = world.chunks.get_mut(&(1, 1)).unwrap();
         Arc::make_mut(corner).dynamic_pending = true;

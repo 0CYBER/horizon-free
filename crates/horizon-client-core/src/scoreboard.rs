@@ -11,6 +11,9 @@ use horizon_core::nbt::Tag;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+#[path = "scoreboard_sync.rs"]
+pub mod sync;
+
 /// A text component in its JSON form (what `ComponentSerialization` holds).
 pub type Comp = Value;
 

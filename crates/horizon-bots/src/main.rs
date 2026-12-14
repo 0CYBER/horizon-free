@@ -28,9 +28,13 @@
 //! A teleport that lands more than 64 blocks from both the bot and the spot its walk centres on isn't a pull-back:
 //! the server moved the bot (a /tp, as `tools/server_bench.py --spread` sends), and it walks around where it
 //! landed from then on.
+//! `pulls` (src/pulls.rs) tells the pull-backs apart: `early` (within 10 s of the join or a respawn), `repeat` (the same wall
+//! again within 2 s: a bot can't see blocks) and `isolated` (the ones to look into), `jump` (the server had the bot more than
+//! 2 blocks from where its last move said it was) and `deaths_early` (within 30 s of the join or a respawn).
 
 //! The report also has wire bytes in and out (`bytes_in`, `bytes_out`, per bot and in total, after
 //! compression) and join-time percentiles (`join_time`: p50, p99 and max in milliseconds).
+#![recursion_limit = "256"]
 
 use horizon_protocol::{
     PROTOCOL_VERSION,
@@ -49,6 +53,7 @@ use horizon_protocol::{
 use serde_json::json;
 mod build;
 mod far;
+mod pulls;
 mod survive;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -72,6 +77,9 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
                          into or out of a chest, chats and sends /msg to another bot (--build-rate...).
                          fight needs gamemode=survival, force-gamemode=true and allow-flight=true.
                          stand: stays on the ground where the server puts it (/tp), for a survival test.
+                         roam: as stand, but walks to random points 8 to 48 blocks from where the server put it
+                         (survival, allow-flight=true; the report counts the moves the server refused).
+                         Every bot answers a death (SetHealth 0) with a respawn request, whatever it does.
                          survive: walk, build, craft and move items in provisioned survival plots.
   --survive-at X,Y,Z     feet of plot 0. Plots are spaced 8 blocks apart in rows of five.
                          Teleport bots to their plot, place a floor below and a chest at X+1,Y,Z.
@@ -91,6 +99,8 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
   --ack-mode MODE        chunk batch feedback: vanilla (default) or 64 (fixed chunks per tick);
                          one ACK per completed batch; use explore for a controlled pacing test
   --flood N              packets a tick for the flood behaviours; default 100
+  --say-every N          each bot says a line in chat every N ticks (its own phase), whatever it does;
+                         default 0, never
   --attack NAME          attack the player NAME twice a second, from wherever the bot is (a reach test),
                          swinging after each attack as vanilla's client does. NAME,NAME...: each of them
                          in the same tick (a multi-target kill aura, for the anticheat's tests);
@@ -100,6 +110,11 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
   --attack-rounds N      stop after N rounds of attacks (each hits every target seen so far once);
                          default no limit
   --no-swing             attack without swinging (a kill aura hiding its swing, for the anticheat's tests)
+  --stdin-stop           end the run, with its report, when a line `stop` arrives on standard input (a bench that
+                         starts its measure window once the bots hold their chunks)
+  --no-respawn           stay dead: no respawn request at SetHealth 0 (a player left on the death screen)
+  --run TICK:COMMAND     a command (no slash) each bot types TICK ticks after joining, as a player does; repeat
+                         the flag for more (the command runs as that player, not on the console)
   --no-loaded            never say the level is loaded (ServerboundPlayerLoadedPacket): a vanilla server
                          ignores the player's moves and actions for its first 3 seconds
   --no-read              stop reading from the server once spawned (a client that lets the
@@ -119,6 +134,8 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
                          other swing, landing it while falling: a critical hit, then a sweep from the
                          ground (give them swords); for PvP benches (crit and sweep particles)
   --name PREFIX          bot names: PREFIX0, PREFIX1...; default Bot
+  --first-index N        number the bots from N (PREFIXN, PREFIXN+1...); default 0: a second run of bots
+                         beside the first, with names of their own
   --brand B              the client brand sent in configuration (minecraft:brand); default none
   --far D                ask the server for far terrain out to D chunks, 1024 at most (horizon:lod, needs
                          --brand horizon and a server with horizon-lod-distance), as a Horizon client with
@@ -152,9 +169,15 @@ horizon-bots: load-test bots for a Minecraft Java Edition 26.3 server (offline m
 enum Behaviour {
     Idle,
     Stand,
+    /// Survival on foot: walks to random points near where the server put it, on the ground flag, holding its
+    /// height (so the server needs `allow-flight=true`, as for `fight`). Follows a respawn or a teleport.
+    Roam,
     Hotbar,
     Walk,
     Explore,
+    /// Flies to its own cell of a grid 320 blocks apart round the spawn, then stands still: players far enough
+    /// apart to be regions of their own.
+    Scatter,
     Fight,
     Build,
     Survive,
@@ -175,9 +198,11 @@ impl Behaviour {
         match self {
             Self::Idle => "idle",
             Self::Stand => "stand",
+            Self::Roam => "roam",
             Self::Hotbar => "hotbar",
             Self::Walk => "walk",
             Self::Explore => "explore",
+            Self::Scatter => "scatter",
             Self::Fight => "fight",
             Self::Build => "build",
             Self::Survive => "survive",
@@ -219,10 +244,18 @@ struct Options {
     /// --crits: fight bots alternate jumped critical hits and sweeps at a sword's cooldown.
     crits: bool,
     flood: usize,
+    /// --say-every: ticks between a bot's chat lines; 0 never.
+    chat_every: u64,
     /// None uses vanilla estimation; --ack-mode 64 requests a fixed rate.
     ack_rate: Option<f32>,
     no_read: bool,
     no_loaded: bool,
+    /// --no-respawn: a dead bot stays on the death screen.
+    no_respawn: bool,
+    /// --stdin-stop: a line `stop` on standard input ends the run.
+    stdin_stop: bool,
+    /// --run: (tick after joining, command) every bot types.
+    run: Vec<(u64, String)>,
     height: f64,
     ground: bool,
     /// --raw: (tick after joining, packet id, body).
@@ -232,6 +265,8 @@ struct Options {
     /// --click: the block to open, then the slot, button and click type in its window.
     click: Option<([i32; 3], i16, i8, i32)>,
     name: String,
+    /// --first-index: the number of the first bot's name.
+    first_index: usize,
     /// The `minecraft:brand` to send, if any.
     brand: Option<String>,
     report: Option<String>,
@@ -269,15 +304,20 @@ fn options() -> Result<Options, String> {
         no_swing: false,
         crits: false,
         flood: 100,
+        chat_every: 0,
         ack_rate: None,
         no_read: false,
         no_loaded: false,
+        no_respawn: false,
+        stdin_stop: false,
+        run: Vec::new(),
         height: 24.0,
         ground: false,
         raw: Vec::new(),
         give: Vec::new(),
         click: None,
         name: "Bot".into(),
+        first_index: 0,
         report: None,
         capture: None,
         brand: None,
@@ -305,6 +345,14 @@ fn options() -> Result<Options, String> {
         }
         if arg == "--crits" {
             o.crits = true;
+            continue;
+        }
+        if arg == "--stdin-stop" {
+            o.stdin_stop = true;
+            continue;
+        }
+        if arg == "--no-respawn" {
+            o.no_respawn = true;
             continue;
         }
         if arg == "--no-loaded" {
@@ -388,6 +436,7 @@ fn options() -> Result<Options, String> {
                 };
             }
             "--flood" => o.flood = value.parse().map_err(|_| number("packets a tick"))?,
+            "--say-every" => o.chat_every = value.parse().map_err(|_| number("ticks"))?,
             "--attack" => o.attack = Some(value),
             "--attack-after" => o.attack_after = value.parse().map_err(|_| number("seconds"))?,
             "--attack-rounds" => o.attack_rounds = value.parse().map_err(|_| number("a number"))?,
@@ -403,6 +452,7 @@ fn options() -> Result<Options, String> {
                     return Err(format!("--far {value}: at most {FAR_MAX} chunks"));
                 }
             }
+            "--first-index" => o.first_index = value.parse().map_err(|_| number("a number"))?,
             "--far-after" => o.far_after = value.parse().map_err(|_| number("seconds"))?,
             "--far-inflight" => {
                 o.far_inflight = value.parse().map_err(|_| number("1 or more"))?;
@@ -411,6 +461,14 @@ fn options() -> Result<Options, String> {
                 }
             }
             "--far-dump" => o.far_dump = Some(value),
+            "--run" => {
+                let (tick, command) = value
+                    .split_once(':')
+                    .ok_or_else(|| number("TICK:COMMAND"))?;
+                let tick = tick.parse().map_err(|_| number("TICK:COMMAND"))?;
+                o.run
+                    .push((tick, command.trim_start_matches('/').to_owned()));
+            }
             "--give" => {
                 for part in value.split(',') {
                     let n: Vec<&str> = part.split(':').collect();
@@ -469,6 +527,7 @@ fn options() -> Result<Options, String> {
         }
     }
     const BEHAVIOURS: &[&str] = &[
+        "scatter",
         "idle",
         "walk",
         "explore",
@@ -477,6 +536,7 @@ fn options() -> Result<Options, String> {
         "survive",
         "mixed",
         "stand",
+        "roam",
         "hotbar",
         "flood-move",
         "flood-acks",
@@ -515,6 +575,8 @@ struct Bot {
     forgotten: AtomicU64,
     /// Teleports after the spawn one that land near the bot or its anchor: the server refused a move.
     pulled_back: AtomicU64,
+    /// Those pull-backs by kind (early, repeat, isolated, jump) and the early deaths (src/pulls.rs).
+    pulls: pulls::Pulls,
     /// Ticks the bot couldn't move because it didn't hold its chunk yet.
     waited: AtomicU64,
     /// Attack packets sent (fight bots and --attack).
@@ -541,6 +603,15 @@ struct Bot {
     target: Mutex<Vec<(u128, Option<i32>)>>,
     /// The last SetHealth.
     health: Mutex<Option<f32>>,
+    /// The server's most recent cache centre. Movement is predicted and can be a chunk ahead.
+    cache_center: Mutex<Option<(i32, i32)>>,
+    /// The bot holds every chunk round the cache centre out to the view distance less one (checked once a
+    /// second): its view has loaded. The report's `ready` counts these.
+    ready: AtomicBool,
+    /// --no-respawn: the bot stays dead.
+    no_respawn: AtomicBool,
+    /// Respawn requests sent (SetHealth reached 0).
+    respawns: AtomicU64,
     survival: Option<Mutex<survive::State>>,
     /// --far: the far terrain it asks for.
     far: far::Far,
@@ -549,6 +620,14 @@ struct Bot {
 }
 
 impl Bot {
+    fn view_loaded(&self, here: (i32, i32), reach: i32) -> bool {
+        let (x, z) = lock(&self.cache_center).unwrap_or(here);
+        let held = lock(&self.held);
+        held.contains(&here)
+            && (-reach..=reach)
+                .all(|dx| (-reach..=reach).all(|dz| held.contains(&(x + dx, z + dz))))
+    }
+
     fn bytes_in(&self) -> u64 {
         self.counters
             .get()
@@ -1276,6 +1355,12 @@ fn read(
                 Ok(v) => send(raw(sb::PONG, |w| w.i32(v))),
                 Err(_) => Ok(()),
             },
+            cb::SET_CHUNK_CACHE_CENTER => {
+                if let (Ok(x), Ok(z)) = (r.varint(), r.varint()) {
+                    *lock(&bot.cache_center) = Some((x, z));
+                }
+                Ok(())
+            }
             cb::LEVEL_CHUNK_WITH_LIGHT => {
                 bot.chunks.fetch_add(1, Ordering::Relaxed);
                 if let (Ok(x), Ok(z)) = (r.i32(), r.i32()) {
@@ -1310,9 +1395,27 @@ fn read(
                 }
                 Ok(())
             }
+            cb::RESPAWN => {
+                // A new level (or a respawn): vanilla's client drops its chunks and the server sends them again.
+                *lock(&bot.cache_center) = None;
+                lock(&bot.held).clear();
+                bot.ready.store(false, Ordering::Relaxed);
+                Ok(())
+            }
             cb::SET_HEALTH => {
                 if let Ok(play::Clientbound::SetHealth(p)) = play::Clientbound::decode(id, &body) {
                     *lock(&bot.health) = Some(p.health);
+                    if wants_respawn(p.health) {
+                        bot.pulls.died();
+                    }
+                    if wants_respawn(p.health) && !bot.no_respawn.load(Ordering::Relaxed) {
+                        // The death screen's button: ServerboundClientCommandPacket, action 0.
+                        let _ = send(
+                            play::Serverbound::ClientCommand(play::ClientCommand { action: 0 })
+                                .encode(),
+                        );
+                        bot.respawns.fetch_add(1, Ordering::Relaxed);
+                    }
                 }
                 Ok(())
             }
@@ -1344,7 +1447,10 @@ fn read(
                     });
                     *at = Some(pos);
                     match anchor {
-                        None => anchor = Some(pos),
+                        None => {
+                            anchor = Some(pos);
+                            bot.pulls.begin_life();
+                        }
                         Some(old) => {
                             let last = lock(&bot.sent).unwrap_or(old);
                             if let Some(new) = re_anchor(old, last, pos) {
@@ -1353,6 +1459,7 @@ fn read(
                                 *lock(&bot.moved) = Some(new);
                             } else {
                                 bot.pulled_back.fetch_add(1, Ordering::Relaxed);
+                                bot.pulls.note(pulls::sideways(last, pos));
                             }
                         }
                     }
@@ -1436,7 +1543,7 @@ fn run_bot(
     bot: Arc<Bot>,
     until: Arc<Mutex<Option<Instant>>>,
 ) {
-    let name = format!("{}{index}", o.name);
+    let name = format!("{}{}", o.name, index + o.first_index);
     let asked = Instant::now();
     let connection = match join(&o, &name, &bot.far) {
         Ok(c) => c,
@@ -1454,6 +1561,7 @@ fn run_bot(
         .flat_map(|names| names.split(','))
         .map(|name| (target_uuid(name), None))
         .collect();
+    bot.no_respawn.store(o.no_respawn, Ordering::Relaxed);
     bot.online.store(true, Ordering::SeqCst);
     {
         let (writer, bot) = (writer.clone(), bot.clone());
@@ -1534,7 +1642,7 @@ fn run_bot(
         .map(|base| survive::Survival::new(base, index, &mut random));
     let mut pos = spawn;
     // Fight bots stay at their spawn height; the others climb to fly above the terrain.
-    let cruise = if behaviour == Behaviour::Fight {
+    let cruise = if matches!(behaviour, Behaviour::Fight | Behaviour::Roam) {
         spawn[1]
     } else {
         spawn[1] + o.height
@@ -1546,6 +1654,7 @@ fn run_bot(
     let heading = random.unit() * std::f64::consts::TAU;
     let mut explored = 0.0_f64;
     let mut target = pos;
+    let mut home = spawn;
     let (mut hotbar_deadline, mut hotbar_step) = (None, 0usize);
     let mut next = Instant::now();
     let (joined, mut tick) = (Instant::now(), 0u64);
@@ -1556,6 +1665,15 @@ fn run_bot(
         // A teleport from the server wins over where the bot thought it was. One that moved it far makes where
         // it landed the walk's centre, and its target, so the bot walks around there.
         if let Some(at) = lock(&bot.teleport).take() {
+            // A roam bot walks about wherever it was put last (a respawn is far from where it died).
+            // A roam bot that was pulled back (a wall in its way) picks another goal: the same one would
+            // push it into the same wall every tick.
+            if behaviour == Behaviour::Roam {
+                if distance(at, pos) > 32.0 {
+                    home = at;
+                }
+                target = at;
+            }
             pos = at;
             if let Some(moved) = lock(&bot.moved).take() {
                 spawn = moved;
@@ -1563,6 +1681,11 @@ fn run_bot(
             }
         }
         let here = ((pos[0].floor() as i32) >> 4, (pos[2].floor() as i32) >> 4);
+        if tick % 20 == 0 {
+            let reach = i32::from(o.view_distance).max(2) - 1;
+            let complete = bot.view_loaded(here, reach);
+            bot.ready.store(complete, Ordering::Relaxed);
+        }
         // The abusive client doesn't wait for its chunk, as a real client must.
         let mut survival_move = false;
         if bot.configuring.load(Ordering::SeqCst) {
@@ -1629,6 +1752,19 @@ fn run_bot(
         } else {
             match behaviour {
                 Behaviour::Idle | Behaviour::Stand | Behaviour::Hotbar | Behaviour::Survive => {}
+                Behaviour::Scatter => {
+                    let goal = [
+                        spawn[0] + ((index % 13) as f64 - 6.0) * 320.0,
+                        spawn[2] + ((index / 13) as f64 - 6.0) * 320.0,
+                    ];
+                    let (dx, dz) = (goal[0] - pos[0], goal[1] - pos[2]);
+                    let left = dx.hypot(dz);
+                    if left > 1.0 {
+                        let step = (o.explore_speed / 20.0).min(left);
+                        pos[0] += dx / left * step;
+                        pos[2] += dz / left * step;
+                    }
+                }
                 Behaviour::Build => {
                     if let Some(builder) = &mut builder {
                         for body in builder.tick(&mut pos, spawn, cruise, &mut sequence, &bot.build)
@@ -1638,6 +1774,11 @@ fn run_bot(
                     }
                 }
                 Behaviour::Walk => walk_step(&mut pos, &mut target, spawn, cruise, &mut random),
+                Behaviour::Roam => {
+                    // On the ground the server chose: the height it gave, which a step leaves alone.
+                    let height = pos[1];
+                    walk_step(&mut pos, &mut target, home, height, &mut random);
+                }
                 Behaviour::Fight => {
                     let near = lock(&bot.entities).nearest(pos, o.pvp, &bots);
                     if let Some(near) = near {
@@ -1734,6 +1875,16 @@ fn run_bot(
                 );
             }
         }
+        for (at, command) in &o.run {
+            if *at == tick {
+                send(
+                    play::Serverbound::ChatCommand(play::ChatCommand {
+                        command: command.clone(),
+                    })
+                    .encode(),
+                );
+            }
+        }
         for (at, id, body) in &o.raw {
             if *at == tick {
                 send(raw(*id, |w| w.bytes(body)));
@@ -1745,6 +1896,25 @@ fn run_bot(
             if let Some(body) = costly(behaviour, i, sequence, pos, &mut random) {
                 send(body);
             }
+        }
+        if o.chat_every > 0 && tick % o.chat_every == index as u64 % o.chat_every {
+            // An unsigned line: the server needs no profile key for it, and a last-seen update of nothing.
+            send(
+                play::Serverbound::Chat(play::Chat {
+                    message: format!("bot {index} says {tick}"),
+                    timestamp: std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as i64),
+                    salt: 0,
+                    signature: None,
+                    last_seen: play::LastSeenUpdate {
+                        offset: 0,
+                        acknowledged: [0; 3],
+                        checksum: 0,
+                    },
+                })
+                .encode(),
+            );
         }
         if joined.elapsed().as_secs_f64() >= o.attack_after
             && tick % 10 == 0
@@ -1792,7 +1962,7 @@ fn run_bot(
                 flags: u8::from(
                     (matches!(
                         behaviour,
-                        Behaviour::Fight | Behaviour::Stand | Behaviour::Survive
+                        Behaviour::Fight | Behaviour::Stand | Behaviour::Roam | Behaviour::Survive
                     ) && !crits.airborne())
                         || o.ground,
                 ),
@@ -1819,6 +1989,14 @@ fn run_bot(
     lock(&writer).shutdown();
 }
 
+/// A SetHealth of 0 (or less) is a death: vanilla's client shows the death screen and a player respawns from it.
+fn wants_respawn(health: f32) -> bool {
+    health <= 0.0
+}
+
+/// A `stop` line arrived on standard input (--stdin-stop).
+static STOPPED: AtomicBool = AtomicBool::new(false);
+
 fn behaviour_of(mode: &str, index: usize) -> Behaviour {
     match mode {
         "idle" => Behaviour::Idle,
@@ -1826,6 +2004,8 @@ fn behaviour_of(mode: &str, index: usize) -> Behaviour {
         "hotbar" => Behaviour::Hotbar,
         "walk" => Behaviour::Walk,
         "explore" => Behaviour::Explore,
+        "scatter" => Behaviour::Scatter,
+        "roam" => Behaviour::Roam,
         "fight" => Behaviour::Fight,
         "build" => Behaviour::Build,
         "survive" => Behaviour::Survive,
@@ -1869,7 +2049,7 @@ fn main() {
     // The uuids of all bots, so that `--pvp false` leaves them alone.
     let bot_uuids: Arc<HashSet<u128>> = Arc::new(
         (0..o.bots)
-            .map(|i| offline_uuid(&format!("{}{i}", o.name)))
+            .map(|i| offline_uuid(&format!("{}{}", o.name, i + o.first_index)))
             .collect(),
     );
     let launcher = {
@@ -1888,6 +2068,19 @@ fn main() {
             handles
         })
     };
+    if o.stdin_stop {
+        let until = until.clone();
+        thread::spawn(move || {
+            for line in std::io::stdin().lines() {
+                if line.is_ok_and(|l| l.trim() == "stop") {
+                    *lock(&until) = Some(Instant::now());
+                    // The main loop sets the end once the first bot is in; keep it from moving this one.
+                    STOPPED.store(true, Ordering::SeqCst);
+                    return;
+                }
+            }
+        });
+    }
     // The run lasts --seconds after the first bot is in.
     let mut previous_chunks = 0;
     let mut first = None;
@@ -1904,7 +2097,9 @@ fn main() {
         let failed = bots.iter().filter(|b| lock(&b.error).is_some()).count();
         if first.is_none() && online > 0 {
             first = Some(Instant::now());
-            *lock(&until) = Some(Instant::now() + Duration::from_secs(o.seconds));
+            if !STOPPED.load(Ordering::SeqCst) {
+                *lock(&until) = Some(Instant::now() + Duration::from_secs(o.seconds));
+            }
         }
         let far_done = bots.iter().filter(|b| b.far.is_finished()).count();
         println!(
@@ -1923,6 +2118,8 @@ fn main() {
                 "attacks": total(|b| &b.attacks),
                 "block_changes": total(|b| &b.build.block_changes),
                 // Bots whose far plan is done: every tile asked for and answered.
+                // Bots that hold their whole view (the chunks round them out to the view distance less one).
+                "ready": bots.iter().filter(|b| b.ready.load(Ordering::Relaxed)).count(),
                 "far_done": far_done,
             })
         );
@@ -1961,8 +2158,10 @@ fn main() {
         "chunks": bots.iter().map(|b| b.chunks.load(Ordering::Relaxed)).sum::<u64>(),
         "resent": bots.iter().map(|b| b.resent.load(Ordering::Relaxed)).sum::<u64>(),
         "pulled_back": bots.iter().map(|b| b.pulled_back.load(Ordering::Relaxed)).sum::<u64>(),
+        "pulls": pulls::total(bots.iter().map(|b| &b.pulls)),
         "waited_ticks": bots.iter().map(|b| b.waited.load(Ordering::Relaxed)).sum::<u64>(),
         "attacks": bots.iter().map(|b| b.attacks.load(Ordering::Relaxed)).sum::<u64>(),
+        "respawns": bots.iter().map(|b| b.respawns.load(Ordering::Relaxed)).sum::<u64>(),
         "block_changes": bots.iter().map(|b| b.build.block_changes.load(Ordering::Relaxed)).sum::<u64>(),
         "chests_opened": bots.iter().map(|b| b.build.chests_opened.load(Ordering::Relaxed)).sum::<u64>(),
         "chat_lines": bots.iter().map(|b| b.build.chat_lines.load(Ordering::Relaxed)).sum::<u64>(),
@@ -1976,7 +2175,7 @@ fn main() {
                 .collect(),
         ),
         "per_bot": bots.iter().enumerate().map(|(i, b)| json!({
-            "name": format!("{}{i}", o.name),
+            "name": format!("{}{}", o.name, i + o.first_index),
             "behaviour": behaviour_of(&o.behaviour, i).name(),
             "joined_after_ms": b.joined_after_ms.load(Ordering::SeqCst),
             "bytes_in": b.bytes_in(),
@@ -1986,10 +2185,13 @@ fn main() {
             "resent": b.resent.load(Ordering::Relaxed),
             "forgotten": b.forgotten.load(Ordering::Relaxed),
             "pulled_back": b.pulled_back.load(Ordering::Relaxed),
+            "pulls": pulls::report(&b.pulls),
             "waited_ticks": b.waited.load(Ordering::Relaxed),
             "explore_complete": b.explore_complete.load(Ordering::Relaxed),
             "error": *lock(&b.error),
             "attacks": b.attacks.load(Ordering::Relaxed),
+            "respawns": b.respawns.load(Ordering::Relaxed),
+            "ready": b.ready.load(Ordering::Relaxed),
             "block_changes": b.build.block_changes.load(Ordering::Relaxed),
             "health": *lock(&b.health),
             "far": (o.far > 0).then(|| b.far.report()),
@@ -2025,6 +2227,18 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_roaming_bot_checks_the_sent_view_even_while_predicting_a_step_across_its_edge() {
+        let bot = Bot::default();
+        *lock(&bot.cache_center) = Some((-2, 3));
+        lock(&bot.held).extend((-3..=-1).flat_map(|x| (2..=4).map(move |z| (x, z))));
+        assert!(bot.view_loaded((-1, 3), 1));
+        assert!(!bot.view_loaded((0, 3), 1));
+        lock(&bot.held).remove(&(-3, 4));
+        assert!(!bot.view_loaded((-1, 3), 1));
+    }
+
     use play::{
         AddEntity, Clientbound, MoveEntity, MoveEntityPos, RemoveEntities, SetEntityData, VecDelta,
     };
@@ -2136,6 +2350,84 @@ mod tests {
     #[test]
     fn vanilla_acks_remain_once_per_finished_batch() {
         check_chunk_acks(None);
+    }
+
+    /// A death (SetHealth 0) is answered with a respawn request (ClientCommand action 0); health above 0 is not.
+    #[test]
+    fn a_bot_respawns_when_its_health_reaches_zero() {
+        use horizon_protocol::connection::Pipe;
+        let (client, server) = Pipe::pair();
+        let (reader, writer) = Connection::local(client).split();
+        let mut server = Connection::local(server);
+        server
+            .reader
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let bot = Arc::new(Bot::default());
+        bot.online.store(true, Ordering::SeqCst);
+        let watched = bot.clone();
+        let handle = thread::spawn(move || {
+            read(
+                reader,
+                Arc::new(Mutex::new(writer)),
+                bot,
+                false,
+                None,
+                None,
+                None,
+            )
+        });
+        let set_health = |health: f32| {
+            play::Clientbound::SetHealth(play::SetHealth {
+                health,
+                food: 20,
+                saturation: 5.0,
+            })
+            .encode()
+        };
+        let pong = |server: &mut Connection, nonce: i32| {
+            server
+                .send(&raw(ids::play::clientbound::PING, |w| w.i32(nonce)))
+                .unwrap();
+        };
+        server.send(&set_health(7.0)).unwrap();
+        pong(&mut server, 1);
+        assert_eq!(server.recv().unwrap().0, ids::play::serverbound::PONG);
+        server.send(&set_health(0.0)).unwrap();
+        pong(&mut server, 2);
+        let (id, body) = server.recv().unwrap();
+        assert_eq!(id, ids::play::serverbound::CLIENT_COMMAND);
+        assert_eq!(Reader::new(&body).varint().unwrap(), 0, "action 0: respawn");
+        assert_eq!(server.recv().unwrap().0, ids::play::serverbound::PONG);
+        assert_eq!(watched.respawns.load(Ordering::Relaxed), 1);
+        server.writer.shutdown();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn every_listed_behaviour_has_its_own_name() {
+        for name in [
+            "idle",
+            "stand",
+            "roam",
+            "hotbar",
+            "walk",
+            "explore",
+            "scatter",
+            "fight",
+            "flood-move",
+            "flood-acks",
+            "flood-packets",
+            "flood-chunks",
+            "flood-use",
+            "flood-click",
+            "flood-suggest",
+            "flood-book",
+            "flood-sign",
+            "flood-recipe",
+        ] {
+            assert_eq!(behaviour_of(name, 0).name(), name, "--behaviour {name}");
+        }
     }
 
     fn feed(entities: &mut Entities, packet: &Clientbound) {

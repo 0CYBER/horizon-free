@@ -13,10 +13,6 @@ pub trait Hooks {
     ///
     /// Corner-based (`ScanArea`) structure size detection is NOT bounded by this
     /// hook.
-    #[hook(
-        side = "server",
-        contract = "replace",
-        out = "limit"
-    )]
+    #[hook(side = "server", contract = "replace", out = "limit")]
     fn structure_block_size_limit();
 }

@@ -855,6 +855,8 @@ impl Game<'_> {
             if let Some((Holder::Knot(_), _)) = holder {
                 self.forget_untied_knots();
             }
+            // A holder in another region: its region is asked where it stands (region_entities.rs).
+            let far = self.far_leash_waits(self.mobs[i].id);
             let m = &mut self.mobs[i];
             if let Some((h, player)) = holder {
                 if h == Holder::Player {
@@ -865,7 +867,7 @@ impl Game<'_> {
                 if let Holder::Knot(fence) = h {
                     self.tie_knot(fence);
                 }
-            } else if m.age > 100 {
+            } else if m.age > 100 && !far {
                 m.extra.leash_pending = None;
                 let at = [m.position.x, m.position.y, m.position.z];
                 self.drop_lead_item(at);

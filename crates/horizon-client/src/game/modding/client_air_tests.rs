@@ -49,5 +49,9 @@ fn air_after_ten_ticks(client_side: bool) -> i32 {
 fn a_client_copy_of_the_player_keeps_the_synced_air() {
     // The server's copy breathes: `increaseAirSupply`, 4 a tick.
     assert_eq!(air_after_ten_ticks(false), 40);
-    assert_eq!(air_after_ten_ticks(true), 0, "a client's copy refilled its air");
+    assert_eq!(
+        air_after_ten_ticks(true),
+        0,
+        "a client's copy refilled its air"
+    );
 }

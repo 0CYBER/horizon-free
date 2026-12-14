@@ -2,9 +2,9 @@
 //! the server sends after a use vanilla's client ran itself (a snowball's throw) matches what
 //! that client already holds, but one sent after a use it ran to no effect (a fire charge a
 //! plugin throws from the air) does not, and the hand dips.
+use super::tests::{connect_menu_test, spawn_menu_test};
 use crate::game::{Game, native_entity_refs::tests::with_game};
 use horizon_client::first_person::Hand;
-use super::tests::{connect_menu_test, spawn_menu_test};
 use horizon_protocol::{
     item::Stack,
     packets::play::{Clientbound as C, SetPlayerInventory},

@@ -621,8 +621,12 @@ mod tests {
                 .get("minecraft:hoglin")
                 .unwrap()
                 .clone();
-            game.mobs
-                .push(Mob::new(9001, piglin_kind.clone(), Vec3::new(0.0, 64.0, 0.0), 0.0));
+            game.mobs.push(Mob::new(
+                9001,
+                piglin_kind.clone(),
+                Vec3::new(0.0, 64.0, 0.0),
+                0.0,
+            ));
             game.mobs
                 .push(Mob::new(9002, hoglin_kind, Vec3::new(3.0, 64.0, 0.0), 0.0));
             game.mobs
@@ -640,7 +644,8 @@ mod tests {
                 .iter_mut()
                 .find(|m| m.id == 9001)
                 .unwrap()
-                .extra.ints[0] = 42;
+                .extra
+                .ints[0] = 42;
             alert(game);
             let recipient = game.mobs.iter().find(|m| m.id == 9001).unwrap();
             assert_eq!(recipient.ai.target, Some(Who::Mob(9002)));
@@ -654,7 +659,8 @@ mod tests {
                 .iter_mut()
                 .find(|m| m.id == 9001)
                 .unwrap()
-                .extra.ints[0] = 42;
+                .extra
+                .ints[0] = 42;
             alert(game);
             assert_eq!(
                 game.mobs.iter().find(|m| m.id == 9001).unwrap().extra.ints[0],
@@ -667,7 +673,8 @@ mod tests {
                 .iter_mut()
                 .find(|m| m.id == 9003)
                 .unwrap()
-                .extra.ints[0] = 42;
+                .extra
+                .ints[0] = 42;
             game.mobs
                 .iter_mut()
                 .find(|m| m.id == 9002)

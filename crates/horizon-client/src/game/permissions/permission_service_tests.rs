@@ -731,3 +731,26 @@ fn nobody_is_only_a_default_for_boolean_nodes() {
         Ok(())
     );
 }
+
+#[test]
+fn region_permissions_use_local_levels_and_preserve_failed_setup() {
+    let node = boolean("staff.log");
+    let mut server = ready(vec![(
+        node.clone(),
+        NodeDefault::Level(PermissionLevel::Admins),
+    )]);
+    let mut worker = server.for_region(Arc::new(|_, _| PermissionLevel::All));
+    assert_eq!(
+        server.query(&node, Some(ALICE), ALICE, &[]),
+        Ok(PermissionValue::Boolean(true))
+    );
+    assert_eq!(
+        worker.query(&node, Some(ALICE), ALICE, &[]),
+        Ok(PermissionValue::Boolean(false))
+    );
+    let mut refused = PermissionService::failed().for_region(levels());
+    assert_eq!(
+        refused.query(&node, Some(ALICE), ALICE, &[]),
+        Err(PermissionError::HandlerFailed)
+    );
+}

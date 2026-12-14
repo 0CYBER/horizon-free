@@ -3292,10 +3292,13 @@ mod enchantment_snapshot_tests {
                 .unwrap()
                 .unwrap(),
         );
-        let stations = &mut game.world_tables.as_mut().unwrap().stations;
-        std::sync::Arc::make_mut(stations).enchantments = synced.clone();
-        std::sync::Arc::make_mut(&mut game.world_tables.as_mut().unwrap().items).enchantments =
-            synced;
+        let tables = game
+            .world_tables
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+            .unwrap();
+        std::sync::Arc::make_mut(&mut tables.stations).enchantments = synced.clone();
+        std::sync::Arc::make_mut(&mut tables.items).enchantments = synced;
         assert!(
             game.active_enchantment_definitions()
                 .get("h024:audit")
@@ -3338,10 +3341,13 @@ mod enchantment_snapshot_tests {
             assert_eq!(reg.ids("minecraft:item"), item_ids);
             assert_eq!(reg.effects, effects);
         }
-        let stations = &mut game.world_tables.as_mut().unwrap().stations;
-        std::sync::Arc::make_mut(stations).enchantments = base.clone();
-        std::sync::Arc::make_mut(&mut game.world_tables.as_mut().unwrap().items).enchantments =
-            base;
+        let tables = game
+            .world_tables
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+            .unwrap();
+        std::sync::Arc::make_mut(&mut tables.stations).enchantments = base.clone();
+        std::sync::Arc::make_mut(&mut tables.items).enchantments = base;
         assert!(
             game.active_enchantment_definitions()
                 .get("h024:audit")

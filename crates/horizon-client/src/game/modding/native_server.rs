@@ -813,7 +813,10 @@ impl Game<'_> {
                 uuid,
             ));
         }
-        let (_, id) = self.player_lookup(uuid)?;
+        let Some((_, id)) = self.player_lookup(uuid) else {
+            // A player another region holds (native_far_players.rs).
+            return self.far_player_ref(&self.far_player(uuid)?);
+        };
         Some(mod_api::__private::game::player_ref(
             mod_api::EntityRef::new(epoch, id),
             uuid,
@@ -1013,7 +1016,10 @@ impl Game<'_> {
     /// `ServerPlayerGameMode.getGameModeForPlayer`; Paper `HumanEntity#getGameMode`.
     /// None for stale, offline or unavailable players (including displaced outer players).
     pub(super) fn player_game_mode(&self, player: PlayerRef) -> Option<GameMode> {
-        match self.player_read_both(player)? {
+        let Some(read) = self.player_read_both(player) else {
+            return GameMode::from_id(self.far_of(player)?.place?.game_mode);
+        };
+        match read {
             PlayerRead::Acting { .. } => Some(self.mode),
             PlayerRead::Guest(guest) => GameMode::from_id(guest.game_mode),
         }
@@ -1205,18 +1211,26 @@ impl Game<'_> {
                     g.uuid,
                 )
             })
+            // The players other regions hold, and with regions on the server's own when this is a region.
+            .chain(host.hub.far_players().into_iter().map(|player| {
+                mod_api::__private::game::player_ref(
+                    mod_api::EntityRef::new(epoch, player.entity_id),
+                    player.uuid,
+                )
+            }))
             .collect()
     }
 
     /// Find a connected player by their account name, case-insensitively.
     pub(super) fn native_player_by_name(&self, name: &str) -> Option<PlayerRef> {
         let epoch = self.native_lifecycle.epoch()?;
-        let player = self
-            .lan
-            .as_ref()?
-            .hub
+        let hub = &self.lan.as_ref()?.hub;
+        let Some(player) = hub
             .online_players()
-            .find(|player| player.name.eq_ignore_ascii_case(name))?;
+            .find(|player| player.name.eq_ignore_ascii_case(name))
+        else {
+            return self.far_player_ref(&hub.far_player_named(name)?);
+        };
         Some(mod_api::__private::game::player_ref(
             mod_api::EntityRef::new(epoch, player.entity_id as u32),
             player.uuid,
@@ -1239,7 +1253,10 @@ impl Game<'_> {
         if self.native_acting_player() == Some(player) {
             return self.lan_acting_name.clone();
         }
-        Some(self.online_player_record(player)?.name.clone())
+        match self.online_player_record(player) {
+            Some(guest) => Some(guest.name.clone()),
+            None => Some(self.far_of(player)?.name),
+        }
     }
 
     /// The dimension key of an online player (`ServerPlayer.level().dimension()`):
@@ -1264,6 +1281,9 @@ impl Game<'_> {
         }
         if let Some(guest) = self.online_player_record(player) {
             return Some(Dim::from_name(guest.dimension).key());
+        }
+        if let Some(far) = self.far_of(player) {
+            return Some(Dim::from_id(&far.place?.dimension).key());
         }
         if self.serving.is_some()
             && self.player(player.uuid()) == Some(player)
@@ -1337,8 +1357,10 @@ impl Game<'_> {
     /// Validate identity without requiring a live body: sending to an online
     /// displaced player still works, as it did through the UUID send path.
     pub(super) fn message_player_uuid(&self, player: PlayerRef) -> Option<u128> {
-        (self.native_acting_player() == Some(player) || self.online_player_record(player).is_some())
-            .then_some(player.uuid())
+        (self.native_acting_player() == Some(player)
+            || self.online_player_record(player).is_some()
+            || self.far_of(player).is_some())
+        .then_some(player.uuid())
     }
     /// A system line in that player's chat, also inside a player's hook for
     /// the acting player; false when they aren't on.
@@ -1374,7 +1396,16 @@ impl Game<'_> {
             return false;
         };
         let Some(g) = host.hub.online_players().find(|g| g.uuid == uuid) else {
-            return false;
+            if self.away_server_players().any(|p| p.uuid == uuid) {
+                for packet in packets {
+                    self.queue_for_away(uuid, packet, false);
+                }
+                return true;
+            }
+            // A player another region holds: their region sends it at its next tick, after its own packets.
+            return self.forward_to_far_player(uuid, move |game| {
+                game.native_send_all(uuid, packets);
+            });
         };
         for packet in &packets {
             host.hub.send_to(g.conn, packet);
@@ -1767,10 +1798,8 @@ impl Game<'_> {
         let Some(host) = &mut self.lan else {
             return false;
         };
-        match level {
-            Some(level) => host.hub.hidden.insert(uuid, level),
-            None => host.hub.hidden.remove(&uuid),
-        };
+        // Every hub of the server takes it (with regions on, the other regions at their next tick).
+        host.hub.set_hidden(uuid, level);
         // A level replaces a hide by a permission node (`player_hide_node`).
         if self.node_hidden.remove(&uuid).is_some() {
             self.refresh_node_sight();
@@ -1796,7 +1825,8 @@ impl Game<'_> {
         let Some(host) = &mut self.lan else {
             return false;
         };
-        if !host.hub.online_players().any(|g| g.uuid == uuid) {
+        if !host.hub.online_players().any(|g| g.uuid == uuid) && host.hub.far_player(uuid).is_none()
+        {
             return false;
         }
         host.hub.set_nickname(uuid, nickname.map(str::to_owned));
@@ -1807,12 +1837,7 @@ impl Game<'_> {
     /// mod's to filter.
     pub(super) fn native_text_allowed(&self, text: &str) -> Option<bool> {
         let host = self.lan.as_ref()?;
-        Some(
-            host.hub
-                .chat_filter
-                .as_ref()
-                .is_none_or(|g| !g.matches(text)),
-        )
+        Some(!host.hub.chat_filter_matches(text))
     }
     /// A system line in every player's chat and the server's log.
     pub(super) fn native_broadcast(&self, mut line: Text) {
@@ -1902,9 +1927,17 @@ impl Game<'_> {
         let outer = self.command_source.replace(server);
         let filter = std::mem::replace(&mut self.native_command_filter, true);
         let outer_capture = capture.then(|| self.chat_capture.replace(Vec::new()));
+        // With regions on, a command whose targets another region holds is sent there (region_scatter.rs) and
+        // runs at its next tick: it ran, though it found nothing here. What it tells there is not captured.
+        let outer_scatter = self.take_scattered();
+        let outer_routed = std::mem::take(&mut self.regions.routed_away);
         let result = self.as_console(|game| {
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| game.run_command(line)))
         });
+        let sent = !self.take_scattered().is_empty() || self.regions.routed_away;
+        self.regions.scatter_rx = outer_scatter;
+        self.regions.routed_away = outer_routed;
+        let result = result.map(|ran| ran || sent);
         let lines = match outer_capture {
             Some(outer_capture) => {
                 std::mem::replace(&mut self.chat_capture, outer_capture).unwrap_or_default()

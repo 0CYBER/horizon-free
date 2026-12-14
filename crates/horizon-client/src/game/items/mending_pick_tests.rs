@@ -47,7 +47,12 @@ fn repair_with(id: &str, chest: bool, table: &Enchantments, mods: mod_api::Mods)
                 .stage_world_tables(&packs, false, &resources)
                 .unwrap()
                 .0;
-            let stations = &mut game.world_tables.as_mut().unwrap().stations;
+            let stations = &mut game
+                .world_tables
+                .as_mut()
+                .and_then(std::sync::Arc::get_mut)
+                .unwrap()
+                .stations;
             std::sync::Arc::make_mut(stations).enchantments = std::sync::Arc::new(table.clone());
             let mut stack = ItemStack::new(
                 if chest {

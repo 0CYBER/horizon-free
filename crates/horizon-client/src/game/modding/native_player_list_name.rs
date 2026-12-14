@@ -10,7 +10,8 @@ impl Game<'_> {
     pub(super) fn player_set_list_name(&mut self, player: PlayerRef, name: Option<Text>) -> bool {
         // A fake player acting on itself is no one's Tab entry.
         let online = (self.native_acting_player() == Some(player) && !self.lan_acting_fake)
-            || self.online_player_record(player).is_some();
+            || self.online_player_record(player).is_some()
+            || self.far_of(player).is_some();
         if !online {
             return false;
         }

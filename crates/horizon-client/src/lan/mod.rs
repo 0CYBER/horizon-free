@@ -55,6 +55,7 @@ pub mod player_shown;
 pub mod playerdata;
 pub mod prediction;
 pub mod provenance;
+mod pullback;
 pub mod recipe_snapshot;
 pub mod recipes;
 pub mod recorder;
@@ -501,6 +502,14 @@ pub struct Shared {
     /// PlayerList.players in join order: profile id, name, and `ServerPlayer.allowsListing`
     /// (the client's "Allow Server Listings", true until its client information says otherwise).
     online: Mutex<Vec<(u128, String, bool)>>,
+    /// Every placed player's tab list entry and way to reach them, whichever hub holds them (the server's or a
+    /// resident region's), so a join, a leave or a change reaches the lists of the players in other hubs too.
+    roster: Mutex<Vec<RosterEntry>>,
+    /// The names and hides native mods set, for every hub ([`SharedNames`]), and its revision.
+    names: Mutex<SharedNames>,
+    names_revision: AtomicU64,
+    /// Numbers each hub of the server, for the names' journal.
+    next_hub: AtomicU64,
     /// Profiles in `online` whose login reached play (`conn::play` queued their `Joined`):
     /// vanilla's `PlayerList.players`, as against a login that only holds a place so far
     /// (still configuring). A duplicate login kicks the former; against the latter it is
@@ -941,6 +950,273 @@ pub fn base64(data: &[u8]) -> String {
 }
 
 /// A running LAN server.
+/// A placed player as every hub sees them: their connection, tab list entry and latency.
+#[derive(Clone)]
+pub struct RosterEntry {
+    pub conn: u32,
+    pub uuid: u128,
+    /// The player's entity id: ids are the server's, one counter for every hub, so it names the player everywhere.
+    pub entity_id: u32,
+    pub sender: PlayerSender,
+    pub info: play::PlayerInfo,
+    pub latency: Arc<std::sync::atomic::AtomicI32>,
+    pub permission: u8,
+    /// The scoreboard as this player's client has it, while the player is in another hub than the one whose tick
+    /// sends the scoreboard (None: the player's own hub keeps it).
+    pub scoreboard: Option<scoreboard::View>,
+    /// Where the player stood at the end of their hub's last tick (None until the hub has ticked with them).
+    /// Another region reads it without asking: a command that names the player as a destination (`/tp`) finds
+    /// them in a function or an `execute` chain too, at most one tick behind.
+    pub place: Option<RosterPlace>,
+}
+
+/// Where a player stood at the end of their hub's last tick.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RosterPlace {
+    pub dimension: horizon_core::LevelName,
+    pub position: [f64; 3],
+    pub rotation: [f32; 2],
+    /// Their health and game mode then, for the native mods of the other hubs (`FarPlayer`).
+    pub health: f32,
+    pub game_mode: i32,
+}
+
+/// A player another hub holds, as the roster has them: what a native mod running in this hub reads of them
+/// (game/modding/native_far_players.rs), at most one tick old.
+#[derive(Clone)]
+pub struct FarPlayer {
+    pub conn: u32,
+    /// Their connection: what is sent to them through it goes after what their hub sent.
+    pub sender: PlayerSender,
+    pub uuid: u128,
+    pub entity_id: u32,
+    pub name: String,
+    pub permission: u8,
+    pub place: Option<RosterPlace>,
+}
+
+impl FarPlayer {
+    fn of(e: &RosterEntry) -> Self {
+        Self {
+            conn: e.conn,
+            sender: e.sender.clone(),
+            uuid: e.uuid,
+            entity_id: e.entity_id,
+            name: e.info.name.clone().unwrap_or_default(),
+            permission: e.permission,
+            place: e.place.clone(),
+        }
+    }
+}
+
+/// What a native mod set of a player's names and visibility, for every hub of the server: a nickname, a Tab list
+/// name, a hide level. Each hub keeps its own copy (`Hub::nicknames`, `list_names`, `hidden`) and takes the
+/// changes another hub made at its next tick (`Hub::sync_shared_names`), so a mod in one region renames or hides a
+/// player held in another.
+#[derive(Default)]
+pub struct SharedNames {
+    pub nicknames: std::collections::HashMap<u128, String>,
+    pub list_names: std::collections::HashMap<u128, crate::text::Text>,
+    pub hidden: crate::fast_hash::FxHashMap<u128, u8>,
+    /// The latest changes, oldest first: revision, the hub that made it, the player.
+    journal: std::collections::VecDeque<(u64, u64, u128)>,
+}
+
+/// The most changes [`SharedNames`] keeps; a hub further behind copies the whole set.
+const NAMES_JOURNAL: usize = 512;
+
+/// What changed of the shared names since a hub last looked.
+pub enum NamesSince {
+    /// Nothing.
+    Nothing,
+    /// These players' entries, changed by another hub.
+    Players(Vec<u128>),
+    /// More than the journal holds: everything.
+    All,
+}
+
+impl Shared {
+    /// Records where the players of one hub stand (`places`: connection and place): every tick, from
+    /// [`hub::Hub::end_tick`].
+    pub fn roster_set_places(&self, places: &[(u32, RosterPlace)]) {
+        if places.is_empty() {
+            return;
+        }
+        let mut roster = self.roster.lock().unwrap();
+        for e in roster.iter_mut() {
+            if let Some((_, place)) = places.iter().find(|(conn, _)| *conn == e.conn)
+                && e.place.as_ref() != Some(place)
+            {
+                e.place = Some(place.clone());
+            }
+        }
+    }
+    /// The scoreboard a player's client has, kept here while a region holds the player.
+    pub fn roster_lend_scoreboard(&self, conn: u32, view: scoreboard::View) {
+        if let Some(e) = self
+            .roster
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e.conn == conn)
+        {
+            e.scoreboard = Some(view);
+        }
+    }
+    /// The scoreboard a player's client has, kept while another game holds them, unless the entry keeps one
+    /// already (a player handed on from one region to another: the kept view is the one the server updates).
+    pub fn roster_keep_scoreboard(&self, conn: u32, view: &scoreboard::View) {
+        if let Some(e) = self
+            .roster
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e.conn == conn && e.scoreboard.is_none())
+        {
+            e.scoreboard = Some(view.clone());
+        }
+    }
+    /// The scoreboard kept for a player coming home (and the entry stops keeping one).
+    pub fn roster_return_scoreboard(&self, conn: u32) -> Option<scoreboard::View> {
+        self.roster
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e.conn == conn)
+            .and_then(|e| e.scoreboard.take())
+    }
+    /// Sends the scoreboard changes since each kept view to the players whose connection `own` does not hold.
+    pub fn roster_sync_scoreboard(&self, own: impl Fn(u32) -> bool, view: &scoreboard::View) {
+        for e in self
+            .roster
+            .lock()
+            .unwrap()
+            .iter_mut()
+            .filter(|e| !own(e.conn))
+        {
+            let Some(old) = e.scoreboard.as_ref().filter(|old| *old != view) else {
+                continue;
+            };
+            for packet in old.changes(view) {
+                e.sender.send(packet.encode());
+            }
+            e.scoreboard = Some(view.clone());
+        }
+    }
+    /// Adds or replaces a player's roster entry.
+    pub fn roster_set(&self, entry: RosterEntry) {
+        let mut roster = self.roster.lock().unwrap();
+        match roster.iter_mut().find(|e| e.conn == entry.conn) {
+            Some(e) => {
+                let kept = e.scoreboard.take();
+                let place = e.place.take();
+                *e = entry;
+                e.scoreboard = kept;
+                e.place = place;
+            }
+            None => roster.push(entry),
+        }
+    }
+    pub fn roster_has(&self, conn: u32) -> bool {
+        self.roster.lock().unwrap().iter().any(|e| e.conn == conn)
+    }
+    /// Drops a player's roster entry (they left).
+    pub fn roster_remove(&self, conn: u32) {
+        self.roster.lock().unwrap().retain(|e| e.conn != conn);
+    }
+    /// A player of another hub (one `own` does not hold) that `hit` picks.
+    pub fn roster_far(
+        &self,
+        own: impl Fn(u32) -> bool,
+        hit: impl Fn(&RosterEntry) -> bool,
+    ) -> Option<FarPlayer> {
+        self.roster
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| !own(e.conn) && hit(e))
+            .map(FarPlayer::of)
+    }
+    /// Every player of the other hubs, in the roster's order.
+    pub fn roster_far_all(&self, own: impl Fn(u32) -> bool) -> Vec<FarPlayer> {
+        self.roster
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| !own(e.conn))
+            .map(FarPlayer::of)
+            .collect()
+    }
+    /// A player's Tab list entry as the roster has it, with their latency now.
+    pub fn roster_info(&self, uuid: u128) -> Option<play::PlayerInfo> {
+        self.roster
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.uuid == uuid)
+            .map(|e| {
+                let mut info = e.info.clone();
+                info.latency = Some(e.latency.load(Ordering::Relaxed));
+                info
+            })
+    }
+    /// A number of its own for a new hub.
+    pub fn hub_number(&self) -> u64 {
+        self.next_hub.fetch_add(1, Ordering::Relaxed)
+    }
+    /// The revision of the shared names: a hub that has seen it has nothing to take.
+    pub fn names_revision(&self) -> u64 {
+        self.names_revision.load(Ordering::Acquire)
+    }
+    /// Hub `hub` changed `uuid`'s names or hide: `write` changes the shared set. The new revision.
+    pub fn change_names(&self, hub: u64, uuid: u128, write: impl FnOnce(&mut SharedNames)) -> u64 {
+        let mut names = self.names.lock().unwrap();
+        write(&mut names);
+        let revision = self.names_revision.load(Ordering::Relaxed) + 1;
+        names.journal.push_back((revision, hub, uuid));
+        if names.journal.len() > NAMES_JOURNAL {
+            names.journal.pop_front();
+        }
+        self.names_revision.store(revision, Ordering::Release);
+        revision
+    }
+    /// What changed after revision `seen` that hub `hub` did not make, with the set to read it from, and the
+    /// revision now.
+    pub fn names_since<T>(
+        &self,
+        hub: u64,
+        seen: u64,
+        read: impl FnOnce(&SharedNames, NamesSince) -> T,
+    ) -> (T, u64) {
+        let names = self.names.lock().unwrap();
+        let now = self.names_revision.load(Ordering::Relaxed);
+        let since = if now == seen {
+            NamesSince::Nothing
+        } else if names.journal.front().is_none_or(|e| e.0 > seen + 1) {
+            NamesSince::All
+        } else {
+            let mut players: Vec<u128> = Vec::new();
+            for &(_, by, uuid) in names.journal.iter().filter(|e| e.0 > seen) {
+                if by != hub && !players.contains(&uuid) {
+                    players.push(uuid);
+                }
+            }
+            NamesSince::Players(players)
+        };
+        (read(&names, since), now)
+    }
+    /// The roster entries whose connection `own` does not hold: the players of the other hubs.
+    pub fn roster_others(&self, own: impl Fn(u32) -> bool) -> Vec<RosterEntry> {
+        self.roster
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| !own(e.conn))
+            .cloned()
+            .collect()
+    }
+}
+
 pub struct Lan {
     pub shared: Arc<Shared>,
     events: crate::net::ingress::Consumer<NetEvent>,
@@ -950,8 +1226,25 @@ pub struct Lan {
     listener_stop: Arc<AtomicBool>,
     /// The multicast announcement (LanServerPinger); absent when the socket failed.
     _pinger: Option<discovery::Pinger>,
+    /// A handle for a region's hub ([`Lan::detached`]): it closes nothing when dropped.
+    detached: bool,
 }
 impl Lan {
+    /// A handle on this server's connections for a region's hub on another thread: the same players' connections
+    /// and shared state, no listener and no events of its own (the server's hub reads the network); dropping it
+    /// closes nothing.
+    pub fn detached(&self) -> Self {
+        let (_, events) = event_channel();
+        Self {
+            shared: self.shared.clone(),
+            events,
+            port: self.port,
+            listener: None,
+            listener_stop: Arc::new(AtomicBool::new(false)),
+            _pinger: None,
+            detached: true,
+        }
+    }
     /// Listen on `port` (0 picks a free one).
     pub fn start(
         sync: Arc<data::SyncData>,
@@ -987,6 +1280,10 @@ impl Lan {
             enable_status: AtomicBool::new(enable_status),
             accepts_transfers: AtomicBool::new(config.accepts_transfers),
             online: Mutex::new(Vec::new()),
+            roster: Mutex::new(Vec::new()),
+            names: Mutex::new(SharedNames::default()),
+            names_revision: AtomicU64::new(0),
+            next_hub: AtomicU64::new(1),
             playing: Mutex::new(HashSet::new()),
             next: AtomicU32::new(1),
             stop: AtomicBool::new(false),
@@ -1016,6 +1313,7 @@ impl Lan {
             listener: None,
             listener_stop: Arc::new(AtomicBool::new(false)),
             _pinger: None,
+            detached: false,
         };
         if listen {
             lan.listen(port, announce)?;
@@ -1102,6 +1400,9 @@ impl Lan {
         self.events.take_turn()
     }
     pub fn stop(&mut self) {
+        if self.detached {
+            return;
+        }
         self.shared.stop.store(true, Ordering::Relaxed);
         self.stop_listening();
     }

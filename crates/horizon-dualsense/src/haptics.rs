@@ -18,12 +18,60 @@ const RAMP: f32 = 0.004;
 /// The pad's audio output, playing the queued samples (left, right actuator).
 pub struct Haptics {
     queue: Arc<Mutex<VecDeque<[f32; 2]>>>,
-    _stream: cpal::Stream,
+    _stream: Stream,
+}
+
+/// A thread of its own holds cpal's stream: CoreAudio's is not `Send`, and a `Game`, which holds its
+/// pads, has to be, since regions move server games between threads. Dropping this stops that thread
+/// and waits for it, so the device is let go.
+struct Stream {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Stream {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Haptics {
     /// The DualSense's audio device, if one is there with its four channels (USB).
     pub fn open() -> Option<Haptics> {
+        let queue = Arc::new(Mutex::new(VecDeque::new()));
+        let source = queue.clone();
+        let (opened_tx, opened_rx) = std::sync::mpsc::channel();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::Builder::new()
+            .name("DualSense haptics".into())
+            .spawn(move || {
+                let Some(stream) = Self::open_stream(source) else {
+                    let _ = opened_tx.send(false);
+                    return;
+                };
+                let _ = opened_tx.send(true);
+                // Until the `Haptics` lets go of it: its sender drops.
+                let _ = stopped.recv();
+                drop(stream);
+            })
+            .ok()?;
+        if opened_rx.recv() != Ok(true) {
+            let _ = thread.join();
+            return None;
+        }
+        Some(Haptics {
+            queue,
+            _stream: Stream {
+                stop: Some(stop),
+                thread: Some(thread),
+            },
+        })
+    }
+
+    fn open_stream(source: Arc<Mutex<VecDeque<[f32; 2]>>>) -> Option<cpal::Stream> {
         let host = cpal::default_host();
         let device = host.output_devices().ok()?.find(is_dualsense)?;
         let config = cpal::StreamConfig {
@@ -31,8 +79,6 @@ impl Haptics {
             sample_rate: cpal::SampleRate(RATE),
             buffer_size: cpal::BufferSize::Default,
         };
-        let queue = Arc::new(Mutex::new(VecDeque::new()));
-        let source = queue.clone();
         let stream = device
             .build_output_stream(
                 &config,
@@ -50,10 +96,7 @@ impl Haptics {
             .ok()?;
         stream.play().ok()?;
         log::info!("DualSense HD haptics through its audio device");
-        Some(Haptics {
-            queue,
-            _stream: stream,
-        })
+        Some(stream)
     }
 
     /// Play a vibration (heavy and light levels, 0..1, each for a while), replacing the one

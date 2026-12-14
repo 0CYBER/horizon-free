@@ -7,10 +7,6 @@ pub trait Hooks {
     /// Server-side.
     ///
     /// Values returned below `1` are clamped to the minimum `1` (`.max(1)`).
-    #[hook(
-        side = "server",
-        contract = "replace",
-        out = "limit"
-    )]
+    #[hook(side = "server", contract = "replace", out = "limit")]
     fn command_block_modification_limit();
 }

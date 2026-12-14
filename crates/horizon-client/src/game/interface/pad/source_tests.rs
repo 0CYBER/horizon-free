@@ -10,10 +10,24 @@ use horizon_client::held::Source;
 use horizon_client::input_source::{InputHost, InputSource};
 use horizon_client::motion::PlayerMotion;
 use horizon_core::geometry::Vec3;
-use std::cell::Cell;
-use std::rc::Rc;
+use std::sync::Arc;
 use winit::event_loop::ControlFlow;
 use winit::keyboard::{KeyCode, ModifiersState};
+
+/// `std::cell::Cell` over a lock, so a source that shares it with the test is `Send` as `InputSource` asks.
+#[derive(Default)]
+struct Cell<T>(std::sync::Mutex<T>);
+impl<T: Copy> Cell<T> {
+    fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+    fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
+    fn replace(&self, value: T) -> T {
+        std::mem::replace(&mut *self.0.lock().unwrap(), value)
+    }
+}
 
 /// What a test sets a source to answer, and what it saw. Shared with the test, since the game
 /// owns the source.
@@ -29,7 +43,7 @@ struct Script {
     stack_drop: Cell<bool>,
 }
 
-struct Probe(Rc<Script>);
+struct Probe(Arc<Script>);
 
 impl InputSource for Probe {
     fn frame(&mut self, _host: &dyn InputHost) {
@@ -53,8 +67,8 @@ impl InputSource for Probe {
     }
 }
 
-fn install(game: &mut Game) -> Rc<Script> {
-    let script = Rc::new(Script::default());
+fn install(game: &mut Game) -> Arc<Script> {
+    let script = Arc::new(Script::default());
     game.input_source = Some(Box::new(Probe(script.clone())));
     script
 }

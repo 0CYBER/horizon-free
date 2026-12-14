@@ -6,25 +6,34 @@ use horizon_client::{
 };
 use horizon_core::provenance::{Actor, Location, MintSource, Minted, StackId};
 
-#[derive(Clone, Copy)]
 pub(super) struct MintHost<'a> {
-    host: &'a ProvenanceHost,
+    // The server's one host, shared with its regions: locked per mint, never held across
+    // the caller's work (a loot roll mints slot by slot).
+    host: std::sync::Arc<std::sync::Mutex<ProvenanceHost>>,
     tick: u64,
     dim: u32,
+    _borrow: std::marker::PhantomData<&'a ()>,
 }
 
 impl<'a> MintHost<'a> {
     pub(super) fn new(lan: Option<&'a LanHost>, dim: Dim) -> Option<Self> {
         let hub = &lan?.hub;
         Some(Self {
-            host: hub.provenance_host()?,
+            host: hub.provenance_shared()?,
             tick: hub.ticks,
             dim: dimension_id(dim.id()),
+            _borrow: std::marker::PhantomData,
         })
     }
 
+    fn locked(&self) -> std::sync::MutexGuard<'_, ProvenanceHost> {
+        self.host
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     pub(super) fn prepare(
-        self,
+        &self,
         items: &Items,
         stack: &mut ItemStack,
         source: MintSource,
@@ -41,12 +50,12 @@ impl<'a> MintHost<'a> {
             actor,
             at,
         };
-        self.host
+        self.locked()
             .prepare_mint(stack, stack.max_stack_size(items), event, count.is_none())
     }
 
     fn send(
-        self,
+        &self,
         items: &Items,
         stack: &mut ItemStack,
         source: MintSource,
@@ -55,11 +64,11 @@ impl<'a> MintHost<'a> {
         count: Option<u32>,
     ) {
         if let Some(event) = self.prepare(items, stack, source, actor, at, count) {
-            self.host.report_mint(&event);
+            self.locked().report_mint(&event);
         }
     }
 
-    pub(super) fn block(self, pos: [i32; 3], slot: u16) -> Location {
+    pub(super) fn block(&self, pos: [i32; 3], slot: u16) -> Location {
         Location::Block {
             dim: self.dim,
             pos,
@@ -68,7 +77,7 @@ impl<'a> MintHost<'a> {
     }
 
     pub(super) fn furnace_result(
-        self,
+        &self,
         items: &Items,
         stack: &mut ItemStack,
         pos: [i32; 3],
@@ -86,7 +95,7 @@ impl<'a> MintHost<'a> {
     }
 
     pub(super) fn loot_stack(
-        self,
+        &self,
         items: &Items,
         stack: &mut ItemStack,
         actor: Actor,
@@ -104,7 +113,7 @@ impl<'a> MintHost<'a> {
     }
 
     pub(super) fn loot_slots(
-        self,
+        &self,
         items: &Items,
         slots: &mut [Option<ItemStack>],
         actor: Actor,
@@ -187,7 +196,7 @@ impl Game<'_> {
 
 impl GameLevel<'_> {
     pub(super) fn provenance_loot_slots(&self, slots: &mut [Option<ItemStack>], pos: [i32; 3]) {
-        if let Some(mint) = self.provenance_mint {
+        if let Some(mint) = &self.provenance_mint {
             mint.loot_slots(self.items, slots, Actor::Server, pos);
         }
     }

@@ -8,10 +8,6 @@ pub trait Hooks {
     /// `ticks` starts as `None`; a listener can fix the replacement. The engine
     /// uses `ticks.unwrap_or(default_ticks)`, so an unmodified game keeps vanilla
     /// behaviour. Values are clamped to 1..=200. Server-side.
-    #[hook(
-        side = "server",
-        contract = "replace",
-        out = "ticks"
-    )]
+    #[hook(side = "server", contract = "replace", out = "ticks")]
     fn sculk_pulse_length();
 }

@@ -3,9 +3,20 @@
 use super::*;
 
 impl Game<'_> {
+    /// Whether no entity pass of this game's is outstanding, so a snapshot of its entities misses none: those
+    /// taken in the scope this thread is in ([`PassOwner`](horizon_client::join_seq::visibility::PassOwner): a
+    /// region's thread counts its game's own), or the server's own outside every region's, which with regions off
+    /// are all of them.
     pub(super) fn admit_entity_save() -> Result<()> {
-        if !horizon_client::join_seq::visibility::passes_settled() {
-            return Err("entity pass is lifted".into());
+        let (outstanding, sites) = horizon_client::join_seq::visibility::pass_report_here();
+        if outstanding != 0 {
+            // Which ones, when HORIZON_TRACE_PASSES is set (the place and thread that took each).
+            let sites = if sites.is_empty() {
+                String::new()
+            } else {
+                format!(": {}", sites.join("; "))
+            };
+            return Err(format!("entity pass is lifted ({outstanding} outstanding{sites})").into());
         }
         Ok(())
     }
@@ -160,7 +171,8 @@ impl Game<'_> {
                 self.player_autosaves
                     .save_disk_sealed_live(players, &self.world_root, |player, held| {
                         provenance.census(tick, Pass::Save, Place::Player(player.uuid), &held)
-                    });
+                    },
+                );
             }
         }
         if self.options.execution_role == execution_role::ExecutionRole::DedicatedServer
@@ -228,5 +240,41 @@ impl Game<'_> {
         }
         Self::admit_entity_save()?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod autosave_retry_tests {
+    use super::super::levels::AUTOSAVE_RETRY_TICKS;
+    use crate::game::native_guest_turn_tests::with_guests;
+    use horizon_client::join_seq::visibility::{PassLease, PassOwner};
+
+    /// An autosave that finds an entity pass lifted fails without ending the server's tick (which would stop the
+    /// server), and is tried again until it writes the world.
+    #[test]
+    #[ignore = "daily"]
+    fn an_autosave_that_finds_a_pass_lifted_is_tried_again_and_ends_no_tick() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            with_guests(|game| {
+                // This thread's passes are counted apart from the other tests' of the process.
+                let owner = PassOwner::default();
+                let _scope = owner.scope();
+                let lease = PassLease::enter();
+                game.ticks_until_autosave = 1;
+                game.tick_server(false)
+                    .expect("an autosave that failed ended the server's tick");
+                assert_eq!(game.autosave_failures, 1);
+                assert_eq!(game.ticks_until_autosave, i64::from(AUTOSAVE_RETRY_TICKS));
+                drop(lease);
+                for _ in 0..=AUTOSAVE_RETRY_TICKS {
+                    game.tick_server(false).unwrap();
+                    if game.autosave_failures == 0 {
+                        break;
+                    }
+                }
+                assert_eq!(game.autosave_failures, 0, "the autosave never ran again");
+                assert!(game.ticks_until_autosave > i64::from(AUTOSAVE_RETRY_TICKS));
+            });
+        });
     }
 }

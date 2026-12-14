@@ -308,7 +308,7 @@ fn bodies_kept_by_write_equal_bodies_built_afresh() {
                 "round {round}, burst {burst}"
             );
             bursts += 1;
-            if std::rc::Rc::ptr_eq(&kept, &cache.1) {
+            if std::sync::Arc::ptr_eq(&kept, &cache.1) {
                 cached_bursts += 1;
             } else {
                 // The guests came or went: bodies built afresh stand for the rest of the tick.
@@ -430,7 +430,7 @@ fn bodies_cost() {
             let start = std::time::Instant::now();
             for turn in 0..n as usize {
                 guests.update(turn, |g| g.position[0] += 0.05 * f64::from(tick % 3));
-                assert!(std::rc::Rc::ptr_eq(
+                assert!(std::sync::Arc::ptr_eq(
                     &bodies_of(&guests, Some(&cache)),
                     &cache.1
                 ));

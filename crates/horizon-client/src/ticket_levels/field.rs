@@ -111,6 +111,7 @@ impl Params {
     }
 }
 
+#[derive(Clone)]
 struct Tile {
     key: (i32, i32),
     cells: Box<[Cell; 256]>,
@@ -121,7 +122,7 @@ struct Tile {
 /// The chunks' strengths in 16×16 tiles. The last tile found is kept at hand for each parity
 /// of its coordinates: a spread walks from a chunk to its neighbours, in the same tile or one
 /// beside it, which never takes the same place.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Cells {
     index: FxHashMap<(i32, i32), u32>,
     tiles: Vec<Tile>,
@@ -225,6 +226,7 @@ fn diff<T: Ord + Copy>(old: &[T], new: &[T], mut visit: impl FnMut(T, bool)) {
 }
 
 /// The tickets' fields, the chunks an update changed and the work lists that spread them.
+#[derive(Clone)]
 pub(super) struct Propagated {
     params: Params,
     cells: Cells,

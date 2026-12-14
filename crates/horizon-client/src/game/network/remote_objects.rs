@@ -550,9 +550,9 @@ impl Game<'_> {
         // A new session's server owns the maps again: per-map mod data from the
         // previous one is not this server's, and the next server's packets own
         // what their ids name (`ClientLevel` starts over the same way).
-        for map in self.maps.data.values_mut() {
+        self.maps.data.for_each(|_, map| {
             map.custom_data.clear();
-        }
+        });
     }
 
     pub(super) fn remove_remote_object(&mut self, id: u32) {

@@ -107,7 +107,7 @@ mod command_exploration_map_tests {
         assert_eq!(
             (
                 item_id,
-                game.maps.data.contains_key(&0),
+                game.maps.data.contains_key(0),
                 game.maps.last_id,
                 headers,
                 counter.and_then(|t| t.get("data").and_then(|d| d.get("map")).cloned()),

@@ -1017,6 +1017,278 @@ leaving its school, a parrot imitating, a brain's durations) come from a random 
 on different threads do not wait for each other. The odds are vanilla's; the values are not the ones the level's
 random would have given ([mob-islands.md](mob-islands.md#every-turn-draws-its-own-random)).
 
+### Region ticking: `[regions]`
+
+Off by default. `[regions] enabled = true` ticks the world by regions: with players in two or more separate areas of a
+level, each area's chunks, entities and players are ticked on a thread of their own (a resident region), so a busy
+corner does not slow the rest. The server thread keeps a global tick for what no region owns (the clock, the
+player list, the scoreboard, admitting joins; see "What changes with regions on" below). It applies at the next start. It turns the parallel tick on too, since regions share its helper
+threads. With it off (the default), the tick is vanilla's serial one, or the older parallel tick if `[engine] parallel_tick`
+is on: that setting alone never splits the world into regions.
+
+```toml
+[regions]
+enabled = true
+```
+
+Each region ticks on its own schedule, with its own tick count and a budget of 50 ms a tick: the server thread
+never waits for one. A region whose ticks take longer falls behind alone, as a whole vanilla server does when it
+can't keep up (more than two seconds behind, it skips the ticks it missed), and the other regions and the server
+thread keep their 20 ticks a second. `/tps` shows each region's own ticks a second. `deadline_ms`, how long a tick
+waited for its regions, is gone: a `server.toml` that still sets it loads and ignores it.
+
+A watchdog looks after each region alone. A region whose tick panics, or runs for longer than a minute
+(`HORIZON_REGION_WATCHDOG_MS`), is let go: its players are disconnected (their files stay as the last save left
+them), its part of the level is freed, and its chunks and entities are read again from disk by the next region or
+the server thread that needs them, so what changed there since the last save is lost. The other regions tick on,
+and the log tells which region it was and why. "Last save" for a player means exactly that: their player file
+and every chunk of the region as last written by an autosave, a `/save-all`, the exit save or the region's own
+periodic save, whichever wrote last; anything done after it (broken blocks, picked-up items, a thrown pearl
+still in flight or waiting for its chunk in the dead region's shell) is gone or, for a pearl still held by a
+game that could hand it back, filed away as on a normal leave. Maps are the exception that proves the rule: a
+map a player of the let-go region made is in the server's shared map table at once and its id is already spent
+in the shared counter, so the map and the counter come back with the region's ids synced even though its
+chunks do not. A raid the region held is recovered into the server's game and stays there until a region owns
+the ground at its centre again, when that region takes it over; the End's dragon fight comes back from its
+last recovered state (the state the server game last took in for the level, as saved), so fight progress
+since that state, like the blocks around it, is as the last save left it.
+
+A region stays on its thread. It owns the part of the level its players are in, and it splits and merges by itself:
+when its players walk apart, it hands the far ones' chunks, entities and players to a region of its own at the end of
+its tick; when two regions come within a few chunks of each other, they pause at the next tick boundary and one
+absorbs the other. Nothing brings a region home on a timer (`resident_ticks`, which did, is gone: a `server.toml`
+that still sets it loads and ignores it).
+
+`/tps` (TPS and tick times, and each region's last tick) and `/mspt` are Horizon's own commands. A dedicated server
+always has them (operators only), whether or not `horizon-pregen` is on.
+
+The environment variables still override it: `HORIZON_PARALLEL_TICK=0` keeps every tick serial, `HORIZON_REGIONS=0` or
+`HORIZON_REGION_THREADS=0` keep the older parallel tick without regions (`HORIZON_REGIONS=1` is what `enabled = true` sets).
+
+#### What changes with regions on
+
+Region ticking trades some of vanilla's behaviour for speed, the way other region-threaded servers do. This is what
+a player, an operator or a mod sees differently with it on; with it off, nothing here applies.
+
+**Who owns what.** A region owns, for as long as it lives, the part of a level its players are in: every section
+(4 by 4 chunks) within their view and around every chunk where blocks tick, plus a ring of one section around those,
+with the chunks, block entities, entities and players in them. It ticks them on its own thread and its own schedule,
+loads, generates, lights and saves them itself, and splits and merges by itself (when its players walk apart, the
+far ones' part becomes a region of its own at the end of its tick; two regions whose sections come within two
+sections of each other merge at the next tick boundary). A region splits only once its parts are two sections further
+apart than a merge needs, so a player who walks to and fro at the merge distance doesn't split and merge their region
+at every step, and the sections a region no longer needs (until it gives them up) draw no other region into it. The server thread keeps a small **global tick** that owns
+no chunks: the clock, the weather, the world border, the game rules and the level data, the player list and Tab
+list, the scoreboard, teams, custom boss bars and command storage, chat sessions and the chat filter, ops, bans and
+the whitelist, the level-wide spawners, `/datapack`, `/reload` and `/forceload`, and the ground no region owns
+([server-levels.md](server-levels.md#the-global-tick)). A region reads a snapshot of the global tick's state at the
+start of its tick and sends it its changes at the end, so it sees a change made elsewhere a tick late. No region
+waits for the global tick, and it waits for no region. Work for another region (a command's targets, a teleport, an
+entity crossing over, a mod's task) is sent there as a task and runs at that region's next tick, a tick or two later
+than without regions.
+
+**What brings a region back to the server thread.** Nothing in play: no timer, command, chat line, join, leave,
+death, respawn, save or native mod. A trip between levels (a portal, the End's exit), a vehicle with players on it
+going through a portal, and an End gateway's jump to ground outside the region are the hand-off of the players and
+the arrival of the vehicle to where they land, not a landing. An entity arriving through a portal whose exit search
+waits more than 10 seconds for ground the region does not hold lands in the region's own ground. Only closing the
+world (a dedicated server's `stop` brings none back) and the save on exit land the regions: every region comes back
+and the whole level is saved once the ticks have ended.
+
+**Order and randomness.** Regions tick at the same time, so what happens in one region and in another in the same
+tick has no order between them. Each region has a random of its own (the level's, and the one block ticks use),
+seeded from the level's random when the region is made, so a seed does not replay the same mobs, crops and weather
+ticks as a vanilla server or as with regions off.
+
+**Players.**
+
+- **Joins and leaves.** A player who logs in goes straight to the region that owns their saved place, in whichever
+  level it is; ground no region owns gets a region of its own. A player who leaves is saved by their region, and the
+  others see them go. A duplicate login is kicked by the region that holds the player. A region whose last player
+  left keeps ticking until it has unloaded and saved its chunks, then ends; one with force-loaded chunks stays.
+- **Teleports, portals and respawns hand the player to the region that owns the place.** A teleported player (a
+  command, a portal, a respawn in another level, a spectator picking a player, a mod, another region's task) goes
+  to the region that owns where they arrive, in their level or another; a place no region owns gets a region of its
+  own. `/tp <targets> <player>` for a player in another region or level uses the place their region last reported,
+  at most a tick old. A Nether or End portal in a region hands the player to the server thread for the trip, and the
+  level they arrive in hands them on. A pearl that lands in another region takes its thrower there, with its damage
+  and endermite chance.
+- **Entity identity across a handoff.** An entity that crosses a region border in play (walked, pushed or carried
+  over a section line) moves as the same live object and keeps its runtime entity id. An entity that arrives
+  through a portal from another region travels as saved NBT and is spawned again where it lands: its **UUID is
+  the stable identity across that arrival, its runtime id is not** (a fresh one is handed out, as on a fresh
+  chunk load). Mods and internal code must therefore never carry a runtime id across a portal hand-off expecting
+  the same entity afterwards; re-resolve by UUID on arrival, as the rider/mount bookkeeping already does with a
+  mount's UUID. (With regions off, a portal trip inside the one server process moves the live vehicle object
+  between levels and keeps its id, as vanilla does in-process.)
+- **Chat, the Tab list and names.** A line is relayed by the speaker's region to its own players and carried by the
+  server thread to everyone else; the word list behind `text_allowed` is shared. Every region shows every player in the Tab list,
+  with their skin parts, team prefix and colour, and a mod's nickname, Tab name or hide.
+- **Ops, bans, the whitelist and the difficulty** are one set for the server: a change made anywhere reaches every
+  region at its next tick, and a player a ban or the enforced whitelist now refuses is sent away by their region.
+- **The anticheat** checks each region's players on that region's thread, with the same settings, log and strikes;
+  a player's violation levels and timer balance move with them. Its chat alerts reach the operators in the same
+  region; the console and the log get every one.
+
+- **Commands.** A player's command runs in their region, on what that region holds: its chunks, its
+  entities and its players. What it works on decides where else it goes, and no region comes home for any of it:
+  - **Blocks and areas run where they are.** `/setblock`, `/fill`, `/fillbiome`, `/clone`, `/summon`, `/particle`,
+    `/place`, and `/data` or `/item` on a block are given whole to the game that owns their blocks in the source's
+    level: a region, or the server thread's game for ground no region owns (and every level without regions). It
+    runs there at its next tick **as the same sender** (name, permission, position, the level `execute in` named).
+    An area that two games share (two regions, or a region and the ground beyond it) is refused with vanilla's "That
+    position is not loaded", and nothing of it is placed: no one game holds all of it. Split it at the border, or
+    run it when the players are nearer, so one region holds it.
+  - **The scoreboard and storage run where they are typed.** `/scoreboard`, `/team`, `/trigger`, `/bossbar` and
+    storage (`/data … storage`, `execute if score`, `if data storage`) work on the region's copy, which the global
+    tick takes in (see "The scoreboard, teams, custom boss bars and command storage" below). `@a` as a score holder
+    finds the players of every region (from the shared player list), so `scoreboard players add @a points 1`
+    counts everyone; `@e` finds the region's own entities.
+  - **What only the server keeps runs on the server thread's game:** `/datapack`, `/reload`, `/forceload`,
+    `/worldborder`, `/schedule`, stopwatches, the lists of operators and bans, `/stop`, `/save-all`.
+  - **Targets in other regions.** A name, `@a` or `@e` that may find targets elsewhere is also sent to the regions
+    that may hold them: the one region that holds a named player (from the shared player list), every other region
+    and the server thread's game for `@a` and `@e`, or the owners of the ground `distance=..`, `dx`/`dy`/`dz` covers.
+    Each runs it for the targets it holds. This covers `/give`, `/kill`, `/effect`, `/clear`, `/gamemode`, `/xp`,
+    `/tell` and `/msg`, `/tellraw`, `/title`, `/tp`, `/tag`, `/attribute`, `/enchant`, `/advancement`, `/recipe`,
+    `/damage`, `/rotate`, `/swing`, `/playsound`, `/stopsound`, `/kick`, `/data … entity`, `/item … entity`;
+  - **Picks look in every region.** `@p`, `@r` and a players' selector with `limit=` or `sort=` pick among every
+    region's and level's players at once, from where each stood at the end of their region's last tick (at most a
+    tick old), as vanilla picks among the server's: `execute positioned 4800 64 0 run give @p diamond` gives it to
+    the player nearest that place, wherever their region. Any other pick (`@n`, `@e` with `limit=` or `sort=`, or a
+    players' pick with a filter the shared player list cannot answer: `tag=`, `scores=`, `team=`, `gamemode=`...)
+    asks every region for the entities that pass it and runs the command once they have answered, a tick or two
+    later, with the pick sorted and cut once among all of them. So do the selectors of the tests an `execute` chain
+    begins with: `execute if entity @e[type=villager]` counts the villagers of every region, and `execute if score`
+    reads a holder any region holds. A command held so runs as its sender with no entity of their own (`@s` finds
+    nobody), and in a function after the lines that follow it;
+  - **Results add up.** `execute store` and the count a command reports add up what every region did:
+    `execute store result score #players n run give @a stick` stores how many players got one in all regions. The
+    total is stored on the server thread's game, the global tick's, once every region has answered (a tick or two
+    later), for a score, a boss bar or storage; a store into an entity's or a block's data keeps the sender's
+    region's own count. A
+    `store` under a fork (`execute as @a store …`) stores each executor's own result in their region, as vanilla
+    does for each source;
+  - **Tests run where they read.** An `execute if` or `unless` that tests another region's blocks (`block`,
+    `blocks`, `biome`, `loaded`, `data block`) or a stopwatch, which the server keeps, gives
+    the rest of the chain, from the test on, to the game that holds it, with the source as it is at the test; the
+    command after it then goes on to wherever it works. After such a test the chain has no executing entity (`@s`
+    finds nothing) and the `store`s before it are not called;
+  - each game answers with whether the command did anything, what it told, and its result. The sender is told the
+    lines of the games where it did something, and, where it did nothing anywhere, the failure of their own region
+    ("No entity was found"). The answers come a tick or two later than without regions; a game that does not answer
+    in two seconds is not waited for. A command another game sent on runs for what that game holds and is never
+    sent on again; one given whole (a block) may go on once more, to the targets or the ground it names;
+  - when two regions merge, a command one has run and the other still has queued waits for the merge: the merged
+    region never runs it twice.
+
+  **`/execute as … at …`.** `execute` forks on entities in the region of the sender, and also in every other region
+  for `as @a`, `as @e`, `as <name>`, `as @p`, `at @a`, `at @e` and `at <name>` that is the first entity fork of the
+  chain (before any `if` or `unless`): each region runs the rest of the chain, once for each executor it holds, with
+  that executor and, after `at`, their place. So `execute as @a at @s run give @s minecraft:apple` and `execute as
+  @a run effect give @s minecraft:glowing` work for every player in every region and level, each in their own
+  region, and `execute as @a at @s run setblock ~ ~-1 ~ stone` places each block in the region of the player above
+  it. An `execute` with no fork on entities leaves the choice to its command, with the source its modifiers gave
+  (`execute in the_end run setblock …` runs where that block is in the End).
+
+  **Functions, tick functions and command blocks.** Datapack functions run where they are called, with no region
+  brought home, and each line is a command of its own that goes where it works, as above: a `/tp` to a player in
+  another region, a block on another region's ground and a score all work from one function. A `#minecraft:tick`,
+  `#minecraft:load` or scheduled function runs on the server thread's game, the global tick's: as the server, at
+  the world spawn, its lines sent on to the regions like a console line's, with their feedback dropped. A function a
+  player runs (or `execute … run function`) runs in the region of the one who ran it. Nothing joins what two lines
+  did: `return` or a score a line reads sees its own game's copy of the scoreboard, which is the global tick's as it
+  stood at the start of that game's tick plus what the game changed since (see "The scoreboard, teams, custom boss
+  bars and command storage" below). A command block runs in the region that owns its chunk, as any block entity
+  does, and its lines go on in the same way; its output goes to the block. A command block in a chunk no region owns
+  (nobody is near) does not tick, as in vanilla.
+
+  **The console, RCON and the control socket** run their lines on the server thread's game, which sends them on as
+  a player's region does; the output is the lines of the games where it did something, answered a tick or two
+  later. The management API's kicks and permission changes, and a proxy's `player-export` and `player-release` of a
+  player a region holds, are run by that region at its next tick and answered from there.
+**Entities and blocks at borders.**
+
+- **Entities cross borders by themselves.** A mob, an item, an experience orb, a projectile or a pearl, a boat or
+  minecart with its riders, an armor stand, primed TNT or a falling block that moves into ground another region owns
+  is handed to that region at the end of the tick it moved in, with its UUID, saved data, portal cooldown and mod
+  data. A vehicle goes with its passengers and a leashed mob with whoever holds its lead; one with a player in it
+  goes when the player does. An entity in ground no region owns stays where it is, as in vanilla. A section a
+  region gives up stays its own until its chunks are unloaded and saved, so a chunk and its entities are never in two
+  games at once. A mob's attack target, a lead's holder and a projectile's owner left in another region become a
+  UUID the new region asks about: a target out of follow range or in another level is let go, a lead past 12 blocks
+  breaks and drops, and a holder within reach takes the mob to its own region.
+- **Portals.** Mobs, items, minecarts and pearls go through portals in a region as without regions: the region sends
+  them to the level they go to, and that level's region of the exit takes them. A boat, a minecart or a mount with
+  players on it goes the same way, with its other passengers; the players go by their own trip, and ride it again
+  once both have arrived, whichever came first. Out of the End, a rider's own respawn point and the vehicle's exit
+  can be in different regions: then the rider arrives on foot.
+- **Block updates stay inside a region.** Redstone, fluids, pistons, falling blocks and explosions never cross a
+  region's border, and the border never changes what they do: everything a block does at once reaches less than the
+  one-section ring (a wire line 15 blocks, a piston 13, an explosion 1.7 blocks a point of power), and what waits for
+  a later tick runs only in a ticking chunk, so it starts again inside the region. For the one tick between a region
+  reaching another's ground and the two merging, the sections next to that ground keep still. An explosion of power
+  37 or more (only a command or a mod makes one) reaches past the ring, and what it would break beyond is not broken.
+
+**Terrain and light.** Each region's streamer loads, generates, lights and unloads its own chunks on the workers
+every streamer shares, so walking into new ground or teleporting to ground no region owns brings no region home. The
+server thread's streamer keeps to the chunks no region owns. A region lights the block changes in its own chunks;
+light that an edit at its edge sends toward another region's chunk is worked out again when the two merge, the one
+tick before they do. A region lights the chunks at the edge of its ground with empty stand-in columns for neighbours
+it doesn't own, and lights them again once that ground arrives. If the neighbouring ground stays another region's,
+the edge keeps that approximate light: a known limitation, by design.
+
+**Level data.**
+
+- **The scoreboard, teams, custom boss bars and command storage** are the global tick's. A region changes its own
+  copy freely and sends what changed at the end of its tick. A score is sent as how far it moved, so two regions that
+  change one score in the same tick both count; storage merges one top-level key at a time and a bar one player at a
+  time; for anything else the last change wins, and a removal wins over a change made elsewhere in the same tick.
+  Every player is sent the board by the server thread, so a score changed in one region reaches the others' players
+  a tick or two later.
+- **Raids and the dragon fight** run in the region that holds them. A raid is the region's that holds its village
+  centre, which keeps the 128 blocks around it whole (a region that comes near merges with it); the End's fight is
+  the region's that holds the island's centre, which keeps 192 blocks whole while the dragon lives or a respawn
+  runs. One whose ground a region gives up goes to the next owner. Raid ids come from one counter per level, and
+  `raids.dat` holds every region's raids.
+- **Maps** are one table for the level, each map behind its own lock, saved by the server thread. Structure lookups
+  (`/locate structure`, explorer maps) read the generator every region shares, and an explorer map's search holds a
+  lock, so two regions never point two maps at one start. Points of interest, villages and lightning rods are read
+  from the region's own chunks: a villager's job site, bed and meeting point are always its region's, but a lightning
+  rod's 128 blocks and `/locate poi`'s 256 see only that region's chunks.
+- **Level-wide spawners and mob caps.** The wandering trader, patrols, cats, phantoms and zombie sieges count down
+  once, on the global tick, and a region picked in proportion to its players runs each attempt, so the odds are
+  vanilla's however many regions there are. A region spawns against the level's mob caps (its own count plus the
+  others' as last summed, a tick old), so a level at its cap may go over by one pack for a tick.
+
+**Saves and stops.** The autosave and `save-all` bring no region home: the server thread writes what no region holds
+and the level's own files (`level.dat`, the border, forced chunks, maps, scores), and each region writes its own
+chunks, entities, players' files and raids on its thread at the end of its next tick, through each region file's
+lock. A save that fails is logged (`the autosave failed`) and tried again; it never stops the server. `stop` brings
+no region home either: each region stops between two ticks, its players leave, are saved and sent away there, and
+it writes its own part with its chunks on disk, while the server thread does the same for what it holds. A save that writes none of the entities in
+memory logs `regions: save lost entities`: please report it.
+
+**Native mods** are called on the region that owns the player or chunk a hook is about: a player's packets,
+commands, menus, Input and Sneak events and payloads, their region's block and entity hooks, and `level_tick_pre`
+and `level_tick_post`, which run once for the server thread's part of a level and once for each of its regions.
+`server_tick` runs on the global tick. A mod that keeps state of its own across players must expect calls from
+several threads at once. Every region sees every player: `server_players`, a lookup by name or UUID, and the name,
+level, position, rotation, health, game mode and permission level of a player another region holds answer from the
+shared roster, at most a tick old, and messages, the action bar, the Tab list's header and footer, a sidebar, a
+payload, a nickname and a hide reach them. Any other change to such a player is their region's: schedule it there
+with `schedule_entity_task` (it follows the player), work for a place with `schedule_chunk_task`, and the server's
+own with `schedule_task` ([delayed tasks](modding/src/how-to/world/delayed-tasks.md#tasks-with-regions-on)). A mod
+that reads or writes another region's player directly (the `smp` mod's `/invsee`, for one) finds no saved player
+until it does so.
+
+**When a region fails.** A watchdog looks after each region alone. A region whose tick panics, or runs for longer
+than a minute (`HORIZON_REGION_WATCHDOG_MS`), is let go: its players are disconnected unsaved (their files stay as
+the last save left them), its part of the level is freed, and its chunks and entities are read again from disk by
+whoever needs them next, so what changed there since the last save is lost. A raid it held goes on in the server
+thread's game as the region last told it at the end of a tick (and in the region that owns its centre when one
+does); the End's fight it held is read again from its file, so its progress since the last save is lost. The other regions tick on, and the log names the region and why.
+
 ### Mob AI far from players: `[entities] dab`
 
 Off by default, because it is not vanilla's behaviour: mobs far from every player react more slowly. It is

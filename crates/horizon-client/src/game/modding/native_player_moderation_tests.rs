@@ -136,7 +136,7 @@ fn text_allowed_refuses_a_listed_word_without_a_filter_mod() {
             "[chat_filter]\nwords_file = \"words.txt\"\nlog = \"\"\n",
             &dir,
         );
-        game.lan.as_mut().unwrap().hub.chat_filter = loaded.guard;
+        game.lan.as_mut().unwrap().hub.set_chat_filter(loaded.guard);
         assert_eq!(game.messages().text_allowed("a grimword here"), Some(false));
         assert_eq!(game.messages().text_allowed("hello there"), Some(true));
         std::fs::remove_dir_all(dir).unwrap();

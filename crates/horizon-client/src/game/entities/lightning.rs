@@ -137,6 +137,26 @@ impl Game<'_> {
             && self.dim != super::Dim::End;
         rain > 0.2 && thunder > 0.9 && weather && !self.world_debug
     }
+    /// A region game's thunder rolls: its own spawning chunks (within 128
+    /// blocks of its players) in entity ticking range, as
+    /// [`Self::tick_thunder`] always did here. The server game's pass rolls
+    /// thunder inside its spawning pass ([`Self::thunder_pass`] there); a
+    /// region's chunks are not that pass's candidates, so the region still
+    /// rolls its own, over the same filtered candidates.
+    pub(super) fn tick_thunder(&mut self) {
+        if !self.thundering_now() {
+            return;
+        }
+        let mut scratch = std::mem::take(&mut self.spawn_scratch);
+        self.spawning_chunks(&self.level_players(), &mut scratch);
+        let levels = self.tickets.levels();
+        scratch
+            .candidates
+            .retain(|&(x, z)| levels.random_ticking(x, z));
+        let chunks = std::mem::take(&mut scratch.candidates);
+        self.spawn_scratch = scratch;
+        self.thunder_pass(&chunks);
+    }
     /// `ServerChunkCache.tickSpawningChunk`'s thunder rolls over `chunks`
     /// (the spawning pass's shuffled candidates, already filtered to
     /// random-ticking chunks), drawing from the level random in chunk
@@ -823,7 +843,7 @@ impl Game<'_> {
                     if p.fire_ticks == 0
                         && let Err(error) = p.ignite_for_ticks(160)
                     {
-                        g.error = Some(error);
+                        g.error = Some(error.into());
                     }
                 }
                 g.hurt_player_by("minecraft:lightning_bolt", 5.0);

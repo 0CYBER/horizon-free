@@ -93,6 +93,20 @@ impl BossBar {
     }
 }
 
+/// One change to the custom boss bars ([`BossBars::diff`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum BarOp {
+    /// A bar made, or its settings changed (its players aside).
+    Set(BossBar),
+    Removed(String),
+    /// `player` is told about bar `id` now, or no longer.
+    Player {
+        id: String,
+        player: [i32; 4],
+        told: bool,
+    },
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BossBars {
     pub bars: Vec<BossBar>,
@@ -113,6 +127,73 @@ impl BossBars {
     }
     pub fn remove(&mut self, id: &str) {
         self.bars.retain(|b| b.id != id);
+    }
+    /// What `now` changed since `self`: a bar's settings are the last writer's, and each player told about a bar
+    /// or no longer told is a change of its own, so two regions that add players to one bar in the same tick keep
+    /// both (docs/server-levels.md#the-global-tick).
+    pub fn diff(&self, now: &Self) -> Vec<BarOp> {
+        let mut ops = Vec::new();
+        if self == now {
+            return ops;
+        }
+        for b in &self.bars {
+            if now.get(&b.id).is_none() {
+                ops.push(BarOp::Removed(b.id.clone()));
+            }
+        }
+        for b in &now.bars {
+            let was = self.get(&b.id);
+            let settings = |x: &BossBar| BossBar {
+                players: Vec::new(),
+                ..x.clone()
+            };
+            if was.is_none_or(|w| settings(w) != settings(b)) {
+                ops.push(BarOp::Set(settings(b)));
+            }
+            let before: &[[i32; 4]] = was.map_or(&[], |w| &w.players);
+            for p in &b.players {
+                if !before.contains(p) {
+                    ops.push(BarOp::Player {
+                        id: b.id.clone(),
+                        player: *p,
+                        told: true,
+                    });
+                }
+            }
+            for p in before {
+                if !b.players.contains(p) {
+                    ops.push(BarOp::Player {
+                        id: b.id.clone(),
+                        player: *p,
+                        told: false,
+                    });
+                }
+            }
+        }
+        ops
+    }
+    /// Takes in one change another copy made ([`BossBars::diff`]).
+    pub fn apply(&mut self, op: &BarOp) {
+        match op {
+            BarOp::Set(bar) => match self.get_mut(&bar.id) {
+                Some(b) => {
+                    let players = std::mem::take(&mut b.players);
+                    *b = bar.clone();
+                    b.players = players;
+                }
+                None => self.bars.push(bar.clone()),
+            },
+            BarOp::Removed(id) => self.remove(id),
+            BarOp::Player { id, player, told } => {
+                if let Some(b) = self.get_mut(id) {
+                    if *told && !b.players.contains(player) {
+                        b.players.push(*player);
+                    } else if !*told {
+                        b.players.retain(|p| p != player);
+                    }
+                }
+            }
+        }
     }
     pub fn ids(&self) -> Vec<String> {
         self.bars.iter().map(|b| b.id.clone()).collect()
@@ -263,5 +344,24 @@ mod tests {
         // The component a vanilla client receives carries it at the root.
         let component = shown.component();
         assert_eq!(component["insertion"], "demo:bar", "{component}");
+    }
+
+    #[test]
+    fn two_regions_that_tell_players_of_one_bar_in_the_same_tick_keep_both() {
+        let mut global = BossBars::default();
+        global.add("test:bar", literal("Bar"));
+        global.get_mut("test:bar").unwrap().players = vec![[0, 0, 0, 1]];
+        let (mut a, mut b) = (global.clone(), global.clone());
+        a.get_mut("test:bar").unwrap().players.push([0, 0, 0, 2]);
+        a.get_mut("test:bar").unwrap().value = 40;
+        let bar = b.get_mut("test:bar").unwrap();
+        bar.players = vec![[0, 0, 0, 3]];
+        let mut out = global.clone();
+        for op in global.diff(&a).iter().chain(&global.diff(&b)) {
+            out.apply(op);
+        }
+        let bar = out.get("test:bar").unwrap();
+        assert_eq!(bar.players, vec![[0, 0, 0, 2], [0, 0, 0, 3]]);
+        assert_eq!(bar.value, 40);
     }
 }

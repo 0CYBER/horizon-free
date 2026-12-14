@@ -578,6 +578,29 @@ fn a_cross_level_tp_finds_the_sleeper_again_after_a_listener_removes_a_fake() {
     });
 }
 
+/// A death with no respawn block, no world spawn and no spawn of its own lands at the one
+/// shared fallback (`fallback_spawn`, the End exit's helper), not a second default:
+/// the origin column at sea level.
+#[test]
+#[ignore = "daily"]
+fn a_respawn_with_nothing_set_lands_at_the_shared_fallback() {
+    use super::RespawnConfig;
+    let mut resources = None;
+    let (mut game, _rx) = server(&mut resources);
+    game.level.world_spawn = None;
+    game.spawn = None;
+    let missing = RespawnConfig {
+        dim: crate::game::Dim::Overworld,
+        pos: [0, 0, 0],
+        yaw: 0.0,
+        pitch: 0.0,
+        forced: false,
+    };
+    game.respawn_at_world_spawn(CONN, missing);
+    let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+    assert_eq!(guest.position, [0.5, 64.0, 0.5]);
+}
+
 /// A level with no Nether portal, End portal or End gateway state in any palette passes its idle guests by without a
 /// look, and a portal block written in it is seen at the next tick, when the guests are looked at again; the guest's
 /// portal state is the same either way.

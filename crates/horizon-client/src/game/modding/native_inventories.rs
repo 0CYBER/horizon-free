@@ -330,6 +330,13 @@ impl Game<'_> {
 
     fn finish_inventory_autosaves(&mut self, players: &[u128]) -> Result<(), Error> {
         let host = self.lan.as_ref().ok_or(Error::NoServer)?;
+        // A player another region holds is live there: neither their file nor this game's guests are theirs.
+        if players
+            .iter()
+            .any(|&uuid| host.hub.far_player(uuid).is_some())
+        {
+            return Err(Error::Elsewhere);
+        }
         if players
             .iter()
             .any(|&uuid| host.hub.player_logout_pending(uuid))
@@ -352,6 +359,9 @@ impl Game<'_> {
         };
         if host.hub.player_logout_pending(uuid) {
             return Err(Error::LoggingIn);
+        }
+        if host.hub.far_player(uuid).is_some() {
+            return Err(Error::Elsewhere);
         }
         if let Some(i) = host.hub.guests.iter().position(|g| g.uuid == uuid) {
             let g = &host.hub.guests[i];
@@ -419,6 +429,97 @@ impl Game<'_> {
                 Ok(stack == request.expected)
             },
         )
+    }
+
+    /// The side of one player for a single-inventory change: live here, or their file, never one another
+    /// region holds and never a backup that a write would replace.
+    fn single_side(&mut self, uuid: u128) -> Result<Side, Error> {
+        if self.transaction_lifecycle() != TransactionLifecycle::None {
+            return Err(Error::Transaction);
+        }
+        self.finish_inventory_autosaves(&[uuid])?;
+        let side = self.inventory_side(uuid)?;
+        if matches!(&side, Side::File(saved) if saved.backup_only) {
+            return Err(Error::BackupOnly);
+        }
+        Ok(side)
+    }
+
+    /// Writes `slots` as `uuid`'s inventory `kind` on `side`: the file first, or the live guest.
+    fn store_single_side(
+        &mut self,
+        side: Side,
+        kind: NativeInventoryKind,
+        uuid: u128,
+        slots: Vec<Option<ItemStack>>,
+    ) -> Result<(), Error> {
+        match side {
+            Side::Live(i) => {
+                let host = self.lan.as_mut().expect("live");
+                host.hub
+                    .guests
+                    .update(i, |g| set_guest_slots(g, kind, slots));
+                Ok(())
+            }
+            Side::File(mut saved) => {
+                set_level_slots(&mut saved.level, kind, slots);
+                write_inventories(
+                    &playerdata::path(&self.world_root, uuid),
+                    &saved.level,
+                    kind == NativeInventoryKind::Player,
+                    kind == NativeInventoryKind::Ender,
+                )
+            }
+        }
+    }
+
+    /// Takes the stack in slot `slot` of `uuid`'s inventory `kind` out of it when it is exactly `expected`,
+    /// and puts it nowhere: the half of a move whose other half is in another region (`Elsewhere` for a
+    /// player another region holds).
+    pub(super) fn server_take_inventory_stack(
+        &mut self,
+        uuid: u128,
+        kind: PlayerInventoryKind,
+        slot: u32,
+        expected: &ItemStack,
+    ) -> Result<(), Error> {
+        let kind = kind.into();
+        let side = self.single_side(uuid)?;
+        let mut slots = match &side {
+            Side::Live(i) => guest_slots(&self.lan.as_ref().expect("live").hub.guests[*i], kind),
+            Side::File(saved) => level_slots(&saved.level, kind),
+        };
+        let cell = slots.get_mut(slot as usize).ok_or(Error::StackChanged)?;
+        let stack = cell.take().ok_or(Error::StackChanged)?;
+        if stack != *expected {
+            return Err(Error::StackChanged);
+        }
+        self.store_single_side(side, kind, uuid, slots)
+    }
+
+    /// Puts `stack` into `uuid`'s inventory `kind` where it fits whole, onto equal stacks first and then empty
+    /// slots (the 36 main slots, or the ender chest's 27): the other half of `server_take_inventory_stack`.
+    pub(super) fn server_give_inventory_stack(
+        &mut self,
+        uuid: u128,
+        kind: PlayerInventoryKind,
+        stack: &ItemStack,
+    ) -> Result<(), Error> {
+        let kind = kind.into();
+        let side = self.single_side(uuid)?;
+        let mut slots = match &side {
+            Side::Live(i) => guest_slots(&self.lan.as_ref().expect("live").hub.guests[*i], kind),
+            Side::File(saved) => level_slots(&saved.level, kind),
+        };
+        let room = match kind {
+            NativeInventoryKind::Player => 36,
+            NativeInventoryKind::Ender => 27,
+        };
+        let max = |s: &ItemStack| s.max_stack_size(self.items());
+        if !super::native_menus::fit(&mut slots[..room], std::slice::from_ref(stack), &max) {
+            return Err(Error::NoRoom);
+        }
+        self.store_single_side(side, kind, uuid, slots)
     }
 
     fn move_inventory_stack(

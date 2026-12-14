@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::{
     Game,
     execution_role::ExecutionRole,
-    scheduled_tasks::{ScheduledTasks, run_all},
+    scheduled_tasks::{SharedTasks, TaskPlace, run_all},
 };
 use mod_api::{ScheduleError, TaskId};
 // Their old home, for mixin code that names them here.
@@ -66,7 +66,7 @@ pub(super) struct NativeLifecycle {
     attempt: Option<OpenAttempt>,
     read_scope: bool,
     /// The mods' delayed tasks (`schedule_task`): dropped whenever a world opens or closes.
-    tasks: ScheduledTasks,
+    pub(super) tasks: SharedTasks,
     /// The mods' HTTP requests (`http_get`): dropped whenever a world opens or closes.
     http: super::native_http::HttpQueue,
     /// The section `entity_entering_section` files each entity under, for this epoch's world.
@@ -95,6 +95,17 @@ impl NativeLifecycle {
     /// of its close: what a mod's entity and level handles carry.
     pub(super) fn epoch(&self) -> Option<WorldEpoch> {
         self.attempt.map(|a| WorldEpoch::new(a.epoch))
+    }
+
+    /// A region game (docs/hosting.md, regions) takes the server game's open world: the same epoch, so the handles
+    /// a mod holds name the same players, entities and levels on every thread, and the same delayed tasks. It
+    /// never opens or closes a world itself, and never counts the server's ticks (the global tick does).
+    pub(super) fn share_world_from(&mut self, from: &NativeLifecycle) {
+        self.attempt = from.attempt.map(|a| OpenAttempt {
+            tick_open: false,
+            ..a
+        });
+        self.tasks = from.tasks.clone();
     }
 
     /// The open starts: a fresh process-wide epoch, never reused.
@@ -178,6 +189,7 @@ impl NativeLifecycle {
         attempt.ticks += 1;
         // "Now" for the mods' delayed tasks moves before any hook of this tick runs.
         self.tasks.begin_tick();
+        self.tasks.drop_unheld();
         attempt.tick_open = true;
         attempt.tick_world_running = world_running;
         Some((
@@ -343,6 +355,88 @@ impl Game<'_> {
         self.native_lifecycle
             .tasks
             .schedule(owner, delay_ticks, token)
+    }
+
+    /// `schedule_entity_task`: a delayed call to `scheduled_task` in the game that holds `entity` when it comes due
+    /// (its region, with regions on, wherever the entity went meanwhile). None for an entity this game cannot name:
+    /// gone, stale, or held by another region and not a player.
+    pub(in crate::game) fn schedule_entity_task(
+        &mut self,
+        entity: mod_api::EntityRef,
+        delay_ticks: u32,
+        token: u64,
+    ) -> Result<Option<TaskId>, ScheduleError> {
+        let owner = mod_api::content::crash::current_native_mod();
+        if owner.is_none() {
+            return Err(ScheduleError::NotInMod);
+        }
+        let Some(uuid) = self.native_task_entity_uuid(entity) else {
+            return Ok(None);
+        };
+        self.native_lifecycle
+            .tasks
+            .schedule_at(owner, delay_ticks, token, TaskPlace::Entity(uuid))
+            .map(Some)
+    }
+
+    /// `schedule_chunk_task`: a delayed call to `scheduled_task` in the game that owns `chunk` when it comes due (its
+    /// region with regions on, else the server's game, as the level ticks).
+    pub(in crate::game) fn schedule_chunk_task(
+        &mut self,
+        chunk: mod_api::ChunkRef,
+        delay_ticks: u32,
+        token: u64,
+    ) -> Result<TaskId, ScheduleError> {
+        let owner = mod_api::content::crash::current_native_mod();
+        let [x, z] = chunk.pos();
+        let dim = super::Dim::from_id(chunk.level().dimension_id());
+        self.native_lifecycle.tasks.schedule_at(
+            owner,
+            delay_ticks,
+            token,
+            TaskPlace::Chunk(dim, (x, z)),
+        )
+    }
+
+    /// The UUID of the entity an entity task follows: one of this game's, or a player any game holds.
+    fn native_task_entity_uuid(&mut self, entity: mod_api::EntityRef) -> Option<u128> {
+        if self.native_lifecycle.epoch() != Some(entity.epoch()) {
+            return None;
+        }
+        if let Some(far) = self.far_player_by_entity(entity.id()) {
+            return Some(far.uuid);
+        }
+        self.entity_uuid(entity)
+    }
+
+    /// The entity and chunk tasks due now that this game holds the place of, run in the order they were scheduled:
+    /// at the start of a region's tick, and of each level's part of the server's tick. Nothing while none is due.
+    pub(in crate::game) fn run_native_placed_tasks(&mut self) {
+        if !self.native_lifecycle.tasks.has_placed_due() {
+            return;
+        }
+        let panic = run_all(
+            self,
+            |game| {
+                let tasks = game.native_lifecycle.tasks.clone();
+                tasks.pop_due_where(|place| game.holds_task_place(place))
+            },
+            |game, (id, owner, token)| game.native_scheduled_task(id, owner, token),
+        );
+        if let Some(payload) = panic {
+            std::panic::resume_unwind(payload);
+        }
+    }
+
+    /// Whether a task at `place` runs in this game now.
+    fn holds_task_place(&self, place: &TaskPlace) -> bool {
+        match *place {
+            TaskPlace::Global => false,
+            TaskPlace::Entity(uuid) => self.holds_entity(uuid),
+            TaskPlace::Chunk(dim, chunk) => {
+                dim == self.dim && self.owns_chunk_for_tasks(dim, chunk)
+            }
+        }
     }
 
     /// `cancel_task`: withdraws a task the running mod scheduled.

@@ -12,6 +12,7 @@ use super::{
     entity::{Entities, EntityState},
     equipment_cache,
     guest::{Guest, InboxItem, SentEffect, stack_to_network},
+    pullback::Cause,
 };
 use crate::{
     chunk::Chunk,
@@ -43,6 +44,8 @@ mod activity;
 pub mod advancements;
 mod block_changes;
 pub mod chat;
+pub mod word_list;
+pub use word_list::SharedChatGuard;
 mod fake_kicks;
 pub(super) mod ghost_blocks;
 mod heard_packet;
@@ -435,10 +438,15 @@ pub struct Hub {
     pub entity_colliders: Vec<horizon_core::geometry::Aabb>,
     /// The anticheat, when `server.toml` turns it on (dedicated servers).
     pub anticheat: Option<Box<super::anticheat::Anticheat>>,
-    pub(super) provenance: Option<Box<super::provenance::ProvenanceHost>>,
+    /// The item ledger's host, one for the whole server: the server's hub and every resident
+    /// region's hold the same `Arc` ([`Hub::copy_region_settings`]), so a region's clicks and
+    /// turns are booked in the server's ledger and its mints come from the server's counter,
+    /// never an independent per-region one. Locked only for a booking, never across a tick.
+    pub(super) provenance: Option<Arc<Mutex<super::provenance::ProvenanceHost>>>,
     /// The word list behind `text_allowed`, `server.toml`'s `[chat_filter]` (dedicated servers):
-    /// nothing else asks it; chat is the chat-guard mod's.
-    pub chat_filter: Option<Box<dyn horizon_server_files::chat_guard::ChatGuard>>,
+    /// nothing else asks it; chat is the chat-guard mod's. One for the whole server: the server's hub
+    /// and every resident region's hold the same one ([`SharedChatGuard`]).
+    pub chat_filter: Option<SharedChatGuard>,
     /// The far ring, when `server.toml`'s `max_view_distance` turns it on (dedicated servers).
     pub far: Option<super::far::Far>,
     /// The `immediate_respawn` game rule, as the players were last told.
@@ -529,6 +537,31 @@ pub struct Hub {
     clock_ids: Vec<i32>,
     item_ids: std::collections::HashMap<Arc<str>, i32>,
     entity_types: std::collections::HashMap<String, i32>,
+    /// The players whose region keeps them on its thread between ticks: their packets and leaves wait in
+    /// `away_inbox` for it (a resident region, `regions.rs`).
+    pub away: std::collections::HashSet<u32>,
+    /// Players who logged in again from another place while a region holds them: the server's game asks their
+    /// region to kick them (`Game::kick_away_duplicates`).
+    pub away_duplicates: Vec<u128>,
+    /// The events of away players, by connection, shared by the server's hub and every region's
+    /// ([`AwayInbox`]).
+    pub(crate) away_inbox: Arc<AwayInbox>,
+    /// This is a region's hub (`region_shell`): the chat lines its players said are kept in `region_chat_out`.
+    pub region_shell: bool,
+    /// This hub's number among the server's (`Shared::hub_number`), and the revision of the shared names it has
+    /// taken in (`sync_shared_names`).
+    hub_number: u64,
+    names_seen: u64,
+    /// Chat lines said by players of this hub that players away in resident regions have to be sent too: the
+    /// server's thread carries them there ([`RegionChat`]). Only filled while regions are resident.
+    pub region_chat_out: Vec<chat::RegionChat>,
+    /// The sleep counts (players not in spectator mode, in bed, asleep 100 ticks) the resident regions reported
+    /// last, summed: the server's night skip counts them with its own players. In a region's hub: its own report.
+    pub away_sleep: (i64, i64, i64),
+    /// The night was skipped: the region wakes its players on its next tick.
+    pub wake_request: bool,
+    /// Network events a landing gave back: the next poll handles them first.
+    replay: Vec<(NetEvent, crate::net::ingress::ReceiveLease<NetEvent>)>,
     /// Each level's tracked entities, by dimension.
     entities: std::collections::HashMap<String, Entities>,
     /// Each level's entities that joined it after its tracking pass, as they
@@ -875,7 +908,281 @@ impl Default for LevelSync {
     }
 }
 
+type HeldEvent = (NetEvent, crate::net::ingress::ReceiveLease<NetEvent>);
+
+/// The connection an event belongs to, if any (a duplicate login and a join belong to none).
+fn event_conn(event: &NetEvent) -> Option<u32> {
+    match event {
+        NetEvent::Packet(conn, ..) | NetEvent::Left(conn, _) | NetEvent::Kicked { conn, .. } => {
+            Some(*conn)
+        }
+        NetEvent::RawPayload(delivery) => delivery.conn,
+        NetEvent::Duplicate(_) | NetEvent::Joined(_) => None,
+    }
+}
+
+/// The network events of players away in resident regions, one queue per connection. The server's hub reads the
+/// network and puts each away player's events in their queue; the hub that holds the player (a region's, on its
+/// own thread and its own schedule) takes them at its tick. A queue is the connection's, not a region's, so a
+/// player handed from one region to another keeps their events in order, whoever holds them in between.
+#[derive(Default)]
+pub struct AwayInbox {
+    conns: Mutex<crate::fast_hash::FxHashMap<u32, std::collections::VecDeque<HeldEvent>>>,
+}
+
+impl AwayInbox {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<
+        '_,
+        crate::fast_hash::FxHashMap<u32, std::collections::VecDeque<HeldEvent>>,
+    > {
+        self.conns
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn push(&self, conn: u32, event: HeldEvent) {
+        self.lock().entry(conn).or_default().push_back(event);
+    }
+    /// The events of `conns` from the front of each queue while `handles` takes them: the first it does not take
+    /// stops its connection's, which waits with every later event for the server's thread.
+    fn take_for(&self, conns: &[u32], handles: impl Fn(&NetEvent) -> bool) -> Vec<HeldEvent> {
+        let mut out = Vec::new();
+        let mut inbox = self.lock();
+        for conn in conns {
+            let Some(queue) = inbox.get_mut(conn) else {
+                continue;
+            };
+            while queue.front().is_some_and(|(e, _)| handles(e)) {
+                out.extend(queue.pop_front());
+            }
+            if queue.is_empty() {
+                inbox.remove(conn);
+            }
+        }
+        out
+    }
+    /// Every event of `conns`, in order.
+    fn take_all(&self, conns: &[u32]) -> Vec<HeldEvent> {
+        let mut inbox = self.lock();
+        conns
+            .iter()
+            .filter_map(|c| inbox.remove(c))
+            .flatten()
+            .collect()
+    }
+    /// How many events wait for connection `conn`.
+    pub fn held(&self, conn: u32) -> usize {
+        self.lock()
+            .get(&conn)
+            .map_or(0, std::collections::VecDeque::len)
+    }
+    /// What `f` makes of the events waiting for connection `conn`, in order.
+    #[cfg(test)]
+    pub(crate) fn peek<R>(&self, conn: u32, f: impl FnOnce(&[&NetEvent]) -> R) -> R {
+        let inbox = self.lock();
+        let events: Vec<&NetEvent> = inbox
+            .get(&conn)
+            .map(|q| q.iter().map(|(e, _)| e).collect())
+            .unwrap_or_default();
+        f(&events)
+    }
+}
+
 impl Hub {
+    /// A hub for one region's players on a region thread, made once per region game and given the players for each
+    /// tick ([`Hub::lend_guests`]). It shares this hub's connections and registries; the server's hub still reads
+    /// the network and sends the chunks and entities.
+    pub fn region_shell(&self) -> Hub {
+        let mut hub = Hub::new(
+            self.lan.detached(),
+            self.sync.clone(),
+            self.encoder.detached(),
+            self.config.clone(),
+            self.loop_context.clone(),
+        );
+        hub.copy_region_settings(self);
+        hub.region_shell = true;
+        hub.away_inbox = Arc::clone(&self.away_inbox);
+        hub
+    }
+
+    /// What a region's hub reads of the server's each tick: the rules and settings the game set on it.
+    pub fn copy_region_settings(&mut self, from: &Hub) {
+        self.ticks = from.ticks;
+        self.movement_checks = from.movement_checks;
+        self.immediate_respawn = from.immediate_respawn;
+        self.reduced_debug_info = from.reduced_debug_info;
+        self.limited_crafting = from.limited_crafting;
+        self.singleplayer_owner = from.singleplayer_owner;
+        self.flat_world = from.flat_world;
+        self.debug_world = from.debug_world;
+        self.teams = from.teams.clone();
+        // Nicknames, Tab list names and hides come through the shared names (`sync_shared_names`): a copy here
+        // would leave that sync nothing to tell this hub's players.
+        self.ops = from.ops.clone();
+        self.entity_range_percent = from.entity_range_percent;
+        self.spawn_protection = from.spawn_protection;
+        self.admin_feedback_to_ops = from.admin_feedback_to_ops;
+        self.weather = from.weather;
+        self.ticking = from.ticking;
+        self.stepping = from.stepping;
+        self.last_clock = from.last_clock;
+        self.last_rate = from.last_rate;
+        self.mods_loaded = from.mods_loaded;
+        // A proxy's hand-overs: the server's settings and stop, and the same table of expected players, so a
+        // region exports and releases the players it holds (`player-export`, `player-release`).
+        match (&mut self.transfers, &from.transfers) {
+            (_, None) => self.transfers = None,
+            (Some(own), Some(t)) if Arc::ptr_eq(&own.expected, &t.expected) => {
+                own.settings.clone_from(&t.settings);
+                own.stopping = t.stopping;
+            }
+            (_, Some(t)) => {
+                self.transfers = Some(super::arrivals::Transfers {
+                    settings: t.settings.clone(),
+                    expected: Arc::clone(&t.expected),
+                    stopping: t.stopping,
+                    stop_wait: None,
+                });
+            }
+        }
+        // The chat filter is the server's: words and hits are shared, not copied.
+        if self.chat_filter.is_some() != from.chat_filter.is_some()
+            || self
+                .chat_filter
+                .as_ref()
+                .zip(from.chat_filter.as_ref())
+                .is_some_and(|(a, b)| !std::sync::Arc::ptr_eq(a, b))
+        {
+            self.chat_filter = from.chat_filter.clone();
+        }
+        // The item ledger is the server's, shared: a region books its clicks and turns in it and
+        // mints from its counter, exactly as the server hub does (main's antidupe host).
+        self.provenance.clone_from(&from.provenance);
+        // The region's players are checked on its thread, with the server's settings, flag log and kicks.
+        if self.anticheat.is_some() != from.anticheat.is_some() {
+            self.anticheat = from.anticheat.as_ref().map(|a| Box::new(a.for_region()));
+        } else if let (Some(own), Some(server)) =
+            (self.anticheat.as_deref_mut(), from.anticheat.as_deref())
+            && own.config != server.config
+        {
+            // A live change of the settings reaches the players of every region.
+            own.config = server.config.clone();
+        }
+    }
+
+    /// Every region's guests split off at once (`region_of` a connection's region), each guest moved once.
+    pub fn split_guests(
+        &mut self,
+        regions: usize,
+        region_of: impl Fn(u32) -> Option<usize>,
+    ) -> Vec<Vec<Guest>> {
+        let mut out: Vec<Vec<Guest>> = (0..regions).map(|_| Vec::new()).collect();
+        let mut kept = Vec::with_capacity(self.guests.len());
+        for g in self.guests.take_rows() {
+            match region_of(g.conn) {
+                Some(r) if r < regions => {
+                    if g.placed && g.participates_online() && !self.lan.shared.roster_has(g.conn) {
+                        self.publish_guest(&g);
+                    }
+                    self.lan
+                        .shared
+                        .roster_lend_scoreboard(g.conn, g.scoreboard.clone());
+                    out[r].push(g)
+                }
+                _ => kept.push(g),
+            }
+        }
+        self.guests.extend(kept);
+        out
+    }
+
+    /// The guest on `conn` taken out for a region's hub, with the roster entry and scoreboard view the other hubs
+    /// keep for them ([`Hub::split_guests`] does the same for every region at once).
+    pub fn lend_guest(&mut self, conn: u32) -> Vec<Guest> {
+        let out = self.hand_guests(&[conn]);
+        for g in &out {
+            if g.placed && g.participates_online() && !self.lan.shared.roster_has(g.conn) {
+                self.publish_guest(g);
+            }
+            self.lan
+                .shared
+                .roster_lend_scoreboard(g.conn, g.scoreboard.clone());
+        }
+        out
+    }
+
+    /// The guest on `conn` handed out of this hub to another game's (a teleport, a join or a respawn into a
+    /// region): the scoreboard their client has stays in the roster, where the server's game updates it.
+    pub fn keep_scoreboard_away(&self, g: &Guest) {
+        self.lan
+            .shared
+            .roster_keep_scoreboard(g.conn, &g.scoreboard);
+    }
+
+    /// The guests on `conns` taken out, to hand to another region's hub: a region splitting one off.
+    pub fn hand_guests(&mut self, conns: &[u32]) -> Vec<Guest> {
+        let mut out = Vec::new();
+        let mut kept = Vec::with_capacity(self.guests.len());
+        for g in self.guests.take_rows() {
+            if conns.contains(&g.conn) {
+                out.push(g);
+            } else {
+                kept.push(g);
+            }
+        }
+        self.guests.extend(kept);
+        out
+    }
+
+    /// A region's hub that is merged into this one: its guests and what its tick left. They were never home,
+    /// so unlike [`Hub::take_guests_back`] nothing of the server's roster changes hands.
+    pub fn take_peer_guests(&mut self, peer: &mut Hub) {
+        for guest in peer.guests.iter() {
+            guest.trace_handoff("merge");
+        }
+        self.guests.extend(peer.guests.take_rows());
+        self.native_menu_events.append(&mut peer.native_menu_events);
+        self.native_tracking.append(&mut peer.native_tracking);
+        self.attachment_snapshots
+            .append(&mut peer.attachment_snapshots);
+        self.native_advancement_grants
+            .append(&mut peer.native_advancement_grants);
+        for (k, v) in peer.item_ids.drain() {
+            self.item_ids.entry(k).or_insert(v);
+        }
+        self.restore_guest_order();
+    }
+
+    /// The guests in connection order again after regions gave theirs back ([`Hub::take_guests_back`] only
+    /// appends).
+    pub fn restore_guest_order(&mut self) {
+        self.guests.sort_by_connection();
+    }
+
+    /// A region hub's guests back, with what its tick left for this hub.
+    pub fn take_guests_back(&mut self, region: &mut Hub) {
+        // What the server sent their clients of the scoreboard meanwhile.
+        let mut guests = region.guests.take_rows();
+        for g in &mut guests {
+            if let Some(view) = self.lan.shared.roster_return_scoreboard(g.conn) {
+                g.scoreboard = view;
+            }
+        }
+        self.guests.extend(guests);
+        self.native_menu_events
+            .append(&mut region.native_menu_events);
+        self.native_tracking.append(&mut region.native_tracking);
+        self.attachment_snapshots
+            .append(&mut region.attachment_snapshots);
+        self.native_advancement_grants
+            .append(&mut region.native_advancement_grants);
+        for (k, v) in region.item_ids.drain() {
+            self.item_ids.entry(k).or_insert(v);
+        }
+    }
+
     pub fn new(
         lan: Lan,
         sync: Arc<SyncData>,
@@ -895,6 +1202,7 @@ impl Hub {
         let clock_ids = (0..sync.dynamic.len("minecraft:world_clock") as i32).collect();
         let mut encoder = encoder;
         encoder.set_dimension(config.levels.get(&config.dimension));
+        let hub_number = lan.shared.hub_number();
         Self {
             payload_player_epoch: None,
             lan,
@@ -946,6 +1254,16 @@ impl Hub {
             clock_ids,
             item_ids: Default::default(),
             entity_types: Default::default(),
+            away: Default::default(),
+            away_sleep: (0, 0, 0),
+            wake_request: false,
+            away_duplicates: Vec::new(),
+            away_inbox: Arc::default(),
+            region_shell: false,
+            hub_number,
+            names_seen: 0,
+            region_chat_out: Vec::new(),
+            replay: Vec::new(),
             entities: Default::default(),
             joined: Default::default(),
             fresh_joined: Default::default(),
@@ -1064,6 +1382,109 @@ impl Hub {
     /// `PlayerList.broadcastAll`: send a packet to every placed player.
     pub fn broadcast(&self, packet: &C) {
         self.broadcast_to(packet, self.online_players());
+    }
+    /// [`Self::broadcast`] for a tab list change: the players of the other hubs (the server's, other resident
+    /// regions') get it too, from the shared roster.
+    pub fn broadcast_tab(&self, packet: &C) {
+        self.broadcast(packet);
+        self.send_to_roster_others(&packet.encode());
+    }
+    /// Sends already encoded packet bytes to the players of the other hubs.
+    fn send_to_roster_others(&self, body: &[u8]) {
+        for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+            e.sender.send(body.to_vec());
+        }
+    }
+    /// The roster entries of the players in other hubs, as list entries for a newcomer (those it may see).
+    fn roster_infos(&self, permission: u8, except_uuid: u128) -> Vec<play::PlayerInfo> {
+        self.lan
+            .shared
+            .roster_others(|c| self.guest(c).is_some())
+            .into_iter()
+            .filter(|e| e.uuid != except_uuid && self.sees(permission, e.uuid))
+            .map(|e| {
+                let mut info = e.info;
+                info.latency = Some(e.latency.load(Ordering::Relaxed));
+                info
+            })
+            .collect()
+    }
+    /// Sends the scoreboard changes to the players in other hubs (resident regions).
+    pub fn sync_scoreboard_others(&self, view: &super::scoreboard::View) {
+        self.lan
+            .shared
+            .roster_sync_scoreboard(|c| self.guest(c).is_some(), view);
+    }
+    /// A player of another hub (a region holds them), by name (any case) or by UUID: their UUID and name.
+    pub fn roster_other_player(
+        &self,
+        name: Option<&str>,
+        uuid: Option<u128>,
+    ) -> Option<(u128, String)> {
+        self.lan
+            .shared
+            .roster_others(|c| self.guest(c).is_some())
+            .into_iter()
+            .find_map(|e| {
+                let called = e.info.name.as_deref().unwrap_or_default();
+                let hit =
+                    name.is_some_and(|n| n.eq_ignore_ascii_case(called)) || uuid == Some(e.uuid);
+                hit.then(|| (e.uuid, called.to_owned()))
+            })
+    }
+    /// A player of another hub by name (any case) or UUID, with where they stood at the end of their hub's last
+    /// tick: UUID, name and place. None when the player is in this hub, nowhere, or has no place yet.
+    pub fn roster_other_place(
+        &self,
+        name: Option<&str>,
+        uuid: Option<u128>,
+    ) -> Option<(u128, String, super::RosterPlace)> {
+        self.lan
+            .shared
+            .roster_others(|c| self.guest(c).is_some())
+            .into_iter()
+            .find_map(|e| {
+                let called = e.info.name.as_deref().unwrap_or_default();
+                let hit =
+                    name.is_some_and(|n| n.eq_ignore_ascii_case(called)) || uuid == Some(e.uuid);
+                hit.then(|| e.place.map(|p| (e.uuid, called.to_owned(), p)))
+                    .flatten()
+            })
+    }
+    /// The players of the other hubs (a region holds them), as the shared roster has them.
+    pub fn roster_others_list(&self) -> Vec<super::RosterEntry> {
+        self.lan.shared.roster_others(|c| self.guest(c).is_some())
+    }
+    /// Whether players are in other hubs.
+    pub fn has_roster_others(&self) -> bool {
+        !self
+            .lan
+            .shared
+            .roster_others(|c| self.guest(c).is_some())
+            .is_empty()
+    }
+    /// Puts this hub's placed players in the shared roster (or refreshes their entries).
+    pub fn publish_roster(&self) {
+        for g in self
+            .guests
+            .iter()
+            .filter(|g| g.placed && g.participates_online())
+        {
+            self.publish_guest(g);
+        }
+    }
+    pub(super) fn publish_guest(&self, g: &Guest) {
+        self.lan.shared.roster_set(super::RosterEntry {
+            conn: g.conn,
+            uuid: g.uuid,
+            entity_id: g.entity_id as u32,
+            sender: g.sender.clone(),
+            info: self.player_info(g.uuid, &g.name, g.game_mode, 0),
+            latency: g.latency.clone(),
+            permission: g.permission,
+            scoreboard: None,
+            place: None,
+        });
     }
     /// [`Self::broadcast`] to the held players as well, which keep a picture of
     /// the players and the entities while they wait for their hand-over.
@@ -1275,6 +1696,17 @@ impl Hub {
             .filter(|g| g.participates_online())
             .count()
     }
+    /// [`Self::online_count`] and the players a resident region holds on its thread (`away`, still in the
+    /// server's roster: one who left is not): who the dedicated server's empty pause counts. Without regions
+    /// nobody is away, and this is `online_count`.
+    pub fn online_or_away_count(&self) -> usize {
+        self.online_count()
+            + self
+                .away
+                .iter()
+                .filter(|&&c| self.guest(c).is_none() && self.lan.shared.roster_has(c))
+                .count()
+    }
     /// Whether an online guest is placed in the level in place (`config.dimension`).
     pub fn here(&self, g: &Guest) -> bool {
         g.placed_in(&self.config.dimension)
@@ -1414,15 +1846,26 @@ impl Hub {
     /// A system message for the guests `hears` picks by name
     /// (`PlayerList.broadcastSystemToTeam` and its kin).
     pub fn system_message_to(&self, content: Tag, hears: impl Fn(&str) -> bool) {
-        self.send_system(content, |g| hears(&g.name));
+        self.send_system(
+            content,
+            |g| hears(&g.name),
+            |e| e.info.name.as_deref().is_some_and(&hears),
+        );
     }
     /// `ServerPlayer.sendSystemMessage` to the guest with `uuid`, in any dimension.
     pub fn system_message_to_player(&self, uuid: u128, content: Tag) {
-        self.send_system(content, |g| g.uuid == uuid);
+        self.send_system(content, |g| g.uuid == uuid, |e| e.uuid == uuid);
     }
     /// `ServerPlayer.sendSystemMessage(Component, false)` to the placed guests `to` picks: not to one whose
-    /// chat is hidden (`acceptsSystemMessages`: HIDDEN, 2, takes only an overlay).
-    fn send_system(&self, content: Tag, to: impl Fn(&Guest) -> bool) {
+    /// chat is hidden (`acceptsSystemMessages`: HIDDEN, 2, takes only an overlay). The players of the other hubs
+    /// (other regions, the server's thread) are sent it too when `remote` picks them from the shared roster: a
+    /// death or a message to everyone reaches every region's players.
+    fn send_system(
+        &self,
+        content: Tag,
+        to: impl Fn(&Guest) -> bool,
+        remote: impl Fn(&super::RosterEntry) -> bool,
+    ) {
         let body = super::Body::shared(
             C::SystemChat(play::SystemChat {
                 content,
@@ -1436,6 +1879,11 @@ impl Hub {
             .filter(|g| g.placed && g.info.chat_visibility != 2 && to(g))
         {
             g.sender.send_many([body.clone()]);
+        }
+        for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+            if remote(&e) {
+                e.sender.send(body.to_vec());
+            }
         }
     }
     /// `ServerPlayer.sendOverlayMessage` to every guest (the action bar).
@@ -1799,6 +2247,57 @@ impl Hub {
         }
         candidates.clear();
         self.hidden_candidates_scratch = candidates;
+        self.sync_hidden_far();
+    }
+
+    /// [`Self::sync_hidden`] for the players other hubs hold (resident regions): this hub's players lose those
+    /// hidden from them from their lists and get back those they see again, with the entry the roster has. Their
+    /// entities are never tracked here (regions whose views touch merge), so the lists are all there is.
+    fn sync_hidden_far(&mut self) {
+        let far: Vec<u128> = self
+            .far_players()
+            .into_iter()
+            .map(|f| f.uuid)
+            .filter(|u| {
+                self.hidden.contains_key(u) || self.guests.iter().any(|g| g.tab_hidden.contains(u))
+            })
+            .collect();
+        if far.is_empty() {
+            return;
+        }
+        for i in 0..self.guests.len() {
+            if !(self.guests[i].placed || self.guests[i].held)
+                || !self.guests[i].participates_online()
+            {
+                continue;
+            }
+            for &uuid in &far {
+                let viewer = &self.guests[i];
+                let hide = !self.sees(viewer.permission, uuid);
+                if hide == viewer.tab_hidden.contains(&uuid) {
+                    continue;
+                }
+                let packet = if hide {
+                    C::PlayerInfoRemove(play::PlayerInfoRemove { uuids: vec![uuid] })
+                } else {
+                    let Some(info) = self.lan.shared.roster_info(uuid) else {
+                        continue;
+                    };
+                    C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                        actions: Self::INFO_ACTIONS,
+                        entries: vec![info],
+                    })
+                };
+                self.guests.update(i, |viewer| {
+                    viewer.send(&packet);
+                    if hide {
+                        viewer.tab_hidden.insert(uuid);
+                    } else {
+                        viewer.tab_hidden.remove(&uuid);
+                    }
+                });
+            }
+        }
     }
 
     fn player_info(&self, uuid: u128, name: &str, mode: i32, latency: i32) -> play::PlayerInfo {
@@ -1985,10 +2484,12 @@ impl Hub {
                     g.sender.send(joined.clone());
                 }
             }
-            {
-                let value = true;
-                self.guests.update(i, |guest| guest.placed = value);
+            for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+                if self.sees(e.permission, uuid) {
+                    e.sender.send(joined.clone());
+                }
             }
+            self.guests.update(i, |guest| guest.placed = true);
         }
         self.resend_teleport(i, None);
         let g = &self.guests[i];
@@ -2000,6 +2501,7 @@ impl Hub {
         let mut entries = Vec::new();
         // Players a native mod hid from the newcomer stay out of its list,
         // and a hidden newcomer out of theirs.
+        let permission = self.guests[i].permission;
         let mut hidden = Vec::new();
         for o in self
             .guests
@@ -2017,6 +2519,7 @@ impl Hub {
                 o.latency.load(Ordering::Relaxed),
             ));
         }
+        entries.extend(self.roster_infos(permission, uuid));
         self.guests.update(i, |g| g.tab_hidden.extend(hidden));
         self.send_player_list(i, entries);
         let newcomer = C::PlayerInfoUpdate(play::PlayerInfoUpdate {
@@ -2029,6 +2532,10 @@ impl Hub {
             self.guests[i].sender.send(newcomer);
         } else {
             let level = self.hidden.get(&uuid).copied();
+            if level.is_none() {
+                self.send_to_roster_others(&newcomer);
+            }
+            self.publish_guest(&self.guests[i]);
             // A held player is shown the entities around it, so it must know the players
             // who join meanwhile, or its client drops their entity (`ClientPacketListener`
             // adds a player only with its list entry).
@@ -2799,99 +3306,31 @@ impl Hub {
         self.finish_fake_kicks(&mut events);
         self.expire_arrivals(&mut events);
         let mut credits = Vec::new();
-        for receipt in self.lan.poll() {
-            let (event, credit) = receipt.into_parts();
-            match event {
+        let mut polled = std::mem::take(&mut self.replay);
+        polled.extend(
+            self.lan
+                .poll()
+                .into_iter()
+                .map(|receipt| receipt.into_parts()),
+        );
+        for (event, credit) in polled {
+            let for_away = match &event {
+                NetEvent::Packet(conn, ..)
+                | NetEvent::Left(conn, _)
+                | NetEvent::Kicked { conn, .. } => self.away.contains(conn),
                 NetEvent::RawPayload(delivery) => {
-                    self.poll_raw_payload(delivery, credit, &mut events, &mut credits);
+                    delivery.conn.is_some_and(|conn| self.away.contains(&conn))
                 }
-                NetEvent::Joined(j) => {
-                    credits.push(credit);
-                    while let Some(i) = self
-                        .guests
-                        .find_index_by_uuid(j.uuid, |g| !g.participates_online())
-                    {
-                        let guest = self.guests.remove(i);
-                        events.push(self.leave_event(guest));
-                    }
-                    // An older participating guest with this profile does not
-                    // survive the new login either (vanilla's duplicate-login
-                    // takeover): `try_admit`'s kick is only queued while the
-                    // profile holds its place, and the old connection's Left
-                    // can be lost with it, so without this the two rows would
-                    // load and save the same player as ghosts of each other.
-                    while let Some(i) = self
-                        .guests
-                        .find_index_by_uuid(j.uuid, |g| g.conn != j.conn && g.participates_online())
-                    {
-                        let conn = self.guests[i].conn;
-                        let reason = translatable("multiplayer.disconnect.duplicate_login", &[]);
-                        let text = self.english(&reason);
-                        let queued = self.pending_kicks.len();
-                        self.kick(conn, reason);
-                        // The kick is published before the leave that ends
-                        // the connection (its documented order), not at the
-                        // next poll's drain.
-                        events.extend(self.pending_kicks.drain(queued..));
-                        let guest = self.remove_guest(i, &text);
-                        events.push(self.leave_event(guest));
-                    }
-                    let conn = self.admit(*j, ctx);
-                    events.push(HostEvent::Joined(conn));
-                }
-                NetEvent::Kicked {
-                    conn,
-                    player,
-                    name,
-                    reason,
-                } => {
-                    credits.push(credit);
-                    // Once only, as `Hub::kick`: a guest already disconnecting
-                    // (its kick already queued) is not kicked again.
-                    if !self
-                        .guests
-                        .iter()
-                        .any(|g| g.conn == conn && g.disconnect_pending)
-                    {
-                        events.push(HostEvent::Kicked {
-                            conn,
-                            player,
-                            name,
-                            reason,
-                        });
-                    }
-                }
-                NetEvent::Left(conn, reason) => {
-                    credits.push(credit);
-                    if let Some(i) = self.guests.connection_index(conn) {
-                        let g = self.remove_guest(i, &reason);
-                        events.push(self.leave_event(g));
-                    }
-                }
-                NetEvent::Packet(conn, packet, bytes) => {
-                    self.update_guest(conn, |g| {
-                        g.sender.undrained.taken(bytes);
-                        if g.left_reason.is_empty() {
-                            g.inbox.push_back(InboxItem::Packet(*packet, Some(credit)));
-                        }
-                    });
-                }
-                NetEvent::Duplicate(uuid) => {
-                    credits.push(credit);
-                    let conns: Vec<u32> = self
-                        .guests
-                        .iter()
-                        .filter(|g| g.uuid == uuid && g.participates_online())
-                        .map(|g| g.conn)
-                        .collect();
-                    for conn in conns {
-                        self.kick(
-                            conn,
-                            translatable("multiplayer.disconnect.duplicate_login", &[]),
-                        );
-                    }
-                }
+                // A duplicate login is the server's: it kicks the player here, or asks the region that holds
+                // them (`away_duplicates`).
+                NetEvent::Duplicate(_) | NetEvent::Joined(_) => false,
+            };
+            // Only an event of a connection is for an away player.
+            if for_away && let Some(conn) = event_conn(&event) {
+                self.away_inbox.push(conn, (event, credit));
+                continue;
             }
+            self.handle_net_event(event, credit, ctx, &mut events, &mut credits);
         }
         // keepConnectionAlive's timeout: close a kicked client still unread a second later.
         if self.ticks.is_multiple_of(20) {
@@ -2914,6 +3353,132 @@ impl Hub {
         }
         events.push(HostEvent::InputCredits(credits));
         events
+    }
+
+    /// One network event for a player of this hub (or a join): the body of [`Hub::poll`], shared with the hub of a
+    /// region ([`Hub::poll_region`]), whose players' connections are its own.
+    fn handle_net_event(
+        &mut self,
+        event: NetEvent,
+        credit: crate::net::ingress::ReceiveLease<NetEvent>,
+        ctx: &mut TickCtx,
+        events: &mut Vec<HostEvent>,
+        credits: &mut Vec<crate::net::ingress::ReceiveLease<NetEvent>>,
+    ) {
+        match event {
+            NetEvent::RawPayload(delivery) => {
+                self.poll_raw_payload(delivery, credit, events, credits);
+            }
+            NetEvent::Joined(j) => {
+                credits.push(credit);
+                // The uuid index says at once that no row of this uuid exists (the usual join): the scan
+                // over every guest ran once per join.
+                while let Some(i) = self
+                    .guests
+                    .find_index_by_uuid(j.uuid, |g| !g.participates_online())
+                {
+                    let guest = self.guests.remove(i);
+                    events.push(self.leave_event(guest));
+                }
+                // An older participating guest with this profile does not
+                // survive the new login either (vanilla's duplicate-login
+                // takeover): `try_admit`'s kick is only queued while the
+                // profile holds its place, and the old connection's Left
+                // can be lost with it, so without this the two rows would
+                // load and save the same player as ghosts of each other.
+                while let Some(i) = self
+                    .guests
+                    .find_index_by_uuid(j.uuid, |g| g.conn != j.conn && g.participates_online())
+                {
+                    let conn = self.guests[i].conn;
+                    let reason = translatable("multiplayer.disconnect.duplicate_login", &[]);
+                    let text = self.english(&reason);
+                    let queued = self.pending_kicks.len();
+                    self.kick(conn, reason);
+                    // The kick is published before the leave that ends
+                    // the connection (its documented order), not at the
+                    // next poll's drain.
+                    events.extend(self.pending_kicks.drain(queued..));
+                    let guest = self.remove_guest(i, &text);
+                    events.push(self.leave_event(guest));
+                }
+                let conn = self.admit(*j, ctx);
+                events.push(HostEvent::Joined(conn));
+            }
+            NetEvent::Kicked {
+                conn,
+                player,
+                name,
+                reason,
+            } => {
+                credits.push(credit);
+                // Once only, as `Hub::kick`: a guest already disconnecting
+                // (its kick already queued) is not kicked again.
+                if !self
+                    .guests
+                    .iter()
+                    .any(|g| g.conn == conn && g.disconnect_pending)
+                {
+                    events.push(HostEvent::Kicked {
+                        conn,
+                        player,
+                        name,
+                        reason,
+                    });
+                }
+            }
+            NetEvent::Left(conn, reason) => {
+                credits.push(credit);
+                if let Some(i) = self.guests.connection_index(conn) {
+                    let g = self.remove_guest(i, &reason);
+                    events.push(self.leave_event(g));
+                }
+            }
+            NetEvent::Packet(conn, packet, bytes) => {
+                if self.guest(conn).is_none()
+                    && matches!(
+                        &*packet,
+                        S::Chat(_) | S::ChatCommand(_) | S::ChatCommandSigned(_)
+                    )
+                {
+                    log::warn!(
+                        "dropped a chat or command packet from connection {conn}: no player in the server hub"
+                    );
+                }
+                self.update_guest(conn, |g| {
+                    g.sender.undrained.taken(bytes);
+                    if g.left_reason.is_empty() {
+                        g.inbox.push_back(InboxItem::Packet(*packet, Some(credit)));
+                    }
+                });
+            }
+            NetEvent::Duplicate(uuid) => {
+                credits.push(credit);
+                let conns: Vec<u32> = self
+                    .guests
+                    .iter()
+                    .filter(|g| g.uuid == uuid && g.participates_online())
+                    .map(|g| g.conn)
+                    .collect();
+                for conn in conns {
+                    self.kick(
+                        conn,
+                        translatable("multiplayer.disconnect.duplicate_login", &[]),
+                    );
+                }
+                // The player is away in a region: the server's game asks it to kick them (a task that follows the
+                // player), and the new login waits for the leave as it does here.
+                if self
+                    .lan
+                    .shared
+                    .roster_others(|c| self.guest(c).is_some())
+                    .iter()
+                    .any(|e| e.uuid == uuid)
+                {
+                    self.away_duplicates.push(uuid);
+                }
+            }
+        }
     }
 
     /// Keeps server-answer packets in a frozen player's inbox (teleport, chunk batch,
@@ -3031,6 +3596,7 @@ impl Hub {
             }
         }
         crate::spans::time("lan_containers", || self.sync_containers(ctx.world));
+        self.sync_shared_names();
         self.sync_hidden();
         crate::spans::time("lan_track_entities", || self.track_entities(ctx));
         crate::spans::time("lan_player_state", || {
@@ -3044,13 +3610,48 @@ impl Hub {
         events
     }
 
+    /// Where this hub's players stand, health and game mode included, in the shared roster: what the other hubs read
+    /// of them (a command's target, a native mod's far players). The server's hub at its tick's end, a region's
+    /// at the end of its own tick.
+    pub fn publish_places(&self) {
+        let places: Vec<_> = self
+            .guests
+            .iter()
+            .filter(|g| g.placed && g.participates_online())
+            .map(|g| {
+                (
+                    g.conn,
+                    super::RosterPlace {
+                        dimension: g.dimension,
+                        position: g.position,
+                        rotation: [g.yaw, g.pitch],
+                        health: g.health,
+                        game_mode: g.game_mode,
+                    },
+                )
+            })
+            .collect();
+        self.lan.shared.roster_set_places(&places);
+    }
+
     /// After every level: `PlayerList.tick`.
     pub fn end_tick(&mut self) {
         self.maintain_chunk_caches();
+        self.publish_places();
+        // Players placed since the roster last saw them, and every 601 ticks all, with their current entries.
+        let every_601 = self.ticks.is_multiple_of(601);
+        if every_601
+            || self
+                .guests
+                .iter()
+                .any(|g| g.placed && g.participates_online() && !self.lan.shared.roster_has(g.conn))
+        {
+            self.publish_roster();
+        }
         // PlayerList.tick: UPDATE_LATENCY once `++sendAllPlayerInfoIn > 600`,
         // so on the 601st tick, then every 601. On every other tick the list of latencies is not
         // gathered (a read of every guest's row, for a list that would be dropped unread).
-        if !self.ticks.is_multiple_of(601) {
+        if !every_601 {
             return;
         }
         let latencies: Vec<_> = self
@@ -3068,7 +3669,7 @@ impl Hub {
                     ..Default::default()
                 })
                 .collect();
-            self.broadcast(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+            self.broadcast_tab(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
                 actions: 16,
                 entries,
             }));
@@ -3187,12 +3788,25 @@ impl Hub {
             self.sync_attachments,
         );
         // To the held players too: they were told of this one, and see its entity.
+        self.lan.shared.roster_remove(g.conn);
         self.broadcast_watching(&C::PlayerInfoRemove(play::PlayerInfoRemove {
             uuids: vec![g.uuid],
         }));
         self.broadcast_watching(&C::RemoveEntities(play::RemoveEntities {
             ids: vec![g.entity_id],
         }));
+        self.send_to_roster_others(
+            &C::PlayerInfoRemove(play::PlayerInfoRemove {
+                uuids: vec![g.uuid],
+            })
+            .encode(),
+        );
+        self.send_to_roster_others(
+            &C::RemoveEntities(play::RemoveEntities {
+                ids: vec![g.entity_id],
+            })
+            .encode(),
+        );
         let left = C::SystemChat(play::SystemChat {
             content: yellow_names(
                 "multiplayer.player.left",
@@ -3215,7 +3829,70 @@ impl Hub {
                 o.sender.send(left.clone());
             }
         });
+        // The players of the other hubs (other regions, the server's thread) read the line too: a player's leave
+        // is their own region's to handle.
+        if !g.quiet_leave {
+            for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+                if self.sees(e.permission, g.uuid) {
+                    e.sender.send(left.clone());
+                }
+            }
+        }
         g
+    }
+
+    /// The watchdog let this region hub's region go: every player is disconnected with `reason` and taken out
+    /// without a leave event, so nothing of theirs is saved (their files stay as the last save left them). The
+    /// other hubs' players see them go. How many there were.
+    pub fn drop_all_unsaved(&mut self, reason: &Tag) -> usize {
+        let n = self.guests.len();
+        while !self.guests.is_empty() {
+            let i = self.guests.len() - 1;
+            self.guests
+                .update(i, |g| g.sender.disconnect(reason.clone()));
+            let _ = self.remove_guest(i, "its region was let go");
+        }
+        n
+    }
+
+    /// The players of a region the watchdog let go while its thread still held them (a hang): `(connection,
+    /// uuid, entity id, name, sender)`. Each is disconnected with `reason`, and every other player sees them go;
+    /// nothing of theirs is saved.
+    pub fn drop_away_players(
+        &mut self,
+        gone: Vec<(u32, u128, i32, String, super::PlayerSender)>,
+        reason: &Tag,
+    ) {
+        for (conn, uuid, entity_id, name, sender) in gone {
+            sender.disconnect(reason.clone());
+            self.lan.shared.roster_remove(conn);
+            let info = C::PlayerInfoRemove(play::PlayerInfoRemove { uuids: vec![uuid] });
+            let entity = C::RemoveEntities(play::RemoveEntities {
+                ids: vec![entity_id],
+            });
+            self.broadcast_watching(&info);
+            self.broadcast_watching(&entity);
+            self.send_to_roster_others(&info.encode());
+            self.send_to_roster_others(&entity.encode());
+            let left = C::SystemChat(play::SystemChat {
+                content: yellow_names(
+                    "multiplayer.player.left",
+                    vec![self.player_display_name(uuid, &name)],
+                ),
+                overlay: false,
+            })
+            .encode();
+            self.guests.update_all(|o| {
+                if o.placed && !o.tab_hidden.remove(&uuid) {
+                    o.sender.send(left.clone());
+                }
+            });
+            for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+                if self.sees(e.permission, uuid) {
+                    e.sender.send(left.clone());
+                }
+            }
+        }
     }
 
     /// Takes the frozen player `uuid` out of the world because a proxy moved it to another
@@ -3392,7 +4069,90 @@ impl Hub {
     /// keep their order. The far ring's chunks the level doesn't hold go as
     /// the save's readers made them.
     fn update_chunks(&mut self, ctx: &TickCtx) {
-        let world = &*ctx.world;
+        self.update_chunks_in(&*ctx.world, ctx.streaming);
+    }
+
+    /// Whether the region of an away player handles a packet of theirs on its own thread: all of them. A native
+    /// mod's hook for it runs there too, on the region that holds the player (docs/hosting.md, "Native mods with
+    /// regions on"). A command is the region's: it runs there, and what it works on elsewhere is sent to the game
+    /// that holds it (game/administration/commands/region_scatter.rs). A difficulty change is the region's: it
+    /// changes its copy and tells the global tick, which every other region reads (global_tick.rs). So is a
+    /// spectator's teleport: a player in another region or level is found in the shared roster, and the spectator
+    /// is handed to where they stand. Chat is the region's: the line goes to its own players at once, and to the
+    /// others through the server's thread ([`chat::RegionChat`]); the word list behind `text_allowed`
+    /// is the server's one ([`SharedChatGuard`]).
+    pub fn region_handles(&self, _p: &S) -> bool {
+        true
+    }
+
+    /// Whether the region of an away player handles one of their held network events: a packet
+    /// ([`Hub::region_handles`]), their kick or leave, or a payload of theirs.
+    pub fn region_handles_event(&self, event: &NetEvent) -> bool {
+        match event {
+            NetEvent::Packet(_, p, _) => self.region_handles(p),
+            NetEvent::Kicked { .. } | NetEvent::Left(..) => true,
+            NetEvent::RawPayload(delivery) => delivery.conn.is_some(),
+            NetEvent::Duplicate(_) | NetEvent::Joined(_) => false,
+        }
+    }
+
+    /// The region's own network: the events the server's hub held for its players ([`AwayInbox`]), taken at the
+    /// region's own tick, in order for each player, up to the first one the server's thread has to see (a
+    /// command): that one and every later event of its connection wait for it. A join never comes this way (the
+    /// server's thread admits a player, and hands them to the region that owns where they stand); a leave does,
+    /// and is the region's: it saves the player and tells the others (the list, the entity, the line).
+    pub fn poll_region(&mut self, ctx: &mut TickCtx) -> Vec<HostEvent> {
+        self.end_refreshes();
+        let mine: Vec<u32> = self.guests.iter().map(|g| g.conn).collect();
+        let inbox = Arc::clone(&self.away_inbox);
+        let taken = inbox.take_for(&mine, |e| self.region_handles_event(e));
+        self.replay.extend(taken);
+        let mut events = Vec::new();
+        let mut credits = Vec::new();
+        for (event, credit) in std::mem::take(&mut self.replay) {
+            self.handle_net_event(event, credit, ctx, &mut events, &mut credits);
+        }
+        events.push(HostEvent::InputCredits(credits));
+        events
+    }
+
+    /// Away connections the server's hub holds a guest for after all (the guest came back by a hand-off that
+    /// did not name them): they are the server's again.
+    pub fn release_unowned_away(&mut self, owned: &crate::fast_hash::FxHashSet<u32>) {
+        let home: Vec<u32> = self
+            .away
+            .iter()
+            .copied()
+            .filter(|c| !owned.contains(c) && self.guest(*c).is_some())
+            .collect();
+        if !home.is_empty() {
+            self.release_away_conns(&home);
+        }
+    }
+
+    /// Some of the players are back: what waited for them is for the next poll, the others stay away.
+    pub fn release_away_conns(&mut self, conns: &[u32]) {
+        for c in conns {
+            self.away.remove(c);
+            // What the server sent their client of the scoreboard while another game held them.
+            if self.guest(*c).is_some()
+                && let Some(view) = self.lan.shared.roster_return_scoreboard(*c)
+            {
+                self.guests.update_connection(*c, |g| g.scoreboard = view);
+            }
+        }
+        let mine = self.away_inbox.take_all(conns);
+        self.replay.extend(mine);
+    }
+
+    /// The players are back: what waited for them is for the next poll.
+    pub fn release_away(&mut self) {
+        let conns: Vec<u32> = self.away.drain().collect();
+        let mine = self.away_inbox.take_all(&conns);
+        self.replay.extend(mine);
+    }
+
+    fn update_chunks_in(&mut self, world: &World, streaming: Option<&crate::streaming::Streaming>) {
         self.prepare_terrain_pass();
         if let Some(far) = self.far.as_mut() {
             far.poll();
@@ -3405,9 +4165,9 @@ impl Hub {
                     && self.guests[i].center != Some(self.guests[i].view_chunk());
                 self.update_view(i, watching);
                 if moved || self.terrain.is_some() && self.ticks <= self.guests[i].placed_at + 1 {
-                    self.warm_first_terrain(i, world, ctx.streaming);
+                    self.warm_first_terrain(i, world, streaming);
                 }
-                if let Some(batch) = self.next_batch(i, world, ctx.streaming) {
+                if let Some(batch) = self.next_batch(i, world, streaming) {
                     batches.push((i, batch));
                 }
             }
@@ -3425,7 +4185,7 @@ impl Hub {
         let mut columns = Columns::default();
         let mut far_bodies = crate::fast_hash::FxHashMap::default();
         let mut protected = terrain::Bodies::default();
-        let protos = |x, z| ctx.streaming.and_then(|s| s.proto_sections(x, z));
+        let protos = |x, z| streaming.and_then(|s| s.proto_sections(x, z));
         let batches: Vec<_> = batches
             .into_iter()
             .map(|(i, batch)| {
@@ -3501,7 +4261,7 @@ impl Hub {
         let mut encoded: Vec<super::Body> = self
             .encoder
             .bodies_with(chunks, world, &|x, z| {
-                ctx.streaming.and_then(|s| s.proto_sections(x, z))
+                streaming.and_then(|s| s.proto_sections(x, z))
             })
             .into_iter()
             .zip(&columns.uses)
@@ -4149,7 +4909,37 @@ impl Hub {
     }
 
     /// All entities as one client sees them: the world's and the other players.
+    /// The level's entity states for the region trackers, by the chunk each was last seen in.
+    pub fn lend_trackers(
+        &mut self,
+        regions: usize,
+        region_of: impl Fn((i32, i32)) -> Option<usize>,
+    ) -> Vec<Entities> {
+        self.entities
+            .entry(self.config.dimension.clone())
+            .or_default()
+            .lend(regions, region_of)
+    }
+
+    /// A region tracker for this (region) hub's level.
+    pub fn set_tracker(&mut self, tracker: Entities) {
+        self.entities.insert(self.config.dimension.clone(), tracker);
+    }
+
+    /// A region hub's tracker back in this (the server's) hub's, parked.
+    pub fn park_tracker(&mut self, region: &mut Hub) {
+        if let Some(t) = region.entities.remove(&region.config.dimension) {
+            self.entities
+                .entry(self.config.dimension.clone())
+                .or_default()
+                .park(t);
+        }
+    }
+
     pub(in crate::lan) fn track_entities(&mut self, ctx: &mut TickCtx) {
+        if let Some(level) = self.entities.get_mut(&self.config.dimension) {
+            level.unpark();
+        }
         let modified_particles =
             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
         let mut placed = std::mem::take(&mut self.entity_placed_scratch);
@@ -5126,7 +5916,7 @@ impl Hub {
                     });
                     // ServerGamePacketListenerImpl.handleClientInformation: UPDATE_HAT to everyone.
                     if hat != was_hat {
-                        self.broadcast(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                        self.broadcast_tab(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
                             actions: 128,
                             entries: vec![play::PlayerInfo {
                                 uuid: self.guests[i].uuid,
@@ -5361,7 +6151,9 @@ impl Hub {
         // updateAwaitingTeleport: moves wait for the client to accept the
         // teleport, which is sent again after 20 ticks without an answer.
         if let Some((_, at)) = g.awaiting_teleport {
-            if self.ticks - g.teleport_tick > 20 {
+            if self.ticks.saturating_sub(g.teleport_tick) > 20 {
+                let claim = pos.unwrap_or(g.position);
+                self.note_pullback(i, Cause::Unanswered, at, claim, ctx);
                 self.resend_teleport(i, Some(at));
             }
             return self.snap_rotation(i, rot);
@@ -5515,18 +6307,26 @@ impl Hub {
                         handled
                     });
                 if resend && !handled {
+                    let cause = if self.guests[i].sleeping {
+                        Cause::Sleeping
+                    } else {
+                        Cause::TooQuickly
+                    };
+                    let from = self.guests[i].position;
+                    self.note_pullback(i, cause, from, to, ctx);
                     self.resend_teleport(i, None);
                 }
                 return;
             }
         };
-        let (wrongly, refused, stands) = self.collide(i, to, ctx);
+        let (wrongly, refusal, stands) = self.collide(i, to, ctx);
         if wrongly {
             let line = format!("{} moved wrongly!", self.guests[i].name);
             events.push(HostEvent::Warn(line));
         }
-        if refused {
+        if let Some(cause) = refusal {
             self.guests.update(i, |g| (g.yaw, g.pitch) = (yaw, pitch));
+            self.note_pullback(i, cause, start, to, ctx);
             self.resend_teleport(i, Some(start));
             return;
         }
@@ -5794,14 +6594,25 @@ impl Hub {
     }
 
     pub fn set_nickname(&mut self, uuid: u128, nickname: Option<String>) {
+        let shared = nickname.clone();
+        self.lan
+            .shared
+            .change_names(self.hub_number, uuid, |n| match shared {
+                Some(s) => {
+                    n.nicknames.insert(uuid, s);
+                }
+                None => {
+                    n.nicknames.remove(&uuid);
+                }
+            });
         match nickname {
             Some(n) => self.nicknames.insert(uuid, n),
             None => self.nicknames.remove(&uuid),
         };
-        let Some(guest) = self.guests.find_by_uuid(uuid, |g| g.participates_online()) else {
+        let Some(name) = self.online_name(uuid) else {
             return;
         };
-        let display_name = self.tab_list_name(uuid, &guest.name);
+        let display_name = self.tab_list_name(uuid, &name);
         self.broadcast(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {
             actions: 0x20,
             entries: vec![play::PlayerInfo {
@@ -5810,6 +6621,153 @@ impl Hub {
                 ..Default::default()
             }],
         }));
+    }
+
+    /// The name of a player on the server: one of this hub's, or one another hub holds (the shared roster).
+    pub fn online_name(&self, uuid: u128) -> Option<String> {
+        if let Some(g) = self.guests.find_by_uuid(uuid, |g| g.participates_online()) {
+            return Some(g.name.clone());
+        }
+        self.far_player(uuid).map(|f| f.name)
+    }
+
+    /// A player another hub holds (a resident region's, or the server's for a region's hub), as the shared roster
+    /// last had them. None for one of this hub's, and with regions off.
+    pub fn far_player(&self, uuid: u128) -> Option<super::FarPlayer> {
+        self.lan
+            .shared
+            .roster_far(|c| self.guest(c).is_some(), |e| e.uuid == uuid)
+    }
+
+    /// [`Self::far_player`] by entity id.
+    pub fn far_player_by_entity(&self, entity_id: u32) -> Option<super::FarPlayer> {
+        self.lan
+            .shared
+            .roster_far(|c| self.guest(c).is_some(), |e| e.entity_id == entity_id)
+    }
+
+    /// [`Self::far_player`] by name, in any case.
+    pub fn far_player_named(&self, name: &str) -> Option<super::FarPlayer> {
+        self.lan.shared.roster_far(
+            |c| self.guest(c).is_some(),
+            |e| {
+                e.info
+                    .name
+                    .as_deref()
+                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
+            },
+        )
+    }
+
+    /// Every player the other hubs hold.
+    pub fn far_players(&self) -> Vec<super::FarPlayer> {
+        self.lan.shared.roster_far_all(|c| self.guest(c).is_some())
+    }
+
+    /// Hides `uuid` from the players below `level` (None: shows them again), for every hub of the server: this
+    /// hub's lists follow at its tick (`sync_hidden`), the others' at theirs (`sync_shared_names`).
+    pub fn set_hidden(&mut self, uuid: u128, level: Option<u8>) {
+        self.lan
+            .shared
+            .change_names(self.hub_number, uuid, |n| match level {
+                Some(l) => {
+                    n.hidden.insert(uuid, l);
+                }
+                None => {
+                    n.hidden.remove(&uuid);
+                }
+            });
+        match level {
+            Some(level) => self.hidden.insert(uuid, level),
+            None => self.hidden.remove(&uuid),
+        };
+    }
+
+    /// Takes in the nicknames, Tab list names and hides another hub of the server set since this one last looked
+    /// (`Shared::names_since`), and tells this hub's players: a new name in their lists at once, a hide or a show
+    /// by `sync_hidden`. A load of an atomic while nothing changed, so with regions off it costs nothing.
+    fn sync_shared_names(&mut self) {
+        let shared = Arc::clone(&self.lan.shared);
+        if shared.names_revision() == self.names_seen {
+            return;
+        }
+        let local: Vec<u128> = self
+            .nicknames
+            .keys()
+            .chain(self.list_names.keys())
+            .chain(self.hidden.keys())
+            .copied()
+            .collect();
+        type Entry = (u128, Option<String>, Option<crate::text::Text>, Option<u8>);
+        let (changed, now): (Vec<Entry>, u64) =
+            shared.names_since(self.hub_number, self.names_seen, |names, since| {
+                let mut players: Vec<u128> = match since {
+                    super::NamesSince::Nothing => Vec::new(),
+                    super::NamesSince::Players(p) => p,
+                    super::NamesSince::All => names
+                        .nicknames
+                        .keys()
+                        .chain(names.list_names.keys())
+                        .chain(names.hidden.keys())
+                        .copied()
+                        .chain(local)
+                        .collect(),
+                };
+                players.sort_unstable();
+                players.dedup();
+                players
+                    .into_iter()
+                    .map(|u| {
+                        (
+                            u,
+                            names.nicknames.get(&u).cloned(),
+                            names.list_names.get(&u).cloned(),
+                            names.hidden.get(&u).copied(),
+                        )
+                    })
+                    .collect()
+            });
+        self.names_seen = now;
+        for (uuid, nickname, list_name, hidden) in changed {
+            let shown = (self.nicknames.get(&uuid), self.list_names.get(&uuid))
+                != (nickname.as_ref(), list_name.as_ref());
+            match nickname {
+                Some(n) => self.nicknames.insert(uuid, n),
+                None => self.nicknames.remove(&uuid),
+            };
+            match list_name {
+                Some(n) => self.list_names.insert(uuid, n),
+                None => self.list_names.remove(&uuid),
+            };
+            match hidden {
+                Some(l) => self.hidden.insert(uuid, l),
+                None => self.hidden.remove(&uuid),
+            };
+            if shown && let Some(name) = self.online_name(uuid) {
+                self.send_display_name(uuid, &name);
+            }
+        }
+    }
+
+    /// The player's Tab list name as it is now, to this hub's players who list them.
+    fn send_display_name(&self, uuid: u128, name: &str) {
+        let packet = C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+            actions: 0x20,
+            entries: vec![play::PlayerInfo {
+                uuid,
+                display_name: Some(self.tab_list_name(uuid, name)),
+                ..Default::default()
+            }],
+        });
+        self.broadcast_to(
+            &packet,
+            self.guests.simulation_iter().filter(|g| {
+                g.participates_online()
+                    && (g.placed || g.held)
+                    && (g.uuid == uuid
+                        || (self.sees(g.permission, uuid) && !g.tab_hidden.contains(&uuid)))
+            }),
+        );
     }
 
     /// `viewer_entity_spawn`: an `AddEntity` of `kind` (its registry id, `entity_type`) with entity id
@@ -5893,14 +6851,25 @@ impl Hub {
     /// list (None: the nickname or real name again), sent to everyone at once
     /// (`ClientboundPlayerInfoUpdatePacket` `UPDATE_DISPLAY_NAME`) and kept for a rejoin.
     pub fn set_list_name(&mut self, uuid: u128, name: Option<crate::text::Text>) {
+        let shared = name.clone();
+        self.lan
+            .shared
+            .change_names(self.hub_number, uuid, |n| match shared {
+                Some(s) => {
+                    n.list_names.insert(uuid, s);
+                }
+                None => {
+                    n.list_names.remove(&uuid);
+                }
+            });
         match name {
             Some(name) => self.list_names.insert(uuid, name),
             None => self.list_names.remove(&uuid),
         };
-        let Some(guest) = self.guests.find_by_uuid(uuid, |g| g.participates_online()) else {
+        let Some(guest_name) = self.online_name(uuid) else {
             return;
         };
-        let display_name = self.tab_list_name(uuid, &guest.name);
+        let display_name = self.tab_list_name(uuid, &guest_name);
         // The held players too: a client held for its hand-over already has this entry (the login sent
         // it), and `place_arrival` sends only the newcomer's own. A viewer a mod hid the player from has no
         // entry for them and is told nothing: the update would give away their UUID and name. The player's

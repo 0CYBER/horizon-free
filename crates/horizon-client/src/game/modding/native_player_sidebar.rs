@@ -37,9 +37,9 @@ impl Game<'_> {
         sidebar: Option<Sidebar>,
         track_display: bool,
     ) -> Result<bool, TextFormError> {
-        let online = self.native_acting_player() == Some(player)
+        let here = self.native_acting_player() == Some(player)
             || self.online_player_record(player).is_some();
-        if !online {
+        if !here && self.far_of(player).is_none() {
             return Ok(false);
         }
         let sidebar = match sidebar {
@@ -86,6 +86,18 @@ impl Game<'_> {
             None => None,
         };
         let uuid = player.uuid();
+        if !here {
+            // A player another region holds: their region shows it at its next tick, where their team and the
+            // sidebar shown before are known.
+            return Ok(self.forward_to_far_player(uuid, move |game| {
+                let sidebar = sidebar.as_ref();
+                if track_display {
+                    game.native_sidebar(uuid, sidebar);
+                } else {
+                    game.native_send_sidebar(uuid, sidebar);
+                }
+            }));
+        }
         let sidebar = sidebar.as_ref();
         Ok(if track_display {
             self.native_sidebar(uuid, sidebar)

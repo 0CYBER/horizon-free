@@ -81,7 +81,43 @@ impl SaveDir {
         let mut batch = Vec::with_capacity(records.len());
         {
             let mut pending = self.pending.lock().map_err(|_| "pending writes poisoned")?;
+            // Registering the snapshot and updating its status must be atomic.
+            // A neighbouring streamer can still hold a proto from before this
+            // column finished, even after the writer removed the pending entry.
+            let mut finished = (folder == Folder::Region)
+                .then(|| self.finished_columns.lock())
+                .transpose()
+                .map_err(|_| "finished columns poisoned")?;
             for (key, record) in records {
+                if let Some(columns) = finished.as_mut() {
+                    let (x, z) = key;
+                    let region = (x >> 5, z >> 5);
+                    let index = ((z & 31) * 32 + (x & 31)) as usize;
+                    let mask = 1_u64 << (index % 64);
+                    let word = index / 64;
+                    match &record {
+                        Record::Proto(..) => {
+                            if columns
+                                .get(&region)
+                                .is_some_and(|bits| bits[word] & mask != 0)
+                            {
+                                continue;
+                            }
+                        }
+                        Record::Delete => {
+                            if let Some(bits) = columns.get_mut(&region) {
+                                bits[word] &= !mask;
+                            }
+                        }
+                        Record::Tag(root)
+                            if text(root.tag.get("Status"))
+                                .is_some_and(|s| s != "minecraft:full" && s != "full") => {}
+                        Record::Chunk(..) | Record::Tag(_) => {
+                            columns.entry(region).or_default()[word] |= mask;
+                        }
+                        Record::Poi(..) => unreachable!(),
+                    }
+                }
                 let seq = self.sequence.fetch_add(1, Ordering::Relaxed);
                 pending.insert((folder, key.0, key.1), (seq, record.clone()));
                 batch.push((key, record, seq));

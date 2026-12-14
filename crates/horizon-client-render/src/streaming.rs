@@ -890,6 +890,18 @@ pub struct StreamingCommit {
 
 pub struct Streaming {
     shared: Arc<Shared>,
+    /// Makes another streamer for the same terrain generator ([`Streaming::fork`]).
+    forker: Arc<dyn Fn(Arc<WorkerContext>, usize) -> Streaming + Send + Sync>,
+    /// Which chunks this streamer may hold finished in its world, when its world is a part of a level (a
+    /// resident region's): a chunk that fails it is never finished here, and one in the world that fails it
+    /// is unloaded. `None`: every chunk.
+    pub own: Option<Arc<dyn Fn(i32, i32) -> bool + Send + Sync>>,
+    /// Columns this streamer read and let go because they were not its own ([`Streaming::own`]): never asked for
+    /// again while they are not. Without it the scan asked again at once for a saved column outside its own
+    /// ground (an edge of its players' areas, a portal's ticket), read it and let it go, over and over: tens of
+    /// thousands of reads a minute for each region, that left the shared workers no room for the chunks its
+    /// players needed (#16273). Emptied of the ones it now owns, or no longer wants, at each sweep.
+    foreign: FxHashSet<(i32, i32)>,
     /// Columns generated and saved as they were left behind: new when they
     /// next arrive, though read from the save (`World::loaded_chunks`).
     dropped_new: FxHashSet<(i32, i32)>,
@@ -992,6 +1004,9 @@ pub struct Streaming {
     mod_tickets: ModTickets,
     /// No work is scheduled while paused (title screen).
     pub paused: bool,
+    /// The columns lent to resident regions (their chunks are not in the world meanwhile, but are loaded): never
+    /// scheduled for generation, never dropped from `decorated`.
+    pub lent: Option<std::sync::Arc<FxHashSet<(i32, i32)>>>,
     /// Finished meshes the renderer has not taken yet (the game's pending
     /// uploads): they count against the meshing room as the jobs do.
     pub upload_backlog: usize,
@@ -1161,6 +1176,9 @@ struct GenerationInputs<'a> {
     finishing: &'a FxHashSet<(i32, i32)>,
     decorates: bool,
     remote: bool,
+    lent: Option<&'a FxHashSet<(i32, i32)>>,
+    /// [`Streaming::foreign`], when it holds any.
+    foreign: Option<&'a FxHashSet<(i32, i32)>>,
 }
 impl GenerationScan {
     /// None means the scan was skipped; Some preserves the original candidate
@@ -1180,6 +1198,8 @@ impl GenerationScan {
         }
         let missing = |&(_, x, z): &(i64, i32, i32)| {
             !input.world.chunks.contains_key(&(x, z))
+                && !input.lent.is_some_and(|l| l.contains(&(x, z)))
+                && !input.foreign.is_some_and(|f| f.contains(&(x, z)))
                 && !input.generating.contains(&(x, z))
                 && !input.failed.contains(&(x, z))
                 && !input.protos.contains_key(&(x, z))
@@ -1230,6 +1250,8 @@ impl GenerationScan {
                 for x in x0..=x1 {
                     if !input.ranges.requested(x, z, input.decorates)
                         || input.world.chunks.contains_key(&(x, z))
+                        || input.lent.is_some_and(|l| l.contains(&(x, z)))
+                        || input.foreign.is_some_and(|f| f.contains(&(x, z)))
                         || input.generating.contains(&(x, z))
                         || input.failed.contains(&(x, z))
                         || input.protos.contains_key(&(x, z))
@@ -1257,6 +1279,8 @@ impl GenerationScan {
                         // area nor any forced chunk's ring asks for the
                         // column), not one per scan.
                         if input.world.chunks.contains_key(&(x, z))
+                            || input.lent.is_some_and(|l| l.contains(&(x, z)))
+                            || input.foreign.is_some_and(|f| f.contains(&(x, z)))
                             || input.generating.contains(&(x, z))
                             || input.failed.contains(&(x, z))
                             || input.protos.contains_key(&(x, z))
@@ -1613,6 +1637,10 @@ impl Streaming {
         // The work kept in flight is sized for the workers this streamer may
         // use: the pool's, or fewer when asked (tests, a placeholder).
         let workers = threads.clamp(1, pool.threads());
+        let forker: Arc<dyn Fn(Arc<WorkerContext>, usize) -> Streaming + Send + Sync> = {
+            let generator = generator.clone();
+            Arc::new(move |context, threads| Streaming::new(generator.clone(), context, threads))
+        };
         let non_air_sections = {
             let generator = generator.clone();
             Arc::new(move |p: &Proto| generator.non_air_sections(p))
@@ -1635,6 +1663,9 @@ impl Streaming {
         };
         Self {
             shared,
+            forker,
+            own: None,
+            foreign: FxHashSet::default(),
             non_air_sections,
             generated,
             proto_bytes,
@@ -1687,6 +1718,7 @@ impl Streaming {
             commanded: HashSet::new(),
             mod_tickets: ModTickets::default(),
             paused: false,
+            lent: None,
             upload_backlog: 0,
             sky_light: true,
             nether_shading: false,
@@ -1723,6 +1755,69 @@ impl Streaming {
             immediate_scratch: MeshScratch::default(),
             nearby_cooldown: Default::default(),
         }
+    }
+    /// Whether this streamer may hold chunk `(x, z)` finished in its world ([`Streaming::own`]).
+    fn owns(&self, x: i32, z: i32) -> bool {
+        self.own.as_ref().is_none_or(|own| own(x, z))
+    }
+    /// Another streamer for the same terrain, for a part of the level that ticks on a thread of its own (a
+    /// resident region): it generates, saves and lights with the same generator and save folder and takes its
+    /// jobs from the same worker pool, with the settings this one has. It holds nothing and has no area yet.
+    pub fn fork(&self) -> Streaming {
+        let context = self.shared.context.read().unwrap().clone();
+        let mut s = (self.forker)(context, self.workers);
+        s.radius = self.radius;
+        s.sky_light = self.sky_light;
+        s.nether_shading = self.nether_shading;
+        s.biome_zoom = self.biome_zoom;
+        s.biome_blend = self.biome_blend;
+        s.smooth_lighting = self.smooth_lighting;
+        s.cutout_leaves = self.cutout_leaves;
+        s.opaque_ice = self.opaque_ice;
+        s.leaf_culling = self.leaf_culling;
+        s.mesh = self.mesh;
+        s.remote = self.remote;
+        s
+    }
+    /// Chunks (already finished, in a world) that moved into this streamer's world: what it keeps by column
+    /// follows them, so none is lit, decorated or finished a second time.
+    pub fn adopt_columns<'a>(&mut self, chunks: impl IntoIterator<Item = &'a Arc<Chunk>>) {
+        self.generation_scan.exhausted = false;
+        for c in chunks {
+            let key = (c.x, c.z);
+            self.foreign.remove(&key);
+            self.decorated.insert(key);
+            self.protos.remove(&key);
+            self.light_views.remove(&key);
+            self.generating.remove(&key);
+            if c.lit {
+                self.lit.insert(key);
+            } else {
+                self.lit.remove(&key);
+            }
+        }
+    }
+    /// Chunks that left this streamer's world for another's (or came home): what it keeps by column goes. The
+    /// jobs still queued or running for them finish, and what they bring is dropped (a light result finds no
+    /// light job waiting for it, a chunk is not one this streamer owns). Returns the columns whose light job was
+    /// still running: their light is not what the job would have made, and the world they went to lights them
+    /// again (`World::dirty_light`).
+    pub fn release_columns(
+        &mut self,
+        keys: impl IntoIterator<Item = (i32, i32)>,
+    ) -> Vec<(i32, i32)> {
+        self.generation_scan.exhausted = false;
+        let mut unfinished = Vec::new();
+        for key in keys {
+            self.lit.remove(&key);
+            self.meshed.remove(&key);
+            if self.lighting.remove(&key).is_some() {
+                unfinished.push(key);
+            }
+            self.light_snapshots.remove(&key);
+            self.decorated.remove(&key);
+        }
+        unfinished
     }
     /// Shares generation resources, but gives distant work its own worker state.
     pub fn lod_source(&self) -> Arc<dyn LodSource> {
@@ -2019,7 +2114,11 @@ impl Streaming {
         // the column loads later). A generated one is saved first: its
         // neighbours were decorated around it, so generating it again would
         // not give it back.
-        if !self.ranges().chunk_kept(key.0, key.1, self.decorates) {
+        let foreign = !self.owns(key.0, key.1);
+        if foreign {
+            self.foreign.insert(key);
+        }
+        if foreign || !self.ranges().chunk_kept(key.0, key.1, self.decorates) {
             if !self.protos.contains_key(&key) && !world.chunks.contains_key(&key) {
                 self.decorated.remove(&key);
             }
@@ -2102,6 +2201,11 @@ impl Streaming {
                             None
                         }
                     }
+                    // A region's streamer lights its edge chunks beside ground it does not own with an empty
+                    // column in its place; the chunk is lit again once that ground is here ([`World::seam_light`]).
+                    None if !self.owns(n.0, n.1) => {
+                        Some(Arc::new(Chunk::with_layout(n.0, n.1, world.layout())))
+                    }
                     None => return None,
                 };
             }
@@ -2126,6 +2230,7 @@ impl Streaming {
         light_region_ready(
             world,
             |x, z| self.in_range(x, z, 1),
+            |x, z| !self.owns(x, z),
             &self.decorated,
             &self.protos,
             x,
@@ -2314,6 +2419,19 @@ impl Streaming {
             && !world.block_entities.defers_retirement();
         if sweep {
             (self.scan_area, self.scan_age) = (area, 0);
+            if !self.foreign.is_empty() {
+                let mut foreign = std::mem::take(&mut self.foreign);
+                let before = foreign.len();
+                let (own, ranges, decorates) = (self.own.as_ref(), self.ranges(), self.decorates);
+                foreign.retain(|&(x, z)| {
+                    own.is_some_and(|own| !own(x, z)) && ranges.requested(x, z, decorates)
+                });
+                if foreign.len() != before {
+                    // Wanted again: the next scan plans afresh, with them.
+                    self.generation_scan.invalidate();
+                }
+                self.foreign = foreign;
+            }
         } else {
             self.scan_age = self.scan_age.saturating_add(1);
         }
@@ -2410,7 +2528,10 @@ impl Streaming {
         let far = if resume.sweep && !self.remote {
             let ranges = self.ranges();
             let decorates = self.decorates;
-            plan_unloads(world, |x, z| ranges.unloaded(x, z, decorates))
+            let own = self.own.clone();
+            plan_unloads(world, |x, z| {
+                own.as_ref().is_some_and(|own| !own(x, z)) || ranges.unloaded(x, z, decorates)
+            })
         } else {
             Vec::new()
         };
@@ -2591,8 +2712,12 @@ impl Streaming {
         let mut hz_laps = crate::spans::laps();
         if !self.protos.is_empty() || !removed.is_empty() {
             let (protos, finishing) = (&self.protos, &self.finishing);
+            let lent = self.lent.as_deref();
             self.decorated.retain(|k| {
-                protos.contains_key(k) || finishing.contains(k) || world.chunks.contains_key(k)
+                protos.contains_key(k)
+                    || finishing.contains(k)
+                    || world.chunks.contains_key(k)
+                    || lent.is_some_and(|l| l.contains(k))
             });
         }
         // Finalize chunks whose neighbourhood is decorated.
@@ -2606,6 +2731,7 @@ impl Streaming {
                         || world.chunks.contains_key(&(x, z))
                         || self.finishing.contains(&(x, z))
                         || !ranges.in_range(x, z, 1)
+                        || !self.owns(x, z)
                     {
                         continue;
                     }
@@ -2815,6 +2941,13 @@ impl Streaming {
                         continue;
                     };
                     world.dirty_light.remove(&(x, z));
+                    if self.own.is_some()
+                        && (-1..=1).any(|dz| {
+                            (-1..=1).any(|dx| !world.chunks.contains_key(&(x + dx, z + dz)))
+                        })
+                    {
+                        world.seam_light.insert((x, z));
+                    }
                     self.sequence += 1;
                     self.lighting.insert((x, z), self.sequence);
                     self.light_snapshots
@@ -2992,6 +3125,9 @@ impl Streaming {
             finishing: &self.finishing,
             decorates: self.decorates,
             remote: self.remote,
+            lent: self.lent.as_deref(),
+            // Only while it keeps to its own ground: a streamer given every chunk again asks for them all.
+            foreign: Some(&self.foreign).filter(|f| self.own.is_some() && !f.is_empty()),
         };
         if let Some(wanted) = self.generation_scan.candidates(input, capacity) {
             for (_, x, z) in wanted {
@@ -3022,6 +3158,18 @@ impl Streaming {
         };
         if positions.is_empty() {
             return;
+        }
+        // A region's world holds its own chunks and no others: light an edit sent towards a chunk it lacks is
+        // worked out again when that chunk is in the world ([`World::seam_light`]).
+        if self.own.is_some() {
+            for p in &positions {
+                let (cx, cz) = (p.0 >> 4, p.2 >> 4);
+                let beside_gap = (-1..=1)
+                    .any(|dz| (-1..=1).any(|dx| !world.chunks.contains_key(&(cx + dx, cz + dz))));
+                if beside_gap {
+                    world.seam_light.insert((cx, cz));
+                }
+            }
         }
         let mut changed = LightChanges::default();
         crate::light::relight(
@@ -4997,6 +5145,135 @@ mod tests {
         );
     }
 
+    /// The tables a streamer's workers need, from the prepared game files.
+    fn resources_context() -> Arc<WorkerContext> {
+        use crate::{
+            assets::Assets, biome::Biomes, light::LightTables, mesher::MeshTables, models,
+        };
+        use horizon_items::blocks::BlockFacts;
+        use std::path::PathBuf;
+        let root = PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let assets = Arc::new(Assets::load(&root).unwrap());
+        let render = Arc::new(
+            assets
+                .reload(&horizon_assets::resource_source::ResourceRoot::directory(
+                    root.to_path_buf(),
+                ))
+                .unwrap(),
+        );
+        let facts = BlockFacts::load(&root, assets.registry).unwrap();
+        let visibility = models::load_visibility(&root, assets.registry).unwrap();
+        Arc::new(WorkerContext {
+            tables: Arc::new(MeshTables::new(&assets, &render, &facts, visibility, None).unwrap()),
+            light: Arc::new(LightTables::load(&root, assets.registry, &facts).unwrap()),
+            biomes: Arc::new(
+                Biomes::load(&horizon_assets::resource_source::ResourceRoot::directory(
+                    root.to_path_buf(),
+                ))
+                .unwrap(),
+            ),
+            assets,
+            render,
+            hidden_states: Arc::from([]),
+            part_tables: Default::default(),
+        })
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_streamer_reads_a_saved_column_it_does_not_own_once() {
+        use horizon_world::registry::BlockStateId;
+        /// Every column is saved; how often each was read.
+        #[derive(Default)]
+        struct Saved(std::sync::Mutex<FxHashMap<(i32, i32), u32>>);
+        impl ChunkGenerator for Saved {
+            type Worker = ();
+            fn worker(&self) {}
+            fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+                Box::new(())
+            }
+            fn finish(&self, _: Proto) -> Chunk {
+                Chunk::empty(0, 0)
+            }
+            fn load(&self, x: i32, z: i32) -> Option<Chunk> {
+                *self.0.lock().unwrap().entry((x, z)).or_default() += 1;
+                Some(Chunk::empty(x, z))
+            }
+        }
+        // A region's streamer: it owns the columns west of x = 1, and its player's area reaches past them, as a
+        // view at the edge of a region's ground does.
+        let generator = Arc::new(Saved::default());
+        let mut streaming = Streaming::new(generator.clone(), resources_context(), 2);
+        streaming.radius = 2;
+        streaming.own = Some(Arc::new(|x, _| x <= 0));
+        let mut world = World::new(BlockStateId(0), 0);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while std::time::Instant::now() < end {
+            let _ = streaming.update(&mut world);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Its own columns are read and kept, and only those.
+        assert!(world.chunks.contains_key(&(0, 0)) && world.chunks.contains_key(&(-2, 2)));
+        assert!(world.chunks.keys().all(|&(x, _)| x <= 0));
+        // The others were read once each and let go: not again and again, which kept the workers every region
+        // shares busy with them (#16273).
+        let reads = generator.0.lock().unwrap();
+        let foreign: Vec<_> = reads.iter().filter(|(k, _)| k.0 > 0).collect();
+        assert!(!foreign.is_empty());
+        assert!(foreign.iter().all(|(_, n)| **n == 1), "{foreign:?}");
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_region_lights_the_chunks_at_its_edge() {
+        use horizon_world::registry::BlockStateId;
+        struct Saved;
+        impl ChunkGenerator for Saved {
+            type Worker = ();
+            fn worker(&self) {}
+            fn proto(&self, _: &mut (), _: i32, _: i32) -> Proto {
+                Box::new(())
+            }
+            fn finish(&self, _: Proto) -> Chunk {
+                Chunk::empty(0, 0)
+            }
+            fn load(&self, x: i32, z: i32) -> Option<Chunk> {
+                Some(Chunk::empty(x, z))
+            }
+        }
+        // Lit columns after a streamer has run for a while around (0, 0): with `own` limiting it to x <= 0
+        // (a region whose ground ends there) and without.
+        let run = |own: bool| {
+            let mut streaming = Streaming::new(Arc::new(Saved), resources_context(), 2);
+            streaming.radius = 3;
+            if own {
+                streaming.own = Some(Arc::new(|x, _| x <= 0));
+            }
+            let mut world = World::new(BlockStateId(0), 0);
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while std::time::Instant::now() < end {
+                let _ = streaming.update(&mut world);
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let mut lit: Vec<_> = world
+                .chunks
+                .keys()
+                .filter(|&&(x, z)| streaming.is_lit(x, z))
+                .copied()
+                .collect();
+            lit.sort();
+            let mut held: Vec<_> = world.chunks.keys().copied().collect();
+            held.sort();
+            (held, lit)
+        };
+        let (_, all_lit) = run(false);
+        let (held, lit) = run(true);
+        // The region lights what a streamer with the whole level lights on its ground.
+        let want: Vec<_> = all_lit.iter().filter(|k| k.0 <= 0).copied().collect();
+        assert!(held.iter().all(|k| k.0 <= 0));
+        assert_eq!(lit, want, "held {held:?}");
+    }
+
     #[test]
     fn checked_out_proto_is_the_read_only_state_given_to_the_save_job() {
         struct Access;
@@ -6296,21 +6573,49 @@ mod tests {
         let in_range = |x: i32, z: i32| x.abs() + z.abs() <= 1;
         let none = FxHashSet::<(i32, i32)>::default();
         let empty = FxHashMap::<(i32, i32), Option<Proto>>::default();
-        assert!(light_region_ready(&world, in_range, &none, &empty, 0, 0));
+        assert!(light_region_ready(
+            &world,
+            in_range,
+            |_, _| false,
+            &none,
+            &empty,
+            0,
+            0
+        ));
         // A corner is missing, and nothing stands in for it yet.
         world.chunks.remove(&(1, 1));
-        assert!(!light_region_ready(&world, in_range, &none, &empty, 0, 0));
+        assert!(!light_region_ready(
+            &world,
+            in_range,
+            |_, _| false,
+            &none,
+            &empty,
+            0,
+            0
+        ));
         // A decorated, checked-in proto chunk past the area lights against.
         let decorated: FxHashSet<(i32, i32)> = [(1, 1)].into_iter().collect();
         let mut protos: FxHashMap<(i32, i32), Option<Proto>> = Default::default();
         protos.insert((1, 1), Some(Box::new(()) as Proto));
         assert!(light_region_ready(
-            &world, in_range, &decorated, &protos, 0, 0
+            &world,
+            in_range,
+            |_, _| false,
+            &decorated,
+            &protos,
+            0,
+            0
         ));
         // The proto is checked out to a job: it cannot be read.
         protos.insert((1, 1), None);
         assert!(!light_region_ready(
-            &world, in_range, &decorated, &protos, 0, 0
+            &world,
+            in_range,
+            |_, _| false,
+            &decorated,
+            &protos,
+            0,
+            0
         ));
         // A neighbour inside the area waits for the chunk itself.
         world.chunks.remove(&(1, 0));
@@ -6318,7 +6623,13 @@ mod tests {
         inside.insert((1, 0));
         protos.insert((1, 0), Some(Box::new(()) as Proto));
         assert!(!light_region_ready(
-            &world, in_range, &inside, &protos, 0, 0
+            &world,
+            in_range,
+            |_, _| false,
+            &inside,
+            &protos,
+            0,
+            0
         ));
     }
 
@@ -6456,6 +6767,8 @@ mod tests {
                 finishing: &self.finishing,
                 decorates: self.decorates,
                 remote: self.remote,
+                lent: None,
+                foreign: None,
             }
         }
         fn fill(&mut self) {

@@ -984,6 +984,10 @@ impl Game<'_> {
                     // survives the reopen, so it follows the change.
                     self.level.set_difficulty(self.ui.difficulty);
                     self.sync_rules();
+                    // In a region: the global tick takes it, and every other region tells its players.
+                    self.global_change(crate::game::global_tick::Change::Difficulty {
+                        difficulty: self.ui.difficulty,
+                    });
                     if self.ui.difficulty == 0 {
                         self.mobs.retain(|m| !m.hostile());
                     }
@@ -999,6 +1003,9 @@ impl Game<'_> {
             }
             S::LockDifficulty(p) if permission >= 2 => {
                 self.level.difficulty_locked = p.locked;
+                self.global_change(crate::game::global_tick::Change::DifficultyLocked {
+                    locked: p.locked,
+                });
                 let Some(host) = self.lan.as_mut() else {
                     return;
                 };
@@ -1421,6 +1428,8 @@ impl Game<'_> {
             .find(|g| g.placed && g.conn != own && g.uuid == uuid)
             .map(|g| (g.position, g.yaw, g.pitch, Dim::from_name(g.dimension)));
         let Some((at, yaw, pitch, dim)) = target else {
+            // A player another game holds (another region, another level).
+            self.spectate_remote(own, uuid);
             return;
         };
         if Dim::from_name(host.hub.guests[gi].dimension) != dim {

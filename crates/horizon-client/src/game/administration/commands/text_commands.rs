@@ -145,8 +145,7 @@ impl Game<'_> {
                 {
                     return Ok(());
                 }
-                let text = if (typed == Some("score") || typed.is_none())
-                    && o.contains_key("score")
+                let text = if (typed == Some("score") || typed.is_none()) && o.contains_key("score")
                 {
                     self.resolve_score_component(o, target)?
                 } else if (typed == Some("selector") || typed.is_none())

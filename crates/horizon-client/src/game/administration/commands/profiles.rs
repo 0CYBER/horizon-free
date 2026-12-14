@@ -351,6 +351,8 @@ impl Game<'_> {
             None,
             reason.clone(),
         ));
+        // The players from that address in other regions are sent away by their regions.
+        self.server_lists_changed();
         self.feedback(Text::translate(
             "commands.banip.success",
             &[lit(&ip), Self::reason_message(reason.as_deref())],

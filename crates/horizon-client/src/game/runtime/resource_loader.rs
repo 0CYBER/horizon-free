@@ -319,7 +319,7 @@ pub(super) fn run_loading(
         App::Ready(mut split) => {
             write_report(split.game())?;
             if let Some(e) = split.game().error.take() {
-                return Err(e);
+                return Err(e.boxed());
             }
         }
         App::Loading(loading) => {

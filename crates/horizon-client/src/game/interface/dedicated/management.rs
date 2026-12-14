@@ -772,6 +772,8 @@ impl Game<'_> {
         rpc(format!("Add ip '{}' to ban list", ban.user));
         let ip = ban.user.clone();
         state.lists.lock().unwrap().ip_bans.add(ban);
+        // The players from that address in other regions are sent away by their regions.
+        self.server_lists_changed();
         let banned = self.ip_ban_players(&ip);
         for uuid in banned {
             self.kick_uuid(uuid, translatable("multiplayer.disconnect.ip_banned", &[]));

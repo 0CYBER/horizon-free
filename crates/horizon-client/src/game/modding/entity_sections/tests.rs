@@ -376,7 +376,7 @@ fn live_section_host_returns_typed_refusals_for_registry_reads() {
     )]
     .into();
     mod_platform::testing::with_mods(mods, || {
-        let sections = std::rc::Rc::new(std::cell::RefCell::new(EntitySections::default()));
+        let sections = std::sync::Arc::new(std::sync::Mutex::new(EntitySections::default()));
         let mut observer = LiveSectionObserver::new(sections, scope(Overworld));
         observer.position_written(42, Vec3::new(8.5, 100.0, 8.5), Vec3::new(8.5, 120.0, 8.5));
     });

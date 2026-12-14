@@ -3,6 +3,7 @@
 //! player are the same boxes its client moves it through.
 use super::{Guest, Hub, TickCtx};
 use crate::collisions::{EntityCollisions, SceneCollisions};
+use crate::lan::pullback::Cause;
 use horizon_core::geometry::{Aabb, Axis, COLLISION_EPSILON, ShapeOp, Vec3, VoxelShape};
 use horizon_world::{
     block_collision_scan::{BlockCollisionScan, BlockCollisionWorld},
@@ -18,16 +19,21 @@ use std::io;
 
 impl Hub {
     /// The collision part of handlePlayerPositionChange: whether the move
-    /// counts as moved wrongly (logged), and whether it is refused (the
-    /// player is sent back where they were).
-    pub(super) fn collide(&self, i: usize, to: [f64; 3], ctx: &TickCtx) -> (bool, bool, bool) {
+    /// counts as moved wrongly (logged), and what refused it, if anything (the
+    /// player is sent back where they were), and whether it came down onto something.
+    pub(super) fn collide(
+        &self,
+        i: usize,
+        to: [f64; 3],
+        ctx: &TickCtx,
+    ) -> (bool, Option<Cause>, bool) {
         let g = &self.guests[i];
         // noPhysics (spectators) and sleepers move freely.
         let Some(binding) = ctx.collision else {
-            return (false, false, false);
+            return (false, None, false);
         };
         if g.spectator() || g.sleeping {
-            return (false, false, false);
+            return (false, None, false);
         }
         // Entity.collide: the level's blocks, the entities that `canBeCollidedWith` the
         // player and the world border's walls (`CollisionGetter.borderCollision`, at the
@@ -154,7 +160,7 @@ fn check_move<W>(
     overridden: bool,
     allow: &dyn Fn(mod_api::MoveFail) -> bool,
     world: &mut W,
-) -> (bool, bool, bool)
+) -> (bool, Option<Cause>, bool)
 where
     W: BlockCollisionWorld<Error = io::Error> + EntityMovementWorld<Error = io::Error>,
 {
@@ -227,7 +233,12 @@ where
         // unobstructed-old-box exemption is the distance test's, like
         // creative above (review round 1).
         if overridden || unobstructed.unwrap_or(true) {
-            return (true, true, stands);
+            let cause = if overridden {
+                Cause::Gate
+            } else {
+                Cause::MovedWrongly
+            };
+            return (true, Some(cause), stands);
         }
     }
     // `ServerGamePacketListenerImpl.isEntityCollidingWithAnythingNew`: an entity or a block
@@ -241,31 +252,31 @@ where
     // it always had — before either query below — via a check that builds nothing
     // (`from_box_would_err`); the shape itself is built on the first shape actually tested.
     if from_box_would_err(old_box) {
-        return (fail, false, stands);
+        return (fail, None, stands);
     }
     let mut old_shape: Option<VoxelShape> = None;
     let Ok(entities) = world.entity_collisions(EntityIdentity(0), new.deflate(shrink)) else {
-        return (fail, false, stands);
+        return (fail, None, stands);
     };
     for shape in entities {
         let Some(old_shape) = old_shape_cached(&mut old_shape, old_box) else {
-            return (fail, false, stands);
+            return (fail, None, stands);
         };
         if !shape
             .join_is_not_empty(old_shape, ShapeOp::AND)
             .unwrap_or(true)
         {
-            return (fail, true, stands);
+            return (fail, Some(Cause::Entity), stands);
         }
     }
     let Ok(scan) = BlockCollisionScan::new(world, context, new.deflate(shrink), false, 1 << 20)
     else {
-        return (fail, false, stands);
+        return (fail, None, stands);
     };
     for hit in scan {
         let Ok(hit) = hit else { break };
         let Some(old_shape) = old_shape_cached(&mut old_shape, old_box) else {
-            return (fail, false, stands);
+            return (fail, None, stands);
         };
         if !hit
             .shape
@@ -276,10 +287,69 @@ where
             if !overridden && allow(mod_api::MoveFail::ClippedIntoBlock) {
                 break;
             }
-            return (fail, true, stands);
+            return (fail, Some(Cause::Block), stands);
         }
     }
-    (fail, false, stands)
+    (fail, None, stands)
+}
+
+impl Hub {
+    /// Counts and logs that guest `i` is sent back to `from` after claiming `to` (horizon-rust/horizon#16273):
+    /// which check did it, how long after the guest joined, was placed, entered the level and was last teleported,
+    /// and whether the server's level holds the chunks of both spots and the client was sent the claim's. The
+    /// first pull-back of each cause is logged, then the 2nd, 4th, 8th. Reports only: the caller sends the guest
+    /// back.
+    pub(super) fn note_pullback(
+        &mut self,
+        i: usize,
+        cause: Cause,
+        from: [f64; 3],
+        to: [f64; 3],
+        ctx: &TickCtx,
+    ) {
+        if !crate::lan::guest::trace_movement() {
+            return;
+        }
+        let ticks = self.ticks;
+        let chunk = |p: [f64; 3]| ((p[0].floor() as i32) >> 4, (p[2].floor() as i32) >> 4);
+        let held = |p: [f64; 3]| ctx.world.chunks.contains_key(&chunk(p));
+        let line = self.guests.update_nameless(i, |g| {
+            let count = g.pullbacks.note(cause)?;
+            Some(format!(
+                "[pullback] {}: {} (#{count} of this cause, {} in all), back to ({:.2}, {:.2}, {:.2}) from a claim of \
+                 ({:.2}, {:.2}, {:.2}); {} ticks since joining, {} since placed, {} since entering the level, \
+                 {} since the last teleport{}; client loaded {}, loading {}; chunk held by the level: spot {}, \
+                 claim {}; chunk sent to the client: claim {}; in {}",
+                g.name,
+                cause.name(),
+                g.pullbacks.total(),
+                from[0],
+                from[1],
+                from[2],
+                to[0],
+                to[1],
+                to[2],
+                ticks.saturating_sub(g.joined_tick),
+                ticks.saturating_sub(g.placed_at),
+                ticks.saturating_sub(g.level_entered),
+                ticks.saturating_sub(g.teleport_tick),
+                if g.awaiting_teleport.is_some() {
+                    " (one awaits its answer)"
+                } else {
+                    ""
+                },
+                g.client_loaded(),
+                g.loading,
+                held(from),
+                held(to),
+                g.sent_chunks.contains(&chunk(to)),
+                g.dimension,
+            ))
+        });
+        if let Some(line) = line {
+            log::info!("{line}");
+        }
+    }
 }
 
 /// Whether `VoxelShape::from_box(b)` would fail, without building the shape: it refuses a

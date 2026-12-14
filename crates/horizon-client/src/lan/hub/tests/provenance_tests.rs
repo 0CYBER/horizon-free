@@ -197,7 +197,7 @@ impl Fixture {
         let tick = self.hub.ticks;
         let max = |stack: &ItemStack| self.rules.max_stack_of(stack);
         let (players, observer) = self.hub.provenance_parts();
-        let observer = observer.unwrap();
+        let mut observer = observer.unwrap();
         let mut view = observer.census_view(&max);
         for (slot, stack) in self
             .world
@@ -416,10 +416,12 @@ fn provenance_survival_storage_and_drops_round_trip_without_alerts() {
     };
     let max = |stack: &ItemStack| f.rules.max_stack_of(stack);
     let mut before: Vec<Held> = f.hub.provenance_player_before(0, &max).unwrap();
-    let mut view = f.hub.provenance_host_mut().unwrap().snapshot(&max);
+    let host = f.hub.provenance_host_mut().unwrap();
+    let mut view = host.snapshot(&max);
     let mut picked = dropped.clone();
     view.stack(at, &mut picked);
     before.extend(view.finish());
+    drop(host);
     f.hub.guests.update(0, |guest| {
         assert!(guest.inventory[2].is_none());
         guest.inventory[2] = Some(picked);
@@ -674,9 +676,11 @@ fn provenance_autosaved_death_drop_and_second_player_pickup_are_one_clean_identi
             view.stack(at, &mut sword);
         });
     let mut pickup_before = f.hub.provenance_player_before(1, &max).unwrap();
-    let mut entity = f.hub.provenance_host().unwrap().snapshot(&max);
+    let host = f.hub.provenance_host().unwrap();
+    let mut entity = host.snapshot(&max);
     entity.stack(at, &mut sword);
     pickup_before.extend(entity.finish());
+    drop(host);
     f.hub.guests.update(1, |guest| {
         guest.inventory[1] = Some(sword);
     });
@@ -876,4 +880,52 @@ fn provenance_velocity_rules_admit_untracked_rails_to_the_mint_sink() {
         );
         assert!(!stack.stack_id.is_tracked(), "{item}");
     }
+}
+
+/// A resident region's shell hub books into the server's one ledger, not an independent one:
+/// it has the host at all (a click there is observed), and its mints continue the server
+/// host's reserved range instead of reserving a fresh block of ids.
+#[test]
+fn a_region_shell_shares_the_servers_ledger() {
+    use horizon_core::provenance::{Actor, MintSource, Minted};
+
+    let dir = tempfile::tempdir().unwrap();
+    let sink = ledger(dir.path());
+    let (mut hub, _first) = hub_with_sync(SyncData::empty());
+    hub.set_provenance(Some(sink));
+    let region = hub.region_shell();
+    assert!(
+        region.provenance_on(),
+        "the region shell dropped the ledger"
+    );
+
+    let mint = |host: &crate::lan::provenance::ProvenanceHost| {
+        let mut stack = ItemStack::new("minecraft:diamond", 1);
+        let event = Minted {
+            tick: 1,
+            id: StackId::NONE,
+            item: stack.item.clone(),
+            count: 1,
+            source: MintSource::BlockBreak,
+            actor: Actor::Server,
+            at: Location::Block {
+                dim: 0,
+                pos: [0, 64, 0],
+                slot: u16::MAX,
+            },
+        };
+        assert!(host.prepare_mint(&mut stack, 64, event, true).is_some());
+        stack.stack_id
+    };
+    let server_host = hub.provenance_host().unwrap();
+    let first = mint(&server_host);
+    drop(server_host);
+    let region_host = region.provenance_host().unwrap();
+    let second = mint(&region_host);
+    drop(region_host);
+    assert_eq!(
+        second.raw(),
+        first.raw() + 1,
+        "the region minted past the server's block: independent ledgers"
+    );
 }

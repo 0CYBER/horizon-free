@@ -13,6 +13,18 @@ pub struct CommandStorage {
     namespaces: BTreeMap<String, BTreeMap<String, Tag>>,
     dirty: bool,
 }
+/// One change to the command storage ([`CommandStorage::diff`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum StorageOp {
+    /// One top-level key of the compound stored under `id` is `value` now, or is gone.
+    Key {
+        id: String,
+        key: horizon_core::nbt::JavaString,
+        value: Option<Tag>,
+    },
+    /// What is stored under `id` is `contents` now (an empty compound: nothing).
+    Whole { id: String, contents: Tag },
+}
 fn split_id(id: &str) -> (&str, &str) {
     id.split_once(':').unwrap_or(("minecraft", id))
 }
@@ -101,6 +113,81 @@ impl CommandStorage {
             *stored = contents;
         }
     }
+    /// Whether the stored compounds are the same (whatever waits to be saved).
+    pub fn same_contents(&self, other: &Self) -> bool {
+        self.namespaces == other.namespaces
+    }
+    /// What `now` changed since `self`, one top-level key of a stored compound at a time: two regions that write
+    /// different keys of one storage in the same tick both keep theirs (docs/server-levels.md#the-global-tick).
+    pub fn diff(&self, now: &Self) -> Vec<StorageOp> {
+        let mut ops = Vec::new();
+        if self.namespaces == now.namespaces {
+            return ops;
+        }
+        let empty = BTreeMap::new();
+        let spaces: std::collections::BTreeSet<&String> = self
+            .namespaces
+            .keys()
+            .chain(now.namespaces.keys())
+            .collect();
+        for ns in spaces {
+            let (was, is) = (
+                self.namespaces.get(ns).unwrap_or(&empty),
+                now.namespaces.get(ns).unwrap_or(&empty),
+            );
+            let paths: std::collections::BTreeSet<&String> = was.keys().chain(is.keys()).collect();
+            for path in paths {
+                let (a, b) = (was.get(path), is.get(path));
+                if a == b {
+                    continue;
+                }
+                let id = format!("{ns}:{path}");
+                // Nothing stored is an empty compound: a storage made or emptied is a change of each key too.
+                let nothing = Tag::Compound(Compound::new());
+                match (a.unwrap_or(&nothing), b.unwrap_or(&nothing)) {
+                    (Tag::Compound(a), Tag::Compound(b)) => {
+                        let keys: std::collections::BTreeSet<_> =
+                            a.keys().chain(b.keys()).collect();
+                        for key in keys {
+                            if a.get(key) != b.get(key) {
+                                ops.push(StorageOp::Key {
+                                    id: id.clone(),
+                                    key: key.clone(),
+                                    value: b.get(key).cloned(),
+                                });
+                            }
+                        }
+                    }
+                    (_, b) => ops.push(StorageOp::Whole {
+                        id,
+                        contents: b.clone(),
+                    }),
+                }
+            }
+        }
+        ops
+    }
+    /// Takes in one change another copy made ([`CommandStorage::diff`]); the storage is saved with its next save.
+    pub fn apply(&mut self, op: &StorageOp) {
+        match op {
+            StorageOp::Whole { id, contents } => self.set(id, contents.clone()),
+            StorageOp::Key { id, key, value } => {
+                let mut c = match self.get(id) {
+                    Tag::Compound(c) => c,
+                    _ => Compound::new(),
+                };
+                match value {
+                    Some(v) => {
+                        c.insert(key.clone(), v.clone());
+                    }
+                    None => {
+                        c.remove(key);
+                    }
+                }
+                self.set(id, Tag::Compound(c));
+            }
+        }
+    }
     /// Every stored id (`keys`).
     pub fn keys(&self) -> Vec<String> {
         self.namespaces
@@ -133,5 +220,26 @@ mod tests {
         s.set("x", Tag::Compound(Compound::new()));
         assert_eq!(s.keys(), vec!["my:pack/y"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn two_regions_that_write_one_storage_in_the_same_tick_keep_both_keys() {
+        let mut global = CommandStorage::default();
+        global.set("test:data", parse_snbt("{kept:1,gone:2}").unwrap().0);
+        let (mut a, mut b) = (global.clone(), global.clone());
+        a.set("test:data", parse_snbt("{kept:1,gone:2,a:3}").unwrap().0);
+        a.set("test:new", parse_snbt("{x:1}").unwrap().0);
+        b.set("test:data", parse_snbt("{kept:1,b:4}").unwrap().0);
+        b.set("test:new", parse_snbt("{y:2}").unwrap().0);
+        let mut out = global.clone();
+        for op in global.diff(&a).iter().chain(&global.diff(&b)) {
+            out.apply(op);
+        }
+        assert_eq!(
+            out.get("test:data"),
+            parse_snbt("{kept:1,a:3,b:4}").unwrap().0
+        );
+        // A storage both made from nothing: each one's key stands.
+        assert_eq!(out.get("test:new"), parse_snbt("{x:1,y:2}").unwrap().0);
     }
 }

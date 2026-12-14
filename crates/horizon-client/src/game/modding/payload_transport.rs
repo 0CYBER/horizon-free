@@ -56,11 +56,18 @@ impl Game<'_> {
         id: &PayloadId,
         bytes: PayloadBytes,
     ) -> Result<PayloadAccepted, PayloadSendError> {
-        let sender = self
-            .online_player_record(player)
-            .ok_or(PayloadSendError::StaleEpoch)?
-            .sender
-            .clone();
+        if self.native_lifecycle.epoch() != Some(player.entity().epoch()) {
+            return Err(PayloadSendError::StaleEpoch);
+        }
+        let sender = match self.online_player_record(player) {
+            Some(guest) => guest.sender.clone(),
+            // A player another region holds: their connection is reached from any thread.
+            None => {
+                self.far_of(player)
+                    .ok_or(PayloadSendError::StaleEpoch)?
+                    .sender
+            }
+        };
         self.queue_current_payload(Endpoint::server(sender), id, bytes)
     }
     pub(super) fn send_payload_to_players(

@@ -167,6 +167,7 @@ fn frame_adoption(glow_first: bool) {
             );
             let other = ids.iter().copied().find(|&other| other != id).unwrap();
             assert!(map.frames.iter().any(|f| f.entity_id == other as i32));
+            drop(map);
             // Re-establish the actual production map association for the next independent write.
             let frame = game.item_frames.iter_mut().find(|f| f.id == id).unwrap();
             frame.item = Some(stack.clone());

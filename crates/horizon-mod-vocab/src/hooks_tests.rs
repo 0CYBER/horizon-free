@@ -637,8 +637,20 @@ fn server_inventory_operations_take_a_server_host(
 #[allow(dead_code)]
 fn delayed_tasks_take_a_server_host(
     host: &mut dyn ServerHost,
-) -> (Result<TaskId, ScheduleError>, bool) {
-    (host.schedule_task(20, 7), host.cancel_task(TaskId(1)))
+    entity: EntityRef,
+    chunk: ChunkRef,
+) -> (
+    Result<TaskId, ScheduleError>,
+    Result<Option<TaskId>, ScheduleError>,
+    Result<TaskId, ScheduleError>,
+    bool,
+) {
+    (
+        host.schedule_task(20, 7),
+        host.schedule_entity_task(entity, 20, 8),
+        host.schedule_chunk_task(chunk, 20, 9),
+        host.cancel_task(TaskId(1)),
+    )
 }
 
 /// Compile-only: a mod reads a level's dimension type, and registers a dimension with its own.

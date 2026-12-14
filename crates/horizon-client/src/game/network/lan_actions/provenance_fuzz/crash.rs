@@ -363,7 +363,7 @@ impl Fuzz {
         let host = game.lan.as_mut().unwrap();
         let tick = host.hub.ticks;
         let (_, provenance) = host.hub.provenance_parts();
-        let provenance = provenance.expect("the ledger is on");
+        let mut provenance = provenance.expect("the ledger is on");
         assert!(playerdata::load_disk(&mut away, &root, &prototypes, true));
         let mut view = provenance.census_view(&max_stack);
         view.player(&mut away, true, false);

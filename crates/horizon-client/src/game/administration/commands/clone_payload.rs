@@ -33,7 +33,7 @@ impl Game<'_> {
             return;
         };
         let tick = host.hub.ticks;
-        let Some(observer) = host.hub.provenance_host_mut() else {
+        let Some(mut observer) = host.hub.provenance_host_mut() else {
             return;
         };
         let key = (pos[0], pos[1], pos[2]);

@@ -1,0 +1,78 @@
+# Region hand-offs: a region splits itself, a region absorbs another, with real games, players and chunks.
+horizon-client game::regions::tests::a_region_whose_players_walked_apart_splits_itself_and_each_part_keeps_its_state lib daily resources
+horizon-client game::regions::tests::a_region_that_finds_no_spare_game_keeps_everything_and_asks_for_one lib daily resources
+horizon-client game::regions::tests::a_region_that_split_is_not_drawn_back_by_the_ground_it_no_longer_needs lib daily resources
+horizon-client game::regions::tests::a_region_whose_players_stand_just_past_the_merge_distance_does_not_split lib daily resources
+horizon-client game::regions::tests::a_region_absorbed_by_another_hands_over_its_entities_players_chunks_and_sections lib daily resources
+horizon-client game::regions::tests::a_player_teleported_onto_another_regions_ground_is_handed_to_that_region_by_a_task lib daily resources
+horizon-client game::regions::tests::a_region_asks_the_region_of_a_player_for_their_place_and_gets_it_a_tick_later lib daily resources
+horizon-client game::region_teleport_tests::players_in_separate_regions_teleport_to_each_other_within_a_level_and_across_levels lib daily resources
+horizon-client game::region_teleport_tests::lent_players_are_bound_to_their_region_and_no_tick_ends_unbalanced_or_with_a_pass_lifted lib daily resources
+# The global tick: a region's /weather and /gamerule reach the level and every region; a level-wide spawn goes to one region.
+horizon-client game::regions::tests::a_regions_time_weather_and_rules_are_the_global_ticks_and_its_changes_reach_every_region lib daily resources
+horizon-client game::regions::tests::a_level_wide_spawn_is_granted_to_one_region_and_run_there_once lib daily resources
+# Server-side reads and landings that go through a guest's turn, with a real game.
+horizon-client game::regions::tests::tps_and_mspt_are_answered_by_the_region_of_the_player_who_typed_them lib daily resources
+horizon-client game::regions::tests::time_weather_and_gamerule_run_in_the_region_of_the_player_who_typed_them lib daily resources
+horizon-client game::perf_remote::tests::a_profile_stays_with_its_player_while_their_region_has_them_and_stops_when_they_leave lib daily resources
+# A region streams its own terrain: bots exploring never land a region for terrain or an area.
+horizon-client game::region_teleport_tests::bots_exploring_in_separate_regions_load_their_terrain_without_landing lib daily resources
+horizon-client game::region_teleport_tests::a_big_fill_in_a_region_converges_to_the_light_of_its_blocks lib daily resources
+horizon-client game::region_teleport_tests::a_big_fill_in_a_whole_level_converges_to_the_light_of_its_blocks lib daily resources
+# A player's connection belongs to their region: joins, leaves, deaths, respawns, chat and the tab list across regions land none.
+horizon-client game::region_teleport_tests::players_join_leave_die_respawn_chat_and_change_the_tab_list_across_regions_with_no_landing lib daily resources
+horizon-client game::region_teleport_tests::a_native_mod_reaches_players_in_every_region_and_its_tasks_run_where_their_place_is_with_no_landing lib daily resources
+# Commands run in the region of the player who typed them and reach players in other regions and levels: the review's teleport table, /give, /kill, /effect, /msg, /data get, execute as @a, the console, none landing a region.
+horizon-client game::region_teleport_tests::commands_reach_players_in_other_regions_and_levels_and_the_teleport_table_passes_with_no_landing lib daily resources
+# Saves while regions tick: an autosave that fails is tried again and never ends the server's tick.
+horizon-client game::autosave::autosave_retry_tests::an_autosave_that_finds_a_pass_lifted_is_tried_again_and_ends_no_tick lib daily resources
+horizon-client game::region_teleport_tests::an_autosave_brings_no_region_home_and_each_region_writes_its_own_chunks_and_entities lib daily resources
+horizon-client game::region_teleport_tests::two_players_walk_together_until_their_regions_merge_and_apart_until_they_split_and_the_world_reopens_whole lib daily resources
+# Each region on its own schedule: a slow region falls behind alone; one that panics or hangs is let go alone.
+horizon-client game::region_teleport_tests::a_slow_region_falls_behind_alone_and_the_others_tick_twenty_times_a_second lib daily resources
+horizon-client game::region_teleport_tests::a_region_that_panics_or_hangs_is_let_go_alone_and_its_chunks_are_read_again_from_disk lib daily resources
+horizon-client game::region_teleport_tests::a_region_whose_tick_never_returns_is_let_go_after_the_limit_and_its_chunks_come_from_disk lib daily resources
+# Entities at borders: handed to the region they enter, 1,000 crossings with nothing lost or doubled; far targets and leads by UUID; a pearl takes its thrower to another region.
+horizon-client game::region_entities_tests::entities_crossing_between_regions_a_thousand_times_are_neither_lost_nor_doubled lib daily resources
+horizon-client game::region_entities_tests::a_mob_handed_away_from_its_target_and_lead_holder_asks_for_them_and_lets_go_out_of_reach lib daily resources
+horizon-client game::region_entities_tests::a_pearl_that_lands_in_another_region_takes_its_thrower_there lib daily resources
+# Portals, block updates and explosions at a region's border, against regions off.
+horizon-client game::region_teleport_tests::entities_and_a_player_go_through_a_nether_portal_in_a_region_with_no_landing lib daily resources
+horizon-client game::region_teleport_tests::a_player_riding_a_vehicle_through_a_nether_portal_in_a_region_arrives_riding_with_no_landing lib daily resources
+horizon-client game::region_teleport_tests::a_player_riding_a_vehicle_out_of_the_end_arrives_riding_at_the_world_spawn_in_a_region_and_without lib daily resources
+horizon-client game::region_teleport_tests::a_redstone_line_over_a_regions_border_ends_as_with_regions_off lib daily resources
+horizon-client game::region_teleport_tests::a_big_explosion_at_a_regions_border_converges_to_the_light_of_its_blocks lib daily resources
+horizon-client game::region_teleport_tests::a_big_explosion_in_a_whole_level_converges_to_the_light_of_its_blocks lib daily resources
+# Commands on blocks run in the region that owns them, the scoreboard and storage on the server's game, a function's teleport finds a player in another region: none lands a region.
+horizon-client game::region_teleport_tests::commands::commands_on_blocks_scores_and_functions_run_where_they_belong_with_no_landing lib daily resources
+# Players and the global tick: the scoreboard, teams, storage and bars; the lists, logins, respawns, difficulty and spectators across regions and levels, none landing.
+horizon-client game::region_teleport_tests::region_players_tests::the_scoreboard_teams_storage_and_bars_are_the_global_ticks_and_every_region_changes_them_without_landing lib daily resources
+horizon-client game::region_teleport_tests::region_players_tests::the_lists_logins_respawns_difficulty_and_spectators_cross_regions_and_levels_without_landing lib daily resources
+# Raids, the dragon fight, the level-wide spawners and the level's shared data run in the regions that own them, with no landing.
+horizon-client game::region_teleport_tests::a_raid_runs_its_waves_and_its_bar_in_the_region_of_its_village_with_no_landing lib daily resources
+horizon-client game::region_teleport_tests::a_raid_goes_on_when_the_watchdog_lets_go_of_the_region_that_held_it lib daily resources
+horizon-client game::region_teleport_tests::the_dragon_and_crystals_come_back_after_the_islands_region_ended lib daily resources
+horizon-client game::region_teleport_tests::the_dragon_fight_goes_on_from_its_last_save_when_the_watchdog_lets_go_of_its_region lib daily resources
+horizon-client game::region_teleport_tests::the_dragon_fight_runs_in_the_region_that_holds_the_island_with_no_landing lib daily resources
+horizon-client game::region_teleport_tests::four_regions_make_the_level_wide_spawners_attempts_no_more_often_than_one_level lib daily resources
+horizon-client game::region_teleport_tests::a_map_and_locate_used_from_two_regions_at_once_lose_nothing_and_land_nothing lib daily resources
+horizon-client game::region_teleport_tests::block_entities::furnaces_set_by_commands_in_regions_smelt_before_and_after_a_restart lib daily resources
+# What a region used to come home for and now does itself (region_landing_tests.rs).
+horizon-client game::region_landing_tests::commands_and_quiet_lines_left_at_a_regions_tick_end_run_in_its_next_ticks_with_no_landing lib daily resources
+horizon-client game::region_landing_tests::a_level_teleport_of_a_regions_player_hands_them_off_with_no_landing lib daily resources
+horizon-client game::region_landing_tests::an_arrival_stuck_past_its_time_lands_in_its_region_with_no_landing lib daily resources
+horizon-client game::region_landing_tests::an_end_gateway_jump_out_of_a_regions_ground_hands_the_player_off_with_no_landing lib daily resources
+horizon-client game::region_landing_tests::a_player_keeps_their_motion_through_an_end_gateway_to_another_region lib daily resources
+horizon-client game::region_landing_tests::a_region_born_of_a_spare_game_has_a_host_shell lib daily resources
+# Ender pearls with regions on: they leave with their player and come back where their chunks are, and a landing takes its thrower.
+horizon-client game::region_teleport_tests::region_pearls::a_players_pearls_leave_with_them_and_come_back_in_the_region_that_holds_each lib daily resources
+horizon-client game::region_teleport_tests::region_pearls::a_pearl_that_lands_takes_its_thrower_whichever_region_it_lands_in lib daily resources
+# Lighting at a region's edge, saves with an entity crossing, selectors and the console's stop across regions.
+horizon-client-render streaming::tests::a_region_lights_the_chunks_at_its_edge lib daily resources
+horizon-client game::region_entities_tests::an_entity_crossing_regions_during_a_save_round_is_saved_exactly_once lib daily resources
+horizon-client game::region_teleport_tests::commands::selectors_that_pick_a_few_or_filter_find_entities_and_players_in_every_region_with_no_landing lib daily resources
+horizon-client game::region_teleport_tests::commands::the_consoles_stop_brings_no_region_home_and_each_region_saves_its_players_and_ground lib daily resources
+horizon-client game::region_teleport_tests::a_rider_whose_vehicle_never_arrives_forgets_it_after_the_arrival_timeout lib daily resources
+horizon-client game::regions::tests::a_map_made_in_a_region_whose_tick_failed_survives_the_watchdog lib daily resources
+horizon-client game::regions::tests::a_map_made_in_a_hung_region_survives_the_watchdog lib daily resources
+horizon-client game::regions::tests::a_spent_regions_waiting_pearl_goes_back_to_the_server lib daily resources
