@@ -83,6 +83,9 @@ impl Game<'_> {
                 let Some(g) = host.hub.guest(conn) else {
                     continue;
                 };
+                // A run staged whole (a mod started watching its packet id after it was
+                // queued) comes back from `take_staged` as its packets, each ruled on
+                // one by one, not one concatenated payload.
                 let staged = g.sender.take_staged();
                 if !listened || staged.is_empty() {
                     // Nobody listens any more: they go out as they were.

@@ -13,7 +13,7 @@ use super::config_payloads::{
     send_payload_control,
 };
 use super::{
-    Body, Joined, NetEvent, Out, Shared, chunk_cache,
+    Body, Joined, NetEvent, OneOrMany, Out, Shared, chunk_cache,
     data::{CORE_PACK, SyncData},
     forwarding,
     io_pool::{self, Session as _},
@@ -801,24 +801,45 @@ impl PlayerSender {
         if matches!(self.to, To::Disabled) {
             return;
         }
-        let Some(body) = cauldron_wire::project(body, self.hidden_cauldron_kind) else {
-            return;
-        };
-        let body = body.marked(sent_by_mod());
-        if !self.reserve_body(io_pool::charge(body.retained())) {
-            self.close();
-            return;
+        let from_mod = sent_by_mod();
+        // A run a ruling could reach goes out as its packets, each ruled on its own (see
+        // `expand_run_for_ruling`); any other run goes whole and is framed packet by packet.
+        for body in cauldron_wire::project(body, self.hidden_cauldron_kind) {
+            for body in expand_run_for_ruling(body, from_mod) {
+                let body = body.marked(from_mod);
+                if !self.reserve_body(io_pool::charge(body.retained())) {
+                    self.close();
+                    return;
+                }
+                self.count_body(&body);
+                self.stage_if_watched(&body);
+                if HOLDING.get() || self.staging() {
+                    self.held().push(body);
+                } else {
+                    self.flush();
+                    match &self.to {
+                        To::Disabled => {}
+                        To::Channel(tx) => {
+                            // As one body at a time was: a run's packets each as a packet.
+                            if matches!(body, Body::Run(_)) {
+                                for packet in body.into_packets() {
+                                    drop(tx.send(Out::Packet(packet)));
+                                }
+                            } else {
+                                drop(tx.send(Out::Packet(body.into_vec())));
+                            }
+                        }
+                        To::Pool(outbox, _) => outbox.send(vec![body], None),
+                    }
+                }
+            }
         }
-        self.packet_counts.add_body(&body);
-        self.stage_if_watched(&body);
-        if HOLDING.get() || self.staging() {
-            self.held().push(body);
-        } else {
-            self.flush();
-            match &self.to {
-                To::Disabled => {}
-                To::Channel(tx) => drop(tx.send(Out::Packet(body.into_vec()))),
-                To::Pool(outbox, _) => outbox.send(vec![body], None),
+    }
+    /// Count a body: each packet of a run under its own id.
+    fn count_body(&self, body: &Body) {
+        if super::packet_counts::counting() {
+            for packet in body.packets() {
+                self.packet_counts.add_body(packet);
             }
         }
     }
@@ -864,25 +885,20 @@ impl PlayerSender {
         let start = held.len();
         let mut cost = 0usize;
         for body in bodies {
-            let Some(body) = cauldron_wire::project(body.into(), self.hidden_cauldron_kind) else {
-                continue;
-            };
-            let body = Body::marked(body, from_mod);
-            cost = cost.saturating_add(io_pool::charge(body.retained()));
-            held.push(body);
-        }
-        if self.reserve_body(cost) {
-            if super::packet_counts::counting() {
-                for body in &held[start..] {
-                    self.packet_counts.add_body(body);
+            for body in cauldron_wire::project(body.into(), self.hidden_cauldron_kind) {
+                for body in expand_run_for_ruling(body, from_mod) {
+                    let body = Body::marked(body, from_mod);
+                    cost = cost.saturating_add(io_pool::charge(body.retained()));
+                    held.push(body);
                 }
             }
+        }
+        if self.reserve_body(cost) {
+            for body in &held[start..] {
+                self.count_body(body);
+            }
             // A body of a watched id starts staging, as the one-body send does.
-            if super::outgoing_watch::any()
-                && held[start..]
-                    .iter()
-                    .any(|body| super::outgoing_watch::watched_body(body))
-            {
+            if held[start..].iter().any(body_watched) {
                 self.set_staging(true);
             }
             return;
@@ -895,7 +911,7 @@ impl PlayerSender {
                 self.close();
                 return;
             }
-            self.packet_counts.add_body(&body);
+            self.count_body(&body);
             self.stage_if_watched(&body);
             held.push(body);
         }
@@ -919,16 +935,73 @@ impl PlayerSender {
     }
     /// A watched packet starts staging: it and everything sent after it wait, so nothing overtakes
     /// it. What was sent before it is already out (or held by the tick, and ruled with it).
-    fn stage_if_watched(&self, body: &[u8]) {
-        if super::outgoing_watch::any() && super::outgoing_watch::watched_body(body) {
+    fn stage_if_watched(&self, body: &Body) {
+        if body_watched(body) {
             self.set_staging(true);
         }
     }
-    /// The packets held for the ruling, in order, taken out of the queue.
+    /// The packets held for the ruling, in order, taken out of the queue. A run held
+    /// whole (no watch matched it when it was queued, but one may match a packet in it
+    /// by ruling time) is taken as its packets, each ruled on its own: the run's charge
+    /// is handed back and its packets' taken instead, and `taken` counts packets, so
+    /// the ruling's counts and charges match the send path's expansion of a watched run.
+    /// A payload published while staging recorded its place as a count of held bodies;
+    /// unpacking a run turns one body into many packets, so its place is remapped to
+    /// packets here, in the same step, before a payload published against the new
+    /// `taken` can read the old count.
     pub fn take_staged(&self) -> Vec<Body> {
-        let mut held = self.held();
-        self.taken.store(held.len(), Ordering::Relaxed);
-        std::mem::take(&mut *held)
+        // The late list first, as in `publish` and `release_ruled`: the drain, the remap
+        // and the new `taken` are one step a publishing payload cannot land between.
+        let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
+        let taken_before = self.taken.load(Ordering::Relaxed);
+        let held_bodies = {
+            let mut held = self.held();
+            std::mem::take(&mut *held)
+        };
+        let mut staged = Vec::with_capacity(held_bodies.len());
+        // How many packets each held body was taken as: a run dropped for want of budget
+        // (below) counts none, so a late place behind it lands behind what was taken.
+        let mut taken_as = Vec::with_capacity(held_bodies.len());
+        for body in held_bodies {
+            if matches!(body, Body::Run(_)) {
+                let cost = io_pool::charge(body.retained());
+                let unpacked = body.unpack();
+                self.pending.fetch_sub(cost, Ordering::AcqRel);
+                let sum = unpacked.iter().fold(0usize, |sum, packet| {
+                    sum.saturating_add(io_pool::charge(packet.retained()))
+                });
+                if !self.reserve_body(sum) {
+                    // Uncharged, these packets are not handed out: a ruling that cancelled
+                    // or replaced one would refund a charge never taken (as `send` drops
+                    // the body it could not reserve).
+                    self.close();
+                    taken_as.push(0);
+                    continue;
+                }
+                taken_as.push(unpacked.len());
+                staged.extend(unpacked);
+            } else {
+                taken_as.push(1);
+                staged.push(body);
+            }
+        }
+        // `before[i]` is how many packets the first `i` held bodies were taken as. A late
+        // payload at or behind `taken_before` was already remapped by an earlier take.
+        let mut before = Vec::with_capacity(taken_as.len() + 1);
+        let mut total = 0usize;
+        before.push(total);
+        for count in &taken_as {
+            total += count;
+            before.push(total);
+        }
+        for payload in late.iter_mut() {
+            if let Some(at) = payload.at.checked_sub(taken_before) {
+                payload.at = taken_before + before[at.min(taken_as.len())];
+            }
+        }
+        self.taken
+            .store(taken_before + staged.len(), Ordering::Relaxed);
+        staged
     }
     /// The mods' ruling on packets [`Self::take_staged`] took: kept ones go out as they were,
     /// cancelled ones are dropped, replaced ones go out with their new bytes (id included), all
@@ -1049,7 +1122,7 @@ impl PlayerSender {
                     self.close();
                     return;
                 }
-                self.packet_counts.add_body(&body);
+                self.count_body(&body);
                 outbox.send(vec![body], Some(io_pool::End::Disconnect));
             }
         }
@@ -1062,13 +1135,42 @@ fn sent_by_mod() -> bool {
     super::outgoing_watch::any() && mod_api::content::crash::current_native_mod().is_some()
 }
 
-/// Held bodies as a test's channel gives them: each its own bytes.
-fn unshared(held: Vec<Body>) -> Out {
-    Out::Packets(held.into_iter().map(Body::into_vec).collect())
+/// A run as it goes out: itself, unless a mod's ruling could reach its packets, when it is
+/// its packets as bodies of their own, each ruled on (and marked) on its own as a body for
+/// one packet was. That is when a packet in it is of a watched id, or it was sent while a
+/// mod's hook was running (its packets must carry the mark a run cannot). With nothing
+/// watched this costs one atomic read.
+fn expand_run_for_ruling(body: Body, from_mod: bool) -> OneOrMany {
+    if !matches!(body, Body::Run(_)) || !super::outgoing_watch::any() {
+        return OneOrMany::One(Some(body));
+    }
+    if !from_mod && !body_watched(&body) {
+        return OneOrMany::One(Some(body));
+    }
+    OneOrMany::Many(body.unpack().into_iter())
 }
 
-/// A prepared payload waiting for a ruling to end: its framed bytes, their charge and `at`, the
-/// number of packets sent to the player before it in the staged order.
+/// Whether any packet of `body` is of an id a mod watches.
+fn body_watched(body: &Body) -> bool {
+    super::outgoing_watch::any()
+        && body
+            .packets()
+            .into_iter()
+            .any(super::outgoing_watch::watched_body)
+}
+
+/// Held bodies as a test's channel gives them: each packet its own bytes.
+fn unshared(held: Vec<Body>) -> Out {
+    Out::Packets(
+        held.into_iter()
+            .flat_map(|body| body.into_packets())
+            .collect(),
+    )
+}
+
+/// A prepared payload waiting for a ruling to end: its framed bytes, their charge and `at`, where
+/// it sits in the staged order. `at` counts the packets `take_staged` has taken plus the bodies
+/// still held; taking those bodies remaps the held part to packets (see there).
 struct LatePayload {
     at: usize,
     bytes: Vec<u8>,
@@ -6047,6 +6149,88 @@ mod outgoing_budget_tests {
         assert_eq!(out[3], vec![4]);
         assert!(out[2].ends_with(&[77, 88]), "the payload is third: {out:?}");
         assert!(!sender.staging());
+    }
+    /// A payload published behind a held multi-packet run goes out behind the whole run, not
+    /// inside it: publishing counts held bodies, taking the run unpacks it into packets, and
+    /// the payload's place is remapped to packets as it is taken.
+    #[test]
+    fn a_payload_published_behind_a_held_run_stays_behind_the_whole_run() {
+        let (sender, queued) = PlayerSender::payload_executor_test_sender(Transport::empty());
+        let _watch = crate::lan::outgoing_watch::test_lock();
+        crate::lan::outgoing_watch::watch(&[120], true);
+        // The watched packet starts staging; the run behind it is held whole.
+        sender.send(vec![120, 1]);
+        crate::lan::outgoing_watch::watch(&[120], false);
+        assert!(sender.staging());
+        let mut buf = crate::lan::body::RunBuf::default();
+        for packet in [vec![10, 1], vec![11, 2], vec![12, 3]] {
+            buf.push(&packet);
+        }
+        let buf = Arc::new(buf);
+        sender.send_many([crate::lan::body::Run::new(&buf, 0, 3).into_body()]);
+        assert_eq!(
+            sender.held_bodies().len(),
+            2,
+            "the watched packet and the whole run"
+        );
+        let id = PayloadId("test:raw".into());
+        sender
+            .prepare_payload(vec![77, 88], &id)
+            .unwrap()
+            .publish()
+            .unwrap();
+        assert!(queued().is_empty());
+        let staged = sender.take_staged();
+        assert_eq!(
+            staged
+                .iter()
+                .map(|b| b.clone().into_vec())
+                .collect::<Vec<_>>(),
+            [vec![120, 1], vec![10, 1], vec![11, 2], vec![12, 3]],
+            "the run is taken as its packets"
+        );
+        sender.release_ruled(staged.into_iter().map(|body| (body, Ruling::Keep)));
+        let out = queued();
+        assert_eq!(out.len(), 5, "{out:?}");
+        assert_eq!(out[0], vec![120, 1]);
+        assert_eq!(out[1], vec![10, 1]);
+        assert_eq!(out[2], vec![11, 2]);
+        assert_eq!(out[3], vec![12, 3]);
+        assert!(
+            out[4].ends_with(&[77, 88]),
+            "the payload is behind the whole run: {out:?}"
+        );
+        assert!(!sender.staging());
+    }
+    /// A held run whose packets do not fit the budget when taken is dropped whole instead of
+    /// handed out uncharged: a ruling cancelling one of its packets would otherwise refund
+    /// a charge that was never taken and wrap `pending`.
+    #[test]
+    fn a_run_that_does_not_fit_when_taken_is_dropped_uncharged() {
+        let s = sender(Framing::Network(None));
+        let _hold = Holding::start();
+        let mut buf = crate::lan::body::RunBuf::default();
+        for i in 0..20u8 {
+            buf.push(&[10 + i, i]);
+        }
+        let buf = Arc::new(buf);
+        s.send_many([crate::lan::body::Run::new(&buf, 0, 20).into_body()]);
+        let run_cost = io_pool::charge(s.held_bodies()[0].retained());
+        s.pending.store(io_pool::MAX_PENDING, Ordering::Relaxed);
+        let staged = s.take_staged();
+        assert!(
+            staged.is_empty(),
+            "the unpacked packets were not handed out"
+        );
+        assert_eq!(
+            s.pending.load(Ordering::Relaxed),
+            io_pool::MAX_PENDING - run_cost,
+            "only the run's own charge was handed back"
+        );
+        assert!(
+            !outbox(&s).alive(),
+            "the failed reservation closed the connection"
+        );
     }
     #[test]
     fn empty_prepared_journal_records_are_bounded_and_fully_refunded() {

@@ -100,6 +100,35 @@ impl Hub {
         if order.protected.is_empty() {
             return;
         }
+        // A run of entity changes holds no removal, and is kept whole (and shared) unless
+        // one of its packets is a removal: only such a run is unpacked, packet by packet,
+        // for the split below. Looking at packet ids copies nothing.
+        {
+            let mut at = 0;
+            while at < packets.len() {
+                let expanded = match &packets[at] {
+                    super::Body::Run(run)
+                        if run.packets().any(|packet| {
+                            Reader::new(packet).varint().ok() == Some(ids::REMOVE_ENTITIES)
+                        }) =>
+                    {
+                        Some(
+                            run.packets()
+                                .map(|packet| super::Body::Owned(packet.to_vec()))
+                                .collect::<Vec<_>>(),
+                        )
+                    }
+                    _ => None,
+                };
+                if let Some(expanded) = expanded {
+                    let count = expanded.len();
+                    packets.splice(at..=at, expanded);
+                    at += count;
+                } else {
+                    at += 1;
+                }
+            }
+        }
         packets.retain_mut(|body| {
             let mut reader = Reader::new(body);
             if reader.varint().unwrap() != ids::REMOVE_ENTITIES {

@@ -67,7 +67,7 @@ pub mod tracking;
 pub mod viewed_levels;
 pub mod waypoints;
 
-pub use body::Body;
+pub use body::{Body, OneOrMany};
 pub use conn::{Holding, PlayerSender, Ruling, flush_all};
 use horizon_protocol::packets::play;
 use horizon_protocol::{

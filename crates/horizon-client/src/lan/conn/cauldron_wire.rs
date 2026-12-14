@@ -2,33 +2,62 @@
 //! and all its states still have their original vanilla IDs. At the common
 //! play egress, keep the holder only for peers that passed the content check.
 //! This also covers shared saved chunks, terrain reveals and resends.
-use super::Body;
+use super::{Body, OneOrMany};
 use horizon_protocol::{
     Result,
     buf::{Reader, write_varint},
     ids::play::clientbound,
 };
 
-pub(super) fn project(body: Body, hidden: Option<i32>) -> Option<Body> {
+/// The body projected for a peer that did not pass the content check, as bodies: one,
+/// unless the body is a run holding a packet the projection rewrites or drops, when it is
+/// its packets projected one by one. A run of entity changes holds neither of those packet
+/// kinds, so it passes through whole.
+pub(super) fn project(body: Body, hidden: Option<i32>) -> OneOrMany {
     let Some(kind) = hidden else {
-        return Some(body);
+        return OneOrMany::One(Some(body));
     };
-    let id = i32::from(*body.first()?);
-    match id {
+    if let Body::Run(run) = &body
+        && run.packets().any(|packet| {
+            matches!(
+                packet.first(),
+                Some(&first)
+                    if i32::from(first) == clientbound::BLOCK_ENTITY_DATA
+                        || i32::from(first) == clientbound::LEVEL_CHUNK_WITH_LIGHT
+            )
+        })
+    {
+        return OneOrMany::Many(
+            body.unpack()
+                .into_iter()
+                .flat_map(|one| project(one, hidden))
+                .collect::<Vec<_>>()
+                .into_iter(),
+        );
+    }
+    let Some(first) = body.first() else {
+        return OneOrMany::One(None);
+    };
+    match i32::from(*first) {
         clientbound::BLOCK_ENTITY_DATA => {
             let mut reader = Reader::new(&body[1..]);
-            reader.bytes(8).ok()?; // packed BlockPos
-            (reader.varint().ok()? != kind).then_some(body)
+            if reader.bytes(8).is_err() {
+                return OneOrMany::One(None);
+            }
+            match reader.varint() {
+                Ok(found) if found != kind => OneOrMany::One(Some(body)),
+                _ => OneOrMany::One(None),
+            }
         }
         clientbound::LEVEL_CHUNK_WITH_LIGHT => match without_holder(&body, kind) {
-            Ok(Some(projected)) => Some(projected.into()),
-            Ok(None) => Some(body),
+            Ok(Some(projected)) => OneOrMany::One(Some(projected.into())),
+            Ok(None) => OneOrMany::One(Some(body)),
             Err(error) => {
                 log::warn!("Horizon: cannot project block entity data for a play peer: {error}");
-                None
+                OneOrMany::One(None)
             }
         },
-        _ => Some(body),
+        _ => OneOrMany::One(Some(body)),
     }
 }
 

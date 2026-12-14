@@ -256,7 +256,7 @@ fn a_mannequins_glide_reaches_its_clients() {
             }],
             |_| Some(100),
         );
-        for body in packets {
+        for body in horizon_client::lan::Body::flatten(&packets) {
             let mut reader = Reader::new(&body);
             let id = reader.varint().unwrap();
             if let Ok(Clientbound::SetEntityData(data)) = Clientbound::decode(id, reader.rest()) {
