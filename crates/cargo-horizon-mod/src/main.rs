@@ -27,6 +27,7 @@
 use horizon_mod_package::{Content, Manifest, Package, manifest::MANIFEST};
 mod bounded;
 mod check;
+mod dev;
 mod internals;
 mod jar;
 mod layouts;
@@ -48,6 +49,9 @@ fn is_compiler_wrapper(name: &str) -> bool {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = dev::rustc_wrapper() {
+        return code;
+    }
     // The uses scan parses a mod's source in a child, this program started again: run its part
     // and exit.
     let entry = mod_surface::child::child_entry();
@@ -90,12 +94,20 @@ fn main() -> ExitCode {
             .and_then(|()| build(entry)),
         Some("wasm-std") => wasm::wasm_std(&args[1..]),
         Some("build") => {
-            let sdk = if code_project(Path::new(".")) {
-                fetched(Path::new("."))
+            let root = Path::new(".");
+            let sdk = if code_project(root) {
+                fetched(root)
             } else {
                 Ok(())
             };
-            sdk.and_then(|()| build(entry))
+            sdk.and_then(|()| build(entry)).and_then(|()| {
+                if dev::is_native_project(root)? {
+                    let built = dev::build_native(root)?;
+                    println!("Built native library {}", built.library_path.display());
+                    println!("Build log: {}", built.log_path.display());
+                }
+                Ok(())
+            })
         }
         Some("run") => run(&args[1..]).map_err(|e| e.to_string()),
         Some("check") if args.get(1).is_none_or(|a| a.starts_with("--")) => {
@@ -245,10 +257,7 @@ fn new(args: &[String]) -> Result<Option<PathBuf>, String> {
     if code {
         let native = manifest.native.is_some();
         let next = if native {
-            format!(
-                "horizon-launcher native-build {} --instance <instance> --trust-native-code",
-                dir.display()
-            )
+            format!("cd {} && cargo horizon-mod build", dir.display())
         } else {
             format!("cd {} && cargo horizon-mod build --wasm", dir.display())
         };
@@ -706,7 +715,7 @@ fn check(
 
 #[derive(Debug)]
 enum RunError {
-    CodeMod,
+    WasmMod,
     Build(String),
     Launch { game: String, error: std::io::Error },
     Exit(std::process::ExitStatus),
@@ -715,8 +724,8 @@ enum RunError {
 impl std::fmt::Display for RunError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::CodeMod => f.write_str(
-                "code mods run through the launcher's native build: horizon-launcher native-build . --trust-native-code (docs/modding/src/how-to/native-mods.md)",
+            Self::WasmMod => f.write_str(
+                "wasm code mods build with `cargo horizon-mod build --wasm`, then run with `horizon-client --dev-mod target/horizon-mod/<id>.hmod`",
             ),
             Self::Build(error) => f.write_str(error),
             Self::Launch { game, error } => write!(
@@ -736,14 +745,17 @@ fn run_options(args: &[String]) -> Result<(Option<&str>, &[String]), String> {
 }
 
 fn run(args: &[String]) -> Result<(), RunError> {
-    if Path::new("Cargo.toml").is_file() {
-        return Err(RunError::CodeMod);
-    }
     let (game, extra) = run_options(args).map_err(RunError::Build)?;
-    // `run` packs content mods only (a code mod goes through the launcher), which carry no table.
-    let path = build_in(Path::new(".")).map_err(RunError::Build)?;
-    jar::stage_for_run(Path::new("."), extra, &jar::default_jar_store())
-        .map_err(RunError::Build)?;
+    let root = Path::new(".");
+    if dev::is_native_project(root).map_err(RunError::Build)? {
+        return dev::run_native(root, game, extra);
+    }
+    if root.join("Cargo.toml").is_file() {
+        return Err(RunError::WasmMod);
+    }
+    // `run` packs content mods only, which carry no uses table.
+    let path = build_in(root).map_err(RunError::Build)?;
+    jar::stage_for_run(root, extra, &jar::default_jar_store()).map_err(RunError::Build)?;
     let game = game
         .map(str::to_string)
         .or_else(|| std::env::var("HORIZON_CLIENT").ok())

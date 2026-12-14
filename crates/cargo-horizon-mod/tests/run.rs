@@ -33,29 +33,26 @@ fn run_refuses_code_mods_without_building() {
     assert!(project.join("Cargo.toml").is_file());
     assert!(!project.join("target").exists());
 
-    let refused = Command::new(executable)
+    let attempted = Command::new(executable)
         .current_dir(&project)
+        .env("HORIZON_SDK_BASE", &no_sdk)
+        .env("HORIZON_HOME", dir.join("home"))
         .args(["run", "--game"])
         .arg(dir.join("must-not-start"))
         .output()
         .unwrap();
-    assert!(!refused.status.success(), "{refused:?}");
-    let error = String::from_utf8(refused.stderr).unwrap();
+    assert!(!attempted.status.success(), "{attempted:?}");
+    let error = String::from_utf8(attempted.stderr).unwrap();
+    // Native mods now attempt to fetch the pinned SDK and build directly instead of refusing
+    // with the old launcher-only message.
+    assert!(!error.contains("horizon-launcher native-build"), "{error}");
     assert!(
-        error.contains("code mods run through the launcher's native build"),
-        "{error}"
-    );
-    assert!(
-        error.contains("horizon-launcher native-build . --trust-native-code"),
-        "{error}"
-    );
-    assert!(
-        error.contains("docs/modding/src/how-to/native-mods.md"),
+        error.contains("SHA256SUMS") || error.contains("no signed SDK"),
         "{error}"
     );
     assert!(
         !project.join("target").exists(),
-        "run must refuse before building"
+        "run must not leave target/ when SDK fetch fails"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }

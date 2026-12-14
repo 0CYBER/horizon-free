@@ -47,8 +47,163 @@ const SMALL: u64 = 16 << 20;
 const MAX_SUMS: u64 = 1 << 20;
 /// The most the API source may unpack to.
 const API_LIMIT: u64 = 512 << 20;
+/// The most a compiled SDK slice (`runtime`, `api`, `engine`) may unpack to.
+const SLICE_LIMIT: u64 = 8 << 30;
 /// The most the build data may unpack to: its four files at the tool's bound for one.
 const BUILD_DATA_LIMIT: u64 = 4 * crate::bounded::MAX_CATALOG;
+
+/// Unpacked, verified prebuilt SDK slices for compiling and running a native mod.
+#[derive(Debug, Clone)]
+pub(crate) struct PrebuiltSdk {
+    /// The Rust toolchain version required by the SDK (from `sdk.json`, if fetched from an index).
+    pub(crate) rustc_version: Option<String>,
+    pub(crate) runtime: PathBuf,
+    pub(crate) api: PathBuf,
+    pub(crate) engine: Option<PathBuf>,
+}
+
+/// Shared user-level cache directory for unpacked prebuilt SDK slices across projects.
+pub(crate) fn prebuilt_cache_dir() -> PathBuf {
+    crate::jar::default_jar_store().with_file_name("cargo-horizon-mod/prebuilt")
+}
+
+/// Fetch (or reuse from the user cache) the verified prebuilt SDK slices required by `route`
+/// (`"api"` or `"engine"`) for `build` on `target` and `side`.
+///
+/// If `HORIZON_PREBUILT_SDK` (or `HORIZON_LAUNCHER_DEVELOPER_SDK`) is set, uses that local
+/// prebuilt directory directly without network access.
+pub(crate) fn ensure_slices(
+    build: &str,
+    route: &str,
+    target: &str,
+    side: sdk::Side,
+) -> Result<PrebuiltSdk, String> {
+    for var in ["HORIZON_PREBUILT_SDK", "HORIZON_LAUNCHER_DEVELOPER_SDK"] {
+        if let Some(local) = std::env::var_os(var).filter(|v| !v.is_empty()) {
+            let root = PathBuf::from(local);
+            return local_prebuilt(&root, route);
+        }
+    }
+    let base = Base::from_env();
+    let trust = Trust::read(&base, false)?;
+    ensure_slices_from(
+        &base,
+        &trust,
+        &prebuilt_cache_dir(),
+        build,
+        route,
+        target,
+        side,
+    )
+}
+
+fn local_prebuilt(root: &Path, route: &str) -> Result<PrebuiltSdk, String> {
+    if !root.is_dir() {
+        return Err(format!(
+            "local prebuilt SDK folder does not exist: {}",
+            root.display()
+        ));
+    }
+    let (runtime, api, engine) = if root.join("runtime").is_dir() && root.join("api").is_dir() {
+        let eng = root.join("engine");
+        (
+            root.join("runtime"),
+            root.join("api"),
+            (route == "engine" || eng.is_dir()).then_some(eng),
+        )
+    } else {
+        (
+            root.to_path_buf(),
+            root.to_path_buf(),
+            (route == "engine").then(|| root.to_path_buf()),
+        )
+    };
+    Ok(PrebuiltSdk {
+        rustc_version: None,
+        runtime,
+        api,
+        engine,
+    })
+}
+
+pub(crate) fn ensure_slices_from(
+    base: &Base,
+    trust: &Trust,
+    cache_root: &Path,
+    build: &str,
+    route: &str,
+    target: &str,
+    side: sdk::Side,
+) -> Result<PrebuiltSdk, String> {
+    let meta_dir = cache_root.join("meta").join(build);
+    let index = match kept(trust, build, &meta_dir, false) {
+        Some((index, _surface)) => index,
+        None => {
+            fresh(base, trust, build, &meta_dir, false)
+                .map_err(String::from)?
+                .0
+        }
+    };
+    let index_bytes = fs::read(meta_dir.join(sdk::INDEX))
+        .map_err(|e| format!("{}: {e}", meta_dir.join(sdk::INDEX).display()))?;
+    let suffix = if side == sdk::Side::Server {
+        "-server"
+    } else {
+        ""
+    };
+    let unit = cache_root.join(format!("{build}-{target}{suffix}"));
+    fs::create_dir_all(&unit).map_err(|e| format!("{}: {e}", unit.display()))?;
+    let assets = index
+        .route_assets(route, target, side)
+        .map_err(|e| format!("sdk-{build}: {e}"))?;
+    let listed = trust
+        .list
+        .as_ref()
+        .and_then(|list| list.tag(&format!("sdk-{build}")));
+    let hosts = base.hosts(trust);
+    for asset_name in &assets {
+        let (kind, _, _, _) = sdk::Asset::parts_of(asset_name)
+            .ok_or_else(|| format!("sdk-{build}: unexpected slice name {asset_name}"))?;
+        agrees(listed, &index, asset_name)?;
+        let expected_sha = &index
+            .asset(asset_name)
+            .map_err(|e| format!("sdk-{build}: {e}"))?
+            .sha256;
+        let slice_name = kind.name();
+        let slice_dir = unit.join(slice_name);
+        let stamp_path = unit.join(format!("{slice_name}.stamp"));
+        let already_ok = slice_dir.is_dir()
+            && fs::read_to_string(&stamp_path)
+                .ok()
+                .is_some_and(|s| s.trim() == expected_sha);
+        if already_ok {
+            continue;
+        }
+        // New download: verify index is still authorized for fresh downloads.
+        still_trusted(trust, false, build, &meta_dir, &index_bytes)?;
+        if slice_dir.exists() {
+            fs::remove_dir_all(&slice_dir).map_err(|e| format!("{}: {e}", slice_dir.display()))?;
+        }
+        let _ = fs::remove_file(&stamp_path);
+        println!("Fetching SDK slice {asset_name}...");
+        unpack(&hosts, &index, asset_name, &unit, slice_name, SLICE_LIMIT).map_err(String::from)?;
+        fs::write(&stamp_path, expected_sha)
+            .map_err(|e| format!("{}: {e}", stamp_path.display()))?;
+    }
+    Ok(PrebuiltSdk {
+        rustc_version: Some(index.toolchain.rust),
+        runtime: unit.join("runtime"),
+        api: unit.join("api"),
+        engine: (route == "engine").then(|| unit.join("engine")),
+    })
+}
+
+/// Read the required Rust version from an already-fetched `.horizon/sdk/sdk.json`, if present.
+pub(crate) fn cached_rustc_version(project: &Path) -> Option<String> {
+    let bytes = fs::read(project.join(DIR).join(sdk::INDEX)).ok()?;
+    let build = pin(project).ok()?;
+    Index::read(&bytes, &build).ok().map(|i| i.toolchain.rust)
+}
 
 /// A fetched, verified SDK.
 #[derive(Debug)]

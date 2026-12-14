@@ -7,7 +7,8 @@ folder.
 | Command | What it does |
 |---|---|
 | `new <path> --template native\|wasm [--horizon <build>]` | Makes a code mod pinned to the current Nightly's build, or the one named, and fetches its SDK. Without `--template` it makes a content mod, which has no SDK. |
-| `build`, `build --wasm` | Fetches the pinned SDK when needed, then packs the `.hmod` with its [`uses.json`](04-fit.md#usesjson). |
+| `build`, `build --wasm` | Fetches the pinned SDK when needed, packs the `.hmod` with its [`uses.json`](04-fit.md#usesjson), and for a native mod fetches the pinned SDK slices and compiles the mod's dynamic library against the prebuilt game. |
+| `run [--game <horizon-client>] [-- <game args>]` | Builds the mod and starts the game with it loaded. For a native mod, starts the pinned SDK's `horizon-client` in a scratch game folder with the compiled library and `native-mods.json`. |
 | `check [--uses]` | The package rules, then, for a code mod, fetches the pinned SDK when needed and runs `cargo check` for this computer and for wasm32, then what the mod uses of its pinned build: `Greeter uses 14 items of the API (6 hooks, 5 methods, 3 types). Made for nightly-2026-11-13 (afe471c).` `--uses` lists each item with the line that brought it in, and how the mod builds each struct it builds with a literal. |
 | `hooks <text> [--all]` | Searches the pinned build's hooks offline, by id, doc and their NeoForge, Fabric and Paper names; every word must match. `--all` searches every record. Matches in the id come first, then in a counterpart, then in the doc. |
 | `sdk diff <build> <build>` | What changed in the surface from the first build to the second, [classified](02-surface.md#what-a-change-is), with the second build's change notes (why, and what a mod does now) under the changes they name: the notes of the changes since the SDK published before it. It reads only the builds' small files, so it works for builds whose compiled files are pruned. |
