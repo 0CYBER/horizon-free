@@ -61,6 +61,8 @@ struct Level {
     /// position and original state.
     crop_asked: Vec<(BlockPos, bool)>,
     crop_grown: Vec<(BlockPos, BlockStateId)>,
+    /// A data pack's environment stack, sampled for `EYEBLOSSOM_OPEN` where set.
+    eyeblossom_system: Option<crate::environment_system::System>,
 }
 impl crate::level::BlockEntityNeighbors for Level {}
 impl LevelAccess for Level {
@@ -105,6 +107,26 @@ impl LevelAccess for Level {
     fn crop_grow_post(&mut self, pos: BlockPos, original: BlockStateId) {
         self.crop_grown.push((pos, original));
     }
+    fn eyeblossom_open(&self, _pos: BlockPos) -> Option<bool> {
+        let Some(system) = self.eyeblossom_system.as_ref() else {
+            return super::eyeblossom_open_window(self.dimension_type(), self.day);
+        };
+        let attribute = crate::environment_attributes::attribute("gameplay/eyeblossom_open")?;
+        let day = self.day;
+        let conditions = crate::environment_system::Conditions {
+            rain: 0.0,
+            thunder: 0.0,
+            blend: None,
+            biome: &|_| None,
+            clock: &|_| day,
+            post_blend: None,
+            post_biome: None,
+        };
+        match system.value(attribute, &conditions) {
+            Some(crate::environment_attributes::Value::TriState(state)) => state.as_bool(),
+            _ => None,
+        }
+    }
 }
 
 struct World {
@@ -133,6 +155,7 @@ impl World {
                 crop: None,
                 crop_asked: Vec::new(),
                 crop_grown: Vec::new(),
+                eyeblossom_system: None,
             },
             f,
             ticks,
@@ -992,6 +1015,50 @@ fn eyeblossoms_open_at_night_and_wake_neighbours() {
         "neighbour scheduled"
     );
     assert!(w.level.events.iter().any(|e| matches!(e, LevelEvent::Sound { sound, .. } if &**sound == "minecraft:block.eyeblossom.open_long")));
+}
+/// A data pack's `gameplay/eyeblossom_open` timeline layer replaces the
+/// built-in day window: vanilla samples the attribute
+/// (`level.environmentAttributes().getValue(EYEBLOSSOM_OPEN, pos)`), so a pack
+/// whose track opens only from tick 1000 to 2000 blooms then — not at night.
+#[test]
+fn a_datapack_eyeblossom_timeline_shifts_the_bloom_window() {
+    let Some(f) = fixture() else { return };
+    let mut w = World::new(f, 4);
+    w.floor("grass_block", 4);
+    let pos = BlockPos::new(0, 64, 0);
+    w.put(pos, w.id("closed_eyeblossom", &[]));
+    let pack = serde_json::json!({
+        "clock": "minecraft:overworld",
+        "period_ticks": 24000,
+        "tracks": {
+            "minecraft:gameplay/eyeblossom_open": {
+                "keyframes": [
+                    {"ticks": 1000, "value": true},
+                    {"ticks": 2000, "value": false},
+                ],
+            },
+        },
+    });
+    let timeline = crate::environment_timeline::Timeline::parse(&pack).expect("timeline");
+    let mut builder = crate::environment_system::Builder::default();
+    builder.timeline_layer(&timeline);
+    w.level.eyeblossom_system = Some(builder.build());
+    // Tick 13000 is inside the built-in window but outside the pack's: stays closed.
+    w.level.day = 13_000;
+    f.behaviours.random_tick(&mut w.level, &mut w.ticks, pos);
+    assert_eq!(
+        w.name(pos),
+        "minecraft:closed_eyeblossom",
+        "the pack's window has not opened at 13000"
+    );
+    // Tick 1500 is inside the pack's window but outside the built-in one: opens.
+    w.level.day = 1500;
+    f.behaviours.random_tick(&mut w.level, &mut w.ticks, pos);
+    assert_eq!(
+        w.name(pos),
+        "minecraft:open_eyeblossom",
+        "the pack's window opens at 1500"
+    );
 }
 /// `EyeblossomBlock.Type.spawnTransformParticle` (and the same call in
 /// `FlowerPotBlock.randomTick`): a state change draws a lifetime and a

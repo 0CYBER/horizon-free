@@ -989,6 +989,35 @@ impl LevelAccess for GameLevel<'_> {
             })
             .sun_angle
     }
+    /// `Level.environmentAttributes().getValue(EYEBLOSSOM_OPEN, pos)`: the
+    /// level's full stack (dimension, biome, its timelines on their clocks)
+    /// at `pos`, the one biome there (no interpolator). `TriState.DEFAULT`
+    /// (no layer answers) leaves the flower as it is.
+    fn eyeblossom_open(&self, pos: BlockPos) -> Option<bool> {
+        use horizon_world::environment_attributes::Value;
+        let noise = self.world.chunks.get(&(pos.x >> 4, pos.z >> 4)).map(|chunk| {
+            let info = self.biomes.get(chunk.biome(pos.x, pos.y, pos.z));
+            self.environment
+                .biome(&info.name)
+                .unwrap_or(&info.attributes)
+        });
+        let clock = |name: &str| self.clock_times.get(name).copied().unwrap_or(0);
+        let weather = if self.world.shape.sky_light
+            && !self.world.shape.has_ceiling
+            && self.dimension != LevelDimension::End
+        {
+            self.world.weather.levels(1.0)
+        } else {
+            (0.0, 0.0)
+        };
+        match self
+            .environment
+            .value_at("gameplay/eyeblossom_open", &clock, weather, noise, noise)
+        {
+            Some(Value::TriState(state)) => state.as_bool(),
+            _ => None,
+        }
+    }
     fn is_raining(&self) -> bool {
         self.raining
     }

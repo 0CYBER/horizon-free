@@ -1408,6 +1408,25 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn day_time(&self) -> i64 {
         6000
     }
+    /// `EnvironmentAttributes.EYEBLOSSOM_OPEN` at `pos`
+    /// (`EyeblossomBlock.tryChangingState`, `FlowerPotBlock.randomTick`):
+    /// `Some(true)` opens, `Some(false)` closes, `None` (`TriState.DEFAULT`,
+    /// outside the day timeline) leaves the flower as it is. The default is
+    /// the built-in `minecraft:day` timeline's window (12600..23401); a level
+    /// sampling its own environment attributes — a data pack's timeline,
+    /// biome or dimension layer included — overrides it.
+    fn eyeblossom_open(&self, _pos: BlockPos) -> Option<bool> {
+        eyeblossom_open_window(self.dimension_type(), self.day_time())
+    }
+}
+
+/// The built-in `minecraft:day` timeline's `EYEBLOSSOM_OPEN` window (open
+/// from 12600 to 23400), `None` where the timeline is absent: the answer
+/// [`LevelAccess::eyeblossom_open`]'s default gives.
+pub(crate) fn eyeblossom_open_window(facts: &DimensionFacts, day_time: i64) -> Option<bool> {
+    facts
+        .has_timeline("minecraft:day")
+        .then(|| (12600..23401).contains(&day_time.rem_euclid(24000)))
 }
 
 /// Raw brightness as `Level.getRawBrightness(pos, skyDarken)`.

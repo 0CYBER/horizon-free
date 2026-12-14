@@ -36,10 +36,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             .has_timeline("minecraft:day")
             .then(|| self.level.day_time().rem_euclid(24000))
     }
-    /// `EnvironmentAttributes.EYEBLOSSOM_OPEN` (day timeline: open from 12600
-    /// to 23400); None (TriState.DEFAULT) outside the overworld.
-    fn eyeblossom_open(&self) -> Option<bool> {
-        self.day_ticks().map(|t| (12600..23401).contains(&t))
+    /// `EnvironmentAttributes.EYEBLOSSOM_OPEN` at `pos`, sampled by the level
+    /// (the built-in day timeline's window where it samples nothing of its
+    /// own); None (TriState.DEFAULT) leaves the flower as it is.
+    fn eyeblossom_open(&self, pos: BlockPos) -> Option<bool> {
+        self.level.eyeblossom_open(pos)
     }
     /// `EnvironmentAttributes.TURTLE_EGG_HATCH_CHANCE`: 1.0 around dawn
     /// (21062..21905), otherwise the 0.002 default.
@@ -94,7 +95,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn eyeblossom_tick(&mut self, state: BlockStateId, pos: BlockPos, long: bool) {
         let b = self.b;
         let open = b.table.name(state) == "minecraft:open_eyeblossom";
-        let Some(should_be_open) = self.eyeblossom_open() else {
+        let Some(should_be_open) = self.eyeblossom_open(pos) else {
             return;
         };
         if should_be_open == open {
@@ -143,7 +144,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             "minecraft:potted_closed_eyeblossom" => false,
             _ => return,
         };
-        let Some(should_be_open) = self.eyeblossom_open() else {
+        let Some(should_be_open) = self.eyeblossom_open(pos) else {
             return;
         };
         if open == should_be_open {

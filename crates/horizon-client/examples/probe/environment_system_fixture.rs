@@ -14,6 +14,12 @@ fn bits(f: f32) -> String {
 fn format(value: &Value) -> String {
     match value {
         Value::Bool(b) => b.to_string(),
+        Value::TriState(t) => match t {
+            horizon_world::environment_attributes::TriState::True => "TRUE",
+            horizon_world::environment_attributes::TriState::False => "FALSE",
+            horizon_world::environment_attributes::TriState::Default => "DEFAULT",
+        }
+        .to_string(),
         Value::Float(f) => bits(*f),
         Value::Rgb(v) => v.map(bits).join(" "),
         Value::Argb(v) => v.map(bits).join(" "),

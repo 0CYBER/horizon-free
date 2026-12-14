@@ -50,7 +50,7 @@ public final class VanillaEnvironmentAttributeModifierOracle {
     }
 
     private static final java.util.Set<String> PORTED = java.util.Set.of(
-        "minecraft:boolean", "minecraft:float", "minecraft:angle_degrees", "minecraft:rgb_color", "minecraft:argb_color");
+        "minecraft:boolean", "minecraft:tri_state", "minecraft:float", "minecraft:angle_degrees", "minecraft:rgb_color", "minecraft:argb_color");
 
     /** Every attribute in registration order: id, type, default, and how a float range clamps. */
     @SuppressWarnings("unchecked")
