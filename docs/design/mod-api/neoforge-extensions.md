@@ -100,7 +100,7 @@ same facts is `StateFacts` in `crates/horizon-items/src/blocks.rs`.
 | `supportsExternalFaceHiding(state)` | Missing | — | No per-face culling query. |
 | `canBeHydrated(state, level, pos, fluid)` | Covered | `BlockPart::can_be_hydrated` (`hooks/can_be_hydrated.rs`) | The farmland's answer for each non-empty fluid in its 9×2×9 scan (with the fluid's position), `None` for the `#water` rule. The fluid's own side (`IFluidExtension.canHydrate`) is a fluid row. |
 | `onBlockStateChange(level, pos, oldState, newState)` | Covered | `BlockPart::on_block_state_change` (`hooks/on_block_state_change.rs`, version 2) | Heard on both sides with a read-only `LevelSide` where `Level.setBlock` runs `updatePOIOnBlockStateChange`: after the client update, the neighbour updates and the neighbours' shape updates, only when the write held. The parts of the old state's block hear it, then those of the new state's block when the block changed. Applied local client predictions (including breaks and placements) carry `predicted: true`; server updates, settled corrections, piston replays and every server-side write carry `false`. Held server updates remain unheard until acknowledgement; a confirmation has no duplicate, a denial hears predicted-to-server once. Equal-state writes, unapplied guesses and world generation's writes are not heard. The global `block_changed` stays a separate, earlier server moment. |
-| `getMapColor(state, level, pos, defaultColor)` | Partial | `BlockProperties.map_color` → `StateFacts.map_color` | Static; no position. |
+| `getMapColor(state, level, pos, defaultColor)` | Covered | `BlockPart::map_color` (`hooks/map_color.rs`), `BlockProperties.map_color` | Server-side `collect` hook with a read-only host asked during `MapItem.update`; `event.color` starts at the state's `MapColor` id (`0..=61`), `0` (`NONE`) continues scanning, and answers above `61` warn once per block and fall back to the state default. |
 | `getAppearance(state, level, pos, direction, neighborState, neighborPos)` | Missing | — | No appearance query. |
 | `getPistonPushReaction(state)` | Covered | `BlockPart::piston_push_reaction`, `BlockProperties.push_reaction` | State-only override cached on both sides at load and reload; `None` preserves properties. |
 | `isEmpty(state)` | Missing | — | Air/replaceable facts exist (`block_states().replaceable`), but no `isEmpty` answer for a state. |
@@ -120,7 +120,7 @@ the parameters shifted by one. Three block methods have no state-receiver form:
 | Block-only method | Verdict there |
 | --- | --- |
 | `getPistonPushReaction(state)` | Covered (`BlockPart::piston_push_reaction`, content `push_reaction`) |
-| `getMapColor(state, level, pos, defaultColor)` | Partial (content `map_color`) |
+| `getMapColor(state, level, pos, defaultColor)` | Covered (`BlockPart::map_color`, content `map_color`) |
 | `makesOpenTrapdoorAboveClimbable(state, level, pos, stateAbove)` | Covered |
 
 The handful of signature differences (`canStickTo` takes

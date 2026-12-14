@@ -1,0 +1,2 @@
+# Daily test for BlockPart::map_color during map updates.
+horizon-client game::maps::part_color::tests::a_block_part_decides_the_map_colour_of_its_block lib daily resources

@@ -191,3 +191,16 @@ of vanilla's `HalfTransparentBlock` class (glass among them) or `LeavesBlock` cl
 template's class. A fluid with no overlay sprite, such as lava, draws its flowing sprite whatever the answer.
 
 With no part answering either method, nothing is asked, the tables are empty and fluids draw exactly as vanilla's.
+
+## Map colour
+
+`BlockPart::map_color` supplies a block's `MapColor` id (`0..=61`) at `event.pos` during server-side map updates (`MapItem.update`). The host is a read-only `Host`, and `event.color` starts with the state's own `MapColor` id (`StateFacts.map_color`).
+
+| Rule | Behavior |
+| --- | --- |
+| Calls | Asked at every place vanilla `MapItem.update` calls `BlockState.getMapColor`: dirt and stone ceiling noise at `[0, 0, 0]`, each step of the downward column scan, the final block (or its fluid's legacy block when not sturdy on top), and bedrock at `[x, 0, z]` for an empty column. |
+| Transparency | Setting `event.color = 0` (`MapColor.NONE`) lets the downward scan keep going past the block, as in vanilla. |
+| Range | Values above 61 are refused with a one-time warning per block, keeping the state's own colour. |
+| Cost | Blocks without a listening part pay one subscription lookup and no event conversion. |
+
+Keep the callback a pure function of the level, position and state.

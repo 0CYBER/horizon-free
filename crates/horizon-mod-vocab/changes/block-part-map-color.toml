@@ -1,0 +1,3 @@
+ids = ["hook:map_color", "method:BlockPart::map_color", "type:MapColorEvent"]
+why = "Adds server-side BlockPart::map_color (IBlockExtension.getMapColor / BlockState.getMapColor) so a block part can supply a position-dependent MapColor id (0..=61) during MapItem.update. Out-of-range answers (> 61) are refused with a one-time warning per block and fall back to the state's own colour. Non-sturdy fluids now resolve their colour through FluidState.createLegacyBlock so modded fluids draw with their own block's map colour."
+migrate = "Additive. Attach BlockPart::map_color to a block and set event.color to a MapColor id in 0..=61 (0 is MapColor.NONE, which continues the downward scan)."

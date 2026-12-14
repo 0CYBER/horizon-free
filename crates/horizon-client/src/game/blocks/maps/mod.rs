@@ -11,8 +11,14 @@ use horizon_client::{
     items::ItemStack,
     mesher::Vertex,
 };
-use horizon_core::nbt::{JavaString, Tag};
-use std::collections::HashMap;
+use horizon_core::{
+    nbt::{JavaString, Tag},
+    position::BlockPos,
+};
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+mod part_color;
 
 /// What a decoration is filed under in `MapItemSavedData.decorations` (a
 /// `LinkedHashMap<String, MapDecoration>`): a player's marker by their
@@ -693,7 +699,9 @@ pub(super) struct Maps {
     last_id: Option<i32>,
     /// The atlas slots holding map textures.
     pub slots: super::atlas_slots::AtlasSlots<i32>,
-    missing: std::collections::HashSet<i32>,
+    missing: HashSet<i32>,
+    /// Block names already warned for an out-of-range `BlockPart::map_color` answer.
+    bad_color_warned: HashSet<Arc<str>>,
 }
 impl Default for Maps {
     fn default() -> Self {
@@ -702,6 +710,7 @@ impl Default for Maps {
             last_id: None,
             slots: super::atlas_slots::AtlasSlots::new(MAP_SLOTS),
             missing: Default::default(),
+            bad_color_warned: HashSet::new(),
         }
     }
 }
@@ -1618,9 +1627,15 @@ impl Game<'_> {
                         .wrapping_add(noise.wrapping_mul(11));
                     // Dirt (10) or stone (11) noise under a ceiling.
                     if noise >> 20 & 1 == 0 {
-                        add(10, 10);
+                        add(
+                            self.default_map_color("minecraft:dirt", BlockPos::new(0, 0, 0), 10),
+                            10,
+                        );
                     } else {
-                        add(11, 100);
+                        add(
+                            self.default_map_color("minecraft:stone", BlockPos::new(0, 0, 0), 11),
+                            100,
+                        );
                     }
                     height = 100.0;
                 } else {
@@ -1629,19 +1644,24 @@ impl Game<'_> {
                             let (x, z) = (min_x + dx, min_z + dz);
                             let mut y = self.world_surface(x, z);
                             let min_y = self.world.bottom_y();
-                            let mut color;
-                            if y <= min_y {
-                                color = 11;
+                            let color = if y <= min_y {
+                                self.default_map_color(
+                                    "minecraft:bedrock",
+                                    BlockPos::new(x, 0, z),
+                                    11,
+                                )
                             } else {
+                                let mut state;
                                 loop {
                                     y -= 1;
-                                    color =
-                                        self.res.facts().get(self.world.block(x, y, z)).map_color;
-                                    if color != 0 || y <= min_y {
+                                    state = self.world.block(x, y, z);
+                                    if self.map_color_at(state, BlockPos::new(x, y, z)) != 0
+                                        || y <= min_y
+                                    {
                                         break;
                                     }
                                 }
-                                let f = self.res.facts().get(self.world.block(x, y, z));
+                                let f = self.res.facts().get(state);
                                 if y > min_y && f.fluid != Fluid::None {
                                     let mut solid = y - 1;
                                     loop {
@@ -1655,10 +1675,12 @@ impl Game<'_> {
                                     }
                                     // getCorrectStateForFluidBlock: the fluid unless sturdy on top.
                                     if f.sturdy_full >> 1 & 1 == 0 {
-                                        color = if f.fluid == Fluid::Lava { 4 } else { 12 };
+                                        let fluid = self.res.behaviours().fluid(state);
+                                        state = self.res.behaviours().legacy_block(fluid);
                                     }
                                 }
-                            }
+                                self.map_color_at(state, BlockPos::new(x, y, z))
+                            };
                             self.check_banners(id, x, z);
                             height += f64::from(y) / f64::from(scale * scale);
                             add(color, 1);
