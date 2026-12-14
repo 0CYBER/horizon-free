@@ -1,0 +1,6 @@
+ids = [
+    "method:prelude::EffectsClientHost::set_sound_source_scale",
+    "method:prelude::EffectsClientHost::sound_source_scale",
+    "method:prelude::EffectsClientHost::set_sounds_paused",
+]
+why = "Adds live per-source volume scaling (set_sound_source_scale, sound_source_scale) and global audio pause/resume (set_sounds_paused) to EffectsClientHost (horizon-rust/horizon#22596), keeping player volume sliders and vanilla category fades untouched and composing global pause with game pause and per-source pause."

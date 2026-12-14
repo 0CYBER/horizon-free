@@ -19,6 +19,27 @@ pub trait EffectsClientHost {
     #[access(ClientSetup)]
     fn muffle_sounds(&mut self, amount: f32, lowpass: f32, ticks: u32, exempt: &[&str]) -> bool;
     /// Side: client.
+    /// Scales `source`'s live volume by `scale` (`0.0` to `1.0`, clamped; `NaN` is ignored),
+    /// updating channels already playing too. The scale multiplies the player's volume slider
+    /// without changing or saving it, and stays separate from vanilla category fades (such as
+    /// music fading). Scaling [`SoundSource::Master`] scales every source. Shared across all
+    /// mods (last call wins). No-op on a server.
+    #[access(ClientSetup)]
+    fn set_sound_source_scale(&mut self, source: SoundSource, scale: f32);
+    /// Side: client.
+    /// Reads the effective mod volume scale for `source` (`0.0` to `1.0`), including
+    /// [`SoundSource::Master`]'s scale for any other source. `1.0` when unscaled or on a server.
+    #[access(ClientSetup)]
+    fn sound_source_scale(&self, source: SoundSource) -> f32;
+    /// Side: client.
+    /// Pauses every playing sound (`paused` true), music and UI included, until `false`
+    /// resumes them. Takes effect at the next client audio tick, composing with both the
+    /// game's own pause and per-source pauses: resuming never unpauses a paused game or a
+    /// paused source, and the game resuming never ends a mod's pause. Shared across all mods
+    /// (last call wins). No-op on a server.
+    #[access(ClientSetup)]
+    fn set_sounds_paused(&mut self, paused: bool);
+    /// Side: client.
     /// A small local vanilla particle; caller should rate-limit emission.
     #[access(WorldOnly)]
     fn flame_particle(&mut self, at: [f64; 3], soul: bool);

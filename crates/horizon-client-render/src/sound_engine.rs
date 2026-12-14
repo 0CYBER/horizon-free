@@ -1123,6 +1123,9 @@ pub struct SoundEngine {
     /// `instanceBySource`.
     instance_by_source: Vec<(usize, InstanceId)>,
     gain_by_source: [f32; 11],
+    /// Client mods' live volume scale per source (`set_source_scale`), kept apart from
+    /// `source_volumes` (player sliders) and `gain_by_source` (vanilla fades).
+    scale_by_source: [f32; 11],
     ticking: Vec<InstanceId>,
     live_scratch: Vec<(u64, ChannelId)>,
     mapped_scratch: Vec<u64>,
@@ -1152,6 +1155,8 @@ pub struct SoundEngine {
     paused_sources: u16,
     /// While the game is paused (`pause_all_except`), the sources it left playing, a bit each.
     game_pause: Option<u16>,
+    /// Whether a client mod paused every sound (`set_all_paused`), music and UI included.
+    all_paused: bool,
 }
 fn handle_channel(h: &Handle) -> Option<ChannelId> {
     h.channel
@@ -1172,6 +1177,7 @@ impl SoundEngine {
             next_handle: 1,
             instance_by_source: Vec::new(),
             gain_by_source: [1.0; 11],
+            scale_by_source: [1.0; 11],
             ticking: Vec::new(),
             live_scratch: Vec::new(),
             mapped_scratch: Vec::new(),
@@ -1192,6 +1198,7 @@ impl SoundEngine {
             unmuffled: Vec::new(),
             paused_sources: 0,
             game_pause: None,
+            all_paused: false,
         }
     }
     /// Sound events exempt from muffling, including channels already playing.
@@ -1313,11 +1320,23 @@ impl SoundEngine {
             self.source_volumes[source] * self.source_volumes[MASTER]
         }
     }
+    /// Effective client-mod volume scale for `source` (`MASTER` scales every source).
+    pub fn source_scale(&self, source: usize) -> f32 {
+        let Some(&scale) = self.scale_by_source.get(source) else {
+            return 1.0;
+        };
+        if source == MASTER {
+            scale
+        } else {
+            scale * self.scale_by_source[MASTER]
+        }
+    }
     /// `calculateVolume(volume, source)`.
     pub fn calculate_volume(&self, volume: f32, source: usize) -> f32 {
         volume.clamp(0.0, 1.0)
             * self.final_source_volume(source).clamp(0.0, 1.0)
             * self.gain_by_source[source]
+            * self.source_scale(source)
     }
     /// `calculatePitch`.
     pub fn calculate_pitch(pitch: f32) -> f32 {
@@ -1368,6 +1387,19 @@ impl SoundEngine {
     }
     pub fn category_gain(&self, source: usize) -> f32 {
         self.gain_by_source[source]
+    }
+    /// Client-mod volume scale for `source` (`0.0..=1.0`, clamped; `NaN` is ignored),
+    /// refreshing any channels already playing. Kept apart from player sliders and
+    /// `gain_by_source`; `MASTER` scales every source.
+    pub fn set_source_scale(&mut self, source: usize, scale: f32, backend: &mut impl Backend) {
+        if scale.is_nan() {
+            return;
+        }
+        let Some(slot) = self.scale_by_source.get_mut(source) else {
+            return;
+        };
+        *slot = scale.clamp(0.0, 1.0);
+        self.refresh_category_volume(source, backend);
     }
     /// Live object references used by entity-bound instances, including queued ones.
     pub fn bound_entities(&self) -> Vec<SoundEntity> {
@@ -1597,7 +1629,7 @@ impl SoundEngine {
         // block (on records) too: held, its channel would stay taken until the resume, and rain
         // every few ticks would take them all.
         let lasting = sound.stream || instance.looping || source == MUSIC;
-        if !lasting && self.source_paused(source) {
+        if !lasting && (self.source_paused(source) || self.all_paused) {
             return PlayResult::NotStarted;
         }
         let position = instance.position;
@@ -1665,7 +1697,7 @@ impl SoundEngine {
         // Its source is paused (`pause_source`): it starts paused, keeping its channel, and
         // silently, as at no volume: the music manager shows no Now Playing toast for a track
         // nobody hears.
-        let held = self.source_paused(source);
+        let held = self.source_paused(source) || self.all_paused;
         if held {
             backend.hold(channel);
         }
@@ -1922,10 +1954,11 @@ impl SoundEngine {
             }
         }
     }
-    /// `resume`, leaving the channels of a source a client mod paused (`pause_source`) paused.
+    /// `resume`, leaving channels paused if a client mod paused all audio (`set_all_paused`)
+    /// or paused their source (`pause_source`).
     pub fn resume(&mut self, backend: &mut impl Backend) {
         self.game_pause = None;
-        if !self.loaded {
+        if !self.loaded || self.all_paused {
             return;
         }
         let kept: Vec<u64> = self
@@ -1952,9 +1985,60 @@ impl SoundEngine {
     pub fn game_paused(&self) -> bool {
         self.game_pause.is_some()
     }
+    /// Whether a client mod paused every sound (`set_all_paused`).
+    pub fn all_paused(&self) -> bool {
+        self.all_paused
+    }
     /// Whether a client mod paused `source` (`pause_source`).
     pub fn source_paused(&self, source: usize) -> bool {
         self.paused_sources & source_bit(source) != 0
+    }
+    /// Whether `source` is held paused by any pause layer (mod pause-all, per-source pause,
+    /// or game pause).
+    fn source_held(&self, source: usize) -> bool {
+        let bit = source_bit(source);
+        self.all_paused
+            || (self.paused_sources & bit != 0)
+            || self.game_pause.is_some_and(|spared| spared & bit == 0)
+    }
+    /// A client mod's `set_sounds_paused`: pauses every channel (`paused`), music and UI
+    /// included, or resumes those not held by the game's pause or a per-source pause.
+    /// Outlasts `stop_all`.
+    pub fn set_all_paused(&mut self, paused: bool, backend: &mut impl Backend) {
+        if self.all_paused == paused {
+            return;
+        }
+        self.all_paused = paused;
+        if !self.loaded {
+            return;
+        }
+        if paused {
+            let channels: Vec<ChannelId> =
+                self.handles.values().filter_map(handle_channel).collect();
+            for c in channels {
+                backend.hold(c);
+            }
+            return;
+        }
+        let kept: Vec<u64> = self
+            .instance_to_channel
+            .iter()
+            .filter(|(id, _)| {
+                self.instances
+                    .get(id)
+                    .is_some_and(|i| self.source_held(i.source))
+            })
+            .map(|&(_, handle)| handle)
+            .collect();
+        let channels: Vec<ChannelId> = self
+            .handles
+            .iter()
+            .filter(|(handle, _)| !kept.contains(*handle))
+            .filter_map(|(_, h)| handle_channel(h))
+            .collect();
+        for c in channels {
+            backend.unpause(c);
+        }
     }
     /// A client mod's `sound_source_pause`: every channel of `source` pauses (`paused`) or
     /// carries on. One pause per source for the whole client, whichever mod asks: a carry-on
@@ -1975,8 +2059,9 @@ impl SoundEngine {
         } else {
             self.paused_sources &= !bit;
         }
-        let held_by_game = self.game_pause.is_some_and(|spared| spared & bit == 0);
-        if !self.loaded || (!paused && held_by_game) {
+        let held_elsewhere =
+            self.all_paused || self.game_pause.is_some_and(|spared| spared & bit == 0);
+        if !self.loaded || (!paused && held_elsewhere) {
             return;
         }
         for (id, handle) in &self.instance_to_channel {
@@ -2060,6 +2145,7 @@ pub mod test_backend {
     pub struct Null {
         next: ChannelId,
         pub stopped: HashMap<ChannelId, bool>,
+        pub paused: HashMap<ChannelId, bool>,
         pub volume: HashMap<ChannelId, f32>,
         pub pitch: HashMap<ChannelId, f32>,
         pub position: HashMap<ChannelId, [f64; 3]>,
@@ -2068,10 +2154,12 @@ pub mod test_backend {
         fn create(&mut self, _streaming: bool) -> Option<ChannelId> {
             self.next += 1;
             self.stopped.insert(self.next, false);
+            self.paused.insert(self.next, false);
             Some(self.next)
         }
         fn destroy(&mut self, c: ChannelId) {
             self.stopped.remove(&c);
+            self.paused.remove(&c);
         }
         fn set_pitch(&mut self, c: ChannelId, value: f32) {
             self.pitch.insert(c, value);
@@ -2089,8 +2177,12 @@ pub mod test_backend {
         fn stop(&mut self, c: ChannelId) {
             self.stopped.insert(c, true);
         }
-        fn pause(&mut self, _: ChannelId) {}
-        fn unpause(&mut self, _: ChannelId) {}
+        fn pause(&mut self, c: ChannelId) {
+            self.paused.insert(c, true);
+        }
+        fn unpause(&mut self, c: ChannelId) {
+            self.paused.insert(c, false);
+        }
         fn stopped(&mut self, c: ChannelId) -> bool {
             self.stopped.get(&c).copied().unwrap_or(true)
         }

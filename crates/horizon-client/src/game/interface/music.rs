@@ -181,6 +181,9 @@ impl Game<'_> {
             }
             self.sound_paused = self.pause;
         }
+        if self.mod_sounds_paused != self.audio.engine.all_paused() {
+            self.audio.set_all_paused(self.mod_sounds_paused);
+        }
         let (vehicle, carts) = self.start_cart_sounds();
         let mobs = self.start_mob_sounds();
         let ridden = self.start_riding_sound();

@@ -3191,6 +3191,21 @@ impl Audio {
     pub fn pause_source(&mut self, source: usize, paused: bool) {
         self.engine.pause_source(source, paused, &mut self.backend);
     }
+    /// A client mod's `set_sound_source_scale` (`SoundEngine::set_source_scale`): scales a
+    /// source's live volume (`0.0..=1.0`) without changing the player's sliders.
+    pub fn set_source_scale(&mut self, source: usize, scale: f32) {
+        self.engine
+            .set_source_scale(source, scale, &mut self.backend);
+    }
+    /// Effective client-mod volume scale for `source` (`MASTER` included).
+    pub fn source_scale(&self, source: usize) -> f32 {
+        self.engine.source_scale(source)
+    }
+    /// A client mod's `set_sounds_paused` (`SoundEngine::set_all_paused`): pauses or resumes
+    /// every channel, music and UI included, composing with game pause and per-source pauses.
+    pub fn set_all_paused(&mut self, paused: bool) {
+        self.engine.set_all_paused(paused, &mut self.backend);
+    }
     /// `SoundManager.stop()`: every sound.
     pub fn stop_all(&mut self) {
         self.engine.stop_all(&mut self.backend);

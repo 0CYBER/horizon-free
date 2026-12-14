@@ -186,3 +186,120 @@ fn a_volume_only_edit_preserves_legacy_zero_pitch_clamping() {
     assert_eq!(backend.volume[&channel], 0.2);
     assert_eq!(backend.pitch[&channel], 0.5);
 }
+
+#[test]
+fn a_source_scale_reaches_playing_channels_and_keeps_apart_from_the_gain() {
+    let (mut engine, mut backend) = setup();
+    engine.source_volumes[4] = 0.8;
+    let slider_before = engine.source_volumes;
+    let (id, result) = engine.play_new(instance(), true, &mut backend);
+    assert_eq!(result, PlayResult::Started);
+    let channel = engine.channel(id).unwrap();
+    // instance volume 0.8 * sound volume 0.5 = 0.4; * slider 0.8 = 0.32
+    let base = 0.4 * 0.8;
+    assert!((backend.volume[&channel] - base).abs() < 1e-6);
+
+    // Source scale updates playing channel live without changing player slider.
+    engine.set_source_scale(4, 0.5, &mut backend);
+    assert_eq!(engine.source_scale(4), 0.5);
+    assert!((backend.volume[&channel] - base * 0.5).abs() < 1e-6);
+    assert_eq!(engine.source_volumes, slider_before);
+
+    // Master scale multiplies on top of the source scale.
+    engine.set_source_scale(MASTER, 0.5, &mut backend);
+    assert_eq!(engine.source_scale(MASTER), 0.5);
+    assert_eq!(engine.source_scale(4), 0.25);
+    assert!((backend.volume[&channel] - base * 0.25).abs() < 1e-6);
+
+    // Category fade gain multiplies on top without overwriting the scale.
+    engine.update_category_volume(4, 0.5, &mut backend);
+    assert_eq!(engine.source_scale(4), 0.25);
+    assert!((backend.volume[&channel] - base * 0.125).abs() < 1e-6);
+
+    // Clamping: >1 clamps to 1, <0 clamps to 0, NaN is ignored.
+    engine.set_source_scale(4, 2.5, &mut backend);
+    assert_eq!(engine.source_scale(4), 0.5);
+    engine.set_source_scale(4, -0.5, &mut backend);
+    assert_eq!(engine.source_scale(4), 0.0);
+    engine.set_source_scale(4, f32::NAN, &mut backend);
+    assert_eq!(engine.source_scale(4), 0.0);
+
+    // Restoring both scales to 1.0 leaves the category fade gain and player sliders intact.
+    engine.set_source_scale(MASTER, 1.0, &mut backend);
+    engine.set_source_scale(4, 1.0, &mut backend);
+    assert_eq!(engine.source_scale(4), 1.0);
+    assert!((backend.volume[&channel] - base * 0.5).abs() < 1e-6);
+    assert_eq!(engine.source_volumes, slider_before);
+}
+
+#[test]
+fn all_paused_composes_with_game_pause_and_source_pause() {
+    let (mut engine, mut backend) = setup();
+    let world_sound = instance(); // source 4 (BLOCKS)
+    let music_sound = SoundInstance::at(
+        "test:beep",
+        MUSIC,
+        0.8,
+        1.0,
+        LegacyRandom::new(2),
+        [0.0, 0.0, 0.0],
+    );
+    let ui_sound = SoundInstance::at(
+        "test:beep",
+        UI,
+        0.8,
+        1.0,
+        LegacyRandom::new(3),
+        [0.0, 0.0, 0.0],
+    );
+    let (world_id, _) = engine.play_new(world_sound, true, &mut backend);
+    let (music_id, _) = engine.play_new(music_sound, true, &mut backend);
+    let (ui_id, _) = engine.play_new(ui_sound, true, &mut backend);
+    let world_ch = engine.channel(world_id).unwrap();
+    let music_ch = engine.channel(music_id).unwrap();
+    let ui_ch = engine.channel(ui_id).unwrap();
+
+    // Pause all pauses every channel, music and UI included.
+    engine.set_all_paused(true, &mut backend);
+    assert!(engine.all_paused());
+    assert!(backend.paused[&world_ch]);
+    assert!(backend.paused[&music_ch]);
+    assert!(backend.paused[&ui_ch]);
+
+    // Game pause + resume never unpauses while all_paused is active.
+    engine.pause_all_except(&[MUSIC, UI], &mut backend);
+    engine.resume(&mut backend);
+    assert!(backend.paused[&world_ch]);
+    assert!(backend.paused[&music_ch]);
+    assert!(backend.paused[&ui_ch]);
+
+    // Unpausing a single source while all_paused is active leaves it paused.
+    engine.pause_source(MUSIC, true, &mut backend);
+    engine.pause_source(MUSIC, false, &mut backend);
+    assert!(backend.paused[&music_ch]);
+
+    // Re-pause MUSIC per-source and pause the game; lifting all_paused unpauses only UI.
+    engine.pause_source(MUSIC, true, &mut backend);
+    engine.pause_all_except(&[MUSIC, UI], &mut backend);
+    engine.set_all_paused(false, &mut backend);
+    assert!(!engine.all_paused());
+    assert!(
+        backend.paused[&world_ch],
+        "mod resume never unpauses a paused game"
+    );
+    assert!(
+        backend.paused[&music_ch],
+        "mod resume never unpauses a paused source"
+    );
+    assert!(!backend.paused[&ui_ch], "unheld UI resumes");
+
+    // Game resuming unpauses world sounds, still keeping per-source paused MUSIC held.
+    engine.resume(&mut backend);
+    assert!(!backend.paused[&world_ch]);
+    assert!(backend.paused[&music_ch]);
+    assert!(!backend.paused[&ui_ch]);
+
+    // Lifting the per-source pause finally resumes MUSIC.
+    engine.pause_source(MUSIC, false, &mut backend);
+    assert!(!backend.paused[&music_ch]);
+}
