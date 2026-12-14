@@ -15,6 +15,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "mesh_autotune_bench.rs"]
+mod bench;
+
 /// Shared wall-clock deadline for optional startup calibration (submissions + readbacks).
 const CALIBRATION_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -29,7 +32,7 @@ pub const TUNE_ENV_VAR: &str = "HORIZON_MESH_TUNE";
 
 /// Bump whenever mesh shader WGSL or autotuner parameter semantics change so stale
 /// cached profiles automatically recalibrate.
-pub const SHADER_REVISION: &str = "slice-d-v1";
+pub const SHADER_REVISION: &str = "slice-d-v2";
 
 /// Profile JSON schema version.
 pub const PROFILE_VERSION: u32 = 2;
@@ -599,14 +602,58 @@ pub struct TuneOutcome {
     pub candidates: Vec<CandidateTiming>,
 }
 
-/// Measurements collected by [`benchmark_candidates`].
+/// Measurements collected by [`bench::benchmark_candidates`].
 #[derive(Clone, Debug, Default)]
 pub(in crate::gfx) struct BenchmarkReport {
+    /// Sweep timings across pruned mesh candidates (used to select the winning mesh config).
     pub candidates: Vec<CandidateTiming>,
+    /// Selected mesh candidate and its balanced shootout median, when Mesh ran in the shootout.
+    pub mesh_shootout: Option<CandidateTiming>,
+    /// Whether the balanced 3x3 shootout finished all slots before the calibration deadline.
+    pub shootout_complete: bool,
     pub mdi_baseline_ns: Option<u64>,
     pub flat_baseline_ns: Option<u64>,
     pub hiz_on_ns: Option<u64>,
     pub hiz_off_ns: Option<u64>,
+}
+
+/// Pure decision derived from a [`BenchmarkReport`]: keeps sweep-based mesh config selection
+/// separate from shootout-based backend comparison and cache eligibility.
+struct ReportDecision {
+    selected_mesh_cfg: Option<MeshTuneConfig>,
+    mesh_shootout_ns: Option<u64>,
+    recommended_backend: TerrainBackend,
+    comparison_complete: bool,
+}
+
+fn resolve_report_decision(
+    report: &BenchmarkReport,
+    mesh_enabled: bool,
+    has_mdi: bool,
+    has_flat: bool,
+) -> ReportDecision {
+    let best_sweep = report.candidates.iter().min_by_key(|r| r.median_gpu_ns);
+    let selected_mesh_cfg = report
+        .mesh_shootout
+        .as_ref()
+        .or(best_sweep)
+        .map(|b| b.config);
+    let mesh_shootout_ns = report.mesh_shootout.as_ref().map(|b| b.median_gpu_ns);
+    let recommended_backend = choose_backend(
+        mesh_shootout_ns,
+        report.mdi_baseline_ns,
+        report.flat_baseline_ns,
+    );
+    let comparison_complete = report.shootout_complete
+        && (!mesh_enabled || report.mesh_shootout.is_some())
+        && (!has_mdi || report.mdi_baseline_ns.is_some())
+        && (!has_flat || report.flat_baseline_ns.is_some());
+    ReportDecision {
+        selected_mesh_cfg,
+        mesh_shootout_ns,
+        recommended_backend,
+        comparison_complete,
+    }
 }
 
 /// Resolves the best [`MeshTuneConfig`] and [`TerrainBackend`] for `device`:
@@ -772,7 +819,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
     }
 
     let t0 = Instant::now();
-    let report = benchmark_candidates(
+    let report = bench::benchmark_candidates(bench::BenchRequest {
         device,
         queue,
         group0,
@@ -783,18 +830,24 @@ pub(in crate::gfx) fn resolve_mesh_tune(
         cull,
         color_cfg,
         sprite_constants,
-        &candidates,
-    );
+        candidates: &candidates,
+    });
     let calibration_ms = t0.elapsed().as_millis() as u64;
 
-    let best_mesh = report.candidates.iter().min_by_key(|r| r.median_gpu_ns);
-    let any_measured = best_mesh.is_some()
+    let decision = resolve_report_decision(
+        &report,
+        mesh_enabled,
+        mdi_pipeline.is_some(),
+        flat_pipeline.is_some(),
+    );
+    let any_measured = decision.selected_mesh_cfg.is_some()
         || report.mdi_baseline_ns.is_some()
         || report.flat_baseline_ns.is_some();
     if any_measured {
         let use_hiz = choose_hiz(report.hiz_on_ns, report.hiz_off_ns);
-        let winner = best_mesh
-            .map(|b| b.config.with_hiz(use_hiz))
+        let winner = decision
+            .selected_mesh_cfg
+            .map(|cfg| cfg.with_hiz(use_hiz))
             .unwrap_or_else(|| {
                 if mesh_enabled {
                     analytical_default(&limits, info).unwrap_or_default()
@@ -802,11 +855,7 @@ pub(in crate::gfx) fn resolve_mesh_tune(
                     MeshTuneConfig::default()
                 }
             });
-        let recommended_backend = choose_backend(
-            best_mesh.map(|b| b.median_gpu_ns),
-            report.mdi_baseline_ns,
-            report.flat_baseline_ns,
-        );
+        let recommended_backend = decision.recommended_backend;
         let summary: Vec<String> = report
             .candidates
             .iter()
@@ -836,13 +885,10 @@ pub(in crate::gfx) fn resolve_mesh_tune(
             recommended_backend.as_str(),
             fmt_ns(report.mdi_baseline_ns),
             fmt_ns(report.flat_baseline_ns),
-            fmt_ns(best_mesh.map(|b| b.median_gpu_ns)),
+            fmt_ns(decision.mesh_shootout_ns),
             summary.join(", ")
         );
-        let comparison_complete = (!mesh_enabled || best_mesh.is_some())
-            && (mdi_pipeline.is_none() || report.mdi_baseline_ns.is_some())
-            && (flat_pipeline.is_none() || report.flat_baseline_ns.is_some());
-        if comparison_complete {
+        if decision.comparison_complete {
             let profile = TuneProfile {
                 version: PROFILE_VERSION,
                 device_key: key,
@@ -865,8 +911,9 @@ pub(in crate::gfx) fn resolve_mesh_tune(
         } else {
             log::warn!(
                 "Horizon terrain autotune: skipping cache save because calibration was incomplete \
-                 (mesh_enabled={mesh_enabled}, mesh={}, mdi={}, flat={})",
-                best_mesh.is_some(),
+                 (shootout_complete={}, mesh_enabled={mesh_enabled}, mesh_shootout={}, mdi={}, flat={})",
+                report.shootout_complete,
+                report.mesh_shootout.is_some(),
                 report.mdi_baseline_ns.is_some(),
                 report.flat_baseline_ns.is_some(),
             );
@@ -924,1381 +971,6 @@ pub(in crate::gfx) fn resolve_mesh_tune(
             candidates: Vec::new(),
         })
     }
-}
-
-/// Reads back `pair_count` `(begin, end)` timestamp pairs from `readback_buf` before `deadline`
-/// and returns the median GPU duration in nanoseconds.
-fn read_median_gpu_ns(
-    device: &wgpu::Device,
-    submission: wgpu::SubmissionIndex,
-    readback_buf: &wgpu::Buffer,
-    pair_count: usize,
-    ts_period: f64,
-    deadline: Instant,
-    label: &str,
-) -> Option<u64> {
-    let slice = readback_buf.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    if !poll_before_deadline(device, submission, deadline) {
-        log::warn!(
-            "Horizon mesh autotune: timed pass poll timed out for {label} after {}s",
-            CALIBRATION_TIMEOUT.as_secs()
-        );
-        return None;
-    }
-    let remaining = deadline
-        .checked_duration_since(Instant::now())
-        .unwrap_or_default();
-    match rx.recv_timeout(remaining) {
-        Ok(Ok(())) => {
-            let median = slice.get_mapped_range().ok().and_then(|data| {
-                let raw: Vec<u64> = data
-                    .as_chunks::<8>()
-                    .0
-                    .iter()
-                    .copied()
-                    .map(u64::from_le_bytes)
-                    .collect();
-                drop(data);
-                let mut samples: Vec<u64> = (0..pair_count)
-                    .filter_map(|i| {
-                        let s = raw.get(i * 2).copied()?;
-                        let e = raw.get(i * 2 + 1).copied()?;
-                        (e > s).then(|| ((e - s) as f64 * ts_period).round() as u64)
-                    })
-                    .collect();
-                if samples.is_empty() {
-                    return None;
-                }
-                samples.sort_unstable();
-                Some(samples[samples.len() / 2])
-            });
-            readback_buf.unmap();
-            median
-        }
-        Ok(Err(err)) => {
-            log::warn!("Horizon mesh autotune: timestamp readback map failed for {label}: {err}");
-            None
-        }
-        Err(_) => {
-            log::warn!(
-                "Horizon mesh autotune: timestamp readback timed out for {label} after {}s",
-                CALIBRATION_TIMEOUT.as_secs()
-            );
-            None
-        }
-    }
-}
-
-/// Polls `device` until `submission` completes or `deadline` expires.
-fn poll_before_deadline(
-    device: &wgpu::Device,
-    submission: wgpu::SubmissionIndex,
-    deadline: Instant,
-) -> bool {
-    let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-        return false;
-    };
-    device
-        .poll(wgpu::PollType::Wait {
-            submission_index: Some(submission),
-            timeout: Some(remaining),
-        })
-        .is_ok()
-}
-
-/// Runs the on-device synthetic multi-distance packed meshlet micro-benchmark for each
-/// candidate (plus optional MDI baseline and two-phase Mesh Hi-Z A/B comparison) using
-/// `TIMESTAMP_QUERY` under a single shared wall-clock deadline.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::gfx) fn benchmark_candidates(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    group0: &wgpu::BindGroupLayout,
-    group1: &wgpu::BindGroupLayout,
-    mdi_pipeline: Option<&wgpu::RenderPipeline>,
-    flat_pipeline: Option<&wgpu::RenderPipeline>,
-    multi_draw: bool,
-    cull: Option<&mut crate::gfx::cull::Cull>,
-    (color_format, linear_light): (wgpu::TextureFormat, bool),
-    sprite_constants: &[(&str, f64)],
-    candidates: &[MeshTuneConfig],
-) -> BenchmarkReport {
-    const BENCH_W: u32 = 1280;
-    const BENCH_H: u32 = 720;
-    const WARMUP_ITERS: usize = 2;
-    const TIMED_ITERS: usize = 6;
-    const SECTIONS: usize = 24;
-    const QUADS_PER_SECTION: usize = 64 * 64; // 64 meshlets/section * 64 quads = 4,096 quads/section -> 1,536 meshlets total
-    const TOTAL_QUADS: usize = SECTIONS * QUADS_PER_SECTION;
-
-    let pipeline_cache =
-        horizon_hdr::empty_pipeline_cache(device, Some("Horizon mesh autotune pipeline cache"));
-
-    // Build synthetic multi-distance packed quads (near ~32..96m, mid ~128..256m, far ~320..640m)
-    // so both LDS occupancy and sub-pixel primitive culling are exercised realistically.
-    let mut arena_words: Vec<[u32; 2]> = Vec::with_capacity(TOTAL_QUADS * 3);
-    let mut block_slots: Vec<u32> = Vec::with_capacity((TOTAL_QUADS >> 6) + 1);
-    let mut slot_origins: Vec<[f32; 4]> = Vec::with_capacity(SECTIONS);
-
-    for sec in 0..SECTIONS {
-        let tier = sec % 3;
-        let lateral = ((sec / 3) as f32 - 3.5) * 28.0;
-        let dist = match tier {
-            0 => 40.0 + (sec as f32) * 2.0,
-            1 => 180.0 + (sec as f32) * 4.0,
-            _ => 420.0 + (sec as f32) * 10.0,
-        };
-        let y = -16.0 - (tier as f32) * 24.0;
-        slot_origins.push([lateral, y, -dist, 1.0]);
-
-        for q in 0..QUADS_PER_SECTION {
-            let slot = sec * QUADS_PER_SECTION + q;
-            if slot & 63 == 0 {
-                block_slots.push(sec as u32);
-            }
-            let bx = (q & 15) as u32;
-            let bz = ((q >> 4) & 15) as u32;
-            let by = ((q >> 8) & 15) as u32;
-            // Packed +Z facing quad (axis=2, side=1, start=0, dir=0) facing camera at origin.
-            let orient = bx | (by << 4) | (bz << 8) | (2u32 << 12) | (1u32 << 14);
-            let lo_x = 0xff_ff_ff_ffu32; // white tint, alpha 255
-            let lo_y = 0xff_ff_ff_ffu32; // full brightness all 4 corners
-            let lo_z = (16u32 << 6) | (16u32 << 18) | (0b11_10_00_01u32 << 24);
-            let hi_x = 0x0fff_0000u32 | u32::from(crate::mesher::OPAQUE_LAYER); // layer 0 (opaque), corner 0 light
-            let hi_y = 0x00ff_ffffu32; // corner 1 & 2 light
-            let hi_z = 0x0000_0fffu32 | (orient << 12); // bit 31 = 0 (packed, not FULL)
-            arena_words.push([lo_x, lo_y]);
-            arena_words.push([lo_z, hi_x]);
-            arena_words.push([hi_y, hi_z]);
-        }
-    }
-
-    let arena_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune arena"),
-        size: (arena_words.len() * std::mem::size_of::<[u32; 2]>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&arena_buf, 0, bytemuck::cast_slice(&arena_words));
-
-    let block_slots_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune block_slots"),
-        size: (block_slots.len() * std::mem::size_of::<u32>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&block_slots_buf, 0, bytemuck::cast_slice(&block_slots));
-
-    let origins_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune slot_origins"),
-        size: (slot_origins.len() * std::mem::size_of::<[f32; 4]>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE
-            | wgpu::BufferUsages::VERTEX
-            | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&origins_buf, 0, bytemuck::cast_slice(&slot_origins));
-
-    // Minimal Globals with reversed-Z perspective projection looking down -Z.
-    let proj = glam::Mat4::perspective_infinite_reverse_rh(
-        70.0_f32.to_radians(),
-        BENCH_W as f32 / BENCH_H as f32,
-        0.05,
-    );
-    let view = glam::Mat4::look_at_rh(
-        glam::Vec3::ZERO,
-        glam::Vec3::new(0.0, -0.35, -1.0).normalize(),
-        glam::Vec3::Y,
-    );
-    let vp = proj * view;
-    let globals = crate::gfx::Globals {
-        view_proj: vp.to_cols_array_2d(),
-        fog_color: [0.5, 0.7, 1.0, 1.0],
-        fog: [0.0, 1e6, 0.0, 1e6],
-        sky_color: [0.5, 0.7, 1.0, 1.0],
-        misc: [0.0, 0.0, BENCH_W as f32 / BENCH_H as f32, 0.7],
-        inverse_view: view.inverse().to_cols_array_2d(),
-        sunrise: [0.0; 4],
-        sun: [0.0, 1.0, 0.0, 0.0],
-        fog_ends: [1e6, 1e6, 0.0, 0.0],
-        end_portal_sprites: [[0.0; 4]; 2],
-        time: [0.0; 4],
-        crumbling_sprite: [0.0; 4],
-        outline_params: [0.0; 4],
-        dynamic_lights: [[0.0; 4]; 16],
-        colored_lights: [[[0.0; 4]; 2]; 16],
-        colored_count: [0; 4],
-        emissive_layers: [[0; 4]; 128],
-        emissive_count: [0; 4],
-        sunrise_fan: [[0.0; 4]; 32],
-        filtering: [0.0, 16.0, 0.0, 4.0],
-        hdr_light: [0.0; 4],
-        hdr_settings: [0.0; 4],
-        view_origin: [0.0; 4],
-        world_view: [0.0; 4],
-        world_warp: crate::gfx::WorldWarp::uniform(None),
-    };
-    let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune globals"),
-        size: std::mem::size_of::<crate::gfx::Globals>() as u64,
-        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&globals_buf, 0, bytemuck::bytes_of(&globals));
-
-    let sprite_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Mesh autotune sprite"),
-        size: wgpu::Extent3d {
-            width: 16,
-            height: 16,
-            depth_or_array_layers: 2,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let sprite_views: Vec<wgpu::TextureView> = (0..crate::gfx::bound_sprite_arrays())
-        .map(|_| {
-            sprite_tex.create_view(&wgpu::TextureViewDescriptor {
-                dimension: Some(wgpu::TextureViewDimension::D2Array),
-                ..Default::default()
-            })
-        })
-        .collect();
-    let light_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Mesh autotune lightmap"),
-        size: wgpu::Extent3d {
-            width: 16,
-            height: 16,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let light_view = light_tex.create_view(&Default::default());
-    let thresh_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Mesh autotune thresholds"),
-        size: wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    let thresh_view = thresh_tex.create_view(&Default::default());
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
-
-    let group0_bg = crate::gfx::terrain_group(
-        device,
-        "Mesh autotune group 0",
-        group0,
-        &globals_buf,
-        &sprite_views,
-        &sampler,
-        &light_view,
-        &sampler,
-        &thresh_view,
-    );
-
-    let group1_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Mesh autotune group 1"),
-        layout: group1,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: block_slots_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: origins_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: crate::gfx::flat::ARENA_BINDING,
-                resource: arena_buf.as_entire_binding(),
-            },
-        ],
-    });
-
-    let color_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Mesh autotune color"),
-        size: wgpu::Extent3d {
-            width: BENCH_W,
-            height: BENCH_H,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: color_format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-    });
-    let color_view = color_tex.create_view(&Default::default());
-    let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("Mesh autotune depth"),
-        size: wgpu::Extent3d {
-            width: BENCH_W,
-            height: BENCH_H,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth32Float,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        view_formats: &[],
-    });
-    let depth_view = depth_tex.create_view(&Default::default());
-
-    let mesh_resources = (!candidates.is_empty()).then(|| {
-        let group2_layout = super::mesh_shader::bind_group_layout(device);
-        let pipe_layout =
-            super::mesh_shader::pipeline_layout(device, group0, group1, &group2_layout);
-        let frame_consts = crate::gfx::linear_blend::frame_constants(color_format, linear_light);
-        let mut plain_constants =
-            Vec::with_capacity(sprite_constants.len() + frame_consts.len() + 1);
-        plain_constants.extend_from_slice(sprite_constants);
-        plain_constants.push(("HDR_LIGHTING", 0.0));
-        plain_constants.extend_from_slice(&frame_consts);
-
-        let draw_params = super::mesh_shader::MeshDrawParams::new(
-            super::mesh_shader::PASS_OPAQUE,
-            0,
-            BENCH_W as f32,
-            BENCH_H as f32,
-        );
-        let draw_uniform = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Mesh autotune draw uniform"),
-            size: std::mem::size_of::<super::mesh_shader::MeshDrawParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&draw_uniform, 0, bytemuck::bytes_of(&draw_params));
-        (group2_layout, pipe_layout, plain_constants, draw_uniform)
-    });
-
-    let query_count = (TIMED_ITERS * 2) as u32;
-    let query_set = device.create_query_set(&wgpu::QuerySetDescriptor {
-        label: Some("Mesh autotune timestamps"),
-        ty: wgpu::QueryType::Timestamp,
-        count: query_count,
-    });
-    let query_bytes = u64::from(query_count) * 8;
-    let resolve_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune query resolve"),
-        size: query_bytes,
-        usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
-        mapped_at_creation: false,
-    });
-    let readback_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune query readback"),
-        size: query_bytes,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-
-    let limits = device.limits();
-    let max_dim = limits.max_mesh_workgroups_per_dimension.clamp(1, 65_535);
-    let max_total = limits.max_mesh_workgroup_total_count.max(1);
-    let ts_period = f64::from(queue.get_timestamp_period());
-    if !ts_period.is_finite() || ts_period <= 0.0 {
-        log::warn!(
-            "Horizon terrain autotune: invalid timestamp period ({ts_period}); skipping calibration"
-        );
-        return BenchmarkReport::default();
-    }
-
-    let mut report = BenchmarkReport {
-        candidates: Vec::with_capacity(candidates.len()),
-        ..Default::default()
-    };
-    let mut best_pipeline: Option<(MeshTuneConfig, u64, wgpu::RenderPipeline)> = None;
-    let mut first_candidate: Option<(
-        MeshTuneConfig,
-        wgpu::RenderPipeline,
-        wgpu::BindGroup,
-        (u32, u32, u32),
-    )> = None;
-    let mut clock_warmed = false;
-    let deadline = Instant::now() + CALIBRATION_TIMEOUT;
-
-    if let Some((group2_layout, pipe_layout, plain_constants, draw_uniform)) =
-        mesh_resources.as_ref()
-    {
-        for &cfg in candidates {
-            if Instant::now() >= deadline {
-                log::warn!(
-                    "Horizon mesh autotune: calibration deadline ({}s) exceeded; using {} \
-                     collected timings",
-                    CALIBRATION_TIMEOUT.as_secs(),
-                    report.candidates.len()
-                );
-                return report;
-            }
-            let sq = cfg.slice_quads as usize;
-            let total_slices = TOTAL_QUADS.div_ceil(sq);
-            let mut slices: Vec<[u32; 4]> = Vec::with_capacity(total_slices);
-            for s in 0..total_slices {
-                let first_q = s * sq;
-                let count = (TOTAL_QUADS - first_q).min(sq) as u32;
-                let sec = (first_q / QUADS_PER_SECTION) as u32;
-                let vbase = 0x1000_0000u32 + (first_q as u32) * 4;
-                slices.push([vbase, count, sec, 0]);
-            }
-            let (wg_x, wg_y, wg_z) =
-                super::mesh_shader::dispatch_2d(total_slices as u32, max_dim, max_total);
-            let clamped_slices = (total_slices as u32).min(wg_x.saturating_mul(wg_y));
-            let mut meta = [0u32; 32];
-            meta[3] = clamped_slices;
-            meta[8] = wg_x.max(1);
-
-            let slices_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Mesh autotune slices"),
-                size: (slices.len() * 16) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&slices_buf, 0, bytemuck::cast_slice(&slices));
-
-            let meta_buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Mesh autotune meta"),
-                size: (meta.len() * 4) as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&meta_buf, 0, bytemuck::cast_slice(&meta));
-
-            let group2_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("Mesh autotune group 2"),
-                layout: group2_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: slices_buf.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
-                            buffer: draw_uniform,
-                            offset: 0,
-                            size: std::num::NonZeroU64::new(std::mem::size_of::<
-                                super::mesh_shader::MeshDrawParams,
-                            >() as u64),
-                        }),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: meta_buf.as_entire_binding(),
-                    },
-                ],
-            });
-
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("Mesh autotune candidate shader"),
-                source: wgpu::ShaderSource::Wgsl(super::mesh_shader::shader_with(cfg).into()),
-            });
-            let pipeline = super::mesh_shader::create_mesh_terrain_pipeline_cached(
-                device,
-                Some(pipe_layout),
-                &module,
-                "fs_opaque",
-                color_format,
-                Some(wgpu::TextureFormat::Depth32Float),
-                plain_constants,
-                pipeline_cache.as_ref(),
-            );
-
-            // Submit warmup passes first so pipeline/clock ramp-up and query pool state are settled
-            // before the timed submission. On the very first candidate, run two clock-ramp batches
-            // (~40-60 ms on RDNA2) plus a dummy timestamp resolve so GPU boost clocks are fully awake
-            // before candidate 0 is timed.
-            let ramp_batches = if clock_warmed { 1 } else { 3 };
-            let warmup_count = if clock_warmed { WARMUP_ITERS } else { 20 };
-            for batch in 0..ramp_batches {
-                let mut warmup_enc =
-                    device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("Mesh autotune warmup"),
-                    });
-                for i in 0..warmup_count {
-                    let dummy_ts = (!clock_warmed && batch == 0 && i == 0).then_some(
-                        wgpu::RenderPassTimestampWrites {
-                            query_set: &query_set,
-                            beginning_of_pass_write_index: Some(0),
-                            end_of_pass_write_index: Some(1),
-                        },
-                    );
-                    let mut pass = warmup_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Mesh autotune warmup pass"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &color_view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: &depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(0.0),
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        timestamp_writes: dummy_ts,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                    pass.set_pipeline(&pipeline);
-                    pass.set_bind_group(0, &group0_bg, &[]);
-                    pass.set_bind_group(1, &group1_bg, &[]);
-                    pass.set_bind_group(2, &group2_bg, &[0]);
-                    pass.draw_mesh_tasks(wg_x, wg_y, wg_z);
-                }
-                if !clock_warmed && batch == 0 {
-                    warmup_enc.resolve_query_set(&query_set, 0..2, &resolve_buf, 0);
-                }
-                let warmup_sub = queue.submit(Some(warmup_enc.finish()));
-                if !poll_before_deadline(device, warmup_sub, deadline) {
-                    log::warn!(
-                        "Horizon mesh autotune: warmup timed out for {} after {}s; falling back",
-                        cfg.tag(),
-                        CALIBRATION_TIMEOUT.as_secs()
-                    );
-                    return BenchmarkReport::default();
-                }
-            }
-            clock_warmed = true;
-
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Mesh autotune bench"),
-            });
-            for i in 0..TIMED_ITERS {
-                let ts_writes = Some(wgpu::RenderPassTimestampWrites {
-                    query_set: &query_set,
-                    beginning_of_pass_write_index: Some((i * 2) as u32),
-                    end_of_pass_write_index: Some((i * 2 + 1) as u32),
-                });
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: ts_writes,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(&pipeline);
-                pass.set_bind_group(0, &group0_bg, &[]);
-                pass.set_bind_group(1, &group1_bg, &[]);
-                pass.set_bind_group(2, &group2_bg, &[0]);
-                pass.draw_mesh_tasks(wg_x, wg_y, wg_z);
-            }
-            encoder.resolve_query_set(&query_set, 0..query_count, &resolve_buf, 0);
-            encoder.copy_buffer_to_buffer(&resolve_buf, 0, &readback_buf, 0, query_bytes);
-            let timed_sub = queue.submit(Some(encoder.finish()));
-
-            if let Some(median) = read_median_gpu_ns(
-                device,
-                timed_sub,
-                &readback_buf,
-                TIMED_ITERS,
-                ts_period,
-                deadline,
-                &cfg.tag(),
-            ) {
-                let idx = report.candidates.len();
-                report.candidates.push(CandidateTiming {
-                    config: cfg,
-                    median_gpu_ns: median,
-                });
-                if idx == 0 {
-                    first_candidate = Some((cfg, pipeline, group2_bg, (wg_x, wg_y, wg_z)));
-                } else if best_pipeline.as_ref().is_none_or(|(_, ns, _)| median < *ns) {
-                    best_pipeline = Some((cfg, median, pipeline));
-                }
-            } else if Instant::now() >= deadline {
-                return report;
-            }
-        }
-    }
-
-    // Re-measure candidate 0 once while GPU boost clocks are hot if it suffered an initial
-    // PMU/shader-cache ramp penalty (>1.5x slower than the fastest subsequent candidate).
-    if let Some((cfg0, pipe0, bg0, (wg_x, wg_y, wg_z))) = first_candidate {
-        let mut ns0 = report
-            .candidates
-            .first()
-            .map_or(u64::MAX, |c| c.median_gpu_ns);
-        let min_other = report
-            .candidates
-            .iter()
-            .skip(1)
-            .map(|c| c.median_gpu_ns)
-            .min();
-        if let Some(other) = min_other
-            && u128::from(ns0) * 2 > u128::from(other) * 3
-            && Instant::now() < deadline
-        {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Mesh autotune candidate 0 re-measure"),
-            });
-            for i in 0..TIMED_ITERS {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune re-measure pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: Some(wgpu::RenderPassTimestampWrites {
-                        query_set: &query_set,
-                        beginning_of_pass_write_index: Some((i * 2) as u32),
-                        end_of_pass_write_index: Some((i * 2 + 1) as u32),
-                    }),
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(&pipe0);
-                pass.set_bind_group(0, &group0_bg, &[]);
-                pass.set_bind_group(1, &group1_bg, &[]);
-                pass.set_bind_group(2, &bg0, &[0]);
-                pass.draw_mesh_tasks(wg_x, wg_y, wg_z);
-            }
-            encoder.resolve_query_set(&query_set, 0..query_count, &resolve_buf, 0);
-            encoder.copy_buffer_to_buffer(&resolve_buf, 0, &readback_buf, 0, query_bytes);
-            let sub = queue.submit(Some(encoder.finish()));
-            if let Some(warm_ns) = read_median_gpu_ns(
-                device,
-                sub,
-                &readback_buf,
-                TIMED_ITERS,
-                ts_period,
-                deadline,
-                &cfg0.tag(),
-            ) && warm_ns < ns0
-            {
-                ns0 = warm_ns;
-                if let Some(entry) = report.candidates.first_mut() {
-                    entry.median_gpu_ns = warm_ns;
-                }
-            }
-        }
-        if best_pipeline.as_ref().is_none_or(|(_, ns, _)| ns0 <= *ns) {
-            best_pipeline = Some((cfg0, ns0, pipe0));
-        }
-    }
-
-    // 2a. Apples-to-apples per-section MDI baseline (`vs_section_opaque` + `fs_opaque`, vertex
-    //     slot 1 = per-section origin, shared 1-section quad index buffer across 24 draws using
-    //     `multi_draw_indexed_indirect` when supported — matching `gfx.rs`).
-    if let Some(mdi_pipe) = mdi_pipeline
-        && Instant::now() < deadline
-    {
-        let mut sec_indices: Vec<u32> = Vec::with_capacity(QUADS_PER_SECTION * 6);
-        for q in 0..QUADS_PER_SECTION as u32 {
-            let v = q * 4;
-            sec_indices.extend_from_slice(&[v, v + 1, v + 2, v + 2, v + 3, v]);
-        }
-        let sec_index_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Mesh autotune per-section MDI indices"),
-            size: (sec_indices.len() * std::mem::size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&sec_index_buf, 0, bytemuck::cast_slice(&sec_indices));
-        let sec_index_count = sec_indices.len() as u32;
-        let packed_base = crate::mesher::packed::PACKED_BASE;
-        let indirect_buf = multi_draw.then(|| {
-            let args: Vec<[u32; 5]> = (0..SECTIONS as u32)
-                .map(|sec| {
-                    let base_v = packed_base + sec * (QUADS_PER_SECTION as u32) * 4;
-                    [sec_index_count, 1, 0, base_v, sec]
-                })
-                .collect();
-            let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Mesh autotune MDI indirect args"),
-                size: (args.len() * std::mem::size_of::<[u32; 5]>()) as u64,
-                usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&buf, 0, bytemuck::cast_slice(&args));
-            buf
-        });
-        let draw_mdi = |pass: &mut wgpu::RenderPass<'_>| {
-            pass.set_pipeline(mdi_pipe);
-            pass.set_bind_group(0, &group0_bg, &[]);
-            pass.set_bind_group(1, &group1_bg, &[]);
-            pass.set_vertex_buffer(1, origins_buf.slice(..));
-            pass.set_index_buffer(sec_index_buf.slice(..), wgpu::IndexFormat::Uint32);
-            if let Some(ref indirect) = indirect_buf {
-                pass.multi_draw_indexed_indirect(indirect, 0, SECTIONS as u32);
-            } else {
-                for sec in 0..SECTIONS as u32 {
-                    let base_v = (packed_base + sec * (QUADS_PER_SECTION as u32) * 4) as i32;
-                    pass.draw_indexed(0..sec_index_count, base_v, sec..sec + 1);
-                }
-            }
-        };
-
-        let ramp_batches = if clock_warmed { 1 } else { 3 };
-        let warmup_count = if clock_warmed { WARMUP_ITERS } else { 20 };
-        let mut warmup_ok = true;
-        for batch in 0..ramp_batches {
-            let mut warmup_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Mesh autotune MDI warmup"),
-            });
-            for i in 0..warmup_count {
-                let dummy_ts = (!clock_warmed && batch == 0 && i == 0).then_some(
-                    wgpu::RenderPassTimestampWrites {
-                        query_set: &query_set,
-                        beginning_of_pass_write_index: Some(0),
-                        end_of_pass_write_index: Some(1),
-                    },
-                );
-                let mut pass = warmup_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune MDI warmup pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: dummy_ts,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                draw_mdi(&mut pass);
-            }
-            if !clock_warmed && batch == 0 {
-                warmup_enc.resolve_query_set(&query_set, 0..2, &resolve_buf, 0);
-            }
-            let warmup_sub = queue.submit(Some(warmup_enc.finish()));
-            if !poll_before_deadline(device, warmup_sub, deadline) {
-                warmup_ok = false;
-                break;
-            }
-        }
-        clock_warmed = true;
-        if warmup_ok {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Mesh autotune MDI bench"),
-            });
-            for i in 0..TIMED_ITERS {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune MDI pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: Some(wgpu::RenderPassTimestampWrites {
-                        query_set: &query_set,
-                        beginning_of_pass_write_index: Some((i * 2) as u32),
-                        end_of_pass_write_index: Some((i * 2 + 1) as u32),
-                    }),
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                draw_mdi(&mut pass);
-            }
-            encoder.resolve_query_set(&query_set, 0..query_count, &resolve_buf, 0);
-            encoder.copy_buffer_to_buffer(&resolve_buf, 0, &readback_buf, 0, query_bytes);
-            let timed_sub = queue.submit(Some(encoder.finish()));
-            report.mdi_baseline_ns = read_median_gpu_ns(
-                device,
-                timed_sub,
-                &readback_buf,
-                TIMED_ITERS,
-                ts_period,
-                deadline,
-                "mdi-baseline",
-            );
-        }
-    }
-
-    // 2b. Apples-to-apples Flat pulled baseline (`vs_section_flat_opaque` + `fs_opaque`,
-    //     single draw call reading `block_slots`, matching `gfx/flat.rs`).
-    if let Some(flat_pipe) = flat_pipeline
-        && Instant::now() < deadline
-    {
-        let mut indices: Vec<u32> = Vec::with_capacity(TOTAL_QUADS * 6);
-        for q in 0..TOTAL_QUADS as u32 {
-            let v = q * 4;
-            indices.extend_from_slice(&[v, v + 1, v + 2, v + 2, v + 3, v]);
-        }
-        let index_buf = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Mesh autotune Flat indices"),
-            size: (indices.len() * std::mem::size_of::<u32>()) as u64,
-            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&indices));
-        let index_count = indices.len() as u32;
-        let base_vertex = crate::mesher::packed::PACKED_BASE as i32;
-
-        let flat_warmup = if clock_warmed { WARMUP_ITERS } else { 12 };
-        let mut warmup_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Mesh autotune Flat warmup"),
-        });
-        for _ in 0..flat_warmup {
-            let mut pass = warmup_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Mesh autotune Flat warmup pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &color_view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &depth_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(flat_pipe);
-            pass.set_bind_group(0, &group0_bg, &[]);
-            pass.set_bind_group(1, &group1_bg, &[]);
-            pass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..index_count, base_vertex, 0..1);
-        }
-        let warmup_sub = queue.submit(Some(warmup_enc.finish()));
-        if poll_before_deadline(device, warmup_sub, deadline) {
-            let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Mesh autotune Flat bench"),
-            });
-            for i in 0..TIMED_ITERS {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune Flat pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: Some(wgpu::RenderPassTimestampWrites {
-                        query_set: &query_set,
-                        beginning_of_pass_write_index: Some((i * 2) as u32),
-                        end_of_pass_write_index: Some((i * 2 + 1) as u32),
-                    }),
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                pass.set_pipeline(flat_pipe);
-                pass.set_bind_group(0, &group0_bg, &[]);
-                pass.set_bind_group(1, &group1_bg, &[]);
-                pass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..index_count, base_vertex, 0..1);
-            }
-            encoder.resolve_query_set(&query_set, 0..query_count, &resolve_buf, 0);
-            encoder.copy_buffer_to_buffer(&resolve_buf, 0, &readback_buf, 0, query_bytes);
-            let timed_sub = queue.submit(Some(encoder.finish()));
-            report.flat_baseline_ns = read_median_gpu_ns(
-                device,
-                timed_sub,
-                &readback_buf,
-                TIMED_ITERS,
-                ts_period,
-                deadline,
-                "flat-baseline",
-            );
-        }
-    }
-
-    // 3. Optional Mesh Hi-Z A/B benchmark on an RD-32-scale occluded fixture (6 near wall sections
-    //    covering 72 occluded far sections = 78 sections / 4,992 meshlets / 319k quads) comparing
-    //    single-pass mesh vs steady-state two-phase Mesh+Hi-Z.
-    if let (Some((best_cfg, _, best_pipe)), Some(cull_ref)) = (best_pipeline.as_ref(), cull)
-        && cull_ref.hiz_read_layout().is_some()
-        && Instant::now() < deadline
-    {
-        let (hiz_on, hiz_off) = benchmark_mesh_hiz(
-            device,
-            queue,
-            cull_ref,
-            *best_cfg,
-            best_pipe,
-            group1,
-            &group0_bg,
-            &arena_words,
-            &color_view,
-            &depth_view,
-            color_format,
-            vp,
-            &query_set,
-            &resolve_buf,
-            &readback_buf,
-            query_count,
-            query_bytes,
-            ts_period,
-            deadline,
-            QUADS_PER_SECTION,
-            TIMED_ITERS,
-        );
-        report.hiz_on_ns = hiz_on;
-        report.hiz_off_ns = hiz_off;
-    }
-
-    report
-}
-
-/// Benchmarks single-pass mesh rendering vs steady-state two-phase Mesh+Hi-Z occlusion on a
-/// 78-section (6 near + 72 occluded far, ~319k quads) fixture using frame-boundary timestamp markers.
-#[allow(clippy::too_many_arguments)]
-fn benchmark_mesh_hiz(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    cull: &mut crate::gfx::cull::Cull,
-    best_cfg: MeshTuneConfig,
-    best_pipe: &wgpu::RenderPipeline,
-    group1: &wgpu::BindGroupLayout,
-    group0_bg: &wgpu::BindGroup,
-    base_arena_words: &[[u32; 2]],
-    color_view: &wgpu::TextureView,
-    depth_view: &wgpu::TextureView,
-    color_format: wgpu::TextureFormat,
-    vp: glam::Mat4,
-    query_set: &wgpu::QuerySet,
-    resolve_buf: &wgpu::Buffer,
-    readback_buf: &wgpu::Buffer,
-    query_count: u32,
-    query_bytes: u64,
-    ts_period: f64,
-    deadline: Instant,
-    quads_per_section: usize,
-    timed_iters: usize,
-) -> (Option<u64>, Option<u64>) {
-    const HIZ_NEAR_SECTIONS: usize = 6;
-    const HIZ_TOTAL_SECTIONS: usize = 78; // 6 near wall + 72 occluded far (~319k quads, 4,992 meshlets)
-    let Some(mut store) =
-        super::mesh_shader::new_store(device, cull.hiz_read_layout(), best_cfg.with_hiz(true))
-    else {
-        return (None, None);
-    };
-
-    // Build compact 78-section arena (~7.6 MB) by tiling one section's packed quads cleanly.
-    let sec_words = quads_per_section * 3;
-    let one_sec = &base_arena_words[..sec_words.min(base_arena_words.len())];
-    let mut occl_arena: Vec<[u32; 2]> = Vec::with_capacity(HIZ_TOTAL_SECTIONS * sec_words);
-    let mut occl_blocks: Vec<u32> =
-        Vec::with_capacity(HIZ_TOTAL_SECTIONS * (quads_per_section >> 6) + 1);
-    let mut occl_origins: Vec<[f32; 4]> = Vec::with_capacity(HIZ_TOTAL_SECTIONS);
-    let mut descs: Vec<crate::mesher::meshlet::MeshletDesc> = Vec::with_capacity(64);
-    for m in 0..64u32 {
-        descs.push(crate::mesher::meshlet::MeshletDesc {
-            quad_offset: m * 64,
-            quad_count: 64,
-            // Bucket 2 (`Sides::OTHER`) hits `default: { return true; }` in `meshlet_facing`, so
-            // all 4,992 meshlets actually reach frustum + Hi-Z occlusion testing rather than
-            // being direction-culled (`0` is `+X`, `6` is `-Y`).
-            bucket: 2,
-            flags: 0,
-            plane_quant: 0,
-            sub_aabb: [0, 0, 0, 16, 16, 16],
-            padding: [0; 2],
-        });
-    }
-    let packed_base = crate::mesher::packed::PACKED_BASE;
-    for sec in 0..HIZ_TOTAL_SECTIONS {
-        occl_arena.extend_from_slice(one_sec);
-        occl_blocks.extend(std::iter::repeat_n(sec as u32, quads_per_section >> 6));
-        let (x, y, z) = if sec < HIZ_NEAR_SECTIONS {
-            let col = (sec % 3) as f32 - 1.0;
-            let row = (sec / 3) as f32;
-            (col * 16.0 - 8.0, -24.0 + row * 16.0, -24.0)
-        } else {
-            let idx = sec - HIZ_NEAR_SECTIONS;
-            let col = (idx % 3) as f32 - 1.0;
-            let layer = (idx / 3) as f32;
-            (
-                col * 12.0 - 6.0,
-                -22.0 + (layer % 2.0) * 10.0,
-                -96.0 - layer * 10.0,
-            )
-        };
-        occl_origins.push([x, y, z, 1.0]);
-        let solid_base = packed_base + (sec * quads_per_section * 4) as u32;
-        store.insert_section_at(0, solid_base, [sec as i32, 0, 0], &descs);
-    }
-
-    let occl_arena_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune Hi-Z arena"),
-        size: (occl_arena.len() * std::mem::size_of::<[u32; 2]>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&occl_arena_buf, 0, bytemuck::cast_slice(&occl_arena));
-    let occl_blocks_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune Hi-Z block_slots"),
-        size: (occl_blocks.len() * std::mem::size_of::<u32>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&occl_blocks_buf, 0, bytemuck::cast_slice(&occl_blocks));
-    let occl_origins_buf = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("Mesh autotune Hi-Z origins"),
-        size: (occl_origins.len() * std::mem::size_of::<[f32; 4]>()) as u64,
-        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    queue.write_buffer(&occl_origins_buf, 0, bytemuck::cast_slice(&occl_origins));
-    let group1_occl = device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Mesh autotune Hi-Z group 1"),
-        layout: group1,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: occl_blocks_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: occl_origins_buf.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: crate::gfx::flat::ARENA_BINDING,
-                resource: occl_arena_buf.as_entire_binding(),
-            },
-        ],
-    });
-
-    let marker_mod = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("Mesh autotune timestamp marker"),
-        source: wgpu::ShaderSource::Wgsl(crate::gfx::timing::MARKER.into()),
-    });
-    let marker_pipe = crate::gfx::timing::end_pipeline(device, &marker_mod, color_format);
-    let mark = |enc: &mut wgpu::CommandEncoder, idx: u32, is_end: bool| {
-        let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Mesh autotune frame mark"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: Some(wgpu::RenderPassTimestampWrites {
-                query_set,
-                beginning_of_pass_write_index: (!is_end).then_some(idx),
-                end_of_pass_write_index: is_end.then_some(idx),
-            }),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&marker_pipe);
-        pass.set_scissor_rect(0, 0, 1, 1);
-        pass.draw(0..3, 0..1);
-    };
-
-    cull.bind_depth(device, depth_view);
-    let mut uploads = crate::gfx::upload::Uploads::new(device);
-    let planes = [[0.0f32, 0.0, -1.0, 1000.0]; 6];
-    let vp_arr = vp.to_cols_array_2d();
-    let depth_size = depth_view.texture().size();
-    let viewport = [depth_size.width as f32, depth_size.height as f32];
-
-    let mut run_mode = |occlude: bool, warmup: usize, label: &str| -> Option<u64> {
-        if Instant::now() >= deadline {
-            return None;
-        }
-        let mut warm_enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Mesh autotune Hi-Z warmup"),
-        });
-        for _ in 0..warmup {
-            store.prepare_gpu_cull_pages(
-                device,
-                &mut uploads,
-                &mut warm_enc,
-                |p| (p == 0).then_some(&group1_occl),
-                glam::DVec3::ZERO,
-                planes,
-                vp_arr,
-                [0.0; 4],
-                viewport,
-                true,
-                occlude,
-                None,
-            )?;
-            {
-                let mut rpass = warm_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune Hi-Z phase 1"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                rpass.set_pipeline(best_pipe);
-                rpass.set_bind_group(0, group0_bg, &[]);
-                rpass.set_bind_group(1, &group1_occl, &[]);
-                if let Some(draw) = store.page_draw(0, super::mesh_shader::PASS_OPAQUE) {
-                    rpass.set_bind_group(2, draw.bind_group, &[draw.uniform_offset]);
-                    rpass.draw_mesh_tasks_indirect(draw.indirect_buffer, draw.indirect_offset);
-                }
-            }
-            if occlude {
-                cull.build_hiz(&mut warm_enc, None);
-                if let Some(hiz_bg) = cull.hiz_read_group() {
-                    store.run_phase2_hiz(
-                        &mut warm_enc,
-                        |p| (p == 0).then_some(&group1_occl),
-                        hiz_bg,
-                        None,
-                    );
-                    let mut rpass = warm_enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Mesh autotune Hi-Z phase 2"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: color_view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                    rpass.set_pipeline(best_pipe);
-                    rpass.set_bind_group(0, group0_bg, &[]);
-                    rpass.set_bind_group(1, &group1_occl, &[]);
-                    if let Some(draw) = store.page_draw(0, super::mesh_shader::PASS_OPAQUE) {
-                        rpass.set_bind_group(2, draw.bind_group, &[draw.uniform_offset]);
-                        rpass.draw_mesh_tasks_indirect(draw.indirect_buffer, draw.indirect_offset);
-                    }
-                }
-            }
-        }
-        uploads.finish(&warm_enc);
-        let warm_sub = queue.submit(Some(warm_enc.finish()));
-        if !poll_before_deadline(device, warm_sub, deadline) {
-            return None;
-        }
-
-        let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Mesh autotune Hi-Z bench"),
-        });
-        for i in 0..timed_iters {
-            mark(&mut enc, (i * 2) as u32, false);
-            store.prepare_gpu_cull_pages(
-                device,
-                &mut uploads,
-                &mut enc,
-                |p| (p == 0).then_some(&group1_occl),
-                glam::DVec3::ZERO,
-                planes,
-                vp_arr,
-                [0.0; 4],
-                viewport,
-                true,
-                occlude,
-                None,
-            )?;
-            {
-                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("Mesh autotune Hi-Z timed phase 1"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                rpass.set_pipeline(best_pipe);
-                rpass.set_bind_group(0, group0_bg, &[]);
-                rpass.set_bind_group(1, &group1_occl, &[]);
-                if let Some(draw) = store.page_draw(0, super::mesh_shader::PASS_OPAQUE) {
-                    rpass.set_bind_group(2, draw.bind_group, &[draw.uniform_offset]);
-                    rpass.draw_mesh_tasks_indirect(draw.indirect_buffer, draw.indirect_offset);
-                }
-            }
-            if occlude {
-                cull.build_hiz(&mut enc, None);
-                if let Some(hiz_bg) = cull.hiz_read_group() {
-                    store.run_phase2_hiz(
-                        &mut enc,
-                        |p| (p == 0).then_some(&group1_occl),
-                        hiz_bg,
-                        None,
-                    );
-                    let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("Mesh autotune Hi-Z timed phase 2"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: color_view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                            view: depth_view,
-                            depth_ops: Some(wgpu::Operations {
-                                load: wgpu::LoadOp::Load,
-                                store: wgpu::StoreOp::Store,
-                            }),
-                            stencil_ops: None,
-                        }),
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                        multiview_mask: None,
-                    });
-                    rpass.set_pipeline(best_pipe);
-                    rpass.set_bind_group(0, group0_bg, &[]);
-                    rpass.set_bind_group(1, &group1_occl, &[]);
-                    if let Some(draw) = store.page_draw(0, super::mesh_shader::PASS_OPAQUE) {
-                        rpass.set_bind_group(2, draw.bind_group, &[draw.uniform_offset]);
-                        rpass.draw_mesh_tasks_indirect(draw.indirect_buffer, draw.indirect_offset);
-                    }
-                }
-            }
-            mark(&mut enc, (i * 2 + 1) as u32, true);
-        }
-        enc.resolve_query_set(query_set, 0..query_count, resolve_buf, 0);
-        enc.copy_buffer_to_buffer(resolve_buf, 0, readback_buf, 0, query_bytes);
-        uploads.finish(&enc);
-        let sub = queue.submit(Some(enc.finish()));
-        read_median_gpu_ns(
-            device,
-            sub,
-            readback_buf,
-            timed_iters,
-            ts_period,
-            deadline,
-            label,
-        )
-    };
-
-    let hiz_off = run_mode(false, 2, "mesh-hiz-off");
-    let hiz_on = run_mode(true, 5, "mesh-hiz-on");
-    (hiz_on, hiz_off)
 }
 
 #[cfg(test)]
@@ -3004,5 +1676,144 @@ mod tests {
         assert_eq!(second.recommended_backend, first.recommended_backend);
         assert_eq!(second.mdi_baseline_ns, first.mdi_baseline_ns);
         assert_eq!(second.flat_baseline_ns, first.flat_baseline_ns);
+    }
+
+    #[test]
+    fn scaling_fixture_geometry_and_median_helpers_are_valid() {
+        let mut total_quads = 0usize;
+        let mut min_q = usize::MAX;
+        let mut max_q = 0usize;
+        for sec in 0..bench::BENCH_SECTIONS {
+            let q = bench::section_quad_count(sec);
+            assert!(
+                q > 0 && q.is_multiple_of(64),
+                "section {sec} quads {q} must be a 64-quad multiple"
+            );
+            total_quads += q;
+            min_q = min_q.min(q);
+            max_q = max_q.max(q);
+        }
+        const {
+            assert!(bench::BENCH_SECTIONS >= 128);
+        }
+        assert!(min_q < max_q, "fixture must span sparse and dense sections");
+        assert!(total_quads >= 200_000, "fixture must exercise far-RD scale");
+        assert_eq!(bench::median_u64(&mut []), None);
+        assert_eq!(bench::median_u64(&mut [42]), Some(42));
+        assert_eq!(bench::median_u64(&mut [90, 10, 50, 30, 70]), Some(50));
+        assert_eq!(bench::median_u64(&mut [400, 100, 300, 200]), Some(300));
+    }
+
+    #[test]
+    fn candidate0_retry_matches_by_config_and_inserts_when_missing() {
+        let cfg0 = MeshTuneConfig {
+            workgroup_size: 64,
+            ..MeshTuneConfig::default()
+        };
+        let cfg1 = MeshTuneConfig {
+            workgroup_size: 32,
+            ..MeshTuneConfig::default()
+        };
+
+        // Candidate 0 produced no valid sweep timestamps, so candidates[0] belongs to candidate 1.
+        let mut candidates = vec![CandidateTiming {
+            config: cfg1,
+            median_gpu_ns: 150,
+        }];
+        let mut best_idx = Some((1, 150));
+        bench::record_candidate0_retry(&mut candidates, cfg0, 120, &mut best_idx);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].config, cfg0);
+        assert_eq!(candidates[0].median_gpu_ns, 120);
+        assert_eq!(candidates[1].config, cfg1);
+        assert_eq!(candidates[1].median_gpu_ns, 150);
+        assert_eq!(best_idx, Some((0, 120)));
+
+        // Slower retry preserves the lower median for candidate 0.
+        bench::record_candidate0_retry(&mut candidates, cfg0, 140, &mut best_idx);
+        assert_eq!(candidates[0].median_gpu_ns, 120);
+        assert_eq!(best_idx, Some((0, 120)));
+
+        // Faster retry updates candidate 0 in place.
+        bench::record_candidate0_retry(&mut candidates, cfg0, 110, &mut best_idx);
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].median_gpu_ns, 110);
+        assert_eq!(best_idx, Some((0, 110)));
+    }
+
+    #[test]
+    fn shootout_decision_keeps_selected_config_and_rejects_incomplete_cache() {
+        let cfg_a = MeshTuneConfig {
+            workgroup_size: 64,
+            ..MeshTuneConfig::default()
+        };
+        let cfg_b = MeshTuneConfig {
+            workgroup_size: 32,
+            ..MeshTuneConfig::default()
+        };
+
+        // Sweep picked A (100ns vs B=105ns); shootout measured A=120ns, Flat=110ns, MDI=130ns.
+        // Auto must keep A as the selected config and pick Flat (not Mesh via B's sweep 105ns).
+        let report = BenchmarkReport {
+            candidates: vec![
+                CandidateTiming {
+                    config: cfg_a,
+                    median_gpu_ns: 100,
+                },
+                CandidateTiming {
+                    config: cfg_b,
+                    median_gpu_ns: 105,
+                },
+            ],
+            mesh_shootout: Some(CandidateTiming {
+                config: cfg_a,
+                median_gpu_ns: 120,
+            }),
+            shootout_complete: true,
+            mdi_baseline_ns: Some(130),
+            flat_baseline_ns: Some(110),
+            hiz_on_ns: Some(90),
+            hiz_off_ns: Some(100),
+        };
+        let decision = resolve_report_decision(&report, true, true, true);
+        assert_eq!(decision.selected_mesh_cfg, Some(cfg_a));
+        assert_eq!(decision.mesh_shootout_ns, Some(120));
+        assert_eq!(decision.recommended_backend, TerrainBackend::Flat);
+        assert!(decision.comparison_complete);
+
+        // Deadline expired after MDI + Flat slots before Mesh ran: sweep config stays available,
+        // but comparison is incomplete so the backend decision must not be cached.
+        let incomplete = BenchmarkReport {
+            candidates: vec![CandidateTiming {
+                config: cfg_a,
+                median_gpu_ns: 100,
+            }],
+            mesh_shootout: None,
+            shootout_complete: false,
+            mdi_baseline_ns: Some(130),
+            flat_baseline_ns: Some(110),
+            hiz_on_ns: None,
+            hiz_off_ns: None,
+        };
+        let inc_decision = resolve_report_decision(&incomplete, true, true, true);
+        assert_eq!(inc_decision.selected_mesh_cfg, Some(cfg_a));
+        assert_eq!(inc_decision.mesh_shootout_ns, None);
+        assert_eq!(inc_decision.recommended_backend, TerrainBackend::Flat);
+        assert!(!inc_decision.comparison_complete);
+
+        // Non-mesh GPU: requires only MDI + Flat and completed shootout.
+        let non_mesh = BenchmarkReport {
+            candidates: Vec::new(),
+            mesh_shootout: None,
+            shootout_complete: true,
+            mdi_baseline_ns: Some(130),
+            flat_baseline_ns: Some(110),
+            hiz_on_ns: None,
+            hiz_off_ns: None,
+        };
+        let nm_decision = resolve_report_decision(&non_mesh, false, true, true);
+        assert_eq!(nm_decision.selected_mesh_cfg, None);
+        assert_eq!(nm_decision.recommended_backend, TerrainBackend::Flat);
+        assert!(nm_decision.comparison_complete);
     }
 }
