@@ -134,7 +134,7 @@ def scenarios():
     # An enderman in the rain teleports away again and again (LivingEntity.randomTeleport): it lands
     # on the first #entities_can_teleport_to block below the spot, at the spot's own height less the
     # blocks it went down, never into a liquid, and not onto or into #enderman_does_not_teleport_to.
-    # The open field stops before a teleport lands past the probe's loaded 9x9 chunks.
+    # The open field stops before a teleport lands past the probe's loaded 13x13 chunks.
     add('enderman_rain_teleports', 46, ['mob minecraft:enderman 0.5 -60 0.5 0 351 persistent'], 'rain')
     add('enderman_rain_dangers', 300, [
         'fill -32 -61 -32 -1 -61 32 minecraft:magma_block',
