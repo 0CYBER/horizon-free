@@ -8,9 +8,48 @@ use super::native_entity_refs::block_face_direction;
 use super::native_server::PlayerRead;
 use horizon_client::items::ItemStack;
 use horizon_core::position::BlockPos;
-use mod_api::{BlockFace, GameMode, PlayerRef};
+use mod_api::{BlockFace, GameMode, GameProfile, PlayerRef, ProfileProperty};
 
 impl Game<'_> {
+    /// `IntegratedServer.getSingleplayerProfile`: the profile the integrated
+    /// server launched with (name, UUID, and account properties once fetched).
+    /// Available before the owner joins and after they leave; `None` on a
+    /// dedicated server or a client.
+    pub(super) fn native_singleplayer_profile(&self) -> Option<GameProfile> {
+        let config = &self.lan.as_ref()?.hub.lan.shared.config;
+        let (name, uuid) = config.singleplayer_profile.as_ref()?;
+        let properties = config
+            .owner_profile
+            .as_deref()
+            .map(|owner| {
+                owner
+                    .properties()
+                    .iter()
+                    .map(|p| {
+                        ProfileProperty::new(p.name.clone(), p.value.clone(), p.signature.clone())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Some(GameProfile::new(*uuid, name.clone(), properties))
+    }
+    /// `MinecraftServer.isSingleplayerOwner`: whether `player` is the integrated
+    /// server's owner (their connected name matches the launch profile's name,
+    /// ignoring case). `false` on a dedicated server, on a client, or for a
+    /// stale or unavailable handle.
+    pub(super) fn player_is_singleplayer_owner(&self, player: PlayerRef) -> bool {
+        let Some((owner, _)) = self
+            .lan
+            .as_ref()
+            .and_then(|host| host.hub.lan.shared.config.singleplayer_profile.as_ref())
+        else {
+            return false;
+        };
+        let Some(guest) = self.online_player_record(player) else {
+            return false;
+        };
+        guest.name.eq_ignore_ascii_case(owner)
+    }
     /// The player's permission level, 0 to 4 (`Player.permissions()`,
     /// `PlayerList.getProfilePermissions`): an op's level, the
     /// single-player owner's 4 with commands allowed. A displaced connected

@@ -389,6 +389,18 @@ pub trait Players {
             crate::world::phase::LoadAccess::WorldOnly,
         )
     }
+    /// Side: server.
+    /// `IntegratedServer.getSingleplayerProfile`: the profile the integrated
+    /// server launched with (its name, UUID and the account's properties once
+    /// fetched). Available before the owner joins and after they leave.
+    /// `None` on a dedicated server or a client.
+    fn singleplayer_profile(&self) -> Option<GameProfile> {
+        crate::world::phase::unprovided(
+            "Players::singleplayer_profile",
+            "singleplayer_profile",
+            crate::world::phase::LoadAccess::WorldOnly,
+        )
+    }
 }
 /// The profiles service, reached through its host: the game's own Minecraft profile resolver,
 /// the one behind dynamic player heads and `/fetchprofile`. Unlike `host.profile_by_uuid` and

@@ -173,6 +173,13 @@ impl Players for Game<'_> {
         );
         self.native_acting_player()
     }
+    fn singleplayer_profile(&self) -> Option<GameProfile> {
+        mod_api::__private::check_access(
+            "singleplayer_profile",
+            mod_api::__private::LoadAccess::WorldOnly,
+        );
+        self.native_singleplayer_profile()
+    }
 }
 impl Profiles for Game<'_> {
     fn resolve_name(&mut self, name: &str) -> ProfileResolution {

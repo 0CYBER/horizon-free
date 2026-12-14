@@ -10,7 +10,7 @@ players. Native and wasm mods use the same calls.
 | `host.commands()` | `run_command(line)` runs through the console command path with permission level 4. `feedback(text)` answers the command source. |
 | `host.messages()` | `broadcast(text)` fires the broadcast hook and writes to the server log. `text_allowed(text)` answers from the server's word list (`server.toml` `[chat_filter]`, the only thing it filters): `Some(true)` without one, `None` inside a player's hook. |
 | `host.messages().console_log(mod_id, level, line)` | Writes `line` to the server console and log at `ConsoleLevel::Info`, `Warn` or `Error`, prefixed `[mod_id] `, cut to 4096 bytes. Refuses an empty or over-64-byte mod id with `ConsoleLogRefusal` and logs nothing. This is also the way to answer a console command after it returned: its sender is the console. |
-| `host.players()` | `server_players()` returns `Vec<PlayerRef>` in connection order. `acting_player()` returns the optional player whose state is active in the hook. `player_by_name(name)` finds a connected real player by case-insensitive account name, not nickname. |
+| `host.players()` | `server_players()` returns `Vec<PlayerRef>` in connection order. `acting_player()` returns the optional player whose state is active in the hook. `player_by_name(name)` finds a connected real player by case-insensitive account name, not nickname. `singleplayer_profile()` returns the integrated server's launch `GameProfile` (before the owner joins and after they leave), or `None` on a dedicated server or client. |
 | `host.profiles()` | `resolve_name(name)` and `resolve_id(uuid)` ask the game's Minecraft profile resolver, the one behind dynamic player heads and `/fetchprofile`, for an account's profile. The first call answers `ProfileResolution::Pending`; poll it from `server_tick` for `Done(Some(profile))`, or `Done(None)` when there is no such account or the lookup failed (for example, a rate-limited lookup). `Done(None)` does not prove the account is missing. The resolver caches answers, paces a mod's new lookups at 60 a minute, and reaches Mojang's services whatever the server's online mode. |
 | `host.levels()` | `list_levels()` returns loaded server levels in vanilla dimension order, or an empty list before a server world opens. |
 
@@ -49,7 +49,11 @@ runs). To run a command in another level, do it from a moment in that level or f
 ## Identity and location
 
 Read identity through `player.uuid()`, `player.name(host)`,
-`player.permission_level(host)` and `player.address(host)`. The address is the
+`player.permission_level(host)`, `player.is_singleplayer_owner(host)` and
+`player.address(host)`. `is_singleplayer_owner(host)` compares the connected
+player's name case-insensitively with `host.players().singleplayer_profile()`,
+independent of permission level, and returns `false` on a dedicated server, on a
+client, or for a stale handle. The address is the
 connection IP without a port, including the forwarded address behind a Velocity
 proxy. An acting player without a known connection has an empty address.
 
