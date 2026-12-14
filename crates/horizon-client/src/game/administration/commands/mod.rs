@@ -2266,14 +2266,59 @@ impl Game<'_> {
         match t {
             // Stage 3's insertion joins live rows; there is nothing to kill.
             Target::General(_) => {}
-            Target::Guest(_) => {
+            Target::Guest(conn) => {
                 self.for_player(t, |g| g.kill_target(Target::Player));
+                // `LivingEntity.kill` runs `die` inside the command, so the
+                // death message precedes /kill's feedback (#20506).
+                if let Some(gi) = self.guest_index(conn) {
+                    self.guest_die(gi, conn);
+                }
             }
             Target::Player => {
                 if let Some(p) = self.player.as_mut() {
                     let _ = p.set_health(0.0, false);
                 }
                 self.ui.death_cause = Some("death.attack.genericKill".into());
+                // As above, on the host's own guest row (the memory
+                // guest): the row's health is synced first, as the tick's
+                // sync would do, and `guest_die` reads the cause from the
+                // row's play state, so it is set there too and the ui copy
+                // cleared once the death has consumed it (a mod-cancelled
+                // death keeps it for the tick's retry). Inside a guest's
+                // own turn the death stays next-tick: `guest_die` would
+                // re-enter that guest's turn.
+                let dying = match self.lan_acting {
+                    Some(_) => None,
+                    None => {
+                        let own = self
+                            .level
+                            .player_uuid
+                            .map(horizon_client::lan::playerdata::ints_uuid);
+                        self.lan.as_ref().and_then(|host| {
+                            host.hub
+                                .guests
+                                .iter()
+                                .position(|g| Some(g.uuid) == own)
+                                .map(|gi| (gi, host.hub.guests[gi].conn))
+                        })
+                    }
+                };
+                if let Some((gi, conn)) = dying {
+                    let health = self.player.as_ref().map_or(0.0, |p| p.health.health());
+                    if let Some(host) = self.lan.as_mut() {
+                        host.play.entry(conn).or_default().death_cause =
+                            Some("death.attack.genericKill".into());
+                        host.hub.guests.update(gi, |g| g.health = health);
+                    }
+                    self.guest_die(gi, conn);
+                    let dead = self
+                        .lan
+                        .as_ref()
+                        .is_some_and(|host| host.hub.guests[gi].dead);
+                    if dead {
+                        self.ui.death_cause = None;
+                    }
+                }
             }
             Target::Mob(id) => {
                 // LivingEntity.kill: `hurtServer` with a generic_kill hit of Float.MAX_VALUE, as

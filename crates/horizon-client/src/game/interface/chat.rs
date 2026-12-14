@@ -1255,6 +1255,13 @@ impl Game<'_> {
             capture.push(text);
             return;
         }
+        self.system_message_local(text);
+    }
+    /// `system_message` without the command capture: a line the window
+    /// shows itself even while a guest's command output is being captured
+    /// for that guest, so the line is not echoed back to them a second
+    /// time with the feedback.
+    pub(super) fn system_message_local(&mut self, text: Text) {
         // Connected to a server (single player's own included), the chat on
         // screen is the connection's: the game's own messages join it.
         if self.remote.is_some() {
