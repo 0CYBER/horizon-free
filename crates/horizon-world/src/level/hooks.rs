@@ -148,6 +148,19 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         }
         let block = b.block(state);
         let same = b.block(old) == block;
+        if !same
+            && !b.data(state).is(Class::CarvedPumpkin)
+            && self
+                .level
+                .golem_heads()
+                .is_some_and(|heads| b.in_set(state, heads))
+        {
+            self.emit(LevelEvent::BlockEvent {
+                pos,
+                state,
+                kind: "golem",
+            });
+        }
         let chain = &b.data(state).chain;
         for &class in chain.iter() {
             match class {

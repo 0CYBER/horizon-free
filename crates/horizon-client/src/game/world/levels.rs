@@ -853,6 +853,7 @@ impl Game<'_> {
         world.generator_type = Some(generator_type);
         world.fast_lava = self.dimension_type_of(dim).fast_lava;
         world.infiniburn = Some(self.resolve_level_infiniburn(self.dimension_type_of(dim)));
+        world.golem_heads = Some(self.resolve_golem_heads());
         let tickets = ChunkTickets::with_saved_portal(save.load_portal_tickets());
         Ok(Parked {
             world,

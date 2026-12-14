@@ -13,6 +13,14 @@ use horizon_client::block_pattern::{
 #[path = "tests/copper_golem_tests.rs"]
 mod copper_golem_tests;
 
+#[cfg(test)]
+#[path = "tests/golem_head_tag_tests.rs"]
+mod golem_head_tag_tests;
+
+/// Block extension tag (`data/horizon/tags/block/golem_heads.json`) whose
+/// members also count as carved golem heads alongside vanilla pumpkins.
+pub(in crate::game) const GOLEM_HEADS_TAG: &str = "horizon:golem_heads";
+
 /// The UUIDs of the players `SUMMONED_ENTITY` reaches for a mob built with
 /// the box `built` (`getEntitiesOfClass(ServerPlayer.class,
 /// built.inflate(reach))`): each of the level's `players` that is not a
@@ -36,11 +44,18 @@ impl Game<'_> {
         let state = self.world.block(p[0], p[1], p[2]);
         &self.res.facts().get(state).name
     }
+    /// Whether the block at `p` can serve as a golem's carved head
+    /// (`CarvedPumpkinBlock.PUMPKINS_PREDICATE`, extended by `#horizon:golem_heads`).
     fn is_golem_head(&self, p: [i32; 3]) -> bool {
+        let name = self.golem_block(p);
         matches!(
-            self.golem_block(p),
+            name,
             "minecraft:carved_pumpkin" | "minecraft:jack_o_lantern"
-        )
+        ) || self
+            .items()
+            .block_tags
+            .get(GOLEM_HEADS_TAG)
+            .is_some_and(|t| t.contains(name))
     }
     /// The blocks of the golem completed at `head` and its spawn base
     /// (`BlockPattern.find`), snow golems first: the snow column

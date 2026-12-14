@@ -423,8 +423,8 @@ pub enum LevelEvent {
     /// hatched into tadpoles; the block is already destroyed), `"portal_spawn"`
     /// (a nether portal won its zombified piglin roll; the caller checks
     /// `anyPlayerCloseEnoughForSpawning` and spawns below the portal),
-    /// `"golem"` (a carved pumpkin was placed; the caller builds the golem
-    /// its blocks complete).
+    /// `"golem"` (a carved pumpkin or `#horizon:golem_heads` block was placed;
+    /// the caller builds the golem its blocks complete).
     BlockEvent {
         pos: BlockPos,
         state: BlockStateId,
@@ -1043,6 +1043,10 @@ pub trait LevelAccess: BlockEntityNeighbors {
     }
     /// `DimensionType.infiniburn` resolved once for this level; None lets the fire tick resolve the tag from the bundle.
     fn infiniburn(&self) -> Option<&data::BlockSet> {
+        None
+    }
+    /// `#horizon:golem_heads` resolved once for this level; `None` leaves vanilla carved pumpkins as the only heads.
+    fn golem_heads(&self) -> Option<&data::BlockSet> {
         None
     }
     /// The level's dimension type.
