@@ -1427,6 +1427,26 @@ impl Occlusion {
     }
     /// Vanilla's `runPartialUpdate`: what changed sections now connect to.
     fn propagate_changes(&mut self, camera: DVec3) {
+        // A section that arrived above the graph's clamped top (tall columns
+        // still streaming in when the search snapshot was taken, e.g. an
+        // amplified world after a teleport) has no cell to seed from, and
+        // `contains_bit` would judge it by the sky flag alone: until a fresh
+        // search lands, keep every section rather than hide that geometry.
+        let stale_clamp = self.graph.as_ref().is_some_and(|graph| {
+            !graph.sky_reached
+                && self.changed.iter().any(|&(x, y, z)| {
+                    (x.wrapping_sub(graph.origin_x) as u32) < graph.side
+                        && (z.wrapping_sub(graph.origin_z) as u32) < graph.side
+                        && y >= graph.y0 + graph.height
+                        && (0..=graph.sections).contains(&y)
+                })
+        });
+        if stale_clamp && let Some(graph) = self.graph.take() {
+            self.spare = graph;
+            self.generation = next_generation();
+            self.changed.clear();
+            return;
+        }
         let Some(graph) = &mut self.graph else {
             self.changed.clear();
             return;

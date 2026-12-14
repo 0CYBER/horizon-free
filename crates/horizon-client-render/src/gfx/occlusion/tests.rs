@@ -735,6 +735,33 @@ fn vertical_clamping_bounds_height_and_reaches_open_sky() {
     );
 }
 
+/// #21432: a search whose snapshot predates the tall columns streaming in
+/// clamps its box below them; when such a column lands above the clamped
+/// top, the partial update cannot seed it, so the graph is dropped (every
+/// section visible) until a fresh search lands, instead of hiding the
+/// geometry behind the sky flag.
+#[test]
+fn a_section_arriving_above_the_clamped_top_drops_the_stale_graph() {
+    let mut o = Occlusion::new(0, 24);
+    for (dx, dy, dz) in STEPS {
+        o.set((dx, 1 + dy, dz), 0);
+    }
+    o.settle(at((0, 1, 0)), 4);
+    assert!(
+        !o.contains((1, 10, 0)),
+        "nothing above the enclosed cave shows yet"
+    );
+    let generation = o.generation();
+    // A tall amplified peak meshes in above the clamped top.
+    o.set((1, 10, 0), 0);
+    o.update(at((0, 1, 0)), 4);
+    assert!(
+        o.contains((1, 10, 0)),
+        "the late peak is kept until a fresh search judges it"
+    );
+    assert_ne!(o.generation(), generation, "the answer changed");
+}
+
 /// `contains` over the columns `radius` + 3 around `from`, from two
 /// sections below the level to two above it, checked against the graph
 /// `reach` exports: `None` exactly without a graph, the same answer for
