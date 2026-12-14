@@ -2,7 +2,9 @@
 use super::*;
 use mod_api::__private::game::{BackendMutRefOf, BackendRefOf};
 use mod_api::prelude::*;
-use mod_api::{BlockState, ChunkRef, ChunkRefusal, LevelRef, PlayerRef, PlayerWorldRefusal};
+use mod_api::{
+    BlockState, ChunkRef, ChunkRefusal, LevelRef, LevelWriteError, PlayerRef, PlayerWorldRefusal,
+};
 
 #[derive(Default)]
 struct World {
@@ -10,6 +12,9 @@ struct World {
     acknowledgements: Vec<(u128, i32)>,
     shown: Vec<(u128, [i32; 3], BlockState)>,
     placed: Vec<(u128, LevelRef, [i32; 3], BlockState, bool)>,
+    level_placed: Vec<(LevelRef, [i32; 3], BlockState, bool)>,
+    break_effects: Vec<(LevelRef, [i32; 3], BlockState)>,
+    shaped: Vec<(LevelRef, [i32; 3], BlockState)>,
 }
 impl mod_api::Backend for World {}
 mod_api::impl_backend_areas!(World, except(players));
@@ -64,6 +69,47 @@ impl LevelsBackendMut for World {
         } else {
             Err(ChunkRefusal::NotLoaded)
         }
+    }
+    fn level_block_break_effect(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+    ) -> Result<(), LevelWriteError> {
+        if pos[1] == 2048 {
+            return Err(LevelWriteError::Unavailable);
+        }
+        self.break_effects.push((level, pos, state));
+        Ok(())
+    }
+    fn level_place_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+        update_neighbour_shapes: bool,
+    ) -> Result<bool, LevelWriteError> {
+        if pos[0] == 30_000_000 {
+            return Err(LevelWriteError::Stale);
+        }
+        if !update_neighbour_shapes {
+            return Ok(false);
+        }
+        self.level_placed
+            .push((level, pos, state, update_neighbour_shapes));
+        Ok(true)
+    }
+    fn level_update_from_neighbour_shapes_typed(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+    ) -> Result<BlockState, LevelWriteError> {
+        if pos[1] < -64 {
+            return Err(LevelWriteError::Unavailable);
+        }
+        self.shaped.push((level, pos, state));
+        Ok(state)
     }
 }
 impl PlayersBackendMut for World {
@@ -192,9 +238,34 @@ fn world_mutation_arguments_results_and_refusal_payloads_cross_the_wire() {
             pos: [30_000_000, 64, 0]
         })
     );
+    assert_eq!(level.block_break_effect(host, [4, 65, -2], state), Ok(()));
+    assert_eq!(
+        level.block_break_effect(host, [4, 2048, -2], state),
+        Err(LevelWriteError::Unavailable)
+    );
+    assert_eq!(level.place_block(host, [4, 65, -2], state, true), Ok(true));
+    assert_eq!(
+        level.place_block(host, [4, 65, -2], state, false),
+        Ok(false)
+    );
+    assert_eq!(
+        level.place_block(host, [30_000_000, 64, 0], state, true),
+        Err(LevelWriteError::Stale)
+    );
+    assert_eq!(
+        level.update_from_neighbour_shapes_typed(host, [4, 65, -2], state),
+        Ok(state)
+    );
+    assert_eq!(
+        level.update_from_neighbour_shapes_typed(host, [4, -100, -2], state),
+        Err(LevelWriteError::Unavailable)
+    );
     guest::set_transport(None);
     assert_eq!(world.chunks, [[2, -3], [2, -3]]); // relight, then regenerate
     assert_eq!(world.acknowledgements, [(7, 17)]);
     assert_eq!(world.shown, [(7, [-4, 64, 3], state)]);
     assert_eq!(world.placed, [(7, level, [-4, 64, 3], state, false)]);
+    assert_eq!(world.break_effects, [(level, [4, 65, -2], state)]);
+    assert_eq!(world.level_placed, [(level, [4, 65, -2], state, true)]);
+    assert_eq!(world.shaped, [(level, [4, 65, -2], state)]);
 }

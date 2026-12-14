@@ -72,6 +72,27 @@ impl Game<'_> {
         );
         true
     }
+    /// Plays the block break particles and sound of `state` at `pos` on the level in place
+    /// (`Level.levelEvent(null, 2001, pos, Block.getId(state))`). Writes nothing.
+    pub(super) fn level_block_break_effect(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) -> Result<(), mod_api::LevelWriteError> {
+        self.native_level_world_result(level)?;
+        if self.dim.key() != level.dimension() {
+            return Err(mod_api::LevelWriteError::Unavailable);
+        }
+        let data = i32::try_from(state.0)
+            .ok()
+            .filter(|&d| level_event_data_ok(2001, d, self.res.facts().states.len()))
+            .ok_or(mod_api::LevelWriteError::InvalidState(
+                mod_api::BlockStateError::UnknownState,
+            ))?;
+        self.level_event_at(2001, pos, data);
+        Ok(())
+    }
     /// Plays level event `id` for every player on the server
     /// (`ServerLevel.globalLevelEvent`), or for the players near `pos` when the
     /// `global_sound_events` rule is off. Refuses what `level_level_event` refuses.

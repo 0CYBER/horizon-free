@@ -1,10 +1,43 @@
-//! A block a mod writes in a player's turn: `level_set_block` with a placement's flags, then `setPlacedBy`.
+//! Block placement from mod code: `level_set_block` with a placement's flags, then `setPlacedBy`,
+//! either on the level directly (`level_place_block`) or in a player's turn (`player_place_block`).
 use super::{Game, native_server::PlayerRead};
 use horizon_core::position::BlockPos;
 use horizon_world::registry::BlockStateId;
-use mod_api::{BlockUpdateFlags, LevelRef, PlayerRef, PlayerWorldRefusal as Refusal};
+use mod_api::{
+    BlockUpdateFlags, LevelRef, LevelWriteError, PlayerRef, PlayerWorldRefusal as Refusal,
+};
+
+fn placement_flags(update_neighbour_shapes: bool) -> BlockUpdateFlags {
+    let mut flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
+    if !update_neighbour_shapes {
+        flags = flags | BlockUpdateFlags::KNOWN_SHAPE;
+    }
+    flags
+}
 
 impl Game<'_> {
+    fn run_set_placed_by(&mut self, at: BlockPos, state: BlockStateId) {
+        self.with_level(|b, level, ticks| b.set_placed_by_state(level, ticks, at, state));
+        let _ = self.process_level_events();
+    }
+
+    /// Writes `state` at `pos` on the level in place with a placement's flags, then runs
+    /// `Block.setPlacedBy` with no player; `Ok(false)` when the write is refused.
+    pub(super) fn level_place_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockStateId,
+        update_neighbour_shapes: bool,
+    ) -> Result<bool, LevelWriteError> {
+        let flags = placement_flags(update_neighbour_shapes);
+        if !self.level_set_block(level, pos, state, flags)? {
+            return Ok(false);
+        }
+        self.run_set_placed_by(BlockPos::new(pos[0], pos[1], pos[2]), state);
+        Ok(true)
+    }
+
     /// The one block write (`level_set_block`, its block entity included) with a placement's
     /// flags, then `Block.setPlacedBy` in the player's turn; nothing else of `BlockItem.place`.
     pub(super) fn player_place_block(
@@ -50,10 +83,7 @@ impl Game<'_> {
         if self.world.block(x, y, z) == state {
             return Err(Refusal::Unchanged);
         }
-        let mut flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
-        if !update_neighbour_shapes {
-            flags = flags | BlockUpdateFlags::KNOWN_SHAPE;
-        }
+        let flags = placement_flags(update_neighbour_shapes);
         // The write is `level_set_block`'s, on the level as it stands (a guest's turn is not
         // the authoritative level); only `setPlacedBy` runs in the player's turn.
         match self.level_set_block(level, pos, state, flags) {
@@ -63,8 +93,7 @@ impl Game<'_> {
         }
         let at = BlockPos::new(x, y, z);
         let ran = self.native_as_player_handle(player, |game| {
-            game.with_level(|b, level, ticks| b.set_placed_by_state(level, ticks, at, state));
-            let _ = game.process_level_events();
+            game.run_set_placed_by(at, state);
         });
         if ran { Ok(()) } else { Err(Refusal::Stale) }
     }

@@ -416,6 +416,18 @@ where
         .map_err(|error| error.into_write_error().into())
 }
 
+/// Convert a successful block-state write answer through its original error channel.
+pub(in crate::game) fn call_state_write<W>(
+    call: impl FnOnce() -> W,
+) -> Result<<W::Value as TryIntoApi>::Api, W::Error>
+where
+    W: IntoWriteResult,
+    W::Value: TryIntoApi<Error = mod_api::BlockStateError>,
+    W::Error: From<mod_api::BlockStateError>,
+{
+    call_write(call)?.try_into_api().map_err(Into::into)
+}
+
 impl TryIntoApi for super::spill::BlockItemDrop {
     type Api = mod_api::ItemDrop;
     type Error = StackReadError;

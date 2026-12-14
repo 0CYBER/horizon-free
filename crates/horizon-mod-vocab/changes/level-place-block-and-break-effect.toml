@@ -1,0 +1,8 @@
+ids = [
+    "handle:LevelRef::block_break_effect",
+    "handle:LevelRef::place_block",
+    "handle:LevelRef::update_from_neighbour_shapes_typed",
+    "call:BackendMut::level_update_from_neighbour_shapes_typed",
+]
+why = "Adds player-free code-placement and typed block break effects on LevelRef (block_break_effect, place_block) and a typed LevelRef::update_from_neighbour_shapes_typed taking the candidate BlockState and returning Result<BlockState, LevelWriteError>, matching Block.updateFromNeighbourShapes; the existing LevelRef::update_from_neighbour_shapes is unchanged."
+migrate = "Additive. Leave LevelRef::update_from_neighbour_shapes as it is, or pass the candidate BlockState to LevelRef::update_from_neighbour_shapes_typed and handle Result<BlockState, LevelWriteError> instead of Option<BlockState>."

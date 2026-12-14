@@ -1,0 +1,3 @@
+horizon-client game::native_level_placement_tests::level_block_break_effect_plays_without_writing_and_refuses_invalid_levels lib daily resources
+horizon-client game::native_level_placement_tests::level_update_from_neighbour_shapes_fits_fence_without_writing lib daily resources
+horizon-client game::native_level_placement_tests::level_place_block_writes_and_runs_set_placed_by_without_a_player lib daily resources
