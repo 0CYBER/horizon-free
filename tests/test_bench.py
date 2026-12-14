@@ -1,7 +1,9 @@
 """tools/bench.py: the parsers, the report table and the per-server setup (no server is started)."""
 
+import io
 from pathlib import Path
 import tempfile
+import threading
 import types
 import unittest
 
@@ -17,15 +19,25 @@ def args(**kw):
 
 class ParserTests(unittest.TestCase):
     def test_tick_query(self):
-        lines = ['[Server] Average time per tick: 12.5 ms', 'Target: 50.0 ms', 'P50: 11.0 ms P95: 20.5 ms P99: 31.0 ms']
+        lines = [
+            '[Server] Target tick rate: 20.0 per second.',
+            'Average time per tick: 12.5ms (Target: 50.0ms)',
+            'Percentiles: P50: 11.0ms P95: 20.5ms P99: 31.0ms. Sample: 100',
+        ]
         self.assertEqual(bench.parse_tick_query(lines), {'average': 12.5, 'p50': 11.0, 'p95': 20.5, 'p99': 31.0})
-        self.assertIsNone(bench.parse_tick_query(lines[:1]))
+        self.assertIsNone(bench.parse_tick_query(lines[:2]))
 
     def test_gametime_and_tps(self):
-        self.assertEqual(bench.parse_gametime(['x', 'The time is 4200']), 4200)
+        self.assertEqual(bench.parse_gametime(['x', '[Server thread/INFO]: The game time is 4200 tick(s)']), 4200)
+        self.assertIsNone(bench.parse_gametime(['The time is 4200']))
         self.assertIsNone(bench.parse_gametime(['nothing']))
         self.assertEqual(bench.tps(1000, 2200, 60), 20.0)
-        self.assertIsNone(bench.tps(None, 2200, 60))
+        with self.assertRaises(ValueError):
+            bench.tps(None, 2200, 60)
+        with self.assertRaises(ValueError):
+            bench.tps(1000, 2200, 0)
+        with self.assertRaises(ValueError):
+            bench.tps(1000, 2200, -1)
 
     def test_cpu_seconds_and_percentile(self):
         self.assertEqual(bench.cpu_seconds('1-00:00:01.5'), 86401.5)
@@ -83,6 +95,45 @@ class SetupTests(unittest.TestCase):
             self.assertEqual((Path(tmp) / 'eula.txt').read_text(), 'eula=true\n')
 
 
+class ServerAskTests(unittest.TestCase):
+    def _fake_server(self, reply_lines=(), close_stdin=False):
+        server = object.__new__(bench.Server)
+        server.lines = []
+        server.lock = threading.Lock()
+
+        class FakeStdin(io.StringIO):
+            def flush(self_inner):
+                if close_stdin:
+                    raise BrokenPipeError('broken pipe')
+                super().flush()
+                with server.lock:
+                    server.lines.extend(reply_lines)
+
+        stdin = FakeStdin()
+        if close_stdin:
+            stdin.close()
+        server.process = types.SimpleNamespace(stdin=stdin)
+        return server
+
+    def test_ask_parses_current_gametime_line(self):
+        server = self._fake_server(['[Server thread/INFO]: The game time is 1234 tick(s)'])
+        self.assertEqual(server.ask('time query gametime', bench.parse_gametime, timeout=0.1), 1234)
+
+    def test_ask_raises_on_obsolete_wording_or_silence(self):
+        old_wording = self._fake_server(['[Server thread/INFO]: The time is 1234'])
+        with self.assertRaises(RuntimeError):
+            old_wording.ask('time query gametime', bench.parse_gametime, timeout=0)
+
+        silent = self._fake_server([])
+        with self.assertRaises(RuntimeError):
+            silent.ask('time query gametime', bench.parse_gametime, timeout=0)
+
+    def test_ask_raises_on_closed_console(self):
+        closed = self._fake_server(close_stdin=True)
+        with self.assertRaises(RuntimeError):
+            closed.ask('time query gametime', bench.parse_gametime, timeout=0.1)
+
+
 class TableTests(unittest.TestCase):
     def test_table_marks_missing_numbers(self):
         run = {'server': 'horizon', 'bots': 5, 'tps': 20.0, 'mspt': {'average': 3.0, 'p99': 9.0},
@@ -91,6 +142,16 @@ class TableTests(unittest.TestCase):
         self.assertIn('| TPS | 20.0 |', text)
         self.assertIn('| Bytes in per player and s online | - |', text)
         self.assertIn('pumpkin failed: no start', text)
+
+    def test_summarize_marks_unsupported_and_rejects_missing_supported_ticks(self):
+        pumpkin = bench.summarize('pumpkin', args(), [], [], [], (100, 1300), 60.0, {}, 1.0, 60.0)
+        self.assertEqual(pumpkin['tps'], 20.0)
+        self.assertEqual(pumpkin['mspt']['average'], 'unsupported')
+        self.assertEqual(pumpkin['mspt_worst_p99'], 'unsupported')
+        self.assertIn('| MSPT average | unsupported |', bench.table([pumpkin]))
+
+        with self.assertRaises(ValueError):
+            bench.summarize('horizon', args(), [], [], [], (100, 1300), 60.0, {}, 1.0, 60.0)
 
 
 if __name__ == '__main__':
