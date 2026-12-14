@@ -33,6 +33,7 @@ mod step_1_21_8;
 mod step_26_1;
 mod sync_registries;
 mod synced;
+pub(super) use synced::{CAT_VARIANTS_1_20_5, FROG_VARIANTS_1_20_5};
 pub(crate) mod text_down;
 mod world;
 

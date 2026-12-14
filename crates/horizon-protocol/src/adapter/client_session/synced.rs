@@ -226,7 +226,7 @@ const PAINTING_VARIANTS_1_20_5: &[&str] = &[
 ];
 /// Cats and frogs are built in until 1.21.4 (data-driven from 1.21.5): `registries.json` of 1.20.6, 1.21.1,
 /// 1.21.3 and 1.21.4 agree.
-const CAT_VARIANTS_1_20_5: &[&str] = &[
+pub(crate) const CAT_VARIANTS_1_20_5: &[&str] = &[
     "minecraft:tabby",
     "minecraft:black",
     "minecraft:red",
@@ -239,7 +239,8 @@ const CAT_VARIANTS_1_20_5: &[&str] = &[
     "minecraft:jellie",
     "minecraft:all_black",
 ];
-const FROG_VARIANTS_1_20_5: &[&str] = &["minecraft:temperate", "minecraft:warm", "minecraft:cold"];
+pub(crate) const FROG_VARIANTS_1_20_5: &[&str] =
+    &["minecraft:temperate", "minecraft:warm", "minecraft:cold"];
 /// Instruments are built in until 1.21.1 (a synchronised registry from 1.21.2): `registries.json` of 1.20.6 and
 /// 1.21.1 agree.
 const INSTRUMENTS_1_20_5: &[&str] = &[

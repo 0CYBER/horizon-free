@@ -708,6 +708,7 @@ fn strip_id(body: Vec<u8>) -> Vec<u8> {
 /// client resolves through RegistryData, without pretending to synchronize newer custom definitions.
 fn legacy_registries(session: &Session) -> Vec<Vec<u8>> {
     let version = session.version;
+    use super::client_session::{CAT_VARIANTS_1_20_5, FROG_VARIANTS_1_20_5};
     use super::v1_20_6_ids::{ENCHANTMENT_NAMES, PAINTING_VARIANT_NAMES};
     let mut tables: Vec<(&str, &[&str])> = Vec::new();
     if version.at_most(ServerVersion::V1_20_3) {
@@ -717,11 +718,23 @@ fn legacy_registries(session: &Session) -> Vec<Vec<u8>> {
             ("minecraft:painting_variant", old::PAINTING_VARIANT_NAMES),
             ("minecraft:banner_pattern", old::BANNER_PATTERN_NAMES),
             ("minecraft:wolf_variant", &["minecraft:pale"]),
+            ("minecraft:cat_variant", CAT_VARIANTS_1_20_5),
+            ("minecraft:frog_variant", FROG_VARIANTS_1_20_5),
         ]);
     } else if version.at_most(ServerVersion::V1_20_6) {
         tables.extend([
             ("minecraft:enchantment", ENCHANTMENT_NAMES),
             ("minecraft:painting_variant", PAINTING_VARIANT_NAMES),
+            ("minecraft:cat_variant", CAT_VARIANTS_1_20_5),
+            ("minecraft:frog_variant", FROG_VARIANTS_1_20_5),
+        ]);
+    } else if version.at_most(ServerVersion::V1_21_4) {
+        // Cats and frogs are built in until 1.21.4 (data-driven from 1.21.5, when the
+        // server syncs them): without synthesis the pinned client registers them in
+        // alphabetical order and every wire id names the wrong variant.
+        tables.extend([
+            ("minecraft:cat_variant", CAT_VARIANTS_1_20_5),
+            ("minecraft:frog_variant", FROG_VARIANTS_1_20_5),
         ]);
     }
     if version.at_most(ServerVersion::V1_21_1) {
@@ -2717,6 +2730,41 @@ mod tests {
     use super::*;
 
     #[test]
+    fn legacy_registries_synthesize_builtin_cats_and_frogs_until_1_21_4() {
+        let names = |version: ServerVersion, registry: &str| {
+            legacy_registries(&Session::new(version))
+                .iter()
+                .filter_map(|body| configuration::RegistryData::read(&mut Reader::new(body)).ok())
+                .find(|data| data.registry == registry)
+                .map(|data| {
+                    data.entries
+                        .iter()
+                        .map(|e| e.id.clone())
+                        .collect::<Vec<_>>()
+                })
+        };
+        for version in [
+            ServerVersion::V1_20_2,
+            ServerVersion::V1_20_6,
+            ServerVersion::V1_21_1,
+            ServerVersion::V1_21_4,
+        ] {
+            let cats = names(version, "minecraft:cat_variant").expect("cats synthesized");
+            assert_eq!(cats.len(), 11, "{version:?}");
+            assert_eq!(cats[0], "minecraft:tabby", "{version:?}");
+            assert_eq!(cats[1], "minecraft:black", "{version:?}");
+            let frogs = names(version, "minecraft:frog_variant").expect("frogs synthesized");
+            assert_eq!(
+                frogs,
+                ["minecraft:temperate", "minecraft:warm", "minecraft:cold"],
+                "{version:?}"
+            );
+        }
+        // From 1.21.5 the server syncs these registries itself.
+        assert!(names(ServerVersion::V1_21_5, "minecraft:cat_variant").is_none());
+    }
+
+    #[test]
     fn award_stats_take_the_pinned_ids_through_translate() {
         let session = Session::new(ServerVersion::V1_21_11);
         // 1.21.11 numbers: crafted emerald 899 (1013 pinned), custom bell_ring 70 (71).
@@ -3152,6 +3200,18 @@ mod legacy_registry_tests {
         assert_eq!(paintings.entries.len(), 30);
         assert_eq!(paintings.entries[0].id, "minecraft:kebab");
         assert_eq!(paintings.entries[29].id, "minecraft:donkey_kong");
+        let (id, body) = session.next_incoming().unwrap();
+        assert_eq!(id, registry);
+        let cats = configuration::RegistryData::read(&mut Reader::new(&body)).unwrap();
+        assert_eq!(cats.registry, "minecraft:cat_variant");
+        assert_eq!(cats.entries.len(), 11);
+        assert_eq!(cats.entries[0].id, "minecraft:tabby");
+        let (id, body) = session.next_incoming().unwrap();
+        assert_eq!(id, registry);
+        let frogs = configuration::RegistryData::read(&mut Reader::new(&body)).unwrap();
+        assert_eq!(frogs.registry, "minecraft:frog_variant");
+        assert_eq!(frogs.entries.len(), 3);
+        assert_eq!(frogs.entries[0].id, "minecraft:temperate");
         let (id, body) = session.next_incoming().unwrap();
         assert_eq!(id, registry);
         let instruments = configuration::RegistryData::read(&mut Reader::new(&body)).unwrap();
