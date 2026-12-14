@@ -1,0 +1,1 @@
+horizon-client game::native_menu_refs::tests::client_menu_slot_gives_follows_bound_armour_and_stale_menus lib daily resources

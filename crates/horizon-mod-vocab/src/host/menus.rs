@@ -124,9 +124,10 @@ pub trait MenusBackend {
     /// the client this is a prediction for the open container screen.
     #[access(WorldOnly)]
     fn menu_slot_holds(&self, menu: MenuRef, slot: usize, stack: &ItemStack) -> Option<u32>;
-    /// Side: server.
+    /// Side: both.
     /// Whether menu slot `slot` gives up what it holds (`Slot.mayPickup`): bound armour stays
-    /// on outside creative.
+    /// on outside creative. `None` means unavailable or out of range; on the client this is a
+    /// prediction for the open container screen.
     #[access(WorldOnly)]
     fn menu_slot_gives(&self, menu: MenuRef, slot: usize) -> Option<bool>;
 }

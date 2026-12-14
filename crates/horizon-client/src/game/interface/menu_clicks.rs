@@ -227,19 +227,18 @@ impl Game<'_> {
 
     /// The same slot model used for prediction, without running the click or
     /// recomputing recipes. Populate the rule context only if a part reads it.
-    pub(super) fn inventory_menu_slot_holds(
+    fn inventory_menu_slot_model(
         &self,
         name: &str,
         slot: usize,
-        stack: &ItemStack,
-    ) -> Option<u32> {
-        use horizon_client::menu::{Env, SlotRules};
+    ) -> Option<(horizon_client::menu::Kind, horizon_client::menu::Menu)> {
+        use horizon_client::menu::{Kind, PLAYER_INVENTORY_MENU, SlotRules};
         let kind = self.screen_menu_kind()?;
         let mut menu = self.screen_menu_model(kind);
         (slot < menu.slot_count()).then_some(())?;
         // A mod screen's hidden slots (`native_screen_slots`) are not in the
         // menu the server keeps either: nothing can go there.
-        if let horizon_client::menu::Kind::Mod(_) = kind
+        if let Kind::Mod(_) = kind
             && let Some(internal) = i32::try_from(slot)
                 .ok()
                 .and_then(|s| Self::inventory_screen_slot(name, s))
@@ -247,14 +246,17 @@ impl Game<'_> {
         {
             menu.hide_slot(slot);
         }
-        if kind == horizon_client::menu::Kind::CrafterBlock
+        if kind == Kind::CrafterBlock
             && let Some(BlockEntity::Crafter(c)) = self.container_kind()
         {
             for (i, off) in c.disabled.iter().enumerate() {
                 menu.data[i] = i32::from(*off);
             }
         }
-        if menu.registry_id().is_some_and(|id| self.listens(id)) {
+        let rules_id = menu
+            .registry_id()
+            .or((kind == Kind::Inventory).then_some(PLAYER_INVENTORY_MENU));
+        if rules_id.is_some_and(|id| self.listens(id)) {
             for (i, internal) in (0..)
                 .map_while(|s| Self::inventory_screen_slot(name, s))
                 .take(menu.slot_count())
@@ -266,6 +268,17 @@ impl Game<'_> {
                 }
             }
         }
+        Some((kind, menu))
+    }
+
+    pub(super) fn inventory_menu_slot_holds(
+        &self,
+        name: &str,
+        slot: usize,
+        stack: &ItemStack,
+    ) -> Option<u32> {
+        use horizon_client::menu::Env;
+        let (_, menu) = self.inventory_menu_slot_model(name, slot)?;
         let can_equip = self.menu_can_equip();
         let env = Env {
             enchantments: self.item_enchantments(),
@@ -273,6 +286,56 @@ impl Game<'_> {
             ..self.menu_env()
         };
         Some(menu.slot_holds(&env, slot, stack))
+    }
+
+    /// Client-side prediction of `Slot.mayPickup` from the open container screen's
+    /// menu model, using the client's own creative, level, station, and slot state.
+    pub(super) fn inventory_menu_slot_gives(&self, name: &str, slot: usize) -> Option<bool> {
+        use horizon_client::menu::{Env, Kind};
+        let (kind, mut menu) = self.inventory_menu_slot_model(name, slot)?;
+        menu.creative = self.creative;
+        menu.levels = self.experience.level;
+        if kind == Kind::Anvil
+            && let Some(s) = self.station.as_ref()
+        {
+            menu.data[0] = s.anvil.cost;
+        }
+        if kind == Kind::Merchant
+            && let Some(m) = self.station.as_ref().and_then(|s| s.merchant.as_ref())
+        {
+            menu.merchant = Some(m.session.clone());
+            for i in 0..2 {
+                if let Some(internal) = Self::inventory_screen_slot(name, i as i32) {
+                    menu.load_slot(i, self.slot_view(internal));
+                }
+            }
+        }
+        if matches!(kind, Kind::Inventory | Kind::Crafting | Kind::Mod(_))
+            && self.recipes().has_mod_crafting()
+        {
+            for (i, internal) in (0..)
+                .map_while(|s| Self::inventory_screen_slot(name, s))
+                .take(menu.slot_count())
+                .enumerate()
+            {
+                if internal >= 100 && !(500..=504).contains(&internal) {
+                    menu.load_slot(i, self.slot_view(internal));
+                }
+            }
+        }
+        if let Some(internal) = i32::try_from(slot)
+            .ok()
+            .and_then(|s| Self::inventory_screen_slot(name, s))
+        {
+            menu.load_slot(slot, self.slot_view(internal));
+        }
+        let can_equip = self.menu_can_equip();
+        let env = Env {
+            enchantments: self.item_enchantments(),
+            can_equip: Some(&can_equip),
+            ..self.menu_env()
+        };
+        Some(menu.slot_gives(&env, slot))
     }
 
     fn screen_menu_kind(&self) -> Option<horizon_client::menu::Kind> {

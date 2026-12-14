@@ -457,6 +457,12 @@ impl Game<'_> {
     /// Whether menu slot `slot` gives up what it holds (`Slot.mayPickup`): bound armour stays
     /// on outside creative.
     pub(super) fn menu_slot_gives(&self, menu: MenuRef, slot: usize) -> Option<bool> {
+        if self.remote.is_some() {
+            let name = self.native_client_menu_name(menu)?;
+            Self::inventory_screen_slot(name, i32::try_from(slot).ok()?)?;
+            self.container_screen_visible().then_some(())?;
+            return self.inventory_menu_slot_gives(name, slot);
+        }
         let rules = self.native_menu_rules(menu, slot)?;
         Some(rules.slot_gives(&self.menu_env(), slot))
     }
@@ -727,6 +733,74 @@ mod tests {
             assert_eq!(game.menu_slot_holds(chest, 0, &stone), Some(16));
             assert_eq!(game.inventory_menu_hovered_slot(inventory, &wide), None);
             assert_eq!(game.menu_slot_holds(inventory, 0, &stone), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn client_menu_slot_gives_follows_bound_armour_and_stale_menus() {
+        use super::super::{Screen, native_entity_refs::tests::with_client_game};
+        use horizon_client::motion::PlayerMotion;
+        use horizon_core::{geometry::Vec3, nbt::Tag};
+        use horizon_protocol::packets::play::{self, Clientbound};
+        use mod_api::ClientHost;
+
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "SlotGivesTest").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            remote.profile = 42;
+            let chest_id = remote
+                .builtin
+                .get("minecraft:menu")
+                .unwrap()
+                .id("minecraft:generic_9x3")
+                .unwrap();
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.screen = Screen::Inventory;
+            let inventory = game.screen_menu().unwrap();
+
+            let mut bound_helmet = ItemStack::new("minecraft:iron_helmet", 1);
+            bound_helmet
+                .data_mut()
+                .enchantments
+                .push(("minecraft:binding_curse".into(), 1));
+            game.armor[0] = Some(bound_helmet);
+
+            // Survival: bound armour stays on; plain slots give up what they hold.
+            game.creative = false;
+            assert_eq!(game.menu_slot_gives(inventory, 5), Some(false));
+            assert_eq!(game.menu_slot_gives(inventory, 9), Some(true));
+            {
+                let host: &dyn ClientHost = game;
+                assert_eq!(inventory.slot_gives(host, 5), Some(false));
+                assert_eq!(inventory.slot_gives(host, 9), Some(true));
+            }
+
+            // Creative: bound armour may be picked up.
+            game.creative = true;
+            assert_eq!(game.menu_slot_gives(inventory, 5), Some(true));
+            {
+                let host: &dyn ClientHost = game;
+                assert_eq!(inventory.slot_gives(host, 5), Some(true));
+            }
+
+            // Opening another screen makes the previous inventory handle stale.
+            game.handle_packet(Clientbound::OpenScreen(play::OpenScreen {
+                container: 7,
+                menu: chest_id,
+                title: Tag::String("Chest".into()),
+            }))
+            .unwrap();
+            let chest = game.screen_menu().unwrap();
+            assert_eq!(game.menu_slot_gives(chest, 0), Some(true));
+            assert_eq!(game.menu_slot_gives(inventory, 5), None);
+            {
+                let host: &dyn ClientHost = game;
+                assert_eq!(inventory.slot_gives(host, 5), None);
+            }
         });
     }
 
