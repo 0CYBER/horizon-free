@@ -1,4 +1,15 @@
 //! Opaque/cutout terrain-sheet native models, with ordinary culling and depth writes.
+
+/// Vanilla's `RenderTypes.createMovingBlockSetup` (`RenderTypes.java:528-543`) binds the
+/// blocks atlas with clamp-to-edge, linear minification, nearest magnification, and mipmaps
+/// enabled (no LOD clamp) for `SOLID_MOVING_BLOCK`, `CUTOUT_MOVING_BLOCK`, and
+/// `TRANSLUCENT_MOVING_BLOCK`.
+pub(super) const MOVING_BLOCK_SAMPLER: wgpu::SamplerDescriptor<'static> = wgpu::SamplerDescriptor {
+    label: Some("Native terrain model (moving block)"),
+    min_filter: wgpu::FilterMode::Linear,
+    ..super::fluid::SAMPLER
+};
+
 pub(super) fn pipelines(
     device: &wgpu::Device,
     layout: Option<&wgpu::PipelineLayout>,
@@ -69,6 +80,21 @@ pub(super) fn pipelines(
 #[cfg(test)]
 mod tests {
     use super::super as gfx;
+
+    #[test]
+    fn moving_block_sampler_matches_vanilla() {
+        let s = super::MOVING_BLOCK_SAMPLER;
+        assert_eq!(s.address_mode_u, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(s.address_mode_v, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(s.address_mode_w, wgpu::AddressMode::ClampToEdge);
+        assert_eq!(s.min_filter, wgpu::FilterMode::Linear);
+        assert_eq!(s.mag_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(s.mipmap_filter, wgpu::MipmapFilterMode::Linear);
+        assert_eq!(s.lod_min_clamp, 0.0);
+        assert_eq!(s.lod_max_clamp, 32.0);
+        assert_eq!(s.anisotropy_clamp, 1);
+        assert!(s.compare.is_none());
+    }
 
     #[test]
     fn terrain_model_and_fluid_match_float_frame_attachments() {
