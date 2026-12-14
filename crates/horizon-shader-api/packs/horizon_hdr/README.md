@@ -35,8 +35,6 @@ differ in SDR.
 
 - **The sun's disc, the moon, stars, lightning, additive particles and beams** reach no stage. Under a pack Horizon
   draws them at paper white.
-- **Items and particles** aren't drawn through `[entity]` yet, so what shines among them (a torch's flame, a glowing
-  item) isn't lifted.
 - **Light sources in fog, and in a section that is fading in.** Horizon fades a section toward the fog colour, then
   lifts the faded colour by a mark that only fog lowers. A stage lifts first; Horizon then fades and fogs its lifted
   light. On a fully visible surface outside fog there is no difference; in coloured fog that starts at the camera

@@ -20,8 +20,9 @@ use super::rt::scene::GEOMETRIES;
 /// NORMAL and POLYGON_OFFSET. Material storage order is independent of their draw stages.
 const MATERIALS: usize = 16;
 /// The materials a pack's `[entity]` stage draws, its runs' quads taking their kind
-/// (`tag_kinds`): ordinary entities, translucent items and improved transparency's.
-const STAGED: [usize; 3] = [0, 8, 9];
+/// (`tag_kinds`): ordinary entities, translucent-layer particles, translucent items and
+/// improved transparency's.
+const STAGED: [usize; 4] = [0, 7, 8, 9];
 pub const TERRAIN_MODEL_SOLID_OVERLAY: u32 = 42;
 pub const TERRAIN_MODEL_CUTOUT_OVERLAY: u32 = 43;
 pub const TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY: u32 = 44;

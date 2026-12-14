@@ -6693,6 +6693,10 @@ impl Game<'_> {
         self.mark_motion(out.len(), 0);
         // Particles (ParticleEngine.extract): camera-facing quads.
         self.mark_stage(out.len(), "PARTICLES");
+        let particles = out.len();
+        // Id 0, not that of a mark just before that drew nothing (an empty entity group).
+        let particle = horizon_client::gfx::native_entity::EntityKind::Particle;
+        self.mark_material(particles, "", particle);
         let world = &self.world;
         let particle_mode = self.settings.horizon.particle_culling;
         if particle_mode == horizon_client::graphics::ParticleCullingMode::Off {
@@ -6729,6 +6733,7 @@ impl Game<'_> {
             }
             self.finish_async_particle_culling();
         }
+        self.lit_particles(particles..out.len());
         self.mark_entity(out.len(), "minecraft:item");
         self.pickup_item_geometry(camera, alpha, out);
         self.mark_motion(out.len(), 0);
@@ -6754,6 +6759,8 @@ impl Game<'_> {
                 frame.outline_jobs.truncate(outline_jobs);
                 frame.outline_vertices = outline_vertices;
             }
+            // An empty run cuts the entity stage's runs back to `first` (`EntityRuns::push`).
+            self.lit_particles(first..first);
             self.entity_spans.borrow_mut().truncate(spans);
             self.entity_motion.borrow_mut().truncate(motion);
             self.glowing_vertices.borrow_mut().truncate(glowing);

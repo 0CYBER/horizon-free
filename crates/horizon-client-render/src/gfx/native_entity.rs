@@ -26,7 +26,7 @@ use super::native_post::trace::{StageTrace, TraceShape};
 use super::native_post::{NativeFrame, present_constants};
 
 /// What a run of the entity geometry is to the stage, as `EntityInput.kind` numbers it. The
-/// hand and particles have kinds too, and reach the stage once they are drawn through it.
+/// hand has a kind too (3), and reaches the stage once it is drawn through it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum EntityKind {
@@ -36,6 +36,8 @@ pub enum EntityKind {
     BlockEntity = 1,
     /// Dropped items, those in item frames and item displays.
     Item = 2,
+    /// The particles (`ParticleEngine.extract`'s camera-facing quads), opaque and translucent.
+    Particle = 4,
 }
 
 /// The bits of a quad's `Vertex::layer`, above `OIT_ENTITY`, that hold its kind: 0 for one
@@ -295,9 +297,9 @@ fn horizon_entity_vertex(position: vec3<f32>, uv: vec2<f32>, layer: u32, color: 
     // Full light in the vertex itself (`mobs::render::FULL_BRIGHT`), whatever a dynamic light
     // adds: how every full-bright layer is drawn.
     let full = u32(light.x == 240u && light.y == 240u);
-    // Blended: a translucent render type, and a translucent item (overlays 32 and 33), which
-    // blends without taking the transparency path.
-    let blended = ((layer >> 24u) & 1u) | u32(o == 32u || o == 33u);
+    // Blended: a translucent render type, and a translucent item or particle (overlays 32, 33
+    // and 15), which blends without taking the transparency path.
+    let blended = ((layer >> 24u) & 1u) | u32(o == 15u || o == 32u || o == 33u);
     out.flags = v.cull | (full << 1u) | (blended << 2u) | (staged << 3u)
         | (((layer >> 16u) & 0xffu) << 8u)@entity_material_flags@;
     return out;
@@ -521,7 +523,7 @@ const SURFACE: &str = "struct horizon_entity_surfaced {
     return out;
 }
 // The colour alone, for what draws after the entities where the pass has no surface target:
-// the translucent items.
+// translucent items and particles.
 @fragment fn horizon_entity_fs_colour(in: horizon_entity_out, @builtin(front_facing) front: bool)
     -> @location(0) vec4<f32> {
     return horizon_entity_color(in, front);
@@ -551,7 +553,7 @@ pub struct EntityPipelines {
     entities: wgpu::RenderPipeline,
     retained: wgpu::RenderPipeline,
     /// Under `[entity] surface`: `entities` without the surface target, for the translucent
-    /// items, which draw where the pass has the colour alone.
+    /// items and particles, which draw where the pass has the colour alone.
     colour: Option<wgpu::RenderPipeline>,
 }
 

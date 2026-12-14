@@ -136,7 +136,7 @@ fn the_entries_around_a_stage_horizon_fogs_are_unchanged() {
     let engine = entries("");
     assert_eq!(
         format!("{:x}", Sha256::digest(&engine)),
-        "92f90cd6a6a2148eab9043f36d6285835d34a5032dfe4dfa776912af5f6c7152"
+        "bab00159507c522d6858b74315525aeb7040251ef8ceaa5f2b31b941590f7316"
     );
     assert!(!engine.contains("vanilla_fog"));
     let own = entries(OWN_FOG);
@@ -365,6 +365,7 @@ fn a_kind_keeps_clear_of_the_layers_other_bits() {
         EntityKind::Entity,
         EntityKind::BlockEntity,
         EntityKind::Item,
+        EntityKind::Particle,
     ];
     for kind in kinds {
         let bits = kind_bits(kind);

@@ -440,7 +440,7 @@ pub struct EntityLayers<'a> {
 
 impl EntityLayers<'_> {
     /// As drawn after the entities, where the pass has the colour target alone: the
-    /// translucent items.
+    /// translucent items and particles.
     pub fn colour_only(self) -> Self {
         Self {
             entities: self.colour,

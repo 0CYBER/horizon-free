@@ -230,7 +230,7 @@ enum ScanAction {
 impl Game<'_> {
     /// The pack's `[entity]` stage lights vertices `run` of the entity geometry as `kind`. A
     /// run is named once it is drawn, and with its end: what no caller names stays Horizon's
-    /// own draw (particles, fire, beams, ropes, text, the hand, and whatever is added without a
+    /// own draw (fire, beams, ropes, text, the hand, and whatever is added without a
     /// word here), so a run ends before any of those. Within a run, quads of another batch
     /// material (a translucent item in a hand, an energy swirl) and unlit overlays (the beam
     /// that heals the dragon, an End portal) stay Horizon's all the same: `EntityBatch` names
@@ -306,6 +306,11 @@ impl Game<'_> {
     /// frame or an item display.
     pub(super) fn lit_item(&self, run: std::ops::Range<usize>, posed: u32) {
         self.lit_run(run, posed, EntityKind::Item);
+    }
+
+    /// Vertices `run` are particles.
+    pub(super) fn lit_particles(&self, run: std::ops::Range<usize>) {
+        self.lit_run(run, self.posed_vertices(), EntityKind::Particle);
     }
 
     /// What `draw` adds to `out` is entities' models (`lit_entity`), on the GPU too.
