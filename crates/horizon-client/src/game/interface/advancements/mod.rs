@@ -1673,8 +1673,7 @@ impl Game<'_> {
                     // restrict it to the rewarded player.
                     let target = self.acting_player_uuid();
                     if let Some(id) = self.drop_stack_from_eyes(rest, false)
-                        && let Some(item) =
-                            self.dropped.iter_mut().rev().find(|d| d.id == id)
+                        && let Some(item) = self.dropped.iter_mut().rev().find(|d| d.id == id)
                     {
                         item.pickup_delay = 0;
                         item.target = Some(target);
@@ -2926,20 +2925,8 @@ impl Game<'_> {
         }
         // The queued toasts take the free slots in order; a challenge's own sound
         // plays once as it leaves the queue.
-        let mut used = self.toast_slots_used();
-        let mut challenge_sound = false;
-        for t in &mut self.adv.toasts {
-            if t.slot.is_some() {
-                continue;
-            }
-            let Some(slot) = (0..Self::TOAST_SLOTS).find(|s| used & (1 << s) == 0) else {
-                break;
-            };
-            used |= 1 << slot;
-            t.slot = Some(slot);
-            challenge_sound |= !t.is_recipe() && t.frame == Frame::Challenge;
-        }
-        if challenge_sound {
+        let used = self.toast_slots_used();
+        if admit_queued_toasts(&mut self.adv.toasts, used) {
             self.audio
                 .play("minecraft:ui.toast.challenge_complete", None, 1.0, 1.0);
         }
@@ -2953,17 +2940,20 @@ impl Game<'_> {
         }
     }
     /// The slots held by shown advancement, recipe, pack, narrator and insecure-chat toasts,
-    /// as bits.
+    /// as bits. While any enabled mod holds toasts, all slots report occupied so newly
+    /// queued toasts wait until the last holder releases.
     pub(super) fn toast_slots_used(&self) -> u32 {
         let packs = self.server_packs.toast_slots();
-        self.adv
+        let occupied = self
+            .adv
             .toasts
             .iter()
             .filter_map(|t| t.slot)
             .chain(packs)
             .chain(self.narrator_toast.as_ref().and_then(|t| t.slot))
             .chain(self.insecure_chat.toast.as_ref().and_then(|t| t.slot))
-            .fold(self.tutorial_toast_slots(), |used, slot| used | 1 << slot)
+            .fold(self.tutorial_toast_slots(), |used, slot| used | 1 << slot);
+        self.toast_holds.blocked_slots(occupied, Self::TOAST_SLOTS)
     }
     pub(super) fn add_advancement_toast(&mut self, mut toast: Toast) {
         let kind = if toast.is_recipe() {
@@ -3039,6 +3029,24 @@ impl Game<'_> {
         self.draw_item(batch, icon, x + 8.0, y + 8.0);
     }
 }
+/// Assign free slots in `0..Game::TOAST_SLOTS` to queued toasts in FIFO order.
+/// Returns whether any newly admitted toast is a challenge advancement (for its sound).
+fn admit_queued_toasts(toasts: &mut VecDeque<Toast>, mut used: u32) -> bool {
+    let mut challenge_sound = false;
+    for t in toasts {
+        if t.slot.is_some() {
+            continue;
+        }
+        let Some(slot) = (0..Game::TOAST_SLOTS).find(|s| used & (1 << s) == 0) else {
+            break;
+        };
+        used |= 1 << slot;
+        t.slot = Some(slot);
+        challenge_sound |= !t.is_recipe() && t.frame == Frame::Challenge;
+    }
+    challenge_sound
+}
+
 /// The toast's frame label and its colour (`AdvancementToast`: -30465, pink,
 /// for a challenge, else -256, yellow), packed as `hud::rgba` for the batch.
 fn toast_label(frame: Frame) -> (&'static str, u32) {
@@ -3316,8 +3324,7 @@ mod tests {
     fn reward_loot_remainder_drops_targeted_at_the_eyes_with_view_motion() {
         super::super::native_entity_refs::tests::with_game(|game| {
             let at = Vec3::new(8.5, 64.0, 8.5);
-            game.player =
-                Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap());
+            game.player = Some(horizon_client::motion::PlayerMotion::new(game.motion, at).unwrap());
             game.yaw = 90.0;
             game.pitch = 0.0;
             for slot in &mut game.inventory {
@@ -3327,12 +3334,8 @@ mod tests {
             let uuid = game.acting_player_uuid();
             let eye = game.eye_position().unwrap();
             let mut random = game.player.as_ref().unwrap().random.clone();
-            let velocity = horizon_client::entities::drop_motion(
-                &mut random,
-                game.yaw,
-                game.pitch,
-                false,
-            );
+            let velocity =
+                horizon_client::entities::drop_motion(&mut random, game.yaw, game.pitch, false);
             let before = game.dropped.len();
             let advancement = adv::Advancement {
                 id: "test:reward_loot".to_owned(),
@@ -3852,6 +3855,144 @@ mod tests {
                 "extra": ["\n", {"translate": "advancements.story.root.description"}],
             })
         );
+    }
+
+    #[test]
+    fn held_toasts_wait_in_the_queue_until_last_holder_releases_or_unloads() {
+        use crate::game::native_hooks::ToastHolds;
+        use mod_api::content::crash::{ModCall, enter_native_mod};
+        use mod_api::{Hooks, ModEntry};
+
+        struct DummyMod;
+        #[mod_api::__subscriptions]
+        impl Hooks for DummyMod {}
+
+        let call = |id: &'static str| ModCall {
+            id,
+            hook: "toast_hold_test",
+            part: None,
+        };
+        let challenge = |name: &str| Toast {
+            icon: ItemStack::new("minecraft:stone", 1),
+            frame: Frame::Challenge,
+            title: Text::translate("advancements.toast.challenge", &[]),
+            description: Some(Text::literal(name)),
+            slide: Slide::default(),
+            slot: None,
+            recipes: vec![],
+            changed: false,
+            last_changed: 0,
+        };
+        let occupied = |toasts: &VecDeque<Toast>| {
+            toasts
+                .iter()
+                .filter_map(|t| t.slot)
+                .fold(0u32, |used, slot| used | (1 << slot))
+        };
+
+        let holds = ToastHolds::default();
+        let admit = |toasts: &mut VecDeque<Toast>| {
+            let used = holds.blocked_slots(occupied(toasts), Game::TOAST_SLOTS);
+            admit_queued_toasts(toasts, used)
+        };
+        let mut toasts = VecDeque::new();
+        toasts.push_back(challenge("already_shown"));
+
+        let mods: mod_api::Mods = vec![
+            ModEntry::new("alpha", Box::new(DummyMod)),
+            ModEntry::new("beta", Box::new(DummyMod)),
+        ]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            // Outside a mod call: refused and holds nothing.
+            assert!(!holds.set_for_current_mod(true));
+            assert!(!holds.is_held());
+
+            // Unknown mod: refused and holds nothing.
+            {
+                let _unknown = enter_native_mod(call("unknown"));
+                assert!(!holds.set_for_current_mod(true));
+            }
+            assert!(!holds.is_held());
+
+            // Admit one toast before holding: it takes slot 0.
+            assert!(admit(&mut toasts));
+            assert_eq!(toasts[0].slot, Some(0));
+
+            // Both mods hold independently.
+            {
+                let _alpha = enter_native_mod(call("alpha"));
+                assert!(holds.set_for_current_mod(true));
+            }
+            {
+                let _beta = enter_native_mod(call("beta"));
+                assert!(holds.set_for_current_mod(true));
+            }
+            assert!(holds.is_held());
+
+            // Newly queued toasts wait without taking slots while slot 0 stays shown.
+            toasts.push_back(challenge("first"));
+            toasts.push_back(challenge("second"));
+            assert!(!admit(&mut toasts));
+            assert_eq!(toasts[0].slot, Some(0));
+            assert_eq!(toasts[1].slot, None);
+            assert_eq!(toasts[2].slot, None);
+
+            // Releasing alpha keeps the hold because beta is still holding.
+            {
+                let _alpha = enter_native_mod(call("alpha"));
+                assert!(holds.set_for_current_mod(false));
+            }
+            assert!(holds.is_held());
+            assert!(!admit(&mut toasts));
+            assert_eq!(toasts[1].slot, None);
+            assert_eq!(toasts[2].slot, None);
+
+            // Releasing beta lets queued toasts enter free slots in FIFO order.
+            {
+                let _beta = enter_native_mod(call("beta"));
+                assert!(holds.set_for_current_mod(false));
+            }
+            assert!(!holds.is_held());
+            assert!(admit(&mut toasts));
+            assert_eq!(toasts[0].slot, Some(0));
+            assert_eq!(toasts[1].slot, Some(1));
+            assert_eq!(toasts[2].slot, Some(2));
+            assert_eq!(toasts[1].description.as_ref().unwrap().plain(), "first");
+            assert_eq!(toasts[2].description.as_ref().unwrap().plain(), "second");
+
+            // Disabling a holding mod releases its hold and does not resurrect it on re-enable.
+            {
+                let _alpha = enter_native_mod(call("alpha"));
+                assert!(holds.set_for_current_mod(true));
+            }
+            toasts.push_back(challenge("after_disable"));
+            assert!(!admit(&mut toasts));
+            assert_eq!(toasts[3].slot, None);
+
+            assert!(mod_api::__private::set_mod_enabled("alpha", false));
+            assert!(!holds.is_held());
+            assert!(admit(&mut toasts));
+            assert_eq!(toasts[3].slot, Some(3));
+            assert!(mod_api::__private::set_mod_enabled("alpha", true));
+            assert!(!holds.is_held());
+
+            // Hold with beta so we can verify unloading beta drops its hold.
+            {
+                let _beta = enter_native_mod(call("beta"));
+                assert!(holds.set_for_current_mod(true));
+            }
+            assert!(holds.is_held());
+        });
+
+        // After beta is unloaded (no longer in installed mods), its hold is released.
+        let without_beta: mod_api::Mods = vec![ModEntry::new("alpha", Box::new(DummyMod))].into();
+        mod_platform::testing::with_mods(without_beta, || {
+            toasts.push_back(challenge("after_unload"));
+            assert!(!holds.is_held());
+            assert!(admit(&mut toasts));
+            assert_eq!(toasts[4].slot, Some(4));
+        });
     }
 
     #[test]

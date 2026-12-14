@@ -1889,6 +1889,8 @@ impl Game<'_> {
         self.instance_groups
             .borrow_mut()
             .retire_disabled(&self.settings.mods.disabled);
+        self.toast_holds
+            .retire_disabled(&self.settings.mods.disabled);
         self.mods.apply_code_switches(&self.settings.mods.disabled);
     }
 }

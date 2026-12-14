@@ -218,4 +218,15 @@ pub trait ScreensClientHost {
     #[access(ClientSetup)]
     #[default_on_unavailable]
     fn title_splash(&self) -> Option<String>;
+    /// Side: client.
+    /// Holds (`true`) or releases (`false`) new toasts for the calling mod.
+    /// While any enabled mod holds toasts, newly queued toasts wait in their
+    /// queues without taking a slot, while toasts already on screen finish as
+    /// usual. Once the last holding mod releases (or is disabled or unloaded),
+    /// queued toasts take free slots in order. Each mod owns its own hold
+    /// independently. Returns `false` outside a mod call, for an unknown or
+    /// disabled mod, or on a logical server without changing state.
+    #[access(ClientSetup)]
+    #[default_on_unavailable]
+    fn set_toasts_held(&self, held: bool) -> bool;
 }

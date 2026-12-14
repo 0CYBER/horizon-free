@@ -13,6 +13,7 @@ struct Client {
     sign: RefCell<Option<SignEditView>>,
     editor: RefCell<Option<EditorOverlayView>>,
     screen: Option<ScreenIdentity>,
+    toasts_held: RefCell<bool>,
 }
 impl mod_api::Host for Client {}
 mod_api::impl_host_areas!(Client);
@@ -37,6 +38,10 @@ impl ScreensClientHost for Client {
     }
     fn current_screen(&self) -> Option<ScreenIdentity> {
         self.screen.clone()
+    }
+    fn set_toasts_held(&self, held: bool) -> bool {
+        self.toasts_held.replace(held);
+        true
     }
 }
 
@@ -135,6 +140,10 @@ fn a_wasm_mod_reads_the_current_screen_through_a_read_only_client_host() {
             out.into_bytes()
         })));
         assert_eq!(guest::Guest.current_screen(), client.screen);
+        assert!(guest::Guest.set_toasts_held(true));
+        assert!(*client.toasts_held.borrow());
+        assert!(guest::Guest.set_toasts_held(false));
+        assert!(!*client.toasts_held.borrow());
         guest::set_transport(None);
     }
 }

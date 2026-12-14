@@ -1,0 +1,3 @@
+ids = ["method:prelude::ScreensClientHost::set_toasts_held"]
+why = "Lets a client mod hold newly queued toasts back and release them later in order, per mod, instead of cancelling them permanently."
+migrate = "Additive. Without a caller holding toasts, toast admission behaves identically to before."
