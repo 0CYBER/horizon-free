@@ -58,7 +58,7 @@ impl std::fmt::Display for FeatureError {
 }
 impl std::error::Error for FeatureError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        self.0.source()
+        Some(&*self.0)
     }
 }
 
@@ -112,10 +112,18 @@ pub trait FeatureContext {
     /// Whether this world lets the feature write at `pos`. A [`set_block`](Self::set_block)
     /// outside it is skipped anyway; asking first saves building a state for nothing.
     fn ensure_can_write(&mut self, pos: [i32; 3]) -> bool;
-    /// Write `state` at `pos` with `flags`, answering whether it was written.
-    ///
-    /// Only `NEIGHBORS | CLIENTS` (the flags a vanilla feature writes with) is backed; any other
-    /// combination writes nothing and answers `false`, with a warning logged the first time.
+    /// Write `state` at `pos` with `flags`, answering as vanilla's `setBlock` does in the world
+    /// the feature places in. During worldgen (`WorldGenRegion`) `true` means the write was
+    /// accepted, not that the block changed: a write of the block already there, or into a chunk
+    /// that is already complete, still answers `true`, and `false` means `pos` is outside what
+    /// this world lets the feature write (see [`ensure_can_write`](Self::ensure_can_write)). In
+    /// the live world (a feature placed by a command or a mod at runtime, as `Level.setBlock`)
+    /// `true` means the block changed: a write of the block already there, or at an unloaded or
+    /// out-of-bounds position, answers `false`. Either way `false` once the feature has failed.
+    /// The flags reach
+    /// the world as given, as vanilla's `setBlock` takes them: most features write with
+    /// `NEIGHBORS | CLIENTS`, some with `CLIENTS` alone or
+    /// `INVISIBLE | SKIP_BLOCK_ENTITY_SIDE_EFFECTS`.
     fn set_block(&mut self, pos: [i32; 3], state: BlockState, flags: BlockUpdateFlags) -> bool;
     /// The height of the heightmap kind at (x, z), or `None` once a read or write failed.
     fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Option<i32>;
@@ -182,4 +190,29 @@ pub fn decode_feature_config(
     };
     object.remove("type");
     super::datapack_registry::decode_record(config, &object)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FeatureError;
+    use std::error::Error;
+
+    #[derive(Debug)]
+    struct Cause;
+    impl std::fmt::Display for Cause {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("the cause")
+        }
+    }
+    impl Error for Cause {}
+
+    /// The error a mod wrapped is the feature error's source, so a report walking the chain
+    /// reaches it.
+    #[test]
+    fn a_feature_errors_source_is_the_wrapped_cause() {
+        let error = FeatureError::new(Cause);
+        let source = error.source().expect("the wrapped cause");
+        assert!(source.is::<Cause>(), "{source:?}");
+        assert_eq!(source.to_string(), "the cause");
+    }
 }

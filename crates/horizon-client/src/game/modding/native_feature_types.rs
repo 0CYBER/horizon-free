@@ -121,7 +121,6 @@ fn unbacked(warned: &AtomicBool, owner: Owner, what: &str) {
 }
 static DIMENSION_WARNED: AtomicBool = AtomicBool::new(false);
 static BIOME_WARNED: AtomicBool = AtomicBool::new(false);
-static FLAGS_WARNED: AtomicBool = AtomicBool::new(false);
 static BLOCK_ENTITY_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// The engine's feature world, as a [`FeatureContext`].
@@ -183,15 +182,6 @@ impl FeatureContext for Placing<'_> {
         self.world.ensure_can_write(pos)
     }
     fn set_block(&mut self, pos: [i32; 3], state: BlockState, flags: BlockUpdateFlags) -> bool {
-        let feature_flags = BlockUpdateFlags::NEIGHBORS | BlockUpdateFlags::CLIENTS;
-        if flags.bits() != feature_flags.bits() {
-            unbacked(
-                &FLAGS_WARNED,
-                self.owner,
-                "a block write with flags other than NEIGHBORS | CLIENTS",
-            );
-            return false;
-        }
         let Ok(state) = self.worker.index.to_engine(state) else {
             return false;
         };

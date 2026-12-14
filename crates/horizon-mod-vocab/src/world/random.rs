@@ -4,6 +4,10 @@
 
 /// A random number source lent by the game for one call. Draws advance the game's own
 /// sequence, so a mod that draws in the same order as its Java counterpart sees the same values.
+///
+/// Name it as `mod_api::feature::RandomSource`. The `RandomSource` at the crate root is a
+/// different trait, the game's generic random, which is not object-safe and so is not what
+/// [`FeatureContext::random`](crate::feature::FeatureContext::random) lends.
 pub trait RandomSource {
     /// Any `i32`.
     fn next_int(&mut self) -> i32;

@@ -335,6 +335,14 @@ impl FeaturesRegistrar for PartRegistrar {
                 "{} registered feature type {id} with an invalid config schema: {error:?}",
                 self.mod_id
             ))
+        } else if config.iter().any(|field| field.name == "type") {
+            // The feature JSON's `"type"` key names the feature type itself, and the game drops
+            // it before reading the config, so a field by that name could never be set.
+            Some(format!(
+                "{} registered feature type {id} with a config field named \"type\", which \
+                 feature JSON uses for the type's own id",
+                self.mod_id
+            ))
         } else {
             None
         };

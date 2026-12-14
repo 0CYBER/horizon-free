@@ -58,6 +58,8 @@ struct World {
     air: BlockStateId,
     stone: BlockStateId,
     writes: Vec<([i32; 3], BlockStateId)>,
+    /// Each write's flags, in order.
+    flags: Vec<i32>,
 }
 impl World {
     fn new(registry: &'static BlockRegistry) -> Self {
@@ -66,6 +68,7 @@ impl World {
             air: registry.default_state("minecraft:air").unwrap(),
             stone: registry.default_state("minecraft:stone").unwrap(),
             writes: Vec::new(),
+            flags: Vec::new(),
         }
     }
 }
@@ -87,8 +90,8 @@ impl ModFeatureWorld for World {
         true
     }
     fn set_block(&mut self, position: [i32; 3], state: BlockStateId, flags: i32) -> bool {
-        assert_eq!(flags, 3);
         self.writes.push((position, state));
+        self.flags.push(flags);
         true
     }
     fn height(
@@ -198,6 +201,7 @@ fn a_registered_feature_type_decodes_and_places_through_the_engine_world() {
     // Leaning by the draw (x + 1), from the surface up; (1, 65, 0) is stone already.
     let stone = world.stone;
     assert_eq!(world.writes, [([1, 64, 0], stone), ([1, 66, 0], stone)]);
+    assert_eq!(world.flags, [3, 3]);
 }
 
 /// The game reads a feature's config against the type's schema: a field the JSON leaves out
@@ -326,6 +330,53 @@ fn a_panic_in_a_mod_feature_propagates_naming_the_mod_and_type() {
     assert!(mod_api::content::crash::current_native_call().is_none());
 }
 
+/// `{"type": "test:flags"}`: two stones above the origin, the lower written with `CLIENTS`
+/// alone, the upper with `INVISIBLE | SKIP_BLOCK_ENTITY_SIDE_EFFECTS`, as some vanilla features
+/// write.
+struct Flagged {
+    block: BlockKey,
+}
+impl FeatureType for Flagged {
+    fn place(
+        &self,
+        context: &mut dyn FeatureContext,
+        [x, y, z]: [i32; 3],
+    ) -> Result<bool, FeatureError> {
+        let state = context.state(self.block);
+        let lower = context.set_block([x, y, z], state, BlockUpdateFlags::CLIENTS);
+        let hidden = BlockUpdateFlags::INVISIBLE | BlockUpdateFlags::SKIP_BLOCK_ENTITY_SIDE_EFFECTS;
+        let upper = context.set_block([x, y + 1, z], state, hidden);
+        Ok(lower && upper)
+    }
+}
+
+/// A feature's block writes reach the world with the flags the feature chose, not only
+/// `NEIGHBORS | CLIENTS`: vanilla's 2 and 260 both write.
+#[test]
+fn a_features_block_writes_keep_their_flags() {
+    mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+    let registry = registry();
+    let flagged = TypeAdapter {
+        owner: Owner {
+            mod_id: "test",
+            id: "test:flags",
+        },
+        config: Arc::new([]),
+        feature_type: Arc::new(Flagged {
+            block: mod_api::__private::block_key("minecraft:stone").unwrap(),
+        }),
+    };
+    let feature = flagged.decode(r#"{"type":"test:flags"}"#).unwrap();
+    let mut world = World::new(registry);
+    assert_eq!(
+        feature.place(&mut world, &mut Fixed(0), [2, 70, 3]),
+        Ok(true)
+    );
+    let stone = world.stone;
+    assert_eq!(world.writes, [([2, 70, 3], stone), ([2, 71, 3], stone)]);
+    assert_eq!(world.flags, [2, 260]);
+}
+
 /// Each type a mod may not register is refused at startup, naming the mod.
 #[test]
 fn invalid_feature_types_refuse_registration() {
@@ -356,6 +407,34 @@ fn invalid_feature_types_refuse_registration() {
     for (error, expected) in errors.iter().zip(expected) {
         assert!(error.contains(expected), "{error}");
     }
+}
+
+/// A schema field named `type` is refused at startup: feature JSON's `"type"` names the
+/// feature type, so the field could never be read from a feature's config.
+#[test]
+fn a_schema_field_named_type_is_refused_at_registration() {
+    struct Typed;
+    #[mod_api::__subscriptions]
+    impl Hooks for Typed {
+        fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+            let block = r.block_key("minecraft:stone");
+            let mut config = pillar_config();
+            config.push(DatapackField::with_default(
+                "type",
+                DatapackFieldKind::Bool,
+                DatapackValue::Bool(false),
+            ));
+            r.register_feature_type("typed", config, Pillar { block });
+        }
+    }
+    let errors = install_parts(&[ModEntry::new("test", Box::new(Typed))]).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0]
+            .contains("test registered feature type test:typed with a config field named \"type\""),
+        "{}",
+        errors[0]
+    );
 }
 
 /// A wasm mod's registrar has only the operations that cross to wasm; its registration of a

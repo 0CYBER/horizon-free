@@ -68,7 +68,8 @@ modifiers, the biome's steps and the feature seed stay the game's own.
 Use an ID in your mod's namespace. A duplicate ID, an ID in another mod's namespace, an empty name,
 a name with characters an ID can't hold, or a config schema that isn't valid (the field kinds and
 their bounds are the ones a [datapack registry](../content-mods.md) declares) stops startup with a
-message naming your mod.
+message naming your mod. So does a config field called `type`: that key of the feature's JSON
+always holds the feature type's own ID, so the field could never be given a value.
 
 ## Config
 
@@ -98,20 +99,42 @@ it as it does a vanilla feature that fails.
 |---|---|
 | `config` | The feature's decoded config |
 | `random` | The placed feature's `mod_api::feature::RandomSource`, seeded as the game seeds its own features |
-| `seed`, `min_y`, `max_y` | The world seed and the level's bounds, `None` where the world can't say |
+| `seed`, `min_y`, `max_y` | The world seed and the level's lowest and highest block Y, `None` where the world can't say |
 | `block`, `block_in_tag`, `height` | Read a block, test it against a block tag, or read a heightmap |
 | `ensure_can_write` | Whether decoration may write at a position |
-| `set_block` | Write a `BlockState` with `NEIGHBORS \| CLIENTS`; a position decoration may not write is skipped and answers `false` |
+| `set_block` | Write a `BlockState` with the `BlockUpdateFlags` you pass; a position decoration may not write is skipped and answers `false` |
 | `state`, `state_with`, `is_air`, `metadata` | Build a `BlockState` from a `BlockKey` (with properties), test it, borrow the block metadata |
 | `dimension`, `biome`, `block_entity` | Reserved: not backed yet, see below |
 
 Writes reach the chunks being decorated: the centre chunk and the ring around it, as Java's
-`WorldGenRegion`. A read or write that fails ends your feature: the rest of its reads answer
-`None`, its writes `false`, and the game counts the feature as failed for that chunk.
+`WorldGenRegion`. `set_block` hands your flags to the world unchanged, as Java's `setBlock` does:
+most vanilla features write with `NEIGHBORS | CLIENTS`, while a few use `CLIENTS` alone or
+`INVISIBLE | SKIP_BLOCK_ENTITY_SIDE_EFFECTS`, and a port can keep whichever the original used.
+During worldgen, `set_block`'s `true` says the write was accepted, as Java's does, not that the
+block changed. A feature placed in the live world (by a command or a mod at runtime) answers as
+Java's `Level.setBlock` does instead: `true` only when the block changed, so writing the block
+already there, or at an unloaded position, answers `false`.
+
+Two answers are ordinary and don't end anything: a `set_block` outside the writable area answers
+`false`, and a read the world can't answer here (a reserved one, or `block_in_tag` with no tags to
+ask) answers `None`; your feature carries on. A read or write that fails is different: it ends
+your feature, the rest of its reads (`seed`, `min_y` and `max_y` included) answer `None`, its
+writes `false`, and the game counts the feature as failed for that chunk.
+
+`max_y` is the highest Y a block can occupy (319 in a default overworld), not one past it. If you
+are porting from a version whose `getMaxBuildHeight` answered the first Y above the build limit,
+compare with `<=` against `max_y` where the original compared with `<` against that value.
+
+### Which `RandomSource`
+
+`context.random()` returns `mod_api::feature::RandomSource`, an object-safe trait made for a
+random the game lends you for one call. It is not the `mod_api::RandomSource` at the crate root,
+which is the game's general generic random and can't be used behind `dyn`. Import the feature one
+by its full path (`use mod_api::feature::RandomSource;`) when you name it, for instance in a helper
+that takes `&mut dyn RandomSource`.
 
 A few methods are named now but not backed yet. They log a warning the first time a mod asks, then
-answer as if nothing were there: `dimension` and `biome` answer `None`, `block_entity` answers
-`false`, and `set_block` with any flags other than `NEIGHBORS | CLIENTS` writes nothing and answers
+answer as if nothing were there: `dimension` and `biome` answer `None`, and `block_entity` answers
 `false`.
 
 Feature types are native only: a WebAssembly mod's `register_feature_type` stops loading with a
