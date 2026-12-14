@@ -242,25 +242,23 @@ impl Game<'_> {
         // LivingEntity.onEffectAdded: MobEffect.addAttributeModifiers.
         for effect in &m.extra.effects {
             let (effect, amplifier) = (effect.id, effect.amplifier);
-            let Some((attribute, id, amount, op)) =
-                effects::effect_modifier(effect.trim_start_matches("minecraft:"))
-            else {
-                continue;
-            };
-            let Some(a) = self.synced_attribute(kind, attribute) else {
-                continue;
-            };
-            let start = base(attribute).unwrap_or_else(|| self.attribute_default(kind, attribute));
-            add_modifier(
-                out,
-                a,
-                start,
-                AttributeModifier {
-                    id: id.to_owned(),
-                    amount: amount * f64::from(amplifier + 1),
-                    operation: operation_named(op),
-                },
-            );
+            for (attribute, id, amount, op) in effects::effect_modifiers(effect) {
+                let Some(a) = self.synced_attribute(kind, attribute) else {
+                    continue;
+                };
+                let start =
+                    base(attribute).unwrap_or_else(|| self.attribute_default(kind, attribute));
+                add_modifier(
+                    out,
+                    a,
+                    start,
+                    AttributeModifier {
+                        id: id.to_owned(),
+                        amount: amount * f64::from(amplifier + 1),
+                        operation: operation_named(op),
+                    },
+                );
+            }
         }
     }
 

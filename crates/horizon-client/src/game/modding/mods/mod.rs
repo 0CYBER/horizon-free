@@ -1119,7 +1119,7 @@ pub(super) fn content_root(
             .iter()
             .map(|m| (m.id.as_str(), &m.content.namespaces[..])),
     );
-    register_mob_effects(&overlay.mods);
+    register_mob_effects(overlay.root.prepared(), &overlay.mods)?;
     resolve_particle_providers(overlay.root.source())?;
     mod_api::__private::resolve_effects(
         horizon_client_core::potions::all_effects()
@@ -1356,32 +1356,121 @@ fn announced_entry(
     }
 }
 
+/// Reads the known attribute ids from `attributes.json` under `prepared`, plus
+/// any code-mod attributes already declared in `mod_api`.
+fn known_attribute_ids(
+    prepared: &std::path::Path,
+) -> horizon_client::Result<std::collections::HashSet<String>> {
+    let json: serde_json::Value =
+        horizon_world::json_file::read(&prepared.join("attributes.json"))?;
+    let mut ids: std::collections::HashSet<String> = json["attributes"]
+        .as_array()
+        .ok_or("attributes.json: missing attributes array")?
+        .iter()
+        .filter_map(|entry| entry["id"].as_str().map(str::to_owned))
+        .collect();
+    for declared in mod_api::__private::attribute_declarations() {
+        ids.insert(declared.id.clone());
+    }
+    Ok(ids)
+}
+
+/// Validates every declared attribute modifier on the mods' mob effects against
+/// `known_attributes`, valid operations, finite amounts, and per-effect
+/// modifier id uniqueness.
+fn validate_mob_effect_modifiers(
+    effects: &[(&str, &horizon_mod_package::content::MobEffect)],
+    known_attributes: &std::collections::HashSet<String>,
+) -> horizon_client::Result<()> {
+    use horizon_mod_package::content::{ATTRIBUTE_MODIFIER_OPERATIONS, namespaced_id};
+    for (_, e) in effects {
+        let mut seen_ids = std::collections::HashSet::new();
+        for m in &e.attribute_modifiers {
+            if !known_attributes.contains(&m.attribute) {
+                return Err(format!(
+                    "mob effect {}: unknown attribute {}",
+                    e.id, m.attribute
+                )
+                .into());
+            }
+            if !namespaced_id(&m.id) {
+                return Err(format!(
+                    "mob effect {}: invalid attribute modifier id {}",
+                    e.id, m.id
+                )
+                .into());
+            }
+            if !m.amount.is_finite() {
+                return Err(format!(
+                    "mob effect {}: attribute modifier {} amount must be finite",
+                    e.id, m.id
+                )
+                .into());
+            }
+            if !ATTRIBUTE_MODIFIER_OPERATIONS.contains(&m.operation.as_str()) {
+                return Err(format!(
+                    "mob effect {}: unknown attribute modifier operation {}",
+                    e.id, m.operation
+                )
+                .into());
+            }
+            if !seen_ids.insert(m.id.as_str()) {
+                return Err(format!(
+                    "mob effect {}: duplicate attribute modifier id {}",
+                    e.id, m.id
+                )
+                .into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The mods' mob effects join vanilla's (`brewing::effect`), once the root
 /// holding their network ids is built. The first root that declares effects
 /// sets them, until restart: a pack reload after a Mods switch builds a root
 /// with others. A root declaring none freezes nothing, and a game without
 /// mob effects reads the same empty list either way.
-fn register_mob_effects(mods: &[horizon_client::mod_content::ContentMod]) {
-    use horizon_client::brewing::{self, Category};
+fn register_mob_effects(
+    prepared: &std::path::Path,
+    mods: &[horizon_client::mod_content::ContentMod],
+) -> horizon_client::Result<()> {
+    use horizon_client::brewing::{
+        self, Category, ModEffectModifier, ModEffectRegistration,
+    };
     use horizon_mod_package::content::EffectCategory;
     let effects = horizon_client::mod_content::mob_effects_with_owners(mods);
     if effects.is_empty() {
-        return;
+        return Ok(());
+    }
+    if effects.iter().any(|(_, e)| !e.attribute_modifiers.is_empty()) {
+        let known = known_attribute_ids(prepared)?;
+        validate_mob_effect_modifiers(&effects, &known)?;
     }
     let ids: Vec<String> = effects.iter().map(|(_, e)| e.id.clone()).collect();
-    let set = brewing::register_mod_effects_owned(effects.into_iter().map(|(owner, e)| {
+    let set = brewing::register_mod_effects_full(effects.into_iter().map(|(owner, e)| {
         let category = match e.category {
             EffectCategory::Beneficial => Category::Beneficial,
             EffectCategory::Harmful => Category::Harmful,
             EffectCategory::Neutral => Category::Neutral,
         };
-        (
-            owner.to_owned(),
-            e.id.clone(),
-            e.color,
+        ModEffectRegistration {
+            owner: Some(owner.to_owned()),
+            id: e.id.clone(),
+            color: e.color,
             category,
-            e.sort_order,
-        )
+            sort_order: e.sort_order,
+            attribute_modifiers: e
+                .attribute_modifiers
+                .iter()
+                .map(|m| ModEffectModifier {
+                    attribute: m.attribute.clone(),
+                    id: m.id.clone(),
+                    amount: m.amount,
+                    operation: m.operation.clone(),
+                })
+                .collect(),
+        }
     }));
     if !set
         && brewing::mod_effects()
@@ -1391,6 +1480,7 @@ fn register_mob_effects(mods: &[horizon_client::mod_content::ContentMod]) {
     {
         log::warn!("Horizon: the mods' mob effects changed; restart the game to use them");
     }
+    Ok(())
 }
 
 /// the mods' entity types' templates, which the tracker reads their settings
@@ -3378,7 +3468,7 @@ mod tests {
             content: horizon_mod_package::content::Content::read(&f.0, &package.manifest).unwrap(),
             jars: Vec::new(),
         };
-        register_mob_effects(&[plain]);
+        register_mob_effects(f.0.as_path(), &[plain]).unwrap();
         // The list `potions::tests` registers, so it holds whichever test runs first.
         assert!(brewing::register_mod_effects([(
             "test:effect".to_owned(),
@@ -3386,6 +3476,75 @@ mod tests {
             brewing::Category::Neutral,
             None
         )]));
+    }
+
+    #[test]
+    fn mob_effect_attribute_modifier_validation_refuses_unknown_attribute_and_duplicates() {
+        use horizon_mod_package::content::{
+            EffectAttributeModifier, EffectCategory, MobEffect,
+        };
+        let known: std::collections::HashSet<String> = [
+            "minecraft:movement_speed".to_owned(),
+            "minecraft:attack_damage".to_owned(),
+        ]
+        .into_iter()
+        .collect();
+        let make = |modifiers: Vec<EffectAttributeModifier>| MobEffect {
+            id: "ruby:bind".to_owned(),
+            category: EffectCategory::Harmful,
+            color: 0x333333,
+            sort_order: None,
+            attribute_modifiers: modifiers,
+        };
+
+        let ok = make(vec![EffectAttributeModifier {
+            attribute: "minecraft:movement_speed".to_owned(),
+            id: "ruby:effect.bind".to_owned(),
+            amount: -0.2,
+            operation: "add_multiplied_total".to_owned(),
+        }]);
+        assert!(validate_mob_effect_modifiers(&[("ruby", &ok)], &known).is_ok());
+
+        let unknown_attr = make(vec![EffectAttributeModifier {
+            attribute: "minecraft:not_a_real_attribute".to_owned(),
+            id: "ruby:effect.bind".to_owned(),
+            amount: -0.2,
+            operation: "add_multiplied_total".to_owned(),
+        }]);
+        let err = validate_mob_effect_modifiers(&[("ruby", &unknown_attr)], &known)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown attribute"), "{err}");
+
+        let bad_op = make(vec![EffectAttributeModifier {
+            attribute: "minecraft:movement_speed".to_owned(),
+            id: "ruby:effect.bind".to_owned(),
+            amount: -0.2,
+            operation: "multiply_all".to_owned(),
+        }]);
+        let err = validate_mob_effect_modifiers(&[("ruby", &bad_op)], &known)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("unknown attribute modifier operation"), "{err}");
+
+        let dup_id = make(vec![
+            EffectAttributeModifier {
+                attribute: "minecraft:movement_speed".to_owned(),
+                id: "ruby:effect.dup".to_owned(),
+                amount: -0.2,
+                operation: "add_multiplied_total".to_owned(),
+            },
+            EffectAttributeModifier {
+                attribute: "minecraft:attack_damage".to_owned(),
+                id: "ruby:effect.dup".to_owned(),
+                amount: -1.0,
+                operation: "add_value".to_owned(),
+            },
+        ]);
+        let err = validate_mob_effect_modifiers(&[("ruby", &dup_id)], &known)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("duplicate attribute modifier id"), "{err}");
     }
 }
 

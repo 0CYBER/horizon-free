@@ -583,8 +583,9 @@ impl PlayerEffects {
     pub fn modifiers(&self) -> Vec<(&'static str, &'static str, f64, &'static str)> {
         let mut out = Vec::new();
         for e in &self.list {
-            if let Some((a, id, amount, op)) = effect_modifier(e.id) {
-                out.push((a, id, amount * f64::from(e.amplifier + 1), op));
+            let scale = f64::from(e.amplifier + 1);
+            for (a, id, amount, op) in effect_modifiers(e.id) {
+                out.push((a, id, amount * scale, op));
             }
         }
         out
@@ -596,10 +597,11 @@ impl PlayerEffects {
     ) -> bool {
         let mut applied = applied.iter();
         for e in &self.list {
-            if let Some((a, id, amount, op)) = effect_modifier(e.id)
-                && applied.next() != Some(&(a, id, amount * f64::from(e.amplifier + 1), op))
-            {
-                return false;
+            let scale = f64::from(e.amplifier + 1);
+            for (a, id, amount, op) in effect_modifiers(e.id) {
+                if applied.next() != Some(&(a, id, amount * scale, op)) {
+                    return false;
+                }
             }
         }
         applied.next().is_none()
@@ -725,6 +727,24 @@ pub fn effect_modifier(effect: &str) -> Option<(&'static str, &'static str, f64,
         )),
         _ => None,
     }
+}
+
+/// Every attribute modifier an effect adds at amplifier 0: vanilla's hardcoded
+/// modifier or a content mod effect's declared `attribute_modifiers`.
+pub fn effect_modifiers(
+    effect: &str,
+) -> impl Iterator<Item = (&'static str, &'static str, f64, &'static str)> {
+    let vanilla = effect_modifier(effect.trim_start_matches("minecraft:"));
+    let declared = if vanilla.is_none() {
+        potions::mod_effect_modifiers(effect)
+    } else {
+        &[]
+    };
+    vanilla.into_iter().chain(
+        declared
+            .iter()
+            .map(|m| (m.attribute, m.id, m.amount, m.operation)),
+    )
 }
 
 #[cfg(test)]
@@ -885,12 +905,29 @@ mod tests {
     /// The only test here that registers mod effects (once per process).
     #[test]
     fn a_mod_effect_saves_under_its_namespace() {
-        potions::register_mod_effects([(
-            "ruby:glow".to_owned(),
-            0xFF0000,
-            potions::Category::Neutral,
-            None,
-        )]);
+        potions::register_mod_effects_full([
+            potions::ModEffectRegistration {
+                owner: None,
+                id: "ruby:glow".to_owned(),
+                color: 0xFF0000,
+                category: potions::Category::Neutral,
+                sort_order: None,
+                attribute_modifiers: Vec::new(),
+            },
+            potions::ModEffectRegistration {
+                owner: Some("ruby".to_owned()),
+                id: "ruby:bind".to_owned(),
+                color: 0x333333,
+                category: potions::Category::Harmful,
+                sort_order: None,
+                attribute_modifiers: vec![potions::ModEffectModifier {
+                    attribute: "minecraft:movement_speed".to_owned(),
+                    id: "ruby:effect.bind".to_owned(),
+                    amount: -0.25,
+                    operation: "add_multiplied_total".to_owned(),
+                }],
+            },
+        ]);
         let mut fx = PlayerEffects::default();
         fx.add(EffectInstance::new(
             potions::effect("ruby:glow").unwrap().id,
@@ -900,6 +937,28 @@ mod tests {
         let saved = fx.saved();
         assert_eq!(saved, [SavedEffect::new("ruby:glow", 600, 1)]);
         assert_eq!(PlayerEffects::from_saved(&saved).list, fx.list);
+        assert!(fx.modifiers().is_empty());
+        assert!(fx.modifiers_match(&[]));
+
+        // A content-mod effect's declared attribute modifiers scale by amplifier + 1
+        // while active and disappear when it expires.
+        let bind_id = potions::effect("ruby:bind").unwrap().id;
+        fx.add(EffectInstance::new(bind_id, 2, 1));
+        let expected = [(
+            "minecraft:movement_speed",
+            "ruby:effect.bind",
+            -0.5,
+            "add_multiplied_total",
+        )];
+        assert_eq!(fx.modifiers(), expected);
+        assert!(fx.modifiers_match(&expected));
+        assert!(!fx.modifiers_match(&[]));
+        fx.tick();
+        assert_eq!(fx.modifiers(), expected);
+        fx.tick();
+        assert!(fx.modifiers().is_empty());
+        assert!(fx.modifiers_match(&[]));
+
         let mut ordered = PlayerEffects::default();
         ordered.add(EffectInstance::new("regeneration", 50, 0));
         ordered.add(EffectInstance::new("ruby:glow", 10, 0));

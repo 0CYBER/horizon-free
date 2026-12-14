@@ -260,7 +260,35 @@ fn a_mannequin_keeps_its_immovable_flag_and_description() {
     assert_eq!(back.extra.description, D::Custom(own));
 }
 
-/// The only lib test that registers mod effects (once per process).
+/// Shared mod-effect registration for `horizon-client-lib` unit tests so every
+/// lib test sees the same process-wide `MOD_EFFECTS` table regardless of test order.
+pub(crate) fn register_test_mod_effects() {
+    crate::brewing::register_mod_effects_full([
+        crate::brewing::ModEffectRegistration {
+            owner: None,
+            id: "testfx:glow".to_owned(),
+            color: 1,
+            category: crate::brewing::Category::Harmful,
+            sort_order: None,
+            attribute_modifiers: Vec::new(),
+        },
+        crate::brewing::ModEffectRegistration {
+            owner: Some("testfx".to_owned()),
+            id: "testfx:slow_bind".to_owned(),
+            color: 2,
+            category: crate::brewing::Category::Harmful,
+            sort_order: None,
+            attribute_modifiers: vec![crate::brewing::ModEffectModifier {
+                attribute: "minecraft:movement_speed".to_owned(),
+                id: "testfx:effect.slow_bind".to_owned(),
+                amount: -0.2,
+                operation: "add_multiplied_total".to_owned(),
+            }],
+        },
+    ]);
+}
+
+/// Registers mod effects (via the shared lib test table) and verifies NBT round-trip.
 #[test]
 fn a_mob_keeps_a_mod_effect() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -275,12 +303,7 @@ fn a_mob_keeps_a_mod_effect() {
         .into_iter()
         .map(|(k, v)| (k, Arc::new(v)))
         .collect();
-    crate::brewing::register_mod_effects([(
-        "testfx:glow".to_owned(),
-        1,
-        crate::brewing::Category::Harmful,
-        None,
-    )]);
+    register_test_mod_effects();
     let mut m = Mob::new(1, types["minecraft:pig"].clone(), Vec3::ZERO, 0.0);
     m.add_effect(crate::brewing::effect("testfx:glow").unwrap().id, 200, 2);
     let tag = mob_to_nbt(&m, [1, 2, 3, 4], None, None, |_| None);

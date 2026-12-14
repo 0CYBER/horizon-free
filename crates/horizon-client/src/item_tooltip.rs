@@ -1128,24 +1128,42 @@ fn effect_modifier_lines<'a>(
 ) -> Vec<(String, u32)> {
     let applied: Vec<(String, u32)> = effects
         .into_iter()
-        .filter_map(|(effect, amplifier)| {
-            let (attribute, amount, operation) =
-                effect_modifier(effect.trim_start_matches("minecraft:"))?;
-            let amount = amount * (amplifier + 1) as f64;
-            let line = modifier_line(
-                translate,
-                attribute,
-                amount,
-                operation,
-                false,
-                Display::Ranged,
-            )?;
-            let color = if amount > 0.0 {
-                rgba(85, 85, 255, 255)
+        .flat_map(|(effect, amplifier)| {
+            let vanilla = effect_modifier(effect.trim_start_matches("minecraft:"));
+            let declared = if vanilla.is_none() {
+                crate::brewing::mod_effect_modifiers(effect)
             } else {
-                rgba(255, 85, 85, 255)
+                &[]
             };
-            Some((line, color))
+            let scale = (amplifier + 1) as f64;
+            vanilla
+                .into_iter()
+                .chain(declared.iter().filter_map(|m| {
+                    let op = match m.operation {
+                        "add_value" => 0,
+                        "add_multiplied_base" => 1,
+                        "add_multiplied_total" => 2,
+                        _ => return None,
+                    };
+                    Some((m.attribute.trim_start_matches("minecraft:"), m.amount, op))
+                }))
+                .filter_map(move |(attribute, amount, operation)| {
+                    let amount = amount * scale;
+                    let line = modifier_line(
+                        translate,
+                        attribute,
+                        amount,
+                        operation,
+                        false,
+                        Display::Ranged,
+                    )?;
+                    let color = if amount > 0.0 {
+                        rgba(85, 85, 255, 255)
+                    } else {
+                        rgba(255, 85, 85, 255)
+                    };
+                    Some((line, color))
+                })
         })
         .collect();
     if applied.is_empty() {

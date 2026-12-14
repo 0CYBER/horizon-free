@@ -12,6 +12,33 @@ pub enum Category {
     Harmful,
     Neutral,
 }
+/// An attribute modifier declared on a content mod's [`EffectDef`]
+/// (`MobEffect.addAttributeModifier`), scaled by `amplifier + 1` while active.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EffectModifierDef {
+    pub attribute: &'static str,
+    pub id: &'static str,
+    pub amount: f64,
+    pub operation: &'static str,
+}
+/// Owned attribute modifier input for [`register_mod_effects_full`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModEffectModifier {
+    pub attribute: String,
+    pub id: String,
+    pub amount: f64,
+    pub operation: String,
+}
+/// Owned registration entry for a content mod's mob effect.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModEffectRegistration {
+    pub owner: Option<String>,
+    pub id: String,
+    pub color: u32,
+    pub category: Category,
+    pub sort_order: Option<i32>,
+    pub attribute_modifiers: Vec<ModEffectModifier>,
+}
 /// A `MobEffect`: id (vanilla's without namespace, a mod's `<ns>:<path>`),
 /// colour, category, instantaneous.
 #[derive(Clone, Copy, Debug)]
@@ -27,6 +54,9 @@ pub struct EffectDef {
     /// `IMobEffectExtension.getSortOrder`: where the effect sits in the HUD and inventory
     /// lists. The colour, unless a content mod declared an order.
     pub sort_order: i32,
+    /// Attribute modifiers declared by a content mod (`MobEffect.addAttributeModifier`),
+    /// applied scaled by `amplifier + 1` while the effect is active.
+    pub attribute_modifiers: &'static [EffectModifierDef],
 }
 /// The colours resource packs give effects (Polytone's `effect.<id>`), by the table's id.
 static PACK_COLORS: RwLock<Option<HashMap<String, u32>>> = RwLock::new(None);
@@ -53,6 +83,7 @@ const fn fx(index: usize, id: &'static str, color: u32, category: Category) -> E
         category,
         instant: false,
         sort_order: color as i32,
+        attribute_modifiers: &[],
     }
 }
 use Category::{Beneficial as B, Harmful as H, Neutral as N};
@@ -117,41 +148,79 @@ static MOD_EFFECTS: OnceLock<Vec<EffectDef>> = OnceLock::new();
 pub fn register_mod_effects(
     effects: impl IntoIterator<Item = (String, u32, Category, Option<i32>)>,
 ) -> bool {
-    register_mod_effects_with_owners(
+    register_mod_effects_full(
         effects
             .into_iter()
-            .map(|(id, color, category, sort_order)| (None, id, color, category, sort_order)),
+            .map(|(id, color, category, sort_order)| ModEffectRegistration {
+                owner: None,
+                id,
+                color,
+                category,
+                sort_order,
+                attribute_modifiers: Vec::new(),
+            }),
     )
 }
 /// Like [`register_mod_effects`], recording each effect's declaring mod id.
 pub fn register_mod_effects_owned(
     effects: impl IntoIterator<Item = (String, String, u32, Category, Option<i32>)>,
 ) -> bool {
-    register_mod_effects_with_owners(effects.into_iter().map(
-        |(owner, id, color, category, sort_order)| (Some(owner), id, color, category, sort_order),
+    register_mod_effects_full(effects.into_iter().map(
+        |(owner, id, color, category, sort_order)| ModEffectRegistration {
+            owner: Some(owner),
+            id,
+            color,
+            category,
+            sort_order,
+            attribute_modifiers: Vec::new(),
+        },
     ))
 }
-fn register_mod_effects_with_owners(
-    effects: impl IntoIterator<Item = (Option<String>, String, u32, Category, Option<i32>)>,
-) -> bool {
+/// Like [`register_mod_effects_owned`], also recording declared attribute modifiers.
+pub fn register_mod_effects_full(effects: impl IntoIterator<Item = ModEffectRegistration>) -> bool {
     if MOD_EFFECTS.get().is_some() {
         return false;
     }
     let defs: Vec<EffectDef> = effects
         .into_iter()
         .enumerate()
-        .map(|(index, (owner, id, color, category, sort_order))| {
-            debug_assert!(id.contains(':'), "{id} has no namespace");
+        .map(|(index, reg)| {
+            debug_assert!(reg.id.contains(':'), "{} has no namespace", reg.id);
             let def = fx(
                 EFFECTS.len() + index,
-                Box::leak(id.into_boxed_str()),
-                color,
-                category,
+                Box::leak(reg.id.into_boxed_str()),
+                reg.color,
+                reg.category,
             );
-            let owner = owner.map(|o| &*Box::leak(o.into_boxed_str()));
+            let owner = reg.owner.map(|o| &*Box::leak(o.into_boxed_str()));
+            let attribute_modifiers: &'static [EffectModifierDef] =
+                if reg.attribute_modifiers.is_empty() {
+                    &[]
+                } else {
+                    let leaked: Vec<EffectModifierDef> = reg
+                        .attribute_modifiers
+                        .into_iter()
+                        .map(|m| {
+                            let operation = match m.operation.as_str() {
+                                "add_value" => "add_value",
+                                "add_multiplied_base" => "add_multiplied_base",
+                                "add_multiplied_total" => "add_multiplied_total",
+                                _ => Box::leak(m.operation.into_boxed_str()),
+                            };
+                            EffectModifierDef {
+                                attribute: Box::leak(m.attribute.into_boxed_str()),
+                                id: Box::leak(m.id.into_boxed_str()),
+                                amount: m.amount,
+                                operation,
+                            }
+                        })
+                        .collect();
+                    Box::leak(leaked.into_boxed_slice())
+                };
             EffectDef {
                 owner,
-                sort_order: sort_order.unwrap_or(def.sort_order),
+                sort_order: reg.sort_order.unwrap_or(def.sort_order),
+                attribute_modifiers,
                 ..def
             }
         })
@@ -184,6 +253,14 @@ pub fn is_mod_effect(id: &str) -> bool {
 #[inline(never)]
 fn mod_effect(id: &str) -> Option<&'static EffectDef> {
     mod_effects().iter().find(|e| e.id == id)
+}
+/// Declared attribute modifiers of a content mod's effect (`&[]` for vanilla or unknown effects).
+#[inline]
+pub fn mod_effect_modifiers(id: &str) -> &'static [EffectModifierDef] {
+    if !is_mod_effect(id) {
+        return &[];
+    }
+    mod_effect(id).map_or(&[], |e| e.attribute_modifiers)
 }
 /// `MobEffect.getDescriptionId` (`Util.makeDescriptionId("effect", key)`):
 /// `effect.<namespace>.<path>`, `/` in the path as `.`.
@@ -419,14 +496,28 @@ mod tests {
     /// The only test that registers: the registry is set once per process.
     #[test]
     fn mod_effects_follow_vanilla_once_registered() {
-        assert!(register_mod_effects([
-            ("ruby:glow".to_owned(), 0xFF0000, Category::Neutral, None),
-            (
-                "ruby:first".to_owned(),
-                0x0000FF,
-                Category::Neutral,
-                Some(-5)
-            ),
+        assert!(register_mod_effects_full([
+            ModEffectRegistration {
+                owner: None,
+                id: "ruby:glow".to_owned(),
+                color: 0xFF0000,
+                category: Category::Neutral,
+                sort_order: None,
+                attribute_modifiers: Vec::new(),
+            },
+            ModEffectRegistration {
+                owner: Some("ruby".to_owned()),
+                id: "ruby:first".to_owned(),
+                color: 0x0000FF,
+                category: Category::Neutral,
+                sort_order: Some(-5),
+                attribute_modifiers: vec![ModEffectModifier {
+                    attribute: "minecraft:movement_speed".to_owned(),
+                    id: "ruby:effect.first".to_owned(),
+                    amount: -0.25,
+                    operation: "add_multiplied_total".to_owned(),
+                }],
+            },
         ]));
         assert!(!register_mod_effects([(
             "ruby:late".to_owned(),
@@ -439,9 +530,21 @@ mod tests {
             (glow.color, glow.category, glow.instant),
             (0xFF0000, Category::Neutral, false)
         );
+        assert!(glow.attribute_modifiers.is_empty());
         // The HUD and inventory sort by this: the colour unless the mod declared an order.
         assert_eq!(glow.sort_order, 0xFF0000);
-        assert_eq!(effect("ruby:first").unwrap().sort_order, -5);
+        let first = effect("ruby:first").unwrap();
+        assert_eq!(first.sort_order, -5);
+        assert_eq!(
+            mod_effect_modifiers("ruby:first"),
+            &[EffectModifierDef {
+                attribute: "minecraft:movement_speed",
+                id: "ruby:effect.first",
+                amount: -0.25,
+                operation: "add_multiplied_total",
+            }]
+        );
+        assert!(mod_effect_modifiers("speed").is_empty());
         assert_eq!(effect("speed").unwrap().sort_order, 3402751);
         assert!(effect("glow").is_none() && effect("ruby:late").is_none());
         assert!(is_mod_effect(glow.id) && !is_mod_effect("speed"));

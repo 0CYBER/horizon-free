@@ -593,13 +593,34 @@ fn effect_modifier(effect: &str, amplifier: i32, a: Attr) -> Option<(f64, Op)> {
         _ => None,
     }
 }
+fn op_from_name(op: &str) -> Option<Op> {
+    match op {
+        "add_value" => Some(Op::AddValue),
+        "add_multiplied_base" => Some(Op::AddMultipliedBase),
+        "add_multiplied_total" => Some(Op::AddMultipliedTotal),
+        _ => None,
+    }
+}
 /// The attribute modifiers of the mob's effects (`MobEffect.addAttributeModifier`),
 /// scaled by the amplifier plus one.
 fn effect_modifiers(m: &Mob, a: Attr) -> impl Iterator<Item = (f64, Op)> + '_ {
-    m.extra
-        .effects
-        .iter()
-        .filter_map(move |effect| effect_modifier(effect.id, effect.amplifier, a))
+    let attr_id = a.id();
+    m.extra.effects.iter().flat_map(move |effect| {
+        let vanilla = effect_modifier(effect.id, effect.amplifier, a);
+        let declared = if vanilla.is_none() {
+            crate::brewing::mod_effect_modifiers(effect.id)
+        } else {
+            &[]
+        };
+        let level = f64::from(effect.amplifier + 1);
+        vanilla
+            .into_iter()
+            .chain(declared.iter().filter_map(move |m| {
+                (m.attribute == attr_id)
+                    .then(|| op_from_name(m.operation).map(|op| (m.amount * level, op)))
+                    .flatten()
+            }))
+    })
 }
 /// `AttributeInstance.getValue`: the base, then the modifiers by operation.
 pub fn value(m: &Mob, a: Attr) -> f64 {
@@ -3074,6 +3095,94 @@ mod tests {
         // An effect does not touch attributes it does not modify.
         assert!(effect_modifier("weakness", 0, Attr::MovementSpeed).is_none());
         assert!(effect_modifier("poison", 0, Attr::AttackDamage).is_none());
+    }
+    /// A content-mod effect declaring a movement-speed modifier scales a mob's
+    /// and a player's speed by `amount * (amplifier + 1)` while active, and
+    /// removes it on expiry.
+    #[test]
+    fn mod_effect_attribute_modifiers_scale_mob_and_player_speed_until_expiry() {
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        crate::entity_nbt::sheep_nbt_tests::register_test_mod_effects();
+        let bind_id = crate::brewing::effect("testfx:slow_bind").unwrap().id;
+
+        // Mob attribute path (`finalize::value`).
+        let kind = crate::mobs::sensor_scan_tests::kind();
+        let mut mob = crate::mobs::Mob::new(
+            1,
+            kind,
+            horizon_core::geometry::Vec3::new(0.0, 4.0, 0.0),
+            0.0,
+        );
+        set_base(&mut mob, Attr::MovementSpeed, 0.5);
+        assert!(close(value(&mob, Attr::MovementSpeed), 0.5));
+
+        mob.add_effect(bind_id, 20, 0);
+        assert!(close(value(&mob, Attr::MovementSpeed), 0.5 * (1.0 - 0.2)));
+
+        mob.add_effect(bind_id, 20, 1);
+        assert!(close(value(&mob, Attr::MovementSpeed), 0.5 * (1.0 - 0.4)));
+
+        mob.extra.effects.clear();
+        assert!(close(value(&mob, Attr::MovementSpeed), 0.5));
+
+        // Player attribute path (`PlayerEffects::modifiers` + `living_attributes::set_modifier`).
+        let bits = |v: f64| format!("{:016x}", v.to_bits());
+        let catalog = std::sync::Arc::new(
+            horizon_world::attributes::entity::Catalog::from_json(&serde_json::json!({
+                "data_version": horizon_world::DATA_VERSION,
+                "attributes": [
+                    { "id": "minecraft:movement_speed", "default": bits(0.7), "min": bits(0.0), "max": bits(1024.0), "syncable": true }
+                ],
+                "entities": {
+                    "minecraft:player": { "minecraft:movement_speed": bits(0.1) }
+                }
+            }))
+            .unwrap(),
+        );
+        let mut map = crate::living_attributes::new_live(&catalog, "minecraft:player").unwrap();
+        let mut fx = crate::effects::PlayerEffects::default();
+        let mut applied: Vec<(&'static str, &'static str, f64, &'static str)> = Vec::new();
+        let sync_player = |fx: &crate::effects::PlayerEffects,
+                           applied: &mut Vec<(&'static str, &'static str, f64, &'static str)>,
+                           map: &mut crate::living_attributes::Live| {
+            if !fx.modifiers_match(applied) {
+                let next = fx.modifiers();
+                for (attr, id, _, op) in applied.iter() {
+                    crate::living_attributes::set_modifier(map, attr, id, 0.0, op, false).unwrap();
+                }
+                for (attr, id, amount, op) in &next {
+                    crate::living_attributes::set_modifier(map, attr, id, *amount, op, true)
+                        .unwrap();
+                }
+                *applied = next;
+            }
+        };
+        let speed = |map: &crate::living_attributes::Live| {
+            map.value_of(
+                "minecraft:movement_speed",
+                horizon_world::attribute_map::ValueKind::Computed,
+            )
+            .unwrap()
+        };
+
+        assert!(close(speed(&map), 0.1));
+        fx.add(crate::effects::EffectInstance::new(bind_id, 2, 0));
+        sync_player(&fx, &mut applied, &mut map);
+        assert!(close(speed(&map), 0.1 * (1.0 - 0.2)));
+
+        fx.add(crate::effects::EffectInstance::new(bind_id, 1, 1));
+        sync_player(&fx, &mut applied, &mut map);
+        assert!(close(speed(&map), 0.1 * (1.0 - 0.4)));
+
+        // After 1 tick, level II expires and falls back to hidden level I (1 tick left).
+        fx.tick();
+        sync_player(&fx, &mut applied, &mut map);
+        assert!(close(speed(&map), 0.1 * (1.0 - 0.2)));
+
+        // After 1 more tick, the effect expires completely and speed returns to base.
+        fx.tick();
+        sync_player(&fx, &mut applied, &mut map);
+        assert!(close(speed(&map), 0.1));
     }
     #[test]
     fn villager_types_by_biome() {

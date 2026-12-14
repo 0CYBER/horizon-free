@@ -689,10 +689,30 @@ An optional `sort_order` (an integer) sets where the effect sits among the HUD's
 as NeoForge's `IMobEffectExtension.getSortOrder` does: the lists compare it where vanilla compares the colour, and it
 is the colour when left out. It is fixed per effect, where NeoForge may answer per instance.
 
+An optional `attribute_modifiers` array attaches vanilla-style attribute modifiers (`MobEffect.addAttributeModifier`)
+applied while the effect is active and removed when it expires, scaled by `amplifier + 1`. Each entry gives a known
+namespaced `attribute`, a unique namespaced modifier `id`, a finite `amount`, and an `operation` (`add_value`,
+`add_multiplied_base`, or `add_multiplied_total`):
+
+```json
+{
+  "category": "harmful",
+  "color": 9154528,
+  "attribute_modifiers": [
+    {
+      "attribute": "minecraft:movement_speed",
+      "id": "ruby:effect.bind",
+      "amount": -0.3,
+      "operation": "add_multiplied_total"
+    }
+  ]
+}
+```
+
 It is the effect `<id>:<name>`: `/effect give @s ruby:glow 30` gives it, saves and mobs keep it, and it reaches LAN and
 dedicated server players who run the same mods (its network id follows vanilla's). Its name is the translation
 `effect.<id>.<name>` from the mod's `assets/<id>/lang/`, its icon `assets/<id>/textures/mob_effect/<name>.png` (18x18,
-as vanilla's; without one it draws as the missing texture). The declaration supplies neither tick behaviour nor attribute modifiers. A world opened without the mod drops the effect from its players and mobs. Clients join a server
+as vanilla's; without one it draws as the missing texture). The declaration supplies no tick behaviour. A world opened without the mod drops the effect from its players and mobs. Clients join a server
 only with the same mods' effects, as with its blocks.
 
 Code mods read a registered type's classification with `effect_key.category(host)`,

@@ -4819,7 +4819,7 @@ pub fn apply_item_components(m: &mut Mob, stack: &crate::items::ItemStack) {
 mod axolotl_nbt_tests;
 
 #[cfg(test)]
-mod sheep_nbt_tests;
+pub(crate) mod sheep_nbt_tests;
 
 #[cfg(test)]
 mod item_component_tests;
