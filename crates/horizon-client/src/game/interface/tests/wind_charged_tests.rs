@@ -236,3 +236,43 @@ fn a_mobs_burst_leaves_vehicles_alone_with_mob_griefing_off() {
         return;
     };
 }
+/// Blowback (adventure/blowback, #20394): a breeze killed by its own charge
+/// deflected back by the player dies to the charge's point
+/// (AbstractWindCharge.onHitEntity, windCharge(this, owner)), whose direct
+/// entity is the charge itself, so the killing blow records
+/// minecraft:breeze_wind_charge as direct.
+#[test]
+#[ignore = "daily"]
+fn a_breeze_killed_by_its_deflected_charge_records_the_charge_as_direct() {
+    use horizon_client::mobs::{Species, Who};
+    use horizon_client::projectiles::{Hit, Projectile, ProjectileKind};
+    use horizon_core::geometry::Vec3;
+    with_game(|game| {
+        game.summon_with_nbt("minecraft:breeze", [4.5, 64.0, 4.5], "{}")
+            .unwrap()
+            .expect("summoned breeze");
+        let breeze = game
+            .mobs
+            .iter_mut()
+            .find(|m| m.species() == Species::Breeze)
+            .unwrap();
+        breeze.health = 1.0;
+        let id = breeze.id;
+        let at = breeze.position;
+        // The breeze's charge, deflected: the player's now.
+        let charge = Projectile::new(
+            ProjectileKind::BreezeWindCharge,
+            Vec3::new(at.x, at.y + 1.0, at.z),
+            Some(Who::Player),
+        );
+        game.wind_charge_hit(&charge, Hit::Entity { who: Who::Mob(id), at })
+            .unwrap();
+        let dead = game.mobs.iter().find(|m| m.id == id).unwrap();
+        assert_eq!(dead.health, 0.0, "the charge's point killed the breeze");
+        assert_eq!(
+            dead.last_direct.as_ref().and_then(|d| d.as_deref()),
+            Some("minecraft:breeze_wind_charge")
+        );
+    })
+    .expect("prepared resources (HORIZON_TEST_RESOURCES)");
+}

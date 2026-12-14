@@ -1,0 +1,2 @@
+# Blowback (#20394): a breeze killed by its deflected charge records the charge as the killing blow's direct entity.
+horizon-client game::wind::wind_charged_tests::a_breeze_killed_by_its_deflected_charge_records_the_charge_as_direct lib daily resources

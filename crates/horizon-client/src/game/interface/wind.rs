@@ -498,10 +498,15 @@ impl Game<'_> {
                     if horizon_client::mobs::wither::armor_refuses(m, &p.kind) {
                         return;
                     }
-                    hurt = m.damage(
+                    // `Mob.damage_by`: the charge itself is the direct
+                    // entity (`windCharge(this, owner)`), which the source
+                    // cannot carry, so a killing blow records it —
+                    // Blowback reads it (#20394).
+                    hurt = m.damage_by(
                         crate::game::entity::damage_level_of!(self, scoped),
                         1.0,
                         source,
+                        p.kind.id(),
                     );
                 }
                 if p.owner == Some(Who::Player) {
