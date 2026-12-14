@@ -345,8 +345,9 @@ water colour, including resource-pack water colormaps; other water indices retur
 A mod that colours things by the player's own textures without drawing them on the GPU
 (a map averaging each block's top, a software renderer) reads them with
 `sprite_pixels(&sprites)`. Find the sprites with `block_sprites` or `texture_sprites`;
-each answer is RGBA8, rows top to bottom, a square the arrays' edge on each side, so
-`rgba.len()` is edge × edge × 4. Resource packs are included. An animated sprite gives
+each answer is RGBA8, rows top to bottom, square (`rgba.len()` is edge × edge × 4):
+at the sprite's own native edge when it exceeded the arrays' chosen edge, and at the
+arrays' edge otherwise. Resource packs are included. An animated sprite gives
 the frame it starts on. A sprite past the arrays' layers gives `None`, and so does every
 sprite on a client that loaded no pixels.
 

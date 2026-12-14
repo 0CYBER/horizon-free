@@ -39,22 +39,23 @@ impl Game<'_> {
             .map(|texture| lookup.texture(texture))
             .collect()
     }
-    /// For a client mod: each sprite's RGBA8 as the resources loaded it, square at the arrays' edge; none for a
-    /// sprite past the layers or a client that loaded no pixels. `Err`, reading nothing, for more than
+    /// For a client mod: each sprite's RGBA8 as the resources loaded it, square at its native edge
+    /// when it exceeded the arrays' edge and at the arrays' edge otherwise; none for a sprite past
+    /// the layers or a client that loaded no pixels. `Err`, reading nothing, for more than
     /// `MAX_SPRITE_PIXEL_BYTES` in one call.
     pub(super) fn sprite_pixels(
         &self,
         sprites: &[SpriteRef],
     ) -> Result<Vec<Option<Vec<u8>>>, String> {
-        let size = u64::from(self.pack.context.render.sprite_size);
-        let asked = (sprites.len() as u64).saturating_mul(size * size * 4);
+        let lookup = self.native_sprite_lookup();
+        let asked = lookup.pixel_bytes(sprites);
         if asked > MAX_SPRITE_PIXEL_BYTES {
             return Err(format!(
-                "{} sprites of {size} px are {asked} bytes, more than {MAX_SPRITE_PIXEL_BYTES} a call",
+                "{} sprites are {asked} bytes, more than {MAX_SPRITE_PIXEL_BYTES} a call",
                 sprites.len()
             ));
         }
-        Ok(self.native_sprite_lookup().pixels(sprites))
+        Ok(lookup.pixels(sprites))
     }
     /// For a client mod drawing a block's faces itself (a copycat drawing its material's, from
     /// `block_sprites`): the 0xRRGGBB colour a face of `state` with tint index `tint_index` is

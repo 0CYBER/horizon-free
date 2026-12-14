@@ -124,6 +124,19 @@ impl<'a> Lookup<'a> {
         Some(self.sprite(*layer))
     }
 
+    /// Total RGBA8 bytes [`Self::pixels`] would return for `sprites`, without uncompressing the
+    /// array pixel store.
+    pub fn pixel_bytes(&self, sprites: &[SpriteRef]) -> u64 {
+        let render = &self.context.render;
+        sprite_pixel_bytes(
+            render.pixels.len(),
+            &render.oversized_pixels,
+            render.sprite_size,
+            self.split,
+            sprites,
+        )
+    }
+
     /// Each sprite's pixels as the resources loaded them ([`sprite_pixels`]). The store is uncompressed once for
     /// the whole call, not per sprite.
     pub fn pixels(&self, sprites: &[SpriteRef]) -> Vec<Option<Vec<u8>>> {
@@ -133,6 +146,7 @@ impl<'a> Lookup<'a> {
         let render = &self.context.render;
         sprite_pixels(
             &render.pixels.get(),
+            &render.oversized_pixels,
             render.sprite_size,
             self.split,
             sprites,
@@ -283,12 +297,46 @@ fn affine(ab: &[[f32; 2]; 4], uv: &[[f32; 2]; 4]) -> Option<[f32; 6]> {
     None
 }
 
-/// Each sprite's RGBA8, rows top to bottom, `size` × `size` (every layer of the arrays has the same edge), from
-/// `pixels`: the block sprites' layers as `RenderAssets::pixels` holds them, one after another, `split` layers to an
-/// array (`Renderer::sprite_split`). An animated sprite's is the frame it starts on. None for a sprite past the
-/// layers `pixels` holds, all of them when it holds none (a server loads no pixels).
+/// Total RGBA8 bytes [`sprite_pixels`] would return for `sprites`, without reading `pixels`.
+pub fn sprite_pixel_bytes(
+    pixel_store_len: usize,
+    oversized: &std::collections::BTreeMap<u32, Vec<u8>>,
+    size: u32,
+    split: u32,
+    sprites: &[SpriteRef],
+) -> u64 {
+    let layer_bytes = u64::from(size)
+        .saturating_mul(u64::from(size))
+        .saturating_mul(4);
+    if layer_bytes == 0 || pixel_store_len == 0 {
+        return 0;
+    }
+    let layers = pixel_store_len as u64 / layer_bytes;
+    let split = split.max(1);
+    sprites.iter().fold(0u64, |total, sprite| {
+        let bytes = sprite
+            .array
+            .checked_mul(split)
+            .and_then(|base| base.checked_add(sprite.layer))
+            .filter(|&layer| u64::from(layer) < layers)
+            .map_or(0, |layer| {
+                oversized
+                    .get(&layer)
+                    .map_or(layer_bytes, |native| native.len() as u64)
+            });
+        total.saturating_add(bytes)
+    })
+}
+
+/// Each sprite's RGBA8, rows top to bottom: square at the sprite's native edge when it exceeded
+/// the array edge (`oversized`), otherwise `size` × `size` from `pixels` (the block sprites'
+/// layers as `RenderAssets::pixels` holds them, one after another, `split` layers to an array,
+/// `Renderer::sprite_split`). An animated sprite's is the frame it starts on. None for a sprite
+/// past the layers `pixels` holds, and for all of them when it holds none (a server loads no
+/// pixels).
 pub fn sprite_pixels(
     pixels: &[u8],
+    oversized: &std::collections::BTreeMap<u32, Vec<u8>>,
     size: u32,
     split: u32,
     sprites: &[SpriteRef],
@@ -302,10 +350,15 @@ pub fn sprite_pixels(
                 .checked_mul(split.max(1))?
                 .checked_add(sprite.layer)?;
             let start = (layer as usize).checked_mul(bytes)?;
-            (bytes > 0)
+            let slice = (bytes > 0)
                 .then(|| pixels.get(start..start.checked_add(bytes)?))
-                .flatten()
-                .map(<[u8]>::to_vec)
+                .flatten()?;
+            Some(
+                oversized
+                    .get(&layer)
+                    .cloned()
+                    .unwrap_or_else(|| slice.to_vec()),
+            )
         })
         .collect()
 }
@@ -324,16 +377,37 @@ mod tests {
             animated: false,
             cutout: false,
         };
-        let got = sprite_pixels(&pixels, 2, 2, &[at(0, 1), at(2, 0), at(1, 1), at(2, 1)]);
+        let empty = std::collections::BTreeMap::new();
+        let got = sprite_pixels(
+            &pixels,
+            &empty,
+            2,
+            2,
+            &[at(0, 1), at(2, 0), at(1, 1), at(2, 1)],
+        );
         assert_eq!(got[0], Some(vec![1; 16]));
         assert_eq!(got[1], Some(vec![4; 16]), "array 2 starts at layer 4");
         assert_eq!(got[2], Some(vec![3; 16]));
         assert_eq!(got[3], None, "past the last layer");
         // No renderer: one array holds every layer, and an array past it is none rather than an overflow.
-        let single = sprite_pixels(&pixels, 2, u32::MAX, &[at(0, 3), at(1, 0)]);
+        let single = sprite_pixels(&pixels, &empty, 2, u32::MAX, &[at(0, 3), at(1, 0)]);
         assert_eq!(single, [Some(vec![3; 16]), None]);
         // A server's store holds no pixels.
-        assert_eq!(sprite_pixels(&[], 16, 2, &[at(0, 0)]), [None]);
+        assert_eq!(sprite_pixels(&[], &empty, 16, 2, &[at(0, 0)]), [None]);
+
+        // An oversized layer returns its retained native pixels and counts its native byte size.
+        let native = vec![99; 4 * 4 * 4];
+        let oversized = std::collections::BTreeMap::from([(3, native.clone())]);
+        let mixed = [at(0, 1), at(1, 1), at(2, 1)];
+        assert_eq!(
+            sprite_pixels(&pixels, &oversized, 2, 2, &mixed),
+            [Some(vec![1; 16]), Some(native), None]
+        );
+        assert_eq!(
+            sprite_pixel_bytes(pixels.len(), &oversized, 2, 2, &mixed),
+            16 + 64
+        );
+        assert_eq!(sprite_pixel_bytes(0, &oversized, 2, 2, &mixed), 0);
     }
 
     #[test]

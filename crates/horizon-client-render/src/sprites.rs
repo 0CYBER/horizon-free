@@ -306,6 +306,10 @@ pub struct Sprites {
     /// Smallest native layer before array-size resampling.
     pub minimum_size: u32,
     pub pixels: Vec<u8>,
+    /// Native-resolution first frames (square RGBA8, at the layer's native longer side) retained by
+    /// [`Sprites::finish`] for layers whose native side exceeded [`Self::size`]. Empty when every
+    /// texture fits in the chosen array edge.
+    pub oversized_pixels: BTreeMap<u32, Vec<u8>>,
     pub layers: BTreeMap<String, u32>,
     pub animations: Vec<SpriteAnimation>,
     pub opaque: Vec<bool>,
@@ -717,13 +721,16 @@ impl Sprites {
         self.lay_out(false);
     }
     fn lay_out(&mut self, pixels: bool) {
+        let budget = TEXTURE_BUDGET.load(std::sync::atomic::Ordering::Relaxed);
+        self.lay_out_with_budget(pixels, budget);
+    }
+    fn lay_out_with_budget(&mut self, pixels: bool, budget: u64) {
         // Prefetched textures nothing inserted.
         self.ready = Default::default();
         self.ready_bytes = 0;
         let layers = self.native.len().max(1) as u64;
         let largest = self.native.iter().map(|n| n.0).max().unwrap_or(SPRITE_SIZE);
         self.minimum_size = self.native.iter().map(|n| n.0).min().unwrap_or(SPRITE_SIZE);
-        let budget = TEXTURE_BUDGET.load(std::sync::atomic::Ordering::Relaxed);
         let size = side_within_mipped(largest, layers, budget);
         if pixels {
             log::info!(
@@ -733,6 +740,7 @@ impl Sprites {
         }
         if !pixels {
             self.pixels = Vec::new();
+            self.oversized_pixels.clear();
             self.animations = Vec::new();
             self.pbr = Vec::new();
             self.size = size;
@@ -742,16 +750,31 @@ impl Sprites {
         let layer_bytes = size as usize * size as usize * 4;
         self.pixels.clear();
         self.pixels.reserve_exact(layer_count * layer_bytes);
+        self.oversized_pixels.clear();
         // Only the frame each layer shows first is made at the layers' size, streamed directly
-        // into `self.pixels` without intermediate per-layer allocations. Animations keep their
-        // frames as decoded (shared, not copied); the animator makes them at its own edge and
-        // charges what it builds first (`gfx::animate`).
+        // into `self.pixels` without intermediate per-layer allocations. Layers whose native edge
+        // exceeds the chosen array edge keep their native first frame in `self.oversized_pixels`
+        // for CPU pixel readback (`block_sprites::sprite_pixels`). Animations keep their frames as
+        // decoded (shared, not copied); the animator makes them at its own edge and charges what
+        // it builds first (`gfx::animate`).
         for (layer, (from, frames, initial)) in self.native.iter().enumerate() {
             let frame = &frames[*initial];
             match self.shapes.get(&(layer as u32)) {
-                Some(&[w, h]) => region_layer_into(frame, w, [0, 0, w, h], size, &mut self.pixels),
+                Some(&[w, h]) => {
+                    region_layer_into(frame, w, [0, 0, w, h], size, &mut self.pixels);
+                    if *from > size {
+                        let mut native = Vec::with_capacity(*from as usize * *from as usize * 4);
+                        region_layer_into(frame, w, [0, 0, w, h], *from, &mut native);
+                        self.oversized_pixels.insert(layer as u32, native);
+                    }
+                }
                 None if *from == size => self.pixels.extend_from_slice(frame),
-                None => resample_into(frame, *from, size, &mut self.pixels),
+                None => {
+                    resample_into(frame, *from, size, &mut self.pixels);
+                    if *from > size {
+                        self.oversized_pixels.insert(layer as u32, frame.clone());
+                    }
+                }
             }
         }
         for animation in &mut self.animations {
@@ -3234,6 +3257,121 @@ mod png_size_tests {
         assert!(
             error.to_string().contains("16385x16384 PNG is larger"),
             "{error}"
+        );
+    }
+
+    #[test]
+    fn oversized_sprites_retain_native_pixels_while_normal_packs_stay_unchanged() {
+        let oversized_32 = pattern(32, 32);
+        let normal_16 = pattern(16, 16);
+        let non_square_32x16 = pattern(32, 16);
+        let mut sprites = super::Sprites {
+            native: vec![
+                (32, std::sync::Arc::new(vec![oversized_32.clone()]), 0),
+                (16, std::sync::Arc::new(vec![normal_16.clone()]), 0),
+                (32, std::sync::Arc::new(vec![non_square_32x16.clone()]), 0),
+            ],
+            shapes: std::collections::HashMap::from([(2, [32, 16])]),
+            pbr: vec![[None, None]; 3],
+            ..Default::default()
+        };
+        let at = |layer| crate::block_sprites::SpriteRef {
+            array: 0,
+            layer,
+            animated: false,
+            cutout: false,
+        };
+
+        // Budget small enough that `side_within_mipped` chooses 16 px for 3 layers:
+        // 32x32 and 32x16 exceed the array edge, 16x16 fits.
+        sprites.lay_out_with_budget(true, 3 * 16 * 16 * 4 * 2);
+        assert_eq!(sprites.size, 16);
+        assert_eq!(sprites.pixels.len(), 3 * 16 * 16 * 4);
+        assert!(sprites.oversized_pixels.contains_key(&0));
+        assert!(!sprites.oversized_pixels.contains_key(&1));
+        assert!(sprites.oversized_pixels.contains_key(&2));
+
+        let req = [at(0), at(1), at(2)];
+        let got = crate::block_sprites::sprite_pixels(
+            &sprites.pixels,
+            &sprites.oversized_pixels,
+            sprites.size,
+            u32::MAX,
+            &req,
+        );
+        assert_eq!(got[0].as_deref(), Some(oversized_32.as_slice()));
+        assert_eq!(got[1].as_deref(), Some(normal_16.as_slice()));
+        let mut expected_non_square = Vec::new();
+        super::region_layer_into(
+            &non_square_32x16,
+            32,
+            [0, 0, 32, 16],
+            32,
+            &mut expected_non_square,
+        );
+        assert_eq!(got[2].as_deref(), Some(expected_non_square.as_slice()));
+        assert_eq!(
+            crate::block_sprites::sprite_pixel_bytes(
+                sprites.pixels.len(),
+                &sprites.oversized_pixels,
+                sprites.size,
+                u32::MAX,
+                &req,
+            ),
+            (32 * 32 * 4 + 16 * 16 * 4 + 32 * 32 * 4) as u64
+        );
+
+        // With enough budget, the array edge is 32 px: nothing is oversized and readback uses the
+        // array-edge squares.
+        sprites.lay_out_with_budget(true, super::DEFAULT_TEXTURE_BUDGET);
+        assert_eq!(sprites.size, 32);
+        assert!(sprites.oversized_pixels.is_empty());
+        let normal_pack = crate::block_sprites::sprite_pixels(
+            &sprites.pixels,
+            &sprites.oversized_pixels,
+            sprites.size,
+            u32::MAX,
+            &req,
+        );
+        assert_eq!(normal_pack[0].as_deref(), Some(oversized_32.as_slice()));
+        assert_eq!(normal_pack[1].as_ref().map(Vec::len), Some(32 * 32 * 4));
+        assert_eq!(
+            normal_pack[2].as_deref(),
+            Some(expected_non_square.as_slice())
+        );
+        assert_eq!(
+            crate::block_sprites::sprite_pixel_bytes(
+                sprites.pixels.len(),
+                &sprites.oversized_pixels,
+                sprites.size,
+                u32::MAX,
+                &req,
+            ),
+            (3 * 32 * 32 * 4) as u64
+        );
+
+        // Server / no-pixel layout drops retained oversized frames too.
+        sprites.lay_out_with_budget(false, 3 * 16 * 16 * 4 * 2);
+        assert!(sprites.oversized_pixels.is_empty());
+        assert_eq!(
+            crate::block_sprites::sprite_pixels(
+                &sprites.pixels,
+                &sprites.oversized_pixels,
+                sprites.size,
+                u32::MAX,
+                &[at(0)],
+            ),
+            [None]
+        );
+        assert_eq!(
+            crate::block_sprites::sprite_pixel_bytes(
+                sprites.pixels.len(),
+                &sprites.oversized_pixels,
+                sprites.size,
+                u32::MAX,
+                &[at(0)],
+            ),
+            0
         );
     }
 }
