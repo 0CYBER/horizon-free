@@ -1,0 +1,8 @@
+ids = [
+    "type:Axis",
+    "type:ShapeOp",
+    "type:ShapeRotation",
+    "type:VoxelShape",
+    "type:VoxelShapeError",
+]
+why = "Adds the mod-facing VoxelShape value type and vanilla's shape algebra (join, join_unoptimized, optimize, rotate, clip) along with VoxelShapeError and re-exported Axis, ShapeOp, and ShapeRotation (#22404)."

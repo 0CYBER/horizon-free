@@ -272,7 +272,7 @@ fn inside_blocks(
     match original {
         Some(original) if delta.length_squared() > 0.0 => {
             let mut at = from;
-            for axis in Axis::step_order(original) {
+            for axis in original.step_order() {
                 let step = delta.component(axis);
                 if step != 0.0 {
                     let positive = match axis {

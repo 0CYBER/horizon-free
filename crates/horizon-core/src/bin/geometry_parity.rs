@@ -281,7 +281,7 @@ fn main() -> io::Result<()> {
                     u8::from(a.closer_than(b, t)),
                     Direction::approximate_nearest(a) as u8
                 )?;
-                let order = Axis::step_order(a);
+                let order = a.step_order();
                 writeln!(
                     out,
                     "order {} {} {}",

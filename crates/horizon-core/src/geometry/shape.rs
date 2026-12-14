@@ -9,7 +9,9 @@ use std::sync::{Arc, OnceLock};
 mod create;
 mod face;
 mod join;
+mod rotate;
 pub use join::ShapeOp;
+pub use rotate::ShapeRotation;
 
 const ID_CHUNK_SIZE: u64 = 1 << 20;
 static NEXT_SINGLE_ID_CHUNK: AtomicU64 = AtomicU64::new(ID_CHUNK_SIZE);
@@ -555,7 +557,7 @@ impl VoxelShape {
             c.is_empty()
                 || c.len() > 1_048_577
                 || c.iter().any(|v| v.is_nan())
-                || c.windows(2).any(|p| p[0] >= p[1])
+                || c.windows(2).any(|p| p[0] > p[1])
         }) {
             return Err(ShapeError::InvalidCoordinates);
         }

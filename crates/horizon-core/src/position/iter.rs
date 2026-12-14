@@ -55,7 +55,7 @@ impl BlockBoxIter {
                     steps[i] = -1;
                 }
             }
-            let [first, second, third] = Axis::step_order(direction);
+            let [first, second, third] = direction.step_order();
             [third, second, first]
         } else {
             [Axis::X, Axis::Y, Axis::Z]

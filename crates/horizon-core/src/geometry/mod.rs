@@ -14,29 +14,27 @@ pub use movement::{
     block_floor_height, candidate_step_heights, entity_collision_bounds, resolve_shape_movement,
     resolve_step_movement, try_resolve_step_movement, try_resolve_step_movement_into,
 };
-pub use shape::{ShapeError, ShapeOp, VoxelShape};
+pub use shape::{ShapeError, ShapeOp, ShapeRotation, VoxelShape};
 pub use sweep::sweep_intersected_blocks;
 pub use traversal::{TraversalError, traverse_blocks};
 
 pub const COLLISION_EPSILON: f64 = 1.0e-7;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One of the three Cartesian coordinate axes (`Direction.Axis`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(usize)]
 pub enum Axis {
+    /// The east-west axis (`+X` is east).
     X,
+    /// The vertical axis (`+Y` is up).
     Y,
+    /// The north-south axis (`+Z` is south).
     Z,
 }
 
 impl Axis {
+    /// All three axes in `[X, Y, Z]` order.
     pub const ALL: [Self; 3] = [Self::X, Self::Y, Self::Z];
-    pub fn step_order(movement: Vec3) -> [Self; 3] {
-        if movement.x.abs() < movement.z.abs() {
-            [Self::Y, Self::Z, Self::X]
-        } else {
-            [Self::Y, Self::X, Self::Z]
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -113,6 +111,13 @@ impl PartialEq for Vec3 {
 }
 impl Vec3 {
     pub const ZERO: Self = Self::new(0.0, 0.0, 0.0);
+    pub fn step_order(self) -> [Axis; 3] {
+        if self.x.abs() < self.z.abs() {
+            [Axis::Y, Axis::Z, Axis::X]
+        } else {
+            [Axis::Y, Axis::X, Axis::Z]
+        }
+    }
     #[inline]
     pub const fn new(x: f64, y: f64, z: f64) -> Self {
         Self { x, y, z }

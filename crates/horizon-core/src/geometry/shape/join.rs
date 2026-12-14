@@ -1,21 +1,30 @@
 use super::{ShapeError, VoxelShape, not_less, volume};
 use crate::geometry::{Axis, COLLISION_EPSILON};
 
-/// A four-bit truth table, indexed as (first << 1) | second.
-/// True for two empty cells would describe an unbounded volume, which vanilla
-/// rejects for shape joins. Typed errors preserve that rejection here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A four-bit boolean truth table (`BooleanOp`), indexed as `(first << 1) | second`.
+///
+/// Operations that evaluate to `true` for two empty cells would describe an
+/// unbounded volume, which vanilla rejects for shape joins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeOp(u8);
 impl ShapeOp {
+    /// Always empty (`false`).
     pub const FALSE: Self = Self(0);
+    /// Intersection: cells occupied in both shapes.
     pub const AND: Self = Self(8);
+    /// Union: cells occupied in either shape.
     pub const OR: Self = Self(14);
+    /// Symmetric difference: cells occupied in exactly one shape.
     pub const XOR: Self = Self(6);
+    /// Difference: cells occupied in the first shape and not the second.
     pub const ONLY_FIRST: Self = Self(4);
+    /// Reverse difference: cells occupied in the second shape and not the first.
     pub const ONLY_SECOND: Self = Self(2);
+    /// Builds an operation from its low four truth-table bits.
     pub const fn from_truth_table(bits: u8) -> Self {
         Self(bits & 15)
     }
+    /// Evaluates the truth table for a cell's occupancy in the first and second shapes.
     pub const fn apply(self, first: bool, second: bool) -> bool {
         self.0 & (1 << ((first as u8) * 2 + second as u8)) != 0
     }

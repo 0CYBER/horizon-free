@@ -27,3 +27,4 @@ pub(crate) mod poi_types;
 pub(crate) mod rail_shape;
 pub(crate) mod types;
 pub(crate) mod unresolved_fluid;
+pub(crate) mod voxel_shape;
