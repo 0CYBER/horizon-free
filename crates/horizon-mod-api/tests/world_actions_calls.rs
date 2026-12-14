@@ -7,7 +7,8 @@
 mod no_hooks;
 
 use mod_api::{
-    Direction, InteractionResult, ItemStack, LevelRef, ServerHost, StructureRefusal, UseRefusal,
+    Direction, InteractionResult, ItemStack, LevelRef, PlaceFeatureRefusal, ServerHost,
+    StructureRefusal, UseRefusal,
 };
 
 /// Never run: it only has to compile, as a mod's code does.
@@ -15,6 +16,10 @@ use mod_api::{
 fn a_mod_calls_each_one(host: &mut dyn ServerHost, level: LevelRef, stack: ItemStack) {
     let _: Result<bool, StructureRefusal> =
         level.generate_structure(host, [0, 64, 0], "minecraft:shipwreck");
+    let _: Result<bool, PlaceFeatureRefusal> =
+        level.place_feature(host, "minecraft:oak", [0, 64, 0]);
+    let _: Result<bool, PlaceFeatureRefusal> =
+        level.place_placed_feature(host, "minecraft:oak_checked", [0, 64, 0]);
     let _: Result<InteractionResult, UseRefusal> =
         level.use_item_on_block(host, [0, 64, 0], stack, Direction::Up);
 }

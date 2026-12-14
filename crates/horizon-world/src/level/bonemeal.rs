@@ -143,6 +143,28 @@ impl Behaviours {
                 .place_configured_feature_with_entities(name, pos),
         )
     }
+    /// Direct `PlacedFeature.place` at `pos` with the level random (no top
+    /// feature). Returns the outcome (`Placed`, `UnknownFeature`, or
+    /// `BiomeFilter`) and any entities it added (`level.addFreshEntity`) as NBT.
+    pub fn place_placed_feature<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        name: &str,
+        pos: BlockPos,
+    ) -> (
+        crate::worldgen::live::PlacedFeatureOutcome,
+        Vec<horizon_core::nbt::Compound>,
+    ) {
+        if self.live_features().and_then(|f| f.placed(name)).is_none() {
+            return (
+                crate::worldgen::live::PlacedFeatureOutcome::UnknownFeature,
+                Vec::new(),
+            );
+        }
+        self.sim(level, ticks)
+            .place_placed_feature_outcome(name, pos)
+    }
     /// `/place feature` with an inline feature value (`json`): decoded by the
     /// feature codec, then placed as `place_feature` places a named one.
     /// `None` when the value does not decode or features are unavailable.

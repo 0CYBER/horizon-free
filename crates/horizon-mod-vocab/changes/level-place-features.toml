@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::place_feature", "handle:LevelRef::place_placed_feature", "type:PlaceFeatureRefusal"]
+why = "Lets server mods place configured features (`worldgen/configured_feature`) and placed features (`worldgen/placed_feature`) by registry id at a block position, matching `/place feature` loaded-ring checks and vanilla direct `PlacedFeature.place` modifier order, with structured refusals including `BiomeFilter` when direct placement reaches a biome filter without a top feature."
+migrate = "Additive. Match `PlaceFeatureRefusal` on errors; pass a namespaced feature id."

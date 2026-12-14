@@ -1,0 +1,4 @@
+# Server mod LevelRef::place_feature and LevelRef::place_placed_feature tests.
+horizon-client game::native_place_feature::tests::place_feature_places_tree_and_leaves_stone_untouched_when_no_room lib daily resources
+horizon-client game::native_place_feature::tests::place_feature_refuses_stale_not_in_place_not_loaded_and_unknown lib daily resources
+horizon-client game::native_place_feature::tests::place_placed_feature_places_without_biome_filter_and_refuses_biome_filter lib daily resources

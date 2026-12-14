@@ -25,6 +25,17 @@ use std::{
 
 type Cache<T> = Mutex<HashMap<String, Option<Arc<T>>>>;
 
+/// Outcome of direct `PlacedFeature.place` (without a biome-checked top feature).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacedFeatureOutcome {
+    /// The placed feature ran; the bool is whether any placement succeeded.
+    Placed(bool),
+    /// No placed feature of that id is installed in the world's feature catalog.
+    UnknownFeature,
+    /// Evaluation reached a `minecraft:biome` filter without a top feature.
+    BiomeFilter,
+}
+
 pub struct LiveFeatures {
     data: Arc<GeneratorData>,
     catalog: FeatureCatalog,
@@ -431,14 +442,34 @@ impl LiveFeatures {
     where
         W::Error: std::fmt::Display,
     {
+        matches!(
+            self.place_placed_outcome(name, world, random, origin),
+            PlacedFeatureOutcome::Placed(true)
+        )
+    }
+    /// Direct `PlacedFeature.place` (modifiers depth-first, no top feature),
+    /// distinguishing an unknown id and a reached `minecraft:biome` filter.
+    pub fn place_placed_outcome<W: FeatureWorld + PlacementContext>(
+        &self,
+        name: &str,
+        world: &mut W,
+        random: &mut impl RandomSource,
+        origin: [i32; 3],
+    ) -> PlacedFeatureOutcome
+    where
+        W::Error: std::fmt::Display,
+    {
         let Some(feature) = self.placed(name) else {
-            return false;
+            return PlacedFeatureOutcome::UnknownFeature;
         };
         match feature.place(world, random, origin, self.blocks) {
-            Ok(placed) => placed,
+            Ok(placed) => PlacedFeatureOutcome::Placed(placed),
+            Err(super::feature_graph::FeatureExecutionError::Query(
+                super::placement::PlacementQueryError::MissingTopFeature,
+            )) => PlacedFeatureOutcome::BiomeFilter,
             Err(e) => {
                 eprintln!("Horizon: placing {name} failed: {e}");
-                false
+                PlacedFeatureOutcome::Placed(false)
             }
         }
     }

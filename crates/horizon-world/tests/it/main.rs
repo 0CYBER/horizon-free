@@ -24,6 +24,7 @@ mod material_rule_specialization;
 mod material_stage;
 mod movement_properties;
 mod native_load_hooks;
+mod placed_feature_direct;
 mod placement_bounds;
 mod placement_queries;
 mod processor_bounds;

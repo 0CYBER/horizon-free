@@ -4,6 +4,7 @@ use crate::{heightmap::HeightmapType, worldgen::anchor::WorldGenerationContext};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PlacementQueryError {
     Unavailable,
+    MissingTopFeature,
     WorkLimit,
     Failed(String),
 }
@@ -12,6 +13,7 @@ impl std::fmt::Display for PlacementQueryError {
         match self {
             Self::WorkLimit => f.write_str("predicate work limit exceeded"),
             Self::Unavailable => f.write_str("placement world query is unavailable"),
+            Self::MissingTopFeature => f.write_str("biome filter requires a top feature"),
             Self::Failed(message) => f.write_str(message),
         }
     }

@@ -326,6 +326,38 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         })
         .0
     }
+    /// Direct `PlacedFeature.place(level, generator, level.random, pos)` with
+    /// no top feature, returning the full outcome and any spawned entities.
+    pub(crate) fn place_placed_feature_outcome(
+        &mut self,
+        name: &str,
+        pos: BlockPos,
+    ) -> (
+        crate::worldgen::live::PlacedFeatureOutcome,
+        Vec<horizon_core::nbt::Compound>,
+    ) {
+        use crate::worldgen::live::PlacedFeatureOutcome;
+        let b = self.b;
+        let Some(features) = b.live_features() else {
+            return (PlacedFeatureOutcome::UnknownFeature, Vec::new());
+        };
+        let mut random = self.random().clone();
+        let (outcome, cells, entities) = {
+            let mut world = LevelFeatureWorld {
+                sim: self,
+                features: &features,
+                entities: Vec::new(),
+                placed: Vec::new(),
+            };
+            let outcome =
+                features.place_placed_outcome(name, &mut world, &mut random, [pos.x, pos.y, pos.z]);
+            (outcome, world.placed, world.entities)
+        };
+        *self.random() = random;
+        let placed = matches!(outcome, PlacedFeatureOutcome::Placed(true));
+        self.structure_grew(pos, placed, &cells);
+        (outcome, entities)
+    }
     /// One feature on the live level, drawing from a copy of the level random
     /// that replaces it after; `structure_grow` hears what changed.
     fn place_live_feature(
