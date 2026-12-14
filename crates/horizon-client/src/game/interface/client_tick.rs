@@ -20,12 +20,23 @@ impl Game<'_> {
         if self.screen == Screen::Creative {
             self.refresh_creative_tabs();
             // CreativeModeInventoryScreen.containerTick: a player without
-            // infinite materials gets the survival inventory instead.
-            if !self.creative {
+            // infinite materials (`Player.hasInfiniteMaterials`, the
+            // `instabuild` ability, from an abilities-only change as much as
+            // a mode change) gets the survival inventory instead. Under a
+            // prompt the creative screen is not the current screen in
+            // vanilla either, so its tick waits until the prompt closes.
+            if !self.instabuild() && !self.prompt_open() {
                 // The carried stack lives in `inventoryMenu` and stays on the
                 // cursor; no `removed` on a client player.
                 self.set_screen(Screen::Inventory);
             }
+        } else if self.bare_inventory_open() && self.instabuild() {
+            // InventoryScreen.containerTick: a player who gained infinite
+            // materials keeps an inventory, the creative one. Container,
+            // station and mount screens share `Screen::Inventory` in
+            // Horizon but are not `InventoryScreen` in vanilla, so only
+            // the bare survival inventory swaps.
+            self.enter_creative_screen();
         }
         Ok(())
     }

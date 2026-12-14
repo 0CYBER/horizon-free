@@ -1,0 +1,6 @@
+# Creative and survival inventory swaps when `abilities.instabuild` changes without a mode change (never for a container/station screen sharing `Screen::Inventory`), and the carried stack a full inventory cannot take on entering creative.
+horizon-client game::game_mode::tests::losing_instabuild_without_a_mode_change_swaps_the_creative_screen_out lib daily resources
+horizon-client game::game_mode::tests::gaining_instabuild_without_a_mode_change_swaps_the_survival_inventory_to_creative lib daily resources
+horizon-client game::game_mode::tests::entering_creative_drops_the_carried_stack_a_full_inventory_cannot_take lib daily resources
+horizon-client game::game_mode::tests::instabuild_tick_keeps_container_and_station_screens lib daily resources
+horizon-client game::game_mode::tests::prompt_over_inventory_defers_the_instabuild_swap lib daily resources

@@ -55,10 +55,13 @@ pub(super) fn projectile_predicate_supported(tag: &horizon_core::nbt::Tag) -> bo
 /// stays in a menu. `CreativeModeInventoryScreen.containerTick` is the way
 /// back: without infinite materials, in any mode (spectator included), the
 /// creative screen is replaced by the survival one. Vanilla has no other
-/// branch: a spectator's open survival inventory stays open.
-fn inventory_after_mode(screen: Screen, creative: bool) -> Screen {
+/// branch: a spectator's open survival inventory stays open. Only the bare
+/// survival inventory swaps: Horizon also draws container, station and
+/// mount screens on `Screen::Inventory`, and vanilla's other screens never
+/// swap (`bare_inventory` is that distinction).
+fn inventory_after_mode(screen: Screen, creative: bool, bare_inventory: bool) -> Screen {
     match screen {
-        Screen::Inventory if creative => Screen::Creative,
+        Screen::Inventory if creative && bare_inventory => Screen::Creative,
         Screen::Creative if !creative => Screen::Inventory,
         _ => screen,
     }
@@ -78,23 +81,57 @@ impl Game<'_> {
     /// `InventoryScreen.containerTick` and `CreativeModeInventoryScreen.containerTick`
     /// on a mode change: the inventory the player has open follows the mode.
     fn mode_changed_under_inventory(&mut self) {
+        // A prompt over the inventory is the current screen in vanilla
+        // (`Gui.setScreen` replaced it), so no inventory tick runs under
+        // it; the tick swap catches up once the prompt is answered.
+        if self.prompt_open() {
+            return;
+        }
         let from = self.screen;
-        match inventory_after_mode(from, self.creative) {
-            Screen::Creative => {
-                if let Some(c) = self.carried.take() {
-                    let _ = self.add_stack_to_inventory(c);
-                }
-                self.screen = Screen::Creative;
-                self.refresh_creative_tabs();
-                self.creative_screen.reopen();
-                self.refresh_saved_hotbars();
-            }
+        match inventory_after_mode(from, self.creative, self.bare_inventory_open()) {
+            Screen::Creative => self.enter_creative_screen(),
             // `ItemPickerMenu` and the new `InventoryScreen` share
             // `player.inventoryMenu`, and `removed` does nothing on a client
             // player: the carried stack stays on the cursor.
             next if next != from => self.set_screen(next),
             _ => {}
         }
+    }
+
+    /// `InventoryScreen.containerTick`'s swap and the mode change's: the
+    /// survival inventory left behind becomes the creative one, its carried
+    /// stack put away first, as the creative screen's constructor ran. The
+    /// swap goes through `set_screen`, so a mod may cancel it or open its
+    /// own screen instead; only a creative screen that actually opens puts
+    /// the carried stack away, and what the inventory cannot take drops
+    /// (`Inventory.placeItemBackInInventory`, via `give_or_drop`).
+    pub(super) fn enter_creative_screen(&mut self) {
+        self.set_screen(Screen::Creative);
+        if self.screen != Screen::Creative {
+            return;
+        }
+        if let Some(c) = self.carried.take() {
+            self.give_or_drop(c);
+        }
+        self.refresh_creative_tabs();
+        self.creative_screen.reopen();
+        self.refresh_saved_hotbars();
+    }
+
+    /// The bare survival `InventoryScreen` is open: no chest, station, mount
+    /// or crafting-table menu drawn on the same `Screen` (their side state
+    /// is what `screen_label` tells those apart by, and a 3×3 crafting grid
+    /// is a crafting table's), and no prompt over it (a prompt is the
+    /// current screen in vanilla, so the covered inventory never ticks).
+    /// Only its `containerTick` swaps to the creative screen in vanilla;
+    /// the container screens' ticks do not.
+    pub(super) fn bare_inventory_open(&self) -> bool {
+        self.screen == Screen::Inventory
+            && self.station.is_none()
+            && self.container.is_none()
+            && !self.mount_active()
+            && self.craft_size != 3
+            && !self.prompt_open()
     }
 
     pub(in crate::game) fn spectator(&self) -> bool {
@@ -446,23 +483,27 @@ mod tests {
     /// screen is left where it is.
     #[test]
     fn a_survival_inventory_becomes_the_creative_one() {
-        assert!(inventory_after_mode(Screen::Inventory, true) == Screen::Creative);
-        let stays = inventory_after_mode(Screen::Inventory, false);
+        assert!(inventory_after_mode(Screen::Inventory, true, true) == Screen::Creative);
+        let stays = inventory_after_mode(Screen::Inventory, false, true);
         assert!(stays == Screen::Inventory, "survival keeps its inventory");
+        // A container/station/mount screen drawn on `Screen::Inventory` is
+        // not `InventoryScreen`: it never swaps.
+        let covered = inventory_after_mode(Screen::Inventory, true, false);
+        assert!(covered == Screen::Inventory, "a covered inventory stays");
         // Vanilla's only branch is `hasInfiniteMaterials`: a spectator's open
         // inventory stays open.
         // `CreativeModeInventoryScreen.containerTick`: no infinite materials
         // replaces the creative screen with the survival one, spectator
         // included; infinite materials keep it.
-        assert!(inventory_after_mode(Screen::Creative, false) == Screen::Inventory);
-        assert!(inventory_after_mode(Screen::Creative, true) == Screen::Creative);
+        assert!(inventory_after_mode(Screen::Creative, false, true) == Screen::Inventory);
+        assert!(inventory_after_mode(Screen::Creative, true, true) == Screen::Creative);
         for screen in [
             Screen::Playing,
             Screen::Paused,
             Screen::Stats,
             Screen::Advancements,
         ] {
-            assert!(inventory_after_mode(screen, true) == screen);
+            assert!(inventory_after_mode(screen, true, true) == screen);
         }
     }
 
@@ -528,6 +569,176 @@ mod tests {
         let _ = game.tick();
         assert!(game.screen == Screen::Inventory);
         assert_eq!(game.carried.as_ref().map(|c| c.count), Some(3));
+    }
+
+    /// `CreativeModeInventoryScreen.containerTick` keys on
+    /// `Player.hasInfiniteMaterials` (`abilities.instabuild`), not the mode:
+    /// losing it with the mode still creative swaps the screen out on the
+    /// next tick, and keeping it keeps the creative screen.
+    #[test]
+    #[ignore = "daily"]
+    fn losing_instabuild_without_a_mode_change_swaps_the_creative_screen_out() {
+        use horizon_client::lan::abilities::PlayerAbilities;
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        game.screen = Screen::Creative;
+        game.creative = true;
+        let mut abilities = PlayerAbilities::default();
+        abilities.update_for_mode(1);
+        game.acting_abilities = Some(abilities);
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Creative,
+            "instabuild keeps the screen"
+        );
+        game.acting_abilities.as_mut().unwrap().instabuild = false;
+        let _ = game.tick();
+        assert!(game.screen == Screen::Inventory);
+    }
+
+    /// `InventoryScreen.containerTick`: gaining infinite materials with the
+    /// mode still survival swaps the open survival inventory to the creative
+    /// one on the next tick.
+    #[test]
+    #[ignore = "daily"]
+    fn gaining_instabuild_without_a_mode_change_swaps_the_survival_inventory_to_creative() {
+        use horizon_client::lan::abilities::PlayerAbilities;
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        game.screen = Screen::Inventory;
+        game.creative = false;
+        let _ = game.tick();
+        assert!(game.screen == Screen::Inventory, "no instabuild, no swap");
+        let mut abilities = PlayerAbilities::default();
+        abilities.update_for_mode(1);
+        game.acting_abilities = Some(abilities);
+        let _ = game.tick();
+        assert!(game.screen == Screen::Creative);
+    }
+
+    /// Horizon draws container and station screens on `Screen::Inventory`,
+    /// but vanilla's swap lives in `InventoryScreen.containerTick` alone:
+    /// gaining infinite materials with one of those screens open keeps it
+    /// across the tick, and only the bare survival inventory swaps.
+    #[test]
+    #[ignore = "daily"]
+    fn instabuild_tick_keeps_container_and_station_screens() {
+        use crate::game::stations::{Kind, Station};
+        use horizon_client::lan::abilities::PlayerAbilities;
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        game.screen = Screen::Inventory;
+        game.creative = false;
+        let mut abilities = PlayerAbilities::default();
+        abilities.update_for_mode(1);
+        game.acting_abilities = Some(abilities);
+        game.container = Some((0, 64, 0));
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Inventory,
+            "a container screen is not the survival inventory"
+        );
+        game.container = None;
+        game.station = Some(Station::new_kind(Kind::Anvil, [0, 64, 0]));
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Inventory,
+            "a station screen is not the survival inventory"
+        );
+        game.station = None;
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Creative,
+            "the bare inventory swaps once nothing covers it"
+        );
+    }
+
+    /// A prompt over the inventory is the current screen in vanilla, so
+    /// neither inventory's tick runs under it: an instabuild flip while a
+    /// prompt covers the bare inventory (or the creative screen) swaps
+    /// nothing, and the swap happens on the tick after the prompt closes.
+    #[test]
+    #[ignore = "daily"]
+    fn prompt_over_inventory_defers_the_instabuild_swap() {
+        use horizon_client::lan::abilities::PlayerAbilities;
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
+        game.screen = Screen::Inventory;
+        game.creative = false;
+        let mut abilities = PlayerAbilities::default();
+        abilities.update_for_mode(1);
+        game.acting_abilities = Some(abilities);
+        game.link_prompt = Some("https://example.invalid/".into());
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Inventory,
+            "no swap under a prompt"
+        );
+        game.link_prompt = None;
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Creative,
+            "the bare inventory swaps once the prompt closes"
+        );
+        game.acting_abilities.as_mut().unwrap().instabuild = false;
+        game.link_prompt = Some("https://example.invalid/".into());
+        let _ = game.tick();
+        assert!(
+            game.screen == Screen::Creative,
+            "no swap back under a prompt"
+        );
+        game.link_prompt = None;
+        let _ = game.tick();
+        assert!(game.screen == Screen::Inventory);
+    }
+
+    /// Entering the creative screen puts the carried stack away; what a
+    /// full inventory cannot take drops into the world
+    /// (`Inventory.placeItemBackInInventory`) instead of vanishing.
+    #[test]
+    #[ignore = "daily"]
+    fn entering_creative_drops_the_carried_stack_a_full_inventory_cannot_take() {
+        use horizon_client::items::ItemStack;
+        let stack = |item: &str, count: u32| ItemStack {
+            stack_id: horizon_core::provenance::StackId::NONE,
+            item: item.into(),
+            count,
+            damage: 0,
+            extra: None,
+        };
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.player = Some(
+            horizon_client::motion::PlayerMotion::new(
+                game.motion,
+                horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+            )
+            .unwrap(),
+        );
+        game.screen = Screen::Inventory;
+        for slot in game.inventory.iter_mut() {
+            *slot = Some(stack("minecraft:stone", 64));
+        }
+        game.offhand = Some(stack("minecraft:stone", 64));
+        game.carried = Some(stack("minecraft:diamond", 3));
+        let dropped_before = game.dropped.len();
+        game.enter_creative_screen();
+        assert!(game.screen == Screen::Creative);
+        assert!(game.carried.is_none(), "the cursor stack is put away");
+        assert_eq!(
+            game.dropped.len(),
+            dropped_before + 1,
+            "the remainder drops"
+        );
+        let dropped = game.dropped.last().expect("a dropped stack");
+        assert_eq!(
+            (&*dropped.stack.item, dropped.stack.count),
+            ("minecraft:diamond", 3)
+        );
     }
 
     #[test]
