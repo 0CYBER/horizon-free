@@ -98,6 +98,14 @@ impl Config {
         if self.instance >= 4096 {
             return Err("antidupe.instance must be from 0 to 4095".into());
         }
+        // No operator's level is above 4 (the console included), so a higher
+        // `alert_level` would register `/antidupe` and the in-game alerts for
+        // nobody: refuse it instead of starting silently unreachable.
+        if self.alert_level > 4 {
+            return Err("antidupe.alert_level is a permission level from 0 to 4 \
+                 (use alerts = false to keep alerts out of chat)"
+                .into());
+        }
         if self.flush_ms == 0 {
             return Err("antidupe.flush_ms must be above zero".into());
         }

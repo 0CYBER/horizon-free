@@ -146,6 +146,7 @@ fn config_validation_and_disabled_loader_do_not_touch_disk() {
     for (section, message) in [
         ("mode = \"enforce\"", "use \"alert\""),
         ("instance = 4096", "0 to 4095"),
+        ("alert_level = 5", "0 to 4"),
         ("unknown = true", "unknown field"),
         ("flush_ms = 0", "above zero"),
         ("log = \"../outside.log\"", "inside the server folder"),
@@ -155,6 +156,13 @@ fn config_validation_and_disabled_loader_do_not_touch_disk() {
             &scratch.world(),
         );
         assert!(matches!(loaded, Loaded::Error(err) if err.contains(message)));
+    }
+    for level in [0, 4] {
+        let parsed = parse_section(&format!(
+            "[antidupe]\nenabled = true\nalert_level = {level}"
+        ))
+        .unwrap();
+        assert_eq!(parsed.alert_level, level);
     }
     assert_eq!(fs::read_dir(&scratch.0).unwrap().count(), 0);
 }
