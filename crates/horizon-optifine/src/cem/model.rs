@@ -50,6 +50,10 @@ pub struct Bone {
     /// The `attachments` this declaring bone carries: an item anchor's name and its offset,
     /// flipped on this bone's inverted axes (EMF's `EMFPartData.getAttachments`).
     pub attachments: Vec<(String, [f32; 3])>,
+    /// `texture`: the resource path (`assets/minecraft/textures/entity/sheep/sheep_wool.png`)
+    /// this bone and the bones below it draw with instead of the model's, until one names its
+    /// own (EMF's `EMFModelPartCustom.textureOverride`).
+    pub texture: Option<String>,
     pub quads: Vec<Quad>,
     pub children: Vec<Bone>,
 }
@@ -75,7 +79,7 @@ pub struct EntityModel {
     pub texture: Option<String>,
     pub parts: Vec<PartModel>,
     /// What was left out and why: entries whose `.jpm` is missing or broken, a `baseId` naming
-    /// no model, what is past the limits, per-part textures and sprites (not drawn yet).
+    /// no model, what is past the limits, `sprites` (not drawn yet).
     pub warnings: Vec<String>,
 }
 
@@ -133,11 +137,13 @@ impl Def for Layers {
 /// kept one more for a number or boolean. On top of that every string read or copied out of the
 /// files (part names, ids, animation targets and expressions, axes, numbers written as text)
 /// costs one per started 64 bytes, each time. `cut`: something was left out for want of them;
-/// `unread`: a part or submodel has a texture or sprites of its own.
+/// `unread`: a part or submodel has `sprites` of its own.
 struct Bake {
     left: usize,
     cut: bool,
     unread: bool,
+    /// The `.jem`'s path, which a bone's `texture` is relative to.
+    path: String,
 }
 impl Bake {
     /// Takes `cost`; when less is left, takes the rest, notes the cut and says false.
@@ -179,6 +185,7 @@ pub fn parse_jem(
         left: MAX_NODES,
         cut: false,
         unread: false,
+        path: path.to_owned(),
     };
     let size = size2(root.get("textureSize"), &mut bake).unwrap_or(DEFAULT_TEXTURE_SIZE);
     let texture = root
@@ -274,9 +281,8 @@ pub fn parse_jem(
         ));
     }
     if bake.unread {
-        out.warnings.push(format!(
-            "{path}: per-part textures and sprites aren't drawn yet"
-        ));
+        out.warnings
+            .push(format!("{path}: per-part sprites aren't drawn yet"));
     }
     Ok(out)
 }
@@ -403,7 +409,8 @@ fn size2(v: Option<&Json>, bake: &mut Bake) -> Option<[f32; 2]> {
 /// it pays for the walk of its keys; its strings, boxes and submodels what [`Bake`] says.
 fn bone(def: &(impl Def + ?Sized), size: [f32; 2], bake: &mut Bake) -> Bone {
     bake.left -= 1;
-    bake.unread |= def.key("texture").is_some() || def.key("sprites").is_some();
+    bake.unread |= def.key("sprites").is_some();
+    let own_texture = string(def.key("texture"), bake).map(str::to_owned);
     let axes = string(def.key("invertAxis"), bake).unwrap_or("");
     let invert = [axes.contains('x'), axes.contains('y'), axes.contains('z')];
     let sign = |i: usize| if invert[i] { -1.0 } else { 1.0 };
@@ -448,6 +455,7 @@ fn bone(def: &(impl Def + ?Sized), size: [f32; 2], bake: &mut Bake) -> Bone {
         rotation: std::array::from_fn(|i| sign(i) * rotate[i].to_radians()),
         scale,
         attachments,
+        texture: own_texture.and_then(|t| texture(&bake.path, &t)),
         ..Bone::default()
     };
     let shape = Shape {
@@ -1354,14 +1362,28 @@ mod tests {
     }
 
     #[test]
-    fn unread_keys_are_named_once() {
+    fn sprites_are_named_once_and_part_textures_are_read() {
         let model = parse(
-            r#"{"models": [{"part": "head", "texture": "a"}, {"part": "body", "sprites": []}]}"#,
+            r#"{"models": [{"part": "head", "sprites": []}, {"part": "body", "sprites": []}]}"#,
         );
         assert_eq!(model.warnings.len(), 1);
-        assert!(model.warnings[0].contains("textures and sprites"));
-        let model = parse(r#"{"models": [{"part": "head", "submodels": [{"texture": "a"}]}]}"#);
-        assert_eq!(model.warnings.len(), 1);
-        assert!(model.warnings[0].contains("textures and sprites"));
+        assert!(model.warnings[0].contains("sprites"));
+        // A part's and a submodel's own textures, resolved like the model's; none below
+        // them is left None (the drawing side carries a texture down).
+        let model = parse(
+            r#"{"models": [{"part": "body", "texture": "textures/entity/sheep/sheep_wool.png",
+                "submodels": [{"id": "fringe"}, {"id": "horns", "texture": "horns"}]}]}"#,
+        );
+        assert!(model.warnings.is_empty(), "{:?}", model.warnings);
+        let body = &model.parts[0].bone;
+        assert_eq!(
+            body.texture.as_deref(),
+            Some("assets/minecraft/textures/entity/sheep/sheep_wool.png")
+        );
+        assert_eq!(body.children[0].texture, None);
+        assert_eq!(
+            body.children[1].texture.as_deref(),
+            Some("assets/minecraft/optifine/cem/horns.png")
+        );
     }
 }

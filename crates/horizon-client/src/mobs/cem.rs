@@ -57,6 +57,14 @@ pub struct CemLayer {
     /// The `attachments` the pack's bones declare, by the bone's `cem#<n>` name: the item
     /// anchors a renderer looks up (`right_handheld_item`, `left_handheld_item`, `fox_item`).
     pub anchors: Vec<(String, String, [f32; 3])>,
+    /// The bones that name a `texture` of their own, by their `cem#<n>` name, with the
+    /// atlas name of that texture: each draws it, and so do the bones below it up to one
+    /// naming another (EMF's `textureOverride`).
+    pub part_textures: Vec<(String, String)>,
+    /// Whether this is another layer's `.jem` taken for its geometry only (the cat's collar
+    /// from `cat`): an overlay on that model, which keeps the layer's own texture and leaves
+    /// the bones with a texture of their own out.
+    pub borrowed: bool,
     /// The packs' pre-1.21.5 textures this layer paints with, by the vanilla texture they
     /// stand for without its climate ([`legacy_stem`]): `entity/cow/mooshroom_red`
     /// is drawn as `entity/cow/red_mooshroom`.
@@ -183,8 +191,10 @@ impl CemModels {
                 .any(|k| layer_suffix(k) == layer_suffix(&key))
             {
                 layer.texture = None;
+                layer.borrowed = true;
                 for (_, variant) in &mut layer.variants.layers {
                     variant.texture = None;
+                    variant.borrowed = true;
                 }
             } else if key == layer_key(name) {
                 own.insert(key.clone(), (name, path));
@@ -765,6 +775,7 @@ impl CemLayer {
         let mut count = 0;
         let mut ids = HashMap::new();
         let mut anchors = Vec::new();
+        let mut part_textures = Vec::new();
         // The vanilla nodes this file names, resolved before any is replaced: what a
         // replaced node's own children are measured against (an entry can name a part below
         // one an earlier entry replaced). The same resolution an entry's own target takes,
@@ -791,7 +802,13 @@ impl CemLayer {
             } else {
                 p.part.clone()
             };
-            let bone = part(&p.bone, &mut count, &mut ids, &mut anchors);
+            let bone = part(
+                &p.bone,
+                &mut count,
+                &mut ids,
+                &mut anchors,
+                &mut part_textures,
+            );
             let Some(node) = find_mut(&mut out, &target) else {
                 log::warn!("Horizon: custom entity model {name}: no part {}", p.part);
                 continue;
@@ -821,6 +838,8 @@ impl CemLayer {
             animation,
             texture: jem.texture.as_deref().and_then(atlas_name),
             anchors,
+            part_textures,
+            borrowed: false,
             legacy: Vec::new(),
             variants: Variants::default(),
         }
@@ -932,6 +951,8 @@ impl Legacy {
                     animation: None,
                     texture: None,
                     anchors: Vec::new(),
+                    part_textures: Vec::new(),
+                    borrowed: false,
                     legacy: Vec::new(),
                     variants: Variants::default(),
                 },
@@ -1010,11 +1031,15 @@ fn part(
     count: &mut usize,
     ids: &mut HashMap<String, String>,
     anchors: &mut Vec<(String, String, [f32; 3])>,
+    textures: &mut Vec<(String, String)>,
 ) -> Part {
     let name = format!("cem#{count}");
     *count += 1;
     if let Some(id) = &bone.id {
         ids.insert(name.clone(), id.clone());
+    }
+    if let Some(texture) = bone.texture.as_deref().and_then(atlas_name) {
+        textures.push((name.clone(), texture));
     }
     for (kind, at) in &bone.attachments {
         anchors.push((name.clone(), kind.clone(), *at));
@@ -1037,7 +1062,7 @@ fn part(
         children: bone
             .children
             .iter()
-            .map(|c| part(c, count, ids, anchors))
+            .map(|c| part(c, count, ids, anchors, textures))
             .collect(),
     }
 }
@@ -1736,6 +1761,28 @@ mod tests {
         custom: bool,
         worn: &super::super::render::WornArmor,
     ) -> Vec<usize> {
+        sprite_counts_with(
+            mob,
+            models,
+            sprites,
+            custom,
+            worn,
+            Default::default(),
+            Default::default(),
+        )
+    }
+    /// [`sprite_counts_worn`] with the packs' random textures `random`, after
+    /// `random_textures::choose` picks the mob's variants from them, and emissive overlays
+    /// `emissive`.
+    fn sprite_counts_with(
+        mob: &super::super::Mob,
+        models: &Arc<CemModels>,
+        sprites: &[&str],
+        custom: bool,
+        worn: &super::super::render::WornArmor,
+        random: horizon_optifine::random_textures::RandomTextures,
+        emissive: horizon_optifine::emissive::Emissive,
+    ) -> Vec<usize> {
         let data = super::super::MobData {
             states: Vec::new(),
             placements: Default::default(),
@@ -1745,8 +1792,8 @@ mod tests {
             entity_tags: Default::default(),
             villager_hats: Default::default(),
             cem: std::sync::RwLock::new(models.clone()),
-            random_textures: Default::default(),
-            emissive: Default::default(),
+            random_textures: std::sync::RwLock::new(random),
+            emissive: std::sync::RwLock::new(Arc::new(emissive)),
             blinks: Default::default(),
             pois: Default::default(),
             species_placements: Default::default(),
@@ -1759,6 +1806,24 @@ mod tests {
             let lo = i as f32 * 0.2;
             (custom || i != 0).then_some([lo, lo, lo + 0.1, lo + 0.1])
         };
+        let mut mob = mob.clone();
+        super::super::random_textures::choose(
+            &mut mob,
+            &data.random_textures.read().unwrap(),
+            &data,
+            worn,
+            Some(super::super::random_textures::Seen {
+                biome: Some("minecraft:plains".into()),
+                y: 64,
+                blocks: Vec::new(),
+                moon_phase: 0,
+                day_time: 1000,
+                weather: horizon_optifine::random::Weather::Clear,
+            }),
+            0,
+            &|_| None,
+        );
+        let mob = &mob;
         let mut vertices = Vec::new();
         super::super::render::render_with(
             mob,
@@ -1782,6 +1847,80 @@ mod tests {
             counts[i] += 1;
         }
         counts
+    }
+
+    /// A bone's own texture wears the mob's random variant of it, as ETF's texture overrides
+    /// do: Fresh Animations Details' wool on a red sheep is `sheep_wool.properties`' red skin.
+    /// The sheep is sheared, so no wool layer asks for the variant: only the bone does. The
+    /// variant's own emissive overlay glows over it.
+    #[test]
+    fn a_bone_texture_wears_the_mobs_random_variant() {
+        use super::super::{Anim, Mob, Species};
+        let tree = Part {
+            name: "root".into(),
+            pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            polygons: Vec::new(),
+            children: vec![plane("body", vec![])],
+        };
+        let file = format!(
+            r#"{{"models": [{{"part": "body", "attach": true, "submodels": [
+                {{"id": "wool", "texture": "textures/entity/sheep/sheep_wool.png", {BOX}}}]}}]}}"#
+        );
+        let cem = Arc::new(models(
+            "part-texture-variant",
+            &[("optifine/cem/sheep.jem", file.as_str())],
+            &["sheep#main"],
+            &tree,
+        ));
+        let root = pack(
+            "part-texture-variant-random",
+            &[
+                (
+                    "optifine/random/entity/sheep/sheep_wool.properties",
+                    "skins.1=2\ncolors.1=red\n",
+                ),
+                ("optifine/random/entity/sheep/sheep_wool2.png", ""),
+                ("optifine/random/entity/sheep/sheep_wool2_e.png", ""),
+            ],
+        );
+        let source = ResourceSource::directory(root.clone());
+        let random = horizon_optifine::random_textures::RandomTextures::scan(&source);
+        let emissive = horizon_optifine::emissive::Emissive::scan(&source, &random);
+        fs::remove_dir_all(&root).unwrap();
+        let texture = "entity/sheep/sheep";
+        let mut mob = Mob::new(
+            1,
+            mob_kind(
+                "minecraft:sheep",
+                Species::Sheep,
+                Anim::Sheep,
+                texture,
+                &["sheep#main"],
+                &tree,
+            ),
+            horizon_core::geometry::Vec3::ZERO,
+            0.0,
+        );
+        mob.extra.color = 14;
+        mob.extra.sheared = true;
+        let sprites = [
+            "minecraft:optifine/random/entity/sheep/sheep_wool2",
+            "entity/sheep/sheep_wool",
+            texture,
+            "minecraft:optifine/random/entity/sheep/sheep_wool2_e",
+        ];
+        let counts = sprite_counts_with(
+            &mob,
+            &cem,
+            &sprites,
+            true,
+            &Default::default(),
+            random,
+            emissive,
+        );
+        // The wool box in the red variant and its glow; the vanilla body face in the sheep's
+        // skin.
+        assert_eq!(counts, [24, 0, 4, 24]);
     }
 
     /// A spider whose `.jem` replaces its body: the body draws with the `.jem`'s texture, the
@@ -1861,6 +2000,88 @@ mod tests {
         // The wool's custom box in the `.jem`'s texture; the vanilla body's one face.
         assert_eq!(sprite_counts(&mob, &cem, &sprites, true), [24, 0, 4]);
         assert_eq!(sprite_counts(&mob, &cem, &sprites, false), [0, 24, 4]);
+    }
+
+    /// Fresh Animations Details draws a sheep's wool inside `sheep.jem`: bones with a `texture`
+    /// of their own. Each such bone and the bones below it draw in that texture, the rest of the
+    /// body in the body's; a bone whose texture the atlas lacks draws in the body's, even below
+    /// a textured one. Spider eyes, an overlay on the body's model, leave the textured bones
+    /// out, and so does a tame cat's collar, which borrows `cat.jem` for its geometry.
+    #[test]
+    fn a_bone_with_its_own_texture_draws_in_it() {
+        use super::super::{Anim, Mob, Species};
+        let tree = || Part {
+            name: "root".into(),
+            pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            polygons: Vec::new(),
+            children: vec![plane("body", vec![])],
+        };
+        // The body's own box, the wool with a child that inherits its texture and one whose
+        // texture the atlas lacks, and a horn whose texture the atlas lacks.
+        let file = format!(
+            r#"{{"models": [{{"part": "body", "attach": true, {BOX}, "submodels": [
+                {{"id": "wool", "texture": "textures/entity/sheep/sheep_wool.png", {BOX},
+                  "submodels": [{{"id": "fringe", {BOX}}},
+                    {{"id": "tuft", "texture": "textures/entity/sheep/gone.png", {BOX}}}]}},
+                {{"id": "horn", "texture": "textures/entity/sheep/missing.png", {BOX}}}]}}]}}"#
+        );
+        for (species, id, anim, texture, layers, file_name, overlay) in [
+            (
+                Species::Sheep,
+                "minecraft:sheep",
+                Anim::Sheep,
+                "entity/sheep/sheep",
+                &["sheep#main"][..],
+                "sheep",
+                "entity/spider/spider_eyes",
+            ),
+            (
+                Species::Spider,
+                "minecraft:spider",
+                Anim::Spider,
+                "entity/spider/spider",
+                &["spider#main"][..],
+                "spider",
+                "entity/spider/spider_eyes",
+            ),
+            (
+                Species::Cat,
+                "minecraft:cat",
+                Anim::Feline,
+                "entity/cat/cat_tabby",
+                &["cat#main", "cat#collar"][..],
+                "cat",
+                "entity/cat/cat_collar",
+            ),
+        ] {
+            let path = format!("optifine/cem/{file_name}.jem");
+            let cem = Arc::new(models(
+                &format!("part-texture-{file_name}"),
+                &[(path.as_str(), file.as_str())],
+                layers,
+                &tree(),
+            ));
+            let mut mob = Mob::new(
+                1,
+                mob_kind(id, species, anim, texture, layers, &tree()),
+                horizon_core::geometry::Vec3::ZERO,
+                0.0,
+            );
+            mob.extra.tame = true;
+            let sprites = ["entity/sheep/sheep_wool", texture, overlay];
+            let counts = sprite_counts(&mob, &cem, &sprites, true);
+            // 24 corners a box. The vanilla body face is replaced by nothing: attached.
+            match species {
+                // Wool and fringe in the wool's texture; the body's box, the tuft, the horn
+                // and the vanilla body face in the body's.
+                Species::Sheep => assert_eq!(counts, [48, 24 * 3 + 4, 0]),
+                // The same body; the eyes over its model without the wool and fringe.
+                Species::Spider => assert_eq!(counts, [48, 24 * 3 + 4, 24 * 3 + 4]),
+                // The collar, on `cat.jem`'s geometry, leaves them out too: nothing in the
+                // wool's texture comes from it. (This bare cat draws its collar only.)
+                _ => assert_eq!((counts[0], counts[2]), (0, 24 * 3 + 4)),
+            }
+        }
     }
 
     /// A wolf armour `.jem`'s texture paints the armour, the first layer on its model, and
