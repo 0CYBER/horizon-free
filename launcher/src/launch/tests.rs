@@ -13,7 +13,7 @@ fn variables_are_read_and_written_back() {
     assert_eq!(parse_env(&env_line(&env)).unwrap(), env);
     assert_eq!(
         env_line(&env),
-        "DRI_PRIME=1 EMPTY=\"\" MANGOHUD=1 NAME=\"two words\""
+        "DRI_PRIME=1 EMPTY='' MANGOHUD=1 NAME='two words'"
     );
     assert!(parse_env("JUSTANAME").unwrap_err().contains("NAME=value"));
     assert!(parse_env("1X=2")
@@ -32,6 +32,28 @@ fn a_value_with_any_whitespace_is_read_back() {
         "full\u{3000}width",
         "line1\nline2",
         "1\u{a0}B=2",
+    ] {
+        let env = BTreeMap::from([("NAME".to_string(), value.to_string())]);
+        assert_eq!(parse_env(&env_line(&env)), Ok(env), "{value:?}");
+    }
+}
+
+/// Paths with spaces and backslashes (the common Windows case) round-trip
+/// byte for byte: doubling worked before on paper but `parse_env` does not
+/// un-double, and a trailing backslash ate the closing quote.
+#[test]
+fn backslash_values_are_read_back_unchanged() {
+    for value in [
+        "C:\\Program Files\\Agent\\agent.jar",
+        "C:\\My Dir\\",
+        "\\\\server\\share\\dir",
+        "say \"hi\" there",
+        "it's here",
+        "it's\\",
+        "it's\\\\",
+        "'\\",
+        "plain",
+        "",
     ] {
         let env = BTreeMap::from([("NAME".to_string(), value.to_string())]);
         assert_eq!(parse_env(&env_line(&env)), Ok(env), "{value:?}");
