@@ -178,6 +178,18 @@ pub struct TickCtx<'a> {
     pub streaming: Option<&'a crate::streaming::Streaming>,
 }
 
+/// `Level.isRaining` for a level named `dimension` whose world is `world`:
+/// `canHaveWeather() && (double) getRainLevel(1.0) > 0.2`, where
+/// can-have-weather is sky light, no ceiling and not the End. The widening
+/// matters at the threshold: `(double) 0.2f` is above the double `0.2`, so a
+/// rain level of exactly `0.2f` already rains (the `level_raining` harness).
+pub fn level_is_raining(dimension: &str, world: &World) -> bool {
+    world.shape.sky_light
+        && !world.shape.has_ceiling
+        && dimension != "minecraft:the_end"
+        && f64::from(world.weather.rain_level.1) > 0.2
+}
+
 /// What the gameplay code has to do for a guest.
 pub enum HostEvent {
     /// Release input reservations only after this segment has finished in Game.
@@ -3112,6 +3124,16 @@ impl Hub {
         })
     }
 
+    /// `Level.isRaining` for the level in place (`dimension`): the level
+    /// can have weather (sky light, no ceiling, not the End) and its rain
+    /// level at partial tick 1.0 is above 0.2. The raining flag alone
+    /// differs during the ~20-80 tick transitions (the level moves
+    /// 0.01/tick toward the flag's target), so a joiner is told the rain
+    /// by the level, as `PlayerList.sendLevelInfo` tells it.
+    fn level_is_raining(&self, world: &World) -> bool {
+        level_is_raining(&self.config.dimension, world)
+    }
+
     /// PlayerList.sendLevelInfo; `load_start` false holds back
     /// LEVEL_CHUNKS_LOAD_START for a player who has no position yet
     /// ([`Self::land`] sends it).
@@ -3133,9 +3155,11 @@ impl Hub {
         let w = &ctx.world.weather;
         let weather = match g.weather_override {
             Some((rain, thunder)) => Some((rain > 0.0, rain, thunder)),
-            None => w
-                .raining
-                .then_some((true, w.rain_level.1, w.thunder_level.1)),
+            None => self.level_is_raining(ctx.world).then_some((
+                true,
+                w.rain_level.1,
+                w.thunder_level.1,
+            )),
         };
         if let Some((raining, rain, thunder)) = weather {
             g.send(&C::GameEvent(play::GameEvent {

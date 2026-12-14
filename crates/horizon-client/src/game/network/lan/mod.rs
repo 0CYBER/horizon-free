@@ -7161,8 +7161,8 @@ mod connected_statistics_save_exclusion_tests {
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         let _rx = super::world_spawn_sync_tests::host_for(&mut game);
-        game.world_root = std::env::current_dir().unwrap().join("stats-excluded");
-        std::fs::create_dir_all(&game.world_root).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        game.world_root = dir.path().to_path_buf();
         let path = super::super::stats::player_json(&game.world_root, "stats", [0, 0, 0, 1]);
         let mut host = game.lan.take().unwrap();
         host.play
@@ -7183,13 +7183,48 @@ mod connected_statistics_save_exclusion_tests {
         assert!(!path.exists(), "no play record: no invented statistics");
         host.play.insert(1, play);
         game.lan = Some(host);
+        // `PlayerList.saveAll` on an integrated server saves its LAN
+        // guests' records with the world, not only on a dedicated server
+        // and not only when a guest leaves.
         game.options.dedicated = None;
+        game.options.execution_role =
+            crate::game::execution_role::ExecutionRole::IntegratedServer;
+        game.advancement_tree();
+        assert!(game.adv.tree.get("minecraft:story/root").is_some());
+        let granted = game
+            .lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |guest| {
+                guest.advancements.grant(
+                    "minecraft:story/root",
+                    "crafting_table",
+                    "2026-11-05 00:00:00 +0000",
+                )
+            });
+        assert!(granted);
+        let advancements_path =
+            super::super::stats::player_json(&game.world_root, "advancements", [0, 0, 0, 1]);
         game.save_game_metadata().unwrap();
-        assert!(!path.exists(), "the existing dedicated gate is preserved");
+        assert!(path.exists(), "integrated save writes the guest's statistics");
+        let saved_advancements: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&advancements_path).unwrap()).unwrap();
+        assert_eq!(
+            saved_advancements["minecraft:story/root"]["done"], true,
+            "integrated save writes the guest's advancements"
+        );
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_file(&advancements_path).unwrap();
         game.options.dedicated = Some(Vec::new());
         game.options.execution_role = crate::game::execution_role::ExecutionRole::Client;
         game.save_game_metadata().unwrap();
-        assert!(!path.exists(), "the existing nonclient gate is preserved");
+        assert!(!path.exists(), "a client save writes no guest statistics");
+        assert!(
+            !advancements_path.exists(),
+            "a client save writes no guest advancements"
+        );
         game.options.execution_role = crate::game::execution_role::ExecutionRole::DedicatedServer;
         let host = game.lan.take().unwrap();
         game.save_game_metadata().unwrap();

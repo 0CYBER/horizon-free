@@ -3,7 +3,7 @@
 //! its game time every 20 ticks, its clocks when they jump or change rate and its weather as it
 //! changes, the chunks no area covered for [`super::view::LINGER`] ticks forgotten, and `close`
 //! once nothing of it is left. Its entities go in the tracking pass (`entities`).
-use super::super::hub::{Hub, TickCtx, game_event, terrain::Bodies};
+use super::super::hub::{Hub, TickCtx, game_event, level_is_raining, terrain::Bodies};
 use super::view::View;
 use crate::{chunk::Chunk, streaming::Streaming, world::World};
 use horizon_protocol::{
@@ -267,7 +267,9 @@ impl Hub {
         let mut runs = Runs::new(level);
         runs.push(&self.time_packet(ctx.world, ctx.clock_rate).encode());
         let w = &ctx.world.weather;
-        if w.raining {
+        // `Level.isRaining`, as a joiner's level info carries it: the level
+        // can have weather and its rain level is above 0.2, not the flag.
+        if level_is_raining(&self.config.dimension, ctx.world) {
             for (event, param) in [
                 (game_event::START_RAINING, 0.0),
                 (game_event::RAIN_LEVEL, w.rain_level.1),

@@ -160,7 +160,12 @@ impl Game<'_> {
                 );
             }
         }
-        if self.options.execution_role == execution_role::ExecutionRole::DedicatedServer
+        // `PlayerList.saveAll` saves every player's statistics and
+        // advancements on either server kind: an integrated server's LAN
+        // guests are written here too, not only when they leave
+        // (`save_guest_records`). The owner's own records went above
+        // (`save_stats`/`save_advancements`) and are skipped below.
+        if self.options.execution_role.is_logical_server()
             && let Some(host) = self.lan.as_ref()
         {
             self.save_connected_guest_statistics(host);

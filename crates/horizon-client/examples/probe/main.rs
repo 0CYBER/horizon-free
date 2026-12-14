@@ -73,6 +73,7 @@ mod interaction_input_fixture;
 mod lan_probe;
 mod late_entity_pair_fixture;
 mod lava_cauldron_item_fixture;
+mod level_raining_fixture;
 mod light_parity;
 mod lore_tooltip_fixture;
 mod marker_particles_probe;
@@ -254,6 +255,7 @@ probes! {
     stack_foil_fixture,
     vehicle_container_fixture,
     weather_fixture,
+    level_raining_fixture,
     world_border_render_fixture,
     world_options_fixture,
 }
