@@ -296,6 +296,15 @@ pub trait LivingBackend {
     /// is stale.
     #[access(WorldOnly)]
     fn living_bed_orientation(&self, living: LivingRef) -> Option<Direction>;
+    /// Side: server.
+    /// The player this living entity is, as a [`PlayerRef`] (carrying its UUID),
+    /// or `None` when the entity is not an online player, is a fake player,
+    /// the handle is stale, or on a client. Resolves through the same server
+    /// player lookup as `host.player(uuid)`, and works under a read-only
+    /// [`Host`], so listeners such as `living_visibility` can identify the
+    /// player behind a living entity without a writable host.
+    #[access(WorldOnly)]
+    fn living_player(&self, living: LivingRef) -> Option<PlayerRef>;
 }
 /// The handles' client reads of the `living` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

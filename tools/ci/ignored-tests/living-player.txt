@@ -1,0 +1,2 @@
+# LivingRef::player read-only visibility test needs game resources for with_game.
+horizon-client game::creatures::living_visibility_tests::a_mod_names_the_player_whose_visibility_it_is_asked lib daily resources

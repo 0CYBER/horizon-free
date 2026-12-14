@@ -1,0 +1,2 @@
+ids = ["handle:LivingRef::player"]
+why = "Add LivingRef::player(host) (backed by LivingBackend::living_player) so read-only host listeners such as living_visibility can identify the online player behind a LivingRef and read its UUID without needing a writable ServerHost. Additive read; existing hooks and handles are unchanged."

@@ -16,7 +16,7 @@ use horizon_world::attributes::{Modifier, Operation};
 use mod_api::client::first_person::Hand;
 use mod_api::{
     AttributeModifier, AttributeOperation, Direction, EntityRef, EquipmentSlot, Identifier,
-    LivingRef, ModifierLifetime,
+    LivingRef, ModifierLifetime, PlayerRef,
 };
 
 /// A player's armour slots (`armor`, head first) by equipment slot.
@@ -530,6 +530,24 @@ impl Game<'_> {
             Some("east") => Some(Direction::East),
             _ => None,
         }
+    }
+
+    /// The player this living entity is, resolved through `Game::player` so it
+    /// names the exact online player `host.player(uuid)` names and only when
+    /// that player is this entity. None for non-player living entities, fake
+    /// players, stale handles, or on a client.
+    pub(super) fn living_player(&self, living: LivingRef) -> Option<PlayerRef> {
+        let uuid = match self.native_living_target(living)? {
+            Target::Player => self.lan_acting_uuid.or_else(|| {
+                self.level
+                    .player_uuid
+                    .map(horizon_client::lan::playerdata::ints_uuid)
+            })?,
+            Target::Guest(conn) => self.command_guest(conn)?.uuid,
+            _ => return None,
+        };
+        self.player(uuid)
+            .filter(|player| player.entity() == living.entity())
     }
 
     /// The entity's health (`LivingEntity.getHealth`; Paper's
