@@ -25,7 +25,9 @@ Progress, and the end of a failed check's output, go to stderr (--verbose: all o
 """
 
 import argparse
+import concurrent.futures
 import datetime
+import fnmatch
 import hashlib
 import json
 import os
@@ -496,10 +498,51 @@ def tests_passed(output):
     return f"{passed} passed" + (f", {failed} failed" if failed else "") if results else ""
 
 
+UNITTEST_DETAIL_ORDER = ("failures", "errors", "skipped", "expected failures", "unexpected successes")
+PYTHON_TEST_MAX_WORKERS = 8
+
+
+def _parse_unittest_counts(output):
+    ran_matches = re.findall(r"^Ran (\d+) tests?", output, re.M)
+    ran = sum(int(count) for count in ran_matches) if ran_matches else None
+    failed = False
+    counts = {}
+    for status, details in re.findall(r"^(OK|FAILED)(?: \((.*)\))?$", output, re.M):
+        if status == "FAILED":
+            failed = True
+        if details:
+            for item in details.split(","):
+                name, sep, value = item.strip().partition("=")
+                if sep and value.isdigit():
+                    counts[name] = counts.get(name, 0) + int(value)
+    return ran, failed, counts
+
+
+def _format_unittest_outcome(failed, counts):
+    ordered = [key for key in UNITTEST_DETAIL_ORDER if counts.get(key)]
+    ordered.extend(key for key in counts if key not in UNITTEST_DETAIL_ORDER and counts[key])
+    status = "FAILED" if failed else "OK"
+    if not ordered:
+        return status
+    return f"{status} ({', '.join(f'{key}={counts[key]}' for key in ordered)})"
+
+
 def unittest_passed(output):
-    outcome = re.search(r"^((?:OK|FAILED) \(.*\))$", output, re.M)
-    ran = re.search(r"^Ran (\d+) tests?", output, re.M)
-    return f"{ran.group(1) if ran else '?'} run, {outcome.group(1)}" if outcome else f"{ran.group(1)} passed" if ran else ""
+    combined = re.search(r"^Ran \d+ tests? across \d+ files?.*$", output, re.M)
+    target = output[combined.start():] if combined else output
+    ran, failed, counts = _parse_unittest_counts(target)
+    failed_files_match = re.search(r"^Failed files: (.+)$", target, re.M)
+    failed_files = failed_files_match.group(1).strip() if failed_files_match else ""
+    outcome = _format_unittest_outcome(failed, counts)
+    if failed or counts:
+        summary = f"{ran if ran is not None else '?'} run, {outcome}"
+    elif ran is not None:
+        summary = f"{ran} passed"
+    else:
+        summary = ""
+    if failed_files:
+        summary = f"{summary}; failed: {failed_files}" if summary else f"failed: {failed_files}"
+    return summary
 
 
 def parity_summary(output):
@@ -606,6 +649,8 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
     doc_crates = sorted(libraries if crates is None else libraries.intersection(crates))
     doc_selection = "--workspace" if crates is None else " ".join(f"-p {shlex.quote(c)}" for c in doc_crates)
     no_rust = "no Rust change"
+    python_tests = Step("Python tests", "python3 -m unittest discover -s tests", where="here", summary=unittest_passed)
+    python_tests.serial = getattr(args, "serial_python_tests", False)
     steps = [
         Step("Cargo.lock", where="git"),
         Step("Public tree", "python3 tools/check_public_tree.py", where="here"),
@@ -621,7 +666,7 @@ def plan(args, base, changed, crates_of, libraries, dependencies, review_base=No
         Step("Scoped review records", "python3 tools/check_security_review.py --base "
              + shlex.quote(review_base or base) + " --against HEAD --worktree", where="here"),
         # Always, as in CI: some read the crates, the roadmap or the workflows.
-        Step("Python tests", "python3 -m unittest discover -s tests", where="here", summary=unittest_passed),
+        python_tests,
         # CI's own scan (tools/ci/format_scan.py): cargo fmt, then the files no `mod` line reaches, by path.
         Step("rustfmt", "python3 tools/ci/format_scan.py", skip=None if rust else no_rust),
         Step("clippy", clippy, skip=None if rust else no_rust),
@@ -712,6 +757,168 @@ CLIPPY_CACHE_HINT = (
 )
 
 
+def discover_python_test_files(tests_dir=None):
+    """Enumerate the test files `unittest discover -s tests` would run, in sorted order."""
+    root = (ROOT / "tests") if tests_dir is None else Path(tests_dir)
+    if not root.is_dir():
+        return []
+    files = []
+
+    def walk(directory):
+        try:
+            entries = sorted(directory.iterdir(), key=lambda path: path.name)
+        except OSError:
+            return
+        for entry in entries:
+            if entry.is_file() and fnmatch.fnmatch(entry.name, "test*.py"):
+                files.append(entry)
+            elif entry.is_dir() and entry.name != "__pycache__" and entry.name.isidentifier():
+                if (entry / "__init__.py").is_file():
+                    walk(entry)
+
+    walk(root)
+    return files
+
+
+def _is_parallel_python_tests(step):
+    return step.name == "Python tests" and not getattr(step, "serial", False)
+
+
+def _python_test_label(path, tests_root):
+    try:
+        return path.relative_to(ROOT).as_posix()
+    except ValueError:
+        parent = tests_root.parent
+        return path.relative_to(parent).as_posix() if parent != tests_root else path.name
+
+
+def run_python_tests(step, verbose, environment=None, tests_dir=None, max_workers=None):
+    """Run each discovered Python test file in its own subprocess across a bounded worker pool."""
+    env = (os.environ if environment is None else environment).copy()
+    if os.name == "nt":
+        env["PYTHONUTF8"] = "1"
+    tests_root = (ROOT / "tests") if tests_dir is None else Path(tests_dir)
+    files = discover_python_test_files(tests_root)
+    print(f"  {step.name}...", file=sys.stderr, flush=True)
+    started = time.monotonic()
+
+    if not files:
+        command = [sys.executable, "-m", "unittest", "discover", "-s", str(tests_root)]
+        try:
+            result = subprocess.run(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace")
+            step.output = result.stdout
+            if verbose and step.output:
+                for line in step.output.splitlines(keepends=True):
+                    print("    " + line, end="", file=sys.stderr)
+            step.status = "pass" if result.returncode == 0 else "fail"
+        except OSError as error:
+            step.status, step.detail = "fail", str(error)
+        step.seconds = int(time.monotonic() - started)
+        finish(step, verbose)
+        return
+
+    workers = max(1, min(len(files), max_workers or min(os.cpu_count() or 4, PYTHON_TEST_MAX_WORKERS)))
+    active_lock = threading.Lock()
+    active_processes = set()
+    print_lock = threading.Lock()
+
+    def run_one(path):
+        label = _python_test_label(path, tests_root)
+        command = [sys.executable, "-m", "unittest", "discover", "-s", str(path.parent), "-t", str(tests_root),
+                   "-p", path.name]
+        try:
+            with process_tree.popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    text=True, errors="replace") as process:
+                with active_lock:
+                    active_processes.add(process)
+
+                def release(proc):
+                    process_tree.wait(proc)
+                    process_tree.ended(proc)
+
+                reaper = threading.Thread(target=release, args=(process,), daemon=True)
+                reaper.start()
+                try:
+                    output = process.stdout.read()
+                except BaseException:
+                    process_tree.kill(process)
+                    raise
+                finally:
+                    reaper.join()
+                    with active_lock:
+                        active_processes.discard(process)
+                returncode = process.returncode
+        except OSError as error:
+            returncode, output = 1, f"{error}\n"
+        if verbose:
+            with print_lock:
+                print(f"    === {label} ===", file=sys.stderr)
+                for line in output.splitlines(keepends=True):
+                    print("    " + line, end="", file=sys.stderr)
+                if output and not output.endswith("\n"):
+                    print(file=sys.stderr)
+                sys.stderr.flush()
+        return label, returncode, output
+
+    results = []
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(run_one, path) for path in files]
+            for future in concurrent.futures.as_completed(futures):
+                results.append(future.result())
+    except BaseException:
+        with active_lock:
+            for proc in list(active_processes):
+                process_tree.kill(proc)
+        raise
+
+    results.sort(key=lambda item: item[0])
+    total_ran = 0
+    total_counts = {}
+    any_failed = False
+    failed_files = []
+    sections = []
+
+    for label, returncode, output in results:
+        ran, failed, counts = _parse_unittest_counts(output)
+        # Python 3.12+ exits 5 ("NO TESTS RAN") when an individual file has 0 tests; only fail if the whole suite does.
+        empty_file = returncode == 5 and ran == 0 and not failed and "NO TESTS RAN" in output
+        worker_failed = failed or (returncode != 0 and not empty_file)
+        if ran is not None:
+            total_ran += ran
+        for key, value in counts.items():
+            total_counts[key] = total_counts.get(key, 0) + value
+        if worker_failed:
+            any_failed = True
+            failed_files.append(label)
+            if not counts.get("failures") and not counts.get("errors"):
+                total_counts["errors"] = total_counts.get("errors", 0) + 1
+            body = output if output.endswith("\n") else output + "\n"
+            sections.append(f"=== FAIL: {label} ===\n{body}")
+
+    if total_ran == 0 and not any_failed and not total_counts.get("skipped"):
+        any_failed = True
+
+    elapsed = time.monotonic() - started
+    noun = "test" if total_ran == 1 else "tests"
+    file_noun = "file" if len(files) == 1 else "files"
+    summary_lines = [f"Ran {total_ran} {noun} across {len(files)} {file_noun} in {elapsed:.1f}s\n",
+                     f"\n{_format_unittest_outcome(any_failed, total_counts)}\n"]
+    if failed_files:
+        summary_lines.append(f"Failed files: {', '.join(failed_files)}\n")
+    summary_text = "".join(summary_lines)
+    if verbose:
+        for line in summary_text.splitlines(keepends=True):
+            print("    " + line, end="", file=sys.stderr)
+        sys.stderr.flush()
+
+    step.output = "".join(sections) + ("\n" if sections else "") + summary_text
+    step.status = "fail" if any_failed else "pass"
+    step.seconds = int(elapsed)
+    finish(step, verbose)
+
+
 def run_script(steps, host, verbose):
     """Runs the steps in one shell on host (here for "local"), each between markers, reading results as they come."""
     if not steps:
@@ -724,6 +931,19 @@ def run_script(steps, host, verbose):
         environment[VARIABLE] = str(writable_root())
     if host == "local" and os.name == "nt":
         run_windows(steps, verbose, environment)
+        return
+    if host == "local" and any(_is_parallel_python_tests(step) for step in steps):
+        batch = []
+        for step in steps:
+            if _is_parallel_python_tests(step):
+                if batch:
+                    run_script(batch, host, verbose)
+                    batch = []
+                run_python_tests(step, verbose, environment)
+            else:
+                batch.append(step)
+        if batch:
+            run_script(batch, host, verbose)
         return
     parts = [HOST_SETUP.get(host, ""), "set +e"]
     first_clippy = True
@@ -790,6 +1010,9 @@ def run_windows(steps, verbose, environment=None):
             command.pop(0)
             env.setdefault("CARGO_BUILD_JOBS", "4")
         scratch = None
+        if step.name == "Python tests" and _is_parallel_python_tests(step):
+            run_python_tests(step, verbose, env)
+            continue
         if step.name == "Public tree":
             command = [sys.executable, "tools/check_public_tree.py"]
         elif step.name == "Layers":
@@ -932,6 +1155,7 @@ def block(args, base, merge_base, changed, counts, steps, label, elapsed, revisi
     head, status, _ = revision
     dirty = bool(status)
     flags = "".join(f" --{flag}" for flag in ("quick", "harnesses") if getattr(args, flag)) + \
+        (" --serial-python-tests" if getattr(args, "serial_python_tests", False) else "") + \
         ("" if args.host == "local" else f" --host {args.host}") + ("" if base == "origin/main" else f" --base {base}")
     added, removed = (sum(count[i] for count in counts.values()) for i in (0, 1))
     moved, inline = skipped
@@ -975,6 +1199,8 @@ def main():
     parser.add_argument("--harnesses", action="store_true",
                         help="run the affected harnesses even when the branch changes no harness, oracle, probe or runner")
     parser.add_argument("--verbose", action="store_true", help="show every check's output")
+    parser.add_argument("--serial-python-tests", action="store_true",
+                        help="run the Python tests in one unittest discover process instead of parallel workers")
     parser.add_argument('--datafix', action='store_true', help='opt in to datafix parity downloads in a private HORIZON_DATAFIX_ROOT')
     args = parser.parse_args()
     if args.host != "local" and not RBUILD.exists():
