@@ -54,12 +54,12 @@ impl Category {
     ];
 }
 
-struct Root {
+pub(super) struct Root {
     path: PathBuf,
-    directory: Option<Arc<Dir>>,
+    pub(super) directory: Option<Arc<Dir>>,
 }
 impl Root {
-    fn open(root: &Path) -> Result<Self, Error> {
+    pub(super) fn open(root: &Path) -> Result<Self, Error> {
         let directory = match Dir::open_ambient_dir(root, cap_std::ambient_authority()) {
             Ok(directory) => Some(Arc::new(directory)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -314,7 +314,7 @@ impl Entry {
     }
 }
 
-fn usage_stamp(name: &Path) -> bool {
+pub(super) fn usage_stamp(name: &Path) -> bool {
     let name = name.as_os_str().to_string_lossy();
     name == ".last-used" || (name.starts_with('.') && name.ends_with(".last-used"))
 }
@@ -365,8 +365,25 @@ fn leftovers(entries: &[Entry], extra: &[PathBuf]) -> Result<Vec<Entry>, Error> 
     Ok(found)
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static ENTRIES_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn entries_calls() -> usize {
+    ENTRIES_CALLS.with(std::cell::Cell::get)
+}
+
+#[cfg(test)]
+pub(super) fn reset_entries_calls() {
+    ENTRIES_CALLS.with(|calls| calls.set(0));
+}
+
 impl Storage {
     fn entries(&self) -> Result<Vec<Entry>, Error> {
+        #[cfg(test)]
+        ENTRIES_CALLS.with(|calls| calls.set(calls.get() + 1));
         let mut entries = Vec::new();
         let build_root = Root::open(&self.root)?;
         for cache in BUILD_CACHES {
@@ -529,41 +546,6 @@ impl Storage {
         let found = leftovers(&entries, &extra)?;
         entries.extend(found);
         Ok(entries)
-    }
-
-    pub(super) fn stamp_build(&self) -> Result<(), Error> {
-        for entry in self.entries()? {
-            if !entry.path.starts_with(&self.root) || !entry.path.is_dir() {
-                continue;
-            }
-            let relative = entry.path.strip_prefix(&self.root).unwrap();
-            if !(relative == Path::new("cargo")
-                || relative == Path::new("tmp")
-                || (relative.starts_with("rust")
-                    && entry.path.file_name().is_some_and(|name| {
-                        name.to_string_lossy()
-                            .starts_with(crate::rust_toolchain::VERSION)
-                    })))
-            {
-                continue;
-            }
-            let Some(root) = &entry.directory else {
-                continue;
-            };
-            let mut directory = root.try_clone()?;
-            for part in entry.relative.components() {
-                directory = directory.open_dir_nofollow(part.as_os_str())?;
-            }
-            use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
-            let mut options = cap_std::fs::OpenOptions::new();
-            options
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .follow(FollowSymlinks::No);
-            directory.open_with(".last-used", &options)?;
-        }
-        Ok(())
     }
 
     pub(super) fn evict_inventory(&self, now: std::time::SystemTime) -> Result<Report, Error> {

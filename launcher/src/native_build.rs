@@ -216,6 +216,7 @@ impl Launcher {
                     let _ = done.send(Msg::Native(result));
                 },
             );
+            horizon_launcher::storage::eviction::request_cleanup();
         });
     }
 
