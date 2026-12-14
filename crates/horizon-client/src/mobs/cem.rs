@@ -471,6 +471,17 @@ const LAYERS: &[(&str, &str)] = &[
     ("puffer_fish_small", "pufferfish_small#main"),
     ("skeleton_horse_armor", "undead_horse_armor#main"),
     ("zombie_horse_armor", "undead_horse_armor#main"),
+    // 26.3's other non-`main` layers (`ModelLayers`), which Entity Model Features names
+    // `<model>_<layer>`.
+    ("sheep_wool_undercoat", "sheep#wool_undercoat"),
+    ("breeze_eyes", "breeze#eyes"),
+    ("creaking_eyes", "creaking#eyes"),
+    ("warden_bioluminescent", "warden#bioluminescent"),
+    ("warden_pulsating_spots", "warden#pulsating_spots"),
+    ("warden_tendrils", "warden#tendrils"),
+    ("warden_heart", "warden#heart"),
+    ("sulfur_cube_inner", "sulfur_cube#inner"),
+    ("sulfur_cube_small_inner", "sulfur_cube_small#inner"),
 ];
 
 /// The layers a CEM model name reshapes: one, or an armour model's several.
@@ -573,6 +584,7 @@ fn vanilla_part(model: &str, part: &str) -> String {
             | "pig_saddle"
             | "sheep"
             | "sheep_wool"
+            | "sheep_wool_undercoat"
             | "polar_bear"
             | "panda"
             | "turtle"
@@ -633,8 +645,24 @@ fn vanilla_part(model: &str, part: &str) -> String {
         }
         ("turtle", "body2") => Some("egg_belly".into()),
         ("ravager", "jaw") => Some("mouth".into()),
-        ("bee" | "warden", "body") => Some("bone".into()),
-        ("bee" | "warden", "torso") => Some("body".into()),
+        (
+            "bee"
+            | "warden"
+            | "warden_bioluminescent"
+            | "warden_pulsating_spots"
+            | "warden_tendrils"
+            | "warden_heart",
+            "body",
+        ) => Some("bone".into()),
+        (
+            "bee"
+            | "warden"
+            | "warden_bioluminescent"
+            | "warden_pulsating_spots"
+            | "warden_tendrils"
+            | "warden_heart",
+            "torso",
+        ) => Some("body".into()),
         ("snow_golem", "body") => Some("upper_body".into()),
         ("snow_golem", "body_bottom") => Some("lower_body".into()),
         ("snow_golem", "right_hand") => Some("right_arm".into()),
@@ -1051,6 +1079,10 @@ mod tests {
             ("cold_chicken", "cold_chicken#main"),
             ("puffer_fish_big", "pufferfish_big#main"),
             ("tropical_fish_pattern_b", "tropical_fish_large#pattern"),
+            ("sheep_wool_undercoat", "sheep#wool_undercoat"),
+            ("warden_heart", "warden#heart"),
+            ("breeze_eyes", "breeze#eyes"),
+            ("sulfur_cube_small_inner", "sulfur_cube_small#inner"),
         ] {
             assert_eq!(layer_key(name), key, "{name}");
         }
@@ -1435,6 +1467,30 @@ mod tests {
         let part = get(&models.layer(key)?.model, name);
         assert_eq!(part.children.len(), 1, "{key} {name}: one custom box");
         Some(part.polygons.len() == 1)
+    }
+
+    /// Entity Model Features names a layer that is not `main` `<model>_<layer>`
+    /// (`sheep_wool_undercoat.jem` for `sheep#wool_undercoat`), and its parts as the model's.
+    #[test]
+    fn layer_files_reshape_their_layer_with_the_models_part_names() {
+        for (name, key, part, vanilla) in [
+            (
+                "sheep_wool_undercoat",
+                "sheep#wool_undercoat",
+                "leg1",
+                "right_hind_leg",
+            ),
+            ("warden_heart", "warden#heart", "torso", "body"),
+            ("warden_tendrils", "warden#tendrils", "body", "bone"),
+            ("breeze_eyes", "breeze#eyes", "head", "head"),
+            ("sulfur_cube_inner", "sulfur_cube#inner", "cube", "cube"),
+        ] {
+            let tree = plane("root", vec![plane(vanilla, vec![])]);
+            let path = format!("optifine/cem/{name}.jem");
+            let file = jem(part, false);
+            let models = models(name, &[(path.as_str(), file.as_str())], &[key], &tree);
+            assert_eq!(attached(&models, key, vanilla), Some(false), "{name}");
+        }
     }
 
     #[test]
