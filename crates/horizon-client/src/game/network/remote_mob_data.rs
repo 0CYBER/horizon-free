@@ -70,6 +70,9 @@ pub(super) fn apply(
                     m.invisible = invisible;
                 }
             }
+            // Entity.DATA_NO_GRAVITY_ID: Entity.isNoGravity, which stops the
+            // body from falling (Mob.getGravity).
+            (5, Value::Bool(no_gravity)) => m.no_gravity = *no_gravity,
             // Entity.DATA_SILENT: Entity.isSilent, which keeps the sounds
             // a client plays itself quiet (LivingEntity.breakItem's).
             (4, Value::Bool(silent)) => m.silent = *silent,
@@ -722,6 +725,22 @@ mod tests {
                 );
                 assert_eq!((mob.air, mob.ticks_frozen), (air, frozen), "{kind}");
             }
+        }
+    }
+
+    #[test]
+    fn no_gravity_metadata_reach_the_client() {
+        let mut mob = fixture_mob("minecraft:cow");
+        super::client_defaults(&mut mob);
+        assert!(!mob.no_gravity, "a spawn starts under gravity");
+        for no_gravity in [true, false] {
+            let _ = super::apply(
+                &mut mob,
+                &[(5, s::BOOLEAN, Value::Bool(no_gravity))],
+                &Builtin::default(),
+                99,
+            );
+            assert_eq!(mob.no_gravity, no_gravity);
         }
     }
 
