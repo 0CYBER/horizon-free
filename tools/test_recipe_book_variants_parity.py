@@ -6,7 +6,8 @@
 them. `minecraft:map_cloning` is a `crafting_transmute` recipe whose `material_count` runs from 1 to 8:
 `TransmuteRecipe.display()` gives it eight shapeless displays. A `crafting_dye` recipe shows the
 `minecraft:dyed` slot demo and a `crafting_imbue` recipe a 3×3 `with_any_potion` display; both have
-their own grant and removal steps here.
+their own grant and removal steps here. Two datapack transmute recipes use
+explicit item lists to exercise both a fixed result and one result per input item.
 
 A real network player (LocatorBarClient) joins a dedicated server (vanilla, then Horizon) with the
 menu recorder on: every recipe book Add and Remove packet is kept with its raw payload and its fields as
@@ -15,9 +16,8 @@ emptied, the player is given `minecraft:crafting_table` (an ordinary shaped reci
 `minecraft:map_cloning`, then both are taken back, map cloning first. After each step the player's
 `recipeBook` is read through command storage.
 
-Primary slice, declared before any fixed capture: `target-` keys are the map cloning grant's Add entries
-and its Remove ids. `diag-` keys are recorded diagnostics (the join packets, absolute ids). Every other key is
-a setup admission or a control.
+`target-` keys cover the variant recipes' Add entries and Remove ids. `diag-` keys record packet timing,
+join packets and raw payloads. Every other key is a setup admission or a control.
 """
 import argparse
 import hashlib
@@ -27,9 +27,20 @@ import zipfile
 
 import anvil_dump as nbt
 import test_locator_bar_parity as net
+from test_command_exec_parity import install_datapack_fixtures
 from test_disconnect_crafting_parity import generate, wait_new
 
 PLAYER = 'Bob'
+LIST_RECIPE = {
+    'type': 'minecraft:crafting_transmute',
+    'input': ['minecraft:raw_copper', 'minecraft:redstone_ore'],
+    'material': ['minecraft:redstone', 'minecraft:arrow'],
+    'material_count': {'min': 1, 'max': 1},
+}
+DATAPACK_RECIPES = {
+    'recipe_test:fixed': {**LIST_RECIPE, 'result': {'id': 'minecraft:copper_ingot'}},
+    'recipe_test:inherited': {**LIST_RECIPE, 'result': {'count': 2}},
+}
 STEPS = [
     ('take-all', 'recipe take Bob *'),
     ('give-ordinary', 'recipe give Bob minecraft:crafting_table'),
@@ -40,13 +51,19 @@ STEPS = [
     ('take-dye', 'recipe take Bob minecraft:leather_helmet_dyed'),
     ('give-imbue', 'recipe give Bob minecraft:tipped_arrow'),
     ('take-imbue', 'recipe take Bob minecraft:tipped_arrow'),
+    ('give-fixed', 'recipe give Bob recipe_test:fixed'),
+    ('take-fixed', 'recipe take Bob recipe_test:fixed'),
+    ('give-inherited', 'recipe give Bob recipe_test:inherited'),
+    ('take-inherited', 'recipe take Bob recipe_test:inherited'),
 ]
-TARGET = {'give-transmute', 'take-transmute', 'give-dye', 'take-dye', 'give-imbue', 'take-imbue'}
+VARIANTS = ('transmute', 'dye', 'imbue', 'fixed', 'inherited')
+TARGET = {f'{action}-{kind}' for action in ('give', 'take') for kind in VARIANTS}
 
 
-def run(label, command, client_command, build, world):
+def run(label, command, client_command, build, world, jar):
     directory = build / label
     port = net.server_dir(directory, world)
+    install_datapack_fixtures(directory / 'world', {}, {}, jar, recipes=DATAPACK_RECIPES)
     server = net.Server(command, directory, label)
     wire = build / f'{label}-wire.txt'
     log = (build / f'{label}-client.log').open('w')
@@ -132,7 +149,7 @@ def facts(proof, steps):
         out[f'{step}/book/recipes'] = sorted(book.get('recipes', []))
         out[f'{step}/book/toBeDisplayed'] = sorted(book.get('toBeDisplayed', []))
     # The ids a grant added are the ids its removal takes back.
-    for kind in ('transmute', 'dye', 'imbue'):
+    for kind in VARIANTS:
         give = out[f'target-give-{kind}/add/ids']
         out[f'target-take-{kind}/remove-matches-add'] = (
             sorted(give) == sorted(out[f'target-take-{kind}/remove/ids']))
@@ -169,8 +186,11 @@ def main():
     reference = json.loads(args.reference.read_text()) if args.reference else None
     for side in sides:
         label = args.label or side
-        proof, steps = run(label, java if side == 'java' else native, client, build, world)
+        proof, steps = run(label, java if side == 'java' else native, client, build, world, jars['server'])
         actual = facts(proof, steps)
+        if side == 'java':
+            for kind in ('fixed', 'inherited'):
+                assert actual[f'target-give-{kind}/add/count'] == [1], f'Java did not advertise {kind}'
         (build / f'{label}-facts.json').write_text(json.dumps(actual, indent=2, sort_keys=True) + '\n')
         if reference is None:
             reference = actual
@@ -183,8 +203,11 @@ def main():
         strict = [k for k in reference if not k.startswith('diag-')]
         report = {'records': len(strict), 'passed': len(strict) - len(differences), 'differences': differences,
                   'diagnostic_differences': [d['label'] for d in all_differences if d['label'].startswith('diag-')]}
-        (build / f'{label}-report.json').write_text(json.dumps(report, indent=2) + '\n')
+        report_path = build / f'{label}-report.json'
+        report_path.write_text(json.dumps(report, indent=2) + '\n')
         print(label, report['passed'], '/', report['records'])
+        if differences:
+            raise SystemExit(f'{len(differences)} recipe book mismatches; see {report_path}')
 
 
 if __name__ == '__main__':

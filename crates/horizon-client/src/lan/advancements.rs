@@ -704,7 +704,16 @@ impl ServerAdvancements {
         let item = |n: &str| sync.id("minecraft:item", n);
         let slot = |n: &str| sync.id("minecraft:slot_display", n);
         let (input, material) = (&r["input"], &r["material"]);
-        let holder = |v: &Value| matches!(v, Value::String(_));
+        let holder = |v: &Value| {
+            v.is_string()
+                || v.as_array().is_some_and(|items| {
+                    !items.is_empty()
+                        && items.iter().all(|v| {
+                            v.as_str()
+                                .is_some_and(|id| item(&parse_or_keep(id)).is_some())
+                        })
+                })
+        };
         if !holder(input) || !holder(material) {
             return None;
         }
@@ -726,9 +735,9 @@ impl ServerAdvancements {
         let add = r["add_material_count_to_result"].as_bool().unwrap_or(false);
         let result_items: Vec<i32> = match horizon_world::loot::recipe_result_id(result) {
             Some(id) => vec![item(&id)?],
-            // Composite over the input's items, in the order clients get the tag.
-            None => match input.as_str()? {
-                tag if tag.starts_with('#') => {
+            // TransmuteRecipe.resultDisplay: one result per input item, in holder-set order.
+            None => match input {
+                Value::String(tag) if tag.starts_with('#') => {
                     let name = &tag[1..];
                     sync.tags
                         .registries
@@ -740,7 +749,12 @@ impl ServerAdvancements {
                         .ids
                         .clone()
                 }
-                one => vec![item(&parse_or_keep(one))?],
+                Value::String(one) => vec![item(&parse_or_keep(one))?],
+                Value::Array(items) => items
+                    .iter()
+                    .map(|v| item(&parse_or_keep(v.as_str()?)))
+                    .collect::<Option<_>>()?,
+                _ => return None,
             },
         };
         let (shapeless, tag, empty_stack) = (
