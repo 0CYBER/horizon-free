@@ -4266,10 +4266,10 @@ impl Hub {
     }
 
     /// ServerPlayer.stopSleepInBed: the wake-up animation goes to the player
-    /// and those around, the pose is standing again and the sleep counter
-    /// starts the wake-up fade (100).
+    /// and those tracking it, the pose is standing again and the sleep
+    /// counter starts the wake-up fade (100).
     pub fn wake(&mut self, i: usize, wake_immediately: bool) {
-        let Some((id, at)) = self.guests.update(i, |g| {
+        let Some(id) = self.guests.update(i, |g| {
             let head = g.bed.take();
             if head.is_none() && !g.sleeping {
                 return None;
@@ -4289,17 +4289,14 @@ impl Hub {
                     ],
                 }));
             }
-            Some((g.entity_id, g.position))
+            Some(g.entity_id)
         }) else {
             return;
         };
-        // ClientboundAnimatePacket.WAKE_UP.
-        self.broadcast_near(
-            at,
-            128.0,
-            &C::Animate(play::Animate { id, action: 0 }),
-            None,
-        );
+        // ClientboundAnimatePacket.WAKE_UP, via
+        // ServerChunkCache.sendToTrackingPlayersAndSelf: the trackers and
+        // the player itself, at whatever distance the tracking reaches.
+        self.send_to_tracking_and_self(id, &C::Animate(play::Animate { id, action: 0 }));
     }
 
     // ---- per-player state ------------------------------------------------

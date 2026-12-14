@@ -1175,6 +1175,97 @@ fn entity_events_reach_tracking_players_and_self() {
     assert_eq!(sent_entity_events(&rx), vec![(37, 2), (own, 35)]);
 }
 
+/// `ServerPlayer.stopSleepInBed`: the wake-up animation reaches the guests
+/// tracking the sleeper and the sleeper itself, not every guest within a
+/// flat radius: a tracker over 128 blocks away still gets it, and a guest
+/// 10 blocks away that does not track the sleeper does not.
+#[test]
+fn wake_up_animation_reaches_trackers_and_self_only() {
+    let (mut hub, self_rx) = hub_with_a_guest();
+    let own = hub.guests[0].entity_id;
+    let far_rx = add_broadcast_test_guest(&mut hub, 2);
+    let near_rx = add_broadcast_test_guest(&mut hub, 3);
+    // The far guest is past the old flat 128-block radius, with a view
+    // distance that reaches the sleeper and the sleeper's chunk sent, so
+    // it tracks the sleeper. The near guest has no such chunk, so it does
+    // not track the sleeper however close it lies.
+    hub.guests.update(1, |g| {
+        g.position = [200.5, 64.0, 0.5];
+        g.previous_position = g.position;
+        g.view_distance = 16;
+        g.sent_chunks.insert((0, 0));
+    });
+    hub.guests.update(2, |g| {
+        g.position = [10.5, 64.0, 0.5];
+        g.previous_position = g.position;
+    });
+    hub.guests.update(0, |g| {
+        g.bed = Some([0, 64, 0]);
+        g.sent_bed = Some([0, 64, 0]);
+        g.sleeping = true;
+    });
+    // The test hub syncs no entity type registry.
+    hub.entity_types.insert("minecraft:player".into(), 1);
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let border = crate::worldborder::WorldBorder::default();
+    let mut next_entity = 100;
+    let mut ctx = TickCtx {
+        sea_level: 63,
+        world: &mut world,
+        entities: &[],
+        next_entity: &mut next_entity,
+        spawn: [0.5, 64.0, 0.5],
+        spawn_angle: [0.0; 2],
+        spawn_dimension: "minecraft:overworld",
+        difficulty: 2,
+        difficulty_locked: false,
+        clock_rate: 1.0,
+        tick_rate: 20.0,
+        tick_frozen: false,
+        tick_steps: Default::default(),
+        collision: None,
+        border: &border,
+        streaming: None,
+    };
+    hub.track_entities(&mut ctx);
+    assert!(
+        hub.guests[1].tracker.is_tracking(own),
+        "the far guest tracks"
+    );
+    assert!(
+        !hub.guests[2].tracker.is_tracking(own),
+        "the near guest does not track"
+    );
+    // Pairing and spawn packets from the tracking pass are not the wake.
+    let _ = sent_animates(&self_rx);
+    let _ = sent_animates(&far_rx);
+    let _ = sent_animates(&near_rx);
+    hub.wake(0, false);
+    assert_eq!(sent_animates(&self_rx), [(own, 0)], "the sleeper itself");
+    assert_eq!(
+        sent_animates(&far_rx),
+        [(own, 0)],
+        "a tracker past 128 blocks"
+    );
+    assert!(
+        sent_animates(&near_rx).is_empty(),
+        "a non-tracker within 128 blocks"
+    );
+}
+
+/// The animations (id, action) the guest was sent, in order.
+fn sent_animates(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(i32, u8)> {
+    let mut sent = Vec::new();
+    while let Ok(crate::lan::Out::Packet(body)) = rx.try_recv() {
+        let mut r = horizon_protocol::buf::Reader::new(&body);
+        let pid = r.varint().unwrap();
+        if let Ok(C::Animate(p)) = C::decode(pid, r.rest()) {
+            sent.push((p.id, p.action));
+        }
+    }
+    sent
+}
+
 /// The entity events (id, event) the guest was sent, in order.
 fn sent_entity_events(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(i32, i8)> {
     let mut sent = Vec::new();
