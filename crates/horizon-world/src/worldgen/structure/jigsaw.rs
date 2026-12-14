@@ -522,6 +522,22 @@ impl Limit {
         depth >= self.min_depth && counts.get(&self.key).copied().unwrap_or(0) < self.max
     }
 }
+/// A pool entry's weight, as `StructureTemplatePool.DIRECT_CODEC` reads it:
+/// `Codec.intRange(1, 150).fieldOf("weight")`, a required number taken as
+/// Gson's `Number.intValue`. Each unit of weight is one more copy of the
+/// element in the pool's draw list.
+fn weight(entry: &Value) -> Result<i32, DecodeError> {
+    let raw = serde_json::value::to_raw_value(&entry["weight"])?;
+    let weight = crate::worldgen::integer(&raw).map_err(|_| DecodeError::Field("weight"))?;
+    if (1..=150).contains(&weight) {
+        Ok(weight)
+    } else {
+        Err(DecodeError::Registry(format!(
+            "weight: Value {weight} outside of range [1:150]"
+        )))
+    }
+}
+
 /// Lazily decoded template pools.
 pub struct Pools {
     raw: BTreeMap<String, String>,
@@ -539,6 +555,9 @@ impl Pools {
             decoded: RwLock::new(HashMap::new()),
         }
     }
+    /// The pool `name`, decoded on first use as `StructureTemplatePool.DIRECT_CODEC`
+    /// and its constructor read it, or None for a pool that is missing or does not
+    /// decode.
     pub fn get(
         &self,
         name: &str,
@@ -553,26 +572,26 @@ impl Pools {
             let (mut templates, mut entries, mut raw, mut rules, mut limits) =
                 (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
             for entry in value["elements"].as_array()? {
-                let element =
-                    match PoolElement::decode(&entry["element"], resources, bindings, None) {
-                        Ok(element) => Arc::new(element),
-                        Err(error) => {
-                            // Vanilla refuses the data pack; here every structure using the
-                            // pool stops generating, so the reason is the only clue a mod author gets.
-                            // Once per pool: each worker decodes its own copy.
-                            static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-                            if WARNED.lock().unwrap().insert(name.to_owned()) {
-                                log::warn!("Horizon: template pool {name} is left out: {error}");
-                            }
-                            return None;
+                let decoded = PoolElement::decode(&entry["element"], resources, bindings, None)
+                    .and_then(|element| Ok((Arc::new(element), weight(entry)?)));
+                let (element, weight) = match decoded {
+                    Ok(decoded) => decoded,
+                    Err(error) => {
+                        // Vanilla refuses the data pack; here every structure using the
+                        // pool stops generating, so the reason is the only clue a mod author gets.
+                        // Once per pool: each worker decodes its own copy.
+                        static WARNED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+                        if WARNED.lock().unwrap().insert(name.to_owned()) {
+                            log::warn!("Horizon: template pool {name} is left out: {error}");
                         }
-                    };
-                let weight = entry["weight"].as_i64().unwrap_or(1);
+                        return None;
+                    }
+                };
                 for _ in 0..weight {
                     templates.push(element.clone());
                     entries.push(raw.len());
                 }
-                raw.push((element, weight as i32));
+                raw.push((element, weight));
                 rules.push(Rules::of(&entry["element"]));
                 limits.push(Limit::of(&entry["element"]));
             }
@@ -1546,12 +1565,10 @@ mod tests {
         }
     }
 
-    /// Saved pieces naming the same pool element share one decoded copy; a different one gets
-    /// its own.
-    #[test]
-    fn saved_pieces_share_their_pool_element() {
+    /// Structure resources over a registry of the three airs, enough for
+    /// empty and single pool elements.
+    fn air_resources() -> (StructureResources, FeatureBlockBindings<'static>) {
         use crate::registry::BlockRegistry;
-        use crate::worldgen::block_feature::FeatureBlockBindings;
         let (mut tag, _) = horizon_core::nbt::parse_snbt(
             r#"{DataVersion:0,states:[{id:"minecraft:air"},{id:"minecraft:cave_air"},
             {id:"minecraft:void_air"}],defaults:{"minecraft:air":0,"minecraft:cave_air":1,
@@ -1568,6 +1585,14 @@ mod tests {
             &BTreeMap::new(),
         );
         let bindings = FeatureBlockBindings::new(registry, BTreeSet::new()).unwrap();
+        (resources, bindings)
+    }
+
+    /// Saved pieces naming the same pool element share one decoded copy; a different one gets
+    /// its own.
+    #[test]
+    fn saved_pieces_share_their_pool_element() {
+        let (resources, bindings) = air_resources();
         let piece = |location: &str, x: i32| {
             let saved = json!({
                 "pool_element": {
@@ -1592,6 +1617,33 @@ mod tests {
         assert!(Arc::ptr_eq(&house.element, &same_house.element));
         assert!(!Arc::ptr_eq(&house.element, &farm.element));
         assert_eq!(same_house.position, [32, 64, 0]);
+    }
+
+    /// `Codec.intRange(1, 150).fieldOf("weight")`: a pool whose entry has no
+    /// weight, or one outside 1 to 150, is left out; 150 is 150 draws.
+    #[test]
+    fn pool_weights_outside_one_to_150_leave_the_pool_out() {
+        let (resources, bindings) = air_resources();
+        let pool = |weight: Value| {
+            let mut entry = json!({"element": {"element_type": "minecraft:empty_pool_element"}});
+            if !weight.is_null() {
+                entry["weight"] = weight;
+            }
+            json!({"fallback": "minecraft:empty", "elements": [entry]}).to_string()
+        };
+        let pools = Pools::new(BTreeMap::from([
+            ("t:missing".to_owned(), pool(Value::Null)),
+            ("t:zero".to_owned(), pool(json!(0))),
+            ("t:most".to_owned(), pool(json!(150))),
+            ("t:huge".to_owned(), pool(json!(2_000_000_000))),
+        ]));
+        let get = |name| pools.get(name, &resources, &bindings);
+        // The cheap cases first: unchecked, the huge weight is two billion copies.
+        assert!(get("t:missing").is_none());
+        assert!(get("t:zero").is_none());
+        let most = get("t:most").unwrap();
+        assert_eq!((most.templates.len(), most.raw[0].1), (150, 150));
+        assert!(get("t:huge").is_none());
     }
 
     /// A pool of empty elements, told apart by identity, with these limits.
