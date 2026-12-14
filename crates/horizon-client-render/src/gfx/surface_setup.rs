@@ -169,6 +169,7 @@ pub(super) struct Adapted {
 pub(super) struct DeviceNeeds {
     pub(super) layers: u32,
     pub(super) rays: bool,
+    pub(super) rays_forced: bool,
     pub(super) mesh_pipeline: crate::graphics::TerrainPipelineMode,
 }
 impl DeviceNeeds {
@@ -188,12 +189,11 @@ impl super::output::FrameRequest {
         ray_tracing: crate::graphics::RayTracingMode,
         mesh_pipeline: crate::graphics::TerrainPipelineMode,
     ) -> DeviceNeeds {
+        let sw = super::rt::query::switch_with(ray_tracing);
         DeviceNeeds {
             layers,
-            rays: super::rt::query::wanted(
-                super::rt::query::switch_with(ray_tracing),
-                self.ray_tracing,
-            ),
+            rays: super::rt::query::wanted(sw, self.ray_tracing),
+            rays_forced: sw == super::rt::query::Switch::On,
             mesh_pipeline,
         }
     }
@@ -230,7 +230,7 @@ pub(super) async fn open_adapter(
         | pack_timing::PassTiming::features(adapter)
         | cull::Cull::features(adapter)
         | oit::features(adapter)
-        | super::rt::query::features(adapter, needs.rays)
+        | super::rt::query::features(adapter, needs.rays, needs.rays_forced)
         | mesh_shader::features_for(adapter, needs.mesh_pipeline)
         | (adapter.features()
             & (wgpu::Features::INDIRECT_FIRST_INSTANCE

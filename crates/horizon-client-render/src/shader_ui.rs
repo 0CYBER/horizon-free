@@ -70,6 +70,8 @@ const RAY_RESTART: &str = "Ray tracing: %s Until then the pack draws without it.
 const RAY_COMPILER: &str = "Ray tracing: %s This start's DirectX 12 shader compiler has none; the next start picks one that has. Until then the pack draws without it.";
 const RAY_UNSUPPORTED: &str =
     "This GPU or graphics API has no ray tracing: the pack draws without it.";
+const RAY_SOFTWARE_DISABLED: &str =
+    "Software ray tracing is off under Auto: set Ray Tracing to On to enable it.";
 const RAY_OFF: &str = "Ray tracing is off: HORIZON_RAY_TRACING is set to something other than 1.";
 /// The row's short tag while the pack waits for a restart to trace rays.
 const RAY_RESTART_TAG: &str = "Restart needed";
@@ -460,6 +462,7 @@ fn ray_note(s: &Settings, rays: Option<RayStatus>, sheets: &mut [Sheet<Tab, Item
         Some(RayStatus::Restart) => lang::tr(RAY_RESTART, &[&lang::get("options.needsRestart")]),
         Some(RayStatus::Compiler) => lang::tr(RAY_COMPILER, &[&lang::get("options.needsRestart")]),
         Some(RayStatus::Unsupported) => lang::get(RAY_UNSUPPORTED),
+        Some(RayStatus::SoftwareDisabled) => lang::get(RAY_SOFTWARE_DISABLED),
         Some(RayStatus::Off) => lang::get(off_note(
             s.horizon.ray_tracing,
             std::env::var_os("HORIZON_RAY_TRACING").is_some(),

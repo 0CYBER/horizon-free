@@ -192,6 +192,9 @@ pub(crate) enum RayStatus {
     Compiler,
     /// The GPU or graphics API has no ray queries.
     Unsupported,
+    /// The adapter is a CPU software renderer (`DeviceType::Cpu`): Auto skips ray queries, while
+    /// setting Ray Tracing to On (or `HORIZON_RAY_TRACING=1`) enables them.
+    SoftwareDisabled,
     /// `HORIZON_RAY_TRACING` is set to something other than `1`.
     Off,
 }
