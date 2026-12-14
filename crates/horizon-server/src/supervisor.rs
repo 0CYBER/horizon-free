@@ -176,6 +176,13 @@ fn prepare_world(shared: &Arc<Shared>, dir: &Path, config: &Config) -> Result<()
 /// `[proxy]` on: starts its listener on the public port and says which port the game listens on, behind it.
 /// With it off, a `forwarding.secret` the proxy left is removed (the game would refuse everyone else with it).
 fn start_proxy(shared: &Arc<Shared>, dir: &Path, config: &Config) -> Result<Option<u16>, String> {
+    // Decided here once, like the listeners: a later `server.port`/`bind` edit
+    // waits for the restart that applies it, and the query keeps telling players
+    // the address they really use.
+    *shared.hosting.lock().unwrap() = Some(crate::api::Hosting {
+        ip: config.server.bind.clone(),
+        port: config.server.port,
+    });
     if !config.proxy.enabled {
         crate::proxy::remove_own_secret(dir);
         return Ok(None);

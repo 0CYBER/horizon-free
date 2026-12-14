@@ -357,6 +357,16 @@ pub struct Updates {
 }
 
 /// What the supervisor and the API threads share.
+/// Where players connect, decided once when the supervisor starts: the proxy's
+/// listener or the game's own address. A pending `server.toml` edit is applied
+/// by a restart, so it must not be advertised before that.
+#[derive(Clone, Debug)]
+pub struct Hosting {
+    /// `[server] bind`; empty means every address.
+    pub ip: String,
+    pub port: u16,
+}
+
 pub struct Shared {
     pub dir: PathBuf,
     pub state: Mutex<State>,
@@ -389,6 +399,8 @@ pub struct Shared {
     pub management: crate::management::Clients,
     /// `[proxy]`'s listener, when it is on (proxy/mod.rs).
     pub proxy: Mutex<Option<crate::proxy::Proxy>>,
+    /// The address players connect to, once the supervisor starts it.
+    pub hosting: Mutex<Option<Hosting>>,
 }
 
 impl Shared {
@@ -424,6 +436,7 @@ impl Shared {
             phase_changed: std::sync::Condvar::new(),
             management: crate::management::Clients::default(),
             proxy: Mutex::new(None),
+            hosting: Mutex::new(None),
         })
     }
 

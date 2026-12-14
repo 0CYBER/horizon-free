@@ -221,7 +221,7 @@ enum Setup {
     },
 }
 
-fn setup(dir: &Path) -> Result<Setup, String> {
+fn setup(dir: &Path, config: &config::Config) -> Result<Setup, String> {
     let file = config::read_properties(&dir.join(config::PROPERTIES))?;
     let p = ServerProperties::new(file, &mut SystemEntropy::default())?;
     if !p.enable_query {
@@ -233,11 +233,14 @@ fn setup(dir: &Path) -> Result<Setup, String> {
             p.query_port
         )));
     };
+    // While the proxy is on, `server-ip` in the file is its private loopback
+    // rewrite for the game: the query listens where `[server] bind` says.
+    let host = crate::proxy::public_ip(config, &p.server_ip);
     Ok(Setup::On {
-        host: if p.server_ip.is_empty() {
+        host: if host.is_empty() {
             "0.0.0.0".into()
         } else {
-            p.server_ip
+            host.to_owned()
         },
         port,
     })
@@ -247,10 +250,11 @@ fn setup(dir: &Path) -> Result<Setup, String> {
 /// log, not a server that doesn't start.
 pub fn start(shared: Arc<Shared>) -> Result<Option<SocketAddr>, String> {
     // The file the game reads, as server.toml makes it.
-    config::Config::load(&shared.dir)?
+    let config = config::Config::load(&shared.dir)?;
+    config
         .write_properties(&shared.dir)
         .map_err(|e| format!("server.properties: {e}"))?;
-    let (host, port) = match setup(&shared.dir)? {
+    let (host, port) = match setup(&shared.dir, &config)? {
         Setup::Off => return Ok(None),
         Setup::Refused(why) => {
             note(&shared, "WARN", &why);
@@ -313,6 +317,11 @@ fn read_info(shared: &Shared) -> Option<Info> {
         .flatten()
         .filter_map(|p| p["name"].as_str().map(str::to_owned))
         .collect();
+    let (port, host_ip) = advertised(
+        shared.hosting.lock().ok()?.clone(),
+        u16::try_from(p.server_port).unwrap_or(25565),
+        &p.server_ip,
+    );
     Some(Info {
         motd: p.motd,
         world: p.level_name,
@@ -322,13 +331,30 @@ fn read_info(shared: &Shared) -> Option<Info> {
             .as_i64()
             .and_then(|n| i32::try_from(n).ok())
             .unwrap_or(p.max_players),
-        port: u16::try_from(p.server_port).unwrap_or(25565),
-        host_ip: if p.server_ip.is_empty() {
-            local_ip()
-        } else {
-            p.server_ip
-        },
+        port,
+        host_ip,
     })
+}
+
+/// What the query tells clients: the address the supervisor started (a pending
+/// `server.port`/`bind` edit is not active before its restart), else the file's
+/// own values as vanilla reads them.
+fn advertised(
+    hosting: Option<crate::api::Hosting>,
+    server_port: u16,
+    server_ip: &str,
+) -> (u16, String) {
+    match hosting {
+        Some(h) => (h.port, if h.ip.is_empty() { local_ip() } else { h.ip }),
+        None => (
+            server_port,
+            if server_ip.is_empty() {
+                local_ip()
+            } else {
+                server_ip.to_owned()
+            },
+        ),
+    }
 }
 
 /// The host address vanilla gives from the machine's own name when no `server-ip` is set: here the address the
@@ -758,12 +784,14 @@ mod tests {
     fn an_invalid_port_leaves_the_query_off_with_vanillas_warning() {
         let dir = std::env::temp_dir().join(format!("horizon-query-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        let loaded = || config::Config::load(&dir).unwrap();
         let write = |text: &str| std::fs::write(dir.join(config::PROPERTIES), text).unwrap();
         write("enable-query=false\nquery.port=0\n");
-        assert!(matches!(setup(&dir), Ok(Setup::Off)));
+        assert!(matches!(setup(&dir, &loaded()), Ok(Setup::Off)));
         for port in ["0", "65536", "-3"] {
             write(&format!("enable-query=true\nquery.port={port}\n"));
-            match setup(&dir) {
+            match setup(&dir, &loaded()) {
                 Ok(Setup::Refused(why)) => assert_eq!(
                     why,
                     format!(
@@ -775,9 +803,66 @@ mod tests {
         }
         write("enable-query=true\nquery.port=25570\nserver-ip=\n");
         assert!(matches!(
-            setup(&dir),
+            setup(&dir, &loaded()),
             Ok(Setup::On { ref host, port: 25570 }) if host == "0.0.0.0"
         ));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// While `[proxy]` is on, the query binds and reports where players connect:
+    /// `[server] bind` and `[server] port`, not the game's private rewrite.
+    #[test]
+    fn a_proxy_keeps_the_query_on_the_public_address() {
+        let dir = std::env::temp_dir().join(format!("horizon-query-proxy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        let mut config = config::Config::load(&dir).unwrap();
+        config.server.bind = "0.0.0.0".into();
+        config.proxy.enabled = true;
+        config.proxy.game_port = 25599;
+        std::fs::write(
+            dir.join(config::PROPERTIES),
+            "enable-query=true\nquery.port=25570\n",
+        )
+        .unwrap();
+        config.write_properties(&dir).unwrap();
+        assert!(
+            std::fs::read_to_string(dir.join(config::PROPERTIES))
+                .unwrap()
+                .contains("server-port=25599"),
+            "the game's file holds the private rewrite"
+        );
+        assert!(matches!(
+            setup(&dir, &config),
+            Ok(Setup::On { ref host, port: 25570 }) if host == "0.0.0.0"
+        ));
+        // The reply says the address and port the supervisor started; a pending
+        // file edit is not advertised until the restart applies it.
+        assert_eq!(
+            advertised(
+                Some(crate::api::Hosting {
+                    ip: "203.0.113.7".into(),
+                    port: 25565
+                }),
+                25599,
+                "127.0.0.1"
+            ),
+            (25565, "203.0.113.7".to_owned())
+        );
+        // Without a supervisor decision, the file's own values as vanilla reads them.
+        assert_eq!(
+            advertised(None, 25599, "127.0.0.1"),
+            (25599, "127.0.0.1".to_owned())
+        );
+        // An automatic `game_port` is allocated in memory and the stored value
+        // stays 0: the proxy is still on, so `[server] bind` is the address.
+        let mut automatic = config.clone();
+        automatic.proxy.game_port = 0;
+        assert_eq!(
+            crate::proxy::public_ip(&automatic, "127.0.0.1"),
+            automatic.server.bind
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

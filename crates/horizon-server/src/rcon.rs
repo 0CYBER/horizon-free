@@ -76,7 +76,7 @@ enum Setup {
     On(Settings),
 }
 
-fn setup(dir: &Path) -> Result<Setup, String> {
+fn setup(dir: &Path, config: &config::Config) -> Result<Setup, String> {
     let file = config::read_properties(&dir.join(config::PROPERTIES))?;
     let p = ServerProperties::new(file, &mut SystemEntropy::default())?;
     if !p.enable_rcon {
@@ -104,11 +104,14 @@ fn setup(dir: &Path) -> Result<Setup, String> {
              set a longer one in server.properties or as \"rcon.password\" in server.toml, rcon disabled!"
         )));
     }
+    // While the proxy is on, `server-ip` in the file is its private loopback
+    // rewrite for the game: RCON listens where `[server] bind` says.
+    let host = crate::proxy::public_ip(config, &p.server_ip);
     Ok(Setup::On(Settings {
-        host: if p.server_ip.is_empty() {
+        host: if host.is_empty() {
             "0.0.0.0".into()
         } else {
-            p.server_ip
+            host.to_owned()
         },
         port,
         password: p.rcon_password,
@@ -119,10 +122,11 @@ fn setup(dir: &Path) -> Result<Setup, String> {
 /// not a server that doesn't start.
 pub fn start(shared: Arc<Shared>) -> Result<Option<SocketAddr>, String> {
     // The file the game reads, as server.toml makes it.
-    config::Config::load(&shared.dir)?
+    let config = config::Config::load(&shared.dir)?;
+    config
         .write_properties(&shared.dir)
         .map_err(|e| format!("server.properties: {e}"))?;
-    let settings = match setup(&shared.dir)? {
+    let settings = match setup(&shared.dir, &config)? {
         Setup::Off => return Ok(None),
         Setup::Refused(why) => {
             note(&shared, "WARN", &why);
@@ -773,11 +777,13 @@ mod tests {
     #[test]
     fn server_properties_turn_it_on_as_vanilla_reads_them() {
         let dir = scratch("setup");
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        let loaded = || config::Config::load(&dir).unwrap();
         properties(&dir, "motd=hi\n");
-        assert!(matches!(setup(&dir), Ok(Setup::Off)));
+        assert!(matches!(setup(&dir, &loaded()), Ok(Setup::Off)));
         // Exactly 16 characters is accepted.
         properties(&dir, "enable-rcon=true\nrcon.password=1234567890123456\n");
-        let Ok(Setup::On(on)) = setup(&dir) else {
+        let Ok(Setup::On(on)) = setup(&dir, &loaded()) else {
             panic!("on")
         };
         assert_eq!(
@@ -788,7 +794,7 @@ mod tests {
             &dir,
             "enable-rcon=true\nrcon.password=1234567890123456\nrcon.port=25600\nserver-ip=127.0.0.1\n",
         );
-        let Ok(Setup::On(on)) = setup(&dir) else {
+        let Ok(Setup::On(on)) = setup(&dir, &loaded()) else {
             panic!("on")
         };
         assert_eq!((on.host.as_str(), on.port), ("127.0.0.1", 25600));
@@ -819,11 +825,36 @@ mod tests {
             ),
         ] {
             properties(&dir, text);
-            let Ok(Setup::Refused(why)) = setup(&dir) else {
+            let Ok(Setup::Refused(why)) = setup(&dir, &loaded()) else {
                 panic!("refused: {text}")
             };
             assert_eq!(why, warning);
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// While `[proxy]` is on, `server.properties` holds the game's loopback
+    /// rewrite; RCON still listens where `[server] bind` says.
+    #[test]
+    fn a_proxy_keeps_rcon_on_the_public_address() {
+        let dir = scratch("proxy");
+        properties(&dir, "enable-rcon=true\nrcon.password=1234567890123456\n");
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        let mut config = config::Config::load(&dir).unwrap();
+        config.server.bind = "0.0.0.0".into();
+        config.proxy.enabled = true;
+        config.proxy.game_port = 25599;
+        config.write_properties(&dir).unwrap();
+        assert!(
+            std::fs::read_to_string(dir.join(config::PROPERTIES))
+                .unwrap()
+                .contains("server-ip=127.0.0.1"),
+            "the game's file holds the private rewrite"
+        );
+        let Ok(Setup::On(on)) = setup(&dir, &config) else {
+            panic!("on")
+        };
+        assert_eq!(on.host, "0.0.0.0", "the public bind, not the loopback");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
