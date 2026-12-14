@@ -440,7 +440,7 @@ impl Game<'_> {
     /// durability bar moves when the server's slot update arrives, not at the
     /// click.
     pub(super) fn remote_use_instrument_body(&mut self, held: &ItemStack) {
-        let Some(instrument) = self.res.items().instrument(held) else {
+        let Some(instrument) = self.items().instrument(held) else {
             return;
         };
         let group = horizon_client::cooldowns::group(held, None);
@@ -604,7 +604,7 @@ impl Game<'_> {
         // A goat horn is held up for its instrument's use duration.
         if let Some(duration) = stack
             .as_ref()
-            .and_then(|s| self.res.items().instrument(s))
+            .and_then(|s| self.items().instrument(s))
             .map(|i| i.use_ticks().max(0) as u32)
         {
             self.using = (in_hand && ticks + 1 < duration).then_some((slot, ticks + 1));

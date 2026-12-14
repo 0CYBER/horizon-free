@@ -65,7 +65,7 @@ impl Game<'_> {
     /// used statistic counts and the horn is on cooldown as long.
     /// A horn whose instrument is unknown fails, which still ends the click.
     pub(super) fn use_instrument(&mut self, stack: &ItemStack) {
-        let Some(instrument) = self.res.items().instrument(stack) else {
+        let Some(instrument) = self.items().instrument(stack) else {
             return;
         };
         self.start_using_item();
@@ -225,7 +225,6 @@ impl Game<'_> {
             return;
         }
         if let Some(duration) = self
-            .res
             .items()
             .instrument(&stack)
             .map(|i| i.use_ticks().max(0) as u32)
@@ -538,5 +537,157 @@ mod tests {
             let borrowed = run(item, ticks, false);
             assert_eq!(borrowed, copy, "{item}");
         }
+    }
+
+    /// `InstrumentItem.use` and its held-up tick read the active world item
+    /// table, so a pack-overridden built-in instrument and a pack-defined
+    /// instrument both play their pack's sound at `range / 16`, apply its
+    /// cooldown (`floor(use_duration * 20)`), and stay held up that many ticks.
+    #[test]
+    #[ignore = "daily"]
+    fn goat_horn_use_reads_world_pack_instruments() {
+        with_game("minecraft:goat_horn", |game| {
+            let mut items = game.items().clone();
+            items.instruments.insert(
+                "minecraft:ponder_goat_horn".into(),
+                horizon_client::items::Instrument {
+                    sound: "test:ponder_override".into(),
+                    use_duration: 3.0,
+                    range: 32.0,
+                    durability_damage: 0,
+                },
+            );
+            items.instruments.insert(
+                "test:horn".into(),
+                horizon_client::items::Instrument {
+                    sound: "test:custom_horn".into(),
+                    use_duration: 5.0,
+                    range: 48.0,
+                    durability_damage: 0,
+                },
+            );
+            game.server_items = Some(std::sync::Arc::new(items));
+            game.screen = Screen::Playing;
+            game.right = true;
+
+            for (id, expected_sound, expected_volume, expected_ticks) in [
+                (
+                    "minecraft:ponder_goat_horn",
+                    "test:ponder_override",
+                    2.0f32,
+                    60,
+                ),
+                ("test:horn", "test:custom_horn", 3.0f32, 100),
+            ] {
+                let mut stack = ItemStack::new("minecraft:goat_horn", 1);
+                stack
+                    .data_mut()
+                    .set_other("minecraft:instrument", Some(Tag::String(id.into())));
+                *game.held_mut() = Some(stack.clone());
+                game.cooldowns.remove("minecraft:goat_horn");
+                game.using = None;
+                game.audio.capture = Some(Vec::new());
+
+                game.use_instrument(&stack);
+
+                let sounds = game.audio.capture.take().unwrap_or_default();
+                assert_eq!(sounds.len(), 1, "{id}: expected one horn sound");
+                assert_eq!(sounds[0].event, expected_sound, "{id}");
+                assert_eq!(sounds[0].volume, expected_volume, "{id}");
+                let cooldown = game
+                    .cooldowns
+                    .remaining()
+                    .find(|(group, _)| group.as_ref() == "minecraft:goat_horn")
+                    .map(|(_, ticks)| ticks);
+                assert_eq!(cooldown, Some(expected_ticks), "{id}");
+                assert!(game.using.is_some(), "{id}: horn should start being used");
+                for _ in 0..(expected_ticks - 1) {
+                    game.tick_using();
+                    assert!(game.using.is_some(), "{id}: still held up");
+                }
+                game.tick_using();
+                assert!(game.using.is_none(), "{id}: stops after use_duration");
+            }
+        })
+        .expect("prepared resources");
+    }
+
+    /// A LAN guest blowing a goat horn whose instrument is overridden or added
+    /// by a world data pack resolves the pack's sound in `guest_use_item`, so
+    /// `guest_instrument_sound` captures and forwards it instead of leaving it
+    /// unmatched, and applies the pack's cooldown.
+    #[test]
+    #[ignore = "daily"]
+    fn guest_horn_use_broadcasts_world_pack_instrument_sound() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let mut items = game.items().clone();
+            items.instruments.insert(
+                "minecraft:ponder_goat_horn".into(),
+                horizon_client::items::Instrument {
+                    sound: "test:ponder_override".into(),
+                    use_duration: 3.0,
+                    range: 32.0,
+                    durability_damage: 0,
+                },
+            );
+            items.instruments.insert(
+                "test:horn".into(),
+                horizon_client::items::Instrument {
+                    sound: "test:custom_horn".into(),
+                    use_duration: 5.0,
+                    range: 48.0,
+                    durability_damage: 0,
+                },
+            );
+            game.server_items = Some(std::sync::Arc::new(items));
+
+            for (id, expected_sound, expected_ticks) in [
+                ("minecraft:ponder_goat_horn", "test:ponder_override", 60),
+                ("test:horn", "test:custom_horn", 100),
+            ] {
+                let mut stack = ItemStack::new("minecraft:goat_horn", 1);
+                stack
+                    .data_mut()
+                    .set_other("minecraft:instrument", Some(Tag::String(id.into())));
+                let gi = game
+                    .lan
+                    .as_ref()
+                    .unwrap()
+                    .hub
+                    .guests
+                    .connection_index(12)
+                    .unwrap();
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |guest| {
+                        guest.selected = 0;
+                        guest.inventory[0] = Some(stack);
+                    })
+                    .unwrap();
+                if let Some(play) = game.lan.as_mut().unwrap().play.get_mut(&12) {
+                    play.cooldowns.remove("minecraft:goat_horn");
+                }
+                game.audio.capture = Some(Vec::new());
+
+                let consumed = game.guest_use_item(12, gi, Hand::Main, None).unwrap();
+                assert!(consumed, "{id}: guest horn use should succeed");
+
+                // `guest_instrument_sound` removes the matched horn sound from
+                // `audio.capture` when forwarding it as an entity-bound sound.
+                let leftover = game.audio.capture.take().unwrap_or_default();
+                assert!(
+                    leftover.iter().all(|s| s.event != expected_sound),
+                    "{id}: pack horn sound {expected_sound} should be matched and forwarded, not left in capture: {leftover:?}"
+                );
+                let cooldown = game.lan.as_ref().unwrap().play[&12]
+                    .cooldowns
+                    .remaining()
+                    .find(|(group, _)| group.as_ref() == "minecraft:goat_horn")
+                    .map(|(_, ticks)| ticks);
+                assert_eq!(cooldown, Some(expected_ticks), "{id}");
+            }
+        });
     }
 }

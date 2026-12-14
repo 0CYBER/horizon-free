@@ -706,7 +706,7 @@ pub fn inline_instrument(stack: &ItemStack) -> Option<&horizon_core::nbt::Tag> {
 /// `use_duration`, `range` and `durability_damage`, clamped to 0 when negative
 /// and 0 when the instrument leaves it out, as the built-in goat horn
 /// instruments do.
-fn parse_instrument(v: &Value) -> Instrument {
+pub fn parse_instrument(v: &Value) -> Instrument {
     let sound = match &v["sound_event"] {
         Value::String(s) => s.clone(),
         other => other["sound_id"].as_str().unwrap_or("").to_owned(),

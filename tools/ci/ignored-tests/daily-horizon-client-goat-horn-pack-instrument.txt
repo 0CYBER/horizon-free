@@ -1,0 +1,3 @@
+horizon-client game::using_item::tests::goat_horn_use_reads_world_pack_instruments lib daily resources
+horizon-client game::using_item::tests::guest_horn_use_broadcasts_world_pack_instrument_sound lib daily resources
+horizon-client game::remote::tables::tests::remote_horn_prediction_reads_synced_pack_instruments lib daily resources

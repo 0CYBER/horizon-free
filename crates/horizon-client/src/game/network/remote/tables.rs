@@ -27,12 +27,27 @@ impl Game<'_> {
             names("minecraft:item"),
             names("minecraft:entity_type"),
         );
-        if blocks.is_none() && items.is_none() && entities.is_none() {
+        let instruments: Vec<(&str, horizon_client::items::Instrument)> = registries
+            .registries
+            .get("minecraft:instrument")
+            .into_iter()
+            .flatten()
+            .filter_map(|(name, data)| {
+                let json = horizon_client::scoreboard::tag_to_json(data.as_ref()?);
+                Some((
+                    name.as_str(),
+                    horizon_client::items::parse_instrument(&json),
+                ))
+            })
+            .collect();
+        if blocks.is_none() && items.is_none() && entities.is_none() && instruments.is_empty() {
             return None;
         }
-        Some(Arc::new(
-            self.res.items().with_tags(blocks, items, entities),
-        ))
+        let mut table = self.res.items().with_tags(blocks, items, entities);
+        for (name, instrument) in instruments {
+            table.instruments.insert(name.to_owned(), instrument);
+        }
+        Some(Arc::new(table))
     }
 }
 #[cfg(test)]
@@ -150,5 +165,80 @@ mod tests {
         let oak_fence = registry.default_state("minecraft:oak_fence").unwrap();
         assert!(game.world_climbing().get(stone).unwrap().is_climbable());
         assert!(!game.world_movement().get(oak_fence).unwrap().fence);
+    }
+
+    /// A remote client whose server syncs overridden or custom `minecraft:instrument`
+    /// entries predicts the pack's sound, range, cooldown, and held-up duration.
+    #[test]
+    #[ignore = "daily"]
+    fn remote_horn_prediction_reads_synced_pack_instruments() {
+        use horizon_client::items::ItemStack;
+        use horizon_core::nbt::Tag;
+
+        let mut resources = None;
+        let mut game = client(&mut resources);
+        let mut registries = (*game.remote.as_ref().unwrap().registries).clone();
+        registries.registries.insert(
+            "minecraft:instrument".into(),
+            vec![
+                (
+                    "minecraft:ponder_goat_horn".into(),
+                    Some(Tag::compound([
+                        ("sound_event", Tag::String("test:ponder_override".into())),
+                        ("use_duration", Tag::Float(3.0f32.to_bits())),
+                        ("range", Tag::Float(32.0f32.to_bits())),
+                    ])),
+                ),
+                (
+                    "test:horn".into(),
+                    Some(Tag::compound([
+                        ("sound_event", Tag::String("test:custom_horn".into())),
+                        ("use_duration", Tag::Float(5.0f32.to_bits())),
+                        ("range", Tag::Float(48.0f32.to_bits())),
+                    ])),
+                ),
+            ],
+        );
+        game.set_registries(std::sync::Arc::new(registries));
+        game.right = true;
+
+        for (id, expected_sound, expected_volume, expected_ticks) in [
+            (
+                "minecraft:ponder_goat_horn",
+                "test:ponder_override",
+                2.0f32,
+                60,
+            ),
+            ("test:horn", "test:custom_horn", 3.0f32, 100),
+        ] {
+            let mut stack = ItemStack::new("minecraft:goat_horn", 1);
+            stack
+                .data_mut()
+                .set_other("minecraft:instrument", Some(Tag::String(id.into())));
+            game.inventory[game.selected] = Some(stack.clone());
+            game.cooldowns.remove("minecraft:goat_horn");
+            game.using = None;
+            game.audio.capture = Some(Vec::new());
+
+            game.remote_use_instrument_body(&stack);
+
+            let sounds = game.audio.capture.take().unwrap_or_default();
+            assert_eq!(sounds.len(), 1, "{id}: expected one predicted horn sound");
+            assert_eq!(sounds[0].event, expected_sound, "{id}");
+            assert_eq!(sounds[0].volume, expected_volume, "{id}");
+            let cooldown = game
+                .cooldowns
+                .remaining()
+                .find(|(group, _)| group.as_ref() == "minecraft:goat_horn")
+                .map(|(_, ticks)| ticks);
+            assert_eq!(cooldown, Some(expected_ticks), "{id}");
+            assert!(game.using.is_some(), "{id}: predicted horn use started");
+            for _ in 0..(expected_ticks - 1) {
+                game.remote_tick_using_body();
+                assert!(game.using.is_some(), "{id}: still held up");
+            }
+            game.remote_tick_using_body();
+            assert!(game.using.is_none(), "{id}: stops after use_duration");
+        }
     }
 }
