@@ -17,6 +17,18 @@ fn folder_names_are_plain() {
 }
 
 #[test]
+fn the_panel_port_never_lands_on_the_game_port() {
+    // Everything below the game port is taken or busy, and the game port
+    // itself binds: the panel scan must skip it, not select it.
+    let (port, panel) = create_ports_with(&[], |p| p >= 25565);
+    assert_eq!(port, 25565);
+    assert_eq!(panel, 25566);
+    // The common case: distinct first choices.
+    let (port, panel) = create_ports_with(&[25565, 8130], |_| true);
+    assert_eq!((port, panel), (25566, 8131));
+}
+
+#[test]
 fn create_asks_init_and_config_set() {
     let spec = NewServer {
         name: "Friends".into(),

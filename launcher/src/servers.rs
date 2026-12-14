@@ -991,6 +991,33 @@ pub fn free_port(from: u16, taken: &[u16]) -> u16 {
         .unwrap_or(from)
 }
 
+/// The game and panel ports for a new server: distinct — the panel pick
+/// counts the just-chosen game port as taken (a panel scan that reaches it
+/// must not select it: `free_port` only probes by binding and dropping).
+fn create_ports(taken: &[u16]) -> (u16, u16) {
+    create_ports_with(taken, |p| {
+        let bind =
+            if cfg!(test) || std::env::var_os("HORIZON_TEST_LOOPBACK").is_some_and(|v| v == "1") {
+                "127.0.0.1"
+            } else {
+                "0.0.0.0"
+            };
+        std::net::TcpListener::bind((bind, p)).is_ok()
+    })
+}
+
+fn create_ports_with(taken: &[u16], bindable: impl Fn(u16) -> bool) -> (u16, u16) {
+    let pick = |from: u16, taken: &[u16]| {
+        (from..u16::MAX)
+            .find(|p| !taken.contains(p) && bindable(*p))
+            .unwrap_or(from)
+    };
+    let port = pick(25565, taken);
+    let mut taken = taken.to_vec();
+    taken.push(port);
+    (port, pick(8130, &taken))
+}
+
 /// The ports the launcher's other servers use: their game port and their web panel.
 fn ports_taken() -> Vec<u16> {
     let mut out = Vec::new();
@@ -1120,9 +1147,7 @@ pub fn create(spec: &NewServer, tag: Option<&str>, log: &dyn Fn(String)) -> Resu
             world
         }
     };
-    let taken = ports_taken();
-    let port = free_port(25565, &taken);
-    let panel = free_port(8130, &taken);
+    let (port, panel) = create_ports(&ports_taken());
     let undo = |p: Problem| {
         let _ = fs::remove_dir_all(&dir);
         p
