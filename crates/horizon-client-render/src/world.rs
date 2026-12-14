@@ -114,6 +114,10 @@ pub struct World {
     /// The level's build range and skylight (its dimension type); its
     /// chunks hold `shape.column()`.
     pub shape: LevelShape,
+    /// The chunk generator that built this server level (`BuiltInRegistries.CHUNK_GENERATOR`:
+    /// `minecraft:noise`, `minecraft:flat`, `minecraft:debug`, or a mod's registered generator
+    /// id). `None` before a server level is built or on a client.
+    pub generator_type: Option<horizon_core::identifier::Identifier>,
     pub fast_lava: bool,
     pub chunks: crate::chunk_map::ChunkMap,
     pub random: LevelRandom,
@@ -370,6 +374,7 @@ impl World {
             path_type_cache: OnceLock::new(),
             infiniburn: None,
             shape: LevelShape::OVERWORLD,
+            generator_type: None,
             chunks: Default::default(),
             random: LevelRandom::for_level(LegacyRandom::new(seed)),
             revision: 0,

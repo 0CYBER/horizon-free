@@ -355,7 +355,10 @@ mod tests {
         let stem: serde_json::Value = serde_json::from_str(&dimensions[0].stem).unwrap();
         assert_eq!(stem["generator"]["type"], "later:void");
         let generators = crate::game::native_chunk_generator::installed_chunk_generators();
-        assert!(generators.contains_key("later:void"));
+        assert!(
+            generators
+                .contains_key(&horizon_core::identifier::Identifier::parse("later:void").unwrap())
+        );
     }
 
     /// What the engine calls is the mod's own code, under its namespaced id.
@@ -426,7 +429,8 @@ mod tests {
             horizon_world::registry::BlockRegistry::from_facts_json(facts.as_bytes()).unwrap(),
         ));
         crate::game::api_values::resolve_block_definitions(registry).unwrap();
-        let generator = generators["test:marker"].clone();
+        let marker_id = horizon_core::identifier::Identifier::parse("test:marker").unwrap();
+        let generator = generators[&marker_id].clone();
         let writes = std::thread::spawn(move || {
             let mut chunk = Written(Vec::new(), registry);
             generator.build_terrain(&mut chunk);

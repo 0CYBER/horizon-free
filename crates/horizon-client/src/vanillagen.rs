@@ -347,6 +347,10 @@ impl VanillaTerrain {
     pub fn sea_level(&self) -> i32 {
         self.generator.sea_level()
     }
+    /// Whether this terrain was built by `FlatLevelSource` (`minecraft:flat`).
+    pub fn is_flat(&self) -> bool {
+        self.flat
+    }
     /// Whether the terrain is the noise's: not a superflat world's layers or a mod's chunk
     /// generator's terrain, whose `spawnOriginalMobs` places nothing and whose far ring is not
     /// the noise's.

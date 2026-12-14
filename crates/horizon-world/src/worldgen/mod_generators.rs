@@ -3,7 +3,7 @@
 //! worldgen worker threads, so a generator keeps no mutable state and its
 //! chunk carries no `Host`.
 use crate::registry::BlockStateId;
-use horizon_core::position::ChunkPos;
+use horizon_core::{identifier::Identifier, position::ChunkPos};
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
@@ -104,7 +104,7 @@ pub trait ModChunkGenerator: Send + Sync {
 
 /// The installed generators, `modid:void` → generator. Set once, before any
 /// world opens (the executable hands the mods' registrations over).
-pub type ModChunkGenerators = BTreeMap<String, Arc<dyn ModChunkGenerator>>;
+pub type ModChunkGenerators = BTreeMap<Identifier, Arc<dyn ModChunkGenerator>>;
 
 static MOD_GENERATORS: OnceLock<ModChunkGenerators> = OnceLock::new();
 static EMPTY: ModChunkGenerators = BTreeMap::new();
@@ -123,7 +123,7 @@ pub fn mod_chunk_generators() -> &'static ModChunkGenerators {
 
 /// The vanilla levels a mod's generator owns, `level` → generator id (`replace_level_generator`).
 /// Set once, with the generators.
-pub type LevelGeneratorReplacements = BTreeMap<String, String>;
+pub type LevelGeneratorReplacements = BTreeMap<String, Identifier>;
 
 static LEVEL_REPLACEMENTS: OnceLock<LevelGeneratorReplacements> = OnceLock::new();
 static NO_REPLACEMENTS: LevelGeneratorReplacements = BTreeMap::new();
@@ -143,10 +143,42 @@ pub fn level_generator_replacements() -> &'static LevelGeneratorReplacements {
 /// `stem` (a level stem as JSON) with its generator's type swapped for `generator`, keeping the
 /// stem's own settings and biome source: the stem `{"type": generator, "settings": ...,
 /// "biome_source": ...}` the level would have been given. None when the stem has no generator object.
-pub fn with_generator_type(stem: &serde_json::Value, generator: &str) -> Option<serde_json::Value> {
+pub fn with_generator_type(
+    stem: &serde_json::Value,
+    generator: &Identifier,
+) -> Option<serde_json::Value> {
     let mut stem = stem.clone();
     stem.get_mut("generator")?
         .as_object_mut()?
-        .insert("type".to_owned(), generator.into());
+        .insert("type".to_owned(), generator.to_string().into());
     Some(stem)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn with_generator_type_replaces_only_generator_type() {
+        let stem = json!({
+            "type": "minecraft:overworld",
+            "generator": {
+                "type": "minecraft:noise",
+                "settings": "minecraft:overworld",
+                "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:plains"}
+            }
+        });
+        let replacement = Identifier::parse("example:custom").unwrap();
+        let replaced = with_generator_type(&stem, &replacement).unwrap();
+        assert_eq!(replaced["generator"]["type"], "example:custom");
+        assert_eq!(replaced["generator"]["settings"], "minecraft:overworld");
+        assert_eq!(
+            replaced["generator"]["biome_source"]["biome"],
+            "minecraft:plains"
+        );
+        assert!(
+            with_generator_type(&json!({"type": "minecraft:overworld"}), &replacement).is_none()
+        );
+    }
 }

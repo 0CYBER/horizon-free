@@ -1,0 +1,2 @@
+ids = ["handle:LevelRef::generator_type"]
+why = "Additive server-side read LevelRef::generator_type(host) -> Option<Identifier> reports the chunk generator identifier that built a server level (minecraft:noise, minecraft:flat, minecraft:debug, or a mod's registered generator id), returning None for stale handles or on clients."

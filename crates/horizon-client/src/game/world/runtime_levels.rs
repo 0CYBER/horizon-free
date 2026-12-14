@@ -283,7 +283,10 @@ impl RuntimeTable {
 /// The JSON of the stem a runtime level is generated from, as a mod's registered level has one:
 /// the generator of the registered level `dimension_type` names, if any, with the generator
 /// `name` in place of its own.
-fn mod_stem(dimension_type: &str, name: &str) -> serde_json::Value {
+fn mod_stem(
+    dimension_type: &str,
+    name: &horizon_core::identifier::Identifier,
+) -> serde_json::Value {
     let mut generator = mod_dimensions()
         .iter()
         .find(|dimension| dimension.id == dimension_type)
@@ -296,7 +299,7 @@ fn mod_stem(dimension_type: &str, name: &str) -> serde_json::Value {
                 "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:plains"},
             })
         });
-    generator["type"] = name.into();
+    generator["type"] = name.to_string().into();
     serde_json::json!({"type": dimension_type, "generator": generator})
 }
 
@@ -581,7 +584,11 @@ impl Generate {
         match &level.generator {
             RuntimeGenerator::Flat => Some(Self::Flat),
             RuntimeGenerator::Void => Some(Self::Void),
-            RuntimeGenerator::Mod(name) => Some(Self::Stem(mod_stem(&level.dimension_type, name))),
+            RuntimeGenerator::Mod(name) => {
+                let id = horizon_core::identifier::Identifier::parse_namespaced(name)?;
+                let (registered, _) = mod_chunk_generators().get_key_value(&id)?;
+                Some(Self::Stem(mod_stem(&level.dimension_type, registered)))
+            }
             _ => None,
         }
     }
@@ -651,7 +658,10 @@ impl Game<'_> {
             return Err(RuntimeLevelError::UnknownDimensionType);
         }
         match &level.generator {
-            RuntimeGenerator::Mod(name) if !mod_chunk_generators().contains_key(name) => {
+            RuntimeGenerator::Mod(name)
+                if horizon_core::identifier::Identifier::parse_namespaced(name)
+                    .is_none_or(|id| !mod_chunk_generators().contains_key(&id)) =>
+            {
                 return Err(RuntimeLevelError::UnknownGenerator);
             }
             RuntimeGenerator::Noise => return Err(RuntimeLevelError::NoiseUnsupported),

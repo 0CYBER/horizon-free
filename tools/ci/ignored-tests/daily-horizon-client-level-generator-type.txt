@@ -1,0 +1,3 @@
+# LevelRef::generator_type tests use prepared 26.3 resources.
+horizon-client game::native_level_world::tests::generator_type_reads_active_parked_and_stale_levels lib daily resources
+horizon-client game::world_loading::tests::level_generator_type_matches_built_terrain lib daily resources

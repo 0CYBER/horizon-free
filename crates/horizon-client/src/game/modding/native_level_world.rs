@@ -256,6 +256,10 @@ impl Game<'_> {
         self.native_level_world(level)?;
         Some(self.level.seed)
     }
+    /// The chunk generator that built this server level (`BuiltInRegistries.CHUNK_GENERATOR`).
+    pub(super) fn level_generator_type(&self, level: LevelRef) -> Option<mod_api::Identifier> {
+        self.native_level_world(level)?.generator_type.clone()
+    }
     /// The difficulty (`Level.getDifficulty`): `peaceful`, `easy`, `normal`
     /// or `hard`, as `/difficulty` names it.
     pub(super) fn level_difficulty(&self, level: LevelRef) -> Option<&'static str> {
@@ -483,6 +487,39 @@ mod tests {
             let host: &dyn Host = game;
             assert_eq!(overworld.dimension_shape(host), None);
             assert_eq!(nether.dimension_shape(host), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn generator_type_reads_active_parked_and_stale_levels() {
+        use super::super::Dim;
+        use mod_api::{Authority, Host, Identifier};
+
+        with_game(|game| {
+            game.world.generator_type = None;
+            let overworld = game.level("minecraft:overworld").unwrap();
+            let host: &dyn Host = game;
+            assert_eq!(overworld.generator_type(host), None);
+
+            let noise = Identifier::parse("minecraft:noise").unwrap();
+            let custom = Identifier::parse("test:custom").unwrap();
+            game.world.generator_type = Some(noise.clone());
+            let host: &dyn Host = game;
+            assert_eq!(overworld.generator_type(host), Some(noise.clone()));
+
+            game.enter_level(Dim::Nether).unwrap();
+            game.world.generator_type = Some(custom.clone());
+            let nether = game.level("minecraft:the_nether").unwrap();
+            let host: &dyn Host = game;
+            assert_eq!(overworld.generator_type(host), Some(noise));
+            assert_eq!(nether.generator_type(host), Some(custom));
+
+            game.native_lifecycle
+                .begin_open(Authority::IntegratedServer);
+            let host: &dyn Host = game;
+            assert_eq!(overworld.generator_type(host), None);
+            assert_eq!(nether.generator_type(host), None);
         });
     }
 

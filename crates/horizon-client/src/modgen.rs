@@ -7,7 +7,7 @@ use crate::{
     chunk::{Chunk, LevelShape},
     streaming::ChunkGenerator,
 };
-use horizon_core::position::ChunkPos;
+use horizon_core::{identifier::Identifier, position::ChunkPos};
 use horizon_world::{
     registry::{BlockRegistry, BlockStateId},
     worldgen::{
@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 /// A mod's generator over one level.
 pub struct ModTerrain {
+    generator_type: Identifier,
     generator: Arc<dyn ModChunkGenerator>,
     registry: &'static BlockRegistry,
     shape: LevelShape,
@@ -52,7 +53,9 @@ impl ModTerrain {
         shape: LevelShape,
         seed: i64,
     ) -> Option<Result<Self, String>> {
-        let generator = generators.get(stem["generator"]["type"].as_str()?)?.clone();
+        let id = Identifier::parse(stem["generator"]["type"].as_str()?).ok()?;
+        let (generator_type, generator) = generators.get_key_value(&id)?;
+        let generator = generator.clone();
         if generator.vanilla_stages().any() || generator.declines_chunks() {
             return None;
         }
@@ -72,6 +75,7 @@ impl ModTerrain {
             None => return Some(Err(format!("unknown biome source {kind}"))),
         };
         Some(Ok(Self {
+            generator_type: generator_type.clone(),
             generator,
             registry,
             shape,
@@ -79,6 +83,11 @@ impl ModTerrain {
             level: level.into(),
             seed,
         }))
+    }
+
+    /// The registered identifier of the mod generator that built this terrain.
+    pub fn generator_type(&self) -> &Identifier {
+        &self.generator_type
     }
 }
 
@@ -209,7 +218,7 @@ mod tests {
 
     fn generators() -> ModChunkGenerators {
         ModChunkGenerators::from([(
-            "test:slab".to_owned(),
+            Identifier::parse("test:slab").unwrap(),
             Arc::new(Slab) as Arc<dyn ModChunkGenerator>,
         )])
     }
@@ -302,7 +311,7 @@ mod tests {
             }
         }
         let generators = ModChunkGenerators::from([(
-            "test:by_level".to_owned(),
+            Identifier::parse("test:by_level").unwrap(),
             Arc::new(ByLevel) as Arc<dyn ModChunkGenerator>,
         )]);
         let open = |level: &str| {
@@ -471,7 +480,7 @@ mod tests {
         }
         let for_stem = |stages| {
             let generators = ModChunkGenerators::from([(
-                "test:slab".to_owned(),
+                Identifier::parse("test:slab").unwrap(),
                 Arc::new(Staged(stages)) as Arc<dyn ModChunkGenerator>,
             )]);
             let stem = stem("test:slab");
@@ -487,6 +496,10 @@ mod tests {
             )
         };
         let off = for_stem(VanillaStages::default()).unwrap().unwrap();
+        assert_eq!(
+            off.generator_type(),
+            &Identifier::parse("test:slab").unwrap()
+        );
         let chunk = chunk(&off, 3, -2);
         assert_eq!(chunk.block(9, -60, 4), BlockStateId(0));
         assert_eq!(chunk.block(9, -59, 4), STONE);
