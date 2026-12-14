@@ -2,7 +2,7 @@
 //! folder, `hooks <text>`, `sdk diff <a> <b>`, `fits` and the report `update` prints before it
 //! repins. Each reads the pinned build's `surface.json` from `.horizon/sdk/`, or another build's
 //! small files through [`crate::sdk_fetch::fetch_build`]; none links the generator's catalog.
-use crate::sdk_fetch::{PinnedSdk, ensure_sdk, fetch_build};
+use crate::sdk_fetch::{PinnedSdk, ensure_sdk, fetch_build, prepared_sdk};
 use crate::uses_table::{self, Scanned, surface_of};
 use horizon_mod_package::{
     Manifest, Package,
@@ -145,6 +145,16 @@ fn first_line(doc: &str) -> &str {
 /// `hooks <text> [--all]`: the pinned build's hooks (with `--all`, every record) whose id, doc
 /// or counterparts hold every word, offline.
 pub(crate) fn hooks(args: &[String]) -> Result<(), String> {
+    let mut out = std::io::stdout().lock();
+    hooks_in(Path::new("."), args, prepared_sdk, &mut out)
+}
+
+fn hooks_in(
+    project: &Path,
+    args: &[String],
+    load_sdk: impl FnOnce(&Path) -> Result<PinnedSdk, String>,
+    out: &mut impl std::io::Write,
+) -> Result<(), String> {
     let all = args.iter().any(|a| a == "--all");
     let text = args
         .iter()
@@ -155,12 +165,12 @@ pub(crate) fn hooks(args: &[String]) -> Result<(), String> {
     if text.trim().is_empty() {
         return Err("cargo horizon-mod hooks <text> [--all]".into());
     }
-    let sdk = ensure_sdk(Path::new("."))?;
+    let sdk = load_sdk(project)?;
     let surface = surface_of(&sdk)?;
     let found = search(surface, &text, !all);
     if found.is_empty() {
         let what = if all { "item" } else { "hook" };
-        println!("No {what} of {} matches `{text}`.", sdk.name);
+        writeln!(out, "No {what} of {} matches `{text}`.", sdk.name).map_err(|e| e.to_string())?;
         return Ok(());
     }
     for record in &found {
@@ -169,10 +179,10 @@ pub(crate) fn hooks(args: &[String]) -> Result<(), String> {
         } else {
             format!("  ({})", record.counterparts.join(", "))
         };
-        println!("{}{names}", record.id);
+        writeln!(out, "{}{names}", record.id).map_err(|e| e.to_string())?;
         let line = first_line(record.doc);
         if !line.is_empty() {
-            println!("    {line}");
+            writeln!(out, "    {line}").map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -739,5 +749,49 @@ mod tests {
             closest(&old, &new, "hook:block_broken").map(|r| r.id),
             Some("hook:block_break")
         );
+    }
+
+    #[test]
+    fn hooks_reads_prepared_sdk_offline_and_refuses_missing_sdk_without_writing() {
+        let project = tempfile::tempdir().unwrap();
+        let surface_json = serde_json::to_vec(&surface(vec![hook(
+            "hook:living_damage_post",
+            "After a hit lands.",
+            &["LivingDamageEvent.Post"],
+        )]))
+        .unwrap();
+        let trust =
+            crate::sdk_fetch::tests::prepare_project_with_surface(project.path(), &surface_json);
+        let mut out = Vec::new();
+        hooks_in(
+            project.path(),
+            &["damage".into()],
+            |p| crate::sdk_fetch::prepared_sdk_with(&trust, p),
+            &mut out,
+        )
+        .unwrap();
+        let printed = String::from_utf8(out).unwrap();
+        assert!(printed.contains("hook:living_damage_post"), "{printed}");
+        assert!(printed.contains("After a hit lands."), "{printed}");
+
+        // Without a prepared SDK, hooks fails naming the preparation step without creating .horizon/sdk.
+        let missing = tempfile::tempdir().unwrap();
+        std::fs::write(
+            missing.path().join(MANIFEST),
+            "id = 'm'\nname = 'M'\nversion = '0.1.0'\napi = '0.2'\ncapabilities = ['registries']\n\
+             [native]\ngame = '26.3'\nhorizon = '0123456789abcdef0123456789abcdef01234567'\n\
+             mixins = '0123456789abcdef0123456789abcdef01234567'\n",
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let err = hooks_in(
+            missing.path(),
+            &["damage".into()],
+            |p| crate::sdk_fetch::prepared_sdk_with(&trust, p),
+            &mut out,
+        )
+        .unwrap_err();
+        assert!(err.contains("cargo horizon-mod check"), "{err}");
+        assert!(!missing.path().join(".horizon").exists());
     }
 }

@@ -441,6 +441,178 @@ fn url_fetch_routes_through_configured_proxy() {
     );
 }
 
+pub(crate) fn prepare_project_with_surface(project: &Path, surface_json: &[u8]) -> Trust {
+    let base = tempfile::tempdir().unwrap();
+    let folder = base.path().join(format!("sdk-{BUILD}"));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(SURFACE), surface_json).unwrap();
+    for archive in [API_SOURCE, build_data::ARCHIVE] {
+        fs::write(
+            folder.join(archive),
+            include_bytes!("../../../horizon-mod-package/src/sdk/fixture.tar.xz"),
+        )
+        .unwrap();
+    }
+    let build_info = sdk::Build {
+        commit: BUILD.into(),
+        game: sdk::GAME.into(),
+        date: "2026-11-13".into(),
+        nightly: Some("nightly-2026-11-13".into()),
+    };
+    let index = Index::of_folder(&folder, build_info, "1.99.1".into()).unwrap();
+    fs::write(folder.join(sdk::INDEX), index.to_json()).unwrap();
+    let digest = |name: &str| format!("{:x}", Sha256::digest(fs::read(folder.join(name)).unwrap()));
+    let sums = horizon_release_sign::sums_file(
+        &[sdk::INDEX, SURFACE, API_SOURCE].map(|name| (name.to_owned(), digest(name))),
+    );
+    fs::write(folder.join(horizon_release_sign::SUMS), &sums).unwrap();
+    let pkcs8 = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new()).unwrap();
+    let pair = Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).unwrap();
+    let message = horizon_release_sign::message(&format!("sdk-{BUILD}"), sums.as_bytes());
+    use base64::Engine;
+    let signature = base64::engine::general_purpose::STANDARD.encode(pair.sign(&message).as_ref());
+    fs::write(
+        folder.join(horizon_release_sign::SIGNATURE),
+        signature + "\n",
+    )
+    .unwrap();
+    let key: PublicKey = pair.public_key().as_ref().try_into().unwrap();
+    let trust = trusting(key);
+    write_pinned_manifest(project, BUILD);
+    fetch(
+        &Base::Folder(base.path().to_owned()),
+        &trust,
+        BUILD,
+        &project.join(DIR),
+        true,
+    )
+    .unwrap();
+    trust
+}
+
+fn write_pinned_manifest(project: &Path, build: &str) {
+    fs::write(
+        project.join(MANIFEST),
+        format!(
+            "id = 'm'\nname = 'M'\nversion = '0.1.0'\napi = '0.2'\ncapabilities = ['registries']\n\
+             [native]\ngame = '26.3'\nhorizon = '{build}'\nmixins = '{build}'\n"
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn prepared_sdk_reads_verified_sdk_offline_without_writing() {
+    let project = tempfile::tempdir().unwrap();
+    let trust = prepare_project_with_surface(project.path(), br#"{"schema":2,"hash":"ab"}"#);
+    let sdk_dir = project.path().join(DIR);
+    let horizon_dir = project.path().join(".horizon");
+
+    // Trust::read_stored does not create missing records directories or contact the network.
+    let missing_records = project.path().join("no-such-dist-records");
+    let _ = Trust::read_stored(&Base::Dist {
+        bases: vec!["http://127.0.0.1:1/{tag}/{file}".into()],
+        records: missing_records.clone(),
+    })
+    .unwrap();
+    assert!(!missing_records.exists());
+
+    let entries = |dir: &Path| {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
+    };
+    let before = entries(&sdk_dir);
+
+    #[cfg(unix)]
+    let _restore = {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(Vec<(PathBuf, u32)>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                for (path, mode) in self.0.iter().rev() {
+                    let _ = fs::set_permissions(path, fs::Permissions::from_mode(*mode));
+                }
+            }
+        }
+        fs::set_permissions(&sdk_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&horizon_dir, fs::Permissions::from_mode(0o555)).unwrap();
+        Restore(vec![(horizon_dir.clone(), 0o755), (sdk_dir.clone(), 0o755)])
+    };
+
+    let pinned = prepared_sdk_with(&trust, project.path()).unwrap();
+    assert_eq!(pinned.build, BUILD);
+    assert_eq!(pinned.name, "nightly-2026-11-13 (0123456)");
+    assert_eq!(pinned.surface_bytes, br#"{"schema":2,"hash":"ab"}"#);
+    assert_eq!(entries(&sdk_dir), before);
+}
+
+#[test]
+fn prepared_sdk_refuses_missing_stale_corrupt_or_linked_sdk_without_writing() {
+    // Missing .horizon/sdk: fails naming preparation command and creates nothing.
+    let missing = tempfile::tempdir().unwrap();
+    write_pinned_manifest(missing.path(), BUILD);
+    let empty_trust = Trust {
+        keys: Vec::new(),
+        kept_keys: Vec::new(),
+        list: None,
+    };
+    let err = prepared_sdk_with(&empty_trust, missing.path()).unwrap_err();
+    assert!(err.contains("cargo horizon-mod check"), "{err}");
+    assert!(!missing.path().join(".horizon").exists());
+
+    // Stale stamp: fails naming preparation command without rewriting the stamp.
+    let stale = tempfile::tempdir().unwrap();
+    let trust = prepare_project_with_surface(stale.path(), br#"{"schema":2,"hash":"ab"}"#);
+    let other = "89abcdef0123456789abcdef0123456789abcdef";
+    fs::write(stale.path().join(DIR).join(STAMP), other).unwrap();
+    let err = prepared_sdk_with(&trust, stale.path()).unwrap_err();
+    assert!(err.contains("cargo horizon-mod check"), "{err}");
+    assert_eq!(
+        fs::read_to_string(stale.path().join(DIR).join(STAMP)).unwrap(),
+        other
+    );
+
+    // Corrupt surface.json: fails naming preparation command without repairing it.
+    let corrupt = tempfile::tempdir().unwrap();
+    let trust = prepare_project_with_surface(corrupt.path(), br#"{"schema":2,"hash":"ab"}"#);
+    fs::write(corrupt.path().join(DIR).join(SURFACE), b"tampered").unwrap();
+    let err = prepared_sdk_with(&trust, corrupt.path()).unwrap_err();
+    assert!(err.contains("cargo horizon-mod check"), "{err}");
+    assert_eq!(
+        fs::read(corrupt.path().join(DIR).join(SURFACE)).unwrap(),
+        b"tampered"
+    );
+
+    // Symlinked .horizon/sdk: refused and destination left untouched.
+    #[cfg(unix)]
+    {
+        let linked = tempfile::tempdir().unwrap();
+        let target_project = tempfile::tempdir().unwrap();
+        let trust =
+            prepare_project_with_surface(target_project.path(), br#"{"schema":2,"hash":"ab"}"#);
+        let sentinel = target_project.path().join(DIR).join("sentinel");
+        fs::write(&sentinel, b"untouched").unwrap();
+        write_pinned_manifest(linked.path(), BUILD);
+        fs::create_dir_all(linked.path().join(".horizon")).unwrap();
+        std::os::unix::fs::symlink(target_project.path().join(DIR), linked.path().join(DIR))
+            .unwrap();
+        let err = prepared_sdk_with(&trust, linked.path()).unwrap_err();
+        assert!(err.contains("symbolic link"), "{err}");
+        assert!(err.contains("cargo horizon-mod check"), "{err}");
+        assert!(
+            fs::symlink_metadata(linked.path().join(DIR))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read(&sentinel).unwrap(), b"untouched");
+    }
+}
+
 // The signed lists' tests, in a `tests/` folder as horizon-release-sign keeps dist_store's.
 #[path = "../tests/sdk_fetch_dist.rs"]
 mod signed;

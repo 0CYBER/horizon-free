@@ -235,6 +235,64 @@ fn ensure_sdk_from(base: &Base, project: &Path) -> Result<PinnedSdk, String> {
     fetch(base, &Trust::read(base, false)?, &build, &dir, true)
 }
 
+/// The SDK the project at `project` pins, already prepared in its `.horizon/sdk/`: verified
+/// against stored trust records without network requests or filesystem writes.
+pub(crate) fn prepared_sdk(project: &Path) -> Result<PinnedSdk, String> {
+    let base = Base::from_env();
+    let trust = Trust::read_stored(&base)?;
+    prepared_sdk_with(&trust, project)
+}
+
+pub(crate) fn prepared_sdk_with(trust: &Trust, project: &Path) -> Result<PinnedSdk, String> {
+    let build = pin(project)?;
+    let dir = project.join(DIR);
+    let prepare = "Run `cargo horizon-mod check` or `cargo horizon-mod build` to prepare it.";
+    for ancestor in [project.join(".horizon"), dir.clone()] {
+        match fs::symlink_metadata(&ancestor) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!(
+                    "{} is a symbolic link, not a prepared SDK folder for build {build}. {prepare}",
+                    ancestor.display()
+                ));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(format!(
+                    "{} is not a prepared SDK folder for build {build}. {prepare}",
+                    ancestor.display()
+                ));
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(format!(
+                    "no prepared SDK for build {build} in {}. {prepare}",
+                    dir.display()
+                ));
+            }
+            Err(e) => {
+                return Err(format!("{}: {e}. {prepare}", ancestor.display()));
+            }
+        }
+    }
+    for name in [STAMP, sdk::INDEX, SURFACE] {
+        let path = dir.join(name);
+        if let Ok(meta) = fs::symlink_metadata(&path)
+            && meta.file_type().is_symlink()
+        {
+            return Err(format!(
+                "{} is a symbolic link, not a prepared SDK file for build {build}. {prepare}",
+                path.display()
+            ));
+        }
+    }
+    let (index, surface) = verify_kept(trust, &build, &dir, true).map_err(|why| {
+        format!(
+            "prepared SDK for build {build} in {} is not ready ({why}). {prepare}",
+            dir.display()
+        )
+    })?;
+    Ok(pinned(&index, &dir, surface))
+}
+
 /// The game checkout the project at `project` builds against, when its `horizon-mod-api`
 /// dependency is a path to `crates/horizon-mod-api` of a game workspace the project itself lies in
 /// (the game's own wasm fixtures): such a project builds against that tree and fetches no SDK. A
@@ -497,6 +555,18 @@ impl Trust {
             let fetch = |url: &str, cap: usize| get(url, cap as u64);
             snapshot = dist_store::refresh(&records, &anchor, bases, fetch)?.snapshot;
         }
+        if let Some(dist::Record::Damaged(_)) = snapshot.releases {
+            return Err(snapshot.releases().expect_err("a damaged record"));
+        }
+        Ok(Self::from_snapshot(&snapshot))
+    }
+
+    /// From the records already stored for Horizon's hosts, without creating directories,
+    /// writing anything, or contacting the network.
+    pub(crate) fn read_stored(base: &Base) -> Result<Self, String> {
+        let records = records_of(base);
+        let anchor = Anchor::built_in();
+        let snapshot = dist_store::snapshot(&records, &anchor)?;
         if let Some(dist::Record::Damaged(_)) = snapshot.releases {
             return Err(snapshot.releases().expect_err("a damaged record"));
         }
@@ -799,25 +869,51 @@ fn first<T>(
 /// (read no larger than the size that index lists), and the releases list's pins for the surface
 /// (and, with `api`, the API source) that index's own. The API source in `dir` is the one that
 /// index lists: a fetch swaps the whole entry in.
-fn kept(trust: &Trust, build: &str, dir: &Path, api: bool) -> Option<(Index, Vec<u8>)> {
-    let read = |name: &str| fs::read(dir.join(name)).ok();
-    if read(STAMP)? != build.as_bytes() {
-        return None;
+fn verify_kept(
+    trust: &Trust,
+    build: &str,
+    dir: &Path,
+    api: bool,
+) -> Result<(Index, Vec<u8>), String> {
+    let read = |name: &str| {
+        let path = dir.join(name);
+        fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let stamp = read(STAMP)?;
+    if stamp != build.as_bytes() {
+        return Err(format!(
+            "{} is for build {}, not {build}",
+            dir.display(),
+            String::from_utf8_lossy(&stamp)
+        ));
     }
     let bytes = read(sdk::INDEX)?;
-    still_trusted(trust, true, build, dir, &bytes).ok()?;
-    let index = Index::read(&bytes, build).ok()?;
+    still_trusted(trust, true, build, dir, &bytes)?;
+    let index = Index::read(&bytes, build).map_err(|e| format!("sdk-{build}: {e}"))?;
     let listed = (trust.list.as_ref()).and_then(|list| list.tag(&format!("sdk-{build}")));
-    agrees(listed, &index, SURFACE).ok()?;
+    agrees(listed, &index, SURFACE)?;
     let surface_path = dir.join(SURFACE);
+    let surface_file =
+        fs::File::open(&surface_path).map_err(|e| format!("{}: {e}", surface_path.display()))?;
     let surface = capped(
-        fs::File::open(&surface_path).ok()?,
+        surface_file,
         &surface_path.display().to_string(),
-        index.asset(SURFACE).ok()?.size,
-    )
-    .ok()?;
-    index.verify(SURFACE, surface.as_slice()).ok()?;
-    (!api || agrees(listed, &index, API_SOURCE).is_ok()).then_some((index, surface))
+        index
+            .asset(SURFACE)
+            .map_err(|e| format!("sdk-{build}: {e}"))?
+            .size,
+    )?;
+    index
+        .verify(SURFACE, surface.as_slice())
+        .map_err(|e| format!("sdk-{build}: {e}"))?;
+    if api {
+        agrees(listed, &index, API_SOURCE)?;
+    }
+    Ok((index, surface))
+}
+
+fn kept(trust: &Trust, build: &str, dir: &Path, api: bool) -> Option<(Index, Vec<u8>)> {
+    verify_kept(trust, build, dir, api).ok()
 }
 
 /// `build`'s verified SDK in `dir`: reused while the entry there still checks under `trust`
@@ -1346,4 +1442,4 @@ fn set_aside(dir: &Path, aside: &Path) -> Result<Option<String>, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
