@@ -2375,6 +2375,36 @@ mod tests {
         assert_eq!(ids, ["minecraft:bare", "minecraft:empty"]);
     }
 
+    #[test]
+    fn an_ordinary_datapack_rejects_legacy_ingredient_objects() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("data/minecraft/recipe");
+        fs::create_dir_all(&folder).unwrap();
+        for (name, ingredient) in [
+            ("item", r#"{"item":"minecraft:stone"}"#),
+            ("tag", r#"{"tag":"minecraft:planks"}"#),
+        ] {
+            fs::write(
+                folder.join(format!("{name}.json")),
+                format!(
+                    r#"{{"type":"minecraft:crafting_shapeless","ingredients":[{ingredient}],"result":{{"id":"minecraft:stick"}}}}"#
+                ),
+            )
+            .unwrap();
+        }
+
+        let items = Items::for_tests(Default::default());
+        let recipes = Recipes::load(
+            root.path(),
+            &items,
+            &PackOverlay::NONE,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+
+        assert!(recipes.crafting.is_empty());
+    }
+
     /// ItemStackTemplate.apply applies the result patch after the input patch.
     #[test]
     fn transmute_result_patch_preserves_inheritance_and_explicit_removals() {

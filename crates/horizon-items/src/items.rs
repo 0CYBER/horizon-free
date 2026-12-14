@@ -761,6 +761,16 @@ pub fn load_tags(
         .map(|(k, v)| (k, v.into_iter().collect()))
         .collect())
 }
+/// The vanilla-backed `c:` item conventions NeoForge supplies to recipe
+/// ingredients. These are seeded below content mods, which can extend or
+/// replace them with their own `data/c/tags/item` files.
+const VANILLA_CONVENTION_ITEM_TAGS: &[(&str, &[&str])] = &[
+    ("c:ingots/iron", &["minecraft:iron_ingot"]),
+    ("c:ingots/copper", &["minecraft:copper_ingot"]),
+    ("c:nuggets/iron", &["minecraft:iron_nugget"]),
+    ("c:dusts/redstone", &["minecraft:redstone"]),
+    ("c:glass_blocks/colorless", &["minecraft:glass"]),
+];
 /// The fluid tags of `root` and `overlay` (`data/<ns>/tags/fluid`): each tag
 /// id to the fluids it names, in the sources' order. What a recipe load puts
 /// into its context, for the fluid ingredients' `#tags`.
@@ -820,12 +830,29 @@ pub(crate) fn load_tag_lists(
                     continue;
                 }
             };
-            raw.insert(tag, TagLayers::from_file(&v));
+            if namespace == "c" && kind == "item" {
+                raw.entry(tag).or_default().push(&v);
+            } else {
+                raw.insert(tag, TagLayers::from_file(&v));
+            }
         }
         Ok(())
     }
     // Vanilla's tags; with content mods also the convention (`c`) tags and the mods' own.
-    for namespace in crate::content_namespaces::tag_namespaces(root) {
+    let namespaces = crate::content_namespaces::tag_namespaces(root);
+    if kind == "item" && namespaces.iter().any(|namespace| namespace == "c") {
+        for (id, values) in VANILLA_CONVENTION_ITEM_TAGS {
+            let Some((namespace, path)) = id.split_once(':') else {
+                continue;
+            };
+            if overlay.hides(namespace, &format!("tags/{kind}/{path}.json")) {
+                continue;
+            }
+            let file = serde_json::json!({"values": values});
+            raw.insert((*id).to_owned(), TagLayers::from_file(&file));
+        }
+    }
+    for namespace in namespaces {
         let dir = root.join(format!("data/{namespace}/tags/{kind}"));
         if dir.exists() {
             walk(&dir, &namespace, kind, overlay, &mut raw)?;

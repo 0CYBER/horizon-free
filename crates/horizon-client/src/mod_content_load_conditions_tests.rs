@@ -141,6 +141,7 @@ fn conditional_base_tag_does_not_gate_later_accepted_layers() {
                     values: more.as_slice(),
                     remove: &[],
                 }],
+                false,
                 "conditional",
                 &horizon_world::conditions::LoadConditions::new(if enabled {
                     vec!["code_only"]
@@ -173,6 +174,7 @@ fn tags_merge_without_repeats() {
                 values: more.as_slice(),
                 remove: &[],
             }],
+            false,
             "t",
             &horizon_world::conditions::LoadConditions::vanilla(),
         )
@@ -237,6 +239,7 @@ fn removals_follow_the_tag_file_and_a_replace_drops_them() {
                 values: &ids(&["test:ruby"]),
                 remove: &ids(&["minecraft:dirt"]),
             }],
+            false,
             "t",
             &LoadConditions::vanilla(),
         )
@@ -261,6 +264,30 @@ fn removals_follow_the_tag_file_and_a_replace_drops_them() {
     }
     merge.add("b", file, true, true, &ids(&["b:y"]));
     assert!(merge.layers.iter().all(|(_, remove)| remove.is_empty()));
+}
+
+#[test]
+fn replacing_a_content_tag_keeps_replace_for_lower_layers() {
+    let file = "data/c/tags/item/ingots/iron.json";
+    let values = [J::Str("minecraft:gold_ingot".into())];
+    let mut merge = TagMerge::default();
+    merge.add("fixture", file, true, true, &values);
+    let merged: serde_json::Value = serde_json::from_str(
+        &merge_tag(
+            None,
+            &merge.layers(),
+            merge.replaced,
+            file,
+            &LoadConditions::vanilla(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+
+    let seed = serde_json::json!({"values": ["minecraft:iron_ingot"]});
+    let mut layers = horizon_world::tag_layers::TagLayers::from_file(&seed);
+    layers.push(&merged);
+    assert_eq!(layers.build(|_| Vec::new()), ["minecraft:gold_ingot"]);
 }
 
 /// The order the mods' layers keep: a lower mod's removal, then a higher
@@ -289,6 +316,7 @@ fn a_higher_mod_adds_back_what_a_lower_one_removed() {
         &merge_tag(
             Some(r#"{"values": ["minecraft:stone", "minecraft:sand"]}"#),
             &merge.layers(),
+            false,
             "t",
             &LoadConditions::vanilla(),
         )

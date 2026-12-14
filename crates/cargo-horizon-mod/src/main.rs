@@ -30,6 +30,7 @@ mod check;
 mod internals;
 mod jar;
 mod layouts;
+mod recipe_compat;
 mod registry;
 mod sdk_cmds;
 mod sdk_fetch;
@@ -627,7 +628,18 @@ fn pack_into(root: &Path, dir: &Path, uses: Option<&[u8]>) -> Result<PathBuf, St
     if package.manifest.native.is_some() || package.manifest.wasm.is_some() {
         layouts::build(root)?;
     }
-    let bytes = Package::pack_directory_with(root, uses)?;
+    let mut files = package.directory_files(root)?;
+    recipe_compat::normalize_legacy_ingredients(&mut files)?;
+    if let Some(uses) = uses {
+        files.insert(mod_surface::uses::USES_FILE.to_owned(), uses.to_vec());
+    }
+    let manifest = String::from_utf8(files.remove(MANIFEST).expect("selected manifest"))
+        .map_err(|e| e.to_string())?;
+    let files: Vec<_> = files
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+        .collect();
+    let bytes = Package::write_files(&manifest, &files)?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{}.hmod", package.manifest.id));
     // Write then rename, so a running game never reads half a file.
@@ -792,6 +804,10 @@ mod tests {
         ];
         new(&new_args).unwrap();
         assert!(!path.join("Cargo.toml").exists());
+        let recipe_path = "data/gems/recipe/legacy.json";
+        std::fs::create_dir_all(path.join("data/gems/recipe")).unwrap();
+        let source = br#"{"type":"minecraft:crafting_shapeless","ingredients":[{"item":"minecraft:stone"}],"result":{"id":"minecraft:stick"}}"#;
+        std::fs::write(path.join(recipe_path), source).unwrap();
         let hmod = build_in(&path).unwrap();
         assert_eq!(hmod, path.join("target/horizon-mod/gems.hmod"));
         let package = Package::read(&hmod).unwrap();
@@ -801,7 +817,12 @@ mod tests {
                 .files
                 .contains(&"data/gems/horizon/block/glowing_amethyst.json".into())
         );
-        assert_eq!(content.files.len(), 8, "{:?}", content.files);
+        assert!(content.files.contains(&recipe_path.into()));
+        assert_eq!(content.files.len(), 9, "{:?}", content.files);
+        let packed = Package::entry(&hmod, recipe_path, 4096).unwrap().unwrap();
+        let packed: serde_json::Value = serde_json::from_slice(&packed).unwrap();
+        assert_eq!(packed["ingredients"][0], "minecraft:stone");
+        assert_eq!(std::fs::read(path.join(recipe_path)).unwrap(), source);
         let report = check::check(&hmod, check::kind_of(&hmod).unwrap(), None, None).unwrap();
         assert!(
             report.text().contains("no code: content only"),
