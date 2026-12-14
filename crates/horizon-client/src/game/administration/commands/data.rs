@@ -1059,6 +1059,13 @@ impl Game<'_> {
                 }
                 set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
             }
+            Target::Cloud(id) => {
+                let uuid = self.uuid_for(id);
+                if !self.merge_potion_cloud_nbt(id, &tag) {
+                    return Err(stale());
+                }
+                set_key(&mut tag, "UUID", Tag::IntArray(uuid.to_vec()));
+            }
             _ => return Err(stale()),
         }
         if let Target::Mob(id)
@@ -1073,6 +1080,7 @@ impl Game<'_> {
         | Target::Cushion(id)
         | Target::Trident(id)
         | Target::Rocket(id)
+        | Target::Cloud(id)
         | Target::Other(id)
         | Target::Fangs(id)
         | Target::Projectile(id) = t
@@ -2465,6 +2473,9 @@ mod spectral_merge_tests;
 
 #[cfg(test)]
 mod arrow_merge_tests;
+
+#[cfg(test)]
+mod cloud_merge_tests;
 
 #[cfg(test)]
 mod residency_tests;

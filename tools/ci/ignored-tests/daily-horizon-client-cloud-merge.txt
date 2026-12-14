@@ -1,0 +1,2 @@
+horizon-client game::commands::data::cloud_merge_tests::data_merge_on_dragon_breath_cloud_does_not_invent_potion_settings lib daily resources
+horizon-client game::commands::data::cloud_merge_tests::data_merge_updates_live_lingering_cloud_and_keeps_identity lib daily resources

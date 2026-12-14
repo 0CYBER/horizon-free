@@ -2093,6 +2093,37 @@ impl Game<'_> {
         self.breath_clouds.push(cloud);
         Some(id)
     }
+    /// `AreaEffectCloud.readAdditionalSaveData` on an existing resident cloud
+    /// (`EntityDataAccessor.setData`): reuses `potion_cloud_from_nbt` to update
+    /// position, motion, age, duration, radius, and potion settings/effects
+    /// without inventing potion settings for dragon-breath clouds or dropping
+    /// entity ID, join order, attachment lifetime, dragon flag, victim history,
+    /// or thrower/source/guest attribution.
+    pub(in crate::game) fn merge_potion_cloud_nbt(&mut self, id: u32, tag: &Tag) -> bool {
+        let Some(index) = self.breath_clouds.iter().position(|c| c.id == id) else {
+            return false;
+        };
+        let Some((_, fresh)) = potion_cloud_from_nbt(tag) else {
+            return false;
+        };
+        self.breath_clouds.update(index, |cloud| {
+            cloud.at = fresh.at;
+            cloud.motion = fresh.motion;
+            cloud.radius = fresh.radius;
+            cloud.age = fresh.age;
+            cloud.duration = fresh.duration;
+            if let (Some(potion), Some(fresh_potion)) = (cloud.potion.as_mut(), fresh.potion) {
+                potion.settings = fresh_potion.settings;
+                potion.effects = fresh_potion.effects;
+                potion.hidden = fresh_potion.hidden;
+                potion.ambient = fresh_potion.ambient;
+                potion.radius_per_tick = fresh_potion.radius_per_tick;
+                potion.color = fresh_potion.color;
+                potion.custom_particle = fresh_potion.custom_particle;
+            }
+        });
+        true
+    }
     /// `AreaEffectCloud.tick` for the lingering potions' clouds: the client
     /// tick's particles, then the server tick.
     pub(in crate::game) fn tick_potion_clouds(&mut self) {
