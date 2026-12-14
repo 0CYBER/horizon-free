@@ -446,6 +446,7 @@ fn fault_campaign_cuts_power_before_drop() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn fault_campaign_detects_wrong_record_bytes() {
     let good = reference_factory(Defect::None);
     let broken = reference_factory(Defect::WrongBytesOnReadFault);

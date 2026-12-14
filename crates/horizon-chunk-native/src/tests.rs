@@ -690,6 +690,7 @@ fn acknowledged_replacement_does_not_depend_on_an_obsolete_part_after_power_loss
 }
 
 #[test]
+#[ignore = "daily"]
 fn seeded_power_cuts_preserve_acknowledged_records_and_never_mix_versions() {
     const OFFSETS: u64 = 32;
     const SEEDS: u64 = 4 * 3 * OFFSETS;

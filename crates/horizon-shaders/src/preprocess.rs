@@ -689,6 +689,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn conditions_spend_the_stage_budget() {
         // One condition expands to 30,001 tokens, under the line limit; 600 of them pass the stage's.
         let mut src = format!("#define SUM ({}1)\n", "1+".repeat(15_000));
@@ -711,6 +712,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn a_continuation_probe_spends_the_stage_budget() {
         // Each call opens `F(` after a 30,001-token expansion and never closes it: the probe
         // expands the growing line up to 64 times, 1.9 million tokens a call.

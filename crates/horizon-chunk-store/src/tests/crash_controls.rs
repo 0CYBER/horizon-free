@@ -466,6 +466,7 @@ fn conformance_rejects_reads_stuck_on_a_seed_version() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_second_cut_detects_non_atomic_recovery() {
     let plan = CrashPlan {
         how: Crash::LoseAll,

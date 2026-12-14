@@ -2648,6 +2648,7 @@ mod tests {
     /// packed, far apart, stacked, negative and edge players, spectators,
     /// forced chunks and a `keep` that rejects some.
     #[test]
+    #[ignore = "daily"]
     fn spawning_chunks_match_the_all_pairs_version_on_generated_players() {
         let mut rng = Lcg(0x2545_F491_4F6C_DD1D);
         for case in 0..400 {
@@ -2669,6 +2670,7 @@ mod tests {
     /// one another, turn spectator, join, leave and swap order: the cached
     /// union follows them exactly as the incremental all-pairs version did.
     #[test]
+    #[ignore = "daily"]
     fn spawning_chunks_match_the_all_pairs_version_while_players_move() {
         let mut rng = Lcg(0x9E37_79B9_7F4A_7C15);
         for run in 0..40 {

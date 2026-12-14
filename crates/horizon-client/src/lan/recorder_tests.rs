@@ -895,6 +895,7 @@ fn blocks_as_in(w: &Window, world: &crate::world::World) {
 /// and is incomplete. `ANTICHEAT_RECORDER_COST=1` prints what the largest costs the game thread to
 /// make, and the writer's to pack.
 #[test]
+#[ignore = "daily"]
 fn a_path_too_long_for_its_box_keeps_its_end() {
     let config = config();
     let end = u64::from(config.max_seconds) * TICKS;

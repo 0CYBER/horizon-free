@@ -502,6 +502,7 @@ fn tag_read_requires_a_matching_base_for_native_deltas() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn tracker_bounds_baselines_with_shared_sections() {
     let mut tracker = DeltaCodec::new(Codec::None);
     let mut chunk = dense_chunk();

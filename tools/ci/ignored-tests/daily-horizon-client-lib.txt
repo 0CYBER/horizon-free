@@ -77,6 +77,7 @@ horizon-client-lib join_seq::visibility::tests::a_traced_pass_is_counted_only_wi
 horizon-client-lib lan::conn::first_byte_tests::a_timeout_after_bytes_read_is_no_silent_socket lib daily network
 horizon-client-lib lan::conn::tests::profession_mod_missing_refused_before_pairing lib daily child-process
 horizon-client-lib lan::entity::tests::send_on_threads_matches_send_in_order lib daily slow
+horizon-client-lib lan::hub::tests::chunk_ready_tests::neighbour_scan_is_ready_exactly_when_every_neighbour_is_covered lib daily slow
 horizon-client-lib lan::hub::tests::collision_exclusion_tests::the_server_checks_a_guests_moves_through_the_same_exclusions_as_its_client lib daily resources
 horizon-client-lib lan::hub::tests::glide_landing_tests::a_glide_that_lands_on_a_flat_floor_opens_the_landing_window lib daily resources
 horizon-client-lib lan::hub::tests::requeue_matches_the_scan lib daily slow
@@ -107,6 +108,7 @@ horizon-client-lib lan::prediction::tests::an_honest_client_after_a_history_gap_
 horizon-client-lib lan::prediction::tests::an_honest_client_is_played_again_exactly lib daily resources
 horizon-client-lib lan::prediction::tests::attributes_sent_mid_sprint_are_played_as_the_client_takes_them lib daily resources
 horizon-client-lib lan::prediction::tests::item_uses_a_few_ticks_apart_from_the_servers_are_played lib daily resources
+horizon-client-lib lan::recorder::tests::a_path_too_long_for_its_box_keeps_its_end lib daily slow
 horizon-client-lib lan::tests::a_blocked_report_leaves_the_players_socket_served lib daily network
 horizon-client-lib lan::tests::a_flood_of_silent_sockets_is_turned_away lib daily network
 horizon-client-lib lan::tests::a_full_server_closes_the_connection_that_waited_longest lib daily network
@@ -411,7 +413,6 @@ horizon-client-lib mod_content::tests::registered_conditions_tests::registered_c
 horizon-client-lib mod_content::tests::worldgen_tests::content_root_inherits_simple_block_template_placement lib daily resources
 horizon-client-lib motion::exclusions::tests::an_excluded_block_has_no_inside_effect_and_its_neighbour_still_does lib daily resources
 horizon-client-lib motion::tests::a_burning_player_melts_powder_snow lib daily resources
-horizon-client-lib motion::tests::a_player_over_an_unloaded_chunk_falls_under_gravity lib daily resources
 horizon-client-lib motion::tests::a_clients_own_fall_does_not_hurt_it lib daily resources
 horizon-client-lib motion::tests::a_clients_own_glide_into_a_wall_plays_the_fall_sound_and_does_not_hurt_it lib daily resources
 horizon-client-lib motion::tests::a_copied_player_moves_on_its_own lib daily resources
@@ -426,6 +427,7 @@ horizon-client-lib motion::tests::a_lava_cauldron_burns_the_player_inside_it lib
 horizon-client-lib motion::tests::a_passenger_in_powder_snow_freezes_and_thaws lib daily resources
 horizon-client-lib motion::tests::a_passenger_stops_swimming_and_stands lib daily resources
 horizon-client-lib motion::tests::a_player_lands_on_a_block_a_piston_is_moving lib daily resources
+horizon-client-lib motion::tests::a_player_over_an_unloaded_chunk_falls_under_gravity lib daily resources
 horizon-client-lib motion::tests::a_riding_guest_keeps_no_swim_in_the_fluid_phase lib daily resources
 horizon-client-lib motion::tests::a_riptide_spin_lies_flat_and_ends_on_the_first_entity_it_touches lib daily resources
 horizon-client-lib motion::tests::a_server_client_glides_until_the_servers_flag_clears lib daily resources

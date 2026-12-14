@@ -46,6 +46,7 @@ fn neighbour_scan_literal_cases() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn neighbour_scan_is_ready_exactly_when_every_neighbour_is_covered() {
     // Each of the nine cells is absent (0), full (1), proto (2) or both (3).
     // A cell is covered unless it is absent, so 3^9 = 19683 of the 4^9 patterns are ready.

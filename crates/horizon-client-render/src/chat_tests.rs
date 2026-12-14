@@ -1593,6 +1593,7 @@ fn stored(chat: &Chat) -> Vec<String> {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_long_message_keeps_the_newest_hundred_lines_newest_first() {
     let font = font();
     let mut chat = Chat::default();

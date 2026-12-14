@@ -125,6 +125,7 @@ fn empty_replacement_past_eof_survives_clean_reopen() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn conforms() {
     for shift in [8, 9, 10] {
         testkit::conformance(&factory(with_unit(shift)), &KINDS).unwrap();
@@ -569,6 +570,7 @@ fn interrupted_repair_root_and_commit_keep_the_sync_floor() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn live_fault_reopens_are_only_in_the_stress_campaign() {
     use crate::faultkit::{FaultCampaign, fault_check, fault_stress_check};
 
@@ -589,6 +591,7 @@ fn live_fault_reopens_are_only_in_the_stress_campaign() {
 
 /// The crash test the brief asks for, at the default options.
 #[test]
+#[ignore = "daily"]
 fn survives_harsh_crashes() {
     let seeds: u64 = std::env::var("SECTOR_CRASH_SEEDS")
         .ok()
@@ -608,6 +611,7 @@ fn survives_harsh_crashes() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn survives_harsh_crashes_at_other_units_and_with_commit_each_flush() {
     for options in [
         with_unit(9),
@@ -628,6 +632,7 @@ fn survives_harsh_crashes_at_other_units_and_with_commit_each_flush() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn detects_every_flipped_bit() {
     let report = testkit::corruption_check(&factory(SectorOptions::default()), KIND_CHUNK, 0..2000);
     eprintln!("corruption_check: {report:?}");
@@ -644,6 +649,7 @@ fn detects_every_flipped_bit() {
 /// several flushes and a clean close, when an older root could be (wrongly) used instead
 /// of a damaged newer one.
 #[test]
+#[ignore = "daily"]
 fn detects_flipped_bits_after_several_flushes() {
     for options in [SectorOptions::default(), with_commit_each_flush()] {
         assert_eq!(flips_after_several_flushes(options, true, 600), 0);
@@ -654,6 +660,7 @@ fn detects_flipped_bits_after_several_flushes() {
 /// per flush is the last flush protected. Without it the flip cannot be told from a
 /// write the stop cut short, and the older version comes back. Measured, not asserted.
 #[test]
+#[ignore = "daily"]
 fn after_an_unclean_stop_only_a_commit_per_flush_protects_the_last_flush() {
     assert_eq!(
         flips_after_several_flushes(with_commit_each_flush(), false, 600),
@@ -2062,6 +2069,7 @@ mod open_limit {
     /// The harness's keys fall in three regions, so a limit of 1 or 2 closes and
     /// reloads regions between nearly every operation.
     #[test]
+    #[ignore = "daily"]
     fn survives_harsh_crashes_with_few_open_regions() {
         let n = seeds("SECTOR_CAP_CRASH_SEEDS", 1000);
         for cap in [1, 2] {
@@ -2086,6 +2094,7 @@ mod open_limit {
 
     /// Cover both lost and retryable failed syncs at each cache limit.
     #[test]
+    #[ignore = "daily"]
     fn survives_the_fault_campaigns_with_few_open_regions() {
         let n = seeds("SECTOR_CAP_FAULT_SEEDS", 300);
         let campaigns = [

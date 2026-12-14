@@ -2,6 +2,7 @@
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
 horizon-client-render auth::tests::certificates_response lib daily slow
 horizon-client-render block_edit::tests::tracked_states_are_reported lib daily slow
+horizon-client-render chat::tests::a_long_message_keeps_the_newest_hundred_lines_newest_first lib daily slow
 horizon-client-render chunk::tests::cloning_during_a_height_refresh_keeps_the_new_height lib daily slow
 horizon-client-render chunk::tests::motion_blocking_follows_writes lib daily slow
 horizon-client-render chunk::tests::world_surface_follows_writes lib daily slow
@@ -24,6 +25,7 @@ horizon-client-render gfx::tests::shaders_translate_to_hlsl_for_directx_12_and_g
 horizon-client-render graphics_ui::tests::hdr_sliders_step_through_every_value_they_can_be_set_to lib daily slow
 horizon-client-render hud::pictures::tests::realms_pictures_do_not_enlarge_the_startup_atlas lib daily slow
 horizon-client-render light::tests::a_tall_column_relights_as_its_full_light_and_keys_its_sections lib daily slow
+horizon-client-render mod_pipelines::tests::over_cap_shaders_are_refused lib daily slow
 horizon-client-render pack_screen::click_sound_tests::the_browsers_search_button_submits_what_was_typed lib daily network
 horizon-client-render packs::tests::a_pack_that_unpacks_past_its_budget_fails_and_leaves_nothing lib daily slow
 horizon-client-render perf_capture::tests::a_converted_profile_written_to_a_file_reads_back_through_the_queries lib daily slow

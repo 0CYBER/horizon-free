@@ -680,6 +680,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn the_time_limit_covers_a_slow_resolver() {
         fn slow(_: &str, _: u16) -> std::io::Result<Vec<SocketAddr>> {
             std::thread::sleep(Duration::from_millis(2500));
@@ -792,6 +793,7 @@ mod tests {
     /// The time limit covers the TLS handshake too: a peer that starts a handshake record and then sends one byte at
     /// a time, each within a read's own limit, still fails the request at the deadline.
     #[test]
+    #[ignore = "daily"]
     fn the_time_limit_covers_a_tls_handshake_that_trickles() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let host = format!("127.0.0.1:{}", listener.local_addr().unwrap().port());

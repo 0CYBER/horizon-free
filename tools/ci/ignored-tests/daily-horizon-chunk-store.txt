@@ -1,3 +1,14 @@
 # The daily tests of horizon-chunk-store: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
+horizon-chunk-store sector::tests::after_an_unclean_stop_only_a_commit_per_flush_protects_the_last_flush lib daily slow
+horizon-chunk-store sector::tests::conforms lib daily slow
+horizon-chunk-store sector::tests::detects_every_flipped_bit lib daily slow
+horizon-chunk-store sector::tests::detects_flipped_bits_after_several_flushes lib daily slow
+horizon-chunk-store sector::tests::live_fault_reopens_are_only_in_the_stress_campaign lib daily slow
+horizon-chunk-store sector::tests::open_limit::survives_harsh_crashes_with_few_open_regions lib daily slow
+horizon-chunk-store sector::tests::open_limit::survives_the_fault_campaigns_with_few_open_regions lib daily slow
+horizon-chunk-store sector::tests::survives_harsh_crashes lib daily slow
+horizon-chunk-store sector::tests::survives_harsh_crashes_at_other_units_and_with_commit_each_flush lib daily slow
+horizon-chunk-store tests::crash_controls::a_second_cut_detects_non_atomic_recovery lib daily slow
+horizon-chunk-store tests::fault_controls::fault_campaign_detects_wrong_record_bytes lib daily slow
 horizon-chunk-store vfs::relative_durable_mkdir_syncs_the_working_directory_name lib daily child-process

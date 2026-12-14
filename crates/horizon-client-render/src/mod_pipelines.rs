@@ -842,6 +842,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_textur
     }
 
     #[test]
+    #[ignore = "daily"]
     fn over_cap_shaders_are_refused() {
         // Exceed MAX_EXPRESSIONS: each `x = x + 1.0;` emits several naga expressions.
         let mut big = String::from(

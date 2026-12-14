@@ -315,6 +315,7 @@ fn fuzz_saved_nbt_never_trusts_a_malformed_sidecar() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn fuzz_saved_nbt_round_trips_valid_stacks_and_leaks_nothing() {
     let first = fuzz_env("ANTIDUPE_FUZZ_SEED", 1);
     // These trees are deep: a tenth of the malformed count keeps an ordinary run short.

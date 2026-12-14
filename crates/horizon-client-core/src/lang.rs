@@ -1563,6 +1563,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "daily"]
     fn bundled_files_are_served_and_have_no_stale_or_repeated_keys() {
         let engine = check_lang_dir(&bundled_dir(), true);
         assert!(

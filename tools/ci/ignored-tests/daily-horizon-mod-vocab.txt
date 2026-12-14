@@ -1,4 +1,5 @@
 # The daily tests of horizon-mod-vocab: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
+horizon-mod-vocab item::item_stack::tests::fuzz_saved_nbt_round_trips_valid_stacks_and_leaks_nothing lib daily slow
 horizon-mod-vocab world::datapack_registry_set::tests::a_candidate_over_64_mib_refuses_the_candidate lib daily slow
 horizon-mod-vocab world::datapack_registry_set::tests::a_registry_over_65536_entries_refuses_the_candidate lib daily slow

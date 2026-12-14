@@ -842,6 +842,7 @@ fn held_open(streams: &mut [TcpStream]) -> usize {
 }
 
 #[test]
+#[ignore = "daily"]
 fn silent_connections_are_closed_past_the_most_the_proxy_holds_before_login() {
     let dir = temp_dir("flood");
     let secret = super::secret(&dir).unwrap();
