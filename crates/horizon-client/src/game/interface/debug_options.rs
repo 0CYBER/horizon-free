@@ -147,7 +147,12 @@ impl Game<'_> {
                 self.set_screen(Screen::Playing);
                 self.capture(true);
             }
-            Screen::Mod => self.close_mod_screen(),
+            Screen::Mod => {
+                if self.mod_screen_menu().is_some() {
+                    self.close_container();
+                }
+                self.close_mod_screen();
+            }
             _ => {}
         }
     }

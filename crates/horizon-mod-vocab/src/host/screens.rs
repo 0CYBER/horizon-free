@@ -76,6 +76,22 @@ pub trait ScreensClientHost {
     #[access(WorldOnly)]
     fn mod_screen_open(&mut self, mod_id: &str) -> bool;
     /// Side: client.
+    /// Opens a screen of mod `mod_id`'s own over an open server menu's
+    /// container screen without closing the menu: no container-close packet is
+    /// sent, and the menu's window id, generation, slots and carried stack
+    /// stay. Escape, `close_screen` or `mod_screen_close` returns to the
+    /// covered container screen with nothing sent. A server close or another
+    /// screen replacing it ends the sub-screen (and any other screen replacing
+    /// it ends the menu as it ends a container screen it replaces). One level:
+    /// a second call replaces the sub-screen and Escape still returns to the
+    /// container screen; calling again for the same `mod_id` returns true with
+    /// nothing fired. Refused (false, nothing changed) with no window, on a
+    /// guest's behalf, with no player, while a world loads, with no server
+    /// menu shown (the world, the player's own inventory, creative), or under
+    /// an overlay (book, sign editor, dialog or prompt).
+    #[access(WorldOnly)]
+    fn mod_screen_open_over_menu(&mut self, mod_id: &str) -> bool;
+    /// Side: client.
     /// Closes mod `mod_id`'s own screen, if it is open.
     #[access(WorldOnly)]
     fn mod_screen_close(&mut self, mod_id: &str);

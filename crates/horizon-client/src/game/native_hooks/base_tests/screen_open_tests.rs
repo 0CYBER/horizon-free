@@ -629,3 +629,315 @@ fn no_mods_is_a_plain_assignment() {
         });
     });
 }
+
+fn drain_sent(
+    reader: &mut horizon_protocol::connection::ConnReader,
+) -> Vec<horizon_protocol::packets::play::Serverbound> {
+    use horizon_protocol::packets::play::Serverbound as S;
+    reader
+        .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+        .unwrap();
+    let mut packets = Vec::new();
+    while let Ok((id, body)) = reader.recv() {
+        packets.extend(S::decode(id, &body).ok());
+    }
+    packets
+}
+
+fn connect_logged_in(game: &mut Game<'_>) -> horizon_protocol::connection::ConnReader {
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    let (mut reader, _writer) = crate::game::remote::tests::connect_menu_test(game);
+    game.handle_packet(C::Login(play::Login {
+        player_id: 7,
+        hardcore: false,
+        levels: vec!["minecraft:overworld".into()],
+        max_players: 20,
+        chunk_radius: 8,
+        simulation_distance: 8,
+        reduced_debug_info: false,
+        show_death_screen: true,
+        limited_crafting: false,
+        spawn: play::SpawnInfo {
+            dimension_type: 0,
+            dimension: "minecraft:overworld".into(),
+            seed: 1,
+            game_type: 0,
+            previous_game_type: None,
+            debug: false,
+            flat: false,
+            last_death: None,
+            portal_cooldown: 0,
+            sea_level: 63,
+        },
+        online_mode: false,
+        enforces_secure_chat: false,
+    }))
+    .unwrap();
+    game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+        teleport: 1,
+        position: [0.5, 65.0, 0.5],
+        delta: [0.0; 3],
+        yaw: 0.0,
+        pitch: 0.0,
+        relatives: 0,
+    }))
+    .unwrap();
+    drain_sent(&mut reader);
+    reader
+}
+
+fn menu_type_id(game: &Game<'_>, name: &str) -> i32 {
+    game.remote
+        .as_ref()
+        .unwrap()
+        .builtin
+        .get("minecraft:menu")
+        .unwrap()
+        .id(name)
+        .unwrap()
+}
+
+fn open_remote_menu(game: &mut Game<'_>, container: i32, menu_name: &str, title: &str) {
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    let menu = menu_type_id(game, menu_name);
+    game.handle_packet(C::OpenScreen(play::OpenScreen {
+        container,
+        menu,
+        title: horizon_core::nbt::Tag::String(title.into()),
+    }))
+    .unwrap();
+}
+
+/// Opening a mod sub-screen over an open server menu keeps the menu alive with
+/// its window, generation, slots and carried stack untouched, sends no
+/// container-close packet, and returns to the same container screen on Escape
+/// or `mod_screen_close`.
+#[test]
+#[ignore = "daily"]
+fn a_mod_screen_over_a_menu_keeps_it_and_escape_returns_to_its_screen() {
+    use horizon_protocol::packets::play::Serverbound as S;
+    run(|game, log, _| {
+        let mut reader = connect_logged_in(game);
+        game.title = None;
+
+        // Refused in the world, over the player's own inventory, over creative,
+        // and over a plain mod screen.
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        game.set_screen(Screen::Inventory);
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        game.set_screen(Screen::Creative);
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        game.set_screen(Screen::Playing);
+        game.native_mod_screen = Some("world_mod".into());
+        game.set_screen(Screen::Mod);
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        game.close_mod_screen();
+
+        // Open a chest menu (window 7) with an item in slot 0 and a carried stack.
+        open_remote_menu(game, 7, "minecraft:generic_9x3", "Chest");
+        assert_eq!(game.screen, Screen::Inventory);
+        let menu_key = game.open_menu_key().expect("chest server menu is open");
+        let container_key = game.container.expect("chest container key");
+        if let Some(horizon_client::containers::BlockEntity::Chest(slots)) =
+            game.world.block_entities.get_mut(&container_key)
+        {
+            slots[0] = Some(ItemStack::new("minecraft:emerald", 5));
+        }
+        game.carried = Some(ItemStack::new("minecraft:diamond", 3));
+        drain_sent(&mut reader);
+        take(log);
+
+        // Public guard refuses with no renderer.
+        assert!(!game.mod_screen_open_over_menu("sub"));
+        assert_eq!(game.screen, Screen::Inventory);
+
+        // Refused under a prompt overlay.
+        game.link_prompt = Some("https://example.com".into());
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        game.link_prompt = None;
+        assert!(take(log).is_empty());
+
+        // Open the sub-screen over the chest: covered, not closed (no closing hook).
+        assert!(game.open_mod_screen_over_menu("sub"));
+        assert_eq!(game.screen, Screen::Mod);
+        assert_eq!(game.mod_screen(), Some("sub"));
+        assert_eq!(game.mod_screen_menu(), Some(menu_key));
+        assert_eq!(take(log), ["opening inventory->mod"]);
+        assert_eq!(game.screen_change_view(Screen::Mod).slots, 0);
+        assert_eq!(game.screen_view_at(Screen::Mod, [0.0; 4]).slots, 0);
+        assert_eq!(game.screen_hovered_item(), None);
+        assert_eq!(game.screen_pos(), None);
+        assert!(
+            !drain_sent(&mut reader)
+                .iter()
+                .any(|p| matches!(p, S::ContainerClose(_))),
+            "opening over a menu must not close it"
+        );
+
+        // Same mod again is a no-op returning true.
+        assert!(game.open_mod_screen_over_menu("sub"));
+        assert!(take(log).is_empty());
+
+        // One level: another mod replaces the sub-screen and fires closing for the old one.
+        assert!(game.open_mod_screen_over_menu("other"));
+        assert_eq!(game.mod_screen(), Some("other"));
+        assert_eq!(game.mod_screen_menu(), Some(menu_key));
+        assert_eq!(take(log), ["opening mod->mod", "closing mod"]);
+
+        // Escape (`close_screen`) returns to the chest without sending ContainerClose.
+        assert!(game.close_screen());
+        assert_eq!(game.screen, Screen::Inventory);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.mod_screen_menu(), None);
+        assert_eq!(take(log), ["opening mod->inventory", "closing mod"]);
+        assert_eq!(game.open_menu_key(), Some(menu_key));
+        assert_eq!(
+            game.carried.as_ref().map(|s| (&*s.item, s.count)),
+            Some(("minecraft:diamond", 3))
+        );
+        match game.world.block_entities.get(&container_key) {
+            Some(horizon_client::containers::BlockEntity::Chest(slots)) => {
+                assert_eq!(
+                    slots[0].as_ref().map(|s| (&*s.item, s.count)),
+                    Some(("minecraft:emerald", 5))
+                );
+            }
+            other => panic!("expected chest contents preserved, got {other:?}"),
+        }
+        assert!(
+            !drain_sent(&mut reader)
+                .iter()
+                .any(|p| matches!(p, S::ContainerClose(_))),
+            "returning to the menu must not close it"
+        );
+
+        // `mod_screen_close` returns the same way.
+        assert!(game.open_mod_screen_over_menu("sub"));
+        take(log);
+        game.mod_screen_close("sub");
+        assert_eq!(game.screen, Screen::Inventory);
+        assert_eq!(game.open_menu_key(), Some(menu_key));
+        assert_eq!(take(log), ["opening mod->inventory", "closing mod"]);
+        assert!(
+            !drain_sent(&mut reader)
+                .iter()
+                .any(|p| matches!(p, S::ContainerClose(_)))
+        );
+
+        // Escape on the chest itself still closes the menu and sends ContainerClose(7).
+        assert!(game.close_screen());
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.open_menu_key(), None);
+        let close = drain_sent(&mut reader).into_iter().find_map(|p| match p {
+            S::ContainerClose(c) => Some(c.container),
+            _ => None,
+        });
+        assert_eq!(close, Some(7));
+    });
+}
+
+/// A server container close, a replacement server menu, or death ends a mod
+/// sub-screen open over a menu and clears the saved menu marker.
+#[test]
+#[ignore = "daily"]
+fn the_menu_closing_or_replacing_ends_a_mod_screen_over_it() {
+    use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
+    run(|game, _log, _| {
+        let mut reader = connect_logged_in(game);
+        game.title = None;
+
+        // 1. Server container close takes down the sub-screen to the world with nothing sent.
+        open_remote_menu(game, 7, "minecraft:generic_9x3", "Chest");
+        assert!(game.open_mod_screen_over_menu("sub"));
+        drain_sent(&mut reader);
+        game.handle_packet(C::ContainerClose(play::ContainerClose { container: 7 }))
+            .unwrap();
+        assert_eq!(game.screen, Screen::Playing);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.native_mod_screen_menu, None);
+        assert!(
+            !drain_sent(&mut reader)
+                .iter()
+                .any(|p| matches!(p, S::ContainerClose(_))),
+            "server close must not echo ContainerClose"
+        );
+
+        // 2. Server opening another menu replaces the sub-screen with the new container screen.
+        open_remote_menu(game, 8, "minecraft:generic_9x3", "Chest");
+        assert!(game.open_mod_screen_over_menu("sub"));
+        open_remote_menu(game, 9, "minecraft:furnace", "Furnace");
+        assert_eq!(game.screen, Screen::Inventory);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.native_mod_screen_menu, None);
+        assert_eq!(game.remote_menu(), (9, "minecraft:furnace".to_owned()));
+
+        // 3. Death replaces the sub-screen with the death screen and closes the menu.
+        assert!(game.open_mod_screen_over_menu("sub"));
+        drain_sent(&mut reader);
+        game.handle_packet(C::SetHealth(play::SetHealth {
+            health: 0.0,
+            food: 0,
+            saturation: 0.0,
+        }))
+        .unwrap();
+        assert_eq!(game.screen, Screen::Dead);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.native_mod_screen_menu, None);
+        assert_eq!(game.open_menu_key(), None);
+        let close = drain_sent(&mut reader).into_iter().find_map(|p| match p {
+            S::ContainerClose(c) => Some(c.container),
+            _ => None,
+        });
+        assert_eq!(close, Some(9));
+    });
+}
+
+/// `screen_opening` controls opening over a menu: `Cancel` leaves the menu
+/// screen untouched, and `ModScreen` opens the answering mod's screen over the
+/// menu instead.
+#[test]
+#[ignore = "daily"]
+fn screen_opening_answer_decides_what_opens_over_a_menu() {
+    use horizon_protocol::packets::play::Serverbound as S;
+    run(|game, log, answer| {
+        let mut reader = connect_logged_in(game);
+        game.title = None;
+        open_remote_menu(game, 7, "minecraft:generic_9x3", "Chest");
+        let menu_key = game.open_menu_key().unwrap();
+        drain_sent(&mut reader);
+        take(log);
+
+        // Cancel leaves the container screen untouched.
+        *answer.lock().unwrap() = Some(ScreenOpening::Cancel);
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        assert_eq!(game.screen, Screen::Inventory);
+        assert_eq!(game.mod_screen(), None);
+        assert_eq!(game.native_mod_screen_menu, None);
+        assert_eq!(game.open_menu_key(), Some(menu_key));
+        assert_eq!(take(log), ["opening inventory->mod"]);
+
+        // ModScreen opens the answering mod ("screens") over the menu instead.
+        *answer.lock().unwrap() = Some(ScreenOpening::ModScreen);
+        assert!(!game.open_mod_screen_over_menu("sub"));
+        assert_eq!(game.screen, Screen::Mod);
+        assert_eq!(game.mod_screen(), Some("screens"));
+        assert_eq!(game.mod_screen_menu(), Some(menu_key));
+        assert_eq!(take(log), ["opening inventory->mod"]);
+        assert!(
+            !drain_sent(&mut reader)
+                .iter()
+                .any(|p| matches!(p, S::ContainerClose(_)))
+        );
+
+        // Escape still returns to the chest without closing the menu.
+        *answer.lock().unwrap() = None;
+        assert!(game.close_screen());
+        assert_eq!(game.screen, Screen::Inventory);
+        assert_eq!(game.open_menu_key(), Some(menu_key));
+        assert!(
+            !drain_sent(&mut reader)
+                .iter()
+                .any(|p| matches!(p, S::ContainerClose(_)))
+        );
+    });
+}

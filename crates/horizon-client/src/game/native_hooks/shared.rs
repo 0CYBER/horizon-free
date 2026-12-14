@@ -166,7 +166,13 @@ impl Game<'_> {
     /// and the mod `owner`'s own screen when one answered `ModScreen`.
     fn apply_screen(&mut self, screen: Screen, owner: Option<&str>) {
         let leaving_mod_screen = self.screen == Screen::Mod && screen != Screen::Mod;
+        let abandoning_menu =
+            leaving_mod_screen && screen != Screen::Inventory && self.mod_screen_menu().is_some();
         self.screen = screen;
+        if leaving_mod_screen {
+            self.native_mod_screen = None;
+            self.native_mod_screen_menu = None;
+        }
         if leaving_mod_screen || owner.is_some() {
             // The mod screen is removed, or a new mod screen takes
             // ownership (`ModScreen` replacing a shown one): the menu
@@ -174,6 +180,9 @@ impl Game<'_> {
             // it, so the new screen cannot inherit it. The hooks already
             // ran, with the snapshot still serving their views.
             self.mod_screen_detached_menu = None;
+        }
+        if abandoning_menu {
+            self.close_container();
         }
         if screen == Screen::Playing {
             // `Gui.setScreen(null)`: `SoundManager.resume` (the grab below
@@ -266,7 +275,11 @@ impl Game<'_> {
                 })
                 .filter(|_| !none),
             rect,
-            slots: if none { 0 } else { self.slot_count() },
+            slots: if none || screen == Screen::Mod {
+                0
+            } else {
+                self.slot_count()
+            },
             mouse: self.cursor(),
             partial_tick: self.clock.fraction() as f32,
         })
@@ -1003,7 +1016,11 @@ impl Game<'_> {
                         .and_then(|detached| detached.title_snapshot.as_deref())
                 }),
             rect,
-            slots: self.slot_count(),
+            slots: if screen == Screen::Mod {
+                0
+            } else {
+                self.slot_count()
+            },
             mouse: self.cursor(),
             partial_tick: self.clock.fraction() as f32,
         })
@@ -2428,6 +2445,18 @@ impl Game<'_> {
     /// A mod's own screen closes (Escape, or `mod_screen_close`).
     pub(super) fn close_mod_screen(&mut self) {
         if self.screen == Screen::Mod {
+            if self.mod_screen_menu().is_some() {
+                self.set_screen(Screen::Inventory);
+                if self.screen == Screen::Mod {
+                    // `screen_opening` kept it open (or replaced it with another mod screen).
+                    return;
+                }
+                self.pad_clear_focus();
+                self.native_mod_screen = None;
+                self.native_mod_screen_menu = None;
+                self.mod_screen_detached_menu = None;
+                return;
+            }
             self.set_screen(Screen::Playing);
             if self.screen == Screen::Mod {
                 // `screen_opening` kept it open.
@@ -2436,6 +2465,7 @@ impl Game<'_> {
             self.capture(true);
         }
         self.native_mod_screen = None;
+        self.native_mod_screen_menu = None;
         // Removed now (or never up): the detached menu drops with the
         // screen. Kept by a veto, the early return above leaves it up
         // until a later close removes the screen.
