@@ -1,0 +1,5 @@
+# Damage order and inline hurt teleport tests use prepared resources.
+horizon-client-lib mobs::ai::damage_order_tests::a_wet_or_crammed_frozen_enderman_is_hurt_by_the_freeze_first lib daily resources
+horizon-client-lib mobs::ai::damage_order_tests::a_zombie_out_of_powder_snow_since_last_tick_does_not_burn_yet lib daily resources
+horizon-client-lib mobs::ai::damage_order_tests::freezing_cramming_block_walk_and_mod_hurts_teleport_inline lib daily resources
+horizon-client-lib mobs::ai::damage_order_tests::walk_powder_snow_outlasts_a_cactus_teleport_and_freezes_across_a_move lib daily resources
