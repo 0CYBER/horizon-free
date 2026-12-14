@@ -20,10 +20,12 @@ WORKFLOW = ROOT / ".github/workflows/launcher.yml"
 HOSTED = re.compile(r"^(ubuntu-(latest|\d+\.\d+)|windows-(latest|\d+|11-vs\d+-arm)|macos-(latest|\d+(-intel)?))$")
 # Repository variables as a configured repository has them: with them empty, signing would never be reached anyway.
 VARS = {"MAC_RUNNER": "own-mac-runner", "MACOS_SIGN_IDENTITY": "Developer ID Application: Test (TEAM)",
-        "RELEASES_PAUSED": "", "HORIZON_MSA_CLIENT_ID": "client"}
+        "RELEASES_PAUSED": "", "HORIZON_MSA_CLIENT_ID": "client",
+        "SIGNPATH_ORGANIZATION_ID": "test-org", "SIGNPATH_PROJECT_SLUG": "horizon-launcher",
+        "SIGNPATH_SIGNING_POLICY_SLUG": "release-signing"}
 # The only secret a branch build reads: the mod browser's API key, built into every launcher.
 BRANCH_SECRETS = {"HORIZON_CURSEFORGE_API_KEY"}
-SIGNING_SECRETS = {"RELEASE_SIGNING_KEY", "RELEASE_SIGNING_KEY_NEXT"}
+SIGNING_SECRETS = {"RELEASE_SIGNING_KEY", "RELEASE_SIGNING_KEY_NEXT", "SIGNPATH_API_TOKEN"}
 TOKEN = re.compile(r"\s*('(?:[^']|'')*'|-?\d+(?:\.\d+)?|==|!=|&&|\|\||!|\(|\)|,|[A-Za-z_][A-Za-z0-9_-]*"
                    r"(?:\.[A-Za-z_][A-Za-z0-9_-]*)*)")
 TEMPLATE = re.compile(r"\$\{\{(.*?)\}\}", re.S)
@@ -309,6 +311,7 @@ class BranchBuilds(unittest.TestCase):
                 self.assertNotIn("keychain.sh", step["run"], what)
                 self.assertEqual(step["env"].get("MACOS_SIGN_IDENTITY", ""), "", what)
                 self.assertEqual(step["env"].get("MACOS_NOTARY_PROFILE", ""), "", what)
+                self.assertFalse(step["uses"].startswith("SignPath/"), what)
                 self.assertFalse(saves_cache(step), what)
                 self.assertIsNone(PUBLISH.search(step["run"]), what)
                 if "EPHEMERAL" in step["env"]:
@@ -370,6 +373,9 @@ class BranchBuilds(unittest.TestCase):
                 self.assertTrue(any(saves_cache(step) for step in by_name["build linux"]["steps"]))
                 self.assertEqual(by_name["sign"]["environment"], "release")
                 self.assertTrue(SIGNING_SECRETS <= by_name["sign"]["secrets"])
+                self.assertIn("Sign Windows binaries (SignPath)", [s["name"] for s in by_name["sign"]["steps"]])
+                self.assertIn("Overlay signed Windows binaries", [s["name"] for s in by_name["release"]["steps"]])
+                self.assertIn("Overlay signed Windows binaries", [s["name"] for s in by_name["publish"]["steps"]])
                 # Notes and the signature check read only; the publish job writes, and only it.
                 self.assertEqual(by_name["release"]["writes"], set())
                 publish = by_name["publish"]
@@ -378,6 +384,16 @@ class BranchBuilds(unittest.TestCase):
                 self.assertTrue(any(PUBLISH.search(step["run"]) for step in publish["steps"]))
                 self.assertEqual([job["job"] for job in jobs if job["writes"]], ["publish"])
                 self.assert_writers_run_no_checkout(jobs)
+
+    def test_main_skips_signpath_when_organization_id_is_unset(self):
+        variables = {**VARS, "SIGNPATH_ORGANIZATION_ID": ""}
+        outputs, jobs = run("push", "refs/heads/main", None, variables)
+        self.assertEqual((outputs["main"], outputs["dry_run"]), ("true", "false"))
+        by_name = {job["job"]: job for job in jobs}
+        self.assertNotIn("SIGNPATH_API_TOKEN", by_name["sign"]["secrets"])
+        self.assertNotIn("Sign Windows binaries (SignPath)", [s["name"] for s in by_name["sign"]["steps"]])
+        self.assertNotIn("Overlay signed Windows binaries", [s["name"] for s in by_name["release"]["steps"]])
+        self.assertNotIn("Overlay signed Windows binaries", [s["name"] for s in by_name["publish"]["steps"]])
 
     def test_a_dry_run_on_main_builds_main_on_its_runner_and_publishes_nothing(self):
         outputs, jobs = run("workflow_dispatch", "refs/heads/main", {"dry_run": True, "force": False})

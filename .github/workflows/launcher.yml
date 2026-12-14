@@ -23,7 +23,8 @@ name: launcher
 # an Intel Mac can't run it.
 # Windows ships each architecture's launcher in its ZIP (what a launcher updates itself from) and as
 # horizon-launcher-setup.exe or horizon-launcher-setup-arm64.exe, which opens the per-user installer instead of Home
-# (launcher/src/installer.rs).
+# (launcher/src/installer.rs). With SIGNPATH_ORGANIZATION_ID set on main real releases, Windows binaries are
+# Authenticode-signed via SignPath Foundation inside the protected `release` environment before SHA256SUMS is signed.
 #   gh workflow run launcher --ref <branch>                    # dry run: builds everything, publishes nothing
 #   gh workflow run launcher --ref main -f dry_run=false -f force=true
 
@@ -461,10 +462,14 @@ jobs:
   sign:
     needs: [decide, build]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
     # The only job that holds the release signing key, a secret of the `release` environment, which only main's real
     # releases enter (dry runs sign with a throwaway key). It runs no code from the repository but
-    # tools/ci/sign_release.sh, which calls only the runner's sha256sum and OpenSSL (docs/release-flow.md).
+    # tools/ci/sign_release.sh (plus the opt-in SHA-pinned SignPath action when SIGNPATH_ORGANIZATION_ID is set),
+    # which calls only the runner's sha256sum and OpenSSL (docs/release-flow.md).
     # Every gate below asks for main == 'true' and dry_run == 'false': an empty or other answer is a dry run.
     environment: ${{ needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && 'release' || '' }}
     steps:
@@ -478,6 +483,40 @@ jobs:
           path: dist
           pattern: horizon-launcher-*
           merge-multiple: true
+      - id: upload-unsigned-windows
+        name: Upload unsigned Windows binaries for SignPath
+        if: needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-windows
+          path: |
+            dist/horizon-launcher-windows-*.zip
+            dist/horizon-launcher-setup*.exe
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - name: Sign Windows binaries (SignPath)
+        if: needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: SignPath/github-action-submit-signing-request@b9d91eadd323de506c0c81cf0c7fe7438f3360fd # v2.2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'horizon-launcher' }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-unsigned-windows.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist
+      - name: Upload signed Windows binaries
+        if: needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-windows
+          path: |
+            dist/horizon-launcher-windows-*.zip
+            dist/horizon-launcher-setup*.exe
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
       - name: Sign the checksums (SHA256SUMS, SHA256SUMS.sig)
         env:
           RELEASE_SIGNING_KEY: ${{ needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && secrets.RELEASE_SIGNING_KEY || '' }}
@@ -521,6 +560,12 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Overlay signed Windows binaries
+        if: needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows
+          path: dist
       - name: The signature, checked as launchers check it
         env:
           TAG: ${{ needs.decide.outputs.tag }}
@@ -562,6 +607,12 @@ jobs:
           path: dist
           pattern: horizon-launcher-*
           merge-multiple: true
+      - name: Overlay signed Windows binaries
+        if: needs.decide.outputs.main == 'true' && needs.decide.outputs.dry_run == 'false' && vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-windows
+          path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: signature
