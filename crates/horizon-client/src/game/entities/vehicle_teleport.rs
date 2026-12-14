@@ -691,6 +691,8 @@ impl Game<'_> {
             // Each rider's `teleportSetPosition` is a position update of its own.
             if let Some((from, to)) = carried {
                 self.entity_section_step(id, [from.x, from.y, from.z], [to.x, to.y, to.z]);
+                // `Entity.teleport` walks no distance for a carried rider either.
+                self.sculk_mob_teleported(id, to);
             }
             self.move_riders(id, old, new, rotation);
         }

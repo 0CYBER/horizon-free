@@ -137,6 +137,8 @@ pub(super) struct SculkState {
     mounts: FxHashMap<Who, (u32, [f64; 3])>,
     /// How many health-taking hits were already posted for each mob.
     damaged: FxHashMap<u32, u64>,
+    /// Mobs teleported since this scan's snapshot: their sample is stale.
+    teleported: FxHashSet<u32>,
     /// Set while the mobs' events are posted (`tick_mob_sculk_events`).
     mob_slots: Option<MobSlots>,
     last_health: Option<f32>,
@@ -785,6 +787,16 @@ impl Game<'_> {
                 ..Context::default()
             },
         }
+    }
+
+    /// `Entity.teleport` moves a mob without `Entity.move`: no distance is
+    /// walked, so its next step counts from where it landed (#15158,
+    /// mob_command_damage_vibration: a `/tp` posted a STEP).
+    pub(in crate::game) fn sculk_mob_teleported(&mut self, id: u32, at: Vec3) {
+        if let Some(steps) = self.sculk.steps.get_mut(&Who::Mob(id)) {
+            steps.last = [at.x, at.y, at.z];
+        }
+        self.sculk.teleported.insert(id);
     }
 
     /// `GameEvent.Context.of(entity, state)` for a non-living entity.
@@ -2959,7 +2971,7 @@ impl Game<'_> {
         }))
     }
 
-    pub(super) fn tick_mob_sculk_events(&mut self) {
+    pub(in crate::game) fn tick_mob_sculk_events(&mut self) {
         let snapshot: Vec<(
             u32,
             [f64; 3],
@@ -3004,6 +3016,7 @@ impl Game<'_> {
             listeners,
             next_entity: self.next_entity,
         });
+        self.sculk.teleported.clear();
         // Steps, landings, splashes, flaps and stepping on redstone ore come
         // from the mob's own tick (Entity.move, LivingEntity.aiStep's
         // applyEffectsFromBlocks), which ServerLevel.tick runs only in
@@ -3012,7 +3025,20 @@ impl Game<'_> {
         // mobs tick). Damage and mounting are raised by `hurt` and
         // `startRiding`, ticking or not.
         let ticking = self.entity_ticking_area();
-        for (id, at, on_ground, in_water, species, damaged, vehicle, age, resting) in snapshot {
+        for (id, mut at, mut on_ground, mut in_water, species, mut damaged, mut vehicle, age, resting) in
+            snapshot
+        {
+            // A mob a hook moved after the snapshot ticks from where it is
+            // now: `last` was reset there, so no step is walked. Its mount
+            // (a `/tp` dismounts) and damage count are likewise the live ones.
+            if self.sculk.teleported.contains(&id)
+                && let Some(m) = self.mobs.iter().find(|m| m.id == id)
+            {
+                at = [m.position.x, m.position.y, m.position.z];
+                (on_ground, in_water) = (m.on_ground, m.fluids.in_water);
+                vehicle = m.extra.mount;
+                damaged = m.combat.damage_count();
+            }
             let ticked = self.creatures.ticked.contains(&id)
                 || ticking(at[0].floor() as i32, at[2].floor() as i32);
             if on_ground && ticked {

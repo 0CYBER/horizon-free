@@ -170,6 +170,12 @@ impl Game<'_> {
                 if let Some((from, to)) = teleported {
                     let (from, to) = ([from.x, from.y, from.z], [to.x, to.y, to.z]);
                     self.entity_section_moved(id, Some(from), to);
+                    // `Entity.teleport` walks no distance: no STEP from where
+                    // it was (as `/tp` does through `place_teleport_in_level`).
+                    if let Some(m) = self.mobs.iter().find(|m| m.id == id && !m.removed) {
+                        let at = m.position;
+                        self.sculk_mob_teleported(id, at);
+                    }
                 }
                 moved
             }
