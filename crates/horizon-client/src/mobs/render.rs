@@ -3245,30 +3245,31 @@ fn fox_item_transform(m: &Mob, alpha: f32, camera: glam::DVec3, data: &MobData) 
     let head = *poses.get("head");
     let fox = super::fox::pose(m, alpha);
     let baby = m.is_baby();
-    let mut t = base_transform(m, alpha, camera)
-        * Mat4::from_translation(Vec3::new(head[0], head[1], head[2]) / 16.0);
+    let base = base_transform(m, alpha, camera);
+    // A pack's `fox_item` anchor (Fresh Animations' fox declares one under its rebuilt
+    // head) stands in for the head: EMF's `Mixin_Fox_BlockOffset` runs the positioner, the
+    // walk from the model's root to the part that declares it and its offset, in place of
+    // the layer's head translate, and drops the head roll, yaw and pitch after it. The baby
+    // scale, the mouth offset and the item's upright turns apply either way.
+    let anchor = attachment_matrix(&model, base, &poses, &anchors, "fox_item");
+    let mut t = anchor.unwrap_or_else(|| {
+        base * Mat4::from_translation(Vec3::new(head[0], head[1], head[2]) / 16.0)
+    });
     if baby {
         t *= Mat4::from_scale(Vec3::splat(0.75));
     }
-    t *= Mat4::from_rotation_z(fox.head_roll_angle)
-        * Mat4::from_rotation_y(s.y_rot.to_radians())
-        * Mat4::from_rotation_x(s.x_rot.to_radians());
-    // A pack's `fox_item` anchor (Fresh Animations' fox declares one under its rebuilt
-    // head) replaces the mouth offset: the walk to the part that declares it and its
-    // offset, as EMF's fox offset injects the positioner in place of the layer's first
-    // translate. The layer's own rotations (the item's upright) keep applying after
-    // either way.
-    if let Some(anchor) = attachment_matrix(&model, t, &poses, &anchors, "fox_item") {
-        t = anchor;
-    } else {
-        let (x, y, z) = match (baby, fox.sleeping) {
-            (true, true) => (0.4, 0.26, 0.15),
-            (true, false) => (0.06, 0.26, -0.5),
-            (false, true) => (0.46, 0.26, 0.22),
-            (false, false) => (0.06, 0.27, -0.5),
-        };
-        t *= Mat4::from_translation(Vec3::new(x, y, z));
+    if anchor.is_none() {
+        t *= Mat4::from_rotation_z(fox.head_roll_angle)
+            * Mat4::from_rotation_y(s.y_rot.to_radians())
+            * Mat4::from_rotation_x(s.x_rot.to_radians());
     }
+    let (x, y, z) = match (baby, fox.sleeping) {
+        (true, true) => (0.4, 0.26, 0.15),
+        (true, false) => (0.06, 0.26, -0.5),
+        (false, true) => (0.46, 0.26, 0.22),
+        (false, false) => (0.06, 0.27, -0.5),
+    };
+    t *= Mat4::from_translation(Vec3::new(x, y, z));
     t *= Mat4::from_rotation_x(90.0f32.to_radians());
     if fox.sleeping {
         t *= Mat4::from_rotation_z(90.0f32.to_radians());
@@ -5040,6 +5041,77 @@ mod emissive_tests {
         assert_eq!(out.len(), 12, "body, armour, armour's glow");
         assert!(out[..8].iter().all(|v| v.light == 7));
         assert!(out[8..].iter().all(|v| v.light == FULL_BRIGHT));
+    }
+
+    /// A pack's `fox_item` anchor stands in for `FoxHeldItemLayer`'s head translate and head
+    /// turns (EMF's `Mixin_Fox_BlockOffset`): the item sits at the anchor, then the mouth
+    /// offset and the upright turn, wherever the head part is.
+    #[test]
+    fn a_fox_item_anchor_replaces_the_head_and_keeps_the_mouth_offset() {
+        use glam::{Mat4, Vec3};
+        let mut m = silverfish();
+        let k = Arc::make_mut(&mut m.kind);
+        k.species = Species::Fox;
+        k.id = "minecraft:fox".into();
+        let part = |name: &str| Part {
+            name: name.into(),
+            pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            polygons: Vec::new(),
+            children: Vec::new(),
+        };
+        let mut tree = part("root");
+        tree.children = vec![part("body"), part("head")];
+        k.layers.insert("fox#main".into(), Arc::new(tree));
+        let root = std::env::temp_dir().join(format!("horizon-fox-item-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cem_dir = root.join("assets/minecraft/optifine/cem");
+        std::fs::create_dir_all(&cem_dir).unwrap();
+        // The head far from the anchor, every part held still over whatever vanilla posed,
+        // and the anchor 2, 3 and 4 px from the body's origin (read back as the baked layer
+        // holds it: parsing the file's frame is not what this tests).
+        std::fs::write(
+            cem_dir.join("fox.jem"),
+            r#"{"models": [{"part": "body", "id": "mouth_bone", "attach": true,
+                "attachments": {"fox_item": [2, 3, 4]},
+                "animations": [{
+                    "body.tx": "0", "body.ty": "0", "body.tz": "0",
+                    "body.rx": "0", "body.ry": "0", "body.rz": "0",
+                    "root.tx": "0", "root.ty": "0", "root.tz": "0",
+                    "root.rx": "0", "root.ry": "0", "root.rz": "0",
+                    "head.tx": "5", "head.ty": "16.5", "head.tz": "-3",
+                    "mouth_bone.tx": "0", "mouth_bone.ty": "0", "mouth_bone.tz": "0"
+                }]}]}"#,
+        )
+        .unwrap();
+        let source = horizon_assets::resource_source::ResourceSource::directory(root.clone());
+        let types = [("minecraft:fox".into(), m.kind.clone())].into();
+        let cem = crate::mobs::cem::CemModels::load(&source, &types);
+        std::fs::remove_dir_all(&root).unwrap();
+        let data = data(&[]);
+        *data.cem.write().unwrap() = Arc::new(cem);
+        let anchors = data
+            .cem
+            .read()
+            .unwrap()
+            .layer("fox#main")
+            .unwrap()
+            .anchors
+            .clone();
+        let [x, y, z] = anchors
+            .iter()
+            .find(|(_, kind, _)| kind == "fox_item")
+            .expect("the file's fox_item anchor")
+            .2;
+
+        let t = held_item_transform(&m, 1.0, glam::DVec3::ZERO, &data, false).unwrap();
+        let expected = base_transform(&m, 1.0, glam::DVec3::ZERO)
+            * Mat4::from_translation(Vec3::new(x, y, z) / 16.0)
+            * Mat4::from_translation(Vec3::new(0.06, 0.27, -0.5))
+            * Mat4::from_rotation_x(90.0f32.to_radians());
+        assert!(
+            t.abs_diff_eq(expected, 1.0e-5),
+            "the item at the anchor and the mouth offset, not the head: {t} vs {expected}"
+        );
     }
 
     #[test]
