@@ -11,6 +11,9 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 
+mod prepare_store;
+use prepare_store::{prepare_minecraft_dir, OwnerDownload, PrepareMinecraft};
+
 /// Authority for game, launcher and native SDK release reads on this fork.
 pub const REPO: &str = "horizon-rust/horizon";
 
@@ -2049,7 +2052,9 @@ fn refill_own_store(tag: &str) {
         return;
     };
     let fetch = crate::downloads::install_metadata;
-    if let Err(e) = download_for_owner(&pins, &own, &fetch, &|line| eprintln!("{line}")) {
+    if let Err(e) =
+        download_for_owner(&pins, &own, &fetch, &|line| eprintln!("{line}")).into_result()
+    {
         eprintln!("{tag}: the missing assets were not downloaded: {e}");
     }
 }
@@ -2115,16 +2120,16 @@ fn complete_assets_in(
     }
 }
 
-/// The Minecraft folders whose asset store can hold what a prepared version lacks: the one
-/// chosen in the launcher, the official launcher's (or HORIZON_MINECRAFT_DIR), the folder
-/// other launchers' files are linked into and Horizon's own download, then every launcher's
-/// default folder.
+/// The Minecraft folders whose asset store can hold what a prepared version lacks: Horizon's own
+/// download first, then the one chosen in the launcher, the official launcher's (or
+/// HORIZON_MINECRAFT_DIR), the folder other launchers' files are linked into, then every
+/// launcher's default folder.
 fn minecraft_folders() -> Vec<PathBuf> {
-    let mut folders: Vec<PathBuf> = Settings::load().minecraft_dir.into_iter().collect();
+    let mut folders = vec![data_dir().join("minecraft")];
+    folders.extend(Settings::load().minecraft_dir);
     folders.extend([
         prepare::artifacts::minecraft_dir(None),
         data_dir().join(sources::LINKED),
-        data_dir().join("minecraft"),
     ]);
     folders.extend(
         sources::Folders::current()
@@ -2197,7 +2202,7 @@ fn download_for_owner(
     dir: &Path,
     fetch: sources::Fetch,
     log: &dyn Fn(String),
-) -> Result<(), String> {
+) -> OwnerDownload {
     let mut accounts = account::Accounts::load();
     // Any account that owns the game may download it (`launch`), not only the one that plays.
     let pass = account::launch(
@@ -2209,7 +2214,12 @@ fn download_for_owner(
     if let Err(e) = accounts.save_renewed() {
         log(format!("Horizon: the accounts are not saved: {e}"));
     }
-    download_for(pins, dir, pass, !accounts.accounts.is_empty(), fetch, log)
+    let verified = matches!(pass, Ok(account::Launch { owner: Some(_), .. }));
+    match download_for(pins, dir, pass, !accounts.accounts.is_empty(), fetch, log) {
+        Ok(()) => OwnerDownload::Ok,
+        Err(e) if verified => OwnerDownload::Failed(e),
+        Err(e) => OwnerDownload::Unavailable(e),
+    }
 }
 
 /// Downloads Minecraft `id` (any version on Mojang's list, its version file's sha1 from it) into
@@ -2224,6 +2234,7 @@ pub fn download_version_for_owner(
     let fetch = crate::downloads::install_metadata;
     let pins = sources::Pins::for_version(id, manifest_sha1);
     download_for_owner(&pins, &dir, &fetch, log)
+        .into_result()
         .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
     Ok(dir)
 }
@@ -2449,34 +2460,6 @@ fn with_java(cmd: &mut Command, home: &Path) {
     }
 }
 
-/// The Minecraft folder a preparation whose game files are imported already reads: the sounds,
-/// the title panorama, the fonts and the languages come from its asset store. It is the one
-/// `resolve` found, linked into the official layout for another launcher's files; without one, the
-/// chosen folder, and the preparation goes without them, saying so. Before, such a preparation
-/// read the chosen folder as it was, which a Prism Launcher or Modrinth App install does not
-/// keep its assets in: the game was silent and its title screen grey.
-fn assets_folder(
-    resolved: Result<sources::Resolved, String>,
-    chosen: &Path,
-    version: &str,
-    log: &dyn Fn(String),
-) -> PathBuf {
-    match resolved {
-        Ok(sources::Resolved::Folder(dir)) => dir,
-        Ok(sources::Resolved::NotFound(..)) => {
-            log(format!(
-                "Minecraft {version}'s assets were not found in any launcher folder: the game \
-                 will be silent and the title screen plain"
-            ));
-            chosen.to_path_buf()
-        }
-        Err(e) => {
-            log(format!("Minecraft {version}'s assets: {e}"));
-            chosen.to_path_buf()
-        }
-    }
-}
-
 /// Why no Minecraft folder could be prepared from, after the download from Mojang failed with
 /// `download` (a line starting with a bullet). Folders that have the game but lack `incomplete` (a
 /// library's file name) get one short sentence, and the window offers the download again
@@ -2501,8 +2484,8 @@ fn incomplete_or_not_found(
 /// Where the preparation takes Minecraft's files from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MinecraftFrom {
-    /// The player's own install (any launcher's); Mojang only when none has the version and an
-    /// account that owns the game is signed in.
+    /// Horizon's own pinned store (downloaded/reused from Mojang) when a signed-in account
+    /// verifiably owns the game; otherwise the player's own install (any launcher's).
     Install,
     /// Mojang, for the signed-in account that owns the game ("Download and prepare").
     Mojang,
@@ -2587,39 +2570,25 @@ pub fn preparer(
         );
         let fetch = crate::downloads::install_metadata;
         let linked = data_dir().join(sources::LINKED);
-        if from == MinecraftFrom::Mojang {
-            // Straight from Mojang (what is already there and whole is kept), for an owner only.
-            download_for_owner(&pins, &own, &fetch, log)
-                .map_err(|e| e.trim_start_matches("\n  • ").to_string())?;
-            own
-        } else {
-            // Reused game files need only the assets: a folder missing libraries still has them.
-            // Otherwise a library this version already imported needn't be in the folder.
-            let imported = prepare::artifacts::Lock::read(&dir).map(|lock| lock.directory);
-            let whole = imported.as_ref().ok().filter(|_| !reused);
-            let resolved = sources::resolve(
-                minecraft,
-                &pins,
-                &known,
-                &linked,
-                whole.map(PathBuf::as_path),
-                &fetch,
-                log,
-            );
-            if reused {
-                assets_folder(resolved, &chosen, &version, log)
-            } else {
-                match resolved? {
-                    sources::Resolved::Folder(dir) => dir,
-                    sources::Resolved::NotFound(checked, incomplete) => {
-                        download_for_owner(&pins, &own, &fetch, log).map_err(|e| {
-                            incomplete_or_not_found(&version, &checked, minecraft, incomplete, &e)
-                        })?;
-                        own
-                    }
-                }
-            }
-        }
+        // Reused game files need only the assets: a folder missing libraries still has them.
+        // Otherwise a library this version already imported needn't be in the folder.
+        let imported = prepare::artifacts::Lock::read(&dir).map(|lock| lock.directory);
+        let whole = imported.as_ref().ok().filter(|_| !reused);
+        prepare_minecraft_dir(
+            &PrepareMinecraft {
+                chosen: minecraft,
+                own: &own,
+                known: &known,
+                linked: &linked,
+                pins: &pins,
+                whole: whole.map(PathBuf::as_path),
+                reused,
+                from,
+            },
+            &fetch,
+            &download_for_owner,
+            log,
+        )?
     };
     let manifest = minecraft
         .join("versions")
@@ -5871,7 +5840,7 @@ pub fn {f}("
         let lines = std::cell::RefCell::new(Vec::new());
         let log = |line: String| lines.borrow_mut().push(line);
         let resolved = sources::resolve(&instance, &pins, &[], &linked, None, &fetch, &log);
-        let folder = assets_folder(resolved, &instance, "26.3", &log);
+        let folder = prepare_store::assets_folder(resolved, &instance, "26.3", &log);
         assert_eq!(folder, linked);
         assert!(folder.join("assets/indexes/34.json").is_file());
 
@@ -5879,7 +5848,10 @@ pub fn {f}("
         let empty = dir.join("empty");
         fs::create_dir_all(&empty).unwrap();
         let resolved = sources::resolve(&empty, &pins, &[], &linked, None, &fetch, &log);
-        assert_eq!(assets_folder(resolved, &empty, "26.3", &log), empty);
+        assert_eq!(
+            prepare_store::assets_folder(resolved, &empty, "26.3", &log),
+            empty
+        );
         assert!(lines.borrow().last().unwrap().contains("will be silent"));
         fs::remove_dir_all(&dir).unwrap();
     }
