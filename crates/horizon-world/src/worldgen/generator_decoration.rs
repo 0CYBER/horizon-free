@@ -1706,6 +1706,15 @@ impl PlacementContext for World<'_> {
     ) -> Result<(), PlacementQueryError> {
         self.region.schedule_block_tick(position, block, delay)
     }
+    fn noise_biome_is(&mut self, quart: [i32; 3], id: &str) -> Result<bool, PlacementQueryError> {
+        // Read the stored quart directly. biome_identity applies the block-position zoom.
+        let biome = self.region.noise_biome(&self.biomes, quart)?;
+        let name = self
+            .biome_names
+            .get(biome.0 as usize)
+            .ok_or_else(|| query("unknown biome in the generation palette"))?;
+        Ok(name.as_ref() == id)
+    }
     fn biome_identity(&mut self, position: [i32; 3]) -> Result<BiomeId, PlacementQueryError> {
         if let Some(biome) = self.uniform_biome(position) {
             return Ok(biome);

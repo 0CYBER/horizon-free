@@ -33,6 +33,11 @@ impl FeatureType for Pillar {
         let Some(ground) = context.height(HeightmapType::WorldSurfaceWg, x, z) else {
             return Ok(false);
         };
+        if context.sea_level().is_none_or(|sea| ground <= sea)
+            || context.noise_biome_is([x >> 2, ground >> 2, z >> 2], "test:plateau") != Some(true)
+        {
+            return Ok(false);
+        }
         let state = context.state(self.block);
         let lean = if lean {
             context.random().next_int_bound(2)
@@ -85,6 +90,12 @@ impl ModFeatureWorld for World {
     }
     fn block_in_tag(&mut self, _: [i32; 3], _: &str) -> Option<bool> {
         None
+    }
+    fn sea_level(&mut self) -> Option<i32> {
+        Some(63)
+    }
+    fn noise_biome_is(&mut self, [x, y, z]: [i32; 3], id: &str) -> Option<bool> {
+        Some(id == "test:plateau" && x >= 0 && y == 16 && z == 0)
     }
     fn ensure_can_write(&mut self, _: [i32; 3]) -> bool {
         true
@@ -201,6 +212,11 @@ fn a_registered_feature_type_decodes_and_places_through_the_engine_world() {
     // Leaning by the draw (x + 1), from the surface up; (1, 65, 0) is stone already.
     let stone = world.stone;
     assert_eq!(world.writes, [([1, 64, 0], stone), ([1, 66, 0], stone)]);
+    assert_eq!(
+        pillar.place(&mut world, &mut Fixed(1), [-1, 70, 0]),
+        Ok(false)
+    );
+    assert_eq!(world.writes.len(), 2);
     assert_eq!(world.flags, [3, 3]);
 }
 

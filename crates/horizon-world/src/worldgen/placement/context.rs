@@ -286,6 +286,10 @@ pub trait PlacementContext {
     fn unobstructed_block(&mut self, _position: [i32; 3]) -> Result<bool, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// A raw noise-biome cell in the generation palette, before biome zoom.
+    fn noise_biome_is(&mut self, _quart: [i32; 3], _id: &str) -> Result<bool, PlacementQueryError> {
+        Err(PlacementQueryError::Unavailable)
+    }
     fn biome_identity(
         &mut self,
         _position: [i32; 3],

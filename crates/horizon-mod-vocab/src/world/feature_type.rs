@@ -109,6 +109,17 @@ pub trait FeatureContext {
     /// Not yet backed: always `None` (biome keys belong to the game thread's data snapshot,
     /// which worldgen workers don't hold), with a warning logged the first time it is asked.
     fn biome(&mut self, pos: [i32; 3]) -> Option<BiomeKey>;
+    /// Does the stored noise biome at the absolute quart coordinates match this namespaced
+    /// biome id? Shift each block coordinate right by two to get its quart. This reads the
+    /// generation palette directly, before biome zoom. A live world without that palette
+    /// returns `None`. Reading outside the generation region ends this placement.
+    fn noise_biome_is(&mut self, _quart: [i32; 3], _id: &str) -> Option<bool> {
+        None
+    }
+    /// The placing world's sea level in blocks, if available.
+    fn sea_level(&mut self) -> Option<i32> {
+        None
+    }
     /// Whether this world lets the feature write at `pos`. A [`set_block`](Self::set_block)
     /// outside it is skipped anyway; asking first saves building a state for nothing.
     fn ensure_can_write(&mut self, pos: [i32; 3]) -> bool;

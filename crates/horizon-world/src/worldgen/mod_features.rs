@@ -48,6 +48,13 @@ pub trait ModFeatureWorld {
     fn block(&mut self, position: [i32; 3]) -> Option<BlockStateId>;
     /// Whether the block at `position` is in the block tag `tag` (`minecraft:logs`).
     fn block_in_tag(&mut self, position: [i32; 3], tag: &str) -> Option<bool>;
+    /// Compare an absolute quart cell in the generation palette with a biome id.
+    fn noise_biome_is(&mut self, _quart: [i32; 3], _id: &str) -> Option<bool> {
+        None
+    }
+    fn sea_level(&mut self) -> Option<i32> {
+        None
+    }
     /// `WorldGenRegion.ensureCanWrite`.
     fn ensure_can_write(&mut self, position: [i32; 3]) -> bool;
     /// `setBlock` with `flags`.
@@ -186,6 +193,18 @@ impl<W: FeatureWorld> Access<'_, W> {
             result => self.query(result),
         }
     }
+    fn read_optional<T>(
+        &mut self,
+        read: impl FnOnce(&mut W) -> Result<T, PlacementQueryError>,
+    ) -> Option<T> {
+        if self.failed.is_some() {
+            return None;
+        }
+        match read(self.world) {
+            Err(PlacementQueryError::Unavailable) => None,
+            result => self.query(result),
+        }
+    }
     fn fail(&mut self, error: FeatureExecutionError<W::Error>) {
         self.failed.get_or_insert(error);
     }
@@ -202,14 +221,13 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
         self.world(result)
     }
     fn block_in_tag(&mut self, position: [i32; 3], tag: &str) -> Option<bool> {
-        if self.failed.is_some() {
-            return None;
-        }
-        match self.world.block_matches_tag(position, tag) {
-            // A world with no tags to ask answers nothing, without ending the feature.
-            Err(PlacementQueryError::Unavailable) => None,
-            result => self.query(result),
-        }
+        self.read_optional(|world| world.block_matches_tag(position, tag))
+    }
+    fn noise_biome_is(&mut self, quart: [i32; 3], id: &str) -> Option<bool> {
+        self.read_optional(|world| world.noise_biome_is(quart, id))
+    }
+    fn sea_level(&mut self) -> Option<i32> {
+        self.read_optional(PlacementContext::sea_level)
     }
     fn ensure_can_write(&mut self, position: [i32; 3]) -> bool {
         if self.failed.is_some() {
@@ -375,6 +393,9 @@ mod tests {
         fn min_y(&mut self) -> Result<i32, PlacementQueryError> {
             Ok(-64)
         }
+        fn sea_level(&mut self) -> Result<i32, PlacementQueryError> {
+            Ok(63)
+        }
         fn max_y(&mut self) -> Result<i32, PlacementQueryError> {
             Ok(319)
         }
@@ -384,6 +405,26 @@ mod tests {
         fn height(&mut self, _: HeightmapType, _: i32, _: i32) -> Result<i32, PlacementQueryError> {
             Ok(64)
         }
+    }
+
+    #[test]
+    fn missing_palette_keeps_placement_live_but_a_refused_read_ends_it() {
+        let mut world = World {
+            registry: registry(),
+            writes: Vec::new(),
+            fails_at_y: 66,
+        };
+        let mut access = Access {
+            world: &mut world,
+            failed: None,
+        };
+        assert_eq!(access.noise_biome_is([-1, 16, 0], "minecraft:plains"), None);
+        assert_eq!(access.sea_level(), Some(63));
+        assert!(access.set_block([0, 64, 0], BlockStateId(3), 3));
+        assert_eq!(access.block([0, 66, 0]), None);
+        assert_eq!(access.sea_level(), None);
+        assert!(!access.set_block([0, 65, 0], BlockStateId(3), 3));
+        assert_eq!(world.writes, [([0, 64, 0], BlockStateId(3), 3)]);
     }
 
     fn types() -> ModFeatureTypes {

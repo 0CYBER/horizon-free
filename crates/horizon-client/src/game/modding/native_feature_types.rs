@@ -178,6 +178,12 @@ impl FeatureContext for Placing<'_> {
         unbacked(&BIOME_WARNED, self.owner, "the biome at a position");
         None
     }
+    fn noise_biome_is(&mut self, quart: [i32; 3], id: &str) -> Option<bool> {
+        self.world.noise_biome_is(quart, id)
+    }
+    fn sea_level(&mut self) -> Option<i32> {
+        self.world.sea_level()
+    }
     fn ensure_can_write(&mut self, pos: [i32; 3]) -> bool {
         self.world.ensure_can_write(pos)
     }
