@@ -15,9 +15,6 @@ pub mod link;
 mod load_times;
 mod module_cache;
 pub use compile_child::compile_child;
-#[cfg(test)]
-#[path = "../tests/support/no_hooks.rs"]
-mod no_hooks;
 mod prepared;
 mod registration_capabilities;
 mod runtime;

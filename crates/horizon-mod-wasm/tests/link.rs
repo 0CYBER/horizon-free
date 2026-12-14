@@ -2,8 +2,6 @@
 //! the way `rust-lld --shared` lays them out.
 // Generated fixtures exercise every shape; TODO(arismoko/horizon#2273): make the generator emit clippy-clean code.
 #![allow(clippy::all, unused_comparisons, unreachable_patterns, dead_code)]
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 use horizon_mod_wasm::link::{Group, LinkError, Member};
 use wasmtime::{Engine, Val};
 

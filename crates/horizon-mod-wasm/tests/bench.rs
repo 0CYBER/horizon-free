@@ -18,8 +18,6 @@
 //! These are in-memory dispatches, not server teardown or world ticks.
 // Generated fixtures exercise every shape; TODO(arismoko/horizon#2273): make the generator emit clippy-clean code.
 #![allow(clippy::all, unused_comparisons, unreachable_patterns, dead_code)]
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 use horizon_mod_package::manifest::Package;
 use horizon_mod_wasm::{WasmPackage, load};
 use mod_api::{Host, ModBlockEntity, ModEntry, ServerHost};

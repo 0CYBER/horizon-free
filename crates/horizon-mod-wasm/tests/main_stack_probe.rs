@@ -6,9 +6,6 @@ use mod_api::{
 use std::process::Command;
 use std::sync::Mutex;
 use std::time::Duration;
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
-
 struct Log(Mutex<Vec<String>>);
 static LOG: Log = Log(Mutex::new(Vec::new()));
 impl log::Log for Log {

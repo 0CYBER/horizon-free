@@ -1,7 +1,3 @@
-#[cfg(feature = "wasm-guest")]
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
-
 use mod_vocab::wire::{Id, Reader, ResourceAccess, WireError, Writer, install_resource_access};
 
 #[test]

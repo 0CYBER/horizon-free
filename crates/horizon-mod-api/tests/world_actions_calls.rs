@@ -2,10 +2,6 @@
 //! a mod sees: handle methods take the handle's prefix and the host first. A rename that hides
 //! one from the generator fails this build.
 
-#[cfg(feature = "wasm-guest")]
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
-
 use mod_api::{
     Direction, InteractionResult, ItemStack, LevelRef, PlaceFeatureRefusal, ServerHost,
     StructureRefusal, UseRefusal,

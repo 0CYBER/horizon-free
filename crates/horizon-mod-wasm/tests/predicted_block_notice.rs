@@ -2,8 +2,6 @@
 #[allow(dead_code)]
 #[path = "fixture/src/block_state_notice.rs"]
 mod fixture;
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 #[path = "support/block_state_notice.rs"]
 mod support;
 #[path = "../src/test_stack.rs"]

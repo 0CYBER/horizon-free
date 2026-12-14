@@ -4,17 +4,6 @@ use mod_api::wire::{HOST_LOG, INIT, Writer, guest};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-#[unsafe(no_mangle)]
-fn __horizon_mod_hooks() -> Box<dyn mod_api::Hooks> {
-    struct Empty;
-    impl mod_api::Hooks for Empty {
-        fn subscribed(&self) -> &'static [Option<mod_api::HookId>] {
-            &[]
-        }
-    }
-    Box::new(Empty)
-}
-
 fn call(id: u32, input: &[u8]) -> Result<Vec<u8>, String> {
     let at = guest::input(input.len());
     // SAFETY: `input` hands out a buffer of exactly this length.

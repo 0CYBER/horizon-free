@@ -3,8 +3,6 @@
 #![allow(clippy::all, unused_comparisons, unreachable_patterns, dead_code)]
 #[path = "fixture/src/lending.rs"]
 mod lending;
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 use horizon_mod_package::manifest::Package;
 use horizon_mod_wasm::{WasmPackage, load};
 

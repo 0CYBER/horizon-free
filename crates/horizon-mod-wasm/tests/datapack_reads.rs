@@ -1,6 +1,4 @@
 //! Run the declaring guest through Wasmtime and the generated Host imports.
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 use mod_api::__private::game::BackendRefOf;
 use mod_api::*;
 struct World(

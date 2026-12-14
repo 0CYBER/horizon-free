@@ -2,9 +2,6 @@
 //! Wasmtime listener and wire transport, not game selector parsing or permission checks.
 #[path = "support/bulk_files.rs"]
 mod bulk_files;
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
-
 use mod_api::*;
 
 use bulk_files::World;

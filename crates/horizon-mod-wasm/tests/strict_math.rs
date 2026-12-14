@@ -1,7 +1,5 @@
 //! Execute independent StrictMath vectors inside the compiled fixture, not a
 //! host-side echo. Quiet deliberately implements no math or other host read.
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 #[path = "../src/test_stack.rs"]
 mod test_stack;
 

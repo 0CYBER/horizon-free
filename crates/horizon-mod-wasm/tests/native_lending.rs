@@ -1,9 +1,6 @@
 //! The wasm fixture's lending mod, registered natively: the same answers as `real_member`.
 #[path = "fixture/src/lending.rs"]
 mod lending;
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
-
 #[test]
 fn collect_positions_copy_in_and_out_natively_as_in_the_real_guest() {
     struct Quiet;

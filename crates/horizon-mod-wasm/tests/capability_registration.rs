@@ -2,8 +2,6 @@
 #[allow(dead_code)]
 #[path = "fixture/src/capability_registration.rs"]
 mod fixture;
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
 #[path = "../src/test_stack.rs"]
 mod test_stack;
 

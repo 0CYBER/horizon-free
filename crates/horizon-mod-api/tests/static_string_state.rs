@@ -1,7 +1,3 @@
-#[cfg(feature = "wasm-guest")]
-#[path = "support/no_hooks.rs"]
-mod no_hooks;
-
 pub use mod_api::wire::*;
 pub use mod_api::*;
 

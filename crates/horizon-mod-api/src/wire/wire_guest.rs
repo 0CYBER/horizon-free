@@ -44,15 +44,46 @@ mod generated {
 }
 pub use generated::{Guest, hook, hook_name};
 
+#[cfg(target_arch = "wasm32")]
 unsafe extern "Rust" {
     /// The mod's hooks, defined by `#[mod_api::horizon_mod]` in the mod's crate.
     safe fn __horizon_mod_hooks() -> Box<dyn crate::Hooks>;
 }
 
 /// The mod's hooks, made once.
+#[cfg(target_arch = "wasm32")]
 fn hooks() -> &'static dyn crate::Hooks {
     static HOOKS: std::sync::OnceLock<Box<dyn crate::Hooks>> = std::sync::OnceLock::new();
     &**HOOKS.get_or_init(__horizon_mod_hooks)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
+static TEST_HOOKS: std::sync::OnceLock<&'static dyn crate::Hooks> = std::sync::OnceLock::new();
+
+/// Installs the process-wide fixture before the native loopback calls into the guest.
+#[doc(hidden)]
+#[cfg(all(not(target_arch = "wasm32"), feature = "testing"))]
+pub fn set_test_hooks(hooks: &'static dyn crate::Hooks) {
+    assert!(
+        TEST_HOOKS.set(hooks).is_ok(),
+        "guest test hooks already set"
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn hooks() -> &'static dyn crate::Hooks {
+    struct Empty;
+    impl crate::Hooks for Empty {
+        fn subscribed(&self) -> &'static [Option<crate::HookId>] {
+            &[]
+        }
+    }
+
+    #[cfg(feature = "testing")]
+    if let Some(hooks) = TEST_HOOKS.get() {
+        return *hooks;
+    }
+    &Empty
 }
 
 /// What one call of the mod needs: where its borrowed returns live, until it returns.
