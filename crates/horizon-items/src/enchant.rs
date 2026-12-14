@@ -733,9 +733,12 @@ impl Enchantments {
         seconds
     }
     pub fn tag(&self, name: &str) -> &[Arc<str>] {
+        self.tag_members(name).unwrap_or(&[])
+    }
+    pub fn tag_members(&self, name: &str) -> Option<&[Arc<str>]> {
         self.tags
             .get(name.trim_start_matches('#'))
-            .map_or(&[], Vec::as_slice)
+            .map(Vec::as_slice)
     }
     pub fn in_tag(&self, name: &str, id: &str) -> bool {
         self.tag(name).iter().any(|e| &**e == id)

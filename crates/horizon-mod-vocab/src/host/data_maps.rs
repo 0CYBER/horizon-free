@@ -27,4 +27,25 @@ pub trait DataMapsBackend {
         registry: &str,
         map: &str,
     ) -> Result<Vec<(String, Tag)>, DataMapError>;
+    /// Side: both.
+    /// The canonical registry identifier for data map `map` of `registry`, refusing when data
+    /// maps are unavailable or `map` is not registered for `registry`.
+    #[access(PublishedResources)]
+    fn data_map_registry(&self, registry: &str, map: &str) -> Result<Identifier, DataMapError>;
+    /// Side: both.
+    /// Whether `entry` is a known entry of `registry` in the active registry tables while data
+    /// maps are loaded; `Err(DataMapError::Unavailable)` when data maps are not loaded.
+    #[access(PublishedResources)]
+    fn data_map_contains_entry(&self, registry: &str, entry: &str) -> Result<bool, DataMapError>;
+    /// Side: both.
+    /// Ordered members of `tag` in `registry` while data maps are loaded: `Ok(Some(members))`
+    /// for any bound tag (including `Ok(Some(vec![]))` for a bound empty tag), `Ok(None)` for
+    /// an unbound tag or unknown registry, `Err(DataMapError::Unavailable)` when data maps are
+    /// not loaded.
+    #[access(PublishedResources)]
+    fn data_map_tag_members(
+        &self,
+        registry: &str,
+        tag: &str,
+    ) -> Result<Option<Vec<Identifier>>, DataMapError>;
 }

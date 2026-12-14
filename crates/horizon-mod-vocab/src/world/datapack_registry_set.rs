@@ -540,6 +540,14 @@ impl DatapackRegistrySet {
         )
     }
 
+    /// Ordered members of a bound tag in `registry`.
+    ///
+    /// Returns `Some(members)` for any bound tag (including `Some(&[])` for a bound empty tag),
+    /// and `None` for an unknown registry or unbound tag.
+    pub fn tag_members(&self, registry: &str, tag: &str) -> Option<&[String]> {
+        self.tags.get(registry)?.get(tag).map(Vec::as_slice)
+    }
+
     fn lookup(&self, registry: &str, entry: &str) -> Result<&DatapackEntry, DatapackReadError> {
         self.registries
             .get(registry)
@@ -1060,6 +1068,36 @@ mod tests {
         let error = DatapackCandidate::build(&declarations, &[]).unwrap_err();
         assert_eq!(error.registry, "example:over");
         assert_eq!(error.reason, DatapackLoadReason::TooManyRegistries);
+    }
+
+    #[test]
+    fn tag_members_preserve_order_and_distinguish_bound_empty_from_unbound() {
+        let mut cand = candidate(&[
+            file(&entry_path("fire"), &[r#"{"power": 1}"#]),
+            file(&entry_path("ice"), &[r#"{"power": 2}"#]),
+        ]);
+        cand.bind_tags(
+            "example:spell",
+            BTreeMap::from([
+                (
+                    "example:ordered".into(),
+                    vec!["example:ice".into(), "example:fire".into()],
+                ),
+                ("example:empty".into(), vec![]),
+            ]),
+        )
+        .unwrap();
+        let set = DatapackRegistrySet::first(cand, 1);
+        assert_eq!(
+            set.tag_members("example:spell", "example:ordered"),
+            Some(&["example:ice".to_owned(), "example:fire".to_owned()][..])
+        );
+        assert_eq!(
+            set.tag_members("example:spell", "example:empty"),
+            Some(&[][..])
+        );
+        assert_eq!(set.tag_members("example:spell", "example:unbound"), None);
+        assert_eq!(set.tag_members("example:unknown", "example:ordered"), None);
     }
 }
 

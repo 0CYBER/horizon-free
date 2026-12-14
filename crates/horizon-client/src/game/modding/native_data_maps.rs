@@ -492,6 +492,37 @@ impl Game<'_> {
     ) -> Result<Vec<(String, Tag)>, mod_api::DataMapError> {
         self.loaded_data_maps()?.entries(registry, map)
     }
+    /// The canonical registry identifier for data map `map` of `registry`.
+    pub(in crate::game) fn data_map_registry(
+        &self,
+        registry: &str,
+        map: &str,
+    ) -> Result<horizon_core::identifier::Identifier, mod_api::DataMapError> {
+        let registry = horizon_client::command::args::normalized(registry);
+        self.loaded_data_maps()?.map(&registry, map)?;
+        horizon_core::identifier::Identifier::parse(&registry)
+            .map_err(|_| mod_api::DataMapError::UnknownType)
+    }
+    /// Whether `entry` is a known entry of `registry` while data maps are loaded.
+    pub(in crate::game) fn data_map_contains_entry(
+        &self,
+        registry: &str,
+        entry: &str,
+    ) -> Result<bool, mod_api::DataMapError> {
+        let _ = self.loaded_data_maps()?;
+        let registry = horizon_client::command::args::normalized(registry);
+        let entry = horizon_client::command::args::normalized(entry);
+        Ok(self.registry_has_entry(&registry, &entry))
+    }
+    /// Ordered members of `tag` in `registry` while data maps are loaded.
+    pub(in crate::game) fn data_map_tag_members(
+        &self,
+        registry: &str,
+        tag: &str,
+    ) -> Result<Option<Vec<horizon_core::identifier::Identifier>>, mod_api::DataMapError> {
+        let _ = self.loaded_data_maps()?;
+        Ok(self.registry_tag_members(registry, tag))
+    }
 }
 
 #[cfg(test)]

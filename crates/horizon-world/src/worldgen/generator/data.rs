@@ -854,4 +854,13 @@ impl GeneratorData {
                 .is_some_and(|members| members.iter().any(|member| member == id)),
         )
     }
+
+    /// Ordered members of a biome tag retained by the generator, or `None` for another registry or
+    /// an unbound tag.
+    pub fn registry_tag_members(&self, registry: &str, tag: &str) -> Option<&[String]> {
+        if registry != "minecraft:worldgen/biome" {
+            return None;
+        }
+        self.biome_tags.get(tag).map(Vec::as_slice)
+    }
 }

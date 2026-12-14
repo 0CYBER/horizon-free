@@ -1,0 +1,3 @@
+ids = ["fn:data_map_context", "handle:DatapackRegistrySet::tag_members", "trait:DataMapContext", "type:HostDataMapContext"]
+why = "Adds a read-only registry and tag context for data maps so mods inspecting or merging raw data-map values can check registry identity, validate entry membership (including cross-registry targets), read ordered tag members (distinguishing bound empty tags from unbound tags), and expand holder sets (#tag, direct entry IDs, and lists). Existing data-map reads and wire payloads are unchanged."
+migrate = "Additive. Call data_map_context(host, registry, map) to inspect registries and expand holder sets against the active data load."

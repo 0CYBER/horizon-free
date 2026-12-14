@@ -282,6 +282,24 @@ impl LiveFeatures {
     pub fn registry_contains(&self, registry: &str, id: &str) -> Option<bool> {
         Some(self.registry_ids(registry)?.contains(id))
     }
+    fn configured_feature_tags(&self) -> &std::collections::BTreeMap<String, Vec<String>> {
+        self.configured_tags.get_or_init(|| {
+            let mut definitions = TagDefinitions::default();
+            if let Some(resources) = &self.data.feature_resources {
+                for (name, json) in &resources.feature_tags {
+                    let _ = definitions.apply_json(name, "live features", json);
+                }
+            }
+            definitions
+                .build(|name, _| {
+                    self.registry_contains("minecraft:worldgen/feature", name)
+                        .filter(|accepted| *accepted)
+                        .map(|_| name.to_owned())
+                })
+                .map(|built| built.tags)
+                .unwrap_or_default()
+        })
+    }
     pub fn registry_tag_contains(&self, registry: &str, id: &str, tag: &str) -> Option<bool> {
         if !self.registry_contains(registry, id)? {
             return None;
@@ -292,26 +310,20 @@ impl LiveFeatures {
         if registry != "minecraft:worldgen/feature" {
             return Some(false);
         }
-        let tags = self.configured_tags.get_or_init(|| {
-            let mut definitions = TagDefinitions::default();
-            if let Some(resources) = &self.data.feature_resources {
-                for (name, json) in &resources.feature_tags {
-                    let _ = definitions.apply_json(name, "live features", json);
-                }
-            }
-            definitions
-                .build(|name, _| {
-                    self.registry_contains(registry, name)
-                        .filter(|accepted| *accepted)
-                        .map(|_| name.to_owned())
-                })
-                .map(|built| built.tags)
-                .unwrap_or_default()
-        });
         Some(
-            tags.get(tag)
+            self.configured_feature_tags()
+                .get(tag)
                 .is_some_and(|members| members.iter().any(|member| member == id)),
         )
+    }
+    pub fn registry_tag_members(&self, registry: &str, tag: &str) -> Option<&[String]> {
+        if registry == "minecraft:worldgen/placed_feature" {
+            return self.catalog.placed_tag_members(tag);
+        }
+        if registry != "minecraft:worldgen/feature" {
+            return None;
+        }
+        self.configured_feature_tags().get(tag).map(Vec::as_slice)
     }
     /// The structure templates and processor lists of this bundle, for the
     /// pieces a level places live (`/place structure`).

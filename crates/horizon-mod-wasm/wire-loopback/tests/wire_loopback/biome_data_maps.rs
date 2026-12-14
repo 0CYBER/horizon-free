@@ -1,7 +1,10 @@
 use super::*;
 use mod_api::__private::game::BackendRefOf;
 use mod_api::prelude::KeysHost;
-use mod_api::{Backend, BackendRef, BiomeKey, BiomeKeyError, DataMap, DataMapError, Host, Tag};
+use mod_api::{
+    Backend, BackendRef, BiomeKey, BiomeKeyError, DataMap, DataMapContext, DataMapError, Host,
+    Identifier, Tag, data_map_context,
+};
 struct Biomes {
     keys: mod_api::__private::BiomeKeys,
     value: &'static str,
@@ -40,6 +43,32 @@ impl mod_api::prelude::DataMapsBackend for Biomes {
             )]))
         }))
     }
+    fn data_map_registry(&self, registry: &str, map: &str) -> Result<Identifier, DataMapError> {
+        let canonical = Identifier::parse(registry).map_err(|_| DataMapError::UnknownType)?;
+        if canonical.to_string() == "minecraft:worldgen/biome" && map == "neoforge:villager_types" {
+            Ok(canonical)
+        } else {
+            Err(DataMapError::UnknownType)
+        }
+    }
+    fn data_map_contains_entry(&self, registry: &str, entry: &str) -> Result<bool, DataMapError> {
+        Ok(registry == "minecraft:worldgen/biome"
+            && matches!(entry, "minecraft:plains" | "minecraft:desert"))
+    }
+    fn data_map_tag_members(
+        &self,
+        registry: &str,
+        tag: &str,
+    ) -> Result<Option<Vec<Identifier>>, DataMapError> {
+        Ok(match (registry, tag) {
+            ("minecraft:worldgen/biome", "test:overworld") => Some(vec![
+                Identifier::parse("minecraft:desert").unwrap(),
+                Identifier::parse("minecraft:plains").unwrap(),
+            ]),
+            ("minecraft:worldgen/biome", "test:empty") => Some(Vec::new()),
+            _ => None,
+        })
+    }
 }
 // A client or a server before world data installation: no registry or maps.
 struct Unavailable;
@@ -63,6 +92,19 @@ impl mod_api::prelude::KeysBackend for Unavailable {
 }
 impl mod_api::prelude::DataMapsBackend for Unavailable {
     fn data_map_value(&self, _: &str, _: &str, _: &str) -> Result<Option<Tag>, DataMapError> {
+        Err(DataMapError::Unavailable)
+    }
+    fn data_map_registry(&self, _: &str, _: &str) -> Result<Identifier, DataMapError> {
+        Err(DataMapError::Unavailable)
+    }
+    fn data_map_contains_entry(&self, _: &str, _: &str) -> Result<bool, DataMapError> {
+        Err(DataMapError::Unavailable)
+    }
+    fn data_map_tag_members(
+        &self,
+        _: &str,
+        _: &str,
+    ) -> Result<Option<Vec<Identifier>>, DataMapError> {
         Err(DataMapError::Unavailable)
     }
 }
@@ -94,6 +136,34 @@ fn assert_biomes(host: &dyn Host, value: &str) {
             .unwrap()
             .data(host, &VillagerTypes),
         Ok(None)
+    );
+    let id = |s: &str| Identifier::parse(s).unwrap();
+    assert_eq!(
+        data_map_context(host, "minecraft:worldgen/biome", "test:unknown").err(),
+        Some(DataMapError::UnknownType)
+    );
+    let ctx = data_map_context(host, "worldgen/biome", "neoforge:villager_types").expect("context");
+    let biomes = id("minecraft:worldgen/biome");
+    assert_eq!(ctx.registry(), &biomes);
+    assert!(ctx.contains_entry(&biomes, &id("minecraft:plains")));
+    assert!(!ctx.contains_entry(&biomes, &id("test:nope")));
+    assert_eq!(
+        ctx.tag_members(&biomes, &id("test:overworld")),
+        Some(vec![id("minecraft:desert"), id("minecraft:plains")])
+    );
+    assert_eq!(ctx.tag_members(&biomes, &id("test:empty")), Some(vec![]));
+    assert_eq!(ctx.tag_members(&biomes, &id("test:unbound")), None);
+    assert_eq!(
+        ctx.holder_set(&biomes, &Tag::String("#test:overworld".into())),
+        Some(vec![id("minecraft:desert"), id("minecraft:plains")])
+    );
+    assert_eq!(
+        ctx.holder_set(&biomes, &Tag::String("#test:unbound".into())),
+        None
+    );
+    assert_eq!(
+        ctx.holder_set(&biomes, &Tag::String("minecraft:plains".into())),
+        Some(vec![id("minecraft:plains")])
     );
 }
 #[test]
@@ -157,6 +227,15 @@ fn biome_data_maps_native_and_wire_loopback() {
                 key.data(&Unavailable, &VillagerTypes),
                 Err(DataMapError::Unavailable)
             );
+            assert_eq!(
+                data_map_context(
+                    &Unavailable,
+                    "minecraft:worldgen/biome",
+                    "neoforge:villager_types"
+                )
+                .err(),
+                Some(DataMapError::Unavailable)
+            );
             let mut frame = boundary::Frame::default();
             frame.set_host(&Unavailable);
             let mut cx = boundary::Cx::default();
@@ -172,6 +251,15 @@ fn biome_data_maps_native_and_wire_loopback() {
             assert_eq!(
                 key.data(&guest::Guest, &VillagerTypes),
                 Err(DataMapError::Unavailable)
+            );
+            assert_eq!(
+                data_map_context(
+                    &guest::Guest,
+                    "minecraft:worldgen/biome",
+                    "neoforge:villager_types"
+                )
+                .err(),
+                Some(DataMapError::Unavailable)
             );
             guest::set_transport(None);
         }

@@ -93,6 +93,9 @@ impl FeatureCatalog {
             .get(tag)
             .is_some_and(|members| members.iter().any(|member| member == name))
     }
+    pub(super) fn placed_tag_members(&self, tag: &str) -> Option<&[String]> {
+        self.tags.get(tag).map(Vec::as_slice)
+    }
     pub fn feature(&self, json: &str) -> Result<FeatureDefinition, DecodeError> {
         self.feature_with_optional_blocks(json, None)
     }
