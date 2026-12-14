@@ -6,7 +6,7 @@ use horizon_client::gamepad::{GlyphStyle, MenuJob};
 use horizon_client::hud::HudAtlas;
 use horizon_client::hud::{HudBatch, rgba};
 use horizon_client::hud_kit::{
-    fit::ellipsize,
+    fit::{ELLIPSIS, ellipsize},
     hint::{self, HintRow},
     plate::{self, Plate},
     room::Room,
@@ -51,6 +51,38 @@ fn answers(
         .collect()
 }
 
+/// GUI px from the view's left and top edges to the badge, and what it keeps clear at the right.
+const BADGE_AT: f32 = 2.0;
+/// The badge, and its place between its bumpers' glyphs.
+const BADGE: hint::Look = hint::Look {
+    color: rgba(255, 255, 255, 230),
+    ..hint::GUIDE
+};
+
+/// The badge while its player's bumpers move it: who, then where between the bumpers' glyphs.
+/// The glyphs keep their room on a narrow view; the name, then the place, is cut to what's left.
+fn draw_bumper_badge(
+    batch: &mut HudBatch,
+    atlas: &HudAtlas,
+    badge: &str,
+    place: &str,
+    [prev, next]: [Glyph; 2],
+) {
+    let next = HintRow::new([next], "");
+    // The least a cut place draws.
+    let least = HintRow::new([prev], ELLIPSIS).measure(atlas, &BADGE);
+    let next_width = BADGE.gap + next.measure(atlas, &BADGE);
+    let room = batch.width - 2.0 * BADGE_AT - least - next_width;
+    let who = format!("{badge} · ");
+    let who = ellipsize(atlas, &who, room);
+    batch.text(atlas, &who, BADGE_AT, BADGE_AT, BADGE.color, true);
+    let mut x = BADGE_AT + atlas.font.width(&who);
+    let left = batch.width - BADGE_AT - next_width - x;
+    let prev = HintRow::new([prev], place).fitted(atlas, &BADGE, left);
+    x += hint::draw_hint(batch, atlas, &prev, &BADGE, x, BADGE_AT) + BADGE.gap;
+    hint::draw_hint(batch, atlas, &next, &BADGE, x, BADGE_AT);
+}
+
 /// How wide a prompt's answers draw on one line: each row, then `BETWEEN` after its words.
 fn line_width(atlas: &HudAtlas, rows: &[HintRow]) -> f32 {
     let drawn: f32 = rows.iter().map(|r| advance(atlas, r) + after(r)).sum();
@@ -78,9 +110,27 @@ pub(in crate::game) struct Hud {
     pub(in crate::game) badge: Option<String>,
     /// The badge's name stays (P1's Setup, Names); off, it shows only with a place.
     pub(super) names: bool,
-    pub(super) place: Option<(String, Instant)>,
+    pub(super) place: Option<Place>,
     pub(super) prompt: Option<Prompt>,
     pub(in crate::game) notice: NoticeSlot,
+}
+
+/// Where a player plays, or what it was just given: on its badge for a moment.
+pub(super) struct Place {
+    text: String,
+    until: Instant,
+    /// Its bumpers move it on: their glyphs on either side.
+    bumpers: bool,
+}
+
+impl Place {
+    pub(super) fn now(text: String, bumpers: bool) -> Self {
+        Self {
+            text,
+            until: Instant::now() + Duration::from_secs(3),
+            bumpers,
+        }
+    }
 }
 
 impl Hud {
@@ -163,12 +213,20 @@ impl Game<'_> {
         // The badge, top left: who, and a moment where. F1 hides it with the rest of the HUD.
         if let (false, Some(badge)) = (hidden, &self.split_hud.badge) {
             let place = self.split_hud.place.as_ref();
-            let text = match place.filter(|(_, until)| Instant::now() < *until) {
-                Some((place, _)) => Some(format!("{badge} · {place}")),
-                None => self.split_hud.names.then(|| badge.clone()),
-            };
-            if let Some(text) = text {
-                batch.text(atlas, &text, 2.0, 2.0, rgba(255, 255, 255, 230), true);
+            let place = place.filter(|place| Instant::now() < place.until);
+            match place {
+                Some(place) if place.bumpers => {
+                    let keys = [MenuJob::PagePrev, MenuJob::PageNext].map(|j| self.menu_glyph(j));
+                    draw_bumper_badge(batch, atlas, badge, &place.text, keys);
+                }
+                Some(place) => {
+                    let text = format!("{badge} · {}", place.text);
+                    batch.text(atlas, &text, BADGE_AT, BADGE_AT, BADGE.color, true);
+                }
+                None if self.split_hud.names => {
+                    batch.text(atlas, badge, BADGE_AT, BADGE_AT, BADGE.color, true);
+                }
+                None => {}
             }
         }
         let below_strip = matches!(&self.split_hud.prompt, Some(p) if p.ask == Ask::Join);
@@ -243,7 +301,7 @@ impl<'a> Split<'a> {
 
     /// Player `i`'s badge says `note` for a few seconds.
     pub(super) fn tag(&mut self, i: usize, note: &str) {
-        let place = Some((note.to_owned(), Instant::now() + Duration::from_secs(3)));
+        let place = Some(Place::now(note.to_owned(), false));
         if let Some(game) = self.game_mut(i) {
             game.split_hud.place = place;
         }
@@ -253,7 +311,6 @@ impl<'a> Split<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use horizon_client::hud_kit::fit::ELLIPSIS;
     use horizon_client::hud_kit::room::Keep;
     use horizon_client::hud_overlays::boss_bars_bottom;
 
@@ -295,6 +352,33 @@ mod tests {
             assert_eq!(row.glyphs, [Glyph::menu(job, places)]);
             assert!(row.caption.ends_with(ELLIPSIS) && row.caption.len() < what.len());
         }
+    }
+
+    #[test]
+    fn the_bumper_badge_keeps_both_glyphs_on_a_narrow_view() {
+        let atlas = HudAtlas::build(&horizon_client::resource_source::ResourceSource::directory(
+            "/nonexistent".into(),
+        ))
+        .unwrap();
+        let keys =
+            [MenuJob::PagePrev, MenuJob::PageNext].map(|j| Glyph::menu(j, Glyphs::default()));
+        let drawn = |width: u32, badge: &str, place: &str| {
+            let mut batch = HudBatch::scratch([width, 240]);
+            draw_bumper_badge(&mut batch, &atlas, badge, place, keys);
+            let right = batch.vertices.iter().map(|v| v.pos[0]).fold(0.0, f32::max);
+            (right, batch.vertices.len())
+        };
+        let (who, short) = ("Nouveau joueur", "Fenêtre 1");
+        let long = "Fenêtre 2, Moniteur 2 (3840x2160) (2 sur 4)";
+        // Past its right edge with the whole text; inside it, and still with the last glyph.
+        let (whole, _) = drawn(1000, who, long);
+        assert!(whole > 320.0, "{whole} fits: not the narrow case");
+        let (right, _) = drawn(320, who, long);
+        assert!(right <= 320.0, "{right} in 320");
+        let (right, _) = drawn(160, "ABCDEFGHIJKLMNOP", long);
+        assert!(right <= 160.0, "{right} in 160");
+        // Room enough: nothing is cut.
+        assert_eq!(drawn(320, who, short), drawn(1000, who, short));
     }
 
     #[test]
