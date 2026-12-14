@@ -564,7 +564,11 @@ impl Shared {
                 engine::Control::connect(&self.dir)
                     .map_err(|e| format!("the game didn't answer: {e}"))?,
             ),
-            // Between game runs nothing writes the world.
+            // Between game runs nothing writes the world. A restart is not between
+            // them yet: the old game is still saving until its process ends.
+            Phase::Restarting if self.state.lock().unwrap().engine_pid.is_some() => {
+                return Err(RESTARTING.into());
+            }
             Phase::Stopped | Phase::Restarting => None,
             Phase::Starting | Phase::Stopping => {
                 return Err("the game is starting or stopping: try again in a moment".into());
@@ -597,6 +601,10 @@ impl Shared {
         result
     }
 }
+
+/// What `back_up` says while a restart still has the old game saving: the
+/// automatic backup tries again at its next tick instead of the next interval.
+pub(crate) const RESTARTING: &str = "the game is restarting: try again in a moment";
 
 /// A JSON error is a reply, but it does not mean the requested save command ran.
 fn reject_control_error(reply: Value) -> std::io::Result<Value> {
@@ -1475,6 +1483,39 @@ mod tests {
         assert_eq!(a.len(), 32);
         assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
+    }
+
+    /// A restart marks the phase before the old game stops saving, so a backup
+    /// then would zip files it is still writing.
+    #[test]
+    fn a_backup_while_the_game_is_still_restarting_waits() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-restart-backup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".horizon")).unwrap();
+        std::fs::write(dir.join(crate::config::FILE), crate::config::TEMPLATE).unwrap();
+        let shared = Shared::new(&dir);
+        shared.set_phase(Phase::Restarting);
+        shared.state.lock().unwrap().engine_pid = Some(4242);
+        let said = shared.back_up("test.zip").unwrap_err();
+        assert!(said.contains("restarting"), "{said}");
+        assert!(
+            backup::list(&dir).is_empty(),
+            "a refused backup writes nothing"
+        );
+        // The game is gone (crash backoff): nothing writes the world any more.
+        shared.state.lock().unwrap().engine_pid = None;
+        let after = shared.back_up("test.zip");
+        assert!(
+            after
+                .as_ref()
+                .err()
+                .is_none_or(|e| !e.contains("restarting")),
+            "{after:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

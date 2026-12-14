@@ -856,6 +856,9 @@ fn schedule_backups(shared: Arc<Shared>) {
         .name("backups".into())
         .spawn(move || {
             let mut last = Instant::now();
+            // A restart refused the last try: the zip was not made, so the next
+            // tick tries again instead of waiting out another whole interval.
+            let mut retry = false;
             loop {
                 thread::sleep(Duration::from_secs(30));
                 let Ok(config) = Config::load(&shared.dir) else {
@@ -864,10 +867,15 @@ fn schedule_backups(shared: Arc<Shared>) {
                 let Ok(Some(every)) = config.backups.interval() else {
                     continue;
                 };
-                if last.elapsed() < every || shared.state.lock().unwrap().phase != Phase::Running {
+                if shared.state.lock().unwrap().phase != Phase::Running {
                     continue;
                 }
-                last = Instant::now();
+                let now = Instant::now();
+                if !backup_due(last, every, retry, now) {
+                    continue;
+                }
+                retry = false;
+                last = now;
                 match shared.back_up(&backup::auto_name(std::time::SystemTime::now())) {
                     Ok(path) => {
                         note(&shared, "INFO", &format!("Backed up to {}", path.display()));
@@ -880,14 +888,23 @@ fn schedule_backups(shared: Arc<Shared>) {
                             );
                         }
                     }
-                    Err(e) => note(
-                        &shared,
-                        "WARN",
-                        &format!("The automatic backup failed: {e}"),
-                    ),
+                    Err(e) => {
+                        retry = e == crate::api::RESTARTING;
+                        note(
+                            &shared,
+                            "WARN",
+                            &format!("The automatic backup failed: {e}"),
+                        );
+                    }
                 }
             }
         });
+}
+
+/// Whether the automatic backup is due: the interval has passed since the last
+/// one, or that one was refused because a restart still had the old game saving.
+fn backup_due(last: Instant, every: Duration, retry: bool, now: Instant) -> bool {
+    retry || now.duration_since(last) >= every
 }
 
 /// Runs one engine process to its end: console lines in, the log out, and a clean `stop` when asked.
@@ -1132,6 +1149,22 @@ impl EngineWriter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A backup refused during a restart is tried at the next tick, not after
+    /// another whole interval; an ordinary failure waits the interval out.
+    #[test]
+    fn a_restart_refusal_retries_the_automatic_backup_at_the_next_tick() {
+        let now = Instant::now();
+        let every = Duration::from_secs(6 * 60 * 60);
+        assert!(!backup_due(
+            now,
+            every,
+            false,
+            now + Duration::from_secs(30)
+        ));
+        assert!(backup_due(now, every, false, now + every));
+        assert!(backup_due(now, every, true, now + Duration::from_secs(30)));
+    }
 
     /// A restore asked for while the game is stopped is done before the next start (the loop's
     /// head runs `apply_queued`), not left queued for some later restart.
