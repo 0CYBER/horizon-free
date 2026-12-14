@@ -371,3 +371,39 @@ fn a_falling_rocket_hits_the_ground_and_one_in_water_splashes() {
         );
     });
 }
+
+/// `Entity.baseTick` on a rocket: its fire ticks count down one per tick in
+/// air, and water clears them instead of counting down.
+#[test]
+#[ignore = "daily"]
+fn a_burning_rocket_counts_down_its_fire_and_water_clears_it() {
+    with_game(|game| {
+        crate::game::native_entity_refs::tests::prepare_entity_ticking_neighborhood(
+            game,
+            ChunkPos::new(0, 0),
+        );
+        game.build_registries();
+        game.set_allow_commands(true);
+        game.update_chunk_tickets();
+        assert!(game.run_command("setblock 6 199 10 stone"));
+        assert!(game.run_command(
+            "summon firework_rocket 6.5 202 10.5 \
+             {LifeTime:100,HasBeenShot:1b,ShotAtAngle:1b,Fire:3,Motion:[0d,0d,0d]}"
+        ));
+        assert_eq!(game.rockets[0].fire_ticks, 3, "the summoned Fire loads");
+        game.tick_rockets();
+        assert_eq!(game.rockets[0].fire_ticks, 2, "one tick burns one off");
+        game.tick_rockets();
+        assert_eq!(game.rockets[0].fire_ticks, 1);
+        // Submerge the rocket: the next tick clears the fire outright.
+        let at = game.rockets[0].position;
+        assert!(game.run_command(&format!(
+            "setblock {} {} {} water",
+            at.x.floor() as i32,
+            at.y.floor() as i32,
+            at.z.floor() as i32
+        )));
+        game.tick_rockets();
+        assert_eq!(game.rockets[0].fire_ticks, 0, "water puts the fire out");
+    });
+}

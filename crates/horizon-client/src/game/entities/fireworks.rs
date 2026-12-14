@@ -192,6 +192,7 @@ impl Game<'_> {
             stuck: Vec3::ZERO,
             was_touching_water: false,
             first_tick: true,
+            fire_ticks: 0,
         }
     }
     /// `FireworkRocketItem.useOn`: launch from the clicked point.
@@ -209,7 +210,10 @@ impl Game<'_> {
         let mut rocket = self.new_rocket(at, stack, false, &mut random_source::entity());
         rocket.owner = Some(Who::Player);
         rocket.guest = self.lan_acting;
+        let id = rocket.id;
         self.rockets.push(rocket);
+        // `Projectile.spawnProjectile`: the stack's `projectile_spawned` enchantment effects.
+        self.apply_on_projectile_spawned(id, stack);
         if !self.creative {
             self.consume_held();
         }
@@ -232,12 +236,18 @@ impl Game<'_> {
     ) {
         let mut own = horizon_core::random::EntityRandom::own(random_source::entity());
         let mut rocket = self.new_rocket(at, stack, false, &mut own);
-        rocket.velocity = shoot(&mut own);
+        // Shoot from the rocket's own random (copied out of `own` after the
+        // constructor's draws), so the shot's spread and any spawned effect
+        // draw from the one continuing sequence, as on the entity itself.
+        rocket.velocity = shoot(&mut rocket.random);
         rocket.turn_to_shot();
         rocket.angled = true;
         rocket.owner = owner;
         rocket.guest = self.lan_acting.filter(|_| owner == Some(Who::Player));
+        let id = rocket.id;
         self.rockets.push(rocket);
+        // `Projectile.spawnProjectileUsingShoot` runs the same spawned effects.
+        self.apply_on_projectile_spawned(id, stack);
     }
     /// `Entity.getHandHoldingItemAngle(Items.FIREWORK_ROCKET)` for the local
     /// player: half a block out towards the hand holding the rocket while
@@ -314,7 +324,10 @@ impl Game<'_> {
         let mut rocket = self.new_rocket(at, stack, true, &mut random_source::entity());
         rocket.owner = Some(Who::Player);
         rocket.guest = self.lan_acting;
+        let id = rocket.id;
         self.rockets.push(rocket);
+        // `Projectile.spawnProjectile`: the stack's `projectile_spawned` enchantment effects.
+        self.apply_on_projectile_spawned(id, stack);
         if !self.creative {
             self.consume_held();
         }
@@ -423,6 +436,12 @@ impl Game<'_> {
                 r.fall_distance *= 0.5;
             }
             r.first_tick = false;
+            // `Entity.baseTick`: fire counts down a tick, and water clears it.
+            if water > 0.0 {
+                r.fire_ticks = r.fire_ticks.min(0);
+            } else if r.fire_ticks > 0 {
+                r.fire_ticks -= 1;
+            }
             let skip = owner.filter(|_| !r.left_owner);
             let mut hit = ProjectileHit::None;
             if r.attached

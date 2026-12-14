@@ -1,0 +1,6 @@
+# A launched firework rocket takes its stack's projectile_spawned enchantment effects using prepared vanilla resources.
+horizon-client game::projectile_spawned_tests::a_launched_rocket_takes_its_stacks_spawned_effects lib daily resources
+# An angled rocket shot draws its spawned sound after the shot's spread draws, from its one continuing random.
+horizon-client game::projectile_spawned_tests::an_angled_rocket_shot_draws_its_spawned_sound_after_the_spread lib daily resources
+# A burning rocket's fire ticks count down per tick and water clears them.
+horizon-client game::fireworks::events_tests::a_burning_rocket_counts_down_its_fire_and_water_clears_it lib daily resources

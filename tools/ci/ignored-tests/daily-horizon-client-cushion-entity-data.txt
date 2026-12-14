@@ -1,0 +1,4 @@
+# A placed cushion keeps its stack's minecraft:entity_data (CustomName, color, Tags) using prepared vanilla resources.
+horizon-client game::cushions::cushion_drop_tests::a_placed_cushion_keeps_its_stacks_entity_data lib daily resources
+# A placed cushion keeps its stack's minecraft:custom_data as its data.
+horizon-client game::cushions::cushion_drop_tests::a_placed_cushion_keeps_its_stacks_custom_data lib daily resources

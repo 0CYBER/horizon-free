@@ -55,6 +55,8 @@ pub struct Rocket {
     pub has_been_shot: bool,
     /// `Entity.isSilent`: no launch sound.
     pub silent: bool,
+    /// `Entity.remainingFireTicks`: the saved `Fire`.
+    pub fire_ticks: i32,
     /// `Entity.fallDistance`.
     pub fall_distance: f64,
     /// `Entity.stuckSpeedMultiplier`: a cobweb or powder snow it went through
@@ -95,6 +97,7 @@ impl Rocket {
             // The server posts the shot.
             has_been_shot: true,
             silent: false,
+            fire_ticks: 0,
             fall_distance: 0.0,
             stuck: Vec3::ZERO,
             was_touching_water: false,
@@ -131,6 +134,7 @@ impl Rocket {
                 left_owner: self.left_owner,
                 on_ground: self.on_ground,
                 has_been_shot: self.has_been_shot,
+                fire_ticks: self.fire_ticks,
                 fall_distance: self.fall_distance,
             },
             uuid,
@@ -167,6 +171,7 @@ impl Rocket {
             horizontal_collision: false,
             has_been_shot: r.has_been_shot,
             silent: r.silent,
+            fire_ticks: r.fire_ticks,
             fall_distance: r.fall_distance,
             stuck: Vec3::ZERO,
             was_touching_water: false,
@@ -181,6 +186,7 @@ impl Rocket {
         self.rotation = loaded.rotation;
         self.has_been_shot = loaded.has_been_shot;
         self.silent = loaded.silent;
+        self.fire_ticks = loaded.fire_ticks;
         self.position = loaded.position;
         self.previous = loaded.position;
         self.velocity = loaded.velocity;

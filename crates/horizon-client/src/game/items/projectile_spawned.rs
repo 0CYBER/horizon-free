@@ -168,17 +168,29 @@ impl Game<'_> {
                     );
                     continue;
                 }
-                let Some(projectile) = self.spawned_projectile(id) else {
+                let Some((kind, origin)) = self
+                    .spawned_projectile(id)
+                    .map(|projectile| {
+                        (
+                            projectile.entity_type(),
+                            [
+                                projectile.position.x,
+                                projectile.position.y,
+                                projectile.position.z,
+                            ],
+                        )
+                    })
+                    .or_else(|| {
+                        self.rockets.iter().find(|r| r.id == id).map(|r| {
+                            (
+                                "minecraft:firework_rocket",
+                                [r.position.x, r.position.y, r.position.z],
+                            )
+                        })
+                    })
+                else {
                     return;
                 };
-                let (kind, origin) = (
-                    projectile.entity_type(),
-                    [
-                        projectile.position.x,
-                        projectile.position.y,
-                        projectile.position.z,
-                    ],
-                );
                 let ctx = EffectContext {
                     this: Some(kind),
                     items: Some(world_items!(self)),
@@ -214,41 +226,77 @@ impl Game<'_> {
             }
             return;
         }
-        let Some(index) = self.creatures.projectiles.iter().position(|p| p.id == id) else {
+        let sound = if let Some(index) = self.creatures.projectiles.iter().position(|p| p.id == id)
+        {
+            Some(self.creatures.projectiles.update(index, |p| match kind {
+                SpawnedEffect::Ignite => {
+                    p.ignite_for_seconds(level_value(&effect["duration"], level));
+                    None
+                }
+                // Entity.addDeltaMovement skips a non-finite impulse; the motion
+                // is sent either way (syncVelocity).
+                SpawnedEffect::Impulse => {
+                    let impulse = look_impulse(effect, level, p.yaw, p.pitch);
+                    if impulse.is_finite() {
+                        p.velocity = p.velocity.add_vector(impulse);
+                    }
+                    p.needs_sync = true;
+                    None
+                }
+                // A new projectile is never silent: the volume, then the pitch,
+                // from its random, at its position.
+                SpawnedEffect::Sound => {
+                    let sound = level_sound(effect, level)?;
+                    let volume = float_provider(&effect["volume"])?;
+                    let pitch = float_provider(&effect["pitch"])?;
+                    let volume = volume.sample(&mut p.random.0);
+                    let pitch = pitch.sample(&mut p.random.0);
+                    Some((
+                        sound,
+                        [p.position.x, p.position.y, p.position.z],
+                        volume,
+                        pitch,
+                    ))
+                }
+                SpawnedEffect::AllOf | SpawnedEffect::Inert => None,
+            }))
+        } else if let Some(index) = self.rockets.iter().position(|r| r.id == id) {
+            // A firework rocket is a `Projectile` too: the same effects, on its
+            // own list, its fire ticks, motion and random.
+            Some(self.rockets.update(index, |r| match kind {
+                SpawnedEffect::Ignite => {
+                    let ticks = (level_value(&effect["duration"], level) * 20.0).floor() as i32;
+                    if r.fire_ticks < ticks {
+                        r.fire_ticks = ticks;
+                    }
+                    None
+                }
+                SpawnedEffect::Impulse => {
+                    let impulse = look_impulse(effect, level, r.rotation[0], r.rotation[1]);
+                    if impulse.is_finite() {
+                        r.velocity = r.velocity.add_vector(impulse);
+                    }
+                    None
+                }
+                SpawnedEffect::Sound => {
+                    let sound = level_sound(effect, level)?;
+                    let volume = float_provider(&effect["volume"])?;
+                    let pitch = float_provider(&effect["pitch"])?;
+                    let volume = volume.sample(&mut r.random);
+                    let pitch = pitch.sample(&mut r.random);
+                    Some((
+                        sound,
+                        [r.position.x, r.position.y, r.position.z],
+                        volume,
+                        pitch,
+                    ))
+                }
+                SpawnedEffect::AllOf | SpawnedEffect::Inert => None,
+            }))
+        } else {
             return;
         };
-        let sound = self.creatures.projectiles.update(index, |p| match kind {
-            SpawnedEffect::Ignite => {
-                p.ignite_for_seconds(level_value(&effect["duration"], level));
-                None
-            }
-            // Entity.addDeltaMovement skips a non-finite impulse; the motion
-            // is sent either way (syncVelocity).
-            SpawnedEffect::Impulse => {
-                let impulse = look_impulse(effect, level, p.yaw, p.pitch);
-                if impulse.is_finite() {
-                    p.velocity = p.velocity.add_vector(impulse);
-                }
-                p.needs_sync = true;
-                None
-            }
-            // A new projectile is never silent: the volume, then the pitch,
-            // from its random, at its position.
-            SpawnedEffect::Sound => {
-                let sound = level_sound(effect, level)?;
-                let volume = float_provider(&effect["volume"])?;
-                let pitch = float_provider(&effect["pitch"])?;
-                let volume = volume.sample(&mut p.random.0);
-                let pitch = pitch.sample(&mut p.random.0);
-                Some((
-                    sound,
-                    [p.position.x, p.position.y, p.position.z],
-                    volume,
-                    pitch,
-                ))
-            }
-            SpawnedEffect::AllOf | SpawnedEffect::Inert => None,
-        });
+        let sound = sound.flatten();
         if let Some((sound, at, volume, pitch)) = sound {
             self.audio.play_on(
                 mod_api::SoundSource::Neutral as usize,
