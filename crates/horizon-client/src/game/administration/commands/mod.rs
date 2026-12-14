@@ -48,7 +48,7 @@ use horizon_client::{
     items::ItemStack,
     text::{self, Style, Text},
 };
-use horizon_core::{geometry::Vec3, java_number::float_to_string, random::RandomSource};
+use horizon_core::{geometry::Vec3, java_number::float_to_string};
 use horizon_protocol::packets::play::{self, Clientbound as C};
 use horizon_world::registry::BlockStateId;
 
