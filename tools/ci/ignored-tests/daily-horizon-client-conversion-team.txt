@@ -1,0 +1,3 @@
+horizon-client game::creatures::conversion_identity::tests::an_infected_villager_keeps_its_team lib daily resources
+horizon-client game::creatures::conversion_identity::tests::a_cured_villager_keeps_its_team lib daily resources
+horizon-client game::zombie_villagers::tests::infection_and_cure_keep_absorption_clamped_to_the_new_mobs_maximum lib daily resources
