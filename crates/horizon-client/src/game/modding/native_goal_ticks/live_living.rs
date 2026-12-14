@@ -101,6 +101,11 @@ impl GoalCx<'_, '_> {
         mob.is_tamable().then_some(mob.extra.tame)
     }
 
+    pub(super) fn r_living_is_in_sitting_pose(&self, living: LivingRef) -> Option<bool> {
+        let mob = self.live_living_mob(living)?;
+        mob.is_tamable_animal().then_some(mob.extra.sitting_pose)
+    }
+
     pub(super) fn r_living_owner(&self, living: LivingRef) -> Option<u128> {
         let mob = self.live_living_mob(living)?;
         if !mob.is_tamable() {

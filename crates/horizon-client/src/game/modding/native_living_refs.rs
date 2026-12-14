@@ -1308,6 +1308,36 @@ impl Game<'_> {
                 true
             })
     }
+    /// `TamableAnimal.isInSittingPose`: whether a tamable animal is in its
+    /// synced sitting pose. None for horses, camels, other non-tamable-animal
+    /// kinds, players, armor stands, the dragon, or a stale handle.
+    pub(super) fn living_is_in_sitting_pose(&self, living: LivingRef) -> Option<bool> {
+        let Target::Mob(id) = self.native_living_target(living)? else {
+            return None;
+        };
+        self.mobs
+            .iter()
+            .find(|m| m.id == id && m.is_tamable_animal())
+            .map(|m| m.extra.sitting_pose)
+    }
+    /// `TamableAnimal.setInSittingPose`: sets the synced sitting-pose flag of
+    /// a tamable animal and marks it for sync, leaving `extra.sitting`
+    /// (`isOrderedToSit`) untouched. False for horses, camels, other
+    /// non-tamable-animal kinds, players, armor stands, the dragon, or a stale
+    /// handle.
+    pub(super) fn living_set_in_sitting_pose(&mut self, living: LivingRef, sitting: bool) -> bool {
+        let Some(Target::Mob(id)) = self.native_living_target(living) else {
+            return false;
+        };
+        self.mobs
+            .iter_mut()
+            .find(|m| m.id == id && m.is_tamable_animal())
+            .is_some_and(|m| {
+                m.extra.sitting_pose = sitting;
+                m.needs_sync = true;
+                true
+            })
+    }
     /// The owner's UUID (`OwnableEntity.getOwnerReference`): None for a wild
     /// mob, a kind that can't be tamed, or a stale handle. API @API:living_refs@.
     pub(super) fn living_owner(&self, living: LivingRef) -> Option<u128> {
@@ -3162,6 +3192,86 @@ mod set_tamed_tests {
             assert_eq!(game.living_owner(wolf), None);
             assert!(game.living_set_tamed(wolf, false));
             assert_eq!(game.living_is_tamed(wolf), Some(false));
+        });
+    }
+}
+
+#[cfg(test)]
+mod sitting_pose_tests {
+    use horizon_client::chunk::Chunk;
+
+    #[test]
+    #[ignore = "daily"]
+    fn sitting_pose_reads_and_writes_a_tamable_animal_only() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+            let spawn = |game: &mut crate::game::Game, kind: &str, pos: [f64; 3]| {
+                game.spawn_mob(
+                    kind,
+                    pos,
+                    true,
+                    super::super::creatures::SpawnSite::Finalizing(
+                        horizon_client::mobs::spawn_rules::Reason::Command,
+                    ),
+                )
+                .unwrap()
+            };
+
+            let wolf_id = spawn(game, "minecraft:wolf", [2.5, 64.0, 2.5]);
+            let wolf = game.living(game.entity(wolf_id).unwrap()).unwrap();
+            assert_eq!(game.living_is_in_sitting_pose(wolf), Some(false));
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == wolf_id)
+                .unwrap()
+                .needs_sync = false;
+            assert!(game.living_set_in_sitting_pose(wolf, true));
+            assert_eq!(game.living_is_in_sitting_pose(wolf), Some(true));
+            {
+                let mob = game.mobs.iter().find(|m| m.id == wolf_id).unwrap();
+                assert!(mob.needs_sync);
+                assert!(!mob.extra.sitting);
+            }
+            {
+                let mob = game.mobs.iter_mut().find(|m| m.id == wolf_id).unwrap();
+                mob.needs_sync = false;
+                mob.extra.sitting = true;
+            }
+            assert!(game.living_set_in_sitting_pose(wolf, false));
+            assert_eq!(game.living_is_in_sitting_pose(wolf), Some(false));
+            {
+                let mob = game.mobs.iter().find(|m| m.id == wolf_id).unwrap();
+                assert!(mob.needs_sync);
+                assert!(mob.extra.sitting);
+            }
+
+            let cat_id = spawn(game, "minecraft:cat", [4.5, 64.0, 2.5]);
+            let cat = game.living(game.entity(cat_id).unwrap()).unwrap();
+            assert_eq!(game.living_is_in_sitting_pose(cat), Some(false));
+            assert!(game.living_set_in_sitting_pose(cat, true));
+            assert_eq!(game.living_is_in_sitting_pose(cat), Some(true));
+            assert!(game.living_set_in_sitting_pose(cat, false));
+            assert_eq!(game.living_is_in_sitting_pose(cat), Some(false));
+
+            let horse_id = spawn(game, "minecraft:horse", [6.5, 64.0, 2.5]);
+            let horse = game.living(game.entity(horse_id).unwrap()).unwrap();
+            assert_eq!(game.living_is_in_sitting_pose(horse), None);
+            assert!(!game.living_set_in_sitting_pose(horse, true));
+            assert!(
+                !game
+                    .mobs
+                    .iter()
+                    .find(|m| m.id == horse_id)
+                    .unwrap()
+                    .extra
+                    .sitting_pose
+            );
+
+            game.mobs.retain(|m| m.id != wolf_id);
+            assert_eq!(game.living_is_in_sitting_pose(wolf), None);
+            assert!(!game.living_set_in_sitting_pose(wolf, true));
         });
     }
 }
