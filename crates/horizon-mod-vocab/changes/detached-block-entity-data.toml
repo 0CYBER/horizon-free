@@ -1,0 +1,3 @@
+ids = ["type:BlockEntityDataView", "type:DetachedBlockEntityData"]
+why = "A mod can lend its own saved block-entity data (for example, from a structure template or contraption) as a BlockEntityDataView through DetachedBlockEntityData::new(id, &compound).view(), and borrow live entities through ModBlockEntity::data_view and ModBlockEntityView::data_view so render and helper code can share one read-only view (#22773)."
+migrate = "Additive only; existing mods need no changes."

@@ -86,6 +86,11 @@ impl<'a> ModBlockEntityView<'a> {
         self.entity.id()
     }
 
+    /// Borrow this block entity as a read-only [`BlockEntityDataView`].
+    pub fn data_view(&self) -> BlockEntityDataView<'_> {
+        BlockEntityDataView::from(self)
+    }
+
     /// Begin one tick listener's lazy payload checkpoint.
     // hidden: the generated listener dispatch brackets each tick listener with this; mods never call it
     #[doc(hidden)]

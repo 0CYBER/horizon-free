@@ -150,6 +150,10 @@ impl ModBlockEntity {
     pub fn revision(&self) -> ModRevision {
         self.revision
     }
+    /// Borrow this block entity as a read-only [`BlockEntityDataView`].
+    pub fn data_view(&self) -> BlockEntityDataView<'_> {
+        BlockEntityDataView::from(self)
+    }
     /// A client's copy loads the tag the server sent (`loadWithComponents`
     /// in `ClientPacketListener.handleBlockEntityData`): `tag`'s fields
     /// replace its own of the same names. One it already has as sent is
