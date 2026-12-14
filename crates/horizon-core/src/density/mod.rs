@@ -619,16 +619,52 @@ impl ShiftedNoiseSampler {
         shift_y: Option<&[f32]>,
         shift_z: &[f32],
     ) -> Result<(), SampleError> {
-        visit(volume, |index, [x, y, z]| {
-            let x = x as f64 * self.source.xz_scale + buffer[index] as f64;
-            let mut y = y as f64 * self.source.y_scale;
-            if let Some(shift) = shift_y {
-                y += shift[index] as f64;
+        const CHUNK: usize = 64;
+        let [sx, sy, sz] = volume.sizes();
+        let xz_scale = self.source.xz_scale;
+        let y_scale = self.source.y_scale;
+        let mut xs = [0.0_f64; CHUNK];
+        let mut ys = [0.0_f64; CHUNK];
+        let mut zs = [0.0_f64; CHUNK];
+        let mut batch_start = 0;
+        let mut batch_len = 0;
+        let mut index = 0;
+        for z_i in 0..sz {
+            let base_z = f64::from(volume.coordinate(2, z_i)) * xz_scale;
+            for x_i in 0..sx {
+                let base_x = f64::from(volume.coordinate(0, x_i)) * xz_scale;
+                for y_i in 0..sy {
+                    xs[batch_len] = base_x + f64::from(buffer[index]);
+                    let mut y = f64::from(volume.coordinate(1, y_i)) * y_scale;
+                    if let Some(shift) = shift_y {
+                        y += f64::from(shift[index]);
+                    }
+                    ys[batch_len] = y;
+                    zs[batch_len] = base_z + f64::from(shift_z[index]);
+                    batch_len += 1;
+                    index += 1;
+                    if batch_len == CHUNK {
+                        self.source.noise.sample_points(
+                            &xs,
+                            &ys,
+                            &zs,
+                            &mut buffer[batch_start..batch_start + CHUNK],
+                        );
+                        batch_start += CHUNK;
+                        batch_len = 0;
+                    }
+                }
             }
-            let z = z as f64 * self.source.xz_scale + shift_z[index] as f64;
-            buffer[index] = self.source.noise.get3(x, y, z);
-            Ok(())
-        })
+        }
+        if batch_len > 0 {
+            self.source.noise.sample_points(
+                &xs[..batch_len],
+                &ys[..batch_len],
+                &zs[..batch_len],
+                &mut buffer[batch_start..batch_start + batch_len],
+            );
+        }
+        Ok(())
     }
 }
 
