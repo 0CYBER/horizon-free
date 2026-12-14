@@ -517,6 +517,28 @@ struct Game<'a> {
     shared: &'a Shared,
 }
 
+/// Stores a panel allowlist toggle in the typed `[server]` setting the panel
+/// reads back (`whitelist`, which becomes vanilla's `white-list`). `[properties]`
+/// only holds extra keys, so a toggle written there reached neither this
+/// launcher nor the game.
+fn mirror_allowlist(dir: &std::path::Path, setting: &str, value: bool) -> Result<(), String> {
+    config::update(
+        dir,
+        "server",
+        allowlist_field(setting),
+        toml::Value::Boolean(value),
+    )
+}
+
+/// The `server.toml` field a panel allowlist toggle stores.
+fn allowlist_field(setting: &str) -> &'static str {
+    match setting {
+        "use_allowlist" => "whitelist",
+        "enforce_allowlist" => "enforce_whitelist",
+        _ => unreachable!("allowlist setting is validated by its callers"),
+    }
+}
+
 impl Game<'_> {
     /// `MinecraftServerSettingsServiceImpl.isUsingWhitelist`, `setUsingWhitelist`,
     /// `isEnforceWhitelist` and `setEnforceWhitelist`.
@@ -538,18 +560,8 @@ impl Game<'_> {
             return Err((INTERNAL_ERROR, Some(error.to_owned())));
         }
         if let Some(value) = value {
-            let property = match setting {
-                "use_allowlist" => "whitelist",
-                "enforce_allowlist" => "enforce_whitelist",
-                _ => unreachable!("allowlist setting is validated by its callers"),
-            };
-            config::update(
-                &self.shared.dir,
-                "properties",
-                property,
-                toml::Value::Boolean(value),
-            )
-            .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
+            mirror_allowlist(&self.shared.dir, setting, value)
+                .map_err(|e| (INTERNAL_ERROR, Some(e)))?;
         }
         Ok(reply["value"].clone())
     }
@@ -1216,6 +1228,34 @@ fn ban(who: (&str, Value), reason: &Option<String>, source: &str, expires: Optio
 
 #[cfg(test)]
 mod tests {
+    /// A panel allowlist toggle stores the typed `[server]` setting (which
+    /// becomes vanilla's `white-list`), not an ignored `[properties]` key.
+    #[test]
+    fn an_allowlist_toggle_stores_the_typed_setting() {
+        use horizon_server_launch::config;
+        assert_eq!(super::allowlist_field("use_allowlist"), "whitelist");
+        assert_eq!(
+            super::allowlist_field("enforce_allowlist"),
+            "enforce_whitelist"
+        );
+        let dir = std::env::temp_dir().join(format!("hz-allowlist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(config::FILE), config::TEMPLATE).unwrap();
+        super::mirror_allowlist(&dir, "use_allowlist", false).unwrap();
+        let loaded = config::Config::load(&dir).unwrap();
+        assert!(!loaded.server.whitelist, "the typed setting changes");
+        let text = std::fs::read_to_string(dir.join(config::FILE)).unwrap();
+        let doc: toml::Value = toml::from_str(&text).unwrap();
+        assert!(
+            doc.get("properties")
+                .and_then(|p| p.get("whitelist"))
+                .is_none(),
+            "no extra key under [properties]"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_player_id_must_be_a_whole_uuid() {
         use super::player_dto;
