@@ -1074,7 +1074,12 @@ fn on_off(value: &str) -> Result<bool, String> {
 }
 
 fn set_setting(s: &mut backend::Settings, key: &str, value: &str) -> Result<(), String> {
-    let folder = |value: &str| (value != "default").then(|| PathBuf::from(value));
+    // One trim for every branch, as the GUI's setters and the value parsers
+    // do: a whitespace-only proxy clears the setting (not `Some("")`), a
+    // padded `default` still resets, and padded numbers/`on` parse.
+    let value = value.trim();
+    let folder =
+        |value: &str| (!value.is_empty() && value != "default").then(|| PathBuf::from(value));
     match key {
         "minecraft-dir" => s.minecraft_dir = folder(value),
         "server-dir" => s.server_dir = folder(value),
@@ -3929,6 +3934,41 @@ mod tests {
         );
         set_setting(&mut settings, "language", "system").unwrap();
         assert_eq!(settings.language, None);
+    }
+
+    #[test]
+    fn settings_trim_the_value_before_storing_it() {
+        // A whitespace-only proxy clears the setting, as the GUI stores it.
+        let mut settings = backend::Settings {
+            proxy: Some("http://127.0.0.1:8080".into()),
+            ..backend::Settings::default()
+        };
+        set_setting(&mut settings, "proxy", "   ").unwrap();
+        assert_eq!(settings.proxy, None);
+        set_setting(&mut settings, "proxy", "  http://127.0.0.1:8080  ").unwrap();
+        assert_eq!(settings.proxy.as_deref(), Some("http://127.0.0.1:8080"));
+        // Folder settings trim; whitespace clears; padded default resets.
+        set_setting(&mut settings, "minecraft-dir", "  /somewhere  ").unwrap();
+        assert_eq!(
+            settings.minecraft_dir.as_deref(),
+            Some(std::path::Path::new("/somewhere"))
+        );
+        set_setting(&mut settings, "minecraft-dir", "   ").unwrap();
+        assert_eq!(settings.minecraft_dir, None);
+        set_setting(&mut settings, "server-dir", "/servers").unwrap();
+        assert_eq!(
+            settings.server_dir.as_deref(),
+            Some(std::path::Path::new("/servers"))
+        );
+        set_setting(&mut settings, "server-dir", "  default  ").unwrap();
+        assert_eq!(settings.server_dir, None);
+        // Padded numbers and on/off parse like their trimmed forms.
+        set_setting(&mut settings, "keep-versions", " 10 ").unwrap();
+        assert_eq!(settings.keep_versions, Some(10));
+        set_setting(&mut settings, "cache-limit-gib", " 25 ").unwrap();
+        assert_eq!(settings.cache_limit_gib, Some(25));
+        set_setting(&mut settings, "install-new-versions", " on ").unwrap();
+        assert_eq!(settings.install_new_versions, Some(true));
     }
 
     #[test]
