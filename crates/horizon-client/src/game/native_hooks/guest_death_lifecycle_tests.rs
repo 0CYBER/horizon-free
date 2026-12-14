@@ -129,3 +129,38 @@ fn listener_healed_guest_stays_visible_through_player_tick_teleport() {
         || lifecycle(true),
     );
 }
+
+#[test]
+fn dead_guest_body_presence_expires_at_tick_twenty() {
+    use crate::lan::guest::Guest;
+    use crate::lan::{Joined, PlayerSender};
+    use std::sync::Arc;
+
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let mut guest = Guest::new(
+        Joined {
+            conn: 0,
+            uuid: 0,
+            name: "Player0".to_string(),
+            properties: Vec::new(),
+            info: horizon_protocol::packets::configuration::ClientInformation::new(8),
+            brand: "vanilla".into(),
+            sender: PlayerSender::new(tx, Arc::default()),
+            latency: Arc::default(),
+            address: "127.0.0.1:25565".parse().unwrap(),
+            expected: false,
+        },
+        0,
+        [0.5, 64.0, 0.5],
+        8,
+    );
+    guest.placed = true;
+    guest.health = 0.0;
+    guest.dead = true;
+    guest.death_time = 19;
+
+    assert!(guest.body_present());
+    let removed = guest.tick_death();
+    assert!(removed);
+    assert!(!guest.body_present());
+}

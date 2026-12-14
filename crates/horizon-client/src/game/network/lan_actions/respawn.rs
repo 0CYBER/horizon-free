@@ -384,6 +384,8 @@ impl Game<'_> {
             // FishingHook.shouldStopFishing: its owner is dead.
             if let Some(play) = self.lan.as_mut().and_then(|host| host.play.get_mut(&conn)) {
                 play.hook.discard();
+                play.swings = 0;
+                play.swing.current = None;
             }
             // ServerPlayer.die: shoulder parrots are dropped at the death
             // spot before the loot and the death message. `host`'s borrow
