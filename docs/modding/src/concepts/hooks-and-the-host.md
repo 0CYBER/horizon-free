@@ -188,6 +188,11 @@ mod draws come in vanilla's order. `LevelTicksHost` adds scheduling through
 `schedule_block_tick` and `schedule_fluid_tick`, while
 `LevelWriteHost` adds random access, `set_block`, `set_block_property`, `play_sound` and
 `send_particles` and `level_event` (`levelEvent`, queued in order with the write's own events).
+In a native `BlockPart::tick_block` callback, call `level.game_time()` on the
+`LevelWriteHost` passed to the callback. It returns `Some(tick)` in game ticks
+since the world started, using the same clock as the scheduler. It returns
+`None` if a host has no level clock. This callback host read is native-only.
+
 Outside a write, a `LevelRef` plays level events, and their global form for every player on the server
 ([Playing level events](../how-to/world/level-events.md)).
 `set_block(pos, state, flags)` is `Level.setBlock` on a whole state, as `LevelRef::set_block` takes it: it

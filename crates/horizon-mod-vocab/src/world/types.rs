@@ -1759,6 +1759,13 @@ pub trait LevelRandomHost: LevelHost {
 
 /// A `LevelReader` with vanilla's `ScheduledTickAccess`. Shape updates cannot write blocks.
 pub trait LevelTicksHost: LevelHost {
+    /// The current game tick of the level, as in `Level.getGameTime`.
+    /// Available during native callbacks that receive a tick-capable host,
+    /// including scheduled block ticks. Returns `None` if the host has no clock.
+    fn game_time(&self) -> Option<i64> {
+        None
+    }
+
     /// Schedule a block tick through `native_schedule_block_tick`.
     fn schedule_block_tick(&mut self, _pos: [i32; 3], _block: BlockKey, _delay: i32) -> bool {
         unimplemented!("LevelTicksHost::schedule_block_tick")

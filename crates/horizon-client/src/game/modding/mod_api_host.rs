@@ -725,6 +725,10 @@ impl<'a: 'b, 'b> mod_api::LevelRandomHost for LevelTicks<'b, &mut super::GameLev
 impl<'a: 'b, 'b, L: std::ops::Deref<Target = super::GameLevel<'a>>> mod_api::LevelTicksHost
     for LevelTicks<'b, L>
 {
+    fn game_time(&self) -> Option<i64> {
+        Some(horizon_world::level::LevelAccess::game_time(&*self.level))
+    }
+
     fn schedule_block_tick(&mut self, pos: [i32; 3], block: mod_api::BlockKey, delay: i32) -> bool {
         self.level
             .native_schedule_block_tick(self.ticks, pos, block, delay)
