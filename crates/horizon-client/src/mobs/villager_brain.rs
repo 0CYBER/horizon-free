@@ -1006,6 +1006,28 @@ pub(super) fn occupied_pois_in_range(
     }
     found
 }
+/// The POI blocks in the block box `lo..=hi`, in scan order (`chunk_pois`): every
+/// POI block the box holds, whatever its type. The parallel mob tick's planner
+/// asks which points of interest a villager could claim in one tick.
+pub fn pois_in_block_box(w: &MobWorld, lo: [i32; 3], hi: [i32; 3]) -> Vec<[i32; 3]> {
+    let y0 = lo[1].max(w.world.bottom_y());
+    let y1 = hi[1].min(w.world.top_y() - 1);
+    if lo[0] > hi[0] || y0 > y1 || lo[2] > hi[2] {
+        return Vec::new();
+    }
+    let mut lists = Vec::new();
+    let mut out = Vec::new();
+    for qz in (lo[2] >> 4)..=(hi[2] >> 4) {
+        for qx in (lo[0] >> 4)..=(hi[0] >> 4) {
+            chunk_pois(w, (qx, qz), y0, y1, &mut lists, |_, p| {
+                if (lo[0]..=hi[0]).contains(&p[0]) && (lo[2]..=hi[2]).contains(&p[2]) {
+                    out.push(p);
+                }
+            });
+        }
+    }
+    out
+}
 /// `PoiManager.exists(pos, predicate)`.
 fn poi_exists(m: &Mob, w: &MobWorld, p: [i32; 3], f: PoiFilter) -> bool {
     poi_at(w, p[0], p[1], p[2]).is_some_and(|poi| poi_matches(m, f, poi, w.professions))

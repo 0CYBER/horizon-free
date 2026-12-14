@@ -102,6 +102,10 @@ joins the mobs near its owner and no mob between. A pet whose owner isn't in thi
 such place: it cannot teleport. The resource-backed regression teleports a wolf, a cat and a
 parrot from one herd to their owner in the next, with the third herd in a group of its own.
 
+## Villager points of interest
+
+A villager's claims are the points it already holds (its snapshot's `job`, `bed`, `potential_job` and `meeting`, at any distance) plus the POI blocks it could claim this tick: acquisition (`pois_in_range`) searches the world's POI index within 48 blocks (`POI_CLAIM`), so the planner enumerates those blocks (`villager_brain::pois_in_block_box`) once per column of villagers and claims their points, not the whole 48-block box around every villager. With no POI block in range a villager claims nothing and joins no village reader, so herds of villagers with no beds or job blocks tick apart however far a reader's village reads reach (#15519). A column too wide to enumerate (a teleporting meal's body reaches the world's floor) keeps the whole acquisition box instead.
+
 ## Teleport consumables
 
 A mob that finishes an item whose consumable has `ConsumeEffect::TeleportRandomly` (chorus fruit;

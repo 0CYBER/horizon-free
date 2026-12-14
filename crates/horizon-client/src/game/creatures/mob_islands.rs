@@ -56,7 +56,11 @@ const MIN_SENSE: f64 = 32.0;
 /// villager's points of interest: `sections_to_village` looks up to seven sections away, plus the
 /// candidate positions it tests (`land_random_pos` within 15 blocks).
 const VILLAGE_SENSE: f64 = 7.0 * 16.0 + 32.0;
-/// How far a villager can claim a new point of interest in one tick (the acquisition range).
+/// How far a villager can claim a new point of interest in one tick (the acquisition range,
+/// `pois_in_range` radius 48): the points it may claim are the POI blocks within it, enumerated
+/// from the world (`pois_in_block_box`), not the whole box around it, so a villager with no POI
+/// block in range claims nothing and joins no reader. A reach too wide to enumerate (a
+/// teleporting meal's fall) keeps the whole box instead.
 const POI_CLAIM: f64 = 48.0;
 /// Margin added to every reach.
 const SLACK: f64 = 2.0;
@@ -775,6 +779,7 @@ fn reaches_why(
         });
     }
     let mut out = Vec::with_capacity(mobs.len());
+    let mut villagers: Vec<usize> = Vec::new();
     for (m, s) in mobs.iter().zip(snapshot) {
         if !(m.position.x.is_finite() && m.position.y.is_finite() && m.position.z.is_finite())
             || !(m.velocity.x.is_finite() && m.velocity.y.is_finite() && m.velocity.z.is_finite())
@@ -824,12 +829,21 @@ fn reaches_why(
                 village_reads: reads_villages(s.species).then(|| grow(body, VILLAGE_SENSE)),
             }
         });
-        let claims = (s.species == Species::Villager).then(|| {
+        // The points of interest it already holds; the ones it may claim this tick are
+        // added below, once per column of villagers.
+        let claims = if s.species == Species::Villager {
             [s.job, s.bed, s.potential_job, s.meeting]
                 .into_iter()
                 .flatten()
-                .fold(grow(body, POI_CLAIM), |b, p| union_box(b, point_box(p)))
-        });
+                .fold(None, |b: Option<Aabb>, p| {
+                    Some(b.map_or_else(|| point_box(p), |b| union_box(b, point_box(p))))
+                })
+        } else {
+            None
+        };
+        if s.species == Species::Villager {
+            villagers.push(out.len());
+        }
         let mut links: Vec<u32> = [
             match s.target {
                 Some(Who::Mob(id)) => Some(id),
@@ -880,6 +894,55 @@ fn reaches_why(
             raid: horizon_client::mobs::raider::state(m).and_then(|r| r.raid_id),
             away,
         });
+    }
+    // The points of interest a villager may claim this tick: the POI blocks within the
+    // acquisition range of its column's bodies (`pois_in_range` finds candidates only
+    // among the world's POI blocks). Enumerated once per column, as the planner groups
+    // them; a column whose box is too wide to enumerate (a teleporting meal's body
+    // reaches the world's floor) keeps the whole acquisition box instead.
+    let mut claim_columns: FxHashMap<(i32, i32), Vec<usize>> = FxHashMap::default();
+    for &i in &villagers {
+        let at = out[i].at;
+        let key = ((at.0 / CELL).floor() as i32, (at.1 / CELL).floor() as i32);
+        claim_columns.entry(key).or_default().push(i);
+    }
+    for members in claim_columns.into_values() {
+        let body = members
+            .iter()
+            .map(|&i| out[i].body)
+            .reduce(union_box)
+            .expect("a column has a villager");
+        let near = grow(body, POI_CLAIM + SLACK);
+        let chunks = |axis: Axis| {
+            (near.max(axis) / CELL).floor() - (near.min(axis) / CELL).floor() + 1.0
+        };
+        let add = if chunks(Axis::X) * chunks(Axis::Z) > 24.0 * 24.0 || chunks(Axis::Y) > 48.0 {
+            Some(grow(body, POI_CLAIM))
+        } else {
+            let lo = [
+                near.min(Axis::X).floor() as i32,
+                near.min(Axis::Y).floor() as i32,
+                near.min(Axis::Z).floor() as i32,
+            ];
+            let hi = [
+                near.max(Axis::X).floor() as i32,
+                near.max(Axis::Y).floor() as i32,
+                near.max(Axis::Z).floor() as i32,
+            ];
+            horizon_client::mobs::villager_brain::pois_in_block_box(turns.base, lo, hi)
+                .iter()
+                .fold(None, |b: Option<Aabb>, &p| {
+                    Some(b.map_or_else(|| point_box(p), |b| union_box(b, point_box(p))))
+                })
+        };
+        if let Some(add) = add {
+            for &i in &members {
+                out[i].claims = Some(match out[i].claims {
+                    Some(c) => union_box(c, add),
+                    None => add,
+                });
+            }
+        }
     }
     Ok(out)
 }
@@ -1701,6 +1764,15 @@ mod tests {
             })
             .collect();
         let mut snapshot: Vec<_> = mobs.iter().map(|m| m.seen(None, game.items())).collect();
+        // A bell in the first herd's acquisition range, placed before `turns` borrows
+        // the world (the claim assertions below read it through `reaches`).
+        let bell = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:bell")
+            .unwrap();
+        game.world.set(20, 65, 0, bell).unwrap();
         let base = game.mob_world_base(&[]);
         let players = super::super::super::natural_spawning::NearestPlayers::new(&[]);
         let nearest = super::super::prep::MobsNearest::new(&players, &mobs, false);
@@ -1719,6 +1791,42 @@ mod tests {
         let plan = |mobs: &[Mob], snapshot: &[Seen]| {
             islands(&reaches(mobs, snapshot, &turns, &owners).unwrap(), 4).unwrap()
         };
+        assert_eq!(plan(&mobs, &snapshot).groups.len(), 4);
+        // A villager holding no point of interest, with no POI block within acquisition
+        // range, claims nothing (#15519: herds of villagers ticked serially on the whole
+        // acquisition box alone); the bell above at (20, 65, 0) is one a villager of the
+        // first herd could claim this tick:
+        snapshot[300].species = Species::Villager;
+        let r = &reaches(&mobs, &snapshot, &turns, &owners).unwrap()[300];
+        assert!(r.claims.is_none(), "nothing held, no POI block to claim");
+        snapshot[300].species = Species::Cow;
+        snapshot[0].species = Species::Villager;
+        let r = &reaches(&mobs, &snapshot, &turns, &owners).unwrap()[0];
+        let claimed = r.claims.expect("the bell in range is claimable");
+        assert!(
+            claimed.min(Axis::X) <= 20.0 && claimed.max(Axis::X) >= 21.0,
+            "the bell at 20 is among its claims: {claimed:?}"
+        );
+        // Boxes extending past the world's Y limits must clamp rather than panic or drop POIs.
+        assert!(
+            horizon_client::mobs::villager_brain::pois_in_block_box(
+                turns.base,
+                [0, -200, -10],
+                [40, 400, 10],
+            )
+            .contains(&[20, 65, 0]),
+            "out-of-world Y bounds clamp to the world and still find the bell"
+        );
+        assert!(
+            horizon_client::mobs::villager_brain::pois_in_block_box(
+                turns.base,
+                [0, 400, -10],
+                [40, 500, 10],
+            )
+            .is_empty(),
+            "boxes wholly outside the world's Y limits return no POIs"
+        );
+        snapshot[0].species = Species::Cow;
         assert_eq!(plan(&mobs, &snapshot).groups.len(), 4);
         for relation in 0..8 {
             let mut linked = snapshot.clone();
@@ -2206,21 +2314,21 @@ mod tests {
             }
         }
         let _reset = Reset;
-        let pig = |game: &mut Game<'static>, n: i32, (x, z): (f64, f64)| {
+        fn pig(game: &mut Game<'_>, n: i32, (x, z): (f64, f64)) {
             let summon =
                 format!("summon pig {x} 65 {z} {{UUID:[I;0,12183,0,{n}],NoAI:1b,Silent:1b}}");
             assert!(game.run_command(&summon), "{summon}");
-        };
-        let cloud = |game: &mut Game<'static>, (x, z): (f64, f64)| {
+        }
+        fn cloud(game: &mut Game<'_>, (x, z): (f64, f64)) {
             let summon = format!(
                 "summon area_effect_cloud {x} 65 {z} {{Radius:1.5f,WaitTime:0,Duration:200,\
                  potion_contents:{{custom_effects:[{{id:\"minecraft:speed\",duration:100}},\
                  {{id:\"minecraft:instant_damage\"}}]}}}}"
             );
             assert!(game.run_command(&summon), "{summon}");
-        };
+        }
         // Pig `n`: its Speed ticks left, hurt timer and health.
-        let values = |game: &Game<'static>, n: i32| {
+        fn values(game: &Game<'_>, n: i32) -> (i32, i32, f32) {
             let m = game
                 .mobs
                 .iter()
@@ -2228,10 +2336,11 @@ mod tests {
                 .expect("the pig is there");
             let speed = m.extra.effects.iter().find(|e| e.id == "minecraft:speed");
             (speed.map_or(0, |e| e.duration), m.hurt_time, m.health)
-        };
+        }
         let mut runs = Vec::new();
         for lanes in [1, 3] {
-            let mut game = separated_herds_game();
+            let mut resources = None;
+            let mut game = separated_herds_game(&mut resources);
             // Beside the first herd: pig 1, a cloud, then pig 2; pig 3 under the cloud that
             // joins a tick later, after every mob.
             pig(&mut game, 1, (15.5, 15.5));
@@ -2289,11 +2398,11 @@ mod tests {
     /// difference. Each grouped run replays its own serial run's seeds: the process-wide counter
     /// moves on between runs. `each` runs before every tick, as a goal would. Returns the groups
     /// the first grouped tick ran in; `game` is left as the last run left it.
-    fn grouped_as_serial(
-        game: &mut Game<'static>,
+    fn grouped_as_serial<'a>(
+        game: &mut Game<'a>,
         ticks: usize,
         what: &str,
-        each: fn(&mut Game<'static>),
+        each: fn(&mut Game<'a>),
     ) -> usize {
         struct Reset;
         impl Drop for Reset {
