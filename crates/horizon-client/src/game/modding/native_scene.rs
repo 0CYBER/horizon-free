@@ -307,6 +307,69 @@ fn step(direction: horizon_assets::model::Direction) -> [i32; 3] {
     horizon_core::geometry::Direction::ALL[direction as usize].normal()
 }
 
+/// Returns the neighbour position one step away along `direction`, or `None` if
+/// any axis would overflow `i32`.
+fn neighbour_pos(pos: [i32; 3], direction: horizon_assets::model::Direction) -> Option<[i32; 3]> {
+    let [dx, dy, dz] = step(direction);
+    Some([
+        pos[0].checked_add(dx)?,
+        pos[1].checked_add(dy)?,
+        pos[2].checked_add(dz)?,
+    ])
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_block_model_faces<'a>(
+    quads: &mut Vec<SceneQuad>,
+    block_pos: [i32; 3],
+    group: usize,
+    transform: Option<&Affine3A>,
+    faces: impl IntoIterator<Item = &'a horizon_client::models::catalog::BakedFace>,
+    solid: impl Fn(usize, [i32; 3]) -> bool,
+    sprite_for: impl Fn(u32) -> Option<horizon_client::hud::Rect>,
+    tint_for: impl Fn(i32) -> Option<u32>,
+) {
+    let point = |pos| transform.map_or(pos, |pose| pose.transform_point3(pos));
+    let direction = |normal| transform.map_or(normal, |pose| pose.transform_vector3(normal));
+    let at = Vec3::new(
+        block_pos[0] as f32,
+        block_pos[1] as f32,
+        block_pos[2] as f32,
+    );
+    for face in faces {
+        if face
+            .quad
+            .cull
+            .and_then(|cull| neighbour_pos(block_pos, cull))
+            .is_some_and(|pos| solid(group, pos))
+        {
+            continue;
+        }
+        let Some(sprite) = sprite_for(face.layer) else {
+            continue;
+        };
+        let [nx, ny, nz] = step(face.quad.facing);
+        let normal = direction(Vec3::new(nx as f32, ny as f32, nz as f32));
+        let mut color = shaded(0xFFFF_FFFF, face_shade(normal));
+        if let Some(t) = tint_for(face.quad.tint_index) {
+            color =
+                horizon_client::hud_layout::multiply(color, horizon_client::mobs::render::abgr(t));
+        }
+        quads.push(SceneQuad {
+            corners: face.quad.positions.map(|p| point(at + Vec3::from_array(p))),
+            uv: face.quad.uv.map(|uv| {
+                [
+                    sprite.u0 + uv[0] * (sprite.u1 - sprite.u0),
+                    sprite.v0 + uv[1] * (sprite.v1 - sprite.v0),
+                ]
+            }),
+            color,
+            normal,
+            cull: true,
+        });
+    }
+}
+
 /// How bright a face is with `normal` (world space, unit), as blocks are
 /// shaded: 1 for the top, 0.5 underneath, 0.8 north and south, 0.6 east and
 /// west, in between for a slanted face.
@@ -412,46 +475,22 @@ impl Game<'_> {
             else {
                 continue;
             };
-            for face in models.iter().flat_map(|(_, model)| &model.faces) {
-                if let Some(cull) = face.quad.cull {
-                    let [dx, dy, dz] = step(cull);
-                    if solid(
-                        group,
-                        [block.pos[0] + dx, block.pos[1] + dy, block.pos[2] + dz],
-                    ) {
-                        continue;
-                    }
-                }
-                let Some(sprite) = self
-                    .pack
-                    .layer_names
-                    .get(&face.layer)
-                    .and_then(|name| self.gui.atlas.sprites.get(name))
-                else {
-                    continue;
-                };
-                let [nx, ny, nz] = step(face.quad.facing);
-                let normal = direction(Vec3::new(nx as f32, ny as f32, nz as f32));
-                let mut color = shaded(0xFFFF_FFFF, face_shade(normal));
-                if let Some(t) = tables.default_tint(block.state, face.quad.tint_index, grass) {
-                    color = horizon_client::hud_layout::multiply(
-                        color,
-                        horizon_client::mobs::render::abgr(t),
-                    );
-                }
-                quads.push(SceneQuad {
-                    corners: face.quad.positions.map(|p| point(at + Vec3::from_array(p))),
-                    uv: face.quad.uv.map(|uv| {
-                        [
-                            sprite.u0 + uv[0] * (sprite.u1 - sprite.u0),
-                            sprite.v0 + uv[1] * (sprite.v1 - sprite.v0),
-                        ]
-                    }),
-                    color,
-                    normal,
-                    cull: true,
-                });
-            }
+            push_block_model_faces(
+                &mut quads,
+                block.pos,
+                group,
+                transform,
+                models.iter().flat_map(|(_, model)| &model.faces),
+                solid,
+                |layer| {
+                    self.pack
+                        .layer_names
+                        .get(&layer)
+                        .and_then(|name| self.gui.atlas.sprites.get(name))
+                        .copied()
+                },
+                |tint_index| tables.default_tint(block.state, tint_index, grass),
+            );
             if let Some(seed) = block.entity {
                 let original;
                 let (entity, partial, game_time, animation_time) =
@@ -637,5 +676,110 @@ mod tests {
         assert_eq!(lit(0x80FF_FFFF, &lightmap, [3, 12]), 0x8000_80FF);
         assert_eq!(lit(0xFF80_4020, &lightmap, [0, 0]), 0xFF00_0000);
         assert_eq!(lit(0xFF80_4020, &lightmap, [200, 99]), 0xFF80_4020);
+    }
+
+    #[test]
+    fn edge_blocks_keep_outward_faces_instead_of_overflowing() {
+        use horizon_assets::{
+            bake::ModelQuad,
+            model::{Direction, Material},
+        };
+        use horizon_client::{hud::Rect, models::catalog::BakedFace};
+        use std::collections::HashSet;
+
+        let all_dirs = [
+            Direction::Down,
+            Direction::Up,
+            Direction::North,
+            Direction::South,
+            Direction::West,
+            Direction::East,
+        ];
+        let faces: Vec<BakedFace> = all_dirs
+            .into_iter()
+            .map(|dir| {
+                BakedFace::new(
+                    ModelQuad {
+                        positions: [
+                            [0.0, 0.0, 0.0],
+                            [1.0, 0.0, 0.0],
+                            [1.0, 1.0, 0.0],
+                            [0.0, 1.0, 0.0],
+                        ],
+                        uv: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                        facing: dir,
+                        cull: Some(dir),
+                        material: Material {
+                            sprite: String::new(),
+                            force_translucent: false,
+                        },
+                        tint_index: -1,
+                        shade_direction_override: None,
+                        light_emission: 0,
+                        light: [0, 0],
+                        color: None,
+                        ambient_occlusion: None,
+                        render_type: None,
+                        shade: true,
+                    },
+                    0,
+                    true,
+                    false,
+                    None,
+                )
+            })
+            .collect();
+        let sprite = Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 1.0,
+            w: 16,
+            h: 16,
+        };
+        let max_corner = [i32::MAX, i32::MAX, i32::MAX];
+        let min_corner = [i32::MIN, i32::MIN, i32::MIN];
+        let interior = [i32::MAX - 1, i32::MAX, i32::MAX];
+        // Both corners present catches wrapping in release builds as well as debug panics.
+        let occupied: HashSet<(usize, [i32; 3])> =
+            [(0, max_corner), (0, min_corner), (0, interior)]
+                .into_iter()
+                .collect();
+        let solid = |group, pos| occupied.contains(&(group, pos));
+
+        let mut max_quads = Vec::new();
+        push_block_model_faces(
+            &mut max_quads,
+            max_corner,
+            0,
+            None,
+            &faces,
+            solid,
+            |_| Some(sprite),
+            |_| None,
+        );
+        // Only the interior West (-X) face is culled; outward East/Up/South overflow and stay.
+        assert_eq!(max_quads.len(), 5);
+        assert!(max_quads.iter().all(|q| q.normal != Vec3::NEG_X));
+        assert!(max_quads.iter().any(|q| q.normal == Vec3::X));
+        assert!(max_quads.iter().any(|q| q.normal == Vec3::Y));
+        assert!(max_quads.iter().any(|q| q.normal == Vec3::Z));
+
+        let mut min_quads = Vec::new();
+        push_block_model_faces(
+            &mut min_quads,
+            min_corner,
+            0,
+            None,
+            &faces,
+            solid,
+            |_| Some(sprite),
+            |_| None,
+        );
+        // Outward West/Down/North overflow i32::MIN - 1 and stay; none wrap to i32::MAX.
+        assert_eq!(min_quads.len(), 6);
+        assert!(min_quads.iter().any(|q| q.normal == Vec3::NEG_X));
+        assert!(min_quads.iter().any(|q| q.normal == Vec3::NEG_Y));
+        assert!(min_quads.iter().any(|q| q.normal == Vec3::NEG_Z));
     }
 }
