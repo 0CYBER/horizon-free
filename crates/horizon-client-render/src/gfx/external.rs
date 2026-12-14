@@ -186,6 +186,8 @@ pub struct Capabilities {
     pub displacement: bool,
     /// Its terrain draws with layers of its own.
     pub material: bool,
+    /// Its material stage built direct mesh-shader solid pipelines for the renderer's mesh store.
+    pub mesh_terrain: bool,
     /// It draws its own sky in place of the engine's Overworld sky.
     pub replaces_sky: bool,
     /// Its sky leaves out vanilla's clouds, sun, moon or stars.
@@ -350,6 +352,8 @@ pub struct TerrainLayers<'a> {
     pub translucent: &'a wgpu::RenderPipeline,
     /// The solid and translucent layers for the flat draws, where those run.
     pub flat: Option<&'a (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
+    /// The solid layer (and optional depth pre-pass) for direct mesh-shader draws, where built.
+    pub mesh: Option<MeshLayers<'a>>,
     /// The layer of its grid of the solid terrain near the camera, where it draws one
     /// (`ExternalPipeline::draw_displaced`).
     pub displaced: Option<&'a wgpu::RenderPipeline>,
@@ -366,6 +370,15 @@ pub struct TerrainLayers<'a> {
     pub reads_opaque: bool,
     /// What the layers read beside the terrain's groups (`bind`).
     pub frame: &'a wgpu::BindGroup,
+}
+
+/// `TerrainLayers::mesh`: a pack's direct mesh-shader solid terrain pipelines.
+#[derive(Clone, Copy)]
+pub struct MeshLayers<'a> {
+    pub solid: &'a wgpu::RenderPipeline,
+    /// Depth pre-pass pipeline, drawn before `solid` in each phase when `uses_prepass` is true.
+    pub depth: Option<&'a wgpu::RenderPipeline>,
+    pub uses_prepass: bool,
 }
 
 /// `TerrainLayers::depth`.

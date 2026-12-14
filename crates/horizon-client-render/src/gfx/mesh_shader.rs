@@ -154,9 +154,9 @@ pub(in crate::gfx) struct MeshGateInputs {
 /// shader pipeline.
 pub(in crate::gfx) fn mesh_frame_allowed(inputs: &MeshGateInputs) -> bool {
     let external_ok = !inputs.has_external
-        || inputs
-            .external_caps
-            .is_some_and(|caps| !caps.material && !caps.displacement && !caps.looks);
+        || inputs.external_caps.is_some_and(|caps| {
+            (!caps.material || caps.mesh_terrain) && !caps.displacement && !caps.looks
+        });
     inputs.has_mesh_terrain
         && !inputs.mesh_oom_backing_off
         && inputs.has_flat
@@ -174,7 +174,7 @@ pub(in crate::gfx) fn mesh_frame_allowed(inputs: &MeshGateInputs) -> bool {
         && !inputs.has_shadow_view
         // Far-terrain LOD draws on mesh frames use vanilla `solid_opaque`/`solid_cutout`
         // (single color target, no pack `surface` MRT), so keep `has_lods` gating off
-        // `mesh_frame` when a `[material]` pack is active while allowing LODs on
+        // `mesh_frame` when a v0.2 `[material]` pack is active while allowing LODs on
         // vanilla and post/sky/tonemap-only mesh frames (#22229).
         && !(inputs.has_lods
             && inputs.has_external
@@ -1867,7 +1867,10 @@ pub(in crate::gfx) fn create_mesh_terrain_pipeline_with(
         mesh: wgpu::MeshState {
             module,
             entry_point: Some(mesh_entry),
-            compilation_options: Default::default(),
+            compilation_options: wgpu::PipelineCompilationOptions {
+                constants,
+                ..Default::default()
+            },
         },
         primitive: wgpu::PrimitiveState {
             topology: wgpu::PrimitiveTopology::TriangleList,
@@ -2252,6 +2255,35 @@ impl MeshTerrain {
         self.store.active_pages()
     }
 
+    pub fn mesh_shape(&self, device: &wgpu::Device) -> crate::gfx::native_material::MeshShape {
+        // Conservative cap at the EXT_mesh_shader guaranteed minimum (32 KiB) so 32-quad slices
+        // don't exceed hardware maxMeshOutputMemorySize on devices whose compute shared memory is
+        // larger than their mesh output memory.
+        const MIN_EXT_MESH_OUTPUT_MEMORY_BYTES: u32 = 32 * 1024;
+        crate::gfx::native_material::MeshShape {
+            config: self.store.config(),
+            max_mesh_output_memory_size: device
+                .limits()
+                .max_compute_workgroup_storage_size
+                .min(MIN_EXT_MESH_OUTPUT_MEMORY_BYTES),
+            page_bind_group_layout: self.store.bind_group_layout().clone(),
+        }
+    }
+
+    pub fn draw_pack_solid<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        flat: &'a crate::gfx::flat::Flat,
+        layers: crate::gfx::external::MeshLayers<'a>,
+    ) {
+        if layers.uses_prepass
+            && let Some(depth) = layers.depth
+        {
+            self.draw_passes(pass, |p| flat.page_group(p), depth, depth);
+        }
+        self.draw_passes(pass, |p| flat.page_group(p), layers.solid, layers.solid);
+    }
+
     pub fn draw_solid<'a>(
         &'a self,
         pass: &mut wgpu::RenderPass<'a>,
@@ -2492,6 +2524,21 @@ mod tests {
             "post/sky/tonemap-only v0.2 pack must be allowed on mesh path"
         );
 
+        // v0.2 [material] pack that built valid mesh terrain pipelines is allowed.
+        let material_mesh_pack = MeshGateInputs {
+            has_external: true,
+            external_caps: Some(Capabilities {
+                material: true,
+                mesh_terrain: true,
+                ..Default::default()
+            }),
+            ..base
+        };
+        assert!(
+            mesh_frame_allowed(&material_mesh_pack),
+            "v0.2 [material] pack with mesh_terrain=true must be allowed on mesh path"
+        );
+
         let blocked_cases: &[(&str, fn(&mut MeshGateInputs))] = &[
             ("no mesh_terrain", |g| g.has_mesh_terrain = false),
             ("oom backoff", |g| g.mesh_oom_backing_off = true),
@@ -2507,13 +2554,48 @@ mod tests {
                 g.has_external = true;
                 g.external_caps = None;
             }),
-            ("v0.2 [material] pack", |g| {
+            ("v0.2 [material] pack without mesh_terrain", |g| {
                 g.has_external = true;
                 g.external_caps = Some(Capabilities {
                     material: true,
+                    mesh_terrain: false,
                     ..Default::default()
                 });
             }),
+            (
+                "v0.2 [material] pack with mesh_terrain + displacement",
+                |g| {
+                    g.has_external = true;
+                    g.external_caps = Some(Capabilities {
+                        material: true,
+                        mesh_terrain: true,
+                        displacement: true,
+                        ..Default::default()
+                    });
+                },
+            ),
+            ("v0.2 [material] pack with mesh_terrain + looks", |g| {
+                g.has_external = true;
+                g.external_caps = Some(Capabilities {
+                    material: true,
+                    mesh_terrain: true,
+                    looks: true,
+                    ..Default::default()
+                });
+            }),
+            (
+                "v0.2 [material] pack with mesh_terrain + water mirror",
+                |g| {
+                    g.has_external = true;
+                    g.external_caps = Some(Capabilities {
+                        material: true,
+                        mesh_terrain: true,
+                        reflection: true,
+                        ..Default::default()
+                    });
+                    g.has_mirror_plane = true;
+                },
+            ),
             ("v0.2 [displacement] pack", |g| {
                 g.has_external = true;
                 g.external_caps = Some(Capabilities {
@@ -2542,6 +2624,15 @@ mod tests {
                 g.has_mirror_plane = true;
             }),
             ("shadow_view", |g| g.has_shadow_view = true),
+            ("v0.2 material pack with lods present", |g| {
+                g.has_external = true;
+                g.external_caps = Some(Capabilities {
+                    material: true,
+                    mesh_terrain: true,
+                    ..Default::default()
+                });
+                g.has_lods = true;
+            }),
             ("non-Hi-Z cull override", |g| g.cull_non_hiz_active = true),
             ("counters_frame", |g| g.counters_frame = true),
         ];
@@ -2553,7 +2644,7 @@ mod tests {
                 "expected mesh_frame_allowed=false for {label}"
             );
         }
-        // Vanilla and post/sky/tonemap-only frames allow far-terrain LODs alongside mesh shaders (#22229).
+        // Vanilla and post-only frames allow far-terrain LODs alongside hardware mesh shaders.
         let mut vanilla_lods = base;
         vanilla_lods.has_lods = true;
         assert!(mesh_frame_allowed(&vanilla_lods));
@@ -5057,6 +5148,652 @@ mod tests {
         assert_eq!(
             p2_color, p1_color,
             "Phase 2 rendered coplanar cutout framebuffer must match Phase 1 bit-for-bit"
+        );
+    }
+
+    #[test]
+    fn pack_material_mesh_hardware_parity() {
+        use crate::gfx::native_material::{SURFACE_FORMAT, TerrainShape};
+        use crate::gfx::native_pack::NativePack;
+        use crate::mesher::packed::{FULL, PACKED_BASE, layout};
+        use crate::mesher::{
+            OPAQUE_LAYER, TerrainVertex, UV_STEPS, meshlet::build_section_meshlets,
+        };
+        use horizon_shader_api::{Pack, check};
+        use std::collections::BTreeMap;
+
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = mesh_shader_adapter() else {
+            return;
+        };
+        let info = adapter.get_info();
+        let (device, queue) = open_mesh_device(&adapter, "Pack material mesh parity test");
+        let color_format = wgpu::TextureFormat::Rgba8Unorm;
+        let depth_format = wgpu::TextureFormat::Depth32Float;
+        let g0_layout = group0_layout(&device);
+        let g1_layout = group1_layout(&device);
+        let empty_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Pack parity empty layout"),
+            entries: &[],
+        });
+
+        let cfg = MeshShaderConfig::new(16);
+        let sprite_consts: &[(&str, f64)] = &[("SPRITE_ARRAYS", 1.0), ("SPRITE_SPLIT", 2048.0)];
+        let mut terrain = MeshTerrain::new_with_config(
+            &device,
+            &g0_layout,
+            &g1_layout,
+            None,
+            (color_format, false),
+            sprite_consts,
+            false,
+            cfg,
+        )
+        .expect("MeshTerrain::new_with_config must succeed");
+        let mesh_shape = terrain.mesh_shape(&device);
+        let store = &mut terrain.store;
+
+        // Build a real v0.2 [material] pack that writes both color and surface (Rgba32Uint)
+        // and exercises frame.resolution, albedo, tint, lightmap, and normal.
+        let mut files = BTreeMap::new();
+        files.insert(
+            horizon_shader_api::MANIFEST.to_owned(),
+            b"schema = 1\nid = \"mesh_parity\"\nname = \"Mesh Parity\"\nversion = \"1.0.0\"\napi = \"0.2\"\n[material]\nfile = \"mat.wgsl\"\n".to_vec(),
+        );
+        files.insert(
+            "mat.wgsl".to_owned(),
+            b"fn material(input: MaterialInput) -> Surface {\n    let screen = input.screen;\n    let c = input.albedo.rgb * input.tint.rgb * input.lightmap * vec3(0.5 + 0.5 * screen.x, 0.5 + 0.5 * screen.y, 1.0);\n    set_surface(input.normal, 0.35, 0.75);\n    return Surface(vec4(c, input.albedo.a));\n}\n"
+                .to_vec(),
+        );
+        let report = check(&Pack::from_files(files).unwrap()).unwrap();
+
+        // 2x2 sprite array: layer 0 solid white, layer 1 alpha checkerboard for cutout discard.
+        let sprite_tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("Pack parity sprites"),
+            size: wgpu::Extent3d {
+                width: 2,
+                height: 2,
+                depth_or_array_layers: 2,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let solid_2x2: [u8; 16] = [255; 16];
+        #[rustfmt::skip]
+        let checker_2x2: [u8; 16] = [
+            255, 255, 255, 255,   0,   0,   0,   0,
+              0,   0,   0,   0, 255, 255, 255, 255,
+        ];
+        for (z, pixels) in [(0u32, &solid_2x2), (1u32, &checker_2x2)] {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &sprite_tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d { x: 0, y: 0, z },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                pixels,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(8),
+                    rows_per_image: Some(2),
+                },
+                wgpu::Extent3d {
+                    width: 2,
+                    height: 2,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        let sprite_view = sprite_tex.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let sprite_views: [wgpu::TextureView; 8] = std::array::from_fn(|_| sprite_view.clone());
+
+        let terrain_shape = TerrainShape {
+            globals: &g0_layout,
+            flat: Some(&g1_layout),
+            sprites: [1.0, 2048.0],
+            sprite_views: &sprite_views,
+            format: color_format,
+            linear: false,
+            msaa: false,
+            sprite_tags: &[],
+            sprite_materials: &[],
+            entities: &empty_layout,
+            retained_entities: &empty_layout,
+            weather_groups: [&empty_layout, &empty_layout],
+            pbr: None,
+            looks: None,
+            mesh: Some(&mesh_shape),
+        };
+        let (mut pack, _) = NativePack::new(
+            &device,
+            &queue,
+            &terrain_shape,
+            report,
+            &[],
+            Default::default(),
+        )
+        .expect("NativePack::new must succeed for minimal [material] pack");
+        let hud = crate::hud::HudBatch::scratch([128, 128]);
+        let frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        pack.write(
+            &queue,
+            &frame,
+            [128, 128],
+            crate::gfx::output::DisplayValues::SDR,
+            None,
+        );
+
+        let caps = pack.capabilities();
+        assert!(caps.material, "pack must report material capability");
+        assert!(
+            caps.mesh_terrain,
+            "pack must build mesh_terrain pipelines for 16-quad slice shape"
+        );
+        let layers = pack
+            .terrain_layers()
+            .expect("pack must provide terrain_layers");
+        let pack_mesh = layers.mesh.expect("pack must provide MeshLayers");
+        let ref_flat_solid = &layers.flat.expect("pack must provide flat layers").0;
+        let ref_flat_depth = layers.depth.and_then(|d| d.flat);
+        eprintln!(
+            "pack_material_mesh_hardware_parity on {} ({:?}): uses_prepass={} (@invariant mesh={})",
+            info.name, info.backend, pack_mesh.uses_prepass, pack_mesh.uses_prepass
+        );
+
+        // Shared quad index buffer for the vertex-shader reference pass.
+        let mut quad_indices = Vec::with_capacity(256 * 6);
+        for q in 0..256u32 {
+            let b = q * 4;
+            quad_indices.extend_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+        }
+        let index_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Pack parity quad indices"),
+            size: (quad_indices.len() * 4) as u64,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&index_buf, 0, bytemuck::cast_slice(&quad_indices));
+
+        let proj = crate::gfx::world_projection(90.0, 1.0, 256.0);
+        let view = glam::Mat4::look_at_rh(glam::Vec3::ZERO, glam::Vec3::NEG_Y, glam::Vec3::NEG_Z);
+        let view_proj = proj * view;
+        let frustum = crate::gfx::Frustum::from_view_projection(view_proj);
+        let planes = frustum.planes.map(|p| p.to_array());
+
+        let mut globals: crate::gfx::Globals = bytemuck::Zeroable::zeroed();
+        globals.view_proj = view_proj.to_cols_array_2d();
+        globals.fog = [1000.0, 2000.0, 1000.0, 2000.0];
+        globals.filtering = [0.0, 16.0, 0.0, 0.0];
+        globals.world_view = [1.0, 0.0, 0.0, 0.0];
+        let globals_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Pack parity globals"),
+            size: std::mem::size_of::<crate::gfx::Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&globals_buf, 0, bytemuck::bytes_of(&globals));
+
+        let make_1x1_white = |label: &str| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &tex,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &[255, 255, 255, 255],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(4),
+                    rows_per_image: Some(1),
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            tex.create_view(&Default::default())
+        };
+        let lightmap_view = make_1x1_white("Pack parity lightmap");
+        let emission_view = make_1x1_white("Pack parity emission");
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
+        let group0 = crate::gfx::terrain_group(
+            &device,
+            "Pack parity group0",
+            &g0_layout,
+            &globals_buf,
+            &sprite_views,
+            &sampler,
+            &lightmap_view,
+            &sampler,
+            &emission_view,
+        );
+
+        let uv_max = UV_STEPS as u16;
+        let make_tile_quads = |layer: u16, color: u32| -> Vec<TerrainVertex> {
+            let mut verts = Vec::with_capacity(16 * 4);
+            for gx in 0..4 {
+                for gz in 0..4 {
+                    let x = gx as f32;
+                    let z = gz as f32;
+                    let v = |dx, dz, u, vv| TerrainVertex {
+                        pos: [x + dx, 2.0, z + dz],
+                        uv: [u, vv],
+                        layer,
+                        light: 0xF0F0,
+                        color,
+                    };
+                    verts.extend_from_slice(&[
+                        v(0.0, 0.0, 0, 0),
+                        v(0.0, 1.0, 0, uv_max),
+                        v(1.0, 1.0, uv_max, uv_max),
+                        v(1.0, 0.0, uv_max, 0),
+                    ]);
+                }
+            }
+            verts
+        };
+
+        // Tile A: packed opaque cube quads (slot 0)
+        let mut tile_a_solid = make_tile_quads(OPAQUE_LAYER, 0xFF33_66CC);
+        let mut tile_a_tints = vec![0xCC_6633; 16];
+        let tile_a_sides = crate::mesher::sort_tinted(&mut tile_a_solid, &mut tile_a_tints);
+        let tile_a_packed = layout(&tile_a_solid, &tile_a_tints);
+        let tile_a_meshlets = build_section_meshlets(&tile_a_sides, &tile_a_solid, &tile_a_packed);
+
+        // Tile B: packed cutout quads with RECT (slot 64)
+        let mut tile_b_solid = make_tile_quads(1, 0xFF22_CC55);
+        tile_b_solid.truncate(15 * 4);
+        let rect_cutout = |x, z, u, vv, light| TerrainVertex {
+            pos: [x, 2.5, z],
+            uv: [u, vv],
+            layer: 1,
+            light,
+            color: 0xFF88_EE44,
+        };
+        tile_b_solid.extend_from_slice(&[
+            rect_cutout(0.25, 0.125, 0, 0, 0xF4D8),
+            rect_cutout(0.25, 0.875, 0, uv_max, 0xE4C8),
+            rect_cutout(0.75, 0.875, uv_max, uv_max, 0xD4B8),
+            rect_cutout(0.75, 0.125, uv_max, 0, 0xC4A8),
+        ]);
+        let mut tile_b_tints = vec![0x55_CC22; 16];
+        let tile_b_sides = crate::mesher::sort_tinted(&mut tile_b_solid, &mut tile_b_tints);
+        let tile_b_packed = layout(&tile_b_solid, &tile_b_tints);
+        let tile_b_meshlets = build_section_meshlets(&tile_b_sides, &tile_b_solid, &tile_b_packed);
+
+        // Tile C: packed cube + RECT + FULL spilled quad (slot 128)
+        let mut tile_c_solid = Vec::with_capacity(10 * 4);
+        for gx in 0..2 {
+            for gz in 0..4 {
+                let x = gx as f32;
+                let z = gz as f32;
+                let v = |dx, dz| TerrainVertex {
+                    pos: [x + dx, 2.0, z + dz],
+                    uv: [0, 0],
+                    layer: OPAQUE_LAYER,
+                    light: 0xF0F0,
+                    color: 0xFFEE_4422,
+                };
+                tile_c_solid.extend_from_slice(&[
+                    v(0.0, 0.0),
+                    v(0.0, 1.0),
+                    v(1.0, 1.0),
+                    v(1.0, 0.0),
+                ]);
+            }
+        }
+        let rect_opaque = |x, z, u, vv, light| TerrainVertex {
+            pos: [x, 2.5, z],
+            uv: [u, vv],
+            layer: OPAQUE_LAYER,
+            light,
+            color: 0xFF33_99CC,
+        };
+        tile_c_solid.extend_from_slice(&[
+            rect_opaque(0.25, 0.125, 0, 0, 0xF4D8),
+            rect_opaque(0.25, 0.875, 0, uv_max, 0xE4C8),
+            rect_opaque(0.75, 0.875, uv_max, uv_max, 0xD4B8),
+            rect_opaque(0.75, 0.125, uv_max, 0, 0xC4A8),
+        ]);
+        let spill_v = |x, z| TerrainVertex {
+            pos: [x, 2.25, z],
+            uv: [0, 0],
+            layer: OPAQUE_LAYER,
+            light: 0xF0F0,
+            color: 0xFFFF_4040,
+        };
+        tile_c_solid.extend_from_slice(&[
+            spill_v(2.0, 0.0),
+            spill_v(2.0, 4.0),
+            spill_v(4.0, 4.0),
+            spill_v(4.0, 0.0),
+        ]);
+        let mut tile_c_tints = vec![0x22_44EE; 10];
+        let tile_c_sides = crate::mesher::sort_tinted(&mut tile_c_solid, &mut tile_c_tints);
+        let tile_c_packed = layout(&tile_c_solid, &tile_c_tints);
+        assert!(
+            tile_c_packed.iter().any(|w| w[5] == FULL),
+            "tile C must contain a FULL spilled packed quad"
+        );
+        let tile_c_meshlets = build_section_meshlets(&tile_c_sides, &tile_c_solid, &tile_c_packed);
+
+        // Tile D: unpacked / wide `TerrainVertex` quads (vertex_base = 256, block 4)
+        let mut tile_d_solid = make_tile_quads(OPAQUE_LAYER, 0xFF44_DDDD);
+        let mut tile_d_tints = vec![0xDD_DD44; 16];
+        let tile_d_sides = crate::mesher::sort_tinted(&mut tile_d_solid, &mut tile_d_tints);
+        let tile_d_meshlets = build_section_meshlets(&tile_d_sides, &tile_d_solid, &[]);
+
+        let mut p0_arena = vec![[0u32; 6]; 384];
+        p0_arena[..tile_a_packed.len()].copy_from_slice(&tile_a_packed);
+        p0_arena[64..64 + tile_b_packed.len()].copy_from_slice(&tile_b_packed);
+        p0_arena[128..128 + tile_c_packed.len()].copy_from_slice(&tile_c_packed);
+        let tile_d_words: &[[u32; 6]] = bytemuck::cast_slice(&tile_d_solid);
+        p0_arena[256..256 + tile_d_words.len()].copy_from_slice(tile_d_words);
+
+        let p0_block_slots: [u32; 16] = [1, 2, 3, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let step = 1.0 / UV_STEPS;
+        let origins: [[f32; 4]; 5] = [
+            [0.0, 0.0, 0.0, 0.0],
+            [-8.0, -10.0, -8.0, step],
+            [-4.0, -10.0, -8.0, step],
+            [0.0, -10.0, -8.0, step],
+            [4.0, -10.0, -8.0, step],
+        ];
+        let origins_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Pack parity origins"),
+            size: std::mem::size_of_val(&origins) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&origins_buf, 0, bytemuck::cast_slice(&origins));
+
+        let arena_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Pack parity arena"),
+            size: (p0_arena.len() * 24) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&arena_buf, 0, bytemuck::cast_slice(&p0_arena));
+        let blocks_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Pack parity blocks"),
+            size: (p0_block_slots.len() * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&blocks_buf, 0, bytemuck::cast_slice(&p0_block_slots));
+        let page0_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("Pack parity page 0"),
+            layout: &g1_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: blocks_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: origins_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: crate::gfx::flat::ARENA_BINDING,
+                    resource: arena_buf.as_entire_binding(),
+                },
+            ],
+        });
+
+        // Register all 4 sections into the MeshSectionStore.
+        store.insert_section(0, PACKED_BASE, &tile_a_meshlets);
+        store.insert_section(0, PACKED_BASE + 64 * 4, &tile_b_meshlets);
+        store.insert_section(0, PACKED_BASE + 128 * 4, &tile_c_meshlets);
+        store.insert_section(0, 256, &tile_d_meshlets);
+
+        const W: u32 = 128;
+        const H: u32 = 128;
+        let size = wgpu::Extent3d {
+            width: W,
+            height: H,
+            depth_or_array_layers: 1,
+        };
+        let make_rt = |label: &str, format: wgpu::TextureFormat| {
+            let tex = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&Default::default());
+            (tex, view)
+        };
+        let (color_tex, color_view) = make_rt("Pack parity color", color_format);
+        let (surface_tex, surface_view) = make_rt("Pack parity surface", SURFACE_FORMAT);
+        let (depth_tex, depth_view) = make_rt("Pack parity depth", depth_format);
+
+        let read_tex_bytes = |tex: &wgpu::Texture, bytes_per_pixel: u32| -> Vec<u8> {
+            let row_bytes = W * bytes_per_pixel;
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("Pack parity readback"),
+                size: u64::from(row_bytes * H),
+                usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let mut enc = device.create_command_encoder(&Default::default());
+            enc.copy_texture_to_buffer(
+                tex.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buf,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row_bytes),
+                        rows_per_image: Some(H),
+                    },
+                },
+                size,
+            );
+            queue.submit([enc.finish()]);
+            let slice = buf.slice(..);
+            let (tx, rx) = std::sync::mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |r| {
+                let _ = tx.send(r);
+            });
+            let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            rx.recv().unwrap().unwrap();
+            let out = slice.get_mapped_range().unwrap().to_vec();
+            buf.unmap();
+            out
+        };
+
+        // 1. Render reference via `horizon_material_vs_section_flat` (+ depth pre-pass).
+        let ref_draws: [(u32, u32); 4] = [
+            (PACKED_BASE, 16),
+            (PACKED_BASE + 64 * 4, 16),
+            (PACKED_BASE + 128 * 4, 10),
+            (256, 16),
+        ];
+        {
+            let mut enc = device.create_command_encoder(&Default::default());
+            {
+                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Pack parity ref"),
+                    color_attachments: &[
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: &surface_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                    ],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rpass.set_bind_group(0, &group0, &[]);
+                rpass.set_bind_group(1, &page0_group, &[]);
+                layers.bind(&mut rpass);
+                rpass.set_index_buffer(index_buf.slice(..), wgpu::IndexFormat::Uint32);
+                if let Some(depth_pipe) = ref_flat_depth {
+                    rpass.set_pipeline(depth_pipe);
+                    for &(vbase, quads) in &ref_draws {
+                        rpass.draw_indexed(0..quads * 6, vbase as i32, 0..1);
+                    }
+                }
+                rpass.set_pipeline(ref_flat_solid);
+                for &(vbase, quads) in &ref_draws {
+                    rpass.draw_indexed(0..quads * 6, vbase as i32, 0..1);
+                }
+            }
+            queue.submit([enc.finish()]);
+        }
+        let ref_color = read_tex_bytes(&color_tex, 4);
+        let ref_depth = read_tex_bytes(&depth_tex, 4);
+        let ref_surface = read_tex_bytes(&surface_tex, 16);
+        let lit_pixels = ref_depth
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|bytes| f32::from_le_bytes(**bytes) != 0.0)
+            .count();
+        assert!(
+            lit_pixels > 500,
+            "reference pack render must cover substantial pixels (got {lit_pixels})"
+        );
+
+        // 2. Render synthesized `@mesh` via `MeshSectionStore` + `pack_mesh`.
+        let mut uploads = crate::gfx::upload::Uploads::new(&device);
+        {
+            let mut enc = device.create_command_encoder(&Default::default());
+            let calls = store
+                .prepare_gpu_cull_pages(
+                    &device,
+                    &mut uploads,
+                    &mut enc,
+                    |p| (p == 0).then_some(&page0_group),
+                    glam::DVec3::ZERO,
+                    planes,
+                    view_proj.to_cols_array_2d(),
+                    [0.0, 0.0, 0.0, 0.0],
+                    [W as f32, H as f32],
+                    false,
+                    false,
+                    None,
+                )
+                .expect("prepare_gpu_cull_frame must succeed");
+            assert!(calls > 0, "expected active mesh pages");
+            {
+                let mut rpass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("Pack parity mesh"),
+                    color_attachments: &[
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                        Some(wgpu::RenderPassColorAttachment {
+                            view: &surface_view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        }),
+                    ],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    ..Default::default()
+                });
+                rpass.set_bind_group(0, &group0, &[]);
+                layers.bind(&mut rpass);
+                let draw_pipe = |pass: &mut wgpu::RenderPass<'_>, pipe: &wgpu::RenderPipeline| {
+                    pass.set_pipeline(pipe);
+                    for pass_kind in [PASS_OPAQUE, PASS_CUTOUT] {
+                        let Some(draw) = store.page_draw(0, pass_kind) else {
+                            continue;
+                        };
+                        pass.set_bind_group(1, &page0_group, &[]);
+                        pass.set_bind_group(2, draw.bind_group, &[draw.uniform_offset]);
+                        pass.draw_mesh_tasks_indirect(draw.indirect_buffer, draw.indirect_offset);
+                    }
+                };
+                if pack_mesh.uses_prepass
+                    && let Some(depth_pipe) = pack_mesh.depth
+                {
+                    draw_pipe(&mut rpass, depth_pipe);
+                }
+                draw_pipe(&mut rpass, pack_mesh.solid);
+            }
+            uploads.finish(&enc);
+            queue.submit([enc.finish()]);
+        }
+        let mesh_color = read_tex_bytes(&color_tex, 4);
+        let mesh_depth = read_tex_bytes(&depth_tex, 4);
+        let mesh_surface = read_tex_bytes(&surface_tex, 16);
+
+        assert_eq!(
+            mesh_color, ref_color,
+            "pack material @mesh color target must match flat vertex reference pixel-for-pixel"
+        );
+        assert_eq!(
+            mesh_depth, ref_depth,
+            "pack material @mesh depth target must match flat vertex reference pixel-for-pixel"
+        );
+        assert_eq!(
+            mesh_surface, ref_surface,
+            "pack material @mesh surface (Rgba32Uint) target must match flat vertex reference pixel-for-pixel"
         );
     }
 }

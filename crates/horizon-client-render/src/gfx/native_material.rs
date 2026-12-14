@@ -15,6 +15,7 @@ use super::external::{DisplacementPrepare, Near, TerrainLayers};
 use super::native_post::kept::StageReads;
 use super::native_post::trace::{TerrainTrace, TraceShape, Traced};
 use super::native_post::{NativeFrame, NativePost, present_constants};
+use super::surface_setup::mesh_shader;
 use super::wgsl_prefix::{TERRAIN, prefixed, section};
 
 const PREFIX: &str = "horizon_terrain_";
@@ -350,6 +351,100 @@ const DISPLACED_ENTRIES: &str = "
 }
 ";
 
+/// Conservative per-vertex output-memory footprint of `HorizonMaterialOut` (15 varyings + clip
+/// position at 16-byte slot alignment = 256 bytes/vertex). Used with
+/// `MeshShaderConfig::fits_output` so 8- and 16-quad slices fit the 32 KiB `EXT_mesh_shader`
+/// guaranteed minimum while 32-quad slices cleanly skip building pack mesh pipelines.
+pub const HORIZON_MATERIAL_WIRE_BYTES: u32 = 256;
+
+/// Renderer-owned direct `@mesh` entry point appended ONLY to the separate mesh-variant shader
+/// module of a v0.2 `[material]` stage (leaving the legacy vertex/fragment module byte-identical).
+///
+/// Uses 1 lane per vertex (`@workgroup_size($MESH_WG_SIZE)` where `$MESH_WG_SIZE = slice_quads * 4`)
+/// and calls the exact same `horizon_terrain_section_corner` -> `horizon_material_corner` path as
+/// `horizon_material_vs_section_flat` for bit-exact parity across packed, wide, and spill quads.
+const MESH_ENTRIES: &str = "
+@group(2) @binding(0) var<storage, read> horizon_mesh_active_slices: array<vec4<u32>>;
+@group(2) @binding(1) var<uniform> horizon_mesh_draw: vec4<u32>;
+@group(2) @binding(2) var<storage, read> horizon_mesh_draw_meta: array<u32>;
+
+struct horizon_MaterialMeshPrimitive {
+    @builtin(triangle_indices) indices: vec3<u32>,
+}
+
+struct horizon_MaterialMeshOutput {
+    @builtin(vertex_count) vertex_count: u32,
+    @builtin(primitive_count) primitive_count: u32,
+    @builtin(vertices) vertices: array<HorizonMaterialOut, $MAX_VERTICES>,
+    @builtin(primitives) primitives: array<horizon_MaterialMeshPrimitive, $MAX_PRIMITIVES>,
+}
+var<workgroup> horizon_mesh_out: horizon_MaterialMeshOutput;
+
+fn horizon_mesh_slice_meta(wg: vec3<u32>) -> vec3<u32> {
+    let is_cutout = horizon_mesh_draw.x == 2u;
+    let total_slices = select(horizon_mesh_draw_meta[3], horizon_mesh_draw_meta[7], is_cutout);
+    let wg_stride = select(horizon_mesh_draw_meta[8], horizon_mesh_draw_meta[9], is_cutout);
+    let slice_base = select(0u, horizon_mesh_draw_meta[10], is_cutout);
+    let local_slice = wg.y * wg_stride + wg.x;
+    return vec3<u32>(local_slice, total_slices, slice_base);
+}
+
+@mesh(horizon_mesh_out) @workgroup_size($MESH_WG_SIZE)
+fn horizon_material_ms(
+    @builtin(local_invocation_index) lane: u32,
+    @builtin(workgroup_id) wg: vec3<u32>,
+) {
+    let sm = horizon_mesh_slice_meta(wg);
+    if sm.x >= sm.y {
+        if lane == 0u {
+            horizon_mesh_out.vertex_count = 0u;
+            horizon_mesh_out.primitive_count = 0u;
+        }
+        return;
+    }
+
+    let slice = horizon_mesh_active_slices[sm.z + sm.x];
+    let base_vertex = slice.x;
+    let quad_count = slice.y;
+    let vertex_count = quad_count * 4u;
+    if lane == 0u {
+        horizon_mesh_out.vertex_count = vertex_count;
+        horizon_mesh_out.primitive_count = quad_count * 2u;
+    }
+
+    if lane < vertex_count {
+        let v = base_vertex + lane;
+        let s = horizon_terrain_section_corner(v);
+        horizon_mesh_out.vertices[lane] = horizon_material_corner(s, v, horizon_corner_origin(s));
+    }
+
+    if lane < quad_count {
+        let v_out = lane * 4u;
+        let p_out = lane * 2u;
+        horizon_mesh_out.primitives[p_out].indices = vec3<u32>(v_out, v_out + 1u, v_out + 2u);
+        horizon_mesh_out.primitives[p_out + 1u].indices = vec3<u32>(v_out, v_out + 2u, v_out + 3u);
+    }
+}
+";
+
+fn mesh_entries(config: mesh_shader::MeshShaderConfig) -> String {
+    let max_vertices = config.max_vertices();
+    let max_primitives = config.max_primitives();
+    MESH_ENTRIES
+        .replace("$MAX_VERTICES", &max_vertices.to_string())
+        .replace("$MAX_PRIMITIVES", &max_primitives.to_string())
+        .replace("$MESH_WG_SIZE", &max_vertices.to_string())
+}
+
+/// What a material stage's direct mesh-shader pipelines are built against: the store's slice
+/// geometry, hardware output-memory budget, and per-page group 2 bind group layout.
+#[derive(Clone)]
+pub struct MeshShape {
+    pub config: mesh_shader::MeshShaderConfig,
+    pub max_mesh_output_memory_size: u32,
+    pub page_bind_group_layout: wgpu::BindGroupLayout,
+}
+
 /// What the material's displaced pipeline is built against: `[displacement]`'s values and
 /// its group 1.
 pub struct DisplacedShape<'a> {
@@ -393,6 +488,15 @@ pub struct TerrainShape<'a> {
     pub pbr: Option<&'a [wgpu::Texture; 2]>,
     /// The arenas' quad looks' group (`looks`), while sections carry them (`looks::wanted`).
     pub looks: Option<&'a wgpu::BindGroupLayout>,
+    /// The direct mesh-shader store's shape, when the renderer has a `MeshTerrain`.
+    pub mesh: Option<&'a MeshShape>,
+}
+
+/// The pack's direct mesh-shader solid terrain pipelines (`MaterialPipelines::mesh`).
+pub struct MaterialMeshPipelines {
+    pub solid: wgpu::RenderPipeline,
+    pub depth: Option<wgpu::RenderPipeline>,
+    pub uses_prepass: bool,
 }
 
 /// The pack's terrain pipelines: solid (with the cutout test) and translucent, for the
@@ -410,6 +514,10 @@ pub struct MaterialPipelines {
     /// and `msaa`'s then test depth equal to what it wrote and don't write it themselves, so
     /// the material shades each pixel once, not once a layer of terrain behind it.
     pub depth: Option<DepthPipelines>,
+    /// Direct mesh-shader solid terrain pipelines, built when `TerrainShape::mesh` is `Some`,
+    /// the pack has no `[vertex]` stage, no `looks`, no `[displacement]`, and fits the mesh
+    /// output budget.
+    pub mesh: Option<MaterialMeshPipelines>,
 }
 
 /// The depth pre-pass of a material's solid terrain (`MaterialPipelines::depth`): the solid
@@ -675,6 +783,29 @@ fn shader_source(
 /// `lit_tint`.
 type Inputs = (bool, bool, bool, bool, bool);
 
+/// The separate direct mesh-shader variant of a material stage's WGSL source: prefixes
+/// `enable wgpu_mesh_shader;` and appends `MESH_ENTRIES` while leaving `shader_source`
+/// byte-identical for the legacy vertex/fragment module.
+fn mesh_shader_source(
+    source: &str,
+    tags: &[(u32, u32)],
+    materials: &[(u32, u32)],
+    inputs: Inputs,
+    linear: bool,
+    config: mesh_shader::MeshShaderConfig,
+    invariant: bool,
+) -> String {
+    let mut base = shader_source(source, tags, materials, inputs, linear);
+    if !invariant {
+        base = base.replacen(
+            "@builtin(position) @invariant clip: vec4<f32>,",
+            "@builtin(position) clip: vec4<f32>,",
+            1,
+        );
+    }
+    format!("enable wgpu_mesh_shader;\n{base}{}", mesh_entries(config))
+}
+
 /// The material's naga module from the stage's `source` (`CheckedStage::source` or
 /// `scene_source`), its errors in the stage's `file`.
 fn module(
@@ -763,6 +894,16 @@ impl NativeMaterial {
         self.scene.as_ref()?.trace(queue, scene)
     }
 
+    /// Whether this material stage built valid direct mesh-shader pipelines (including against
+    /// the ray-traced scene when it has one).
+    pub(super) fn has_mesh(&self) -> bool {
+        self.pipelines.mesh.is_some()
+            && self
+                .scene
+                .as_ref()
+                .is_none_or(|t| t.pipelines().mesh.is_some())
+    }
+
     /// The pipelines and group 3 the terrain draws with this frame: against the scene where
     /// it traces, else the ones whose `trace` misses with the frame's own `group`, or with the
     /// kept resources it reads, this frame's version `parity`.
@@ -793,18 +934,20 @@ impl NativeMaterial {
         linear: bool,
     ) -> Result<MaterialPipelines, String> {
         let source = &(source.to_owned() + super::looks::wgsl(shape.looks.is_some()));
+        let inputs = (
+            vertex,
+            displaced.is_some(),
+            stage.shaded_tint(),
+            stage.light_source(),
+            stage.lit_tint(),
+        );
+        let linear_frame = linear;
         let module = module(
             (source, &stage.file),
             shape.sprite_tags,
             shape.sprite_materials,
-            (
-                vertex,
-                displaced.is_some(),
-                stage.shaded_tint(),
-                stage.light_source(),
-                stage.lit_tint(),
-            ),
-            linear,
+            inputs,
+            linear_frame,
         )?;
         let mut constants = present_constants(&module, constants);
         let sprite_names = [
@@ -1056,6 +1199,14 @@ impl NativeMaterial {
                 (solid, translucent, flat, msaa, displaced, depth)
             })
             .map_err(|e| format!("{}: {e}", stage.file))?;
+        let mesh = Self::mesh_pipelines(
+            device,
+            shape,
+            frame_group,
+            (stage, source, inputs, linear_frame),
+            &constants,
+            (vertex, displaced.is_some(), writes_surface, depth.is_some()),
+        );
         Ok(MaterialPipelines {
             solid,
             translucent,
@@ -1063,7 +1214,169 @@ impl NativeMaterial {
             msaa,
             displaced,
             depth,
+            mesh,
         })
+    }
+
+    /// Builds the optional direct mesh-shader pipelines for a v0.2 `[material]` stage (without
+    /// `[vertex]`, `looks`, or `[displacement]`). Wrapped in `wgpu::ErrorScope` so any Naga or
+    /// driver rejection leaves `mesh: None` without ever failing pack load.
+    fn mesh_pipelines(
+        device: &wgpu::Device,
+        shape: &TerrainShape<'_>,
+        frame_group: &wgpu::BindGroupLayout,
+        (stage, source, inputs, linear): (&CheckedStage, &str, Inputs, bool),
+        constants: &[(&str, f64)],
+        (vertex, has_displaced, writes_surface, prepass): (bool, bool, bool, bool),
+    ) -> Option<MaterialMeshPipelines> {
+        let mesh_shape = shape.mesh?;
+        let flat_layout = shape.flat?;
+        if vertex || has_displaced || shape.looks.is_some() {
+            return None;
+        }
+        let limits = device.limits();
+        let wg_size = mesh_shape.config.max_vertices();
+        let fits_limits = wg_size <= limits.max_mesh_invocations_per_workgroup
+            && (limits.max_mesh_invocations_per_dimension == 0
+                || wg_size <= limits.max_mesh_invocations_per_dimension)
+            && mesh_shape.config.max_vertices() <= limits.max_mesh_output_vertices
+            && mesh_shape.config.max_primitives() <= limits.max_mesh_output_primitives
+            && mesh_shape.config.fits_output(
+                HORIZON_MATERIAL_WIRE_BYTES,
+                mesh_shape.max_mesh_output_memory_size,
+            );
+        if !fits_limits {
+            return None;
+        }
+
+        let mut groups: [Option<&wgpu::BindGroupLayout>; GROUP as usize + 1] = Default::default();
+        groups[0] = Some(shape.globals);
+        groups[1] = Some(flat_layout);
+        groups[2] = Some(&mesh_shape.page_bind_group_layout);
+        groups[GROUP as usize] = Some(frame_group);
+        let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("Native shader pack terrain mesh"),
+            bind_group_layouts: &groups,
+            ..Default::default()
+        });
+
+        let try_build = |with_prepass: bool,
+                         invariant: bool|
+         -> Result<MaterialMeshPipelines, String> {
+            let text = mesh_shader_source(
+                source,
+                shape.sprite_tags,
+                shape.sprite_materials,
+                inputs,
+                linear,
+                mesh_shape.config,
+                invariant,
+            );
+            let parsed = naga::front::wgsl::parse_str(&text)
+                .map_err(|e| format!("WGSL parse failed: {}", e.emit_to_string(&text)))?;
+            let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+            let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(&super::dx12_compiler::module_label(&format!(
+                    "{} (mesh)",
+                    stage.label
+                ))),
+                source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(parsed)),
+            });
+            let make = |fragment: &str, depth_compare: wgpu::CompareFunction, depth_write: bool| {
+                let writes = if fragment == "horizon_material_fs_depth" {
+                    wgpu::ColorWrites::empty()
+                } else {
+                    wgpu::ColorWrites::ALL
+                };
+                let targets = [
+                    Some(wgpu::ColorTargetState {
+                        format: shape.format,
+                        blend: None,
+                        write_mask: writes,
+                    }),
+                    Some(wgpu::ColorTargetState {
+                        format: SURFACE_FORMAT,
+                        blend: None,
+                        write_mask: writes,
+                    }),
+                ];
+                mesh_shader::create_mesh_terrain_pipeline_with(
+                    device,
+                    Some(&stage.label),
+                    Some(&mesh_layout),
+                    &module,
+                    "horizon_material_ms",
+                    fragment,
+                    if writes_surface {
+                        &targets
+                    } else {
+                        &targets[..1]
+                    },
+                    Some(wgpu::TextureFormat::Depth32Float),
+                    depth_compare,
+                    depth_write,
+                    Default::default(),
+                    constants,
+                    None,
+                )
+            };
+            let built = if with_prepass {
+                let depth = make(
+                    "horizon_material_fs_depth",
+                    wgpu::CompareFunction::GreaterEqual,
+                    true,
+                );
+                let solid = make(
+                    "horizon_material_fs_solid",
+                    wgpu::CompareFunction::Equal,
+                    false,
+                );
+                MaterialMeshPipelines {
+                    solid,
+                    depth: Some(depth),
+                    uses_prepass: true,
+                }
+            } else {
+                let solid = make(
+                    "horizon_material_fs_solid",
+                    wgpu::CompareFunction::GreaterEqual,
+                    true,
+                );
+                MaterialMeshPipelines {
+                    solid,
+                    depth: None,
+                    uses_prepass: false,
+                }
+            };
+            let internal_err = pollster::block_on(internal.pop());
+            if let Some(e) = internal_err.or(pollster::block_on(validation.pop())) {
+                return Err(e.to_string());
+            }
+            Ok(built)
+        };
+
+        if prepass {
+            match try_build(true, true) {
+                Ok(built) => return Some(built),
+                Err(e) => {
+                    log::warn!(
+                        "{}: mesh pre-pass with @invariant refused, falling back to single-pass mesh ({e})",
+                        stage.file
+                    );
+                }
+            }
+        }
+        match try_build(false, false) {
+            Ok(built) => Some(built),
+            Err(e) => {
+                log::warn!(
+                    "{}: direct mesh terrain pipelines refused, falling back to flat ({e})",
+                    stage.file
+                );
+                None
+            }
+        }
     }
 }
 
@@ -1124,6 +1437,14 @@ impl super::native_pack::NativePack {
             solid: &pipelines.solid,
             translucent: &pipelines.translucent,
             flat: pipelines.flat.as_ref(),
+            mesh: pipelines
+                .mesh
+                .as_ref()
+                .map(|mesh| super::external::MeshLayers {
+                    solid: &mesh.solid,
+                    depth: mesh.depth.as_ref(),
+                    uses_prepass: mesh.uses_prepass,
+                }),
             displaced: (pipelines.displaced.as_ref()).filter(|_| self.displacement.is_some()),
             msaa: pipelines.msaa.as_ref(),
             depth: pipelines
@@ -2736,5 +3057,206 @@ struct TestOut {{
         }
         // Past the stacked arrays: the defaults, a flat normal and no specular.
         assert_eq!((byte(read[4]), byte(read[9])), (128, 0));
+    }
+
+    #[test]
+    fn mesh_output_budget_fits_8_and_16_quads_and_skips_32_quads() {
+        const BUDGET_32K: u32 = 32 * 1024;
+        assert!(
+            mesh_shader::MeshShaderConfig::new(8)
+                .fits_output(HORIZON_MATERIAL_WIRE_BYTES, BUDGET_32K)
+        );
+        assert!(
+            mesh_shader::MeshShaderConfig::new(16)
+                .fits_output(HORIZON_MATERIAL_WIRE_BYTES, BUDGET_32K)
+        );
+        assert!(
+            !mesh_shader::MeshShaderConfig::new(32)
+                .fits_output(HORIZON_MATERIAL_WIRE_BYTES, BUDGET_32K)
+        );
+    }
+
+    #[test]
+    fn mesh_variant_validates_for_example_packs_and_minimal_fixture() {
+        use horizon_shader_api::{Pack, StageKind, check};
+        use std::collections::BTreeMap;
+
+        let validate = |label: &str, wgsl: &str| {
+            let parsed = naga::front::wgsl::parse_str(wgsl).unwrap_or_else(|e| {
+                panic!("{label} WGSL parse failed:\n{}", e.emit_to_string(wgsl))
+            });
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&parsed)
+            .unwrap_or_else(|e| panic!("{label} naga validation failed: {e}"));
+            assert!(
+                parsed
+                    .entry_points
+                    .iter()
+                    .any(|ep| ep.stage == naga::ShaderStage::Mesh
+                        && ep.name == "horizon_material_ms"),
+                "{label}: missing horizon_material_ms mesh entry point"
+            );
+            assert!(
+                parsed
+                    .entry_points
+                    .iter()
+                    .any(|ep| ep.stage == naga::ShaderStage::Fragment
+                        && ep.name == "horizon_material_fs_solid"),
+                "{label}: missing horizon_material_fs_solid fragment entry point"
+            );
+        };
+
+        // 1. Minimal [material] fixture (no [vertex], no looks).
+        let mut files = BTreeMap::new();
+        files.insert(
+            horizon_shader_api::MANIFEST.to_owned(),
+            b"schema = 1\nid = \"minimal_mesh\"\nname = \"Minimal Mesh\"\nversion = \"1.0.0\"\napi = \"0.2\"\n[material]\nfile = \"mat.wgsl\"\n".to_vec(),
+        );
+        files.insert(
+            "mat.wgsl".to_owned(),
+            b"fn material(input: MaterialInput) -> Surface {\n    set_surface(input.normal, 0.25, 0.5);\n    return Surface(vec4(input.albedo.rgb * input.tint.rgb, input.albedo.a));\n}\n"
+                .to_vec(),
+        );
+        let minimal_report = check(&Pack::from_files(files).unwrap()).unwrap();
+        let minimal_stage = minimal_report
+            .stages
+            .iter()
+            .find(|s| s.kind == StageKind::Material)
+            .unwrap();
+        let minimal_source = minimal_stage.source.clone() + crate::gfx::looks::NO_LOOK_WGSL;
+        let minimal_inputs = (
+            false,
+            false,
+            minimal_stage.shaded_tint(),
+            minimal_stage.light_source(),
+            minimal_stage.lit_tint(),
+        );
+        // Legacy shader_source must remain untouched (no wgpu_mesh_shader enable or mesh entry).
+        let legacy = shader_source(&minimal_source, &[], &[], minimal_inputs, false);
+        assert!(!legacy.contains("enable wgpu_mesh_shader"));
+        assert!(!legacy.contains("horizon_material_ms"));
+
+        for slice_quads in [8u32, 16u32] {
+            let cfg = mesh_shader::MeshShaderConfig::new(slice_quads);
+            let wgsl =
+                mesh_shader_source(&minimal_source, &[], &[], minimal_inputs, false, cfg, false);
+            validate(&format!("minimal_fixture_{slice_quads}q"), &wgsl);
+        }
+
+        // 2. Every example pack in crates/horizon-shader-api/packs/* that has [material].
+        let packs_dir = std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../horizon-shader-api/packs"
+        ));
+        let mut validated_packs = Vec::new();
+        for entry in std::fs::read_dir(packs_dir).unwrap() {
+            let path = entry.unwrap().path();
+            if !path.is_dir() {
+                continue;
+            }
+            let pack_name = path.file_name().unwrap().to_string_lossy().into_owned();
+            let pack = Pack::read(&path)
+                .unwrap_or_else(|e| panic!("failed to read example pack {pack_name}: {e}"));
+            let report = check(&pack)
+                .unwrap_or_else(|e| panic!("failed to check example pack {pack_name}: {e:?}"));
+            let Some(stage) = report.stages.iter().find(|s| s.kind == StageKind::Material) else {
+                continue;
+            };
+            let has_vertex = report.manifest.vertex.is_some();
+            if has_vertex {
+                continue;
+            }
+            let inputs = (
+                false,
+                false,
+                stage.shaded_tint(),
+                stage.light_source(),
+                stage.lit_tint(),
+            );
+            let cfg = mesh_shader::MeshShaderConfig::new(16);
+            let base_src = stage.source.clone() + crate::gfx::looks::NO_LOOK_WGSL;
+            let wgsl = mesh_shader_source(&base_src, &[], &[], inputs, false, cfg, false);
+            validate(&format!("{pack_name}_material_mesh"), &wgsl);
+            if let Some(scene_src) = &stage.scene_source {
+                let scene_full = scene_src.clone() + crate::gfx::looks::NO_LOOK_WGSL;
+                let scene_wgsl =
+                    mesh_shader_source(&scene_full, &[], &[], inputs, false, cfg, false);
+                validate(&format!("{pack_name}_material_scene_mesh"), &scene_wgsl);
+            }
+            validated_packs.push(pack_name);
+        }
+        assert!(
+            validated_packs.iter().any(|p| p == "horizon_hdr"),
+            "expected horizon_hdr example pack to be validated, got {validated_packs:?}"
+        );
+        eprintln!("validated mesh variant for example packs: {validated_packs:?}");
+    }
+
+    #[test]
+    fn mesh_variant_invariant_support_probe() {
+        use horizon_shader_api::{Pack, StageKind, check};
+        use std::collections::BTreeMap;
+
+        let mut files = BTreeMap::new();
+        files.insert(
+            horizon_shader_api::MANIFEST.to_owned(),
+            b"schema = 1\nid = \"invariant_probe\"\nname = \"Invariant Probe\"\nversion = \"1.0.0\"\napi = \"0.2\"\n[material]\nfile = \"mat.wgsl\"\n".to_vec(),
+        );
+        files.insert(
+            "mat.wgsl".to_owned(),
+            b"fn material(input: MaterialInput) -> Surface {\n    return Surface(input.albedo);\n}\n"
+                .to_vec(),
+        );
+        let report = check(&Pack::from_files(files).unwrap()).unwrap();
+        let stage = report
+            .stages
+            .iter()
+            .find(|s| s.kind == StageKind::Material)
+            .unwrap();
+        let src = stage.source.clone() + crate::gfx::looks::NO_LOOK_WGSL;
+        let cfg = mesh_shader::MeshShaderConfig::new(16);
+        let wgsl_inv = mesh_shader_source(
+            &src,
+            &[],
+            &[],
+            (false, false, false, false, false),
+            false,
+            cfg,
+            true,
+        );
+        let parsed_inv = naga::front::wgsl::parse_str(&wgsl_inv).unwrap();
+        let naga_inv = naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&parsed_inv);
+        eprintln!(
+            "Naga validation with @invariant on mesh output: {:?}",
+            naga_inv.is_ok()
+        );
+        if let Err(ref e) = naga_inv {
+            eprintln!("Naga @invariant error: {e}");
+        }
+
+        // Also validate without @invariant (must always succeed).
+        let wgsl_no_inv = mesh_shader_source(
+            &src,
+            &[],
+            &[],
+            (false, false, false, false, false),
+            false,
+            cfg,
+            false,
+        );
+        let parsed_no_inv = naga::front::wgsl::parse_str(&wgsl_no_inv).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&parsed_no_inv)
+        .expect("mesh variant without @invariant must validate in Naga");
     }
 }
