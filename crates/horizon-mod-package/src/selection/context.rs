@@ -149,7 +149,21 @@ impl LaunchArguments {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--dedicated" => {
-                    rest.push(Argument::Dedicated(args.collect()));
+                    let mut server = Vec::new();
+                    while let Some(arg) = args.next() {
+                        match arg.as_str() {
+                            "--game-dir" | "--gameDir" => {
+                                let value = args.next().ok_or_else(|| MissingValue(arg.clone()))?;
+                                context.game_dir = cwd.join(value);
+                            }
+                            "--resources" => {
+                                let value = args.next().ok_or_else(|| MissingValue(arg.clone()))?;
+                                rest.push(Argument::Value(arg, value));
+                            }
+                            _ => server.push(arg),
+                        }
+                    }
+                    rest.push(Argument::Dedicated(server));
                     break;
                 }
                 "--help" | "-h" | "--launch-api" | "--gpu-diag" => {
@@ -336,6 +350,89 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(error.to_string(), "missing value after --dev-mod");
+    }
+
+    #[test]
+    fn dedicated_keeps_game_dir_and_resources_before_and_after_marker() {
+        let before = parse(
+            &[
+                "--game-dir",
+                "before-dir",
+                "--resources",
+                "before-res",
+                "--dedicated",
+                "--nogui",
+                "--port",
+                "25570",
+            ],
+            None,
+        );
+        assert_eq!(before.context.game_dir, Path::new("/start/before-dir"));
+        assert_eq!(
+            before.rest,
+            [
+                Argument::Value("--resources".into(), "before-res".into()),
+                Argument::Dedicated(vec!["--nogui".into(), "--port".into(), "25570".into()]),
+            ]
+        );
+
+        let after = parse(
+            &[
+                "--dedicated",
+                "--nogui",
+                "--game-dir",
+                "server",
+                "--resources",
+                "prepared",
+                "--port",
+                "25570",
+            ],
+            None,
+        );
+        assert_eq!(after.context.game_dir, Path::new("/start/server"));
+        assert_eq!(
+            after.rest,
+            [
+                Argument::Value("--resources".into(), "prepared".into()),
+                Argument::Dedicated(vec!["--nogui".into(), "--port".into(), "25570".into()]),
+            ]
+        );
+
+        let overridden = parse(
+            &[
+                "--game-dir",
+                "first",
+                "--resources",
+                "first-res",
+                "--dedicated",
+                "--gameDir",
+                "second",
+                "--resources",
+                "second-res",
+                "--nogui",
+            ],
+            None,
+        );
+        assert_eq!(overridden.context.game_dir, Path::new("/start/second"));
+        assert_eq!(
+            overridden.rest,
+            [
+                Argument::Value("--resources".into(), "first-res".into()),
+                Argument::Value("--resources".into(), "second-res".into()),
+                Argument::Dedicated(vec!["--nogui".into()]),
+            ]
+        );
+
+        for flag in ["--game-dir", "--gameDir", "--resources"] {
+            let error = LaunchArguments::parse(
+                ["--dedicated", flag].into_iter().map(str::to_owned),
+                Path::new("/start"),
+                Path::new("/default"),
+                None,
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), format!("missing value after {flag}"));
+        }
     }
 
     #[test]
