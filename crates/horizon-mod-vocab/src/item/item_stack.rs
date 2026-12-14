@@ -272,6 +272,34 @@ impl ItemStack {
     pub fn is_damaged(&self) -> bool {
         self.damage.is_some_and(|damage| damage != 0)
     }
+    /// Side: server.
+    /// Wear this stack through the game's own durability logic, as vanilla's
+    /// `ItemStack.hurtAndBreak(amount, level, player, onBreak)` does for a stack
+    /// nobody wears (one passed by value in a hook, or held in a container or block entity):
+    ///
+    /// - enchantments' durability effects apply (`EnchantmentHelper.processDurabilityChange`,
+    ///   such as Unbreaking), drawing from `level`'s random source;
+    /// - a non-damageable or unbreakable item is returned unchanged;
+    /// - reaching max damage breaks one item away, returning `Ok(None)` when the last item breaks;
+    /// - when `player` is `Some`, the player must be live and in `level`: a creative player
+    ///   (infinite materials) takes no wear, and the item durability advancement trigger fires
+    ///   for them;
+    /// - any `ItemPart::damage_item` listener runs during the wear.
+    ///
+    /// Returns the updated stack (or `None` if the last item broke); the caller is responsible
+    /// for writing it back where it lives.
+    /// Refused with [`StackWriteError::Unavailable`] on a client, for a stale level or one other
+    /// than the level in place, or for a `player` who is unavailable or in another level.
+    pub fn hurt_and_break(
+        &self,
+        host: &mut dyn crate::ServerHost,
+        level: crate::LevelRef,
+        amount: i32,
+        player: Option<crate::PlayerRef>,
+    ) -> Result<Option<Self>, StackWriteError> {
+        let backend = crate::backend_mut_of(host).ok_or(StackWriteError::Unavailable)?;
+        backend.item_stack_hurt_and_break(self, level, amount, player)
+    }
     /// Add items. Overflow leaves the stack unchanged; registry maxima are checked on writes.
     pub fn grow(&mut self, count: u32) -> Result<(), StackError> {
         let count = self

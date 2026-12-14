@@ -1,0 +1,3 @@
+# ItemStack::hurt_and_break server durability wear test.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::damage_item_tests::a_mod_wears_a_stack_nobody_holds_as_vanilla_does lib daily resources

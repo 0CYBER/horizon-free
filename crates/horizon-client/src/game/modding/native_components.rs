@@ -441,6 +441,41 @@ impl Game<'_> {
             stack, picked,
         ))
     }
+    /// Wear a detached stack through the game's own durability logic (`ItemStack.hurtAndBreak`).
+    pub(in crate::game) fn item_stack_hurt_and_break(
+        &mut self,
+        stack: &ItemStack,
+        level: mod_api::LevelRef,
+        amount: i32,
+        player: Option<mod_api::PlayerRef>,
+    ) -> Result<Option<ItemStack>, mod_api::StackWriteError> {
+        if !self.level_in_place(level) {
+            return Err(mod_api::StackWriteError::Unavailable);
+        }
+        let Some(player) = player else {
+            let (updated, _) =
+                self.damage_stack_worn(stack, amount, super::durability::Wearer::Nobody);
+            return Ok(updated);
+        };
+        let conn = match self.player_handle_read(player) {
+            Some(super::native_server::PlayerRead::Acting { .. }) => None,
+            Some(super::native_server::PlayerRead::Guest(guest))
+                if guest.dimension == self.dim.id() =>
+            {
+                Some(guest.conn)
+            }
+            _ => return Err(mod_api::StackWriteError::Unavailable),
+        };
+        let (updated, _) = match conn {
+            None => self.damage_stack_worn(stack, amount, super::durability::Wearer::Player),
+            Some(conn) => self
+                .as_guest(conn, |game| {
+                    game.damage_stack_worn(stack, amount, super::durability::Wearer::Player)
+                })
+                .ok_or(mod_api::StackWriteError::Unavailable)?,
+        };
+        Ok(updated)
+    }
     /// Whether an enchantment on `stack` has effect component `effect`, by the world's
     /// enchantment definitions (`EnchantmentHelper.has`), behind
     /// `ItemResource::has_enchantment_effect`, through the opaque backend. API

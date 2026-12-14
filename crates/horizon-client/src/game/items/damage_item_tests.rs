@@ -299,3 +299,86 @@ fn a_part_breaks_a_mobs_glider_now() {
         );
     });
 }
+
+/// `ItemStack::hurt_and_break` wears a stack nobody holds through the game's own
+/// durability logic: Unbreaking, breakage, non-damageable items, optional responsible
+/// player (creative vs survival), and refusal on stale levels, wrong players, or clients.
+#[test]
+#[ignore = "daily"]
+fn a_mod_wears_a_stack_nobody_holds_as_vanilla_does() {
+    use crate::game::api_values::{stack_value, test_snapshot};
+    use crate::game::execution_role::ExecutionRole;
+    use mod_api::{LevelRef, StackWriteError, WorldEpoch};
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        let level = game.level("minecraft:overworld").unwrap();
+
+        // An iron pickaxe takes a point, and its 250th point breaks it away.
+        let pick = test_snapshot(&ItemStack::new("minecraft:iron_pickaxe", 1));
+        let worn = pick
+            .hurt_and_break(game, level, 1, None)
+            .unwrap()
+            .expect("one point leaves the pickaxe intact");
+        assert_eq!(worn.damage(), 1);
+        assert_eq!(worn.hurt_and_break(game, level, 249, None).unwrap(), None);
+
+        // Stone is not damageable and is left as it is.
+        let stone = test_snapshot(&ItemStack::new("minecraft:stone", 4));
+        assert_eq!(
+            stone.hurt_and_break(game, level, 5, None).unwrap(),
+            Some(stone.clone())
+        );
+
+        // Unbreaking III leaves roughly a quarter of 200 single-point wears.
+        game.world.random = horizon_core::random::LevelRandom::for_level(
+            horizon_core::random::LegacyRandom::new(12345),
+        );
+        let mut engine_unbreaking = ItemStack::new("minecraft:iron_pickaxe", 1);
+        engine_unbreaking.enchant("minecraft:unbreaking", 3);
+        let mut unbreaking = test_snapshot(&engine_unbreaking);
+        for _ in 0..200 {
+            unbreaking = unbreaking
+                .hurt_and_break(game, level, 1, None)
+                .unwrap()
+                .expect("200 wears with Unbreaking III should not break an iron pickaxe");
+        }
+        let damage = stack_value(&unbreaking).unwrap().damage;
+        assert!((20..=90).contains(&damage), "{damage}");
+
+        // With a responsible player: creative wears nothing, survival takes the point.
+        let epoch = game.native_lifecycle.epoch().unwrap();
+        let entity = mod_api::EntityRef::new(epoch, game.own_entity_id() as u32);
+        let player = mod_api::__private::game::player_ref(entity, game.native_acting_id());
+        game.creative = true;
+        let unchanged = pick
+            .hurt_and_break(game, level, 1, Some(player))
+            .unwrap()
+            .unwrap();
+        assert_eq!(unchanged.damage(), 0);
+        game.creative = false;
+        let damaged = pick
+            .hurt_and_break(game, level, 1, Some(player))
+            .unwrap()
+            .unwrap();
+        assert_eq!(damaged.damage(), 1);
+
+        // Refusals: stale level, wrong player UUID, and client role.
+        let stale = LevelRef::new(WorldEpoch::new(level.epoch().get() + 1), level.dimension());
+        assert_eq!(
+            pick.hurt_and_break(game, stale, 1, None),
+            Err(StackWriteError::Unavailable)
+        );
+        let wrong_player =
+            mod_api::__private::game::player_ref(entity, game.native_acting_id().wrapping_add(1));
+        assert_eq!(
+            pick.hurt_and_break(game, level, 1, Some(wrong_player)),
+            Err(StackWriteError::Unavailable)
+        );
+        let saved_role = game.options.execution_role;
+        game.options.execution_role = ExecutionRole::Client;
+        assert_eq!(
+            pick.hurt_and_break(game, level, 1, None),
+            Err(StackWriteError::Unavailable)
+        );
+        game.options.execution_role = saved_role;
+    });
+}

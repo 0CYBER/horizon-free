@@ -412,6 +412,16 @@ pub trait ItemsBackendMut {
         power: i32,
         pool: &Identifier,
     ) -> Result<Option<ItemStack>, StackWriteError>;
+    /// Side: server. Wear `stack` through the game's durability logic (enchantments,
+    /// breakage, `ItemPart::damage_item`, and optional responsible player).
+    #[access(WorldOnly)]
+    fn item_stack_hurt_and_break(
+        &mut self,
+        stack: &ItemStack,
+        level: LevelRef,
+        amount: i32,
+        player: Option<PlayerRef>,
+    ) -> Result<Option<ItemStack>, StackWriteError>;
     /// Side: server.
     /// Puts up to `amount` of `resource` into slot `slot` of those `at`'s side reaches, as a hopper
     /// would (`canPlaceItem`, the slot's limit, the same item and components), in transaction

@@ -1,0 +1,3 @@
+ids = ["handle:item::item_stack::ItemStack::hurt_and_break"]
+why = "Adds ItemStack::hurt_and_break so server mods can wear an unequipped stack (in a container, block entity, or held by value) through the game's own enchantment-aware durability logic, including breakage, ItemPart::damage_item, and optional responsible player handling."
+migrate = "Additive. Call stack.hurt_and_break(host, level, amount, player) on the server and write the returned Option<ItemStack> back where the stack lives."
