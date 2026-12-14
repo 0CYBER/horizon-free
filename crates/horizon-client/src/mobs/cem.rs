@@ -678,6 +678,8 @@ fn vanilla_part(model: &str, part: &str) -> String {
             .map(|i| format!("segment{}", i - 1))
             .or_else(|| n("wing").map(|i| format!("layer{}", i - 1))),
         ("endermite", _) => n("body").map(|i| format!("segment{}", i - 1)),
+        // The guardian's whole body hangs off its `head`.
+        ("guardian" | "elder_guardian", "body") => Some("head".into()),
         ("guardian" | "elder_guardian", _) => n("spine")
             .map(|i| format!("spike{}", i - 1))
             .or_else(|| n("tail").map(|i| format!("tail{}", i - 1))),
@@ -691,6 +693,16 @@ fn vanilla_part(model: &str, part: &str) -> String {
                 })
             })
             .map(str::to_owned),
+        ("wolf" | "wolf_armor" | "wolf_collar", "mane") => Some("upper_body".into()),
+        ("salmon" | "salmon_large" | "salmon_small", "fin_back_1") => Some("top_front_fin".into()),
+        ("salmon" | "salmon_large" | "salmon_small", "fin_back_2") => Some("top_back_fin".into()),
+        ("salmon" | "salmon_large" | "salmon_small" | "puffer_fish_small", "tail") => {
+            Some("back_fin".into())
+        }
+        ("puffer_fish_small", "eye_left") => Some("left_eye".into()),
+        ("puffer_fish_small", "eye_right") => Some("right_eye".into()),
+        ("breeze" | "breeze_eyes" | "breeze_wind", "wind_middle") => Some("wind_mid".into()),
+        ("happy_ghast_harness", "body") => Some("harness".into()),
         ("phantom", "left_wing") => Some("left_wing_base".into()),
         ("phantom", "right_wing") => Some("right_wing_base".into()),
         ("phantom", "tail") => Some("tail_base".into()),
@@ -698,15 +710,22 @@ fn vanilla_part(model: &str, part: &str) -> String {
         ("cat" | "ocelot" | "cat_collar", "tail") => Some("tail1".into()),
         ("bat", "outer_right_wing") => Some("right_wing_tip".into()),
         ("bat", "outer_left_wing") => Some("left_wing_tip".into()),
-        ("cod" | "tropical_fish_a" | "tropical_fish_b", "fin_back" | "fin_top") => {
-            Some("top_fin".into())
-        }
+        (
+            "cod"
+            | "tropical_fish_a"
+            | "tropical_fish_b"
+            | "tropical_fish_pattern_a"
+            | "tropical_fish_pattern_b",
+            "fin_back" | "fin_top",
+        ) => Some("top_fin".into()),
         // The big and medium pufferfish have blue fins; the small one has plain `right_fin`s
         // (the fin animation in aquatic.rs).
         ("puffer_fish_big" | "puffer_fish_medium", "fin_right") => Some("right_blue_fin".into()),
         ("puffer_fish_big" | "puffer_fish_medium", "fin_left") => Some("left_blue_fin".into()),
         // 26.3's rabbit: the haunch is the box a CEM file's foot replaces, on a hind leg that
         // holds the thigh (rabbit.rs).
+        ("rabbit", "left_arm") => Some("left_front_leg".into()),
+        ("rabbit", "right_arm") => Some("right_front_leg".into()),
         ("rabbit", "left_foot") => Some("left_haunch".into()),
         ("rabbit", "right_foot") => Some("right_haunch".into()),
         ("rabbit", "left_thigh") => Some("left_hind_leg".into()),
@@ -1133,6 +1152,25 @@ mod tests {
             ("puffer_fish_small", "fin_right", "right_fin"),
             ("rabbit", "left_foot", "left_haunch"),
             ("rabbit", "right_thigh", "right_hind_leg"),
+            // Entity Model Features' `EMFModelMappings`.
+            ("wolf", "mane", "upper_body"),
+            ("wolf_armor", "mane", "upper_body"),
+            ("wolf_collar", "mane", "upper_body"),
+            ("guardian", "body", "head"),
+            ("elder_guardian", "body", "head"),
+            ("salmon", "fin_back_1", "top_front_fin"),
+            ("salmon_large", "fin_back_2", "top_back_fin"),
+            ("salmon_small", "tail", "back_fin"),
+            ("puffer_fish_small", "eye_left", "left_eye"),
+            ("puffer_fish_small", "eye_right", "right_eye"),
+            ("puffer_fish_small", "tail", "back_fin"),
+            ("tropical_fish_pattern_a", "fin_top", "top_fin"),
+            ("tropical_fish_pattern_b", "fin_top", "top_fin"),
+            ("breeze", "wind_middle", "wind_mid"),
+            ("breeze_wind", "wind_middle", "wind_mid"),
+            ("rabbit", "left_arm", "left_front_leg"),
+            ("rabbit", "right_arm", "right_front_leg"),
+            ("happy_ghast_harness", "body", "harness"),
         ] {
             assert_eq!(vanilla_part(model, part), vanilla, "{model} {part}");
         }
@@ -2009,6 +2047,21 @@ mod tests {
             ("strider", "hair_left_top"),
             ("horse", "neck"),
             ("horse", "mouth"),
+            ("wolf", "mane"),
+            ("wolf_armor", "mane"),
+            ("guardian", "body"),
+            ("elder_guardian", "body"),
+            ("salmon", "fin_back_1"),
+            ("salmon_large", "fin_back_2"),
+            ("salmon_small", "tail"),
+            ("puffer_fish_small", "eye_left"),
+            ("puffer_fish_small", "tail"),
+            ("tropical_fish_pattern_a", "fin_top"),
+            ("tropical_fish_pattern_b", "fin_top"),
+            ("breeze", "wind_middle"),
+            ("breeze_wind", "wind_middle"),
+            ("rabbit", "left_arm"),
+            ("happy_ghast_harness", "body"),
         ] {
             let key = layer_key(model);
             let target = vanilla_part(model, part);
