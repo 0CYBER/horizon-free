@@ -1,0 +1,5 @@
+ids = [
+    "handle:BlockStates::map_color_rgba",
+    "method:prelude::ClientViewClientHost::debug_overlay_visible",
+]
+why = "Expose packed map pixel RGBA decoding (`MapColor.getColorFromPackedId`) on `BlockStates` and debug overlay draw visibility (`DebugScreenOverlay.showDebugScreen`) on `ClientHost` (#22816), both additive reads without changing existing hooks or wire layouts."

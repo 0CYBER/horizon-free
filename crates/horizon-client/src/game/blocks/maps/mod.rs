@@ -6,7 +6,7 @@
 //! first-person view and maps in item frames.
 use super::Game;
 use horizon_client::{
-    blocks::{Fluid, MAP_COLORS},
+    blocks::Fluid,
     hud::{HudBatch, MAP_SLOTS, Rect, map_slot_sprite},
     items::ItemStack,
     mesher::Vertex,
@@ -811,14 +811,7 @@ impl Default for Maps {
 }
 /// `MapColor.getColorFromPackedId` as RGBA bytes (NONE is transparent).
 fn packed_rgba(packed: u8) -> [u8; 4] {
-    let id = usize::from(packed >> 2);
-    if id == 0 || id >= MAP_COLORS.len() {
-        return [0; 4];
-    }
-    let modifier = [180u32, 220, 255, 135][usize::from(packed & 3)];
-    let col = MAP_COLORS[id];
-    let ch = |s: u32| ((col >> s & 255) * modifier / 255) as u8;
-    [ch(16), ch(8), ch(0), 255]
+    horizon_client::blocks::map_color_rgba(packed)
 }
 /// `get(DataComponents.MAP_ID)`: the map id any stack carries. Filled maps
 /// (explorer maps included) carry one; a command can give it to any item.

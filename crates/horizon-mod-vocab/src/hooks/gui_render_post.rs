@@ -5,7 +5,8 @@ pub trait Hooks {
     /// debug overlays, the pad cursor and IME. Fires even with F1 or a menu open;
     /// file/world loading and resource-reload overlays do not fire it. The batch
     /// is in GUI pixels. `native_camera` is this frame's world camera (None on
-    /// the panorama). `gui_hidden` is the F1 setting; `focused` is window focus.
+    /// the panorama). `gui_hidden` is the F1 setting; `focused` is window focus;
+    /// `host.debug_overlay_visible()` reports whether the debug overlay is drawing.
     /// A mod decides whether its foreground indicator respects those flags.
     /// Client only; the host is read-only. API @API:gui_render_post@.
     #[notes = r#"## Foreground GUI and client lifecycle

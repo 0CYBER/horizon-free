@@ -10,6 +10,7 @@ A `BlockState` is an API-owned value pairing a `BlockKey` with a block-local can
 | `has_block_entity(state) -> Option<bool>` | `BlockState.hasBlockEntity()` |
 | `block_entity_type(state) -> Option<String>` | The block entity type id a placed block of this state gets (`minecraft:chest`, `minecraft:barrel`, `minecraft:sign`), the factory placement uses; None with no block entity |
 | `map_color(state) -> Option<u8>` | `BlockState.getMapColor`: the `MapColor.id` a map item colours a column by, 0 for none |
+| `map_color_rgba(packed) -> Option<[u8; 4]>` | `MapColor.getColorFromPackedId`: shaded RGBA bytes for a packed map pixel (0 and undefined IDs are `[0, 0, 0, 0]`) |
 | `light_emission(state) -> Option<u8>` | `BlockState.getLightEmission()`: glowstone 15 (a `dynamic_light` block's parts may answer otherwise at a position) |
 | `friction(state) -> Option<f32>` | `Block.getFriction()`: 0.6 for most, ice 0.98 |
 | `speed_factor(state) -> Option<f32>` | `Block.getSpeedFactor()`: 1.0 for most, 0.4 for soul sand and honey |

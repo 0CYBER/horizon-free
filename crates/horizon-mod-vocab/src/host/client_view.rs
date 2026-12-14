@@ -24,6 +24,12 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn native_corner_shown(&self, corner: Corner) -> bool;
     /// Side: client.
+    /// Whether the debug overlay will draw this frame (`DebugScreenOverlay.showDebugScreen`):
+    /// true when any debug entry is enabled (including always-on entries while F3 is off) and
+    /// either the HUD is not hidden or a screen is open.
+    #[access(ClientSetup)]
+    fn debug_overlay_visible(&self) -> bool;
+    /// Side: client.
     /// Select HUD and hand visibility, including after vanilla F1 input handling.
     /// Other first-person hand restrictions and render cancellation still apply.
     #[access(ClientSetup)]

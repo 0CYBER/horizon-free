@@ -150,6 +150,13 @@ impl BlockStates<'_> {
     pub fn map_color(&self, state: BlockState) -> Option<u8> {
         self.backend?.block_state_map_color(state)
     }
+    /// `MapColor.getColorFromPackedId`: decode a packed map pixel (upper 6 bits palette ID,
+    /// lower 2 bits shade) to shaded RGBA bytes, matching vanilla map rendering. Palette ID 0
+    /// (`MapColor.NONE`) and undefined IDs decode to `[0, 0, 0, 0]`. None for a host without
+    /// a game.
+    pub fn map_color_rgba(&self, packed: u8) -> Option<[u8; 4]> {
+        self.backend?.block_state_map_color_rgba(packed)
+    }
     /// The block's property names and legal serialized values. None without resolved tables.
     pub fn definition(&self, block: crate::BlockKey) -> Option<Vec<StateProperty>> {
         self.backend?.block_state_definition(block)
@@ -265,6 +272,7 @@ mod tests {
         assert_eq!(facts.sound(state), None);
         assert_eq!(facts.has_block_entity(state), None);
         assert_eq!(facts.map_color(state), None);
+        assert_eq!(facts.map_color_rgba(4), None);
         assert_eq!(facts.states_of(crate::BlockKey(0)), None);
         assert_eq!(facts.light_emission(state), None);
         assert_eq!(facts.friction(state), None);

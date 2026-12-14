@@ -685,10 +685,12 @@ fn client_heights_take_a_client_host(host: &dyn ClientHost) -> Result<Vec<Option
     host.client_surface_heights(&[(0, 0), (16, -16)], Heightmap::MotionBlocking)
 }
 
-/// Compile-only: a corner HUD asks whether F3 takes its corner.
+/// Compile-only: a corner HUD asks whether F3 takes its corner or whether the debug overlay draws,
+/// and decodes a packed map pixel to shaded RGBA bytes on any host.
 #[allow(dead_code)]
-fn corner_hud_asks_for_its_corner(host: &dyn ClientHost) -> bool {
-    host.native_corner_shown(Corner::TopLeft)
+fn corner_hud_asks_for_its_corner(host: &dyn ClientHost, any: &dyn Host, packed: u8) -> bool {
+    let _: Option<[u8; 4]> = any.block_states().map_color_rgba(packed);
+    host.native_corner_shown(Corner::TopLeft) && !host.debug_overlay_visible()
 }
 
 /// Compile-only: an official extra's port reads its old `horizon-extras.txt` settings.

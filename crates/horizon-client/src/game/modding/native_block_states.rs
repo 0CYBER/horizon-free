@@ -264,6 +264,12 @@ impl Game<'_> {
         self.pack.assets.registry.state(state)?;
         Some(self.res.facts().get(state).map_color)
     }
+    /// `MapColor.getColorFromPackedId`: decode a packed map pixel (upper 6 bits palette ID,
+    /// lower 2 bits shade) to shaded RGBA bytes. Palette ID 0 and undefined IDs decode to
+    /// transparent black.
+    pub(super) fn block_state_map_color_rgba(&self, packed: u8) -> Option<[u8; 4]> {
+        Some(horizon_client::blocks::map_color_rgba(packed))
+    }
     /// The immutable local ordinals of `block`, independent of current world ID order.
     pub(super) fn block_states_of(&self, block: BlockKey) -> Option<BlockStateRange> {
         mod_api::__private::block_state_range(block).ok()
@@ -1083,6 +1089,11 @@ mod facts_tests {
             // MapColor.STONE is id 11 and air has none.
             assert_eq!(facts.map_color(stone), Some(11));
             assert_eq!(facts.map_color(air), Some(0));
+            assert_eq!(
+                facts.map_color_rgba((1 << 2) | 2),
+                Some([127, 178, 56, 255])
+            );
+            assert_eq!(facts.map_color_rgba(0), Some([0, 0, 0, 0]));
             // SoundType.STONE: its break event, at volume and pitch 1.
             let sound = facts.sound(stone).unwrap();
             assert_eq!(&*sound.break_sound, "minecraft:block.stone.break");

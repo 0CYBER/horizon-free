@@ -157,6 +157,12 @@ pub trait BlockStatesBackend {
     #[access(Metadata)]
     fn block_state_map_color(&self, state: BlockState) -> Option<u8>;
     /// Side: both.
+    /// `MapColor.getColorFromPackedId`: decode a packed map pixel (upper 6 bits palette ID,
+    /// lower 2 bits shade) to shaded RGBA bytes, matching vanilla map texture rendering.
+    /// Palette ID 0 (`MapColor.NONE`) and undefined IDs decode to `[0, 0, 0, 0]`.
+    #[access(Metadata)]
+    fn block_state_map_color_rgba(&self, packed: u8) -> Option<[u8; 4]>;
+    /// Side: both.
     /// The states of `block` (`StateDefinition.getPossibleStates`) in immutable local ordinal
     /// order, independent of world numeric IDs. None for unavailable metadata or an unknown block.
     #[access(Metadata)]

@@ -102,6 +102,20 @@ pub const MAP_COLORS: [u32; 62] = [
     9321518, 2430480, 12398641, 9715553, 6035741, 1474182, 3837580, 5647422, 1356933, 6579300,
     14200723, 8365974,
 ];
+/// `MapColor.getColorFromPackedId` as RGBA bytes (`[r, g, b, a]`), matching vanilla
+/// `MapColor.calculateARGBColor`. The upper 6 bits are the palette ID and the lower 2 bits are
+/// the shade index (180, 220, 255, or 135 out of 255). Palette ID 0 (`MapColor.NONE`) and
+/// undefined IDs decode to transparent black `[0, 0, 0, 0]`.
+pub fn map_color_rgba(packed: u8) -> [u8; 4] {
+    let id = usize::from(packed >> 2);
+    if id == 0 || id >= MAP_COLORS.len() {
+        return [0; 4];
+    }
+    let modifier = [180u32, 220, 255, 135][usize::from(packed & 3)];
+    let col = MAP_COLORS[id];
+    let ch = |s: u32| ((col >> s & 255) * modifier / 255) as u8;
+    [ch(16), ch(8), ch(0), 255]
+}
 /// The 12 edges of the unit cube (outline data predating the export).
 pub fn cube_edges() -> Vec<[f64; 6]> {
     let mut edges = Vec::new();
@@ -750,6 +764,40 @@ impl GameplayStateSource for decode::Entry<'_> {
             "break" => self.sound.r#break.id.as_deref().unwrap_or(""),
             "fall" => self.sound.fall.id.as_deref().unwrap_or(""),
             _ => "",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::map_color_rgba;
+
+    #[test]
+    fn map_color_rgba_decodes_palette_and_shades() {
+        // Palette ID 0 (MapColor.NONE): transparent black for all four shades.
+        for shade in 0..4u8 {
+            assert_eq!(map_color_rgba(shade), [0, 0, 0, 0]);
+        }
+        // Palette ID 1 (MapColor.GRASS, 0x7FB238 = 127, 178, 56).
+        assert_eq!(map_color_rgba(1 << 2), [89, 125, 39, 255]);
+        assert_eq!(map_color_rgba((1 << 2) | 1), [109, 153, 48, 255]);
+        assert_eq!(map_color_rgba((1 << 2) | 2), [127, 178, 56, 255]);
+        assert_eq!(map_color_rgba((1 << 2) | 3), [67, 94, 29, 255]);
+        // Palette ID 12 (MapColor.WATER, 0x4040FF = 64, 64, 255).
+        assert_eq!(map_color_rgba(12 << 2), [45, 45, 180, 255]);
+        assert_eq!(map_color_rgba((12 << 2) | 1), [55, 55, 220, 255]);
+        assert_eq!(map_color_rgba((12 << 2) | 2), [64, 64, 255, 255]);
+        assert_eq!(map_color_rgba((12 << 2) | 3), [33, 33, 135, 255]);
+        // Palette ID 61 (MapColor.GLOW_LICHEN, last defined entry, 0x7FA796 = 127, 167, 150).
+        assert_eq!(map_color_rgba(61 << 2), [89, 117, 105, 255]);
+        assert_eq!(map_color_rgba((61 << 2) | 1), [109, 144, 129, 255]);
+        assert_eq!(map_color_rgba((61 << 2) | 2), [127, 167, 150, 255]);
+        assert_eq!(map_color_rgba((61 << 2) | 3), [67, 88, 79, 255]);
+        // Reserved/undefined palette IDs 62 and 63: transparent black for all four shades.
+        for id in [62u8, 63u8] {
+            for shade in 0..4u8 {
+                assert_eq!(map_color_rgba((id << 2) | shade), [0, 0, 0, 0]);
+            }
         }
     }
 }
