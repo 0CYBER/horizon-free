@@ -68,9 +68,14 @@ enum Storage {
         source: ResourceSource,
         prefix: String,
     },
-    /// Resolved files, and the layer they were resolved over: what a file the
-    /// index replaces shadows.
-    Index(BTreeMap<String, Resource>, Option<ResourceSource>),
+    /// Resolved files, optional shadowed lower-pack copies for files overridden
+    /// across multiple packs in this index (lowest priority first), and the
+    /// layer they were resolved over: what a file the index replaces shadows.
+    Index {
+        files: BTreeMap<String, Resource>,
+        shadowed: BTreeMap<String, Vec<Resource>>,
+        underlay: Option<ResourceSource>,
+    },
     /// `OverlayedPackResources`: a pack's base with its active overlay
     /// folders, searched from the last overlay down to the base.
     Overlaid(Vec<ResourceSource>),
@@ -101,6 +106,17 @@ impl Resource {
             ResourceStorage::Bytes(bytes) => Ok(bytes.to_vec()),
         }
     }
+    /// Read only when the complete resource fits `max` bytes.
+    pub fn read_limited(&self, max: u64) -> io::Result<Vec<u8>> {
+        match &self.0 {
+            ResourceStorage::File { source, name } => source.read_limited(name, max),
+            ResourceStorage::Bytes(bytes) if bytes.len() as u64 <= max => Ok(bytes.to_vec()),
+            ResourceStorage::Bytes(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "resource exceeds the size limit",
+            )),
+        }
+    }
 }
 
 /// A folder or an open zip/jar, with the same relative-name lookup and listing.
@@ -126,7 +142,7 @@ impl std::fmt::Debug for ResourceSource {
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(_) => "Archive",
             Storage::Prefix { .. } => "Prefix",
-            Storage::Index(..) => "Index",
+            Storage::Index { .. } => "Index",
             Storage::Overlaid(_) => "Overlaid",
         };
         f.debug_tuple("ResourceSource").field(&kind).finish()
@@ -246,6 +262,20 @@ pub fn read_winning_resource(sources: &[&ResourceSource], name: &str, max: u64) 
     winner.read_limited(name, max).ok()
 }
 
+/// Every copy of `name` across `sources`, lowest priority first, leaving out
+/// copies that cannot be read or exceed `max` bytes. Mirrors
+/// `FallbackResourceManager.getResourceStack`.
+pub fn read_resource_stack(sources: &[&ResourceSource], name: &str, max: u64) -> Vec<Vec<u8>> {
+    if !stays_inside(name) {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for source in sources {
+        source.read_stack_into(name, max, &mut out);
+    }
+    out
+}
+
 /// A resource name cannot escape its layer. ZIP names already have separators
 /// normalized by `Zip`; reject drive/stream names and NULs on every platform.
 /// Whether a relative resource name cannot escape its source root.
@@ -337,7 +367,7 @@ impl ResourceSource {
             Storage::Archive(archive) => {
                 collect(archive.names().filter(|name| stays_inside(name)), top)
             }
-            Storage::Index(files, _) => collect(files.keys().map(String::as_str), top),
+            Storage::Index { files, .. } => collect(files.keys().map(String::as_str), top),
             _ => collect(
                 self.list(&format!("{top}/")).iter().map(String::as_str),
                 top,
@@ -345,19 +375,37 @@ impl ResourceSource {
         }
     }
     pub fn indexed(files: BTreeMap<String, Resource>) -> Self {
-        Self(Arc::new(Storage::Index(files, None)))
+        Self(Arc::new(Storage::Index {
+            files,
+            shadowed: BTreeMap::new(),
+            underlay: None,
+        }))
     }
     /// An index of the files `base` was resolved into layers above (`packs::
     /// resources`): `underlay` names the layer a file the index replaces
     /// shadows, for a reader that cannot decode the winning one.
     pub fn layered(files: BTreeMap<String, Resource>, base: ResourceSource) -> Self {
-        Self(Arc::new(Storage::Index(files, Some(base))))
+        Self::layered_stack(files, BTreeMap::new(), base)
+    }
+    /// Like [`Self::layered`], also retaining lower-pack copies for files
+    /// overridden across multiple packs in the resolved layer (lowest priority
+    /// first, excluding the winning entry in `files`).
+    pub fn layered_stack(
+        files: BTreeMap<String, Resource>,
+        shadowed: BTreeMap<String, Vec<Resource>>,
+        base: ResourceSource,
+    ) -> Self {
+        Self(Arc::new(Storage::Index {
+            files,
+            shadowed,
+            underlay: Some(base),
+        }))
     }
     /// The layer this index was resolved over, when a caller said: the source
     /// of every file the index replaces. None for an index of one layer.
     pub fn underlay(&self) -> Option<&Self> {
         match self.0.as_ref() {
-            Storage::Index(_, base) => base.as_ref(),
+            Storage::Index { underlay, .. } => underlay.as_ref(),
             _ => None,
         }
     }
@@ -444,7 +492,7 @@ impl ResourceSource {
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(archive) => archive.read(name),
             Storage::Prefix { source, prefix } => source.read(&format!("{prefix}{name}")),
-            Storage::Index(files, _) => files
+            Storage::Index { files, .. } => files
                 .get(name)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
                 .read(),
@@ -465,7 +513,7 @@ impl ResourceSource {
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(_) => None,
             Storage::Prefix { source, prefix } => source.folder_of(&format!("{prefix}{name}")),
-            Storage::Index(files, _) => match &files.get(name)?.0 {
+            Storage::Index { files, .. } => match &files.get(name)?.0 {
                 ResourceStorage::File { source, name } => source.folder_of(name),
                 ResourceStorage::Bytes(_) => None,
             },
@@ -491,7 +539,7 @@ impl ResourceSource {
             Storage::Prefix { source, prefix } => {
                 source.copy_to(&format!("{prefix}{name}"), out, budget)
             }
-            Storage::Index(files, _) => match &files
+            Storage::Index { files, .. } => match &files
                 .get(name)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
                 .0
@@ -529,7 +577,7 @@ impl ResourceSource {
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(archive) => archive.read_head(name, max),
             Storage::Prefix { source, prefix } => source.read_head(&format!("{prefix}{name}"), max),
-            Storage::Index(files, _) => match &files
+            Storage::Index { files, .. } => match &files
                 .get(name)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
                 .0
@@ -562,7 +610,7 @@ impl ResourceSource {
             #[cfg(not(target_arch = "wasm32"))]
             Storage::Archive(archive) => archive.contains(name),
             Storage::Prefix { source, prefix } => source.contains(&format!("{prefix}{name}")),
-            Storage::Index(files, _) => files.contains_key(name),
+            Storage::Index { files, .. } => files.contains_key(name),
             Storage::Overlaid(stack) if !name.contains('/') => {
                 stack.last().is_some_and(|base| base.contains(name))
             }
@@ -587,20 +635,12 @@ impl ResourceSource {
             Storage::Prefix { source, prefix } => {
                 return source.read_limited(&format!("{prefix}{name}"), max);
             }
-            Storage::Index(files, _) => match &files
-                .get(name)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
-                .0
-            {
-                ResourceStorage::File { source, name } => return source.read_limited(name, max),
-                ResourceStorage::Bytes(bytes) if bytes.len() as u64 <= max => bytes.to_vec(),
-                ResourceStorage::Bytes(_) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "resource exceeds the size limit",
-                    ));
-                }
-            },
+            Storage::Index { files, .. } => {
+                return files
+                    .get(name)
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, name.to_owned()))?
+                    .read_limited(max);
+            }
             Storage::Overlaid(_) => {
                 return self
                     .layer_of(name)
@@ -615,6 +655,52 @@ impl ResourceSource {
             ));
         }
         Ok(bytes)
+    }
+    fn read_stack_into(&self, name: &str, max: u64, out: &mut Vec<Vec<u8>>) {
+        match self.0.as_ref() {
+            Storage::Index {
+                files,
+                shadowed,
+                underlay,
+            } => {
+                let Some(winner) = files.get(name) else {
+                    return;
+                };
+                let is_underlay_passthrough = underlay.as_ref().is_some_and(|base| {
+                    matches!(
+                        &winner.0,
+                        ResourceStorage::File { source, name: inner }
+                            if source.same_generation(base) && inner == name
+                    )
+                });
+                if is_underlay_passthrough && !shadowed.contains_key(name) {
+                    if let Some(base) = underlay {
+                        base.read_stack_into(name, max, out);
+                    }
+                    return;
+                }
+                if let Some(base) = underlay {
+                    base.read_stack_into(name, max, out);
+                }
+                if let Some(lower) = shadowed.get(name) {
+                    for resource in lower {
+                        if let Ok(bytes) = resource.read_limited(max) {
+                            out.push(bytes);
+                        }
+                    }
+                }
+                if let Ok(bytes) = winner.read_limited(max) {
+                    out.push(bytes);
+                }
+            }
+            _ => {
+                if self.contains(name)
+                    && let Ok(bytes) = self.read_limited(name, max)
+                {
+                    out.push(bytes);
+                }
+            }
+        }
     }
     /// File names from the layer root, in name order. A directory prefix ends
     /// with `/`; partial file-name prefixes are supported for archives too.
@@ -649,7 +735,7 @@ impl ResourceSource {
                 .into_iter()
                 .filter_map(|name| name.strip_prefix(base).map(str::to_owned))
                 .collect(),
-            Storage::Index(files, _) => files
+            Storage::Index { files, .. } => files
                 .range(prefix.to_owned()..)
                 .map_while(|(name, _)| name.starts_with(prefix).then(|| name.clone()))
                 .collect(),
@@ -739,7 +825,7 @@ impl ResourceSource {
             Storage::Prefix { source, prefix } => {
                 source.file_fingerprint(&format!("{prefix}{name}"), archives)
             }
-            Storage::Index(files, _) => match &files.get(name)?.0 {
+            Storage::Index { files, .. } => match &files.get(name)?.0 {
                 ResourceStorage::File { source, name } => source.file_fingerprint(name, archives),
                 ResourceStorage::Bytes(bytes) => {
                     let mut hash = DefaultHasher::new();
@@ -1077,6 +1163,75 @@ mod tests {
         assert_eq!(
             read_winning_resource(&sources, "../data/demo/config.json", 64),
             None
+        );
+    }
+
+    #[test]
+    fn resource_stack_reads_every_copy_in_order_and_skips_oversized_entries() {
+        let base = ResourceSource::indexed(BTreeMap::from([
+            (
+                "data/demo/config.json".to_owned(),
+                Resource::bytes(b"base".to_vec()),
+            ),
+            (
+                "data/demo/only-base.json".to_owned(),
+                Resource::bytes(b"base-only".to_vec()),
+            ),
+        ]));
+        let low = ResourceSource::indexed(BTreeMap::from([(
+            "data/demo/config.json".to_owned(),
+            Resource::bytes(b"low".to_vec()),
+        )]));
+        let high = ResourceSource::indexed(BTreeMap::from([(
+            "data/demo/config.json".to_owned(),
+            Resource::bytes(b"high-too-big".to_vec()),
+        )]));
+        let empty = ResourceSource::default();
+        let sources = [&base, &empty, &low, &high];
+        assert_eq!(
+            read_resource_stack(&sources, "data/demo/config.json", 64),
+            vec![b"base".to_vec(), b"low".to_vec(), b"high-too-big".to_vec()]
+        );
+        // Oversized top copy is left out of the stack rather than failing the whole read.
+        assert_eq!(
+            read_resource_stack(&sources, "data/demo/config.json", 4),
+            vec![b"base".to_vec(), b"low".to_vec()]
+        );
+        assert_eq!(
+            read_resource_stack(&sources, "data/demo/only-base.json", 64),
+            vec![b"base-only".to_vec()]
+        );
+        assert!(read_resource_stack(&sources, "data/demo/missing.json", 64).is_empty());
+        assert!(read_resource_stack(&sources, "../data/demo/config.json", 64).is_empty());
+
+        // Layered client source retains underlay + shadowed packs without duplicating passthroughs.
+        let layered = ResourceSource::layered_stack(
+            BTreeMap::from([
+                (
+                    "data/demo/config.json".to_owned(),
+                    Resource::file(high.clone(), "data/demo/config.json".to_owned()),
+                ),
+                (
+                    "data/demo/only-base.json".to_owned(),
+                    Resource::file(base.clone(), "data/demo/only-base.json".to_owned()),
+                ),
+            ]),
+            BTreeMap::from([(
+                "data/demo/config.json".to_owned(),
+                vec![Resource::file(
+                    low.clone(),
+                    "data/demo/config.json".to_owned(),
+                )],
+            )]),
+            base.clone(),
+        );
+        assert_eq!(
+            read_resource_stack(&[&layered], "data/demo/config.json", 64),
+            vec![b"base".to_vec(), b"low".to_vec(), b"high-too-big".to_vec()]
+        );
+        assert_eq!(
+            read_resource_stack(&[&layered], "data/demo/only-base.json", 64),
+            vec![b"base-only".to_vec()]
         );
     }
 

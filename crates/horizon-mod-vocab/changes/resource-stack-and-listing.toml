@@ -1,0 +1,5 @@
+ids = [
+    "method:prelude::ResourcesHost::resource_stack",
+    "method:prelude::ResourcesHost::list_resources",
+]
+why = "Additive: ResourcesHost gains resource_stack (every selected pack's copy of a resource, lowest pack first and winner last) and list_resources (deduplicated, identifier-sorted listing under a directory matching a suffix) on both sides."
