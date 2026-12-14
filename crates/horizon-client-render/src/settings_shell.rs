@@ -2254,6 +2254,13 @@ impl<S: Screen> Shell<S> {
         self.focus = Some(Target::Row(row));
         outputs
     }
+    /// The row the shell's own focus is on.
+    pub(crate) fn focused_row(&self) -> Option<S::Row> {
+        match self.focus {
+            Some(Target::Row(row)) => Some(row),
+            _ => None,
+        }
+    }
     /// The search changed: the list starts over at its top.
     fn searched(&mut self) {
         self.scroll.amount = 0.0;
@@ -2957,13 +2964,6 @@ impl<S: Screen> Shell<S> {
         let view = self.view(s, size);
         let focusables = self.focusables(&view, false);
         focusables.iter().any(|(t, _)| *t == Target::Row(row))
-    }
-    /// The row the shell's own focus is on.
-    pub(crate) fn focused_row(&self) -> Option<S::Row> {
-        match self.focus {
-            Some(Target::Row(row)) => Some(row),
-            _ => None,
-        }
     }
     /// The names of the rows the list has now.
     pub(crate) fn row_names(&mut self, s: &Settings) -> Vec<String> {

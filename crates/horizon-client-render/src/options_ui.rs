@@ -1931,7 +1931,7 @@ pub struct OptionsUi {
     /// Controller Settings, on the settings shell.
     controller: shell::Shell<crate::controller_ui::ControllerScreen>,
     /// Horizon Extras, on the settings shell.
-    extras: shell::Shell<crate::extras_ui::ExtrasScreen>,
+    pub(crate) extras: shell::Shell<crate::extras_ui::ExtrasScreen>,
     /// The radial menu's pages, on the settings shell.
     radial: shell::Shell<crate::radial_editor::RadialScreen>,
     /// The list of actions for one of the radial menu's slots.
@@ -9495,4 +9495,4 @@ fn preset_from_slider(v: f32) -> usize {
 #[path = "options_ui_graphics_tests.rs"]
 mod graphics_tests;
 #[path = "options_ui_pages.rs"]
-mod pages;
+pub(crate) mod pages;

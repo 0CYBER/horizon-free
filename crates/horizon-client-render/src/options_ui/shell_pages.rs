@@ -114,7 +114,16 @@ impl OptionsUi {
         for output in outputs {
             match output {
                 shell::Output::Event(event) => events.push(event),
-                shell::Output::Bind(shell::Capture::Key(name)) => self.selected_key = Some(name),
+                shell::Output::Bind(shell::Capture::Key(name)) => {
+                    self.selected_key = Some(name);
+                    if name == super::pages::PAGE_KEY
+                        && self.page() == Page::Extras
+                        && let Some(crate::extras_ui::ExtraRow::Added(page, row)) =
+                            self.extras.focused_row()
+                    {
+                        self.selected_page_key = Some((page, row));
+                    }
+                }
                 shell::Output::Bind(shell::Capture::Pad(action)) => {
                     self.selected_pad_action = Some(action)
                 }
