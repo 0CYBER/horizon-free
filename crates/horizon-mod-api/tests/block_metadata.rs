@@ -66,6 +66,15 @@ fn metadata_resource_worker_reads_allocate_nothing() {
         for _ in 0..1_000 {
             assert_eq!(state.property(metadata, "lit"), Ok(Some("false")));
             assert_eq!(state.property(metadata, "missing"), Ok(None));
+            let mut visited = 0usize;
+            assert_eq!(
+                state.visit_properties(metadata, |name, value| {
+                    assert_eq!((name, value), ("lit", "false"));
+                    visited += 1;
+                }),
+                Ok(())
+            );
+            assert_eq!(visited, 1);
         }
         let count = COUNT.replace(None).unwrap();
         assert_eq!(count, 0);

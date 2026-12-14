@@ -76,6 +76,7 @@ fn canon(types: &Types<'_>, ty: &Ty, out: &mut String, seen: &mut Vec<usize>) {
             out.push('>');
         }
         Ty::Dyn(name, mutable) => write!(out, "dyn:{name}:{mutable}").unwrap(),
+        Ty::StrPairVisitor => out.push_str("visitor:str,str"),
         Ty::Handler(name, boxed) => write!(out, "handler:{name}:{boxed}").unwrap(),
         Ty::Named(def) => {
             let def_ty = &types.defs[*def];

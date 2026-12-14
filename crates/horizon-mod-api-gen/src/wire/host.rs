@@ -588,7 +588,9 @@ impl Cx {
                     && (super::calls::snapshot(types, t, "p").is_none()
                         || lend(types, t, "p").is_none()))
                     || (has_ref_in_data(t) && lend(types, t, "p").is_none())
-                    || (!matches!(t, Ty::Dyn(..)) && !resource(t) && held(types, t).is_none())
+                    || (!matches!(t, Ty::Dyn(..) | Ty::StrPairVisitor)
+                        && !resource(t)
+                        && held(types, t).is_none())
             })
         {
             import_gaps.push(format!(
@@ -611,6 +613,7 @@ impl Cx {
             body.push_str("let static_ack: u32 = input.take()?; unsafe { (&*cx).check_static_ack(static_ack)?; }");
         }
         let mut args = Vec::new();
+        let mut has_str_pair_visitor = false;
         for (i, (_, ty)) in m.params.iter().enumerate() {
             if let Ty::Dyn(name, mutable) = ty {
                 args.push(format!(
@@ -618,6 +621,15 @@ impl Cx {
                     snake(name),
                     if *mutable { "_mut" } else { "" }
                 ));
+                continue;
+            }
+            if matches!(ty, Ty::StrPairVisitor) {
+                has_str_pair_visitor = true;
+                body.push_str("let mut visit_pairs: Vec<(String, String)> = Vec::new();");
+                args.push(
+                    "&mut |k: &str, v: &str| visit_pairs.push((k.to_owned(), v.to_owned()))"
+                        .to_string(),
+                );
                 continue;
             }
             writeln!(
@@ -642,7 +654,9 @@ impl Cx {
             };
             args.push(arg);
         }
-        let mut answer: String = if super::fallible_frame_accessor(m).is_some() {
+        let mut answer: String = if has_str_pair_visitor {
+            "out.put_owned(answer.map(|()| visit_pairs));".into()
+        } else if super::fallible_frame_accessor(m).is_some() {
             "out.put_owned(answer.map(|_| ()));".into()
         } else if m.ret == Ty::Str(super::ty::Str::Static) {
             "unsafe { (&mut *cx).put_static(out,answer,static_ack)?; }".into()

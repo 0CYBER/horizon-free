@@ -19,6 +19,13 @@ mod tests {
         ) -> Result<Option<&str>, BlockStateError> {
             self.0.property(state, name)
         }
+        fn block_metadata_visit_properties(
+            &self,
+            state: BlockStateRecord,
+            visit: &mut dyn FnMut(&str, &str),
+        ) -> Result<(), BlockStateError> {
+            self.0.visit_properties(state, visit)
+        }
         fn block_metadata_with(
             &self,
             state: BlockStateRecord,
@@ -130,6 +137,85 @@ mod tests {
         assert_eq!(
             Empty.block_states().property(off, "lit"),
             Err(BlockStateError::Unavailable)
+        );
+    }
+
+    #[test]
+    fn metadata_enumerates_a_states_properties_in_name_order() {
+        crate::__private::part_tests::install_parts_fixture(&[]).unwrap();
+        let lamp_states = [
+            std::collections::BTreeMap::from([
+                ("lit".into(), "false".into()),
+                ("facing".into(), "north".into()),
+            ]),
+            std::collections::BTreeMap::from([
+                ("lit".into(), "true".into()),
+                ("facing".into(), "south".into()),
+            ]),
+        ];
+        let plain_states = [std::collections::BTreeMap::new()];
+        crate::__private::resolve_block_keys(["probe:lamp", "probe:plain"], |id| match id {
+            "probe:lamp" => horizon_mod_runtime::block_definitions::BlockDefinition::new(
+                &[&lamp_states[0], &lamp_states[1]],
+                0,
+            )
+            .map_err(|e| format!("{e:?}")),
+            "probe:plain" => {
+                horizon_mod_runtime::block_definitions::BlockDefinition::new(&[&plain_states[0]], 0)
+                    .map_err(|e| format!("{e:?}"))
+            }
+            other => Err(format!("unexpected block {other}")),
+        })
+        .unwrap();
+        let host = MetadataHost(crate::__private::block_definitions().unwrap());
+        let metadata = host.block_states();
+        let lamp = crate::__private::block_key("probe:lamp").unwrap();
+        let plain = crate::__private::block_key("probe:plain").unwrap();
+
+        let lit_south = crate::BlockState::of(
+            &metadata,
+            lamp,
+            &[
+                StateConstraint::new("lit", "true"),
+                StateConstraint::new("facing", "south"),
+            ],
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        lit_south
+            .visit_properties(&metadata, |name, value| {
+                seen.push((name.to_owned(), value.to_owned()));
+            })
+            .unwrap();
+        assert_eq!(
+            seen,
+            vec![
+                ("facing".to_owned(), "south".to_owned()),
+                ("lit".to_owned(), "true".to_owned()),
+            ]
+        );
+
+        let plain_state = crate::BlockState::of(&metadata, plain, &[]).unwrap();
+        let mut plain_seen = 0usize;
+        plain_state
+            .visit_properties(&metadata, |_, _| plain_seen += 1)
+            .unwrap();
+        assert_eq!(plain_seen, 0);
+
+        assert_eq!(
+            lit_south.visit_properties(&Empty.block_states(), |_, _| {}),
+            Err(BlockStateError::Unavailable)
+        );
+        assert_eq!(
+            metadata.visit_properties(BlockStateRecord::new(lamp, 2), &mut |_, _| {}),
+            Err(BlockStateError::UnknownState)
+        );
+        assert_eq!(
+            metadata.visit_properties(
+                BlockStateRecord::new(mod_vocab::__private::parts_installation::block_key(999), 0),
+                &mut |_, _| {},
+            ),
+            Err(BlockStateError::UnknownBlock)
         );
     }
 }

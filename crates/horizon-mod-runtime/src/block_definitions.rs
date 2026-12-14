@@ -96,6 +96,23 @@ impl BlockDefinition {
             .map(|(index, (_, legal))| legal[usize::from(values[index])].as_str()))
     }
 
+    /// Visit each property name and serialized value of `state` in name order without
+    /// allocation, locks or mutable state.
+    pub fn visit_properties(
+        &self,
+        state: u16,
+        mut visit: impl FnMut(&str, &str),
+    ) -> Result<(), StateError> {
+        let values = self
+            .states
+            .get(usize::from(state))
+            .ok_or(StateError::UnknownState)?;
+        for ((name, legal), &value) in self.properties.iter().zip(values.iter()) {
+            visit(name.as_str(), legal[usize::from(value)].as_str());
+        }
+        Ok(())
+    }
+
     /// Build a state from the default and partial property constraints.
     pub fn of(&self, properties: &[(&str, &str)]) -> Result<u16, StateError> {
         if properties.is_empty() {

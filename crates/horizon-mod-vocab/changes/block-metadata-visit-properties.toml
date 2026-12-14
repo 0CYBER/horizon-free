@@ -1,0 +1,6 @@
+ids = [
+    "handle:BlockState::visit_properties",
+    "method:BlockMetadata::visit_properties",
+]
+why = "Adds BlockMetadata::visit_properties and BlockState::visit_properties to enumerate a state's properties (name and serialized value) in name order without allocating on the meshing path, matching vanilla's StateHolder.getValues() / StateDefinition.getProperties()."
+migrate = "Custom BlockMetadata implementations must implement visit_properties; return Err(BlockStateError::Unavailable) if enumeration is not supported. Callers using BlockState or the host's BlockStates need no changes."

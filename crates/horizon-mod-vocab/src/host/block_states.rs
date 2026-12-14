@@ -100,6 +100,15 @@ pub trait BlockStatesBackend {
         name: &str,
     ) -> Result<Option<&str>, BlockStateError>;
     /// Side: both.
+    /// Visit each property name and serialized value of a state in name order through the
+    /// block metadata resource.
+    #[access(Metadata)]
+    fn block_metadata_visit_properties(
+        &self,
+        state: BlockStateRecord,
+        visit: &mut dyn FnMut(&str, &str),
+    ) -> Result<(), BlockStateError>;
+    /// Side: both.
     /// Change a property through the block metadata resource.
     #[access(Metadata)]
     fn block_metadata_with(

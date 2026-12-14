@@ -27,6 +27,15 @@ impl BlockState {
     ) -> Result<Option<&'a str>, BlockStateError> {
         metadata.property((&self).into(), name)
     }
+    /// Visit each property name and serialized value of this state in name order, without
+    /// allocating.
+    pub fn visit_properties(
+        self,
+        metadata: &dyn BlockMetadata,
+        mut visit: impl FnMut(&str, &str),
+    ) -> Result<(), BlockStateError> {
+        metadata.visit_properties((&self).into(), &mut visit)
+    }
     /// Return a state with one property changed, without mutating metadata or the world.
     pub fn with(
         self,

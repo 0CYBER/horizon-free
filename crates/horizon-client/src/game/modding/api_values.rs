@@ -326,6 +326,13 @@ impl super::Game<'_> {
     ) -> Result<Option<&str>, mod_api::BlockStateError> {
         mod_api::BlockMetadata::property(block_metadata_table()?, state, name)
     }
+    pub(in crate::game) fn block_metadata_visit_properties(
+        &self,
+        state: mod_api::BlockStateRecord,
+        visit: &mut dyn FnMut(&str, &str),
+    ) -> Result<(), mod_api::BlockStateError> {
+        mod_api::BlockMetadata::visit_properties(block_metadata_table()?, state, visit)
+    }
     pub(in crate::game) fn block_metadata_with(
         &self,
         state: mod_api::BlockStateRecord,

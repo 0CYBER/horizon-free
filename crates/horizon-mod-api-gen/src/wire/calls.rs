@@ -59,6 +59,7 @@ pub(super) fn rust_ty(types: &Types<'_>, ty: &Ty, ret: bool) -> String {
             let m = if *mutable { "mut " } else { "" };
             format!("&{lifetime}{m}dyn {}", trait_path(name))
         }
+        Ty::StrPairVisitor => "&mut dyn FnMut(&str, &str)".into(),
     }
 }
 
@@ -465,12 +466,24 @@ fn uncached_import_body(
     }
     let mut put = String::new();
     let mut back = Vec::new();
+    let mut visitor_param = None;
     for (i, (_, ty)) in m.params.iter().enumerate() {
         if mutable_scalar(ty) {
             back.push((i, held(types, ty).unwrap()));
         }
         match ty {
             Ty::Dyn(..) => {}
+            Ty::StrPairVisitor => {
+                if visitor_param.is_some()
+                    || !matches!(&m.ret, Ty::Result(ok, _) if **ok == Ty::Unit)
+                {
+                    return format!(
+                        "{sig} {{ {guest}::unsupported(\"{}::{}\") }}",
+                        m.owner, m.name
+                    );
+                }
+                visitor_param = Some(i);
+            }
             Ty::Handler(..) => put.push_str(&format!("w.put_owned(p{i});")),
             ty if has_frame(ty) || (matches!(ty, Ty::Ref(_, true)) && !mutable_scalar(ty)) => {
                 return format!(
@@ -526,7 +539,15 @@ fn uncached_import_body(
     } else {
         prefix.to_string()
     };
-    let take = if !back.is_empty() {
+    let take = if let Some(vi) = visitor_param {
+        let Ty::Result(_, err) = &m.ret else {
+            unreachable!("visitor_param requires Result<(), E>");
+        };
+        let err_ty = held_in(types, err, true).unwrap();
+        format!(
+            "let answer: Result<Vec<(String, String)>, {err_ty}> = r.take().expect(\"the host answered with a value of the wrong type\"); answer.map(|pairs| {{ for (k, v) in &pairs {{ p{vi}(k, v); }} }})"
+        )
+    } else if !back.is_empty() {
         let shape = back
             .iter()
             .map(|(_, t)| t.as_str())
@@ -572,7 +593,7 @@ fn held_in(types: &Types<'_>, ty: &Ty, statics: bool) -> Option<String> {
                     .join(",")
             )
         }
-        Ty::Dyn(..) => return None,
+        Ty::Dyn(..) | Ty::StrPairVisitor => return None,
         Ty::Handler(..) => rust_ty(types, ty, false),
         Ty::Tuple(items) => format!(
             "({},)",

@@ -92,6 +92,15 @@ impl BlockMetadata for BlockStates<'_> {
             .ok_or(BlockStateError::Unavailable)?
             .block_metadata_property(state, name)
     }
+    fn visit_properties(
+        &self,
+        state: BlockStateRecord,
+        visit: &mut dyn FnMut(&str, &str),
+    ) -> Result<(), BlockStateError> {
+        self.backend
+            .ok_or(BlockStateError::Unavailable)?
+            .block_metadata_visit_properties(state, visit)
+    }
     fn with(
         &self,
         state: BlockStateRecord,
