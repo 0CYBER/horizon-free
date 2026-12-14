@@ -123,6 +123,7 @@ fn encode(draws: &[GuiDraw]) -> Vec<Value> {
             } => json!({
                 "type": "blit", "texture": format!("textures/{texture}.png"), "pipeline": blend.pipeline(),
                 "x": x, "y": y, "w": w, "h": h, "uv": uv, "src": src, "tex": tex, "color": *color as i32}),
+            GuiDraw::Texture { .. } => unreachable!("HUD layout never emits Texture"),
             GuiDraw::Fill {
                 x0,
                 y0,

@@ -74,6 +74,36 @@ impl TextureFlags {
         };
         (flags != Self::default()).then_some(flags)
     }
+    /// Strict `TextureMetadataSection` parse for standalone textures: returns `None` when
+    /// the `.mcmeta` is not a JSON object or its `texture` section is malformed.
+    pub fn parse_mcmeta(bytes: &[u8]) -> Option<Self> {
+        let meta: serde_json::Value = crate::packs::first_json(bytes).ok()?;
+        let obj = meta.as_object()?;
+        let Some(section) = obj.get("texture") else {
+            return Some(Self::default());
+        };
+        let section = section.as_object()?;
+        let blur = match section.get("blur") {
+            None => false,
+            Some(v) => v.as_bool()?,
+        };
+        let clamp = match section.get("clamp") {
+            None => false,
+            Some(v) => v.as_bool()?,
+        };
+        Some(Self { blur, clamp })
+    }
+}
+
+/// `MissingTextureAtlasSprite.generateMissingImage` / `TextureContents.createMissing`:
+/// 16x16 RGBA8, magenta and black quarters.
+pub(crate) fn missing_image() -> Vec<u8> {
+    (0..256)
+        .flat_map(|i| match (i / 16 < 8) ^ (i % 16 < 8) {
+            true => [248, 0, 248, 255],
+            false => [0, 0, 0, 255],
+        })
+        .collect()
 }
 pub struct HudAtlas {
     pictures: std::sync::Mutex<pictures::Cache>,
@@ -1786,15 +1816,7 @@ impl HudAtlas {
                 images.push((format!("horizon/jei/{name}"), width, height, rgba));
             }
             Self::slots(&mut images, crate::trims::slot_size(root), mod_image);
-            // MissingTextureAtlasSprite.generateMissingImage: 16x16, magenta
-            // and black quarters.
-            let missing = (0..256)
-                .flat_map(|i| match (i / 16 < 8) ^ (i % 16 < 8) {
-                    true => [248, 0, 248, 255],
-                    false => [0, 0, 0, 255],
-                })
-                .collect();
-            images.push((MISSING_SPRITE.into(), 16, 16, missing));
+            images.push((MISSING_SPRITE.into(), 16, 16, missing_image()));
         }
         // Blurred sprites are sampled linearly in the atlas (screen.wgsl): a
         // border wrapped from their own edges keeps the filter off their
@@ -3856,6 +3878,7 @@ pub struct HudRenderer {
     /// The shared atlas texture, for run-time glyph uploads.
     pub atlas_texture: Option<wgpu::Texture>,
     pipeline: Pipeline,
+    picture_pipeline: Pipeline,
     /// `RenderPipelines.CROSSHAIR`.
     invert_pipeline: Pipeline,
     additive_pipeline: Pipeline,
@@ -4071,6 +4094,12 @@ impl HudRenderer {
             Pipeline::new(device, &desc, source, coverage).expect("the HUD's coverage")
         };
         let pipeline = create("HUD", wgpu::BlendState::ALPHA_BLENDING, "fs_main", None);
+        let picture_pipeline = create(
+            "HUD picture",
+            wgpu::BlendState::ALPHA_BLENDING,
+            "fs_picture",
+            None,
+        );
         let depth_pipeline = create(
             "HUD model",
             wgpu::BlendState::ALPHA_BLENDING,
@@ -4164,6 +4193,7 @@ impl HudRenderer {
             atlas_texture: None,
             sprite_animations: Vec::new(),
             pipeline,
+            picture_pipeline,
             invert_pipeline,
             additive_pipeline,
             alpha_add_pipeline,

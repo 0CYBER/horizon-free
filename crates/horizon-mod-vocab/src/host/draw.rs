@@ -103,6 +103,14 @@ pub trait DrawContext {
     fn gui_paint(&mut self, draws: &[GuiDraw]) -> Result<(), TextFormError> {
         unimplemented!("DrawContext::gui_paint")
     }
+    /// [`gui_paint`](Self::gui_paint) with the refusal spelled out: a texture draw with zero
+    /// texture size or a non-finite UV refuses the whole buffer
+    /// ([`GuiPaintError::TextureSize`](crate::GuiPaintError::TextureSize)) before applying any
+    /// changes, instead of folding into a [`TextFormError`]. The default keeps
+    /// [`gui_paint`](Self::gui_paint)'s refusal as [`GuiPaintError::Text`].
+    fn gui_paint_checked(&mut self, draws: &[GuiDraw]) -> Result<(), GuiPaintError> {
+        self.gui_paint(draws).map_err(GuiPaintError::from)
+    }
     /// Vanilla's nine-slice widget rendering. `color` is ARGB, as `fill` uses.
     fn gui_nine_slice(&mut self, sprite: &str, rect: [f32; 4], color: u32) {
         unimplemented!("DrawContext::gui_nine_slice")

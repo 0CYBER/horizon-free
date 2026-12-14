@@ -55,6 +55,14 @@ struct Out {
     return c;
 }
 
+// Standalone GUI pictures (Blend::Picture): sampled without fs_main's glint
+// markers at u >= 2 so repeating pictures can wrap past 2.
+@fragment fn fs_picture(in: Out) -> @location(0) vec4<f32> {
+    let c = textureSample(atlas, atlas_sampler, in.uv) * in.color;
+    if c.a < 0.004 { discard; }
+    return c;
+}
+
 // Keep even very small texture alpha * delta alpha products. Fully transparent
 // samples already contribute nothing through the source-alpha blend factor.
 @fragment fn fs_channel_delta(in: Out) -> @location(0) vec4<f32> {

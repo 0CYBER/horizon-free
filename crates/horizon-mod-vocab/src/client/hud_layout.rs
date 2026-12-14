@@ -79,6 +79,21 @@ pub enum GuiDraw {
         tex: [i32; 2],
         color: u32,
     },
+    /// `blit(RenderPipelines.GUI_TEXTURED, id, x, y, uv[0], uv[1], w, h, src[0], src[1], tex[0], tex[1], color)`
+    /// for a standalone texture outside the GUI atlas. `id` is the exact resource path
+    /// (`assets/<namespace>/<path>`) from the active resource stack, never rewritten;
+    /// a missing or undecodable image draws vanilla's missing texture in place.
+    Texture {
+        id: Identifier,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        uv: [f32; 2],
+        src: [i32; 2],
+        tex: [i32; 2],
+        color: u32,
+    },
     /// `fill(x0, y0, x1, y1, color)` with the corners sorted.
     Fill {
         x0: i32,
@@ -121,6 +136,42 @@ pub enum GuiDraw {
     Push(Vec<PoseOp>),
     /// `pose().popMatrix()`.
     Pop,
+}
+
+/// Why [`DrawContext::gui_paint_checked`](crate::DrawContext::gui_paint_checked) refused a
+/// command buffer before applying any draw.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum GuiPaintError {
+    /// A [`GuiDraw::Text`] failed text form validation.
+    Text(TextFormError),
+    /// A [`GuiDraw::Texture`] had a zero texture dimension (`tex[0] == 0` or `tex[1] == 0`)
+    /// or a non-finite `uv` coordinate, so its UVs would not be finite.
+    TextureSize,
+}
+impl std::fmt::Display for GuiPaintError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Text(err) => err.fmt(f),
+            Self::TextureSize => {
+                f.write_str("texture draw has a zero texture size or non-finite UV")
+            }
+        }
+    }
+}
+impl std::error::Error for GuiPaintError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Text(err) => Some(err),
+            Self::TextureSize => None,
+        }
+    }
+}
+impl From<TextFormError> for GuiPaintError {
+    fn from(err: TextFormError) -> Self {
+        Self::Text(err)
+    }
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 // exhaustive: a closed set the game matches without a wildcard

@@ -18,6 +18,36 @@ pub struct Picture {
 pub(super) struct Cache {
     roots: Vec<crate::resource_source::ResourceSource>,
     entries: HashMap<String, Option<Weak<Picture>>>,
+    /// Standalone textures loaded by exact resource id (`namespace` -> `path`),
+    /// strongly held for the lifetime of this atlas generation (until resource reload).
+    standalone: HashMap<String, HashMap<String, Arc<Picture>>>,
+    /// Shared 16x16 missing texture for absent/undecodable standalone ids in this generation.
+    missing: Option<Arc<Picture>>,
+}
+
+fn next_picture_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(super) fn sampler_descriptor(flags: TextureFlags) -> wgpu::SamplerDescriptor<'static> {
+    let filter = if flags.blur {
+        wgpu::FilterMode::Linear
+    } else {
+        wgpu::FilterMode::Nearest
+    };
+    let address = if flags.clamp {
+        wgpu::AddressMode::ClampToEdge
+    } else {
+        wgpu::AddressMode::Repeat
+    };
+    wgpu::SamplerDescriptor {
+        mag_filter: filter,
+        min_filter: filter,
+        address_mode_u: address,
+        address_mode_v: address,
+        ..Default::default()
+    }
 }
 
 impl Cache {
@@ -28,7 +58,71 @@ impl Cache {
         Self {
             roots: vec![root.clone(), defaults.clone()],
             entries: HashMap::new(),
+            standalone: HashMap::new(),
+            missing: None,
         }
+    }
+    fn missing_picture(&mut self) -> Arc<Picture> {
+        self.missing
+            .get_or_insert_with(|| {
+                Arc::new(Picture {
+                    id: next_picture_id(),
+                    width: 16,
+                    height: 16,
+                    pixels: missing_image(),
+                    flags: TextureFlags::default(),
+                })
+            })
+            .clone()
+    }
+    fn get_standalone(&mut self, namespace: &str, path: &str) -> Arc<Picture> {
+        if let Some(picture) = self
+            .standalone
+            .get(namespace)
+            .and_then(|by_path| by_path.get(path))
+        {
+            return picture.clone();
+        }
+        let picture = self
+            .load_standalone(namespace, path)
+            .unwrap_or_else(|| self.missing_picture());
+        self.standalone
+            .entry(namespace.to_owned())
+            .or_default()
+            .insert(path.to_owned(), picture.clone());
+        picture
+    }
+    fn load_standalone(&self, namespace: &str, path: &str) -> Option<Arc<Picture>> {
+        if !crate::resource_source::stays_inside(namespace)
+            || !crate::resource_source::stays_inside(path)
+        {
+            return None;
+        }
+        let resource_path = format!("assets/{namespace}/{path}");
+        if !crate::resource_source::stays_inside(&resource_path) {
+            return None;
+        }
+        let (winning_root, bytes) = self
+            .roots
+            .iter()
+            .enumerate()
+            .find_map(|(i, root)| root.read(&resource_path).ok().map(|bytes| (i, bytes)))?;
+        let (width, height, pixels) = decode_bytes(&bytes).ok()?;
+        let mcmeta_path = format!("{resource_path}.mcmeta");
+        let flags = match self.roots[..=winning_root]
+            .iter()
+            .find_map(|root| root.read(&mcmeta_path).ok())
+        {
+            Some(mcmeta_bytes) => TextureFlags::parse_mcmeta(&mcmeta_bytes)?,
+            None => TextureFlags::default(),
+        };
+        Some(Arc::new(Picture {
+            id: next_picture_id(),
+            width,
+            height,
+            pixels,
+            flags,
+        }))
     }
     fn get(&mut self, name: &str) -> Option<Arc<Picture>> {
         if let Some(cached) = self.entries.get(name) {
@@ -52,9 +146,8 @@ impl Cache {
                 Some((image, flags))
             })
             .map(|((width, height, pixels), flags)| {
-                static NEXT: AtomicU64 = AtomicU64::new(1);
                 Arc::new(Picture {
-                    id: NEXT.fetch_add(1, Ordering::Relaxed),
+                    id: next_picture_id(),
                     width,
                     height,
                     pixels,
@@ -93,6 +186,56 @@ impl HudBatch {
                 v0: 0.0,
                 u1: 1.0,
                 v1: 1.0,
+                w: picture.width,
+                h: picture.height,
+            },
+            tint,
+        );
+        self.blend_since(start, Blend::Picture(picture.id));
+        if !self.pictures.iter().any(|p| p.id == picture.id) {
+            self.pictures.push(picture);
+        }
+    }
+
+    /// Draw a standalone texture resource (`assets/<namespace>/<path>`) with `innerBlit` UVs.
+    /// Absent or undecodable textures draw vanilla's 16x16 missing texture in place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn standalone_texture(
+        &mut self,
+        atlas: &HudAtlas,
+        id: &mod_api::Identifier,
+        [x, y, w, h]: [f32; 4],
+        [u, v]: [f32; 2],
+        [src_w, src_h]: [f32; 2],
+        [tex_w, tex_h]: [f32; 2],
+        tint: u32,
+    ) {
+        if tex_w == 0.0 || tex_h == 0.0 || !u.is_finite() || !v.is_finite() {
+            return;
+        }
+        let u0 = u / tex_w;
+        let v0 = v / tex_h;
+        let u1 = (u + src_w) / tex_w;
+        let v1 = (v + src_h) / tex_h;
+        if !(u0.is_finite() && v0.is_finite() && u1.is_finite() && v1.is_finite()) {
+            return;
+        }
+        let picture = atlas
+            .pictures
+            .lock()
+            .unwrap()
+            .get_standalone(id.namespace(), id.path());
+        let start = self.vertices.len();
+        self.rect_uv(
+            x,
+            y,
+            w,
+            h,
+            Rect {
+                u0,
+                v0,
+                u1,
+                v1,
                 w: picture.width,
                 h: picture.height,
             },
@@ -217,7 +360,7 @@ impl HudRenderer {
     ) {
         if let Some((_, group)) = self.pictures.get(&id) {
             pass.set_bind_group(0, group, &[]);
-            pass.set_pipeline(self.pipeline.get(coverage));
+            pass.set_pipeline(self.picture_pipeline.get(coverage));
             pass.draw(range, 0..1);
             pass.set_bind_group(0, &self.group, &[]);
         }
@@ -230,10 +373,11 @@ impl HudRenderer {
         encoder: &mut wgpu::CommandEncoder,
         batch: &HudBatch,
     ) {
-        self.pictures
-            .retain(|id, _| batch.pictures.iter().any(|p| p.id == *id));
+        self.pictures.retain(|id, (picture, _)| {
+            batch.pictures.iter().any(|p| p.id == *id) || Arc::strong_count(picture) > 1
+        });
         self.pack_blit_groups
-            .retain(|id, _| batch.pictures.iter().any(|p| p.id == *id));
+            .retain(|id, _| self.pictures.contains_key(id));
         for picture in &batch.pictures {
             if picture.width > device.limits().max_texture_dimension_2d
                 || picture.height > device.limits().max_texture_dimension_2d
@@ -263,23 +407,7 @@ impl HudRenderer {
                     &picture.pixels,
                 );
                 let view = texture.create_view(&Default::default());
-                let filter = if picture.flags.blur {
-                    wgpu::FilterMode::Linear
-                } else {
-                    wgpu::FilterMode::Nearest
-                };
-                let address = if picture.flags.clamp {
-                    wgpu::AddressMode::ClampToEdge
-                } else {
-                    wgpu::AddressMode::Repeat
-                };
-                let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-                    mag_filter: filter,
-                    min_filter: filter,
-                    address_mode_u: address,
-                    address_mode_v: address,
-                    ..Default::default()
-                });
+                let sampler = device.create_sampler(&sampler_descriptor(picture.flags));
                 if let Some(pack) = &self.pack_blit {
                     self.pack_blit_groups
                         .insert(picture.id, pack.texture_group(device, &view, &sampler));

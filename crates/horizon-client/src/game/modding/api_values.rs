@@ -1930,6 +1930,17 @@ mod gui_draw_boundary_tests {
             },
             D::Push(vec![PoseOp::Translate(61., 62.), PoseOp::Scale(0.5, 1.5)]),
             D::Pop,
+            D::Texture {
+                id: mod_api::Identifier::parse("test:textures/gui/panel.png").unwrap(),
+                x: 71,
+                y: -72,
+                w: 73,
+                h: 74,
+                uv: [1.5, 2.5],
+                src: [75, -76],
+                tex: [128, 64],
+                color: 0xAABBCCDD,
+            },
         ];
         let api = commands.try_into_api().unwrap();
         let actual: Result<Vec<D>, mod_api::text::TextFormError> = api.try_into_engine(&());

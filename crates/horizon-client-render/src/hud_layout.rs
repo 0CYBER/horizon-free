@@ -50,6 +50,19 @@ pub enum GuiDraw {
         tex: [i32; 2],
         color: u32,
     },
+    /// `blit(RenderPipelines.GUI_TEXTURED, id, x, y, uv[0], uv[1], w, h, src[0], src[1], tex[0], tex[1], color)`
+    /// for a standalone texture outside the GUI atlas (`assets/<namespace>/<path>`).
+    Texture {
+        id: mod_api::Identifier,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        uv: [f32; 2],
+        src: [i32; 2],
+        tex: [i32; 2],
+        color: u32,
+    },
     /// `fill(x0, y0, x1, y1, color)` with the corners sorted.
     Fill {
         x0: i32,
@@ -133,6 +146,7 @@ pub fn draws_top(draws: &[GuiDraw]) -> Option<i32> {
             GuiDraw::Sprite { y, .. }
             | GuiDraw::AtlasSprite { y, .. }
             | GuiDraw::Blit { y, .. }
+            | GuiDraw::Texture { y, .. }
             | GuiDraw::Text { y, .. }
             | GuiDraw::Item { y, .. } => Some(y),
             GuiDraw::Fill { y0, .. } | GuiDraw::FillGradient { y0, .. } => Some(y0),
@@ -1029,6 +1043,27 @@ fn paint_translated_with_scratch(
                 batch.rect_uv(*x as f32, *y as f32, *w as f32, *h as f32, r, abgr(*color));
             }
             GuiDraw::Blit { .. } | GuiDraw::Item { .. } => {}
+            GuiDraw::Texture {
+                id,
+                x,
+                y,
+                w,
+                h,
+                uv,
+                src,
+                tex,
+                color,
+            } => {
+                batch.standalone_texture(
+                    atlas,
+                    id,
+                    [*x as f32, *y as f32, *w as f32, *h as f32],
+                    *uv,
+                    [src[0] as f32, src[1] as f32],
+                    [tex[0] as f32, tex[1] as f32],
+                    abgr(*color),
+                );
+            }
             GuiDraw::Fill {
                 x0,
                 y0,

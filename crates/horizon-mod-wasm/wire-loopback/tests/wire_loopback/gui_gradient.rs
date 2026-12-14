@@ -29,16 +29,37 @@ fn gradient() -> GuiDraw {
     }
 }
 
+fn texture() -> GuiDraw {
+    GuiDraw::Texture {
+        id: mod_api::Identifier::parse("mymod:textures/gui/book.png").unwrap(),
+        x: 4,
+        y: -8,
+        w: 64,
+        h: 32,
+        uv: [1.5, 2.5],
+        src: [16, -16],
+        tex: [128, 64],
+        color: 0xFFFF_EE00,
+    }
+}
+
 #[test]
 fn a_fill_gradient_op_round_trips_on_the_wire_field_for_field() {
     let draws = vec![
         GuiDraw::Push(vec![PoseOp::Translate(1.5, 2.0)]),
         gradient(),
+        texture(),
         GuiDraw::Pop,
     ];
     let mut out = Writer::new();
     out.put(&draws);
     assert_eq!(Reader::decode::<Vec<GuiDraw>>(out.bytes()).unwrap(), draws);
+    let mut err_out = Writer::new();
+    err_out.put(&mod_api::GuiPaintError::TextureSize);
+    assert_eq!(
+        Reader::decode::<mod_api::GuiPaintError>(err_out.bytes()).unwrap(),
+        mod_api::GuiPaintError::TextureSize
+    );
 }
 
 #[test]
