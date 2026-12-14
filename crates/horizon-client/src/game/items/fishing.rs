@@ -106,6 +106,7 @@ pub(super) struct Hook {
     medium: Option<HookMedium>,
     /// The position a server's update put it heading for.
     lerp: HookLerp,
+    pub(in crate::game) base: super::native_entity_base::EntityBaseState,
     pub(super) random: EntityRandom,
 }
 /// What a hook keeps of the mod's fishing medium it floats in.
@@ -329,6 +330,7 @@ impl Hook {
             lure,
             medium: None,
             lerp: HookLerp::default(),
+            base: Default::default(),
             random,
         }
     }
@@ -1712,6 +1714,32 @@ impl Game<'_> {
             EntityLookup::Taken | EntityLookup::Missing => None,
         }
     }
+    /// Mutable access to the cast hook with an entity id.
+    pub(in crate::game) fn fishing_hook_by_id_mut(&mut self, id: u32) -> Option<&mut Hook> {
+        use horizon_client::join_seq::residency::{Kind, Source, table::EntityLookup};
+        let found = self
+            .resident_entities
+            .table
+            .borrow_mut()
+            .server_entity_lookup(id, |at| self.locate_server_resident_owner(at));
+        let EntityLookup::Found { location, .. } = found else {
+            return None;
+        };
+        if location.owner.kind != Kind::Hook {
+            return None;
+        }
+        let Source::Hook { caster } = location.source else {
+            return None;
+        };
+        if caster == self.lan_acting {
+            self.hook.as_mut().filter(|h| h.id == id)
+        } else {
+            caster
+                .and_then(|conn| self.lan.as_mut()?.play.get_mut(&conn))
+                .and_then(|play| play.hook.as_mut())
+                .filter(|h| h.id == id)
+        }
+    }
     /// Takes a cast hook out of the level (`Entity.discard`).
     pub(in crate::game) fn remove_fishing_hook(&mut self, id: u32) {
         use horizon_client::join_seq::residency::{Kind, Source, table::EntityLookup};
@@ -1993,6 +2021,7 @@ impl Hook {
             lure: 0,
             medium: None,
             lerp: HookLerp::default(),
+            base: Default::default(),
             random: EntityRandom::own(random),
         }
     }

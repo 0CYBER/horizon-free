@@ -1061,6 +1061,7 @@ mod tests {
                     time: 0,
                     beam: None,
                     invulnerable: false,
+                    fire_ticks: 0,
                     motion: Vec3::ZERO,
                     rotation: [0.0; 2],
                 });

@@ -37,26 +37,6 @@ impl Game<'_> {
                 mob.needs_sync = true;
                 true
             }
-            Some(Target::Stand(id)) => {
-                let Some(index) = self.armor_stands.iter().position(|stand| stand.id == id) else {
-                    return false;
-                };
-                let stand = &self.armor_stands[index];
-                let ticks = stand.fire_ticks;
-                let at = [stand.position.x, stand.position.y, stand.position.z];
-                if ticks > 0 {
-                    let pitch = extinguish_pitch(self.particles.random());
-                    self.audio.play_on(
-                        SoundSource::Neutral.index(),
-                        "minecraft:entity.generic.extinguish_fire",
-                        Some(at),
-                        0.7,
-                        pitch,
-                    );
-                }
-                self.armor_stands[index].fire_ticks = ticks.min(0);
-                true
-            }
             Some(Target::Item(id)) => {
                 let Some(index) = self.dropped.iter().position(|item| item.id == id) else {
                     return false;
@@ -79,7 +59,26 @@ impl Game<'_> {
                 item.fire_ticks = item.fire_ticks.min(0);
                 true
             }
-            _ => false,
+            Some(Target::DragonPart(_)) | None => false,
+            Some(target) => {
+                let Some(base) = self.read_entity_base(target) else {
+                    return false;
+                };
+                if base.is_on_fire()
+                    && !base.state.silent
+                    && let Some(at) = self.target_position(target)
+                {
+                    let pitch = extinguish_pitch(self.particles.random());
+                    self.audio.play_on(
+                        SoundSource::Neutral.index(),
+                        "minecraft:entity.generic.extinguish_fire",
+                        Some(at),
+                        0.7,
+                        pitch,
+                    );
+                }
+                self.update_entity_base(target, |state| state.fire_ticks = state.fire_ticks.min(0))
+            }
         }
     }
 }

@@ -1358,9 +1358,8 @@ horizon-client game::native_entity_state::fuse_tests::entity_set_fuse_writes_pri
 horizon-client game::native_entity_state::tests::fire_ticks_reads_supported_entities_and_refuses_others lib daily resources
 horizon-client game::native_entity_state::tests::mob_setters_update_stored_state lib daily resources
 horizon-client game::native_entity_state::tests::player_frozen_write_updates_server_state lib daily resources
-horizon-client game::native_entity_state::tests::player_glowing_write_is_refused lib daily resources
+horizon-client game::native_entity_state::tests::player_glowing_and_no_gravity_writes_update_server_state lib daily resources
 horizon-client game::native_entity_state::tests::player_invisibility_write_is_refused lib daily resources
-horizon-client game::native_entity_state::tests::player_no_gravity_write_is_refused lib daily resources
 horizon-client game::native_entity_state::tests::portal_cooldown_reads_simulated_kinds_and_refuses_others lib daily resources
 horizon-client game::native_entity_state::tests::portal_cooldown_write_blocks_entry_and_counts_down lib daily resources
 horizon-client game::native_entity_state::tests::portal_cooldown_write_is_refused_for_a_falling_block lib daily resources

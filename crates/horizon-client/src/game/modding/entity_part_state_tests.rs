@@ -154,6 +154,7 @@ fn robot_tag(uuid: i32) -> Tag {
             payload_bytes: Vec::new(),
         },
         passengers: Vec::new(),
+        base: Default::default(),
     }
     .to_tag()
 }

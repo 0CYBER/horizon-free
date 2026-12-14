@@ -59,7 +59,7 @@ fn player_pose(pose: Pose) -> &'static str {
 enum Body<'a> {
     Player(&'a PlayerMotion),
     Mob(&'a Mob),
-    Other(Target),
+    Other,
 }
 
 impl Game<'_> {
@@ -86,7 +86,7 @@ impl Game<'_> {
             Target::Player => Body::Player(self.player.as_ref()?),
             Target::Guest(conn) => Body::Player(self.command_guest(conn)?.motion.as_deref()?),
             Target::Mob(id) => Body::Mob(self.mobs.iter().find(|m| m.id == id)?),
-            t => Body::Other(t),
+            _ => Body::Other,
         })
     }
     /// `isSecondaryUseActive`: the local client's live semantic sneak state (not the
@@ -125,7 +125,7 @@ impl Game<'_> {
         match self.native_own_state_body(entity)? {
             Body::Player(p) => Some(p.fluids.was_touching_water),
             Body::Mob(m) => Some(m.fluids.in_water),
-            Body::Other(_) => None,
+            Body::Other => None,
         }
     }
     /// Whether the entity's eyes are submerged in water (`Entity.isUnderWater`:
@@ -135,34 +135,24 @@ impl Game<'_> {
         match self.native_target_body(self.native_entity_read_target(entity)?)? {
             Body::Player(p) => Some(p.is_eye_in_fluid(WATER) && p.fluids.was_touching_water),
             Body::Mob(m) => Some(m.fluids.eye_in_water && m.fluids.in_water),
-            Body::Other(_) => None,
+            Body::Other => None,
         }
     }
-    /// Whether the entity is on fire (`Entity.isOnFire`): not fire-immune and either
-    /// burning (`fire_ticks > 0`) or carrying the client's synced on-fire flag.
-    /// Players, mobs, armor stands and dropped items on a server; on a remote client,
-    /// only the local player's own fire state is available (`None` for any other entity).
+    /// Whether the entity is on fire (`Entity.isOnFire`): not fire-immune, not
+    /// overridden false (`WitherSkull`, `ShulkerBullet`), and either burning
+    /// (`fire_ticks > 0`) or carrying the client's synced on-fire flag.
+    /// Every entity kind answers on a server; on a remote client, only the
+    /// local player's own fire state is available (`None` for any other entity).
     pub(super) fn entity_is_on_fire(&self, entity: EntityRef) -> Option<bool> {
         let target = self.native_entity_read_target(entity)?;
-        if self.remote.is_some() && !matches!(target, Target::Player) {
-            return None;
-        }
-        match self.native_target_body(target)? {
-            Body::Player(p) => Some(
-                p.fire_ticks > 0
-                    || (self.remote.is_some()
-                        && matches!(target, Target::Player)
-                        && self.remote.as_ref().is_some_and(|r| r.own_on_fire)),
-            ),
-            Body::Mob(m) => Some(m.is_on_fire()),
-            Body::Other(Target::Stand(id)) => {
-                Some(self.armor_stands.iter().find(|s| s.id == id)?.fire_ticks > 0)
+        if self.remote.is_some() {
+            if !matches!(target, Target::Player) {
+                return None;
             }
-            Body::Other(Target::Item(id)) => {
-                Some(self.dropped.iter().find(|i| i.id == id)?.fire_ticks > 0)
-            }
-            Body::Other(_) => None,
+            let p = self.player.as_ref()?;
+            return Some(p.fire_ticks > 0 || self.remote.as_ref().is_some_and(|r| r.own_on_fire));
         }
+        Some(self.read_entity_base(target)?.is_on_fire())
     }
     /// `Entity.isValid`: the entity is in the level and not removed. A stale handle, a mob queued for
     /// removal and a frame or painting that is gone are not valid.
@@ -184,7 +174,7 @@ impl Game<'_> {
         match self.native_own_state_body(entity)? {
             Body::Player(p) => Some(p.is_in_lava()),
             Body::Mob(m) => Some(m.fluids.in_lava),
-            Body::Other(_) => None,
+            Body::Other => None,
         }
     }
     /// The fluids the entity touched at its last fluid update, each with how deep its box is in
@@ -203,7 +193,7 @@ impl Game<'_> {
                     (m.fluids.water, m.fluids.in_water),
                     (m.fluids.lava, m.fluids.in_lava),
                 ),
-                Body::Other(_) => return None,
+                Body::Other => return None,
             },
         )
     }
@@ -216,33 +206,21 @@ impl Game<'_> {
             match self.native_target_body(self.native_entity_read_target(entity)?)? {
                 Body::Player(p) => eye_fluid(p.is_eye_in_fluid(WATER), p.is_eye_in_fluid(LAVA)),
                 Body::Mob(m) => eye_fluid(m.fluids.eye_in_water, m.fluids.eye_in_lava),
-                Body::Other(_) => return None,
+                Body::Other => return None,
             },
         )
     }
     /// Whether the entity's type never burns (`EntityType.fireImmune`):
-    /// players and mobs.
+    /// answers for every entity kind on a server.
     pub(super) fn entity_fire_immune(&self, entity: EntityRef) -> Option<bool> {
-        match self.native_entity_body(entity)? {
-            Body::Player(_) => Some(false),
-            Body::Mob(m) => Some(horizon_client::mobs::spawn_rules::fire_immune(m.species())),
-            Body::Other(_) => None,
-        }
+        let target = self.native_entity_target(entity)?;
+        Some(self.read_entity_base(target)?.fire_immune)
     }
     /// The ticks the entity burns for (`Entity.getRemainingFireTicks`):
-    /// players, mobs, armor stands and items.
+    /// answers for every entity kind on a server.
     pub(super) fn entity_fire_ticks(&self, entity: EntityRef) -> Option<i32> {
-        match self.native_entity_body(entity)? {
-            Body::Player(p) => Some(p.fire_ticks),
-            Body::Mob(m) => Some(m.fire_ticks),
-            Body::Other(Target::Stand(id)) => {
-                Some(self.armor_stands.iter().find(|s| s.id == id)?.fire_ticks)
-            }
-            Body::Other(Target::Item(id)) => {
-                Some(self.dropped.iter().find(|i| i.id == id)?.fire_ticks)
-            }
-            Body::Other(_) => None,
-        }
+        let target = self.native_entity_target(entity)?;
+        Some(self.read_entity_base(target)?.state.fire_ticks)
     }
     /// `Entity.getPortalCooldown`: a player's own portal state, the falling
     /// block's, a pearl's End gateway state, or the level's for the other
@@ -339,57 +317,24 @@ impl Game<'_> {
         entity: EntityRef,
         ticks: i32,
     ) -> bool {
-        match self.native_entity_target(entity) {
-            Some(Target::Player) => self.player.as_mut().is_some_and(|p| {
-                p.fire_ticks = ticks;
-                true
-            }),
-            Some(Target::Guest(conn)) => self
-                .lan
-                .as_mut()
-                .and_then(|lan| lan.hub.guests.motion_mut(conn))
-                .is_some_and(|p| {
-                    p.fire_ticks = ticks;
-                    true
-                }),
-            Some(Target::Mob(id)) => self.mobs.iter_mut().find(|m| m.id == id).is_some_and(|m| {
-                m.fire_ticks = ticks;
-                m.needs_sync = true;
-                true
-            }),
-            Some(Target::Stand(id)) => self
-                .armor_stands
-                .iter_mut()
-                .find(|s| s.id == id)
-                .is_some_and(|s| {
-                    s.fire_ticks = ticks;
-                    true
-                }),
-            Some(Target::Item(id)) => {
-                self.dropped
-                    .iter_mut()
-                    .find(|i| i.id == id)
-                    .is_some_and(|i| {
-                        i.fire_ticks = ticks;
-                        true
-                    })
-            }
-            _ => false,
-        }
+        let Some(target) = self.native_entity_target(entity) else {
+            return false;
+        };
+        self.update_entity_base(target, |state| state.fire_ticks = ticks)
     }
     /// Clears positive fire ticks while retaining fire immunity (`Entity.clearFire`).
     pub(super) fn entity_clear_fire(&mut self, entity: EntityRef) -> bool {
-        let Some(ticks) = self.entity_fire_ticks(entity) else {
+        let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
-        self.entity_set_remaining_fire_ticks(entity, ticks.min(0))
+        self.update_entity_base(target, |state| state.fire_ticks = state.fire_ticks.min(0))
     }
     /// The entity's air (`Entity.getAirSupply`): players and mobs.
     pub(super) fn entity_air_supply(&self, entity: EntityRef) -> Option<i32> {
         match self.native_entity_body(entity)? {
             Body::Player(p) => Some(p.air),
             Body::Mob(m) => Some(m.air),
-            Body::Other(_) => None,
+            Body::Other => None,
         }
     }
     /// Sets the entity's air (`Entity.setAirSupply`).
@@ -432,28 +377,17 @@ impl Game<'_> {
             _ => Some(max_air(None)),
         }
     }
-    /// Whether the mob makes no sounds (`Entity.isSilent`, its `Silent`
-    /// tag); false for a player.
+    /// Whether the entity makes no sounds (`Entity.isSilent`, its `Silent` tag).
     pub(super) fn entity_is_silent(&self, entity: EntityRef) -> Option<bool> {
-        match self.native_entity_body(entity)? {
-            Body::Player(_) => Some(false),
-            Body::Mob(m) => Some(m.silent),
-            Body::Other(_) => None,
-        }
+        let target = self.native_entity_target(entity)?;
+        Some(self.read_entity_base(target)?.state.silent)
     }
-    /// Silences the mob or lets it make sounds again (`Entity.setSilent`).
-    /// False for the other kinds.
+    /// Silences the entity or lets it make sounds again (`Entity.setSilent`).
     pub(super) fn entity_set_silent(&mut self, entity: EntityRef, silent: bool) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(entity) else {
+        let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
-        match self.mobs.iter_mut().find(|m| m.id == id) {
-            Some(m) => {
-                m.silent = silent;
-                true
-            }
-            None => false,
-        }
+        self.update_entity_base(target, |state| state.silent = silent)
     }
     /// Whether the entity's model is hidden (`Entity.isInvisible`): the
     /// invisibility effect on a player or a mob, a mob's, armor stand's,
@@ -499,19 +433,15 @@ impl Game<'_> {
             _ => false,
         }
     }
-    /// Returns the mob's persistent glowing tag (`Entity.hasGlowingTag`).
+    /// Returns the entity's persistent glowing tag (`Entity.hasGlowingTag`).
     pub(super) fn entity_glowing(&self, entity: EntityRef) -> Option<bool> {
-        match self.native_entity_body(entity)? {
-            Body::Mob(m) => Some(m.glowing),
-            _ => None,
-        }
+        let target = self.native_entity_target(entity)?;
+        Some(self.read_entity_base(target)?.state.glowing)
     }
-    /// Returns the mob's no-gravity flag (`Entity.isNoGravity`).
+    /// Returns the entity's no-gravity flag (`Entity.isNoGravity`).
     pub(super) fn entity_no_gravity(&self, entity: EntityRef) -> Option<bool> {
-        match self.native_entity_body(entity)? {
-            Body::Mob(m) => Some(m.no_gravity),
-            _ => None,
-        }
+        let target = self.native_entity_target(entity)?;
+        Some(self.read_entity_base(target)?.state.no_gravity)
     }
     /// Returns the entity's frozen ticks (`Entity.getTicksFrozen`).
     pub(super) fn entity_ticks_frozen(&self, entity: EntityRef) -> Option<i32> {
@@ -532,16 +462,12 @@ impl Game<'_> {
             _ => return None,
         })
     }
-    /// Sets the mob's persistent glowing tag (`Entity.setGlowingTag`). Returns false for players and guests.
+    /// Sets the entity's persistent glowing tag (`Entity.setGlowingTag`).
     pub(super) fn entity_set_glowing(&mut self, entity: EntityRef, glowing: bool) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(entity) else {
+        let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
-        self.mobs.iter_mut().find(|m| m.id == id).is_some_and(|m| {
-            m.glowing = glowing;
-            m.needs_sync = true;
-            true
-        })
+        self.update_entity_base(target, |state| state.glowing = glowing)
     }
     /// Explodes an entity now, as its own explosion would: primed TNT explodes where it
     /// stands with its power (`PrimedTnt.explode`), and a creeper is lit and explodes at once
@@ -589,16 +515,12 @@ impl Game<'_> {
             true
         })
     }
-    /// Sets the mob's no-gravity flag (`Entity.setNoGravity`). Returns false for players and guests.
+    /// Sets the entity's no-gravity flag (`Entity.setNoGravity`).
     pub(super) fn entity_set_no_gravity(&mut self, entity: EntityRef, no_gravity: bool) -> bool {
-        let Some(Target::Mob(id)) = self.native_entity_target(entity) else {
+        let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
-        self.mobs.iter_mut().find(|m| m.id == id).is_some_and(|m| {
-            m.no_gravity = no_gravity;
-            m.needs_sync = true;
-            true
-        })
+        self.update_entity_base(target, |state| state.no_gravity = no_gravity)
     }
     /// Sets the entity's shared invisibility flag (`Entity.setInvisible`) for mobs, armor stands,
     /// item frames and glow item frames. Returns false for players, guests and other kinds.
@@ -636,7 +558,7 @@ impl Game<'_> {
         Some(match self.native_own_state_body(entity)? {
             Body::Player(p) => player_pose(p.pose),
             Body::Mob(m) => POSES.get(usize::from(sync::pose_id(m))).copied()?,
-            Body::Other(_) => POSES[0],
+            Body::Other => POSES[0],
         })
     }
 }
@@ -812,7 +734,9 @@ mod tests {
                 0.0,
             ));
             let boat = game.entity(44).unwrap();
-            assert_eq!(boat.fire_ticks(game), None);
+            assert_eq!(boat.fire_ticks(game), Some(0));
+            assert!(boat.set_remaining_fire_ticks(game, 15));
+            assert_eq!(boat.fire_ticks(game), Some(15));
             let stale = EntityRef::new(WorldEpoch::new(mob.epoch().get() + 1), mob.id());
             assert_eq!(stale.fire_ticks(game), None);
         });
@@ -1351,14 +1275,15 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
-    fn player_glowing_write_is_refused() {
-        with_player(|game, player| assert!(!player.set_glowing(game, true)));
-    }
-
-    #[test]
-    #[ignore = "daily"]
-    fn player_no_gravity_write_is_refused() {
-        with_player(|game, player| assert!(!player.set_no_gravity(game, true)));
+    fn player_glowing_and_no_gravity_writes_update_server_state() {
+        with_player(|game, player| {
+            assert_eq!(player.glowing(game), Some(false));
+            assert!(player.set_glowing(game, true));
+            assert_eq!(player.glowing(game), Some(true));
+            assert_eq!(player.no_gravity(game), Some(false));
+            assert!(player.set_no_gravity(game, true));
+            assert_eq!(player.no_gravity(game), Some(true));
+        });
     }
 
     #[test]

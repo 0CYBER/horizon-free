@@ -417,7 +417,9 @@ impl Game<'_> {
             // LeashFenceKnotEntity saves nothing of its own: the common
             // entity fields, as an explicitly summoned knot's.
             Target::Knot(id) => {
-                let fence = self.natural_knot(id)?;
+                let knot_ref = self.natural_knot_ref(id)?;
+                let fence = knot_ref.fence;
+                let base = knot_ref.base;
                 let uuid = *self.persist.uuids.get(&id)?;
                 let knot = super::OtherEntity {
                     attachment_lifetime: Default::default(),
@@ -434,10 +436,30 @@ impl Game<'_> {
                     eye: None,
                 };
                 let mut tag = self.other_to_nbt(&knot, uuid);
-                // Entity.saveWithoutId writes `remainingFireTicks` always; the
-                // knot's never changes (BlockAttachedEntity.tick has no
-                // baseTick).
-                set_key(&mut tag, "Fire", Tag::Short(0));
+                // Entity.saveWithoutId writes `Fire`, `Invulnerable`, and optional flags.
+                let fire =
+                    base.fire_ticks
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                set_key(&mut tag, "Fire", Tag::Short(fire));
+                set_key(
+                    &mut tag,
+                    "Invulnerable",
+                    Tag::Byte(i8::from(base.invulnerable)),
+                );
+                if let Tag::Compound(map) = &mut tag {
+                    for (key, flag) in [
+                        ("Silent", base.silent),
+                        ("Glowing", base.glowing),
+                        ("NoGravity", base.no_gravity),
+                    ] {
+                        let key = key.into();
+                        if flag {
+                            map.insert(key, Tag::Byte(1));
+                        } else {
+                            map.remove(&key);
+                        }
+                    }
+                }
                 tag
             }
         })

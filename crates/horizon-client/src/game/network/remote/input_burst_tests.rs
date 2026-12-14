@@ -234,6 +234,7 @@ fn sprint_hit_on_boat_cart_crystal_or_shulker_bullet_slows_attacker() {
             time: 0,
             beam: None,
             invulnerable: false,
+            fire_ticks: 0,
             fall: (false, 0.0),
             motion: Vec3::ZERO,
             rotation: [0.0, 0.0],

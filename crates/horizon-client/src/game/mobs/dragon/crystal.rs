@@ -14,6 +14,7 @@ impl Crystal {
             time,
             beam: None,
             invulnerable: false,
+            fire_ticks: 0,
             fall: (false, 0.0),
             motion: Vec3::ZERO,
             rotation: [0.0, 0.0],
@@ -38,6 +39,10 @@ impl Crystal {
                 "Invulnerable".into(),
                 Tag::Byte(i8::from(self.invulnerable)),
             );
+            let clamped = self
+                .fire_ticks
+                .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+            map.insert("Fire".into(), Tag::Short(clamped));
         }
         tag
     }
@@ -63,6 +68,7 @@ impl Crystal {
                 _ => None,
             },
             invulnerable: horizon_client::entity_nbt::flag(tag, "Invulnerable"),
+            fire_ticks: horizon_client::save::number(tag.get("Fire")).unwrap_or(0) as i16 as i32,
             fall: horizon_client::entity_nbt::ground_from_nbt(tag),
             motion,
             rotation,

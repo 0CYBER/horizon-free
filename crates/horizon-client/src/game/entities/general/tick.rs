@@ -113,8 +113,11 @@ impl Game<'_> {
                     // previous position is its current one. The rest of the
                     // common tick (tick counting, invulnerable time) has no
                     // row field yet.
-                    self.resident_entities.general.rows[index].previous =
-                        self.resident_entities.general.rows[index].position;
+                    let row = &mut self.resident_entities.general.rows[index];
+                    row.previous = row.position;
+                    if row.base.fire_ticks > 0 {
+                        row.base.fire_ticks -= 1;
+                    }
                     if subscribed.get(slot).copied().unwrap_or(false)
                         && let Some(epoch) = epoch
                     {
@@ -194,8 +197,11 @@ impl Game<'_> {
             }
             // The bookkeeping runs even for a canceled rider: it still
             // follows its vehicle (the ruling).
-            self.resident_entities.general.rows[index].previous =
-                self.resident_entities.general.rows[index].position;
+            let row = &mut self.resident_entities.general.rows[index];
+            row.previous = row.position;
+            if row.base.fire_ticks > 0 {
+                row.base.fire_ticks -= 1;
+            }
             if ticks {
                 if subscribed.get(slot).copied().unwrap_or(false)
                     && let Some(epoch) = epoch

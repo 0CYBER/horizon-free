@@ -112,6 +112,7 @@ fn run(mode: Option<u8>) -> (Vec<(String, u32)>, usize, i32, u32, i64, bool) {
                 lure: 0,
                 medium: None,
                 lerp: HookLerp::default(),
+                base: Default::default(),
                 random: EntityRandom::own(LegacyRandom::new(42)),
             };
             let mods = mode
@@ -194,6 +195,7 @@ fn an_offhand_fishing_rod_break_is_reported_in_the_offhand_slot() {
                 lure: 0,
                 medium: None,
                 lerp: HookLerp::default(),
+                base: Default::default(),
                 random: EntityRandom::own(LegacyRandom::new(42)),
             };
             game.hook.put_back(hook);
@@ -354,6 +356,7 @@ fn reeling_in_a_hooked_dropped_item_tests_its_stack() {
                 lure: 0,
                 medium: None,
                 lerp: HookLerp::default(),
+                base: Default::default(),
                 random: EntityRandom::own(LegacyRandom::new(42)),
             };
             let damage = game

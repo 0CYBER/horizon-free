@@ -1,0 +1,3 @@
+horizon-client game::native_entity_base_tests::base_state_round_trips_for_non_mob_entity_families lib daily resources
+horizon-client game::native_entity_base_tests::fire_immunity_and_never_burns_match_vanilla_types lib daily resources
+horizon-client game::native_entity_base_tests::stale_handles_and_client_side_refuse_server_base_state lib daily resources

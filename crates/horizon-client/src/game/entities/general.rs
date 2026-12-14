@@ -42,6 +42,8 @@ pub struct GeneralEntityRecord {
     pub envelope: GeneralTypeEnvelope,
     /// The entities riding this one, stored inside its record.
     pub passengers: Vec<GeneralEntityRecord>,
+    /// Vanilla `Entity` base state (`Fire`, `Silent`, `Glowing`, `NoGravity`, `Invulnerable`).
+    pub base: super::native_entity_base::EntityBaseState,
 }
 
 /// The mod-owned half of a record: the registered type's namespaced key, the
@@ -217,6 +219,16 @@ mod format {
     pub const PAYLOAD: &str = "Payload";
     /// `Passengers`: the riding records, stored inside their vehicle's.
     pub const PASSENGERS: &str = "Passengers";
+    /// `Fire`: remaining fire ticks, a short.
+    pub const FIRE: &str = "Fire";
+    /// `Silent`: whether the entity is silent, a byte.
+    pub const SILENT: &str = "Silent";
+    /// `Glowing`: whether the entity has the glowing tag, a byte.
+    pub const GLOWING: &str = "Glowing";
+    /// `NoGravity`: whether gravity is disabled, a byte.
+    pub const NO_GRAVITY: &str = "NoGravity";
+    /// `Invulnerable`: whether the entity is permanently invulnerable, a byte.
+    pub const INVULNERABLE: &str = "Invulnerable";
 }
 
 fn doubles(values: [f64; 3]) -> Tag {
@@ -279,6 +291,24 @@ impl GeneralEntityRecord {
                 format::PASSENGERS.into(),
                 Tag::List(self.passengers.iter().map(Self::to_tag).collect()),
             );
+        }
+        let fire = self
+            .base
+            .fire_ticks
+            .clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        map.insert(format::FIRE.into(), Tag::Short(fire));
+        map.insert(
+            format::INVULNERABLE.into(),
+            Tag::Byte(i8::from(self.base.invulnerable)),
+        );
+        if self.base.silent {
+            map.insert(format::SILENT.into(), Tag::Byte(1));
+        }
+        if self.base.glowing {
+            map.insert(format::GLOWING.into(), Tag::Byte(1));
+        }
+        if self.base.no_gravity {
+            map.insert(format::NO_GRAVITY.into(), Tag::Byte(1));
         }
         Tag::Compound(map)
     }
@@ -420,6 +450,16 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
             });
         }
     };
+    let fire_ticks = horizon_client::save::number(tag.get(format::FIRE)).unwrap_or(0) as i32;
+    let flag =
+        |field: &str| horizon_client::save::number(tag.get(field)).is_some_and(|v| v as i8 != 0);
+    let base = super::native_entity_base::EntityBaseState {
+        fire_ticks,
+        silent: flag(format::SILENT),
+        glowing: flag(format::GLOWING),
+        no_gravity: flag(format::NO_GRAVITY),
+        invulnerable: flag(format::INVULNERABLE),
+    };
     Ok(GeneralEntityRecord {
         position,
         velocity,
@@ -431,6 +471,7 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
             payload_bytes,
         },
         passengers,
+        base,
     })
 }
 
@@ -593,6 +634,8 @@ pub struct GeneralRow {
     /// The entity-owned attachment registration lifetime (arismoko/horizon#796: the sole
     /// Part-data store; there is no parallel entity data map).
     pub attachment_lifetime: horizon_mod_runtime::attachments::AttachmentLifetime,
+    /// Vanilla `Entity` base state (`Fire`, `Silent`, `Glowing`, `NoGravity`, `Invulnerable`).
+    pub base: super::native_entity_base::EntityBaseState,
 }
 
 impl EntityRules for GeneralRow {}
@@ -722,6 +765,7 @@ impl Game<'_> {
                 payload_bytes: row.payload_bytes.clone(),
             },
             passengers: Vec::new(),
+            base: row.base,
         };
         for rider in rows.iter().filter(|row| row.mount == Some(id)) {
             if let Some(rider_record) = self.general_row_record(rider.id, visited) {
@@ -1015,6 +1059,7 @@ impl Game<'_> {
             payload_bytes: Vec::new(),
             mount: None,
             attachment_lifetime: Default::default(),
+            base: Default::default(),
         });
         // A mod can keep it out: it is then taken out again here.
         self.native_joins_flush(false, id).then_some(id)
@@ -1057,6 +1102,7 @@ impl Game<'_> {
             payload_bytes: record.envelope.payload_bytes,
             mount,
             attachment_lifetime: Default::default(),
+            base: record.base,
         };
         self.bind_saved_entity_attachments(id, &mut row.attachment_lifetime);
         self.resident_entities.general.rows.push(row);
@@ -1232,6 +1278,7 @@ mod tests {
                 payload_bytes: Vec::new(),
             },
             passengers: Vec::new(),
+            base: Default::default(),
         }
     }
 
@@ -1492,6 +1539,7 @@ mod tests {
             payload_bytes: Vec::new(),
             mount: None,
             attachment_lifetime: Default::default(),
+            base: Default::default(),
         });
         let mut table = EntityTable::new(journal);
         let EntityLookup::Found { location, .. } =
@@ -1737,5 +1785,25 @@ mod tests {
             1,
             "one payload byte must add one encoded byte"
         );
+    }
+
+    #[test]
+    fn general_entity_record_round_trips_base_state_tags() {
+        let mut original = record([7, 8, 9, 10], "mymod:robot");
+        original.base = super::super::native_entity_base::EntityBaseState {
+            fire_ticks: 42,
+            silent: true,
+            glowing: true,
+            no_gravity: true,
+            invulnerable: true,
+        };
+        let tag = original.to_tag();
+        assert_eq!(horizon_client::save::number(tag.get("Fire")), Some(42));
+        assert!(horizon_client::entity_nbt::flag(&tag, "Silent"));
+        assert!(horizon_client::entity_nbt::flag(&tag, "Glowing"));
+        assert!(horizon_client::entity_nbt::flag(&tag, "NoGravity"));
+        assert!(horizon_client::entity_nbt::flag(&tag, "Invulnerable"));
+        let decoded = record_from_compound(&tag).unwrap();
+        assert_eq!(decoded.base, original.base);
     }
 }

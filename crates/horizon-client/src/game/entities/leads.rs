@@ -23,6 +23,7 @@ pub(super) struct Knot {
     pub id: u32,
     pub join: horizon_client::join_seq::JoinSeq,
     pub fence: [i32; 3],
+    pub(in crate::game) base: super::native_entity_base::EntityBaseState,
 }
 horizon_client::impl_joined!(Knot);
 horizon_mod_runtime::impl_attachment_lifetime!(Knot);
@@ -473,12 +474,16 @@ impl Game<'_> {
             id,
             join: Default::default(),
             fence,
+            base: Default::default(),
         });
         self.uuid_for(id);
     }
     /// The authoritative fence of an active natural knot, until a last-holder
     /// notification or the tracking cleanup retires its physical owner.
     pub(super) fn natural_knot(&self, id: u32) -> Option<[i32; 3]> {
+        self.natural_knot_ref(id).map(|knot| knot.fence)
+    }
+    pub(super) fn natural_knot_ref(&self, id: u32) -> Option<&Knot> {
         use horizon_client::join_seq::residency::table::EntityLookup;
         let EntityLookup::Found {
             location,
@@ -491,7 +496,22 @@ impl Game<'_> {
             return None;
         }
         let index = self.resident_entities.knots.locate(location.join)?;
-        Some(self.resident_entities.knots[index].fence)
+        Some(&self.resident_entities.knots[index])
+    }
+    pub(super) fn natural_knot_mut(&mut self, id: u32) -> Option<&mut Knot> {
+        use horizon_client::join_seq::residency::table::EntityLookup;
+        let EntityLookup::Found {
+            location,
+            value: Target::Knot(_),
+        } = self.server_resident_entity(id)
+        else {
+            return None;
+        };
+        if location.owner.dimension != self.dim.key() {
+            return None;
+        }
+        let index = self.resident_entities.knots.locate(location.join)?;
+        Some(&mut self.resident_entities.knots[index])
     }
     /// Actual natural knot owners, without allocating or inferring membership from leashes.
     pub(super) fn natural_knot_id_iter(&self) -> impl Iterator<Item = u32> + '_ {

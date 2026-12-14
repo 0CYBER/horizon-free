@@ -557,10 +557,11 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_is_under_water(&self, entity: EntityRef) -> Option<bool>;
     /// Side: both.
-    /// Whether the entity is on fire (`Entity.isOnFire`): not fire-immune and either
-    /// burning (`fire_ticks > 0`) or carrying the client shared on-fire flag. Players, mobs,
-    /// armor stands and dropped items on a server; on a client, the local player's own fire
-    /// state, and None for any other entity there. None for other kinds and stale handles.
+    /// Whether the entity is on fire (`Entity.isOnFire`): not fire-immune, not
+    /// overridden false (`WitherSkull`, `ShulkerBullet`), and either burning
+    /// (`fire_ticks > 0`) or carrying the client shared on-fire flag. Every
+    /// entity kind answers on a server; on a client, the local player's own
+    /// fire state, and None for any other entity there. None for stale handles.
     #[access(WorldOnly)]
     fn entity_is_on_fire(&self, entity: EntityRef) -> Option<bool>;
     /// Side: both.
@@ -570,12 +571,12 @@ pub trait EntitiesBackend {
     fn entity_is_in_lava(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
     /// Whether the entity's type never burns (`EntityType.fireImmune`):
-    /// players and mobs.
+    /// answers for every entity kind.
     #[access(WorldOnly)]
     fn entity_fire_immune(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
     /// The ticks the entity burns for (`Entity.getRemainingFireTicks`):
-    /// players, mobs, armor stands and items.
+    /// answers for every entity kind.
     #[access(WorldOnly)]
     fn entity_fire_ticks(&self, entity: EntityRef) -> Option<i32>;
     /// Side: server.
@@ -594,8 +595,7 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_max_air_supply(&self, entity: EntityRef) -> Option<i32>;
     /// Side: server.
-    /// Whether the mob makes no sounds (`Entity.isSilent`, its `Silent`
-    /// tag); false for a player.
+    /// Whether the entity makes no sounds (`Entity.isSilent`, its `Silent` tag).
     #[access(WorldOnly)]
     fn entity_is_silent(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
@@ -621,11 +621,11 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_activation_range(&self, entity: EntityRef) -> Option<f64>;
     /// Side: server.
-    /// Returns the mob's persistent glowing tag (`Entity.hasGlowingTag`).
+    /// Returns the entity's persistent glowing tag (`Entity.hasGlowingTag`).
     #[access(WorldOnly)]
     fn entity_glowing(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
-    /// Returns the mob's no-gravity flag (`Entity.isNoGravity`).
+    /// Returns the entity's no-gravity flag (`Entity.isNoGravity`).
     #[access(WorldOnly)]
     fn entity_no_gravity(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.

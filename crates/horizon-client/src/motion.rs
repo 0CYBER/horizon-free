@@ -448,6 +448,9 @@ pub struct PlayerMotion {
     /// swimming is not left in the swimming box in the seat (#4427).
     pub is_passenger: bool,
     pub fire_ticks: i32,
+    pub silent: bool,
+    pub glowing: bool,
+    pub no_gravity: bool,
     pub air: i32,
     pub respiration: i32,
 

@@ -244,6 +244,7 @@ fn every_walk_family_of_the_entity_lists_fires_its_case() {
                     payload_bytes: Vec::new(),
                 },
                 passengers: Vec::new(),
+                base: Default::default(),
             };
             game.load_listed("mymod:robot", None, None, record.to_tag())
                 .unwrap();

@@ -430,6 +430,7 @@ fn a_general_row_aboard_a_ghast_blocks_both_goggles_edges() {
         payload_bytes: Vec::new(),
         mount: Some(id),
         attachment_lifetime: Default::default(),
+        base: Default::default(),
     });
     let heard = |count: &Game, what: &str| {
         count

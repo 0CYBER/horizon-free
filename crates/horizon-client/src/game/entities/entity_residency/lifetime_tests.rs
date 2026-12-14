@@ -80,6 +80,7 @@ fn resident_new_family_lifetimes_bind_move_and_retire() {
             id: game.next_entity,
             join: Default::default(),
             fence: [0, 70, 0],
+            base: Default::default(),
         });
         check_list!(game, resident_entities.knots);
 

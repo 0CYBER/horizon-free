@@ -80,6 +80,7 @@ fn load(game: &mut Game<'_>, path: &str, count: i32, first_uuid: i32) -> Vec<u32
                     payload_bytes: Vec::new(),
                 },
                 passengers: Vec::new(),
+                base: Default::default(),
             };
             game.load_listed(&kind, None, None, record.to_tag())
                 .unwrap();

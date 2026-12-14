@@ -64,6 +64,7 @@ fn record_tag(type_key: &str, uuid: [i32; 4], payload: &[u8], riders: Vec<Tag>) 
             payload_bytes: payload.to_vec(),
         },
         passengers: Vec::new(),
+        base: Default::default(),
     }
     .to_tag();
     if let (Tag::Compound(map), false) = (&mut tag, riders.is_empty()) {
