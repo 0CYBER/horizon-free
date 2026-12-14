@@ -48,6 +48,7 @@ fn index(files: &[(&str, &[u8])]) -> Index {
             patch: crate::mixins_tool::patch_hash(),
         },
         assets,
+        skipped_assets: BTreeMap::new(),
         inputs: inputs(),
     }
 }
@@ -150,7 +151,7 @@ fn a_game_releases_copy_names_its_build_before_the_build_is_known() {
 #[test]
 fn each_bad_index_is_refused_by_name() {
     let good = json(&index(&[(ENGINE, b"engine")]));
-    let cases: [(&str, fn(&mut serde_json::Value), Refusal); 8] = [
+    let cases: [(&str, fn(&mut serde_json::Value), Refusal); 7] = [
         (
             "unknown schema",
             |v| v["schema"] = 2.into(),
@@ -175,14 +176,6 @@ fn each_bad_index_is_refused_by_name() {
             Refusal::Codec {
                 asset: ENGINE.into(),
                 codec: "zstd".into(),
-            },
-        ),
-        (
-            "unknown kind",
-            |v| v["assets"][ENGINE]["kind"] = "slice".into(),
-            Refusal::Kind {
-                asset: ENGINE.into(),
-                kind: "slice".into(),
             },
         ),
         (
@@ -319,6 +312,72 @@ fn a_route_names_its_assets_for_the_target_and_every_missing_one() {
             "runtime-x86_64-unknown-linux-gnu-server.tar.xz".into(),
             "api-x86_64-unknown-linux-gnu-server.tar.xz".into(),
             "engine-x86_64-unknown-linux-gnu-server.tar.xz".into(),
+        ])
+    );
+}
+
+#[test]
+fn unknown_asset_kinds_are_skipped_until_a_route_or_lookup_needs_them() {
+    let target = "x86_64-unknown-linux-gnu";
+    let runtime = "runtime-x86_64-unknown-linux-gnu.tar.xz";
+    let api = "api-x86_64-unknown-linux-gnu.tar.xz";
+    let future = "slice-x86_64-unknown-linux-gnu.tar.xz";
+    let mut value = json(&index(&[
+        ("surface.json", b"{}"),
+        (runtime, b"runtime"),
+        (api, b"api"),
+    ]));
+    value["assets"][future] = serde_json::json!({
+        "sha256": sha256_hex(b"future"),
+        "size": 6,
+        "kind": "slice",
+        "codec": "zstd",
+        "target": target,
+        "side": "client",
+    });
+    value["inputs"]["routes"]["future"] = serde_json::json!({
+        "sdk": ["runtime", "slice"],
+    });
+
+    let loaded = read(&value).unwrap();
+    // Known assets still load and validate normally.
+    loaded.verify("surface.json", &b"{}"[..]).unwrap();
+    loaded.verify(runtime, &b"runtime"[..]).unwrap();
+    assert_eq!(
+        loaded.skipped_assets.get(future).map(String::as_str),
+        Some("slice")
+    );
+    // Looking up a skipped unknown-kind asset refuses cleanly by kind name.
+    assert_eq!(
+        loaded.asset(future).unwrap_err(),
+        Refusal::Kind {
+            asset: future.into(),
+            kind: "slice".into(),
+        }
+    );
+    // A route not needing the unknown kind succeeds.
+    assert_eq!(
+        loaded.route_assets("api", target, Side::Client).unwrap(),
+        [runtime, api]
+    );
+    // A route needing the unknown kind refuses naming it.
+    assert_eq!(
+        loaded
+            .route_assets("future", target, Side::Client)
+            .unwrap_err(),
+        Refusal::Kind {
+            asset: "route future".into(),
+            kind: "slice".into(),
+        }
+    );
+    // Absent known kinds on a route still refuse with Missing.
+    assert_eq!(
+        loaded
+            .route_assets("api", target, Side::Server)
+            .unwrap_err(),
+        Refusal::Missing(vec![
+            "runtime-x86_64-unknown-linux-gnu-server.tar.xz".into(),
+            "api-x86_64-unknown-linux-gnu-server.tar.xz".into(),
         ])
     );
 }

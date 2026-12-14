@@ -76,6 +76,7 @@ fn index_of(files: &[(&str, &[u8])], rust: &str) -> Index {
             patch: horizon_platform::mod_package::mixins_tool::patch_hash(),
         },
         assets,
+        skipped_assets: BTreeMap::new(),
         inputs: sdk::inputs(),
     }
 }

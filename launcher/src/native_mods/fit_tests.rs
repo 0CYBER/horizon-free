@@ -736,6 +736,7 @@ fn judge_all_loads_build_data_game_fingerprints_for_mixin_mod() {
                 patch: "0".repeat(64),
             },
             assets,
+            skipped_assets: Default::default(),
             inputs: sdk::inputs(),
         };
         (
