@@ -3075,7 +3075,7 @@ impl Renderer {
                     &window,
                     offscreen,
                     api,
-                    request.needs(layers, settings.ray_tracing),
+                    request.needs(layers, settings.ray_tracing, settings.terrain_pipeline),
                 )
                 .await?
             }
@@ -5172,26 +5172,8 @@ impl Renderer {
         };
         let batchable = translucent_batchable(&adapter.get_info(), multi_draw);
         crate::graphics::offer_translucent_batching(batchable);
+        crate::graphics::offer_flat_pipeline(flat.is_some());
         let translucent_batching = batchable && translucent_batching;
-        let gpu_culling_offer = gpu_culling::offer(
-            &adapter.get_info(),
-            gpu_culling::supported(
-                &adapter.get_info(),
-                device.features(),
-                adapter.get_downlevel_capabilities().flags,
-                &device.limits(),
-                multi_draw,
-                flat.as_ref().map(|f| f.min_sections),
-            ),
-            flat.is_some(),
-        );
-        // Not again after the device was lost in one of its frames, until Horizon restarts.
-        let gpu_culling_offer = if crate::graphics::gpu_culling_lost() {
-            crate::graphics::GpuCullingOffer::DeviceLost
-        } else {
-            gpu_culling_offer
-        };
-        crate::graphics::offer_gpu_culling(gpu_culling_offer);
         // A new renderer runs no shader pack: the game loads the picked one on its
         // first world frame (`shader_pack`: the picked pack draws flat, a `shaders/`
         // pack or one of Horizon's own with `[shadow]`), and the frames before it, the
@@ -5230,7 +5212,7 @@ impl Renderer {
         let cull_env = std::env::var("HORIZON_GPU_CULL");
         let cull_non_hiz_override = matches!(cull_env.as_deref(), Ok("shader" | "early"));
         let adapter_info = adapter.get_info();
-        let cull = cull::Cull::supported(&adapter, &device)
+        let mut cull = cull::Cull::supported(&adapter, &device)
             .filter(|_| occlusion_culling_requested(&adapter_info, cull_env.as_deref().ok()))
             .map(|depth_test| match cull_env.as_deref() {
                 Ok("shader") => cull::DepthTest::InShader,
@@ -5254,19 +5236,71 @@ impl Renderer {
                 }
                 Some(cull)
             });
-        let mesh_terrain = flat.as_ref().and_then(|f| {
-            surface_setup::mesh_shader::MeshTerrain::new_autotuned(
+        let mesh_mode = surface_setup::mesh_shader::switch_with(settings.terrain_pipeline);
+        let (mesh_terrain, auto_backend) = match flat.as_ref() {
+            Some(f) => surface_setup::mesh_shader::MeshTerrain::new_autotuned(
                 &device,
                 &queue,
                 &adapter_info,
                 &bindings,
                 &f.draw_layout,
-                cull.as_ref().and_then(|c| c.hiz_read_layout()),
+                Some(solid_opaque.get(false)),
+                Some(f.solid_opaque.get(false)),
+                multi_draw,
+                cull.as_mut(),
                 (frame_format, linear_light),
                 &sprite_constants,
                 hdr_output.is_some(),
-            )
-        });
+                mesh_mode,
+            ),
+            None => (None, None),
+        };
+        // Apply player `TerrainPipelineMode::Flat` or autotuned `Auto (Flat)` on the default path
+        // (unless `HORIZON_FLAT_DRAWS=0` explicitly disabled flat draws).
+        if let Some(f) = &mut flat
+            && std::env::var("HORIZON_FLAT_DRAWS").as_deref() != Ok("0")
+        {
+            let want_flat = settings.terrain_pipeline == crate::graphics::TerrainPipelineMode::Flat
+                || (mesh_mode == surface_setup::mesh_shader::Switch::Auto
+                    && auto_backend == Some(surface_setup::mesh_autotune::TerrainBackend::Flat));
+            if want_flat {
+                f.min_sections = 0;
+            }
+        }
+        // Publish the effective backend Auto will actually route to after applying renderer constraints.
+        if mesh_mode == surface_setup::mesh_shader::Switch::Auto {
+            let effective_pick = if mesh_terrain.is_some() {
+                crate::graphics::MeshPipelineAutoPick::Mesh
+            } else if flat.as_ref().is_some_and(|f| f.min_sections == 0) {
+                crate::graphics::MeshPipelineAutoPick::Flat
+            } else {
+                crate::graphics::MeshPipelineAutoPick::Mdi
+            };
+            crate::graphics::set_mesh_pipeline_auto_pick(effective_pick);
+        } else if let Some(backend) = auto_backend {
+            crate::graphics::set_mesh_pipeline_auto_pick(backend.auto_pick());
+        }
+        // Compute GPU Culling offer after Flat threshold selection so Flat / Auto (Flat)
+        // does not publish GPU Culling as available and conflict with flat_frame.
+        let gpu_culling_offer = gpu_culling::offer(
+            &adapter_info,
+            gpu_culling::supported(
+                &adapter_info,
+                device.features(),
+                adapter.get_downlevel_capabilities().flags,
+                &device.limits(),
+                multi_draw,
+                flat.as_ref().map(|f| f.min_sections),
+            ),
+            flat.is_some(),
+        );
+        // Not again after the device was lost in one of its frames, until Horizon restarts.
+        let gpu_culling_offer = if crate::graphics::gpu_culling_lost() {
+            crate::graphics::GpuCullingOffer::DeviceLost
+        } else {
+            gpu_culling_offer
+        };
+        crate::graphics::offer_gpu_culling(gpu_culling_offer);
         crate::mesher::meshlet::pack_meshlets(mesh_terrain.is_some());
         let depth = Self::depth(&device, &config);
         let world_post = world_post::Post::new(&device, frame_format);
@@ -10032,6 +10066,7 @@ impl Renderer {
         // A warped world is culled on the CPU, whose tests bend each box (`Frustum::warped`);
         // GPU culling's boxes stay flat.
         let mut gpu_frame = self.gpu_culling.is_some()
+            && self.mesh_terrain.is_none()
             && frame.world_warp.is_none()
             && !msaa_on
             && !frame.title

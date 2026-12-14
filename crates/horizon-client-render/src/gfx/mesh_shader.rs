@@ -163,44 +163,83 @@ impl MeshDrawParams {
     }
 }
 
-/// Who turns mesh shaders on (`HORIZON_MESH_SHADER`).
+/// Who turns mesh shaders on (`HORIZON_MESH_SHADER` or `Graphics::terrain_pipeline`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::gfx) enum Switch {
-    /// `1`: force on when offered by the adapter.
+    /// `1` / `mesh`: force on when offered by the adapter.
     On,
-    /// Unset or any other value: off (main's path).
+    /// `auto`: benchmark Mesh Shaders vs MDI on the adapter and keep the faster backend.
+    Auto,
+    /// `0` / `mdi` / unset (with `Mdi` or `Flat` setting): off (MDI/Flat path).
     Off,
 }
 
-/// Resolves the switch from an optional environment variable string.
-pub(in crate::gfx) fn resolve(var: Option<&std::ffi::OsStr>) -> Switch {
+/// Resolves the switch from an optional `HORIZON_MESH_SHADER` value and player setting.
+pub(in crate::gfx) fn resolve_with(
+    var: Option<&std::ffi::OsStr>,
+    setting: crate::graphics::TerrainPipelineMode,
+) -> Switch {
     match var {
-        Some(v) if v == "1" => Switch::On,
-        _ => Switch::Off,
+        Some(raw) => match raw.to_str().map(str::trim) {
+            Some(v) if v == "1" || v.eq_ignore_ascii_case("mesh") => Switch::On,
+            Some(v) if v.eq_ignore_ascii_case("auto") => Switch::Auto,
+            Some(v) if v == "0" || v.eq_ignore_ascii_case("mdi") => Switch::Off,
+            _ => Switch::Off,
+        },
+        None => match setting {
+            crate::graphics::TerrainPipelineMode::Mesh => Switch::On,
+            crate::graphics::TerrainPipelineMode::Auto => Switch::Auto,
+            crate::graphics::TerrainPipelineMode::Mdi
+            | crate::graphics::TerrainPipelineMode::Flat => Switch::Off,
+        },
     }
 }
 
-/// Reads the current process's switch for mesh shaders.
-pub(in crate::gfx) fn switch() -> Switch {
-    resolve(std::env::var_os(ENV_VAR).as_deref())
+/// Resolves the switch from an optional `HORIZON_MESH_SHADER` value alone (setting = `Mdi`).
+#[allow(dead_code)]
+pub(in crate::gfx) fn resolve(var: Option<&std::ffi::OsStr>) -> Switch {
+    resolve_with(var, crate::graphics::TerrainPipelineMode::Mdi)
 }
 
-/// Features to request from `adapter` when wanted and offered.
-pub(super) fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
-    let wanted = switch() == Switch::On;
+/// Reads the current process's switch for mesh shaders with the player's `setting`.
+pub(in crate::gfx) fn switch_with(setting: crate::graphics::TerrainPipelineMode) -> Switch {
+    resolve_with(std::env::var_os(ENV_VAR).as_deref(), setting)
+}
+
+/// Computes the adapter offer status for hardware mesh shaders (`MeshPipelineOffer`).
+pub(super) fn adapter_offer(adapter: &wgpu::Adapter) -> crate::graphics::MeshPipelineOffer {
+    if adapter.get_info().device_type == wgpu::DeviceType::Cpu {
+        crate::graphics::MeshPipelineOffer::Software
+    } else if adapter.features().contains(MESH_SHADER) {
+        crate::graphics::MeshPipelineOffer::Offered
+    } else {
+        crate::graphics::MeshPipelineOffer::Unsupported
+    }
+}
+
+/// Features to request from `adapter` when wanted (`On` or `Auto`) and offered, while updating
+/// the Graphics Settings `MeshPipelineOffer` availability state.
+pub(super) fn features_for(
+    adapter: &wgpu::Adapter,
+    setting: crate::graphics::TerrainPipelineMode,
+) -> wgpu::Features {
+    let offer = adapter_offer(adapter);
+    crate::graphics::offer_mesh_pipeline(offer);
+    let mode = switch_with(setting);
+    let wanted = mode != Switch::Off && offer == crate::graphics::MeshPipelineOffer::Offered;
     let picked = pick(wanted, adapter.features());
-    if wanted {
+    if mode != Switch::Off {
         let info = adapter.get_info();
         if picked.is_empty() {
             log::warn!(
-                "Horizon renderer: mesh shaders asked for ({ENV_VAR}=1), but {} on {:?} has no \
-                 EXPERIMENTAL_MESH_SHADER support; it stays off",
+                "Horizon renderer: mesh shaders requested ({mode:?}), but {} on {:?} cannot use \
+                 EXPERIMENTAL_MESH_SHADER ({offer:?}); staying on MDI",
                 info.name,
                 info.backend
             );
         } else {
             log::info!(
-                "Horizon renderer: hardware mesh shaders on ({} on {:?})",
+                "Horizon renderer: hardware mesh shaders enabled ({mode:?}, {} on {:?})",
                 info.name,
                 info.backend
             );
@@ -1631,21 +1670,23 @@ pub(in crate::gfx) fn new_store(
         &state_only_pipe_layout,
         "cs_reset_phase2",
     );
-    let hiz_test_pipeline = hiz_read_layout.map(|hiz_layout| {
-        let hiz_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Terrain meshlet Hi-Z test layout"),
-            bind_group_layouts: &[Some(&cull_layout), Some(&g1_layout), Some(hiz_layout)],
-            ..Default::default()
+    let hiz_test_pipeline = hiz_read_layout
+        .filter(|_| config.use_hiz)
+        .map(|hiz_layout| {
+            let hiz_pipe_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Terrain meshlet Hi-Z test layout"),
+                bind_group_layouts: &[Some(&cull_layout), Some(&g1_layout), Some(hiz_layout)],
+                ..Default::default()
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("Terrain meshlet Hi-Z test"),
+                layout: Some(&hiz_pipe_layout),
+                module: &cull_module,
+                entry_point: Some("cs_hiz_test_meshlets"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
         });
-        device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("Terrain meshlet Hi-Z test"),
-            layout: Some(&hiz_pipe_layout),
-            module: &cull_module,
-            entry_point: Some("cs_hiz_test_meshlets"),
-            compilation_options: Default::default(),
-            cache: None,
-        })
-    });
 
     Some(MeshSectionStore {
         config,
@@ -1810,6 +1851,9 @@ pub(in crate::gfx) struct MeshTerrain {
 impl MeshTerrain {
     /// Initializes the mesh section store using the Triton-style device/cache-aware autotuner
     /// (loading from `<game_home>/cache/mesh-shader-tune.json` or calibrating on cache miss).
+    /// Also returns the measured [`TerrainBackend`] recommendation so `Renderer::new` can apply
+    /// `Auto (Flat)` / `Auto (MDI)` on the default path even when mesh shaders are not chosen
+    /// or not offered by the adapter.
     #[allow(clippy::too_many_arguments)]
     pub fn new_autotuned(
         device: &wgpu::Device,
@@ -1817,27 +1861,55 @@ impl MeshTerrain {
         info: &wgpu::AdapterInfo,
         group0: &wgpu::BindGroupLayout,
         group1: &wgpu::BindGroupLayout,
-        hiz_read_layout: Option<&wgpu::BindGroupLayout>,
+        mdi_pipeline: Option<&wgpu::RenderPipeline>,
+        flat_pipeline: Option<&wgpu::RenderPipeline>,
+        multi_draw: bool,
+        mut cull: Option<&mut crate::gfx::cull::Cull>,
         color_cfg: (wgpu::TextureFormat, bool),
         sprite_constants: &[(&str, f64)],
         has_hdr: bool,
-    ) -> Option<Self> {
-        if !on(device) {
-            return None;
+        mode: Switch,
+    ) -> (Option<Self>, Option<super::mesh_autotune::TerrainBackend>) {
+        if mode == Switch::Off {
+            return (None, None);
         }
         let cache_path = super::mesh_autotune::default_cache_path();
-        let outcome = super::mesh_autotune::resolve_mesh_tune(
+        let Some(outcome) = super::mesh_autotune::resolve_mesh_tune(
             device,
             queue,
             info,
             group0,
             group1,
+            mdi_pipeline,
+            flat_pipeline,
+            multi_draw,
+            cull.as_deref_mut(),
             color_cfg,
             sprite_constants,
             &cache_path,
             super::mesh_autotune::TuneDirective::from_env(),
-        )?;
-        Self::new_with_config(
+        ) else {
+            return (None, None);
+        };
+        if !on(device) {
+            return (None, Some(outcome.recommended_backend));
+        }
+        if mode == Switch::Auto
+            && outcome.recommended_backend != super::mesh_autotune::TerrainBackend::Mesh
+        {
+            log::info!(
+                "Horizon terrain autotune: Auto selected {} for {} ({:?}; mdi={:?}ns, flat={:?}ns); \
+                 keeping non-mesh terrain pipeline",
+                outcome.recommended_backend.as_str(),
+                info.name,
+                info.backend,
+                outcome.mdi_baseline_ns,
+                outcome.flat_baseline_ns,
+            );
+            return (None, Some(outcome.recommended_backend));
+        }
+        let hiz_read_layout = cull.as_deref().and_then(|c| c.hiz_read_layout());
+        let terrain = Self::new_with_config(
             device,
             group0,
             group1,
@@ -1846,7 +1918,8 @@ impl MeshTerrain {
             sprite_constants,
             has_hdr,
             outcome.config,
-        )
+        );
+        (terrain, Some(outcome.recommended_backend))
     }
 
     /// Initializes the mesh section store and builds direct mesh-only pipelines (`task: None`)
@@ -2165,12 +2238,29 @@ mod tests {
 
     #[test]
     fn mesh_shader_switch_resolution() {
+        use crate::graphics::TerrainPipelineMode;
         let os = |v: &str| Some(std::ffi::OsString::from(v));
         assert_eq!(resolve(None), Switch::Off);
         assert_eq!(resolve(os("1").as_deref()), Switch::On);
+        assert_eq!(resolve(os("mesh").as_deref()), Switch::On);
+        assert_eq!(resolve(os("auto").as_deref()), Switch::Auto);
         assert_eq!(resolve(os("0").as_deref()), Switch::Off);
+        assert_eq!(resolve(os("mdi").as_deref()), Switch::Off);
         assert_eq!(resolve(os("true").as_deref()), Switch::Off);
         assert_eq!(resolve(os("").as_deref()), Switch::Off);
+
+        // Player setting applies when env var is unset; env var overrides setting.
+        assert_eq!(resolve_with(None, TerrainPipelineMode::Mdi), Switch::Off);
+        assert_eq!(resolve_with(None, TerrainPipelineMode::Auto), Switch::Auto);
+        assert_eq!(resolve_with(None, TerrainPipelineMode::Mesh), Switch::On);
+        assert_eq!(
+            resolve_with(os("0").as_deref(), TerrainPipelineMode::Mesh),
+            Switch::Off
+        );
+        assert_eq!(
+            resolve_with(os("1").as_deref(), TerrainPipelineMode::Mdi),
+            Switch::On
+        );
     }
 
     #[test]
@@ -2498,7 +2588,7 @@ mod tests {
 
         let g0_layout = group0_layout(&device);
         let g1_layout = group1_layout(&device);
-        let mut terrain = MeshTerrain::new(
+        let mut terrain = MeshTerrain::new_with_config(
             &device,
             &g0_layout,
             &g1_layout,
@@ -2506,6 +2596,7 @@ mod tests {
             (color_format, false),
             &[("SPRITE_ARRAYS", 1.0), ("SPRITE_SPLIT", 2048.0)],
             false,
+            MeshShaderConfig::default().with_hiz(true),
         )
         .expect("MeshTerrain initialized");
         assert!(terrain.uses_hiz());

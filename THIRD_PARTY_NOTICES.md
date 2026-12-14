@@ -107,6 +107,9 @@ are in that folder (`LICENSE.MIT`, `LICENSE.APACHE`).
 
 The GLSL frontend also resets the common type for each comma-separated declarator so one
 variable's array specifier does not change later variables.
+
+The HLSL backend also avoids emitting a duplicate `SV_GroupIndex` parameter and call argument in
+nested mesh/task shader wrappers when the entry point already declares `@builtin(local_invocation_index)`.
 It also reads a struct member outside a constant expression through a pointer to the member,
 not out of a loaded copy of the whole struct, so a member an atomic function uses can be read.
 It limits recursive parsing and lowering of GLSL after preprocessing and reports a source diagnostic

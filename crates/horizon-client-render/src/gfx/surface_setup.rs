@@ -169,21 +169,24 @@ pub(super) struct Adapted {
 pub(super) struct DeviceNeeds {
     pub(super) layers: u32,
     pub(super) rays: bool,
+    pub(super) mesh_pipeline: crate::graphics::TerrainPipelineMode,
 }
 impl DeviceNeeds {
     /// Whether the device will be asked for a Shader Model 6.5 feature: ray queries (`rays`) or
-    /// mesh shaders (`HORIZON_MESH_SHADER`). On DirectX 12, FXC can't compile those; DXC can.
+    /// mesh shaders (`HORIZON_MESH_SHADER` / `Graphics::terrain_pipeline`). On DirectX 12, FXC
+    /// can't compile those; DXC can.
     pub(super) fn shader_model_6_5(self) -> bool {
-        self.rays || mesh_shader::switch() == mesh_shader::Switch::On
+        self.rays || mesh_shader::switch_with(self.mesh_pipeline) != mesh_shader::Switch::Off
     }
 }
 impl super::output::FrameRequest {
-    /// What a device opened for this request, under the `ray_tracing` setting, with `layers`
-    /// sprite layers needs.
+    /// What a device opened for this request, under the `ray_tracing` and `terrain_pipeline`
+    /// settings, with `layers` sprite layers needs.
     pub(super) fn needs(
         self,
         layers: u32,
         ray_tracing: crate::graphics::RayTracingMode,
+        mesh_pipeline: crate::graphics::TerrainPipelineMode,
     ) -> DeviceNeeds {
         DeviceNeeds {
             layers,
@@ -191,6 +194,7 @@ impl super::output::FrameRequest {
                 super::rt::query::switch_with(ray_tracing),
                 self.ray_tracing,
             ),
+            mesh_pipeline,
         }
     }
 }
@@ -227,7 +231,7 @@ pub(super) async fn open_adapter(
         | cull::Cull::features(adapter)
         | oit::features(adapter)
         | super::rt::query::features(adapter, needs.rays)
-        | mesh_shader::features(adapter)
+        | mesh_shader::features_for(adapter, needs.mesh_pipeline)
         | (adapter.features()
             & (wgpu::Features::INDIRECT_FIRST_INSTANCE
                 | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT

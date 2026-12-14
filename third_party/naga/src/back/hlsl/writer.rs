@@ -126,6 +126,9 @@ pub(super) struct NestedEntryPointArgs {
     pub user_args: Vec<String>,
     pub task_payload: Option<String>,
     pub local_invocation_index: String,
+    /// True when `local_invocation_index` was synthesized (not already declared in `user_args`)
+    /// and must therefore be added to the outer wrapper signature and forwarded to the inner call.
+    pub local_invocation_index_is_synthetic: bool,
 }
 
 const fn is_subgroup_builtin_binding(binding: &Option<crate::Binding>) -> bool {
@@ -1724,6 +1727,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
 
         let needs_local_invocation_index_name = need_workgroup_variables_initialization || nested;
         let mut local_invocation_index_name = None;
+        let mut local_invocation_index_is_synthetic = false;
         // For nested entry points, collect arg names as we write them so that
         // write_nested_function_outer can pass the exact same names to the call site.
         let mut nested_wgsl_args: Vec<String> = Vec::new();
@@ -1760,6 +1764,10 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     write!(self.out, "{} {}", ep_input.ty_name, ep_input.arg_name)?;
                     separator();
                     nested_wgsl_args.push(ep_input.arg_name.clone());
+                    if let Some(ref member_name) = ep_input.local_invocation_index_name {
+                        local_invocation_index_name =
+                            Some(format!("{}.{member_name}", ep_input.arg_name));
+                    }
                 } else {
                     let stage = ep.stage;
                     for (index, arg) in func.arguments.iter().enumerate() {
@@ -1804,6 +1812,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     write!(self.out, "{}uint {name}", separator())?;
                     write!(self.out, " : SV_GroupIndex")?;
                     local_invocation_index_name = Some(name);
+                    local_invocation_index_is_synthetic = true;
                 }
             }
         }
@@ -1917,6 +1926,7 @@ impl<'a, W: fmt::Write> super::Writer<'a, W> {
                     task_payload: nested_task_payload_name,
                     // guaranteed to be set for nested functions (task/mesh shaders)
                     local_invocation_index: local_invocation_index_name.unwrap(),
+                    local_invocation_index_is_synthetic,
                 },
             )?;
         }

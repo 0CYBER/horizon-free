@@ -791,6 +791,134 @@ pub fn gpu_culling_lost() -> bool {
     GPU_CULLING_LOST.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Preferred solid-terrain rendering pipeline (`terrainPipeline` in `horizon-graphics.txt`).
+/// Applies at the next start (`HORIZON_MESH_SHADER` overrides when set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum TerrainPipelineMode {
+    /// Benchmarked on-device at startup: picks the fastest solid-terrain backend for this GPU
+    /// across MDI, Flat, and (when offered) Mesh Shaders, and caches the profile on disk.
+    #[default]
+    Auto,
+    /// Standard per-section multi-draw indirect (MDI) terrain pipeline.
+    Mdi,
+    /// Single-list flat pulled terrain pipeline (`gfx/flat.rs`).
+    Flat,
+    /// Hardware mesh-shader terrain pipeline (when offered by the adapter).
+    Mesh,
+}
+impl TerrainPipelineMode {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Mdi, Self::Flat, Self::Mesh];
+    /// Choices offered on adapters without hardware mesh shaders (still supports Auto MDI vs Flat).
+    pub const WITHOUT_MESH: [Self; 3] = [Self::Auto, Self::Mdi, Self::Flat];
+    /// Choices offered on adapters with mesh shaders but without Flat storage-buffer support.
+    pub const WITHOUT_FLAT: [Self; 3] = [Self::Auto, Self::Mdi, Self::Mesh];
+    /// Choices offered when neither Flat nor hardware mesh shaders are supported.
+    pub const ONLY_AUTO_MDI: [Self; 2] = [Self::Auto, Self::Mdi];
+    pub fn choices(mesh_offered: bool, flat_offered: bool) -> &'static [Self] {
+        match (mesh_offered, flat_offered) {
+            (true, true) => &Self::ALL,
+            (false, true) => &Self::WITHOUT_MESH,
+            (true, false) => &Self::WITHOUT_FLAT,
+            (false, false) => &Self::ONLY_AUTO_MDI,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Mdi => "mdi",
+            Self::Flat => "flat",
+            Self::Mesh => "mesh",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Mdi => "MDI",
+            Self::Flat => "Flat",
+            Self::Mesh => "Mesh Shaders",
+        }
+    }
+    pub fn parse(value: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|mode| mode.name().eq_ignore_ascii_case(value.trim()))
+            .unwrap_or_default()
+    }
+}
+
+/// Whether hardware mesh shaders (`Graphics::terrain_pipeline`) are offered on the active
+/// adapter, and why not. Greyed out in Graphics Settings when unavailable while the saved
+/// choice waits for a mesh-capable GPU/API.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshPipelineOffer {
+    Unsupported = 0,
+    Software = 1,
+    Offered = 2,
+}
+impl MeshPipelineOffer {
+    pub fn reason(self) -> Option<&'static str> {
+        match self {
+            Self::Unsupported => Some("Your GPU or graphics API doesn't support mesh shaders."),
+            Self::Software => Some("Not with software rendering, which runs it on the CPU."),
+            Self::Offered => None,
+        }
+    }
+}
+static MESH_PIPELINE_OFFER: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(MeshPipelineOffer::Unsupported as u8);
+pub fn offer_mesh_pipeline(offer: MeshPipelineOffer) {
+    MESH_PIPELINE_OFFER.store(offer as u8, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn mesh_pipeline_offer() -> MeshPipelineOffer {
+    match MESH_PIPELINE_OFFER.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => MeshPipelineOffer::Software,
+        2 => MeshPipelineOffer::Offered,
+        _ => MeshPipelineOffer::Unsupported,
+    }
+}
+
+static FLAT_PIPELINE_OFFERED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+pub fn offer_flat_pipeline(offered: bool) {
+    FLAT_PIPELINE_OFFERED.store(offered, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn flat_pipeline_offered() -> bool {
+    FLAT_PIPELINE_OFFERED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Backend selected by the on-device terrain autotuner for `TerrainPipelineMode::Auto`,
+/// displayed as `Auto (MDI)`, `Auto (Flat)`, or `Auto (Mesh)` in Graphics Settings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshPipelineAutoPick {
+    Unknown = 0,
+    Mdi = 1,
+    Flat = 2,
+    Mesh = 3,
+}
+impl MeshPipelineAutoPick {
+    pub fn auto_label(self) -> &'static str {
+        match self {
+            Self::Unknown => "Auto",
+            Self::Mdi => "Auto (MDI)",
+            Self::Flat => "Auto (Flat)",
+            Self::Mesh => "Auto (Mesh)",
+        }
+    }
+}
+static MESH_PIPELINE_AUTO_PICK: std::sync::atomic::AtomicU8 =
+    std::sync::atomic::AtomicU8::new(MeshPipelineAutoPick::Unknown as u8);
+pub fn set_mesh_pipeline_auto_pick(pick: MeshPipelineAutoPick) {
+    MESH_PIPELINE_AUTO_PICK.store(pick as u8, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn mesh_pipeline_auto_pick() -> MeshPipelineAutoPick {
+    match MESH_PIPELINE_AUTO_PICK.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => MeshPipelineAutoPick::Mdi,
+        2 => MeshPipelineAutoPick::Flat,
+        3 => MeshPipelineAutoPick::Mesh,
+        _ => MeshPipelineAutoPick::Unknown,
+    }
+}
+
 impl Graphics {
     /// Whether the selected packs leave vanilla's block models in place.
     /// Horizon's occlusion assumptions (entity and leaf culling) hold only
@@ -954,6 +1082,8 @@ pub struct Graphics {
     pub ray_tracing: RayTracingMode,
     /// The graphics API (Windows only; see `GraphicsApi`).
     pub api: GraphicsApi,
+    /// Preferred solid-terrain rendering pipeline (`TerrainPipelineMode`, next start).
+    pub terrain_pipeline: TerrainPipelineMode,
     /// Backend hold after a GPU search watchdog timeout (`gfx::safe_start`): applied in memory
     /// without overwriting [`Graphics::api`] (`graphicsApi`) in `horizon-graphics.txt`, and
     /// dropped when the graphics driver changes (`watchdog_driver`) or `api` is changed.
@@ -1030,6 +1160,7 @@ impl Default for Graphics {
             shadow_cache: false,
             ray_tracing: RayTracingMode::Auto,
             api: GraphicsApi::Auto,
+            terrain_pipeline: TerrainPipelineMode::Auto,
             watchdog_api: None,
             watchdog_driver: None,
             translucent_batching: true,
@@ -1219,6 +1350,7 @@ impl Graphics {
                 "rayTracing" => g.ray_tracing = RayTracingMode::parse(value),
                 "batchTranslucent" => g.translucent_batching = flag(g.translucent_batching),
                 "graphicsApi" => g.api = GraphicsApi::from_name(value).unwrap_or_default(),
+                "terrainPipeline" => g.terrain_pipeline = TerrainPipelineMode::parse(value),
                 "watchdogApi" => g.watchdog_api = GraphicsApi::from_name(value),
                 "watchdogDriver" => g.watchdog_driver = Some(value.to_owned()),
                 "pickedShaderPack" => g.shader_pack = value.to_owned(),
@@ -1329,6 +1461,7 @@ impl Graphics {
             text += &format!("watchdogDriver:{driver}\n");
         }
         text += &format!("msaa4x:{}\n", bool_text(self.msaa4x));
+        text += &format!("terrainPipeline:{}\n", self.terrain_pipeline.name());
         text
     }
     pub fn save(&self, dir: &Path) {
@@ -1718,6 +1851,7 @@ mod tests {
             shadow_cache: true,
             ray_tracing: RayTracingMode::On,
             api: GraphicsApi::Dx12,
+            terrain_pipeline: TerrainPipelineMode::Flat,
             watchdog_api: Some(GraphicsApi::OpenGl),
             watchdog_driver: Some("Dx12 10de:25a9 NVIDIA GeForce RTX 2050; ; 32.0.16.2124".into()),
             translucent_batching: false,
@@ -1756,6 +1890,24 @@ mod tests {
                 mode
             );
         }
+        for mode in TerrainPipelineMode::ALL {
+            let graphics = Graphics {
+                terrain_pipeline: mode,
+                ..Graphics::default()
+            };
+            assert_eq!(
+                Graphics::parse(&graphics.serialize()).terrain_pipeline,
+                mode
+            );
+        }
+        assert_eq!(
+            TerrainPipelineMode::parse("invalid"),
+            TerrainPipelineMode::Auto
+        );
+        assert_eq!(MeshPipelineAutoPick::Unknown.auto_label(), "Auto");
+        assert_eq!(MeshPipelineAutoPick::Mdi.auto_label(), "Auto (MDI)");
+        assert_eq!(MeshPipelineAutoPick::Flat.auto_label(), "Auto (Flat)");
+        assert_eq!(MeshPipelineAutoPick::Mesh.auto_label(), "Auto (Mesh)");
         assert_eq!(
             Graphics::parse("entityCulling:true\n").entity_culling,
             EntityCullingMode::Synchronous

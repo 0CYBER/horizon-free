@@ -15,7 +15,10 @@ impl Renderer {
     /// shader pack, GPU culling's records and the baked block entities stay behind: the game
     /// gives a new renderer those again.
     pub fn take_world(&mut self, from: &mut Self) -> bool {
-        if !Arc::ptr_eq(&self.reuse, &from.reuse) || self.flat.is_some() != from.flat.is_some() {
+        if !Arc::ptr_eq(&self.reuse, &from.reuse)
+            || self.flat.is_some() != from.flat.is_some()
+            || self.mesh_terrain.is_some() != from.mesh_terrain.is_some()
+        {
             return false;
         }
         // The copies of the last uploads, recorded and not yet submitted.
