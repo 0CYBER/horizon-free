@@ -927,23 +927,31 @@ impl Game<'_> {
             let at = BlockPos::new(pos.0, pos.1, pos.2);
             self.native_contents_changed(level, at, self.world.block(pos.0, pos.1, pos.2));
         }
-        self.chiseled_bookshelf_synced(pos);
-        if matches!(
-            self.world.block_entities.get(&pos),
-            Some(BlockEntity::Shelf(_))
-        ) {
-            self.mark_block_entity_updated(pos);
+        let entity = self.world.block_entities.get(&pos);
+        // A double chest's halves are 27-slot chest block entities. A hopper (5), dropper (9)
+        // or another container cannot pair; a missing entity is left to `chest_partner` as
+        // before, so a chest state without its entity still notifies the other half.
+        let possible_half = !matches!(entity, Some(e) if e.slots().len() != 27);
+        match entity {
+            Some(BlockEntity::ChiseledBookshelf(_)) => self.chiseled_bookshelf_synced(pos),
+            Some(BlockEntity::Shelf(_)) => self.mark_block_entity_updated(pos),
+            _ => {}
         }
-        // A double chest's other half changes with it.
-        let halves: Vec<Pos> = std::iter::once(pos)
-            .chain(self.chest_other_half(pos))
-            .collect();
-        for pos in halves {
-            self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
-            self.with_level(|b, level, ticks| {
-                b.container_changed(level, ticks, BlockPos::new(pos.0, pos.1, pos.2))
-            });
+        // A double chest's other half changes with it. Most containers have none, so the
+        // common case does not build a list for the one position it changes.
+        let other = possible_half.then(|| self.chest_other_half(pos)).flatten();
+        self.container_changed_at(pos);
+        if let Some(other) = other {
+            self.container_changed_at(other);
         }
+    }
+    /// [`Self::container_changed`] at one position: the chunk is modified and the
+    /// container's comparators re-read it.
+    fn container_changed_at(&mut self, pos: Pos) {
+        self.world.mark_dirty((pos.0 >> 4, pos.2 >> 4));
+        self.with_level(|b, level, ticks| {
+            b.container_changed(level, ticks, BlockPos::new(pos.0, pos.1, pos.2))
+        });
     }
     /// `HopperBlockEntity.tryMoveInItem`.
     fn try_move_in_item(
