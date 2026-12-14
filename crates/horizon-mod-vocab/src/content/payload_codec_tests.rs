@@ -172,7 +172,7 @@ fn hostile_bodies_are_refused_before_anything_is_reserved() {
         decode_payload::<Vec<Counted>>(&over),
         Err(PayloadDecodeError::LengthOverLimit {
             length: 4097,
-            limit: 4096
+            limit: 0
         })
     );
     assert_eq!(DECODED.get(), 0);
@@ -282,10 +282,19 @@ fn an_encode_past_a_bound_writes_nothing() {
         })
     );
     assert_eq!(
-        encode_payload(&vec![0u8; 4097], usize::MAX),
+        encode_payload(&vec![0u8; 4097], 4098),
         Err(LengthOverLimit {
             length: 4097,
             limit: 4096
+        })
+    );
+    let mut explicit = PayloadWriter::new(64);
+    explicit.list(&[0u8; 3], 2, |out, item| out.u8(*item));
+    assert_eq!(
+        explicit.finish(),
+        Err(LengthOverLimit {
+            length: 3,
+            limit: 2
         })
     );
     assert_eq!(encode_payload(&chain(32), usize::MAX), Ok(chain_bytes(32)));
@@ -295,6 +304,49 @@ fn an_encode_past_a_bound_writes_nothing() {
     // The first failure stays, and later writes add nothing.
     out.u8(1);
     assert_eq!(out.finish(), Err(NonFinite));
+}
+
+#[test]
+fn a_vec_past_4096_entries_round_trips_when_bytes_fit_and_forged_counts_are_refused() {
+    // 5000 one-byte entries (past the old 4096 cap): VarInt 5000 is [0x88, 0x27], then 5000 bytes.
+    let entries: Vec<u8> = (0..5000u32).map(|i| (i & 0xFF) as u8).collect();
+    let encoded = encode_payload(&entries, 5002).unwrap();
+    assert_eq!(&encoded[..2], &[0x88, 0x27]);
+    assert_eq!(encoded.len(), 5002);
+    assert_eq!(decode_payload::<Vec<u8>>(&encoded), Ok(entries));
+
+    // A forged count of 5000 with only 3 bytes remaining is refused before reservation or element decode.
+    let forged = [0x88, 0x27, 1, 2, 3];
+    DECODED.set(0);
+    assert_eq!(
+        decode_payload::<Vec<Counted>>(&forged),
+        Err(PayloadDecodeError::LengthOverLimit {
+            length: 5000,
+            limit: 3
+        })
+    );
+    assert_eq!(DECODED.get(), 0);
+    assert_eq!(
+        decode_payload::<Vec<u8>>(&forged),
+        Err(PayloadDecodeError::LengthOverLimit {
+            length: 5000,
+            limit: 3
+        })
+    );
+
+    // Explicit `list(limit, ...)` bounds still enforce their declared limit even when bytes remain.
+    let body = [3, 10, 20, 30];
+    assert_eq!(
+        PayloadReader::new(&body).list(2, PayloadReader::u8),
+        Err(PayloadDecodeError::LengthOverLimit {
+            length: 3,
+            limit: 2
+        })
+    );
+    assert_eq!(
+        PayloadReader::new(&body).list(3, PayloadReader::u8),
+        Ok(vec![10, 20, 30])
+    );
 }
 
 // Deliberately no Option or Vec: only Box can stop this hostile recursion.

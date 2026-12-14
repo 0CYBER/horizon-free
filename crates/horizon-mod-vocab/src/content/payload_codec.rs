@@ -15,7 +15,9 @@ pub use super::payload_schema::{payload_schema_leaf, payload_schema_mix, payload
 pub const PAYLOAD_MAX_DEPTH: u16 = 64;
 /// The most UTF-8 bytes of a string read with [`PayloadReader::string`].
 pub const PAYLOAD_MAX_STRING_BYTES: usize = 4096;
-/// The most entries of a list read through [`PayloadCodec`] for `Vec<T>`.
+/// Compatibility default list-entry bound for explicit [`PayloadReader::list`] and
+/// [`PayloadWriter::list`] calls; [`PayloadCodec`] for `Vec<T>` bounds its count by the
+/// bytes remaining in the body and [`PAYLOAD_DECODE_BUDGET`].
 pub const PAYLOAD_MAX_LIST_ENTRIES: usize = 4096;
 /// The most bytes one payload value may make its decoder allocate: lists
 /// reserve against it by their decoded size, owned strings by their length, and
@@ -319,15 +321,49 @@ impl<'a> PayloadReader<'a> {
         value
     }
 
+    /// A VarInt length or count bounded by the bytes remaining after it.
+    fn length_within_remaining(&mut self) -> Result<usize, PayloadDecodeError> {
+        let length = self.var_int()?;
+        let Ok(length) = u32::try_from(length) else {
+            return Err(PayloadDecodeError::NegativeLength { length });
+        };
+        let limit = self.remaining();
+        match usize::try_from(length) {
+            Ok(count) if count <= limit => Ok(count),
+            _ => Err(PayloadDecodeError::LengthOverLimit {
+                length,
+                limit: u32::try_from(limit).unwrap_or(u32::MAX),
+            }),
+        }
+    }
+
     /// A list of at most `limit` entries: its VarInt count, then each entry
     /// read by `read`, one level down. The count is checked against `limit`
     /// and the list's decoded size against the budget before it is reserved.
     pub fn list<T>(
         &mut self,
         limit: usize,
-        mut read: impl FnMut(&mut Self) -> Result<T, PayloadDecodeError>,
+        read: impl FnMut(&mut Self) -> Result<T, PayloadDecodeError>,
     ) -> Result<Vec<T>, PayloadDecodeError> {
         let count = self.length(limit)?;
+        self.read_list(count, read)
+    }
+
+    /// A list whose count is bounded by the bytes remaining in the body, then
+    /// charged against the budget before any capacity is reserved.
+    fn list_within_remaining<T>(
+        &mut self,
+        read: impl FnMut(&mut Self) -> Result<T, PayloadDecodeError>,
+    ) -> Result<Vec<T>, PayloadDecodeError> {
+        let count = self.length_within_remaining()?;
+        self.read_list(count, read)
+    }
+
+    fn read_list<T>(
+        &mut self,
+        count: usize,
+        mut read: impl FnMut(&mut Self) -> Result<T, PayloadDecodeError>,
+    ) -> Result<Vec<T>, PayloadDecodeError> {
         Self::charged(self.budget.list::<T>(count))?;
         self.nested(|input| {
             let mut items = Vec::with_capacity(count);
@@ -530,18 +566,60 @@ impl PayloadWriter {
         self.depth -= 1;
     }
 
+    /// Bytes left under the writer's byte limit.
+    fn remaining(&self) -> usize {
+        self.limit.saturating_sub(self.bytes.len())
+    }
+
     /// A list of at most `limit` entries: its VarInt count, then each entry
     /// written by `write`, one level down, charged to the budget as its reader charges it.
-    pub fn list<T>(&mut self, items: &[T], limit: usize, mut write: impl FnMut(&mut Self, &T)) {
+    pub fn list<T>(&mut self, items: &[T], limit: usize, write: impl FnMut(&mut Self, &T)) {
         if self.length(items.len(), limit) {
-            let fits = self.budget.list::<T>(items.len());
-            if self.charged(fits) {
-                self.nested(|out| {
-                    for item in items {
-                        write(out, item);
-                    }
-                });
-            }
+            self.write_list(items, write);
+        }
+    }
+
+    /// A list bounded by the bytes left under the writer's byte limit, mirroring
+    /// [`PayloadReader::list_within_remaining`] so encode and decode agree.
+    fn list_within_remaining<T>(&mut self, items: &[T], write: impl FnMut(&mut Self, &T)) {
+        if self.error.is_some() {
+            return;
+        }
+        let Ok(count) = i32::try_from(items.len()) else {
+            self.fail(PayloadEncodeError::LengthOverLimit {
+                length: items.len() as u64,
+                limit: i32::MAX as u32,
+            });
+            return;
+        };
+        let remaining = self.remaining();
+        let var_len = var_int_len(count);
+        if var_len > remaining {
+            self.fail(PayloadEncodeError::TooLarge {
+                limit: self.limit as u64,
+            });
+            return;
+        }
+        let after_count = remaining - var_len;
+        if items.len() > after_count {
+            self.fail(PayloadEncodeError::LengthOverLimit {
+                length: items.len() as u64,
+                limit: u32::try_from(after_count).unwrap_or(u32::MAX),
+            });
+            return;
+        }
+        self.var_int(count);
+        self.write_list(items, write);
+    }
+
+    fn write_list<T>(&mut self, items: &[T], mut write: impl FnMut(&mut Self, &T)) {
+        let fits = self.budget.list::<T>(items.len());
+        if self.charged(fits) {
+            self.nested(|out| {
+                for item in items {
+                    write(out, item);
+                }
+            });
         }
     }
 
@@ -553,6 +631,17 @@ impl PayloadWriter {
             self.nested(|out| write(out, value));
         }
     }
+}
+
+/// How many bytes [`PayloadWriter::var_int`] writes for `value`.
+fn var_int_len(value: i32) -> usize {
+    let mut value = u64::from(value as u32);
+    let mut len = 1;
+    while value >= 0x80 {
+        value >>= 7;
+        len += 1;
+    }
+    len
 }
 
 macro_rules! number_codecs {
@@ -622,21 +711,21 @@ impl PayloadCodec for String {
     }
 }
 
-/// At most [`PAYLOAD_MAX_LIST_ENTRIES`] entries; a schema with another bound
-/// calls [`PayloadReader::list`] itself.
+/// Bounded by the bytes remaining in the body and [`PAYLOAD_DECODE_BUDGET`];
+/// a schema with an explicit entry bound calls [`PayloadReader::list`] and
+/// [`PayloadWriter::list`] itself.
 impl<T: PayloadCodec> PayloadCodec for Vec<T> {
     fn encode(&self, out: &mut PayloadWriter) {
-        out.list(self, PAYLOAD_MAX_LIST_ENTRIES, |out, item| item.encode(out));
+        out.list_within_remaining(self, |out, item| item.encode(out));
     }
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
-        input.list(PAYLOAD_MAX_LIST_ENTRIES, T::decode)
+        input.list_within_remaining(T::decode)
     }
     fn schema(visiting: &mut Vec<std::any::TypeId>) -> u64
     where
         Self: 'static,
     {
-        let list = payload_schema_mix(payload_schema_leaf("list"), PAYLOAD_MAX_LIST_ENTRIES as u64);
-        payload_schema_mix(list, T::schema(visiting))
+        payload_schema_mix(payload_schema_leaf("list"), T::schema(visiting))
     }
 }
 
