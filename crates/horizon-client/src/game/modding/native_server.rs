@@ -4985,7 +4985,9 @@ mod tests {
                         heard[10].1.argument("pos"),
                         Some(&Value::Vec3([1.5, 64.25, -2.0]))
                     );
+                    // Both guards go before the guest commands: the listener takes the raw lines' lock too.
                     drop(heard);
+                    drop(raws);
                     game.lan
                         .as_mut()
                         .unwrap()

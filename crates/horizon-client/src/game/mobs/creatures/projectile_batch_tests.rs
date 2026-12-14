@@ -207,6 +207,10 @@ fn with_batch(remove: bool, test: impl FnOnce(&mut Game<'_>, [u32; 3], [JoinSeq;
     });
 }
 
+/// A projectile that leaves the list without an impact retires its own attachment binding and no other.
+/// Vanilla's projectiles count no age (#20911 removed the 6000-tick lifetime, see
+/// `a_projectile_that_meets_nothing_has_no_lifetime`): the one removal without an impact is
+/// `Entity.onBelowWorld`, so projectile 71 flies under `Level.getMinY() - 64` (-128 here).
 #[test]
 #[ignore = "daily"]
 fn no_impact_expiration_retires_only_the_expired_owner() {
@@ -215,10 +219,9 @@ fn no_impact_expiration_retires_only_the_expired_owner() {
         game.world
             .chunks
             .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
-        for (id, age, x) in [(71, 5999, 0.5), (72, 0, 5.5)] {
-            let mut p = Projectile::new(ProjectileKind::Snowball, Vec3::new(x, 70.0, 0.5), None);
+        for (id, x, y) in [(71, 0.5, -200.0), (72, 5.5, 70.0)] {
+            let mut p = Projectile::new(ProjectileKind::Snowball, Vec3::new(x, y, 0.5), None);
             p.id = id;
-            p.age = age;
             p.velocity = Vec3::new(0.25, 0.0, 0.0);
             game.creatures.projectiles.push(p);
         }

@@ -417,9 +417,14 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn conversions_preserve_body_equipment() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local/horizon-client")
-            .join(horizon_core::VANILLA_VERSION);
+        // The prepared data: `HORIZON_TEST_RESOURCES`, else `.local/horizon-client` in the checkout.
+        let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../.local/horizon-client")
+                    .join(horizon_core::VANILLA_VERSION)
+            });
         let types = horizon_client::mobs::MobTypes::load(&root).unwrap();
         let mob = |id, name: &str| {
             Mob::new(

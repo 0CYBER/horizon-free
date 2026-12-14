@@ -72,9 +72,16 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
         assert!(game.run_command("tick freeze"));
         assert!(game.clock.frozen());
         let clock = game.world.game_time;
-        let tracker = (game.sculk.tracker, game.sculk.tracker_loaded);
         let mut failures = Vec::new();
         let initial = game.player_nbt().expect("actual owner getter");
+        // `ServerPlayer.addAdditionalSaveData` always stores the tracker (#16696): the owner's own
+        // getter loads it. From here on nothing (guest context, writer, store) may touch it.
+        assert!(
+            initial.get("warden_spawn_tracker").is_some(),
+            "the owner's getter stores its tracker"
+        );
+        assert!(game.sculk.tracker_loaded, "the owner's getter loaded its tracker");
+        let tracker = (game.sculk.tracker, game.sculk.tracker_loaded);
         assert_eq!(
             initial.get("UUID"),
             Some(&Tag::IntArray(owner_uuid.to_vec()))

@@ -2911,13 +2911,17 @@ mod tests {
         fn asked(&self) -> Vec<(String, u32, String, Option<[f64; 3]>)> {
             std::mem::take(&mut *self.asked.lock().unwrap())
         }
-        /// Runs `test` with a mod whose part of the iron helmet is this one installed.
+        /// Runs `test` with a mod whose part of the iron helmet is this one installed. The parts
+        /// are installed inside the `with_mods` scope, which restores this thread's Parts snapshot
+        /// on exit, so the part does not outlive `test`.
         fn installed(&self, test: impl FnOnce()) {
             let tailor = mod_api::ModEntry::new("tailor", Box::new(Tailor(self.clone())));
             let mods: mod_api::Mods = vec![tailor].into();
             crate::entry::install_client_hooks();
-            super::super::api_values::install_parts(&mods).unwrap();
-            mod_platform::testing::with_mods(mods, test);
+            mod_platform::testing::with_mods(mods.clone(), || {
+                super::super::api_values::install_parts(&mods).unwrap();
+                test()
+            });
         }
     }
 
