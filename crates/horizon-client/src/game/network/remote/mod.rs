@@ -1498,6 +1498,11 @@ impl Game<'_> {
     fn remote_mining(&mut self, start: bool) -> bool {
         self.remote_mining_body(start)
     }
+    /// `MultiPlayerGameMode.destroyDelay`: ticks before the local player's next block
+    /// starts breaking (5 after a break, counting down while continuing; 0 outside a world).
+    pub(in crate::game) fn mining_destroy_delay(&self) -> u32 {
+        self.remote.as_ref().map_or(0, |r| r.destroy_delay)
+    }
     fn veto_mining_prediction(
         &self,
         pos: [i32; 3],

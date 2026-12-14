@@ -244,4 +244,11 @@ pub trait ClientViewClientHost {
     /// not change server reach checks or attack cooldowns. None clears an entity override.
     #[access(WorldOnly)]
     fn set_targeting(&self, targeting: ClientTargeting) -> bool;
+    /// Side: client.
+    /// Ticks remaining before the local player's next block begins breaking
+    /// (`MultiPlayerGameMode.destroyDelay`): 5 after a block breaks (or creative's
+    /// instant break), counting down by one per continued-destroy tick, and 0
+    /// outside a world.
+    #[access(ClientSetup)]
+    fn mining_destroy_delay(&self) -> u32;
 }

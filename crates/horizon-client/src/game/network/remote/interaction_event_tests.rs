@@ -2003,3 +2003,35 @@ fn a_server_client_keeps_a_bundle_use_until_the_server_completes_it() {
         });
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn mining_destroy_delay_reads_five_after_a_creative_attack_then_counts_down() {
+    use mod_api::prelude::ClientViewClientHost;
+
+    with_interaction_game(true, |game| {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 0);
+
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        game.world.set(0, 64, 0, stone).unwrap();
+        game.forced_hit = Some(hit());
+
+        game.remote_start_attack();
+        assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 5);
+
+        game.remote_continue_attack(true);
+        assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 4);
+
+        game.remote_continue_attack(true);
+        assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 3);
+
+        game.remote = None;
+        assert_eq!(ClientViewClientHost::mining_destroy_delay(game), 0);
+    });
+}

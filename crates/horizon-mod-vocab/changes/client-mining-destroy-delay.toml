@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientViewClientHost::mining_destroy_delay"]
+why = "Adds a client read for the local player's post-break mining delay (MultiPlayerGameMode.destroyDelay), so mining HUDs can show the five-tick pause after a block breaks."
+migrate = "Additive. Returns 5 after a block breaks, counts down by one per continued-destroy tick, and returns 0 outside a world."

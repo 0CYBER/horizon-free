@@ -38,6 +38,9 @@ impl ClientViewClientHost for Client {
     fn local_item_use(&self) -> Option<ItemUse> {
         self.world.get().then(|| ItemUse::new(Hand::Main, 7, 71993))
     }
+    fn mining_destroy_delay(&self) -> u32 {
+        if self.world.get() { 5 } else { 0 }
+    }
     fn set_local_rotation(&mut self, yaw: f32, pitch: f32) -> Result<(), LocalRotationError> {
         if !self.world.get() {
             return Err(LocalRotationError::NoWorld);
@@ -79,6 +82,7 @@ fn client_reads_and_rotation_keep_literal_values_across_the_host_call() {
         guest::Guest.local_item_use(),
         Some(ItemUse::new(Hand::Main, 7, 71993))
     );
+    assert_eq!(guest::Guest.mining_destroy_delay(), 5);
     assert_eq!(guest::Guest.set_local_rotation(450.0, 100.0), Ok(()));
     assert_eq!(client.look.get(), (450.0, 90.0));
     for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
@@ -92,6 +96,7 @@ fn client_reads_and_rotation_keep_literal_values_across_the_host_call() {
     assert_eq!(guest::Guest.client_latency(), None);
     assert_eq!(guest::Guest.client_server_brand(), None);
     assert_eq!(guest::Guest.local_item_use(), None);
+    assert_eq!(guest::Guest.mining_destroy_delay(), 0);
     assert_eq!(
         guest::Guest.set_local_rotation(0.0, 0.0),
         Err(LocalRotationError::NoWorld)
