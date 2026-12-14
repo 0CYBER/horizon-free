@@ -306,8 +306,30 @@ pub struct ClientGuiOptions {
     pub notification_display_time: f32,
     /// Opacity of the background behind text, 0 to 1.
     pub text_background_opacity: f32,
+    /// Whether the text background opacity option applies only to chat (`backgroundForChatOnly`).
+    pub background_for_chat_only: bool,
     /// Menu background blur radius.
     pub menu_blur: i32,
+}
+
+impl ClientGuiOptions {
+    /// Vanilla `Options.getBackgroundOpacity`: `default_opacity` when
+    /// `background_for_chat_only` is on, otherwise `text_background_opacity`.
+    pub fn background_opacity(&self, default_opacity: f32) -> f32 {
+        if self.background_for_chat_only {
+            default_opacity
+        } else {
+            self.text_background_opacity
+        }
+    }
+
+    /// Vanilla `Options.getBackgroundColor(float)`: [`Self::background_opacity`]
+    /// as the alpha channel of an ARGB black.
+    pub fn background_color(&self, default_opacity: f32) -> u32 {
+        let a = self.background_opacity(default_opacity);
+        let alpha = (a * 255.0).floor() as i32 as u32 & 0xFF;
+        alpha << 24
+    }
 }
 
 /// A snapshot of the client's chat preferences.

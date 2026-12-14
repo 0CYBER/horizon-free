@@ -1,0 +1,9 @@
+ids = [
+    "call:ClientHost::gui_options",
+    "type:ClientGuiOptions",
+    "type:ClientGuiOptions.background_for_chat_only",
+    "handle:ClientGuiOptions::background_opacity",
+    "handle:ClientGuiOptions::background_color",
+]
+why = "Exposes the Text Background: Chat only switch (`backgroundForChatOnly`) and vanilla's `Options.getBackgroundOpacity` / `Options.getBackgroundColor` resolution on `ClientGuiOptions` (#22805)."
+migrate = "Rebuild mods that read `ClientGuiOptions` (wire layout changed); any exhaustive struct literal or pattern on `ClientGuiOptions` now includes `background_for_chat_only`."

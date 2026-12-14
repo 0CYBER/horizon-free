@@ -96,6 +96,7 @@ fn gui_options_snapshot(s: &horizon_client::settings::Settings) -> ClientGuiOpti
         show_subtitles: s.show_subtitles,
         notification_display_time: s.notification_display_time,
         text_background_opacity: s.text_background_opacity,
+        background_for_chat_only: s.file.bool("backgroundForChatOnly"),
         menu_blur: s.menu_blur,
     }
 }
@@ -145,6 +146,34 @@ mod tests {
     fn gui_scale_follows_the_size_the_renderer_applies() {
         assert_eq!(resolved_gui_scale(Some([1280, 720]), 0, false), Some(3));
         assert_eq!(resolved_gui_scale(Some([1920, 1080]), 0, false), Some(4));
+    }
+
+    #[test]
+    fn gui_snapshot_resolves_the_text_background_as_vanilla_does() {
+        let mut settings = horizon_client::settings::Settings {
+            text_background_opacity: 0.65,
+            ..Default::default()
+        };
+        for chat_only in [true, false] {
+            settings.file.set(
+                "backgroundForChatOnly",
+                horizon_client::options_file::V::Bool(chat_only),
+            );
+            let snap = gui_options_snapshot(&settings);
+            assert_eq!(snap.background_for_chat_only, chat_only);
+            for default in [0.0, 0.25, 0.4, 0.8, 1.0] {
+                let expected_opacity = if chat_only {
+                    default
+                } else {
+                    settings.text_background_opacity
+                };
+                assert_eq!(snap.background_opacity(default), expected_opacity);
+                assert_eq!(
+                    snap.background_color(default),
+                    settings.text_background(default)
+                );
+            }
+        }
     }
 
     #[test]
