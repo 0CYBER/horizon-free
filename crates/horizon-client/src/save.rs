@@ -334,7 +334,13 @@ impl SessionLock {
 /// the same data, and region records, player files, saved data, statistics and
 /// advancements still older in a world whose level.dat is current are upgraded as
 /// they are read (`upgrade_record`, [`read_player_dat`], [`read_saved_dat`],
-/// `horizon_world::datafix::files::upgrade_stats_json`).
+/// `horizon_world::datafix::files::upgrade_stats_json`). A level.dat at the
+/// current version also does not prove the non-region files were converted,
+/// because optimizing a world stamps level.dat when the run opens (before an
+/// upgrader that converts region files only, and a cancelled run converts
+/// none); so a current level.dat with a non-region file still below the
+/// current DataVersion ([`data_files_need_upgrade`]) runs the same upgrade
+/// here, before any of those files is read.
 pub fn upgrade_older_world(world: &Path) -> Result<()> {
     upgrade_older_world_with(
         world,
@@ -349,7 +355,9 @@ pub fn upgrade_older_world_with(
     let Some(version) = saved_data_version(world) else {
         return Ok(());
     };
-    if version >= i64::from(DATA_VERSION) {
+    if version >= i64::from(DATA_VERSION)
+        && !horizon_world::datafix::files::data_files_need_upgrade(world)
+    {
         return Ok(());
     }
     if version < i64::from(horizon_world::datafix::OLDEST_SUPPORTED) {
@@ -367,8 +375,13 @@ pub fn upgrade_older_world_with(
 }
 /// Whether opening the world needs the data-fixer upgrade path. Saves of 1.8 and before have no
 /// DataVersion, which counts as an upgrade that currently fails with the supported-version error.
+/// A current level.dat whose non-region files were never converted (see
+/// [`upgrade_older_world`]) needs it too.
 pub fn needs_world_upgrade(world: &Path) -> bool {
-    saved_data_version(world).is_some_and(|version| version < i64::from(DATA_VERSION))
+    saved_data_version(world).is_some_and(|version| {
+        version < i64::from(DATA_VERSION)
+            || horizon_world::datafix::files::data_files_need_upgrade(world)
+    })
 }
 fn saved_data_version(world: &Path) -> Option<i64> {
     let root = read_dat(&world.join("level.dat"))?;
@@ -574,6 +587,71 @@ fn datapack_dimensions(world: &Path) -> Vec<(String, Tag)> {
         .into_iter()
         .map(|(id, json)| (id, json_tag(&json)))
         .collect()
+}
+/// `OptimizeWorldScreen.create`'s pack repository and stem load: the world's
+/// enabled packs (the world's folder packs and the resources' feature packs,
+/// per its saved selection) and the topmost pack's dimension stem per id
+/// (`data/<namespace>/dimension/<path>.json`), as the stem load parses them.
+/// A stem that does not parse as a JSON object is the broken data pack the
+/// load throws on; a disabled pack's stems never load, and a good file in a
+/// higher pack stands in for a broken one below it. The error names the pack
+/// and file.
+pub fn optimize_datapack_load(world: &Path, resources: &Path) -> std::result::Result<(), String> {
+    let packs = crate::datapack::discover_with_features(world, resources);
+    let enabled_features = Level::read(world)
+        .map(|l| l.enabled_features)
+        .unwrap_or_default();
+    let saved = data_pack_selection(world);
+    let enabled = crate::datapack::enabled_ids(saved.as_ref(), &packs, &enabled_features);
+    // The topmost enabled pack's file per stem id, as the registry load sees it: packs in
+    // selection order (`enabled_ids`, lowest priority first, as `datapack_dimensions`
+    // walks them), so a later-selected pack's stem stands in for an earlier one's. A
+    // pack's `filter.block` hides the matching files of every pack below it
+    // (`MultiPackResourceManager` pushes it into each namespace's manager), so a
+    // hidden broken stem never loads and cannot refuse the optimize; the pack's
+    // own files are not hidden by its own filter.
+    let mut stems: std::collections::BTreeMap<String, (&crate::datapack::DataPack, String)> =
+        std::collections::BTreeMap::new();
+    for pack in enabled
+        .iter()
+        .filter_map(|id| packs.iter().find(|p| &p.id == id))
+    {
+        if let Some(filter) = pack.filter() {
+            stems.retain(|_, (_, file)| !filter.hides_file(file));
+        }
+        for file in pack.list_kinds(&["dimension"]) {
+            let Some(rest) = file.strip_prefix("data/") else {
+                continue;
+            };
+            let Some((namespace, rest)) = rest.split_once('/') else {
+                continue;
+            };
+            let Some(path) = rest
+                .strip_prefix("dimension/")
+                .and_then(|p| p.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            let id = format!("{namespace}:{path}");
+            if !horizon_core::level_id::valid_level_id(&id) {
+                continue;
+            }
+            stems.insert(id, (pack, file));
+        }
+    }
+    for (id, (pack, file)) in stems {
+        let parses = pack
+            .read(&file)
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v.is_object());
+        if !parses {
+            return Err(format!(
+                "{}: {file} is not a readable dimension stem for {id}",
+                pack.id
+            ));
+        }
+    }
+    Ok(())
 }
 /// `data.worldGenSettingsLifecycle() != Lifecycle.stable()` (`WorldDimensions.bake`): the known
 /// dimensions (the saved ones and the enabled data packs', a pack's replacing the saved one of

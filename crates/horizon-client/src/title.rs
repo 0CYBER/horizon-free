@@ -1958,10 +1958,11 @@ impl Title {
         *self.recent.borrow_mut() = None;
         self.set_mode(Mode::Recovered { world, success });
     }
-    /// `OptimizeWorldScreen.create`: a world that still needs its file fixes or whose level data
-    /// does not read can't be optimized (vanilla logs and `setScreen(null)`, the main menu here).
-    /// Horizon stamps level.dat when the run finishes, not before: opening a world with an
-    /// older DataVersion is what converts it whole.
+    /// `OptimizeWorldScreen.create`: a world that still needs its file fixes, whose level data
+    /// does not read, or whose enabled data packs' stems do not load can't be optimized (vanilla
+    /// logs `Failed to load datapacks, can't optimize world` and `setScreen(null)`, the main menu
+    /// here). A world that loads is stamped at the current version here (`saveDataTags`), before
+    /// the upgrader runs, so cancelling or stopping part way leaves it stamped.
     fn begin_optimize(&mut self, world: WorldEntry, erase_cache: bool) {
         let dir = self.saves.join(&world.folder);
         // `getUnfixedDataTagWithFallback`: level.dat_old stands in for a level.dat that does not read.
@@ -1970,6 +1971,17 @@ impl Title {
             || crate::save::level_data_needs_recovery(&dir).is_some()
         {
             eprintln!("Failed to load datapacks, can't optimize world");
+            self.set_mode(Mode::Main);
+            return;
+        }
+        if let Err(why) = crate::save::optimize_datapack_load(&dir, &self.resources) {
+            eprintln!("Failed to load datapacks, can't optimize world: {why}");
+            self.set_mode(Mode::Main);
+            return;
+        }
+        // `saveDataTags`: level.dat at the current version before the run starts.
+        if let Err(e) = horizon_world::datafix::files::fix_world_files(&dir) {
+            eprintln!("Failed to load datapacks, can't optimize world: {e}");
             self.set_mode(Mode::Main);
             return;
         }
@@ -1990,21 +2002,13 @@ impl Title {
     }
     /// The callback of `OptimizeWorldScreen`, then `removed()` (cancel and close the upgrader):
     /// back to the refreshed world list.
-    fn end_optimize(&mut self, success: bool) {
+    fn end_optimize(&mut self, _success: bool) {
         let Mode::Optimize { world } = &self.mode else {
             return;
         };
         let folder = world.folder.clone();
         if let Some(mut upgrader) = self.optimize.take() {
             upgrader.cancel();
-            if success && upgrader.status_key() != "optimizeWorld.stage.failed" {
-                // The level data at the current version, which vanilla saved in `create`.
-                if let Err(e) =
-                    horizon_world::datafix::files::fix_world_files(&self.saves.join(&folder))
-                {
-                    eprintln!("level.dat: {e}");
-                }
-            }
         }
         self.return_to_list(Some(&folder));
     }

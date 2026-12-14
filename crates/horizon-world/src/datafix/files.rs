@@ -1641,6 +1641,65 @@ pub fn upgrade_world_with(base: &Path, progress: &UpgradeProgress) -> io::Result
     Ok(version)
 }
 
+/// Whether a non-region file of the world (a player, saved-data, advancement
+/// or statistics file) is still below the current DataVersion, at the
+/// version [`upgrade_world_data_with`] reads a missing `DataVersion` with
+/// (player `-1`, the others 1343). Region records are not scanned: they are
+/// upgraded as they are read, so a current level.dat with old chunks needs
+/// no eager pass. This is the pending conversions a level.dat stamped at
+/// the current version before they ran leaves behind (`OptimizeWorldScreen`
+/// stamps in `create`, before its upgrader, which converts region files
+/// only; vanilla then fixes each of these files as it reads it, whatever
+/// level.dat says). Unreadable files do not count, so a current world that
+/// opens today keeps opening.
+pub fn data_files_need_upgrade(base: &Path) -> bool {
+    for file in files_with_suffix(&base.join("players/data"), ".dat") {
+        if let Ok(Some(tag)) = read_dat(&file)
+            && data_version(&tag, -1) < CURRENT
+        {
+            return true;
+        }
+    }
+    for folder in ["players/advancements", "players/stats"] {
+        for file in files_with_suffix(&base.join(folder), ".json") {
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue;
+            };
+            let units: Vec<u16> = text.encode_utf16().collect();
+            if let Some(parsed) = json::parse_lenient(&units)
+                && data_version(&json_to_tag(&parsed), 1343) < CURRENT
+            {
+                return true;
+            }
+        }
+    }
+    let mut data_folders = vec![base.join("data")];
+    for namespace in subdirectories(&base.join("dimensions")) {
+        for dimension in subdirectories(&namespace) {
+            data_folders.push(dimension.join("data"));
+        }
+    }
+    for data in &data_folders {
+        let Ok(files) = saved_data_files(data) else {
+            continue;
+        };
+        for file in files {
+            let relative = file
+                .strip_prefix(data)
+                .unwrap_or(&file)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if super::saved_data_type(&relative).is_some()
+                && let Ok(Some(tag)) = read_saved_dat(&file)
+                && data_version(&tag, 1343) < CURRENT
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod upgrade_tests {
     use super::*;

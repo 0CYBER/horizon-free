@@ -96,7 +96,7 @@ FileFixerProgressScreen.extractTypeProgress	port	crates/horizon-client-render/sr
 FileFixerProgressScreen.extractFileStats	port	crates/horizon-client-render/src/level_loading.rs::draw_file_fixer	upgradeWorld.info.converted and upgradeWorld.info.total
 FileFixerProgressScreen.extractScanning	port	crates/horizon-client-render/src/level_loading.rs::draw_file_fixer	upgradeWorld.info.scanning while no operation is counted
 FileFixerProgressScreen.extractFileFixerCount	port	crates/horizon-client-render/src/level_loading.rs::draw_file_fixer	upgradeWorld.info.file_fix_stage
-OptimizeWorldScreen.create	port	crates/horizon-client/src/title.rs::Title::begin_optimize	a world whose files still need fixing is refused; otherwise WorldUpgrader runs over its dimensions
+OptimizeWorldScreen.create	port	crates/horizon-client/src/title.rs::Title::begin_optimize	a world whose files still need fixing, whose level data does not read, or whose enabled packs' dimension stems do not parse is refused (logged like vanilla's stem-load failure); otherwise level.dat is stamped at the current version here (`saveDataTags`) and WorldUpgrader runs over its dimensions
 OptimizeWorldScreen.init	port	crates/horizon-client/src/title.rs::Title::end_optimize	Cancel closes the screen and the upgrader; progress and the Done at the end come from poll_optimize
 OptimizeWorldScreen.extractRenderState	port	crates/horizon-client/src/title.rs::Title::draw_optimize	the converted, skipped and per-dimension progress, from the upgrader's snapshot
 SelectWorldScreen.init	port	crates/horizon-client/src/title/preset_buttons.rs::Title::buttons	Play, Create, Edit, Delete, Re-Create and Back (Mode::Select arm); the list comes from list_worlds in return_to_list
