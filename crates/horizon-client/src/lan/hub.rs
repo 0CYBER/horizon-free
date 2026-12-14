@@ -5643,7 +5643,7 @@ impl Hub {
                     && ctx
                         .entities
                         .iter()
-                        .any(|e| solid_entity_supports_feet(&e.kind, e.position, at, width))))
+                        .any(|e| solid_entity_supports_feet(e, at, width))))
     }
 
     /// `ServerGamePacketListenerImpl.forceSendPlayerSupportBlocks`: the blocks just under the
@@ -6654,27 +6654,29 @@ fn vanilla_solid_entity_supports_feet(e: &EntityState, at: [f64; 3], player_widt
         && at[1] <= e.position[1] + top_hi + 0.0625
 }
 
-fn solid_entity_supports_feet(
-    kind: &str,
-    entity_pos: [f64; 3],
-    at: [f64; 3],
-    player_width: f32,
-) -> bool {
-    let (half, top_lo, top_hi) = if kind == "minecraft:happy_ghast" {
-        (2.0, 4.0, 4.0)
-    } else if kind == "minecraft:shulker" {
-        // A peeking shulker extends up to +0.5 blocks.
-        (0.5, 1.0, 1.5)
-    } else if kind.ends_with("boat") || kind.ends_with("raft") {
-        (0.6875, 0.5625, 0.5625)
-    } else {
-        return false;
+fn solid_entity_supports_feet(e: &EntityState, at: [f64; 3], player_width: f32) -> bool {
+    let (half, top_lo, top_hi) = match e.kind.as_str() {
+        "minecraft:happy_ghast" => {
+            // `HappyGhast.canBeCollidedWith`: a baby happy ghast (a ghastling)
+            // is never collidable, so lenient floating's wider reach must not
+            // spare a player standing where an adult's top would be.
+            if entity_is_baby(e) {
+                return false;
+            }
+            (2.0, 4.0, 4.0)
+        }
+        "minecraft:shulker" => {
+            // A peeking shulker extends up to +0.5 blocks.
+            (0.5, 1.0, 1.5)
+        }
+        kind if kind.ends_with("boat") || kind.ends_with("raft") => (0.6875, 0.5625, 0.5625),
+        _ => return false,
     };
     let reach = f64::from(player_width) / 2.0 + half + 0.0625;
-    (at[0] - entity_pos[0]).abs() <= reach
-        && (at[2] - entity_pos[2]).abs() <= reach
-        && at[1] >= entity_pos[1] + top_lo - 0.15
-        && at[1] <= entity_pos[1] + top_hi + 0.55
+    (at[0] - e.position[0]).abs() <= reach
+        && (at[2] - e.position[2]).abs() <= reach
+        && at[1] >= e.position[1] + top_lo - 0.15
+        && at[1] <= e.position[1] + top_hi + 0.55
 }
 
 #[cfg(test)]
@@ -6790,75 +6792,41 @@ mod solid_entity_floating_tests {
 
     #[test]
     fn solid_entity_supports_feet_covers_happy_ghast_shulker_boat_and_raft() {
-        assert!(solid_entity_supports_feet(
-            "minecraft:happy_ghast",
-            [10.0, 100.0, 20.0],
-            [10.0, 104.0, 20.0],
-            0.6
-        ));
-        assert!(solid_entity_supports_feet(
-            "minecraft:happy_ghast",
-            [10.0, 100.0, 20.0],
-            [12.2, 104.0, 22.2],
-            0.6
-        ));
+        let ghast = state("minecraft:happy_ghast", [10.0, 100.0, 20.0], vec![]);
+        assert!(solid_entity_supports_feet(&ghast, [10.0, 104.0, 20.0], 0.6));
+        assert!(solid_entity_supports_feet(&ghast, [12.2, 104.0, 22.2], 0.6));
         assert!(!solid_entity_supports_feet(
-            "minecraft:happy_ghast",
-            [10.0, 100.0, 20.0],
+            &ghast,
             [10.0, 106.0, 20.0],
             0.6
         ));
         assert!(!solid_entity_supports_feet(
-            "minecraft:happy_ghast",
-            [10.0, 100.0, 20.0],
+            &ghast,
             [15.0, 104.0, 20.0],
             0.6
         ));
+        // A baby happy ghast is never collidable (`HappyGhast.canBeCollidedWith`:
+        // `!isBaby()`), even at the adult's top under lenient floating's reach.
+        let baby = state(
+            "minecraft:happy_ghast",
+            [10.0, 100.0, 20.0],
+            vec![(16, 0, Value::Bool(true))],
+        );
+        assert!(!solid_entity_supports_feet(&baby, [10.0, 104.0, 20.0], 0.6));
 
-        assert!(solid_entity_supports_feet(
-            "minecraft:shulker",
-            [0.0, 80.0, 0.0],
-            [0.0, 81.0, 0.0],
-            0.6
-        ));
-        assert!(solid_entity_supports_feet(
-            "minecraft:shulker",
-            [0.0, 80.0, 0.0],
-            [0.0, 81.5, 0.0],
-            0.6
-        ));
-        assert!(!solid_entity_supports_feet(
-            "minecraft:shulker",
-            [0.0, 80.0, 0.0],
-            [0.0, 83.0, 0.0],
-            0.6
-        ));
+        let shulker = state("minecraft:shulker", [0.0, 80.0, 0.0], vec![]);
+        assert!(solid_entity_supports_feet(&shulker, [0.0, 81.0, 0.0], 0.6));
+        assert!(solid_entity_supports_feet(&shulker, [0.0, 81.5, 0.0], 0.6));
+        assert!(!solid_entity_supports_feet(&shulker, [0.0, 83.0, 0.0], 0.6));
 
-        assert!(solid_entity_supports_feet(
-            "minecraft:oak_boat",
-            [5.0, 70.0, 5.0],
-            [5.0, 70.5625, 5.0],
-            0.6
-        ));
-        assert!(!solid_entity_supports_feet(
-            "minecraft:oak_boat",
-            [5.0, 70.0, 5.0],
-            [5.0, 73.0, 5.0],
-            0.6
-        ));
+        let boat = state("minecraft:oak_boat", [5.0, 70.0, 5.0], vec![]);
+        assert!(solid_entity_supports_feet(&boat, [5.0, 70.5625, 5.0], 0.6));
+        assert!(!solid_entity_supports_feet(&boat, [5.0, 73.0, 5.0], 0.6));
 
-        assert!(solid_entity_supports_feet(
-            "minecraft:bamboo_chest_raft",
-            [5.0, 70.0, 5.0],
-            [5.0, 70.5625, 5.0],
-            0.6
-        ));
-        assert!(!solid_entity_supports_feet(
-            "minecraft:zombie",
-            [0.0, 70.0, 0.0],
-            [0.0, 71.95, 0.0],
-            0.6
-        ));
+        let raft = state("minecraft:bamboo_chest_raft", [5.0, 70.0, 5.0], vec![]);
+        assert!(solid_entity_supports_feet(&raft, [5.0, 70.5625, 5.0], 0.6));
+        let zombie = state("minecraft:zombie", [0.0, 70.0, 0.0], vec![]);
+        assert!(!solid_entity_supports_feet(&zombie, [0.0, 71.95, 0.0], 0.6));
     }
 }
 
