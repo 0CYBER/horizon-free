@@ -92,7 +92,7 @@ impl Game<'_> {
                 // creative, picked from the inventory (`pick_into_inventory`).
                 if let Some(entity) = self.pick_entity_hit() {
                     // handlePickItemFromEntity: the entity's pick result.
-                    if let Some(stack) = entity.and_then(|id| self.entity_pick_result(id)) {
+                    if let Some(stack) = entity.and_then(|id| self.pick_result_of(id)) {
                         let infinite = self.creative;
                         self.pick_into_inventory(&stack, infinite);
                     }

@@ -133,8 +133,9 @@ impl Game<'_> {
 
     /// `Entity.getPickResult` of the entity `id`: a mob's spawn egg, the item
     /// of a boat, minecart, armor stand, cushion, painting, item frame (the
-    /// framed item when it holds one) or end crystal.
-    pub(super) fn entity_pick_result(&self, id: i32) -> Option<ItemStack> {
+    /// framed item when it holds one), end crystal, leash knot, or ender dragon
+    /// (and its parts).
+    pub(super) fn pick_result_of(&self, id: i32) -> Option<ItemStack> {
         let id = u32::try_from(id).ok()?;
         let item = if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
             // Mob.getPickResult: SpawnEggItem.byId.
@@ -156,6 +157,22 @@ impl Game<'_> {
             "minecraft:painting".to_owned()
         } else if self.crystals.iter().any(|c| c.id == id) {
             "minecraft:end_crystal".to_owned()
+        } else if self.natural_knot(id).is_some()
+            || self
+                .others
+                .iter()
+                .any(|o| o.id == id && o.kind == "minecraft:leash_knot")
+        {
+            // LeashFenceKnotEntity.getPickResult: Items.LEAD.
+            "minecraft:lead".to_owned()
+        } else if self.dragon.as_ref().is_some_and(|d| d.id == id)
+            || self.level_dragon_part(id).is_some()
+        {
+            // EnderDragon extends Mob; EnderDragonPart.getPickResult delegates to parentMob.
+            return self
+                .items()
+                .get("minecraft:ender_dragon_spawn_egg")
+                .map(|_| ItemStack::new("minecraft:ender_dragon_spawn_egg", 1));
         } else {
             return None;
         };
@@ -282,6 +299,94 @@ mod tests {
             ),
             Some(object)
         );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn an_entitys_pick_result_reads_through_its_handle() {
+        use crate::game::native_entity_refs::tests::{bind_local_player, with_game};
+        use horizon_client::items::ItemStack;
+        use mod_api::{EntityRef, WorldEpoch};
+
+        with_game(|game| {
+            let pick_id = |game: &super::Game<'_>, entity: EntityRef| -> Option<String> {
+                entity.pick_result(game).map(|stack| stack.item().id(game))
+            };
+
+            assert!(game.run_command("summon minecraft:zombie 2 64 2"));
+            let zombie = game.entity(game.mobs.last().unwrap().id).unwrap();
+            assert_eq!(
+                pick_id(game, zombie).as_deref(),
+                Some("minecraft:zombie_spawn_egg")
+            );
+
+            assert!(game.run_command("summon minecraft:armor_stand 4 64 2"));
+            let stand = game.entity(game.armor_stands.last().unwrap().id).unwrap();
+            assert_eq!(
+                pick_id(game, stand).as_deref(),
+                Some("minecraft:armor_stand")
+            );
+
+            assert!(game.run_command("summon minecraft:oak_boat 6 64 2"));
+            let boat = game.entity(game.boats.last().unwrap().id).unwrap();
+            assert_eq!(pick_id(game, boat).as_deref(), Some("minecraft:oak_boat"));
+
+            assert!(game.run_command("summon minecraft:chest_minecart 8 64 2"));
+            let cart = game.entity(game.carts.last().unwrap().id).unwrap();
+            assert_eq!(
+                pick_id(game, cart).as_deref(),
+                Some("minecraft:chest_minecart")
+            );
+
+            assert!(game.run_command("summon minecraft:item_frame 10 64 2"));
+            let frame_id = game.item_frames.last().unwrap().id;
+            let frame = game.entity(frame_id).unwrap();
+            assert_eq!(
+                pick_id(game, frame).as_deref(),
+                Some("minecraft:item_frame")
+            );
+            game.item_frames.last_mut().unwrap().item =
+                Some(ItemStack::new("minecraft:diamond", 1));
+            assert_eq!(pick_id(game, frame).as_deref(), Some("minecraft:diamond"));
+
+            assert!(game.run_command("summon minecraft:end_crystal 12 64 2"));
+            let crystal = game.entity(game.crystals.last().unwrap().id).unwrap();
+            assert_eq!(
+                pick_id(game, crystal).as_deref(),
+                Some("minecraft:end_crystal")
+            );
+
+            assert!(game.run_command("summon minecraft:leash_knot 14 64 2"));
+            let knot_id = game
+                .others
+                .iter()
+                .rev()
+                .find(|o| o.kind == "minecraft:leash_knot")
+                .unwrap()
+                .id;
+            let knot = game.entity(knot_id).unwrap();
+            assert_eq!(pick_id(game, knot).as_deref(), Some("minecraft:lead"));
+
+            assert!(game.run_command("summon minecraft:arrow 16 64 2"));
+            let arrow = game
+                .entity(game.creatures.projectiles.last().unwrap().id)
+                .unwrap();
+            assert_eq!(arrow.pick_result(game), None);
+
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::ZERO,
+                )
+                .unwrap(),
+            );
+            bind_local_player(game, 9900, 1);
+            let player = game.entity(9900).unwrap();
+            assert_eq!(player.pick_result(game), None);
+
+            let stale = EntityRef::new(WorldEpoch::new(zombie.epoch().get() + 1), zombie.id());
+            assert_eq!(stale.pick_result(game), None);
+        });
     }
 }
 

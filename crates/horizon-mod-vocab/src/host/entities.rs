@@ -366,6 +366,16 @@ pub trait EntitiesBackend {
     /// multipart, None for a stale handle.
     #[access(WorldOnly)]
     fn entity_parts(&self, entity: EntityRef) -> Option<Vec<EntityRef>>;
+    /// Side: both.
+    /// The item stack middle-clicking the entity produces (`Entity.getPickResult`):
+    /// a mob's spawn egg, a boat's, minecart's or cushion's item, an item frame's
+    /// framed item (or the frame itself with its data when empty), a painting, an
+    /// armor stand, an end crystal, a leash knot's lead, or an ender dragon part's
+    /// parent dragon stack. None for players, kinds without a pick result
+    /// (projectiles, dropped items, primed TNT, falling blocks, etc.), or a stale
+    /// handle.
+    #[access(WorldOnly)]
+    fn entity_pick_result(&self, entity: EntityRef) -> Option<ItemStack>;
     /// Side: server.
     /// The square of the distance from the entity's feet to `pos`
     /// (`Entity.distanceToSqr`). API 379.

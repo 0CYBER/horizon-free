@@ -792,6 +792,7 @@ fn entity_queries_take_a_shared_host(read: &dyn Host, entity: EntityRef) {
     let _: Option<ClipHit> = entity.pick(read, 4.5);
     let _: Option<bool> = entity.is_multipart(read);
     let _: Option<Vec<EntityRef>> = entity.parts(read);
+    let _: Option<ItemStack> = entity.pick_result(read);
 }
 
 /// Compile-only: what a spawn-control mod's rules read, the entity type's class, the sky from

@@ -1,0 +1,2 @@
+ids = ["handle:EntityRef::pick_result"]
+why = "Additive: EntityRef::pick_result(host) returns the item stack middle-clicking the entity produces (Entity.getPickResult), or None for players, kinds without one, or stale handles, so overlay mods can query an entity's pick stack directly instead of guessing from its type. Available on both sides."
