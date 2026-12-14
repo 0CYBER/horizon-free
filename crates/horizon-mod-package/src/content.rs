@@ -896,6 +896,7 @@ pub const LIVING_TEMPLATES: [&str; 8] = [
 
 pub mod entity_sounds;
 mod entity_type;
+pub mod references;
 pub use entity_type::EntityType;
 
 /// A block entity type declared in code, with the blocks it supports.

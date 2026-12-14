@@ -34,10 +34,18 @@ cargo horizon-mod check target/horizon-mod/my_mod.hmod   # the registry's checks
   ([the SDK in a mod project](../reference/sdk/03-in-a-project.md)). Its root `impl Hooks` uses
   `#[mod_api::horizon_mod]`. Compile it with `horizon-launcher native-build <path> --trust-native-code`
   ([writing hooks](../start/writing-hooks.md)). Any other `--template` is refused.
-- `build` packs the checked project into `target/horizon-mod/<id>.hmod`: `horizon-mod.toml`, `assets/`,
-  `data/`, optional `icon.png` and, for code, the root Cargo project. It validates content with the same
-  checks as the game; without `--wasm`, it does not compile code. Native code requires both `Cargo.toml` and `[native]`; inconsistent
-  declarations and a manifest without capability `registries` are refused.
+- `build` removes any earlier `target/horizon-mod/<id>.hmod`, checks the project, and packs it into
+  `target/horizon-mod/<id>.hmod`: `horizon-mod.toml`, `assets/`, `data/`, optional `icon.png` and, for code,
+  the root Cargo project. Without `--wasm`, it does not compile code. Native code requires both `Cargo.toml`
+  and `[native]`; inconsistent declarations and a manifest without capability `registries` are refused.
+- `check` (run in a project folder) and `build` also run offline reference checks on the mod's own namespaces:
+  missing textures or model parents in `models/`, missing models in `blockstates/` or `items/`, undeclared
+  mod ids in `recipe/` or `loot_table/`, undeclared ids in `tags/{block,item,fluid,entity_type}/` and missing
+  nested `#tag` files in those folders plus `tags/worldgen/{biome,structure}/`, declared blocks without a
+  blockstate (unless `render_shape` is `"INVISIBLE"`), and unreadable JSON. Missing local loot tables,
+  `en_us.json` names, item definitions, and registry content declared with `side = "client"` are reported as
+  warnings. Own-id checks are skipped for code mods (which can declare ids in code), and file-existence checks
+  are skipped when `[[jar]]` layers are declared.
 - `run` builds, then starts `horizon-client` (on `PATH`, or `--game PATH`, or `HORIZON_CLIENT`) with
   `--dev-mod target/horizon-mod/<id>.hmod`, always on. Arguments after `--` go to the game. The game reads content once
   at start, so rebuild and run again after an edit.

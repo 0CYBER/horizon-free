@@ -625,6 +625,23 @@ fn build_in(root: &Path) -> Result<PathBuf, String> {
 
 fn pack_into(root: &Path, dir: &Path, uses: Option<&[u8]>) -> Result<PathBuf, String> {
     let package = Package::read(root)?;
+    let path = dir.join(format!("{}.hmod", package.manifest.id));
+    // Remove any earlier package before checking/packing so a failed build does not leave a stale
+    // `.hmod` behind.
+    if let Err(e) = std::fs::remove_file(&path)
+        && e.kind() != io::ErrorKind::NotFound
+    {
+        return Err(format!("{}: {e}", path.display()));
+    }
+    let content = Content::read(root, &package.manifest)?;
+    let report = horizon_mod_package::content::references::check(&content, &package.manifest)?;
+    let warnings = report.format_warnings();
+    if !warnings.is_empty() {
+        eprintln!("{warnings}");
+    }
+    if report.has_errors() {
+        return Err(report.format_errors());
+    }
     if package.manifest.native.is_some() || package.manifest.wasm.is_some() {
         layouts::build(root)?;
     }
@@ -641,7 +658,6 @@ fn pack_into(root: &Path, dir: &Path, uses: Option<&[u8]>) -> Result<PathBuf, St
         .collect();
     let bytes = Package::write_files(&manifest, &files)?;
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{}.hmod", package.manifest.id));
     // Write then rename, so a running game never reads half a file.
     let partial = path.with_extension("hmod.partial");
     std::fs::write(&partial, bytes).map_err(|e| e.to_string())?;
@@ -1201,6 +1217,32 @@ mod tests {
         // The SDK the editor reads is never part of the mod or its repository.
         let ignored = std::fs::read_to_string(path.join(".gitignore")).unwrap();
         assert!(ignored.lines().any(|line| line == "/.horizon"), "{ignored}");
+    }
+
+    #[test]
+    fn failed_build_removes_stale_package_and_reports_broken_reference() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("glowing-blocks");
+        new(&[path.display().to_string()]).unwrap();
+        let hmod = build_in(&path).unwrap();
+        assert!(hmod.is_file());
+
+        // Break the model's texture reference and rebuild: build must fail and delete the old hmod.
+        std::fs::write(
+            path.join("assets/glowing_blocks/models/block/glowing_amethyst.json"),
+            r#"{"parent":"minecraft:block/cube_all","textures":{"all":"glowing_blocks:block/missing"}}"#,
+        )
+        .unwrap();
+        let err = build_in(&path).unwrap_err();
+        assert!(
+            err.contains("assets/glowing_blocks/textures/block/missing.png"),
+            "{err}"
+        );
+        assert!(
+            !hmod.exists(),
+            "failed build should remove stale {}",
+            hmod.display()
+        );
     }
 }
 

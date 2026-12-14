@@ -55,8 +55,8 @@ types to a world.
 cargo horizon-mod build
 ```
 
-This validates the content with the same checks the game uses and writes `target/horizon-mod/glowing_blocks.hmod`,
-the file you share.
+This checks the manifest, content declarations and internal references, removes any earlier
+`target/horizon-mod/glowing_blocks.hmod` first, and writes the new `.hmod` file you share.
 
 ## 4. Play it
 
