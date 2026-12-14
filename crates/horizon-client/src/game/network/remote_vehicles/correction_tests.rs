@@ -127,6 +127,20 @@ fn a_corrected_vehicle_keeps_its_speed_and_answers_with_its_place() {
         let moves = sent_moves(reader);
         assert_eq!(moves.len(), 1, "{moves:?}");
         assert_eq!((moves[0].position, moves[0].yaw), ([0.5, 63.0, 4.0], -30.0));
+
+        // ClientPacketListener.handleSetEntityMotion: a player-driven boat takes
+        // the server's velocity rather than dropping the packet.
+        assert!(game.controls_boat(9));
+        game.handle_packet(C::SetEntityMotion(play::SetEntityMotion {
+            id: 9,
+            velocity: [0.25, 0.4, -0.15],
+        }))
+        .unwrap();
+        assert_eq!(
+            game.boats[0].velocity,
+            Vec3::new(0.25, 0.4, -0.15),
+            "SetEntityMotion applies server velocity to the player-driven boat"
+        );
     });
 }
 

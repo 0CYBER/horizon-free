@@ -67,7 +67,7 @@ struct Game {
     mobs: Vec<Entity>, mob_index: MobIndex, dropped: Vec<Entity>, falling: Vec<Entity>, tnts: Vec<Entity>, orbs: Vec<Entity>,
     dropped_index: IdIndex, falling_index: IdIndex, tnt_index: IdIndex, orb_index: IdIndex,
     creatures: Creatures, dragon_fireballs: Vec<Entity>, tridents: Vec<Entity>,
-    rockets: Vec<Entity>, carts: Vec<Entity>, remote: Option<Remote>,
+    rockets: Vec<Entity>, carts: Vec<Entity>, boats: Vec<Entity>, remote: Option<Remote>,
     potions: Potions, end: End,
 }
 impl Game {
@@ -97,6 +97,9 @@ fn main() {
     game.carts.push(Entity { id: 44, ..Entity::default() });
     game.remote_motion(44, [-0.7, 0.25, 1.5]);
     assert_eq!(game.carts[0].velocity, Vec3::new(-0.7, 0.25, 1.5));
+    game.boats.push(Entity { id: 47, ..Entity::default() });
+    game.remote_motion(47, [0.25, 0.4, -0.15]);
+    assert_eq!(game.boats[0].velocity, Vec3::new(0.25, 0.4, -0.15));
     game.remote_motion(999, [1.0; 3]); // Untracked entity is harmless.
     // AbstractArrow.lerpMotion: life restarts on any motion; only a non-zero
     // motion takes a stuck arrow or trident out of its block.
