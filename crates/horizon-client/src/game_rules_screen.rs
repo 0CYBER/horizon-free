@@ -592,7 +592,9 @@ impl RulesScreen {
                                         narration(&r)
                                     );
                                 }
-                                b.draw(batch, atlas, None);
+                                let hovered = b.hovered_at(cursor)
+                                    && (HEADER..h - FOOTER).contains(&cursor.1);
+                                b.draw_hovered(batch, atlas, None, hovered);
                                 crate::widgets::last_narratable(|n| {
                                     *n = n
                                         .clone()
@@ -633,7 +635,8 @@ impl RulesScreen {
         );
         self.search.x = sx;
         self.search.y = sy;
-        self.search.draw(batch, atlas, None);
+        let search_hovered = self.search.hovered_at(cursor);
+        self.search.draw_hovered(batch, atlas, None, search_hovered);
         // The header's search box is added before the list.
         crate::widgets::last_narratable_at(0, |_| {});
         if self.search.value.is_empty() && !self.search.focused {

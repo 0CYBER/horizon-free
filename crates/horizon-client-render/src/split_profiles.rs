@@ -294,7 +294,8 @@ impl SplitProfiles {
             );
             batch.text(atlas, &label, x, top - 14.0, grey, true);
             (field.x, field.y, field.width, field.height) = (x, top, 200.0, 20.0);
-            field.draw(batch, atlas, None);
+            let hovered = field.hovered_at(cursor);
+            field.draw_hovered(batch, atlas, None, hovered);
         } else {
             let title = match self.current {
                 Some(_) => tr(

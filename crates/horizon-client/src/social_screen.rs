@@ -360,7 +360,8 @@ pub fn draw_contents(
     search.max_length = 16;
     search.text_color = WHITE;
     search.focused = true;
-    search.draw(batch, atlas, None);
+    let hovered = search.hovered_at(cursor);
+    search.draw_hovered(batch, atlas, None, hovered);
     // The rows, clipped to the list; a focus step still walks them.
     let max = max_scroll(h, view.entries.len());
     if max > 0.0 {

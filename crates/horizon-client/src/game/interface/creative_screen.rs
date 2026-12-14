@@ -209,7 +209,8 @@ impl Game<'_> {
             if horizon_client::widgets::narrating() {
                 search.message = screen_info::tr("itemGroup.search", &[]);
             }
-            search.draw(batch, atlas, None);
+            let hovered = search.hovered_at(self.cursor);
+            search.draw_hovered(batch, atlas, None, hovered);
         }
         // The hovered stack, and whether it is a grid slot (`CustomCreativeSlot`).
         let mut hovered: Option<(ItemStack, bool)> = None;

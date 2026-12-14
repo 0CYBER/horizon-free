@@ -630,6 +630,9 @@ pub struct TextField {
     pub width: i32,
     pub height: i32,
     pub focused: bool,
+    /// `EditBox.isEditable`: a read-only field asks for the forbidden sign
+    /// under the pointer instead of the I-beam.
+    pub editable: bool,
     pub text_color: i32,
     pub text_shadow: bool,
     pub hint: Option<Text>,
@@ -674,6 +677,7 @@ impl TextField {
             width,
             height,
             focused: false,
+            editable: true,
             text_color: -2039584,
             text_shadow: true,
             hint: None,
@@ -905,6 +909,20 @@ impl TextField {
         blink_ms: u64,
         format: Option<&dyn Fn(&str, usize) -> Text>,
     ) {
+        self.draw_hovered(out, m, blink_ms, format, false);
+    }
+    /// [`Self::draw`] with the pointer's hover over the field: a hovered box
+    /// asks for the I-beam, or the forbidden sign when it takes no input
+    /// (`EditBox.handleCursor`); not hovered asks for nothing.
+    pub fn draw_hovered(
+        &self,
+        out: &mut Vec<Draw>,
+        m: &Measure,
+        blink_ms: u64,
+        format: Option<&dyn Fn(&str, usize) -> Text>,
+        hovered: bool,
+    ) {
+        crate::widgets::text_cursor(hovered, self.editable);
         let rect = [
             self.x as f32,
             self.y as f32,
@@ -1573,5 +1591,28 @@ mod max_length_tests {
         field.max_length = 4;
         field.insert_text(&m, "ab😀");
         assert_eq!(field.value, "ab😀", "four units, both of the emoji's");
+    }
+
+    #[test]
+    fn a_hovered_chat_field_requests_its_cursor() {
+        use crate::widgets::{Cursor, take_cursor};
+        let atlas = atlas();
+        let m = Measure(&atlas.font);
+        let mut field = TextField::new(0, 0, 200, 20);
+        field.set_value(&m, "abc");
+        let draw = |field: &TextField, hovered: bool| {
+            let _ = take_cursor();
+            field.draw_hovered(&mut Vec::new(), &m, 0, None, hovered);
+            take_cursor()
+        };
+        assert_eq!(draw(&field, true), Cursor::Ibeam);
+        assert_eq!(draw(&field, false), Cursor::Arrow);
+        // A read-only field asks for the forbidden sign instead.
+        field.editable = false;
+        assert_eq!(draw(&field, true), Cursor::NotAllowed);
+        // The plain draw asks for nothing.
+        let _ = take_cursor();
+        field.draw(&mut Vec::new(), &m, 0, None);
+        assert_eq!(take_cursor(), Cursor::Arrow);
     }
 }

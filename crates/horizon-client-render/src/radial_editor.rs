@@ -413,7 +413,8 @@ impl NameEntry {
         let field = &mut self.field;
         let (x, top) = ((w / 2.0).floor() - NAME_W / 2.0, name_top(h));
         (field.x, field.y, field.width, field.height) = (x, top, NAME_W, BUTTON_H);
-        field.draw(batch, atlas, None);
+        let hovered = field.hovered_at(cursor);
+        field.draw_hovered(batch, atlas, None, hovered);
         for ([x, y, bw, bh], named) in Self::buttons(w, h) {
             let (label, action) = match named {
                 Named::Done => ("gui.done", crate::widgets::Action::Done),

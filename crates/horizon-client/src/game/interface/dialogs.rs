@@ -620,12 +620,14 @@ impl Game<'_> {
                             if widgets::narrating() {
                                 edit.message = label;
                             }
-                            edit.draw(batch, atlas, None);
+                            let hovered = edit.hovered_at(cursor) && in_area(cursor.1);
+                            edit.draw_hovered(batch, atlas, None, hovered);
                         }
                         Some(Some(Field::Multi(edit))) => {
                             [edit.x, edit.y, edit.width, edit.height] = rect;
                             edit.set_focused(focused);
-                            edit.draw(batch, atlas);
+                            let hovered = edit.hovered(cursor) && in_area(cursor.1);
+                            edit.draw_hovered(batch, atlas, hovered);
                             // MultiLineEditBox.updateWidgetNarration: as an EditBox.
                             widgets::narratable(|| {
                                 widgets::Narratable::edit_box(label, edit.value(), rect)

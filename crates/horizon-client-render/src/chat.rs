@@ -2290,7 +2290,9 @@ impl ChatScreen {
             d::fill(&mut out, 2, h - 14, w - 2, h - 2, background);
         }
         let format = |s: &str, o: usize| self.format(s, o);
-        self.input.draw(&mut out, m, blink_ms, Some(&format));
+        let hovered = self.input.contains(f64::from(mouse.0), f64::from(mouse.1));
+        self.input
+            .draw_hovered(&mut out, m, blink_ms, Some(&format), hovered);
         if let Some(mut l) = self.suggestions.take() {
             self.draw_list(&mut out, m, &mut l, mouse);
             self.suggestions = Some(l);

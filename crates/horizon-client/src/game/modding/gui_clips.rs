@@ -48,6 +48,14 @@ impl GuiClips {
         batch.clip_since(start, x0, y0, x1, y1);
         Ok(())
     }
+    /// Whether `point` lies in the newest open clip (`containsPointInScissor`):
+    /// every point does with none open. The newest clip is already cut to the
+    /// clips around it, so it alone decides.
+    pub(crate) fn contains(&self, point: [f32; 2]) -> bool {
+        self.0.last().is_none_or(|&(_, [x0, y0, x1, y1])| {
+            point[0] >= x0 && point[1] >= y0 && point[0] < x1 && point[1] < y1
+        })
+    }
     /// Closes every clip still open: the end of the hook call.
     pub(crate) fn close_all(&mut self, batch: &mut HudBatch) {
         while self.pop(batch).is_ok() {}
@@ -134,6 +142,23 @@ mod tests {
             batch.vertices.is_empty(),
             "a negative width clips everything"
         );
+    }
+
+    #[test]
+    fn contains_follows_the_newest_clip() {
+        let mut batch = HudBatch::scratch([640, 480]);
+        let mut clips = GuiClips::default();
+        assert!(clips.contains([9999.0, 9999.0]), "no clip open");
+        clips.push(&batch, [10.0, 10.0, 100.0, 100.0]).unwrap();
+        assert!(clips.contains([10.0, 10.0]));
+        assert!(clips.contains([109.0, 50.0]));
+        assert!(!clips.contains([110.0, 50.0]), "half-open, like the bounds");
+        assert!(!clips.contains([50.0, 9.0]));
+        clips.push(&batch, [50.0, 50.0, 200.0, 200.0]).unwrap();
+        assert!(clips.contains([60.0, 60.0]));
+        assert!(!clips.contains([20.0, 60.0]), "cut to the outer clip");
+        clips.pop(&mut batch).unwrap();
+        assert!(clips.contains([20.0, 60.0]));
     }
 
     #[test]

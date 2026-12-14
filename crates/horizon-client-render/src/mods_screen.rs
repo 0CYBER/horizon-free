@@ -857,7 +857,9 @@ impl ModsScreen {
         let mut tooltip = None;
 
         // The sidebar: the search box and the sort button over the list.
-        self.search.draw(&mut out, m, blink_ms, None);
+        let hovered = self.search.contains(f64::from(mouse.0), f64::from(mouse.1));
+        self.search
+            .draw_hovered(&mut out, m, blink_ms, None, hovered);
         let [sx, sy, sw, sh] = g.sort;
         let sort_hover = d::inside(mouse, sx, sy, sw, sh);
         crate::widgets::widget_cursor(sort_hover, true);

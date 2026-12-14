@@ -470,6 +470,12 @@ impl MultiLineEdit {
     /// `extractWidgetRenderState`: the frame, the text under a scissor, the
     /// scroll bar and the character count.
     pub fn draw(&self, batch: &mut HudBatch, atlas: &HudAtlas) {
+        self.draw_hovered(batch, atlas, false);
+    }
+    /// [`Self::draw`] with the pointer's hover over the box: a hovered box
+    /// asks for the I-beam (`MultiLineEditBox.extractContents`), except in
+    /// the placeholder branch, which asks for nothing.
+    pub fn draw_hovered(&self, batch: &mut HudBatch, atlas: &HudAtlas, hovered: bool) {
         crate::widgets::target_as(
             [self.x, self.y, self.width, self.height],
             crate::widgets::Kind::Field,
@@ -490,7 +496,7 @@ impl MultiLineEdit {
             u32::MAX,
         );
         let start = batch.vertices.len();
-        self.draw_contents(batch, atlas);
+        self.draw_contents(batch, atlas, hovered);
         batch.clip_since(
             start,
             self.x + 1.0,
@@ -526,10 +532,12 @@ impl MultiLineEdit {
     }
 
     /// `MultiLineEditBox.extractContents` (the placeholder is empty).
-    fn draw_contents(&self, batch: &mut HudBatch, atlas: &HudAtlas) {
+    fn draw_contents(&self, batch: &mut HudBatch, atlas: &HudAtlas, hovered: bool) {
         if self.chars.is_empty() && !self.focused {
             return;
         }
+        // The non-placeholder branch: a hovered box asks for the I-beam.
+        crate::widgets::text_cursor(hovered, true);
         let font = &atlas.font;
         let text_color = rgba(224, 224, 224, 255);
         let cursor_color = rgba(208, 208, 208, 255);
@@ -757,6 +765,34 @@ mod tests {
         assert_eq!(edit.scroll.amount, 0.0);
         edit.wheel(-1.0);
         assert_eq!(edit.scroll.amount, SCROLL_RATE);
+    }
+
+    #[test]
+    fn a_hovered_box_requests_the_i_beam_except_for_its_placeholder() {
+        use crate::hud::{HudAtlas, HudBatch};
+        use crate::widgets::{Cursor, take_cursor};
+        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
+            (std::path::Path::new("/nonexistent/horizon-test-assets")).to_owned(),
+        ))
+        .unwrap();
+        let font = font();
+        let draw = |edit: &MultiLineEdit, hovered: bool| {
+            let _ = take_cursor();
+            edit.draw_hovered(&mut HudBatch::scratch([640, 480]), &atlas, hovered);
+            take_cursor()
+        };
+        // A box holding text asks for the I-beam while hovered.
+        let mut boxed = edit(&font, 8, 4);
+        boxed.set_value(&font, "ab");
+        assert_eq!(draw(&boxed, true), Cursor::Ibeam);
+        assert_eq!(draw(&boxed, false), Cursor::Arrow);
+        // The placeholder branch (empty, unfocused) asks for nothing.
+        let mut empty = edit(&font, 8, 4);
+        empty.set_value(&font, "");
+        assert_eq!(draw(&empty, true), Cursor::Arrow);
+        // Focused, the branch draws the caret and asks for the I-beam.
+        empty.set_focused(true);
+        assert_eq!(draw(&empty, true), Cursor::Ibeam);
     }
 
     #[test]

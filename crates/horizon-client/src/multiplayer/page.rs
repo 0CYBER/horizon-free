@@ -184,6 +184,7 @@ impl Form {
         batch: &mut HudBatch,
         caret: &mut crate::ui::Caret,
         focused_at: Instant,
+        cursor: (f32, f32),
     ) {
         let w = batch.width;
         let rows = self.rows();
@@ -204,6 +205,7 @@ impl Form {
                         batch,
                         caret,
                         focused_at,
+                        cursor,
                         &crate::lang::get(label),
                         value,
                         ("page.field", r),

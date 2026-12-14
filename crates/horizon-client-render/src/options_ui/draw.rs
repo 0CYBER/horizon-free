@@ -550,7 +550,8 @@ impl OptionsUi {
             if self.focus == Some(FocusId::Search) {
                 search.focused = true;
             }
-            search.draw(batch, atlas, None);
+            let hovered = search.hovered_at(cursor);
+            search.draw_hovered(batch, atlas, None, hovered);
             // LanguageSelectScreen's header search box (no message), added
             // before the list.
             crate::widgets::last_narratable(|n| n.order = -1);
@@ -574,7 +575,8 @@ impl OptionsUi {
             if self.focus == Some(FocusId::Search) {
                 search.focused = true;
             }
-            search.draw(batch, atlas, None);
+            let hovered = search.hovered_at(cursor);
+            search.draw_hovered(batch, atlas, None, hovered);
             let hint = match self.page() {
                 Page::ModBrowser => "horizon.mods.browse.search",
                 _ => "horizon.options.search",

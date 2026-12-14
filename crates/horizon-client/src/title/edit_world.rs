@@ -36,6 +36,7 @@ impl Title {
         &self,
         atlas: &HudAtlas,
         batch: &mut HudBatch,
+        cursor: (f32, f32),
         (w, h): (f32, f32),
         name: &str,
         focused: bool,
@@ -59,13 +60,16 @@ impl Title {
             rgba(160, 160, 160, 255),
             true,
         );
-        self.caret.borrow_mut().draw(
+        let rect = [(w / 2.0).floor() - 100.0, top + 39.0, 200.0, 20.0];
+        let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+        self.caret.borrow_mut().draw_hovered(
             batch,
             atlas,
             (EDIT_NAME, name, 32),
-            [(w / 2.0).floor() - 100.0, top + 39.0, 200.0, 20.0],
+            rect,
             focused,
             self.started,
+            hovered,
         );
         crate::widgets::name_last_edit_box(|| narration_text("selectWorld.enterName", &[]));
     }

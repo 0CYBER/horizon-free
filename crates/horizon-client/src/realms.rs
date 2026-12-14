@@ -8073,13 +8073,16 @@ impl Screen {
                     GREY,
                     true,
                 );
-                caret.draw(
+                let rect = [cx - 100.0, content_y + 13.0, 200.0, 20.0];
+                let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+                caret.draw_hovered(
                     batch,
                     atlas,
                     (REALMS_INVITE_CODE, code, 32),
-                    [cx - 100.0, content_y + 13.0, 200.0, 20.0],
+                    rect,
                     true,
                     focused_at,
+                    hovered,
                 );
                 // `EditBox.setHint` draws only while the box is not focused; this screen
                 // focuses the box on open, so the hint never shows.
@@ -9203,7 +9206,14 @@ impl Screen {
                                 true,
                             );
                             let name_rect = [left, widget_y(0), 212.0, 20.0];
-                            caret.draw_color(
+                            let hovered = crate::ui::hovered(
+                                cursor,
+                                name_rect[0],
+                                name_rect[1],
+                                name_rect[2],
+                                name_rect[3],
+                            ) && (view_top..view_bottom).contains(&cursor.1);
+                            caret.draw_color_hovered(
                                 batch,
                                 atlas,
                                 (REALMS_SETTINGS_NAME, &draft.name, SETTINGS_FIELD_MAX_UNITS),
@@ -9211,6 +9221,7 @@ impl Screen {
                                 !draft.on_description,
                                 focused_at,
                                 if name_ok { 0xFFE0_E0E0 } else { 0xFFDF_5050 },
+                                hovered,
                             );
                             // The validation tooltip is drawn by `draw_tooltip`, after
                             // every widget and the scrollbar.
@@ -9222,7 +9233,15 @@ impl Screen {
                                 GREY,
                                 true,
                             );
-                            caret.draw(
+                            let desc_rect = [left, widget_y(1), 212.0, 20.0];
+                            let hovered = crate::ui::hovered(
+                                cursor,
+                                desc_rect[0],
+                                desc_rect[1],
+                                desc_rect[2],
+                                desc_rect[3],
+                            ) && (view_top..view_bottom).contains(&cursor.1);
+                            caret.draw_hovered(
                                 batch,
                                 atlas,
                                 (
@@ -9230,9 +9249,10 @@ impl Screen {
                                     &draft.description,
                                     SETTINGS_FIELD_MAX_UNITS,
                                 ),
-                                [left, widget_y(1), 212.0, 20.0],
+                                desc_rect,
                                 draft.on_description,
                                 focused_at,
+                                hovered,
                             );
                             if let Some(Ok(config)) = tier.as_ref() {
                                 // `createDistanceOption`: a slider over the range, its value
@@ -9534,13 +9554,16 @@ impl Screen {
                     u32::MAX,
                     true,
                 );
-                caret.draw(
+                let rect = [cx - 75.0, content_top + 13.0, 150.0, 20.0];
+                let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+                caret.draw_hovered(
                     batch,
                     atlas,
                     (REALMS_SLOT_NAME, name, 32),
-                    [cx - 75.0, content_top + 13.0, 150.0, 20.0],
+                    rect,
                     true,
                     focused_at,
+                    hovered,
                 );
                 let off = *spawn_protection == 0;
                 let label = crate::lang::tr(
@@ -9822,13 +9845,16 @@ impl Screen {
                     GREY,
                     true,
                 );
-                caret.draw(
+                let rect = [cx - 100.0, 76.0, 200.0, 20.0];
+                let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+                caret.draw_hovered(
                     batch,
                     atlas,
                     (REALMS_PLAYER_NAME, name, 32),
-                    [cx - 100.0, 76.0, 200.0, 20.0],
+                    rect,
                     true,
                     focused_at,
+                    hovered,
                 );
                 // `showMessage`: the inviting text is grey (-6250336), an error red.
                 let status = if job.is_some() {
@@ -10798,13 +10824,16 @@ impl Screen {
                     u32::MAX,
                     true,
                 );
-                caret.draw(
+                let rect = [left, content_y + 13.0, 210.0, 20.0];
+                let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+                caret.draw_hovered(
                     batch,
                     atlas,
                     (REALMS_CREATE_NAME, name, 32),
-                    [left, content_y + 13.0, 210.0, 20.0],
+                    rect,
                     !*on_description,
                     focused_at,
+                    hovered,
                 );
                 batch.text(
                     atlas,
@@ -10814,13 +10843,16 @@ impl Screen {
                     u32::MAX,
                     true,
                 );
-                caret.draw(
+                let rect = [left, content_y + 54.0, 210.0, 20.0];
+                let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+                caret.draw_hovered(
                     batch,
                     atlas,
                     (REALMS_CREATE_DESC, description, 32),
-                    [left, content_y + 54.0, 210.0, 20.0],
+                    rect,
                     *on_description,
                     focused_at,
+                    hovered,
                 );
                 if let Some(e) = error {
                     for (i, line) in wrap_lines(e, atlas, w - 40.0).iter().enumerate() {
@@ -10846,13 +10878,16 @@ impl Screen {
                     0.0,
                     u32::MAX,
                 );
-                caret.draw(
+                let rect = [cx - 100.0, 13.0, 200.0, 20.0];
+                let hovered = crate::ui::hovered(cursor, rect[0], rect[1], rect[2], rect[3]);
+                caret.draw_hovered(
                     batch,
                     atlas,
                     (REALMS_UPLOAD_SEARCH, query, 32),
-                    [cx - 100.0, 13.0, 200.0, 20.0],
+                    rect,
                     true,
                     focused_at,
+                    hovered,
                 );
                 if query.is_empty() {
                     batch.text(

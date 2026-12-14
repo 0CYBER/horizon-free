@@ -378,7 +378,8 @@ impl Game<'_> {
                 Item::Edit { index, x, y, w: ew } => {
                     if let Some(edit) = screen.editor.edits().get_mut(*index) {
                         (edit.x, edit.y, edit.width, edit.height) = (*x, *y, *ew, 20.0);
-                        edit.draw(batch, atlas, None);
+                        let hovered = edit.hovered_at(cursor);
+                        edit.draw_hovered(batch, atlas, None, hovered);
                     }
                 }
                 Item::Button { .. } => {}

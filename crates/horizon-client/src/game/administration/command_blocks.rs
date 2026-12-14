@@ -734,6 +734,7 @@ impl Game<'_> {
         previous.message = super::screen_info::tr("advMode.previousOutput", &[]);
         previous.max_length = 32500;
         previous.text_color = UNEDITABLE;
+        previous.editable = false;
         previous.focused = false;
         let mut screen = CommandBlockScreen {
             pos,
@@ -811,7 +812,8 @@ impl Game<'_> {
             // 75 + 5 * 9 + 1 + getPreviousY() - 135, then the label's 4.
             let y = 125.0 + previous_y(s.cart.is_some()) - 135.0;
             batch.text_styled(atlas, &label, mid - 149.0, y, grey, true);
-            s.previous.draw(batch, atlas, None);
+            let hovered = s.previous.hovered_at(self.cursor);
+            s.previous.draw_hovered(batch, atlas, None, hovered);
         }
         let s = self.command_block_screen.as_ref().unwrap();
         let fallback;

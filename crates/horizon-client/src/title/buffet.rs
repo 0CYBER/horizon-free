@@ -250,13 +250,15 @@ pub(super) fn draw(
     );
     let field = search_box(w);
     let focused = state.query_focused;
-    title.caret.borrow_mut().draw(
+    let hovered = ui::hovered(cursor, field[0], field[1], field[2], field[3]);
+    title.caret.borrow_mut().draw_hovered(
         batch,
         atlas,
         (SEARCH, &state.query, 50),
         field,
         focused,
         title.started,
+        hovered,
     );
     crate::widgets::name_last_edit_box(|| {
         lang::get_or("createWorld.customize.buffet.search", "Search...")

@@ -306,8 +306,9 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
         let rect = self.translated_rect(field.rect);
+        let inside_clip = self.clips.contains([self.game.cursor.0, self.game.cursor.1]);
         self.game
-            .native_widget_text_field(&mut *self.surface, field, rect)
+            .native_widget_text_field(&mut *self.surface, field, rect, inside_clip)
     }
 
     fn push_translation(&mut self) -> bool {

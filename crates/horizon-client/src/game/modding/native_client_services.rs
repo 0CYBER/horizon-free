@@ -95,6 +95,7 @@ impl Game<'_> {
         batch: &mut HudBatch,
         field: &TextFieldView,
         [x, y, w, h]: [f32; 4],
+        inside_clip: bool,
     ) -> TextFieldLayout {
         let mut edit = horizon_client::ui::EditBox::new(x, y, w, h);
         edit.max_length = field.max_length;
@@ -112,7 +113,9 @@ impl Game<'_> {
         edit.text_color = rgba(r, g, b, a);
         edit.suggestion = field.suggestion.clone();
         edit.message = field.message.clone();
-        edit.draw_with_caret(batch, &self.gui.atlas, None, field.caret_shown);
+        // Vanilla's hovered also requires the point in the active scissor.
+        let hovered = inside_clip && edit.hovered_at(self.cursor);
+        edit.draw_with_caret_hovered(batch, &self.gui.atlas, None, field.caret_shown, hovered);
         let (scroll, edges) = edit.shown_edges(&self.gui.atlas);
         TextFieldLayout::new(scroll, edges)
     }
@@ -229,7 +232,7 @@ mod tests {
                 fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
                     self.2.push(field.clone());
                     self.0
-                        .native_widget_text_field(&mut self.1, field, field.rect)
+                        .native_widget_text_field(&mut self.1, field, field.rect, true)
                 }
             }
             let mut widgets = Widgets::new();
@@ -241,8 +244,12 @@ mod tests {
             widgets.draw(&mut draws, &*game, [0.0, 0.0]).unwrap();
             let view = draws.2[0].clone();
             assert!(!draws.1.vertices.is_empty());
-            let layout =
-                game.native_widget_text_field(&mut HudBatch::scratch([320, 240]), &view, view.rect);
+            let layout = game.native_widget_text_field(
+                &mut HudBatch::scratch([320, 240]),
+                &view,
+                view.rect,
+                true,
+            );
             // The cursor is at the end, so the field scrolled on to show it.
             assert!(layout.scroll > 0);
             let shown = layout.edges.len() - 1;
