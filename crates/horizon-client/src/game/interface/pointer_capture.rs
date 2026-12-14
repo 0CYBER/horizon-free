@@ -159,6 +159,9 @@ impl Game<'_> {
     /// the cursor where it is. Like GLFW's `glfwSetCursorPos`, nothing warps
     /// while the window is unfocused (losing focus releases the pointer).
     pub(super) fn capture(&mut self, capture: bool) {
+        self.capture_inner(capture, false);
+    }
+    fn capture_inner(&mut self, capture: bool, vanilla_grab: bool) {
         // A guest's action (`as_guest`) opens and closes screens on the
         // guest's own client: the window's pointer stays the host's (#687).
         if self.lan_acting.is_some() {
@@ -170,8 +173,38 @@ impl Game<'_> {
         // a screen too. `focused` starts true and only follows Focused events,
         // so a window that opened in the background (never focused, so never
         // told it lost the focus) is asked itself (`Minecraft.isWindowActive`).
-        if grab_refused(self.grab_guards(capture)) {
+        let guards = self.grab_guards(capture);
+        if grab_refused(guards) {
             return;
+        }
+        // `mouse_grab_pre`: a mod keeps the pointer free when the game is
+        // about to grab it, and a cancelled grab does nothing at all.
+        if grab_hook_fires(
+            capture,
+            self.captured,
+            self.keyboard_mouse,
+            self.mouse_grab_hook_active,
+        ) && self.window.is_some()
+        {
+            self.mouse_grab_hook_active = true;
+            let mut canceled = false;
+            self.native_mouse_grab_pre(&mut canceled);
+            self.mouse_grab_hook_active = false;
+            if canceled {
+                return;
+            }
+        }
+        // A veto cancels the whole grab. Once accepted, vanilla sets
+        // missTime even if the OS later refuses to lock the pointer.
+        if vanilla_grab
+            && grab_sets_miss_time(
+                guards,
+                self.captured,
+                self.keyboard_mouse,
+                self.lan_acting.is_some(),
+            )
+        {
+            self.clicks.miss_time = 10000;
         }
         // The container screen's press state belongs to the screen: a screen
         // that takes the pointer over starts with its own state, as
@@ -284,6 +317,56 @@ impl Game<'_> {
             window.set_cursor_visible(!self.captured);
         }
     }
+    /// Whether the mouse pointer is grabbed (`MouseHandler.mouseGrabbed`):
+    /// held and hidden in the window, turning the player in the world or read
+    /// by a grabbing mod screen, as opposed to free over a screen or after
+    /// `set_mouse_grabbed(false)`.
+    pub(super) fn mouse_grabbed(&self) -> bool {
+        self.captured
+    }
+    /// Grabs or releases the pointer in the world, as vanilla's
+    /// `MouseHandler.grabMouse` and `releaseMouse` do when a screen closes
+    /// or opens. Grabbing needs no screen open (a mod's own screen keeps
+    /// `mod_screen_grab_pointer`), a player, and the window's focus here and
+    /// now, and it asks the `mouse_grab_pre` hook first: a grab the window
+    /// cannot take now or the hook keeps free is asked again when the focus
+    /// returns. Releasing also ends a grabbing mod screen's grab and cancels
+    /// the regrab owed on the focus's return. True when the pointer is
+    /// grabbed after the call.
+    pub(super) fn set_mouse_grabbed(&mut self, grabbed: bool) -> bool {
+        // A guest's action runs on the host's window: its pointer is the
+        // host's, as in `capture`.
+        if self.lan_acting.is_some() {
+            return grabbed && self.captured;
+        }
+        if !grabbed {
+            self.native_screen_pointer.grab = false;
+            self.regrab_on_refocus = false;
+            if self.captured {
+                self.capture(false);
+            }
+            return false;
+        }
+        if self.captured {
+            return true;
+        }
+        if self.title.is_some()
+            || self.screen != Screen::Playing
+            || self.screen_over_playing()
+            || self.remote_screen_up()
+            || !self.keyboard_mouse
+            || !(self.player.is_some() || self.studio.flying())
+        {
+            return false;
+        }
+        self.capture(true);
+        if !self.captured {
+            // Refused, unfocused or kept free by the hook: the wish is kept
+            // for the focus's return, as `mod_screen_grab_pointer` keeps it.
+            self.regrab_on_refocus = true;
+        }
+        self.captured
+    }
     /// What `MouseHandler.grabMouse` looks at before it takes the pointer,
     /// for `capture` and for `capture_vanilla_grab`'s `missTime` alike.
     fn grab_guards(&self, capture: bool) -> Grab {
@@ -311,16 +394,7 @@ impl Game<'_> {
     /// refocus/settle regrabs have no vanilla grab behind them and keep
     /// plain `capture`, which never sets it.
     pub(super) fn capture_vanilla_grab(&mut self) {
-        let sets_miss_time = grab_sets_miss_time(
-            self.grab_guards(true),
-            self.captured,
-            self.keyboard_mouse,
-            self.lan_acting.is_some(),
-        );
-        self.capture(true);
-        if sets_miss_time {
-            self.clicks.miss_time = 10000;
-        }
+        self.capture_inner(true, true);
     }
     /// The game's pointer grab leaves the system pointer where the person at the computer has
     /// it: a genuinely hidden `--offscreen` run, an agent's window no one has clicked yet, or a
@@ -535,10 +609,19 @@ fn grab_refused(grab: Grab) -> bool {
     (!focused && !grab.unclaimed_window && !grab.scripted_run) || grab.keeps_pointer
 }
 
+/// Whether `MouseHandler.grabMouse` is about to take a free pointer, so the
+/// `mouse_grab_pre` hook fires: a grab that changes the state, for the
+/// keyboard and mouse player, outside the hook itself. The caller has
+/// already asked that the window can grab now (`grab_refused`) and has one.
+fn grab_hook_fires(capture: bool, was_grabbed: bool, keyboard_mouse: bool, in_hook: bool) -> bool {
+    capture && !was_grabbed && keyboard_mouse && !in_hook
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Grab, grab_refused, grab_sets_miss_time, studio_suppresses_focus_pause, top_screen_pauses,
+        Grab, grab_hook_fires, grab_refused, grab_sets_miss_time, studio_suppresses_focus_pause,
+        top_screen_pauses,
     };
 
     fn grab(
@@ -573,6 +656,17 @@ mod tests {
         assert!(grab_refused(grab(true, false, true, true, false, true)));
     }
 
+    /// `mouse_grab_pre` fires only when a grab would take a free pointer:
+    /// once per free to grabbed change, for the keyboard and mouse player,
+    /// and never from inside the hook itself.
+    #[test]
+    fn the_grab_hook_fires_only_for_a_grab_that_takes_a_free_pointer() {
+        assert!(grab_hook_fires(true, false, true, false));
+        assert!(!grab_hook_fires(false, false, true, false));
+        assert!(!grab_hook_fires(true, true, true, false));
+        assert!(!grab_hook_fires(true, false, false, false));
+        assert!(!grab_hook_fires(true, false, true, true));
+    }
     /// `MouseHandler.grabMouse` sets `missTime` only when it takes the
     /// pointer: a fresh grab in a focused window sets it, an already-held
     /// grab, a refused grab, a splitscreen secondary player, a guest action

@@ -17,6 +17,28 @@ pub trait ClientInputClientHost {
     #[access(ClientSetup)]
     fn cursor(&self) -> [f32; 2];
     /// Side: client.
+    /// Whether the mouse pointer is grabbed (`MouseHandler.mouseGrabbed`):
+    /// held and hidden in the window, turning the player in the world or read
+    /// by a grabbing mod screen, as opposed to free over a screen or after
+    /// `set_mouse_grabbed(false)`.
+    #[access(ClientSetup)]
+    fn mouse_grabbed(&self) -> bool;
+    /// Side: client.
+    /// Grabs (`grabbed`) or releases the pointer in the world, as vanilla's
+    /// `MouseHandler.grabMouse` and `releaseMouse` do when a screen closes or
+    /// opens: hidden and held in the window, or free and visible, with the
+    /// game's cursor put at the window's centre either way. Grabbing needs
+    /// no screen open (a mod's own screen keeps `mod_screen_grab_pointer`),
+    /// a player, and the window's focus here and now, and it asks the
+    /// `mouse_grab_pre` hook first: a grab the window cannot take now or the
+    /// hook keeps free is asked again when the focus returns. Releasing also
+    /// ends a grabbing mod screen's grab and cancels the regrab owed on the
+    /// focus's return. True when the pointer is grabbed after the call:
+    /// false when releasing, when a screen is open or the title is up, for a
+    /// splitscreen player without the mouse, and when the grab did not take.
+    #[access(WorldOnly)]
+    fn set_mouse_grabbed(&mut self, grabbed: bool) -> bool;
+    /// Side: client.
     /// The saved key and modifiers for an owner-bound registration, or its declared default.
     #[access(ClientSetup)]
     fn mod_key(&self, mod_id: &str, name: &str) -> Option<(String, ClientModifiers)>;

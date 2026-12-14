@@ -68,6 +68,51 @@ focused): the grab is then asked for again when the window gets the focus back. 
 grab; Escape or `mod_screen_close` back to the world grabs the pointer for the world as before, and a screen
 that replaces the mod's gets a free pointer.
 
+## Grabbing and releasing the pointer in the world
+
+A mod that looks around without holding the pointer (free-look, freecam, a HUD editor over the
+world with no screen open) releases it with `ClientHost::set_mouse_grabbed(false)` and takes it
+back with `set_mouse_grabbed(true)`, as vanilla's `MouseHandler.releaseMouse` and `grabMouse` do
+when a screen opens or closes. `ClientHost::mouse_grabbed()` reads the grab state
+(`MouseHandler.mouseGrabbed`) from any client hook:
+
+```rust
+// client_tick_pre (a `&mut dyn ClientHost`), while playing with no screen open:
+if self.freecam_active {
+    host.set_mouse_grabbed(false);
+}
+let held = host.mouse_grabbed();
+```
+
+`set_mouse_grabbed(grabbed)` returns whether the pointer is grabbed after the call. A call that
+changes the grab state puts the game's cursor at the window's centre, hidden while grabbed and
+visible while free, as vanilla's grab and release do; a call that leaves the state as it was
+doesn't move the cursor. Releasing also ends a grabbing mod screen's grab and cancels the regrab
+owed when the window gets its focus back, so a mod that keeps the pointer free keeps it free
+across a focus loss. A new grab is refused while a screen is open or the title is up (a mod's own
+screen keeps `mod_screen_grab_pointer` for its grab), for a splitscreen player without the mouse,
+and with no player. A pointer already grabbed, such as a mod screen's, stays grabbed and the call
+returns `true`, so `true` doesn't mean no screen is open. A grab asked for while the window is unfocused returns `false` and is asked
+again when the focus returns, unless a release came first.
+
+A mod that wants the pointer to stay free whenever the game would take it cancels the grab at its
+source instead of releasing it after the fact:
+
+```rust
+fn mouse_grab_pre(&self, _: &dyn ClientHost, _: &mut MouseGrabPreEvent) -> Flow {
+    if self.freecam_active {
+        Flow::Cancel
+    } else {
+        Flow::Continue
+    }
+}
+```
+
+`mouse_grab_pre` fires once per free to grabbed change (`MouseHandler.grabMouse`), for the world,
+for a grabbing mod screen and for `set_mouse_grabbed(true)`: not for a grab of an already grabbed
+pointer, not for a release, and not when the window cannot grab now. A cancelled grab does
+nothing: no grab, no warp to the centre and no held keys restored.
+
 ## Book and sign overlay hooks
 
 The active editor has a stable `event.screen.id` in the screen render and input hooks:

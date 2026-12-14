@@ -135,6 +135,7 @@ struct Game {
     server_packs: ServerPacks, command_prompt: Option<()>, options: Options, settings: Settings,
     unclaimed_window: bool, scripted: bool, focus_after_run: Option<bool>, applied_focus: Vec<bool>,
     unclaimed_modifiers: Option<u8>, applied_modifiers: Vec<u8>, native_screen_pointer: ModScreenPointer,
+    mouse_grab_hook_active: bool, grab_vetoed: bool, player: Option<()>, over_playing: bool, remote_loading: bool,
     clicks: Clicks,
 }
 impl Default for Game {
@@ -149,7 +150,8 @@ impl Default for Game {
             command_prompt: None, options: Options::default(), settings: Settings,
             unclaimed_window: false, scripted: false, focus_after_run: None, applied_focus: Vec::new(),
             unclaimed_modifiers: None, applied_modifiers: Vec::new(),
-            native_screen_pointer: ModScreenPointer::default(), clicks: Clicks::default() }
+            native_screen_pointer: ModScreenPointer::default(), clicks: Clicks::default(),
+            mouse_grab_hook_active: false, grab_vetoed: false, player: Some(()), over_playing: false, remote_loading: false }
     }
 }
 HELPER
@@ -159,6 +161,10 @@ impl Game {
     fn reset_inventory_clicks(&mut self) {}
     fn restore_held_keys(&mut self) {}
     fn dialog_open(&self) -> bool { false }
+    fn remote_screen_up(&self) -> bool { self.remote_loading }
+    fn screen_over_playing(&self) -> bool { self.over_playing }
+    // The `mouse_grab_pre` hook: vetoed exactly when the fixture says so.
+    fn native_mouse_grab_pre(&self, canceled: &mut bool) { *canceled = self.grab_vetoed; }
     fn scripted_run(&self) -> bool { self.scripted }
     fn handle_window_event(&mut self, _: &dyn EventLoopCtl, _: WindowId, event: WindowEvent,
                            _: input_trace::InputOrigin) {
@@ -568,6 +574,69 @@ fn main() {
     game.capture_loaded_world();
     assert!(!game.captured);
     assert!(game.window.as_ref().unwrap().visible.get());
+    // A client mod reads and sets the grab in the world
+    // (`ClientHost::mouse_grabbed` / `set_mouse_grabbed`), as vanilla's
+    // `MouseHandler.grabMouse` / `releaseMouse`.
+    {
+        let mut game = Game::default();
+        assert!(!game.mouse_grabbed());
+        assert!(game.set_mouse_grabbed(true));
+        assert!(game.mouse_grabbed());
+        let grabs = game.window.as_ref().unwrap().grabs.get();
+        assert!(game.set_mouse_grabbed(true), "already grabbed");
+        assert_eq!(game.window.as_ref().unwrap().grabs.get(), grabs);
+        assert!(!game.set_mouse_grabbed(false));
+        assert!(!game.mouse_grabbed());
+        // No grab while a screen is open, or a screen is over the world.
+        game.screen = Screen::Inventory;
+        assert!(!game.set_mouse_grabbed(true));
+        assert!(!game.mouse_grabbed());
+        game.screen = Screen::Playing;
+        game.over_playing = true;
+        assert!(!game.set_mouse_grabbed(true));
+        assert!(!game.mouse_grabbed());
+        game.over_playing = false;
+        game.remote_loading = true;
+        assert!(!game.set_mouse_grabbed(true), "a loading screen keeps the pointer");
+        assert!(!game.mouse_grabbed());
+        game.remote_loading = false;
+        // A veto leaves the pointer free for both game and mod grabs.
+        game.grab_vetoed = true;
+        let grabs = game.window.as_ref().unwrap().grabs.get();
+        game.capture(true);
+        assert!(!game.mouse_grabbed());
+        assert_eq!(game.window.as_ref().unwrap().grabs.get(), grabs);
+        assert!(!game.set_mouse_grabbed(true));
+        assert!(!game.mouse_grabbed());
+        assert_eq!(game.window.as_ref().unwrap().grabs.get(), grabs);
+        game.capture_loaded_world();
+        assert!(!game.mouse_grabbed());
+        assert_eq!(game.clicks.miss_time, 0, "a vetoed grab leaves clicks alone");
+        game.grab_vetoed = false;
+        assert!(game.set_mouse_grabbed(true));
+        assert!(game.mouse_grabbed());
+        // Releasing cancels the regrab a focus return owes.
+        game.focused = false;
+        game.regrab_on_refocus = game.captured;
+        game.capture(false);
+        assert!(!game.mouse_grabbed());
+        assert!(game.regrab_on_refocus);
+        assert!(!game.set_mouse_grabbed(false));
+        assert!(!game.regrab_on_refocus);
+        game.focused = true;
+        game.regrab_on_refocus();
+        assert!(!game.mouse_grabbed(), "a release cancels the owed regrab");
+        // A grab asked for while unfocused is kept for the focus's return.
+        game.focused = false;
+        game.window.as_ref().unwrap().focus.set(false);
+        assert!(!game.set_mouse_grabbed(true));
+        assert!(!game.mouse_grabbed());
+        assert!(game.regrab_on_refocus);
+        game.focused = true;
+        game.window.as_ref().unwrap().focus.set(true);
+        game.regrab_on_refocus();
+        assert!(game.mouse_grabbed());
+    }
     // A vanilla grab's `missTime = 10000` (`MouseHandler.grabMouse:425`): a fresh
     // focused grab sets it, an already-held grab and a refused grab do not, and
     // it is set even when the native grab request fails (vanilla has no
@@ -596,10 +665,10 @@ fn main() {
     }
 }
 '''
-        capture = method(source, "capture").replace(
+        capture = method(source, "capture_inner").replace(
             "horizon_client::mouse::mouse_position_after_grab_change",
             "mouse_position_after_grab_change")
-        grab_start = source.index("struct Grab {")
+        grab_start = source.rindex("#[derive(", 0, source.index("struct Grab {"))
         grab_helpers = source[grab_start:source.index("\n#[cfg(test)]", grab_start)]
         fixture = fixture.replace("HELPER", function(mouse, "mouse_position_after_grab_change") +
                                   "\n" + grab_helpers)
@@ -608,13 +677,16 @@ fn main() {
         refocus = hooks[start:hooks.index("\n}\n", start) + 2].replace("pub(in crate::game) fn", "pub fn", 1)
         fixture = fixture.replace("REFOCUS", refocus)
         fixture = fixture.replace("METHODS", capture + "\n" +
+                                  method(source, "capture") + "\n" +
                                   method(source, "grab_guards") + "\n" +
                                   method(source, "capture_vanilla_grab") + "\n" +
                                   method(source, "capture_loaded_world") + "\n" +
                                   method(source, "regrab_on_refocus") + "\n" +
                                   method(source, "internal_grab") + "\n" +
                                   method(source, "claim_window") + "\n" +
-                                  method(source, "settle_after_run"))
+                                  method(source, "settle_after_run") + "\n" +
+                                  method(source, "mouse_grabbed") + "\n" +
+                                  method(source, "set_mouse_grabbed"))
         with tempfile.TemporaryDirectory(prefix="horizon-input-") as folder:
             folder = Path(folder)
             rust = folder / "capture.rs"

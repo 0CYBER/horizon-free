@@ -4871,8 +4871,9 @@ impl Game<'_> {
     /// as the world grabs it: hidden and held, its motion read with
     /// `mod_screen_mouse_motion` instead of turning the player. True when the
     /// pointer is grabbed after the call: false when releasing, when `mod_id`'s
-    /// screen is not open, or when the window cannot grab it now (unfocused);
-    /// the wish is kept, so the pointer is grabbed when the focus returns. Any
+    /// screen is not open, when the window cannot grab it now (unfocused), or
+    /// when the `mouse_grab_pre` hook keeps it free; the wish is kept, so the
+    /// pointer is grabbed when the focus returns. Any
     /// change of screen ends the grab, and closing the screen to the world
     /// grabs the pointer for the world as before.
     pub(in crate::game) fn mod_screen_grab_pointer(&mut self, mod_id: &str, grab: bool) -> bool {

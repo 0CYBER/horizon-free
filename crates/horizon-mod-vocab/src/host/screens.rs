@@ -101,9 +101,10 @@ pub trait ScreensClientHost {
     /// with `mod_screen_mouse_motion` instead of turning the player (a mod
     /// screen that looks around a map or a model with the mouse). True when the
     /// pointer is grabbed after the call: false when releasing, when `mod_id`'s
-    /// screen is not open, or when the window cannot grab it now (it is not
-    /// focused); that wish is kept, and the pointer is grabbed when the focus
-    /// returns. Any change of screen ends the grab, and Escape or
+    /// screen is not open, when the window cannot grab it now (it is not
+    /// focused), or when the `mouse_grab_pre` hook keeps it free; that wish
+    /// is kept, and the pointer is grabbed when the focus returns. Any
+    /// change of screen ends the grab, and Escape or
     /// `mod_screen_close` back to the world grabs it for the world as before.
     #[access(WorldOnly)]
     fn mod_screen_grab_pointer(&mut self, mod_id: &str, grab: bool) -> bool;
