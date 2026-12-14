@@ -1767,7 +1767,9 @@ impl Game<'_> {
     /// `take_parent_vehicle`, `PlayerList.save`): an integrated server's owner
     /// into the level (`/data`) and their file (`playerdata::save_owner`),
     /// anyone else into their own file. `PlayerEvent.SaveToFile` is heard only for a file that
-    /// was written.
+    /// was written. The guest record holds the live attachments: the game's
+    /// `player_state.attachments` holds them only for the length of a turn, and a save runs
+    /// outside one.
     pub(super) fn save_guest(&mut self, guest: &mut horizon_client::lan::guest::Guest) {
         if !guest.participates_in_player_simulation() {
             return;
@@ -1791,12 +1793,13 @@ impl Game<'_> {
                 .and_then(|host| host.owner.as_ref())
                 .is_some_and(|o| o.uuid == guest.uuid)
             {
-                playerdata::save_owner_live(
-                    guest,
-                    &mut self.level,
-                    &self.world_root,
-                    Some(&self.player_state.attachments),
-                )
+                // The record's map is the live one outside the owner's own turn, and a save runs
+                // outside one: the turn's slot is empty here.
+                debug_assert!(
+                    self.lan_acting_uuid != Some(guest.uuid),
+                    "the owner was saved during their own turn"
+                );
+                playerdata::save_owner(guest, &mut self.level, &self.world_root)
             } else {
                 self.player_autosaves
                     .save_after_disk(guest, &self.world_root, census.is_some())
@@ -2106,7 +2109,8 @@ impl Game<'_> {
         host.play.entry(conn).or_default().stats = stats;
     }
     /// The integrated server's owner into the world's player, for `Level::write`.
-    /// Returns the owner's uuid and name when they were stored.
+    /// Returns the owner's uuid and name when they were stored. The owner's guest record
+    /// holds their live attachments; a save runs outside the owner's turn.
     pub(super) fn store_owner(&mut self) -> Option<(u128, String)> {
         let uuid = self.lan.as_ref().and_then(|h| h.owner.as_ref())?.uuid;
         let (riding, dim, others) = self.lan.as_ref().and_then(|h| {
@@ -2126,16 +2130,16 @@ impl Game<'_> {
                 }
                 return None;
             };
-            let live = Some(game.player_state.attachments.clone());
+            // The record holds the owner's live map; `player_state` has one only within a turn.
+            debug_assert!(
+                game.lan_acting_uuid != Some(uuid),
+                "the owner was saved during their own turn"
+            );
             // The warden spawn tracker is saved with the player (#16696).
             let warden = game.warden_tracker_tag();
             host.hub.guests.update(i, |g| {
                 let g = playerdata::with_warden(g, warden);
-                let held = live.map(|a| std::mem::replace(&mut g.attachments, a));
                 playerdata::store(g, &mut game.level, vehicle);
-                if let Some(held) = held {
-                    g.attachments = held;
-                }
             });
             let g = &host.hub.guests[i];
             game.save_guest_records(host, g);
@@ -6994,10 +6998,22 @@ mod owner_attachment_save_tests {
         let _rx = super::world_spawn_sync_tests::host_for(&mut game);
         let uuid = 1;
         game.lan.as_mut().unwrap().owner = Some(Owner { uuid, saved: None });
-        // While the owner plays, its attachments are the game's, not the guest's.
+        // The owner's own record holds their live map, the one `Holder::Player` writes outside a
+        // turn; `player_state` holds a map only for the length of a turn.
+        let conn = game
+            .lan
+            .as_ref()
+            .unwrap()
+            .hub
+            .guests
+            .iter()
+            .find(|g| g.uuid == uuid)
+            .unwrap()
+            .conn;
+        let host = game.lan.as_mut().unwrap();
         PROGRESS
             .set(
-                &mut game.player_state.attachments,
+                host.hub.guests.attachments_mut(conn).unwrap(),
                 horizon_mod_runtime::attachments::Holder::Level,
                 7,
             )
@@ -7008,16 +7024,15 @@ mod owner_attachment_save_tests {
             Some(7),
             "the autosave stores the live value"
         );
-        let host = game.lan.as_ref().unwrap();
-        let g = host.hub.guests.iter().find(|g| g.uuid == uuid).unwrap();
         assert!(
-            g.attachments.to_nbt().is_empty(),
-            "the map stays their one owner"
+            game.player_state.attachments.to_nbt().is_empty(),
+            "the turn's map is empty outside a turn"
         );
         // A later change is what the next autosave writes.
+        let host = game.lan.as_mut().unwrap();
         PROGRESS
             .set(
-                &mut game.player_state.attachments,
+                host.hub.guests.attachments_mut(conn).unwrap(),
                 horizon_mod_runtime::attachments::Holder::Level,
                 9,
             )
