@@ -81,6 +81,13 @@ impl PackFilter {
             .and_then(|rest| rest.split_once('/'))
             .is_some_and(|(namespace, path)| self.hides(namespace, path))
     }
+    /// [`Self::hides`] for a resource id `<namespace>:<path>` under
+    /// `data/<namespace>/<folder>/<path><ext>`.
+    pub fn hides_resource(&self, folder: &str, id: &str, ext: &str) -> bool {
+        id.split_once(':').is_some_and(|(namespace, path)| {
+            self.hides(namespace, &format!("{folder}/{path}{ext}"))
+        })
+    }
 }
 
 /// Whether any of `filters` hides `<namespace>/<path>`.

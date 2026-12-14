@@ -242,6 +242,30 @@ impl WorldgenOverrides {
             dimension.dimension_type.clone(),
         );
     }
+    /// Drops entries, tags, and structure templates from lower layers that
+    /// `filter` hides (`MultiPackResourceManager` / `FallbackResourceManager`).
+    pub fn hide_lower(&mut self, filter: &crate::pack_filter::PackFilter) {
+        self.templates
+            .retain(|id, _| !filter.hides_resource("structure", id, ".nbt"));
+        for (kind, bundle) in KINDS {
+            let Some(entries) = self.entries.get_mut(bundle) else {
+                continue;
+            };
+            entries.retain(|id, _| !filter.hides_resource(kind, id, ".json"));
+            if entries.is_empty() {
+                self.entries.remove(bundle);
+            }
+        }
+        for (kind, bundle) in TAG_KINDS {
+            let Some(tags) = self.tags.get_mut(bundle) else {
+                continue;
+            };
+            tags.retain(|(id, _, _)| !filter.hides_resource(kind, id, ".json"));
+            if tags.is_empty() {
+                self.tags.remove(bundle);
+            }
+        }
+    }
     /// A pack's tag file for the tag `id` in the tag bundle `bundle`, in
     /// pack order.
     pub fn add_tag(&mut self, bundle: &str, id: &str, pack: &str, json: String) {
@@ -894,6 +918,44 @@ mod level_facts_tests {
             sea_level: None,
         });
         assert!(o.level_facts("test:bad").unwrap().is_err());
+    }
+
+    #[test]
+    fn hide_lower_drops_matching_entries_tags_and_templates() {
+        let mut o = WorldgenOverrides::default();
+        o.set(NOISE_SETTINGS, "test:hidden", "{}".into());
+        o.set(NOISE_SETTINGS, "test:kept", "{}".into());
+        o.set(DIMENSIONS, "test:hidden", "{}".into());
+        o.set(DIMENSION_TYPES, "test:hidden", "{}".into());
+        o.add_tag("biome_tags", "test:hidden", "file/a", "{}".into());
+        o.add_tag("biome_tags", "test:kept", "file/a", "{}".into());
+
+        let filter = crate::pack_filter::PackFilter::from_meta(
+            "file/b",
+            &serde_json::json!({
+                "filter": {
+                    "block": [
+                        {"namespace": "^test$", "path": "^worldgen/noise_settings/hidden\\.json$"},
+                        {"namespace": "^test$", "path": "^dimension/hidden\\.json$"},
+                        {"namespace": "^test$", "path": "^dimension_type/hidden\\.json$"},
+                        {"namespace": "^test$", "path": "^tags/worldgen/biome/hidden\\.json$"}
+                    ]
+                }
+            }),
+        )
+        .unwrap();
+        o.hide_lower(&filter);
+
+        assert_eq!(
+            o.entries(NOISE_SETTINGS).collect::<Vec<_>>(),
+            [("test:kept", "{}")]
+        );
+        assert_eq!(o.entries(DIMENSIONS).count(), 0);
+        assert_eq!(o.entries(DIMENSION_TYPES).count(), 0);
+        assert_eq!(
+            o.tags("biome_tags").collect::<Vec<_>>(),
+            [("test:kept", "file/a", "{}")]
+        );
     }
 }
 

@@ -3,6 +3,8 @@
 //! line continuation), function tags and predicates.
 use crate::resource_source::ResourceSource;
 mod slot_sources;
+#[cfg(test)]
+mod worldgen_tests;
 use crate::zip::Zip;
 use std::{
     collections::BTreeMap,
@@ -806,8 +808,7 @@ fn content_id(file: &str) -> Option<String> {
 /// (`tags/<ns>:<registry>/<path>`).
 pub fn hides_content(filter: &PackFilter, key: &str) -> bool {
     key.split_once('/')
-        .and_then(|(kind, id)| Some((kind, id.split_once(':')?)))
-        .is_some_and(|(kind, (ns, path))| filter.hides(ns, &format!("{kind}/{path}.json")))
+        .is_some_and(|(kind, id)| filter.hides_resource(kind, id, ".json"))
 }
 /// `ns:path` for a file `data/<ns>/<kind>/<path>.<ext>`.
 fn resource_id(file: &str, kind: &str, ext: &str) -> Option<String> {
@@ -1070,28 +1071,23 @@ impl DataStore {
     /// (`FallbackResourceManager`'s `PackEntry.filterAll`): a filtering
     /// pack and the packs above it start those ids afresh.
     fn hide_lower(&mut self, filter: &PackFilter) {
-        // `ns:path` of the files `data/<ns>/<folder>/<path><ext>`.
-        let hidden = |folder: &str, id: &str, ext: &str| {
-            id.split_once(':')
-                .is_some_and(|(ns, path)| filter.hides(ns, &format!("{folder}/{path}{ext}")))
-        };
         self.files.retain(|key, _| !hides_content(filter, key));
         self.functions
-            .retain(|id, _| !hidden("function", id, ".mcfunction"));
+            .retain(|id, _| !filter.hides_resource("function", id, ".mcfunction"));
         self.errors
-            .retain(|(id, _)| !hidden("function", id, ".mcfunction"));
+            .retain(|(id, _)| !filter.hides_resource("function", id, ".mcfunction"));
         self.function_tags
-            .retain(|id, _| !hidden("tags/function", id, ".json"));
+            .retain(|id, _| !filter.hides_resource("tags/function", id, ".json"));
         self.predicates
-            .retain(|id, _| !hidden("predicate", id, ".json"));
+            .retain(|id, _| !filter.hides_resource("predicate", id, ".json"));
         self.item_modifiers
-            .retain(|id, _| !hidden("item_modifier", id, ".json"));
+            .retain(|id, _| !filter.hides_resource("item_modifier", id, ".json"));
         self.slot_sources
-            .retain(|id, _| !hidden("slot_source", id, ".json"));
+            .retain(|id, _| !filter.hides_resource("slot_source", id, ".json"));
         self.slot_source_errors
-            .retain(|(id, _)| !hidden("slot_source", id, ".json"));
+            .retain(|(id, _)| !filter.hides_resource("slot_source", id, ".json"));
         self.slot_source_tags
-            .retain(|id, _| !hidden("tags/slot_source", id, ".json"));
+            .retain(|id, _| !filter.hides_resource("tags/slot_source", id, ".json"));
     }
     /// `ServerFunctionLibrary.getTag`: only valid function tags expand
     /// (nested tags included, each function once, each tag resolved once).
@@ -1544,38 +1540,58 @@ pub fn selected_ids<'a>(
         .collect()
 }
 
+/// The files of `packs` under `kinds`, lowest priority first, with each pack's
+/// `filter` section hiding matching files from every pack below it (and never
+/// its own), matching [`DataStore::load`].
+fn layered_pack_files<'a>(
+    packs: &[&'a DataPack],
+    kinds: &[&str],
+) -> (Vec<(&'a DataPack, String)>, Vec<PackFilter>) {
+    let mut files: Vec<(&'a DataPack, String)> = Vec::new();
+    let mut filters: Vec<PackFilter> = Vec::new();
+    for &pack in packs {
+        if let Some(filter) = pack.filter() {
+            files.retain(|(_, file)| !filter.hides_file(file));
+            filters.push(filter);
+        }
+        for file in pack.list_kinds(kinds) {
+            files.push((pack, file));
+        }
+    }
+    (files, filters)
+}
+
 /// The level stems of `packs` (`data/<namespace>/dimension/<path>.json`, lowest priority first,
 /// as `enabled_ids` orders them): the id `namespace:path` and the parsed JSON, a later pack's
 /// file for an id replacing an earlier one's. This is `context.datapackDimensions()` of
 /// `WorldOpenFlows.loadWorldStem`.
 pub fn dimension_stems(packs: &[&DataPack]) -> BTreeMap<String, serde_json::Value> {
     let mut out = BTreeMap::new();
-    for pack in packs {
-        for file in pack.list_kinds(&["dimension"]) {
-            let Some(rest) = file.strip_prefix("data/") else {
-                continue;
-            };
-            let Some((namespace, rest)) = rest.split_once('/') else {
-                continue;
-            };
-            let Some(path) = rest
-                .strip_prefix("dimension/")
-                .and_then(|p| p.strip_suffix(".json"))
-            else {
-                continue;
-            };
-            // An id that is no safe folder name (`..`, an empty segment) would open a level
-            // outside the world's `dimensions` folder.
-            let id = format!("{namespace}:{path}");
-            if !horizon_core::level_id::valid_level_id(&id) {
-                continue;
-            }
-            if let Some(json) = pack
-                .read(&file)
-                .and_then(|b| serde_json::from_slice(&b).ok())
-            {
-                out.insert(id, json);
-            }
+    let (files, _) = layered_pack_files(packs, &["dimension"]);
+    for (pack, file) in files {
+        let Some(rest) = file.strip_prefix("data/") else {
+            continue;
+        };
+        let Some((namespace, rest)) = rest.split_once('/') else {
+            continue;
+        };
+        let Some(path) = rest
+            .strip_prefix("dimension/")
+            .and_then(|p| p.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        // An id that is no safe folder name (`..`, an empty segment) would open a level
+        // outside the world's `dimensions` folder.
+        let id = format!("{namespace}:{path}");
+        if !horizon_core::level_id::valid_level_id(&id) {
+            continue;
+        }
+        if let Some(json) = pack
+            .read(&file)
+            .and_then(|b| serde_json::from_slice(&b).ok())
+        {
+            out.insert(id, json);
         }
     }
     out
@@ -1605,25 +1621,28 @@ pub fn worldgen_overrides_over(
     for dimension in mods {
         out.add_mod_dimension(dimension);
     }
+    let (files, filters) = layered_pack_files(packs, &overrides::PACK_KINDS);
+    // Mod dimensions sit below every pack, so any pack's filter can hide them.
+    for filter in &filters {
+        out.hide_lower(filter);
+    }
     let mut not_read: BTreeMap<String, usize> = BTreeMap::new();
     let mut warnings = Vec::new();
-    for pack in packs {
-        for file in pack.list_kinds(&overrides::PACK_KINDS) {
-            if let Some(id) = overrides::template_id(&file) {
-                out.set_template(
-                    id,
-                    horizon_assets::resource_source::Resource::file(pack.source.clone(), file),
-                );
-                continue;
+    for (pack, file) in files {
+        if let Some(id) = overrides::template_id(&file) {
+            out.set_template(
+                id,
+                horizon_assets::resource_source::Resource::file(pack.source.clone(), file),
+            );
+            continue;
+        }
+        let read = || String::from_utf8(pack.read(&file)?).ok();
+        match out.add_file(&pack.id, &file, read) {
+            PackFile::Read | PackFile::Other => {}
+            PackFile::NotRead(kind) => {
+                *not_read.entry(format!("{}: {kind}", pack.id)).or_default() += 1
             }
-            let read = || String::from_utf8(pack.read(&file)?).ok();
-            match out.add_file(&pack.id, &file, read) {
-                PackFile::Read | PackFile::Other => {}
-                PackFile::NotRead(kind) => {
-                    *not_read.entry(format!("{}: {kind}", pack.id)).or_default() += 1
-                }
-                PackFile::Unreadable => warnings.push(format!("{}: {file}: unreadable", pack.id)),
-            }
+            PackFile::Unreadable => warnings.push(format!("{}: {file}: unreadable", pack.id)),
         }
     }
     warnings.extend(out.finish(biomes));
@@ -2149,72 +2168,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn enabled_packs_override_worldgen_in_order() {
-        let dir = std::env::temp_dir().join(format!("hz-datapack-worldgen-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let write = |pack: &str, p: &str, t: &str| {
-            let path = dir.join("datapacks").join(pack).join(p);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, t).unwrap();
-        };
-        for pack in ["a", "b", "off"] {
-            write(pack, "pack.mcmeta", r#"{"pack":{"description":"fixture"}}"#);
-            write(pack, "data/minecraft/worldgen/noise/cave.json", pack);
-            write(pack, "data/p/structure/room/a.nbt", pack);
-            write(
-                pack,
-                "data/minecraft/tags/worldgen/biome/is_hill.json",
-                "{\"values\":[]}",
-            );
-        }
-        write("a", "data/minecraft/worldgen/biome/new_peaks.json", "{}");
-        write("a", "data/minecraft/worldgen/biome/plains.json", "{}");
-        write(
-            "a",
-            "data/minecraft/worldgen/world_preset/normal.json",
-            "{}",
-        );
-        write(
-            "b",
-            "data/minecraft/dimension_type/overworld.json",
-            "{\"min_y\":-64,\"height\":2096}",
-        );
-        // `b` is enabled first, so `a` (enabled after it) wins.
-        std::fs::write(
-            dir.join("datapacks.json"),
-            "{\"enabled\":[\"file/b\",\"file/a\"],\"disabled\":[\"file/off\"]}",
-        )
-        .unwrap();
-        let packs = discover(&dir);
-        let enabled = enabled_ids(legacy_selection(&dir).as_ref(), &packs, &[]);
-        assert_eq!(enabled, ["file/b", "file/a"]);
-        let enabled: Vec<&DataPack> = enabled
-            .iter()
-            .map(|id| packs.iter().find(|p| &p.id == id).unwrap())
-            .collect();
-        let (o, warnings) = worldgen_overrides(&enabled, |b| b == "minecraft:plains");
-        assert_eq!(
-            o.entries("noises").collect::<Vec<_>>(),
-            [("minecraft:cave", "a")]
-        );
-        assert_eq!(o.templates().len(), 1);
-        assert_eq!(o.templates()["p:room/a"].read().unwrap(), b"a");
-        assert_eq!(
-            o.entries("biomes").collect::<Vec<_>>(),
-            [("minecraft:plains", "{}")]
-        );
-        let tag_packs: Vec<&str> = o.tags("biome_tags").map(|(_, p, _)| p).collect();
-        assert_eq!(tag_packs, ["file/b", "file/a"]);
-        assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert!(warnings[0].contains("minecraft:new_peaks"));
-        assert!(warnings[1].contains("worldgen/world_preset"));
-        assert_eq!(
-            o.level_height("minecraft:overworld").map(|h| h.height),
-            Some(2096)
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
     /// The selection in a vanilla-saved level.dat's `DataPacks` (parsed by
     /// `save::data_pack_selection`): `enabled_ids` follows it, and the legacy
     /// `datapacks.json`, once written, stands for it instead.
