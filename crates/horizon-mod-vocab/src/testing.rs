@@ -48,6 +48,8 @@ pub use players::{FakePlayer, FakePlayers};
 pub use registries::FakeRegistries;
 pub use services::{FakeCommands, FakeMessages};
 
+use std::path::PathBuf;
+
 use crate::item::transaction::{Transaction, TransactionSeal};
 use crate::runtime::Installed;
 use crate::world::ticket_controller::{ControllerInfo, TEST_CONTROLLERS};
@@ -229,6 +231,10 @@ pub struct FakeHost {
     pub game_events: Vec<FakeGameEvent>,
     /// The holders' attachments: a lone map answers for any holder.
     pub attachments: horizon_mod_runtime::attachments::Attachments,
+    /// The world folder answered by [`crate::prelude::ConfigServerHost::world_dir`], if a test
+    /// sets one. Defaults to `None` (no world open). The fake creates nothing on disk; a test
+    /// passes a temporary folder it owns.
+    pub world_dir: Option<PathBuf>,
 }
 
 impl FakeHost {
@@ -449,6 +455,11 @@ impl crate::prelude::ModStateServerHost for FakeHost {
         self.journal.depth_of(tx)
     }
 }
+impl crate::prelude::ConfigServerHost for FakeHost {
+    fn world_dir(&self) -> Option<PathBuf> {
+        self.world_dir.clone()
+    }
+}
 impl crate::prelude::ServicesServerHost for FakeHost {
     fn commands(&mut self) -> &mut dyn Commands {
         &mut self.commands
@@ -460,7 +471,7 @@ impl crate::prelude::ServicesServerHost for FakeHost {
         &self.players
     }
 }
-crate::impl_server_host_areas!(FakeHost, except(mod_state, services));
+crate::impl_server_host_areas!(FakeHost, except(config, mod_state, services));
 impl ClientHost for FakeHost {}
 crate::impl_client_host_areas!(FakeHost);
 
@@ -1003,3 +1014,45 @@ impl crate::LoopReader for TestReader {
 #[cfg(test)]
 #[path = "testing/handle_level_tests.rs"]
 mod handle_level_tests;
+
+#[cfg(test)]
+mod config_tests {
+    use super::FakeHost;
+    use crate::ServerHost;
+    use std::path::PathBuf;
+
+    #[test]
+    fn fake_host_returns_configured_world_dir_without_creating_files() {
+        let mut host = FakeHost::new();
+        let server: &dyn ServerHost = &host;
+        assert_eq!(server.world_dir(), None);
+
+        let absent = std::env::temp_dir().join(format!(
+            "horizon-fake-host-world-dir-{}-nonexistent",
+            std::process::id()
+        ));
+        assert!(
+            !absent.exists(),
+            "test path should not exist before setting world_dir: {}",
+            absent.display()
+        );
+
+        host.world_dir = Some(absent.clone());
+        let server: &dyn ServerHost = &host;
+        assert_eq!(server.world_dir(), Some(PathBuf::from(&absent)));
+        assert!(
+            !absent.exists(),
+            "FakeHost::world_dir must not create files or directories on disk"
+        );
+    }
+
+    #[test]
+    fn fake_host_other_config_server_methods_still_panic() {
+        let host = FakeHost::new();
+        let server: &dyn ServerHost = &host;
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = server.entity_range_percent();
+        }));
+        assert!(panic.is_err());
+    }
+}
