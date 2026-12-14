@@ -66,6 +66,23 @@ pub(crate) fn archive_digest<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])
     native_mods::digest(files.filter(|(name, _)| *name != USES_FILE))
 }
 
+/// The base version to play instead of the native build `resolved` (whose record gives
+/// `base`), for a caller that has checked no native mod is turned on any more: a mod deleted
+/// or turned off since the build is still compiled into that build, so playing it would run
+/// the mod and announce it to a server, which then refuses the join. The base stands only
+/// when it is installed; otherwise the resolved version stands, as it does for a version
+/// that is no native build.
+pub fn unmodded_base<'a>(
+    resolved: &'a str,
+    base: Option<&'a str>,
+    installed: &[String],
+) -> &'a str {
+    match base {
+        Some(base) if base != resolved && installed.iter().any(|tag| tag == base) => base,
+        _ => resolved,
+    }
+}
+
 /// The mods turned on that the played build doesn't have as they are now: each one's own "Needs
 /// build" on the Mods tab, so changing one mod never marks the others. Every one when the
 /// version played is no native build.
@@ -1224,6 +1241,25 @@ capabilities = ['registries']
                 ("horizon-native-mods/zoom.hnmod".to_owned(), false)
             ]
         );
+    }
+
+    #[test]
+    fn a_native_build_with_no_mods_on_plays_its_base() {
+        let installed = ["v1".to_string(), "native-abc1234".to_string()];
+        // The mod deleted or turned off since the build: its base plays, so the deleted
+        // mod is not compiled into the game that starts.
+        assert_eq!(
+            unmodded_base("native-abc1234", Some("v1"), &installed),
+            "v1"
+        );
+        // The base is not installed: nothing better to play than the build itself.
+        assert_eq!(
+            unmodded_base("native-abc1234", Some("v1"), &installed[1..]),
+            "native-abc1234"
+        );
+        // No native build, or a record naming itself: the version stands.
+        assert_eq!(unmodded_base("v1", None, &installed), "v1");
+        assert_eq!(unmodded_base("v1", Some("v1"), &installed), "v1");
     }
 
     #[test]
