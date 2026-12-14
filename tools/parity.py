@@ -23,14 +23,16 @@ toolchains change; otherwise its last pass stands.
 Vanilla oracles are reused too: tools/parity_shim.py stands in for java and
 javac and replays an oracle run whose inputs are unchanged, so a Rust-only
 change costs only the Rust side. A harness that fails while reusing oracle
-results is rerun fresh, and stops reusing them if it then passes. --all and
---fresh never reuse them. The summary says what the shim did with each Java
-call: replayed, or run and why.
+results is recorded as failed at once and rerun fresh as a diagnostic; if the
+fresh rerun passes, the harness stops reusing oracle results next time, but
+the failure still stands. --all and --fresh never reuse them. The summary says
+what the shim did with each Java call: replayed, or run and why.
 
 A harness listed in parity_hosts.json's "known_flaky" (each with its reason)
-that fails runs once more from scratch instead, and a pass then counts. Every
-retry is printed as a RETRIED line in the summary and in the CI job's summary.
-Fix the cause, then take the harness off the list: nothing else gets this retry.
+that fails is recorded as failed at once and runs once more from scratch as a
+diagnostic. Every diagnostic rerun is printed as a RETRIED line in the summary
+and in the CI job's summary, while the recorded result remains failed. Fix the
+cause, then take the harness off the list: nothing else gets this retry.
 
 A harness or shard (datafix#2) listed in parity_hosts.json's "known_failing"
 ("#issue: what differs") runs and reports as usual, but its failure, of any kind,
@@ -1757,8 +1759,9 @@ def keep_first_log(label):
 def run(selected, state, hasher, environment_digest, executors, reuse_oracles, rounds=None, known_flaky=None):
     """Run the selected harnesses on the executors. rounds: how many times each must run (default once); its runs
     must agree, and a harness that both passes and fails is reported as flaky and recorded as failing.
-    known_flaky ({name: reason}, tools/parity_hosts.json): a harness listed there that fails its single round runs
-    once more, from scratch; its record keeps `retried` (the first run's log is kept beside its own)."""
+    known_flaky ({name: reason}, tools/parity_hosts.json): a harness listed there that fails its single round is
+    recorded as failed at once and runs once more from scratch as a diagnostic; its record keeps `retried` and
+    `retry_status` (the first run's log is kept beside its own)."""
     records = state["harnesses"]
     rounds = rounds or {}
     known_flaky = known_flaky or {}
@@ -1767,6 +1770,7 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
     queue = sorted((name if index == 1 else f"{name}~{index}" for name in selected for index in range(1, rounds.get(name, 1) + 1)),
                    key=lambda label: (-records.get(harness_of(label), {}).get("seconds", 1e9), label))
     results, retried, busy, done = {}, set(), {}, {}
+    retry_status, cleared_reuse = {}, set()
     home = {}  # where a harness's first round ran: its later rounds run there too, reusing its oracle results
     started_all = time.monotonic()
     local = executors[-1]
@@ -1812,46 +1816,69 @@ def run(selected, state, hasher, environment_digest, executors, reuse_oracles, r
                 queue.insert(0, label)
                 continue
             passed = record["status"] == "pass"
+            where = "" if executor is local else f" on {executor.name}"
+            if label in retried:
+                # Diagnostic fresh rerun after an oracle-reuse failure: never replaces the failure with a pass.
+                print(f"fresh rerun {label}: {'passed' if passed else 'failed'} {record['seconds']:.0f}s{where}",
+                      flush=True)
+                retry_status[name] = "pass" if passed else "fail"
+                if passed:
+                    cleared_reuse.add(name)
+                if name in results:
+                    results[name]["retried"] = "reused oracle results"
+                    results[name]["retry_status"] = retry_status[name]
+                    if passed:
+                        results[name]["oracle_reuse"] = False
+                    save_state(state)
+                continue
+            if name in second_chance:
+                # Diagnostic second run for a known flaky harness: never replaces the failure with a pass.
+                print(f"flaky rerun {label}: {'passed' if passed else 'failed'} {record['seconds']:.0f}s{where}",
+                      flush=True)
+                retry_status[name] = "pass" if passed else "fail"
+                results[name]["retried"] = "known flaky"
+                results[name]["retry_status"] = retry_status[name]
+                save_state(state)
+                continue
+            prev_status = records.get(name, {}).get("status")
             flaky_retry = rounds.get(name, 1) == 1 and base_name(name) in known_flaky
-            if not passed and reused and label == name and records.get(name, {}).get("status") != "fail" \
-                    and not flaky_retry:
-                # A new failure might come from a reused oracle result: run it again from scratch. Later rounds reuse
+            record["oracle_reuse"] = records.get(name, {}).get("oracle_reuse", True) and name not in cleared_reuse
+            hashes = record.pop("hashes", None)
+            if record["dependencies"]:
+                record["key"] = key_from(record, hashes, environment_digest) if hashes is not None else \
+                    key(record, hasher, environment_digest)
+            tail = "" if passed else f"  ({STATE_DIR / 'logs' / (label + '.log')})"
+            print(f"{'PASS' if passed else 'FAIL'} {label} {record['seconds']:.0f}s{where}{tail}", flush=True)
+            done.setdefault(name, []).append(record)
+            if not passed and reused and label == name and prev_status != "fail" and not flaky_retry:
+                # A new failure might come from a reused oracle result: run it again from scratch as a diagnostic so a
+                # fresh pass clears oracle reuse for next time, while the failure itself stands. Later rounds reuse
                 # what the first just validated, so their failures count (a flaky harness). A known flaky harness
-                # gets its own retry below instead, which keeps reusing oracle results afterwards.
+                # gets its own diagnostic rerun below instead, which keeps reusing oracle results afterwards.
                 retried.add(label)
                 queue.insert(0, label)
                 if os.environ.get("PARITY_KEEP_FIRST_LOGS") == "1":
                     # A hosted runner (parity-hosted.yml) keeps nothing else: the first run's log is the only
                     # evidence of why it failed.
                     keep_first_log(label)
-                print(f"retry {label} without reused oracle results", flush=True)
-                continue
-            # A harness that only passes fresh no longer reuses oracle results.
-            record["oracle_reuse"] = records.get(name, {}).get("oracle_reuse", True) and not (passed and label in retried)
-            hashes = record.pop("hashes", None)
-            if record["dependencies"]:
-                record["key"] = key_from(record, hashes, environment_digest) if hashes is not None else \
-                    key(record, hasher, environment_digest)
-            where = "" if executor is local else f" on {executor.name}"
-            tail = "" if passed else f"  ({STATE_DIR / 'logs' / (label + '.log')})"
-            print(f"{'PASS' if passed else 'FAIL'} {label} {record['seconds']:.0f}s{where}{tail}", flush=True)
-            done.setdefault(name, []).append(record)
+                print(f"retry {label} without reused oracle results (diagnostic only; failure stands)", flush=True)
             if len(done[name]) < rounds.get(name, 1):
                 continue
             runs = done.pop(name)
-            if runs[0]["status"] != "pass" and flaky_retry and name not in second_chance:
+            record = dict(runs[0], status="pass" if all(run["status"] == "pass" for run in runs) else "fail",
+                          rounds=len(runs))
+            record["oracle_reuse"] = records.get(name, {}).get("oracle_reuse", True) and name not in cleared_reuse
+            if runs[0]["status"] != "pass" and flaky_retry:
                 second_chance.add(name)
                 first_log = keep_first_log(label)
                 print(f"RETRIED {name}: failed, and it is a known flaky harness ({known_flaky[base_name(name)]}): "
-                      f"running it once more (first run's log: {first_log})", flush=True)
+                      f"running it once more as a diagnostic (failure stands; first run's log: {first_log})", flush=True)
                 queue.insert(0, label)
-                continue
-            record = dict(runs[0], status="pass" if all(run["status"] == "pass" for run in runs) else "fail",
-                          rounds=len(runs))
-            if name in second_chance:
                 record["retried"] = "known flaky"
             elif any(harness_of(rl) == name for rl in retried):
                 record["retried"] = "reused oracle results"
+            if name in retry_status:
+                record["retry_status"] = retry_status[name]
             if len({run["status"] for run in runs}) > 1:
                 record["flaky"] = [run["status"] for run in runs]
                 print(f"FLAKY {name}: {', '.join(record['flaky'])} in {len(runs)} runs", flush=True)
@@ -2235,8 +2262,8 @@ def platform_skips(config, host=None):
 
 
 def known_flaky(config):
-    """Harnesses tools/parity_hosts.json lists as failing now and then for a cause not fixed yet: one that fails runs
-    once more, and passing then counts, reported as RETRIED. {name: reason}"""
+    """Harnesses tools/parity_hosts.json lists as failing now and then for a cause not fixed yet: one that fails
+    stays failed and runs once more as a diagnostic, reported as RETRIED. {name: reason}"""
     return dict(config.get("known_flaky", {}))
 
 
@@ -2302,21 +2329,22 @@ def named_only(config):
 
 
 def report_retries(results, flaky):
-    """Say loudly which harnesses needed their one retry (a known flaky one, or one that failed with reused oracle
-    results), here and in the CI job's summary: a pass on the retry counts, so this is where flakes stay visible."""
+    """Say loudly which failed harnesses ran a diagnostic rerun (a known flaky one, or one that failed with reused
+    oracle results), here and in the CI job's summary: the failure still stands."""
     def why(name, record):
         if record["retried"] == "known flaky":
             return (f"known flaky: {flaky.get(base_name(name), '?')}; first run's log: "
                     f"{STATE_DIR / 'logs' / (name + '.first-run.log')}")
-        return "its first run reused oracle results; it no longer reuses them" if record["status"] == "pass" else \
-            "its first run reused oracle results"
-    lines = [f"RETRIED {name}: failed, then {'passed' if record['status'] == 'pass' else 'failed again'} on its one "
-             f"retry ({why(name, record)})" for name, record in sorted(results.items()) if record.get("retried")]
+        return "its first run reused oracle results; it no longer reuses them" \
+            if record.get("retry_status") == "pass" else "its first run reused oracle results"
+    lines = [f"RETRIED {name}: failed, then {'passed' if record.get('retry_status') == 'pass' else 'failed again'} on "
+             f"its diagnostic rerun (counts as failed; {why(name, record)})"
+             for name, record in sorted(results.items()) if record.get("retried")]
     for line in lines:
         print(line, flush=True)
     if lines and os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-            summary.write("### Harnesses that failed once, then ran again\n" + "".join(f"- {line}\n" for line in lines))
+            summary.write("### Failed harnesses that ran a diagnostic rerun\n" + "".join(f"- {line}\n" for line in lines))
 
 
 def fresh_decisions():
@@ -2582,7 +2610,8 @@ def main():
     report_known_failing(again, passed, known)
     # The new failures' logs first: they are what fails the run.
     for index, name in enumerate(blocking + again):
-        log = STATE_DIR / 'logs' / (name + '.log')
+        first_log = STATE_DIR / 'logs' / (name + '.first-run.log')
+        log = first_log if results[name].get("retried") and first_log.exists() else STATE_DIR / 'logs' / (name + '.log')
         print(f"  {name}: {log}")
         # The end of a harness's output says why it failed, and CI shows only this output.
         if index < FAILURE_TAILS:

@@ -286,10 +286,10 @@ with the host mode and each result beside its screenshots and logs. A skipped
 case is recorded explicitly and does not count as passing coverage.
 
 `known_flaky` in `tools/parity_hosts.json` lists harnesses that fail now and then for a
-cause not fixed yet, each with its reason. One that fails runs once more from
-scratch, and a pass then counts. `parity.py` prints a `RETRIED` line for it
-in its summary and in the CI job's summary (PR parity and parity-main), so the
-flake stays visible. No other harness gets this retry. Fix the cause, then take
+cause not fixed yet, each with its reason. One that fails is recorded as failed at once
+and runs once more from scratch as a diagnostic. `parity.py` prints a `RETRIED` line for
+it in its summary and in the CI job's summary (PR parity and parity-main), while the
+recorded result stays failed. No other harness gets this retry. Fix the cause, then take
 the harness off the list.
 
 `known_failing` in `tools/parity_hosts.json` lists harnesses, or single shards
