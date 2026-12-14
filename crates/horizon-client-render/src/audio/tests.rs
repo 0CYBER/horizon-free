@@ -143,7 +143,8 @@ fn archive_sound_decodes_like_the_original_without_unpacking() {
         .find(|name| name.ends_with(".ogg"))
         .expect("imported ogg");
     let bytes = source.read(&name).unwrap();
-    let original = decode(&Resource::bytes(bytes.clone())).expect("vanilla ogg decodes");
+    let original =
+        decode(&source, &name, DecodeLimits::STATIC, None, || false).expect("vanilla ogg decodes");
     assert!(!original.0.is_empty());
     let folder = std::env::temp_dir().join(format!(
         "horizon-archive-sound-{}-{}",
@@ -161,9 +162,10 @@ fn archive_sound_decodes_like_the_original_without_unpacking() {
         .unwrap();
     writer.write_all(&bytes).unwrap();
     writer.finish().unwrap();
-    let resource = Resource::file(ResourceSource::archive(&jar).unwrap(), name);
+    let archive = ResourceSource::archive(&jar).unwrap();
     std::fs::remove_file(&jar).unwrap();
-    let archived = decode(&resource).expect("retained archive ogg decodes");
+    let archived = decode(&archive, &name, DecodeLimits::STATIC, None, || false)
+        .expect("retained archive ogg decodes");
     assert_eq!(archived, original);
     assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     std::fs::remove_dir(&folder).unwrap();
@@ -294,8 +296,12 @@ fn button_click_uses_vanilla_ui_parameters_without_advancing_world_random() {
         br#"{"ui.button.click":{"sounds":["gui/button"]}}"#,
         &|_, _| true,
     );
-    // Exercise the mixer without opening an output device. The missing
-    // sample is harmless: this test checks the source the engine creates.
+    // Exercise the mixer without opening an output device. Seed the cache so
+    // start attaches synchronously and never races a decoder thread.
+    audio.backend.cache.lock().unwrap().insert(
+        "minecraft:gui/button".to_owned(),
+        Some((Arc::new(vec![0.0; 64]), 48_000, 1)),
+    );
     audio.engine.loaded = true;
     audio.backend.live = true;
     let mut random = audio.random.clone();
@@ -313,7 +319,7 @@ fn button_click_uses_vanilla_ui_parameters_without_advancing_world_random() {
     audio.pause();
     assert_eq!(
         audio.backend.mixer.lock().unwrap().channels[&1].state,
-        State::Initial
+        State::Playing
     );
     audio.stop_all();
 }
@@ -373,6 +379,7 @@ fn a_mod_sound_plays_as_its_sound_play_says() {
 fn channel(samples: Vec<f32>, linear: Option<f32>, at: [f32; 3], looping: bool) -> Channel {
     Channel {
         samples: Some((Arc::new(samples), 48_000, 1)),
+        stream: None,
         position: 0.0,
         state: State::Playing,
         gain: 1.0,
@@ -773,6 +780,7 @@ fn another_players_copy_of_a_sound_is_dropped() {
         root: ResourceSource::indexed(Default::default()),
         cache: Arc::default(),
         decoder: None,
+        stream_budget: Arc::default(),
         next: (u64::from(owner)) << 40,
         live: true,
         owner,
@@ -823,6 +831,7 @@ fn a_copy_nobody_hears_does_not_drop_another_players() {
         root: ResourceSource::indexed(Default::default()),
         cache: Arc::default(),
         decoder: None,
+        stream_budget: Arc::default(),
         next: (u64::from(owner)) << 40,
         live: true,
         owner,
@@ -1035,8 +1044,16 @@ fn a_mods_muffle_fades_with_the_game_ticks_and_spares_its_exempt_sounds() {
         br#"{"ear.ringing":{"sounds":["ear/ringing"]}}"#,
         &|_, _| true,
     );
-    // The engine makes its channels; with no output, none loads a file.
+    // Keep the test independent of an audio output device while attaching cached
+    // samples so channels stay Playing across game ticks.
+    let clip = Some((Arc::new(vec![0.0; 64]), 48_000, 1));
+    {
+        let mut cache = audio.backend.cache.lock().unwrap();
+        cache.insert("minecraft:ambient/cave/cave1".to_owned(), clip.clone());
+        cache.insert("minecraft:ear/ringing".to_owned(), clip);
+    }
     audio.engine.loaded = true;
+    audio.backend.live = true;
     let marks = |audio: &Audio| {
         let m = audio.backend.mixer.lock().unwrap();
         let mut marks: Vec<_> = m
@@ -1719,6 +1736,139 @@ fn muffle_bus_is_released_on_a_later_tick_once_the_glide_finishes() {
     }
 }
 
+fn frame(rate: u32, channels: &[&[f32]]) -> symphonia::core::audio::AudioBuffer<f32> {
+    use symphonia::core::audio::{AudioBuffer, Channels, Signal, SignalSpec};
+    let layout = match channels.len() {
+        1 => Channels::FRONT_LEFT,
+        2 => Channels::FRONT_LEFT | Channels::FRONT_RIGHT,
+        4 => {
+            Channels::FRONT_LEFT
+                | Channels::FRONT_RIGHT
+                | Channels::REAR_LEFT
+                | Channels::REAR_RIGHT
+        }
+        _ => unreachable!(),
+    };
+    let mut buffer = AudioBuffer::new(8, SignalSpec::new(rate, layout));
+    buffer.render_reserved(Some(channels[0].len()));
+    for (index, samples) in channels.iter().enumerate() {
+        buffer.chan_mut(index).copy_from_slice(samples);
+    }
+    buffer
+}
+
+#[test]
+fn bounded_audio_counts_interleaved_downmix_samples() {
+    let buffer = frame(48_000, &[&[0.25], &[0.5], &[0.75], &[1.0]]);
+    let limits = DecodeLimits {
+        pcm_samples: 2,
+        ..DecodeLimits::STREAM
+    };
+    let mut pcm = DecodedPcm::new(48_000, 4, limits).unwrap();
+    assert!(pcm.append(&buffer, None, &|| false).is_some());
+    assert_eq!(pcm.samples, [0.5, 0.75]);
+    assert!(pcm.append(&buffer, None, &|| false).is_none());
+    assert_eq!(pcm.samples, [0.5, 0.75]);
+}
+
+#[test]
+fn bounded_audio_limits_duration_independently_of_size() {
+    let buffer = frame(8_000, &[&[0.25; 8]]);
+    let limits = DecodeLimits {
+        pcm_samples: 16_000,
+        seconds: 1,
+        ..DecodeLimits::STATIC
+    };
+    let mut pcm = DecodedPcm::new(8_000, 1, limits).unwrap();
+    for _ in 0..1_000 {
+        assert!(pcm.append(&buffer, None, &|| false).is_some());
+    }
+    assert!(pcm.append(&buffer, None, &|| false).is_none());
+    assert_eq!(pcm.samples.len(), 8_000);
+}
+
+#[test]
+fn bounded_stream_pcm_remains_charged_during_playback_and_pause() {
+    let mut audio = Audio::silent(&ResourceSource::indexed(Default::default()));
+    audio.backend.stream_budget = Arc::new(StreamBudget::new(1, 4));
+    let buffer = frame(48_000, &[&[0.25, 0.5], &[0.375, 0.625]]);
+    let collect = |job: &mut StreamDecode, looping| {
+        let mut pcm = StreamPcm::new(job.budget.clone());
+        let mut decoded = DecodedPcm::new(48_000, 2, DecodeLimits::STREAM).unwrap();
+        let samples = decoded
+            .append(&buffer, Some(&mut pcm), &|| false)
+            .map(|()| ((Arc::new(decoded.samples), 48_000, 2), pcm));
+        job.finish(samples, looping);
+    };
+
+    let channel = audio.backend.create(true).unwrap();
+    collect(&mut audio.backend.begin_stream(channel).unwrap(), true);
+    let mut out = [0.0; 4];
+    audio.mix_buffer(&mut out, 2, 48_000);
+    assert_eq!(out, [0.25, 0.375, 0.25, 0.375]);
+    audio.backend.pause(channel);
+
+    let refused = audio.backend.create(true).unwrap();
+    collect(&mut audio.backend.begin_stream(refused).unwrap(), false);
+    assert!(audio.backend.stopped(refused));
+
+    audio.backend.destroy(channel);
+    let next = audio.backend.create(true).unwrap();
+    collect(&mut audio.backend.begin_stream(next).unwrap(), false);
+    audio.mix_buffer(&mut out, 2, 48_000);
+    assert_eq!(out, [0.25, 0.375, 0.0, 0.0]);
+    assert!(audio.backend.stopped(next));
+}
+
+#[test]
+fn bounded_stream_workers_are_shared_and_cancelled_jobs_keep_their_slot_until_exit() {
+    let mut audio = Audio::silent(&ResourceSource::indexed(Default::default()));
+    audio.backend.live = true;
+    audio.backend.stream_budget = Arc::new(StreamBudget::new(1, 4));
+    let mut guest = audio.share(1);
+    let channel = audio.backend.create(true).unwrap();
+    let job = audio.backend.begin_stream(channel).unwrap();
+    assert!(!job.cancelled());
+    audio.backend.stop(channel);
+    assert!(job.cancelled());
+
+    let refused = guest.backend.create(true).unwrap();
+    let sound = Sound {
+        stream: true,
+        ..Sound::empty()
+    };
+    guest.backend.start(refused, &sound, true);
+    let mut stopped = Vec::new();
+    guest.backend.filter_stopped(&[(1, refused)], &mut stopped);
+    assert_eq!(stopped, [1]);
+
+    drop(job);
+    let next = guest.backend.create(true).unwrap();
+    let admitted = guest.backend.begin_stream(next).unwrap();
+    assert!(!guest.backend.stopped(next));
+    drop(admitted);
+    assert!(guest.backend.stopped(next));
+}
+
+#[test]
+fn stream_pcm_growth_waits_for_other_stream_slack_to_trim() {
+    let budget = Arc::new(StreamBudget::new(2, 16));
+    let mut first = StreamPcm::new(budget.clone());
+    assert_eq!(first.grow(4, 12, &|| false), Some(12));
+    assert!(!first.record_len(4));
+
+    let budget_b = budget.clone();
+    let second = std::thread::spawn(move || {
+        let mut pcm = StreamPcm::new(budget_b);
+        pcm.grow(8, 8, &|| false)
+    });
+
+    while !first.trim_requested() {
+        std::thread::yield_now();
+    }
+    first.trim(4);
+    assert_eq!(second.join().unwrap(), Some(8));
+}
 fn await_capture_stop(audio: &mut Audio) -> Result<CaptureSnapshot> {
     let (send, recv) = std::sync::mpsc::channel();
     audio.stop_capture(move |snapshot| {
