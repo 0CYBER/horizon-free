@@ -1,0 +1,5 @@
+# RamTarget's first target in list order (not the player first) and
+# `GoatAi.RAM_TARGET_CONDITIONS`' world-border selector; using prepared
+# vanilla resources.
+horizon-client-lib mobs::goat::ram_tests::a_ram_hits_the_first_living_thing_in_the_box_not_the_player_first lib daily resources
+horizon-client-lib mobs::goat::ram_tests::a_ram_target_outside_the_world_border_is_passed_over lib daily resources

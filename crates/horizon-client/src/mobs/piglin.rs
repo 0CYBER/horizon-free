@@ -2035,7 +2035,13 @@ impl Goal for FightMelee {
         self.try_start_walk(m, cx, block, reached);
 
         m.look_at_speed([t.position.x, t.eye_y, t.position.z], 30.0, 30.0);
-        let can_hit = m.within_melee_range(cx.w, &t) && m.sees(cx.w, who);
+        // `SetWalkTargetFromAttackTargetIfTargetOutOfReach`: the walk stops
+        // only at attack range. This goal's production users are a melee
+        // piglin (`NoMeleeWithSpear` keeps it off while a crossbow is held;
+        // the crossbow piglin's walk-stop is `crossbow_goal`'s) and a brute
+        // (`Mob.canUseNonMeleeWeapon` is always false), so for both the
+        // attack range is melee range.
+        let can_hit = m.sees(cx.w, who) && m.within_melee_range(cx.w, &t);
         self.walk = !can_hit;
         // `MeleeAttack.create(20)`: the memory expires on the 21st tick.
         let now = i64::from(m.age);
@@ -4363,6 +4369,49 @@ mod target_priority_tests {
             };
             goal.tick(&mut piglin, &mut cx);
             assert_eq!(piglin.extra.piglin.cant_reach_since, None);
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// A brute's `BehaviorUtils.isWithinAttackRange(body, target, 1)` test
+    /// is always melee (`Mob.canUseNonMeleeWeapon` is false; `Piglin` alone
+    /// overrides it, and a crossbow piglin's walk-stop is its crossbow
+    /// goal's, tested in `illager.rs`): holding a crossbow at six blocks —
+    /// inside projectile range less the margin, beyond melee range — a
+    /// brute keeps walking and does not melee.
+    #[test]
+    #[ignore = "daily"]
+    fn a_brute_holding_a_crossbow_keeps_walking_beyond_melee_range() {
+        let ran = with_test_world(&[], |w, _| {
+            let mut w = w.clone();
+            w.player = Some(test_player(Vec3::new(6.5, 64.0, 0.5)));
+            let walk_at = |m: &mut Mob, w: &MobWorld| {
+                let mut level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut goal = FightMelee::default();
+                goal.tick(
+                    m,
+                    &mut Cx {
+                        w,
+                        level: &mut level.level(),
+                        events: &mut events,
+                    },
+                );
+                assert!(
+                    !events
+                        .iter()
+                        .any(|e| matches!(e, MobEvent::DamagePlayer { .. })),
+                    "no melee strike beyond melee range: {events:?}"
+                );
+                goal.walk
+            };
+            let mut brute = mob(1, Species::PiglinBrute, Vec3::new(0.5, 64.0, 0.5));
+            brute.ai.target = Some(Who::Player);
+            brute.extra.set_main_hand(Some("minecraft:crossbow".into()));
+            assert!(
+                walk_at(&mut brute, &w),
+                "a brute's attack range stays melee, crossbow or not"
+            );
         });
         assert!(ran, "vanilla data is missing");
     }
