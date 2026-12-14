@@ -856,11 +856,13 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
                 });
                 Tag::compound(levels)
             }
+            // `AttackRange.CODEC`'s six names, in its order (vanilla 26.3):
+            // the middle two are the creative reach, not a momentum.
             Component::AttackRange(v) => Tag::compound([
                 ("min_reach", Tag::Float(v[0].to_bits())),
                 ("max_reach", Tag::Float(v[1].to_bits())),
-                ("min_attack_momentum", Tag::Float(v[2].to_bits())),
-                ("max_attack_momentum", Tag::Float(v[3].to_bits())),
+                ("min_creative_reach", Tag::Float(v[2].to_bits())),
+                ("max_creative_reach", Tag::Float(v[3].to_bits())),
                 ("hitbox_margin", Tag::Float(v[4].to_bits())),
                 ("mob_factor", Tag::Float(v[5].to_bits())),
             ]),
@@ -2192,6 +2194,55 @@ mod tests {
             ),
         };
         assert!(emerald.test(&ItemStack::new("minecraft:emerald", 2)));
+    }
+
+    /// An `attack_range` patch keeps vanilla's field names across the wire: the
+    /// creative reach is `min_creative_reach`/`max_creative_reach`, not an
+    /// invented momentum, so predicates and `/data` read what the server sent.
+    #[test]
+    fn an_attack_range_patch_keeps_vanillas_field_names() {
+        use horizon_protocol::buf::{Reader, Writer};
+        use horizon_protocol::item::{Component, Slot, Stack};
+        let mut components = vec![String::new(); component::ATTACK_RANGE as usize + 1];
+        components[component::ATTACK_RANGE as usize] = "minecraft:attack_range".into();
+        let items = ["minecraft:air", "minecraft:diamond_spear"];
+        let names = |names: &[&str]| Ids::from_names(names.iter().map(|s| s.to_string()).collect());
+        let builtin = Builtin {
+            registries: [
+                ("minecraft:item".to_owned(), names(&items)),
+                (
+                    "minecraft:data_component_type".to_owned(),
+                    Ids::from_names(components),
+                ),
+            ]
+            .into(),
+        };
+        let mut wire = Stack::new(1, 1);
+        wire.added.push((
+            component::ATTACK_RANGE,
+            Component::AttackRange([1.0, 6.5, 2.0, 6.0, 0.5, 1.5]),
+        ));
+        let mut w = Writer::new();
+        Slot::write(&Some(wire), &mut w);
+        let wire = Slot::read(&mut Reader::new(&w.data)).unwrap().unwrap();
+        let back = from_network(&wire, &builtin, &Dynamic::default());
+        let tag = back
+            .data()
+            .and_then(|d| d.other("minecraft:attack_range"))
+            .cloned()
+            .expect("the component is kept");
+        let field = |name: &str| tag.get(name).cloned();
+        assert_eq!(
+            field("min_creative_reach"),
+            Some(Tag::Float(2.0f32.to_bits()))
+        );
+        assert_eq!(
+            field("max_creative_reach"),
+            Some(Tag::Float(6.0f32.to_bits()))
+        );
+        assert_eq!(field("hitbox_margin"), Some(Tag::Float(0.5f32.to_bits())));
+        assert_eq!(field("min_attack_momentum"), None);
+        assert_eq!(field("max_attack_momentum"), None);
     }
 
     /// A potion with no type, a colour, a name and a custom effect keeps all
