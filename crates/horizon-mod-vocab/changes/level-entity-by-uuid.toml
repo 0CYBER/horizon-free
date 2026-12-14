@@ -1,0 +1,2 @@
+ids = ["handle:LevelRef::entity_by_uuid"]
+why = "Additive handle method LevelRef::entity_by_uuid(host, uuid) -> Option<EntityRef> lets a mod look up a loaded entity by UUID through a LevelRef (ServerLevel.getEntity(UUID)), returning None on a client or for a stale or parked level."

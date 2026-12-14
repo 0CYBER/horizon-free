@@ -1,0 +1,2 @@
+# LevelRef::entity_by_uuid resolves an entity in place and refuses parked, other, stale, and client lookups (#22455).
+horizon-client game::native_entity_refs::tests::level_entity_by_uuid_resolves_in_place_and_refuses_parked_other_and_stale lib daily resources

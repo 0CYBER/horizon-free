@@ -159,12 +159,12 @@ impl Game<'_> {
             || self.native_client_tracked(entity).is_some())
         .then_some(entity)
     }
-    pub(super) fn entity_by_uuid(&self, uuid: mod_api::EntityUuid) -> Option<EntityRef> {
-        if !self.is_logical_server() {
-            return None;
-        }
-        let epoch = self.native_lifecycle.epoch()?;
-        let dimension = self.dim.key();
+    fn entity_by_uuid_in_dimension(
+        &self,
+        epoch: mod_api::WorldEpoch,
+        dimension: DimensionKey,
+        uuid: mod_api::EntityUuid,
+    ) -> Option<EntityRef> {
         let uuid = horizon_client::lan::playerdata::uuid_ints(uuid.0);
         let mut after = None;
         loop {
@@ -183,6 +183,26 @@ impl Game<'_> {
             // A queued departure can overlap a replacement with the same UUID.
             after = Some(id);
         }
+    }
+    pub(super) fn entity_by_uuid(&self, uuid: mod_api::EntityUuid) -> Option<EntityRef> {
+        if !self.is_logical_server() {
+            return None;
+        }
+        let epoch = self.native_lifecycle.epoch()?;
+        self.entity_by_uuid_in_dimension(epoch, self.dim.key(), uuid)
+    }
+    pub(super) fn level_entity_by_uuid(
+        &self,
+        level: LevelRef,
+        uuid: mod_api::EntityUuid,
+    ) -> Option<EntityRef> {
+        if !self.is_logical_server()
+            || !self.level_handle_current(level)
+            || level.dimension() != self.dim.key()
+        {
+            return None;
+        }
+        self.entity_by_uuid_in_dimension(level.epoch(), level.dimension(), uuid)
     }
     /// Whether the entity is made of parts that are entities of their own
     /// (`Entity.isMultipartEntity`): the dragon, not one of its parts.
@@ -5281,6 +5301,58 @@ pub(super) mod tests {
                 ids(game, level, [3.0, 2.0, 1.0], [-1.0, -1.0, -1.0]),
                 Some(vec![15, 7])
             );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn level_entity_by_uuid_resolves_in_place_and_refuses_parked_other_and_stale() {
+        use crate::game::execution_role::ExecutionRole;
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+        use mod_api::{DimensionKey, EntityUuid, Host, LevelRef, WorldEpoch};
+
+        with_game(|game| {
+            let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+            let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs.push(Mob::new(90, kind, Vec3::ZERO, 0.0));
+            let pig = game.entity(90).expect("spawned pig handle");
+            let uuid = EntityUuid(pig.uuid(game).expect("pig UUID"));
+            let overworld = game.level("minecraft:overworld").expect("overworld handle");
+            let stale = LevelRef::new(
+                WorldEpoch::new(overworld.epoch().get() + 1),
+                overworld.dimension(),
+            );
+
+            // Resolves through the in-place level handle; another level and stale handle return None.
+            let host: &dyn Host = game;
+            assert_eq!(overworld.entity_by_uuid(host, uuid), Some(pig));
+            assert_eq!(overworld.entity_by_uuid(host, EntityUuid(u128::MAX)), None);
+            assert_eq!(
+                LevelRef::new(overworld.epoch(), DimensionKey::NETHER).entity_by_uuid(host, uuid),
+                None
+            );
+            assert_eq!(stale.entity_by_uuid(host, uuid), None);
+
+            // Parking the overworld by switching to the nether makes both the parked overworld
+            // handle and the active nether handle return None for the overworld pig.
+            assert!(
+                game.enter_command_level(super::super::Dim::Nether)
+                    .is_some()
+            );
+            let nether = game.level("minecraft:the_nether").expect("nether handle");
+            let host: &dyn Host = game;
+            assert_eq!(overworld.entity_by_uuid(host, uuid), None);
+            assert_eq!(nether.entity_by_uuid(host, uuid), None);
+
+            // Switching back restores lookup through the overworld handle, while a client role refuses.
+            assert!(
+                game.enter_command_level(super::super::Dim::Overworld)
+                    .is_some()
+            );
+            assert_eq!(overworld.entity_by_uuid(game, uuid), Some(pig));
+            game.options.execution_role = ExecutionRole::Client;
+            assert_eq!(overworld.entity_by_uuid(game, uuid), None);
         });
     }
 }

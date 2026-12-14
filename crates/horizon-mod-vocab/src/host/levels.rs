@@ -367,6 +367,15 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_all_entities(&self, level: LevelRef) -> Option<Vec<EntityRef>>;
     /// Side: server.
+    /// Finds a loaded entity by UUID in this server level (`ServerLevel.getEntity(UUID)`).
+    /// Returns `None` on a remote client, for a stale handle or a parked level, for unloaded
+    /// entities, entities in another level, and dragon parts. It also returns `None` for
+    /// entities held out of lookup, taken from their resident storage, unavailable under a
+    /// scoped item loan, queued for removal, or vehicles undergoing destruction.
+    /// The lookup leaves entity and level state alone.
+    #[access(WorldOnly)]
+    fn level_entity_by_uuid(&self, level: LevelRef, uuid: EntityUuid) -> Option<EntityRef>;
+    /// Side: server.
     /// Every dropped item entity of the level with its complete stack, in the order
     /// `level_all_entities` walks (`Level.getEntitiesOfClass(ItemEntity.class, ...)` over
     /// the whole level, without a box). An item held out while it ticks is left out, and a
