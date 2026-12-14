@@ -688,7 +688,10 @@ impl Game<'_> {
             Some(BlockEntity::TestBlock(_)) => self.test_block_placed(key),
             Some(BlockEntity::Jukebox(_)) => self.jukebox_placed(target, &stack),
             Some(BlockEntity::Sign(sign))
-                if !sign.waxed && sign.front.has_editable_text(self.acting_player_text_filtering()) =>
+                if !sign.waxed
+                    && sign
+                        .front
+                        .has_editable_text(self.acting_player_text_filtering()) =>
             {
                 self.open_text_edit(key, true)
             }
@@ -858,7 +861,17 @@ impl Game<'_> {
                     Some(living) => self.entity_sound_source(living.entity())?,
                     None => mod_api::SoundSource::Players,
                 };
-                self.native_queue_sound(level, sound, at, source, 1.0, 1.0, None)?;
+                if !self.native_queue_sound(
+                    level,
+                    sound,
+                    at,
+                    source,
+                    1.0,
+                    1.0,
+                    super::native_level_effects::SoundBinding::default(),
+                ) {
+                    return None;
+                }
                 true
             }
             ConsumeEffect::Native { kind, data } => {

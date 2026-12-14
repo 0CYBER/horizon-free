@@ -81,8 +81,18 @@ impl Game<'_> {
                 None
             }
         };
-        self.native_queue_sound(level, sound, at, source, volume, pitch, except)
-            .is_some()
+        self.native_queue_sound(
+            level,
+            sound,
+            at,
+            source,
+            volume,
+            pitch,
+            super::native_level_effects::SoundBinding {
+                except,
+                entity: None,
+            },
+        )
     }
     /// `Entity.gameEvent(event)`: game event `event` (`minecraft:step`...)
     /// at the entity's position with the entity as its source, which sculk
@@ -128,7 +138,13 @@ impl Game<'_> {
         let Ok(entity_id) = i32::try_from(entity.id()) else {
             return false;
         };
-        self.lan_entity_event(entity_id, id as i8, at);
+        self.emit_level_effect(
+            super::native_level_effects::PendingLevelEffect::EntityEvent {
+                entity_id,
+                event: id as i8,
+                at,
+            },
+        );
         true
     }
     /// `Entity.isSpectator`: true for a player in spectator mode, false for

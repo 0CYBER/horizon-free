@@ -147,7 +147,7 @@ pub(super) struct Level {
     /// is clean again.
     chunk_marks: HashMap<(i32, i32), horizon_client::world::ChunkMark>,
     /// What the root commit does, in order.
-    after: Vec<After>,
+    pub(super) after: Vec<After>,
     /// What a shared (`&self`) host staged here: it joins `after` when this transaction
     /// commits and is dropped when it aborts (`Level::settle_staged`).
     staged: std::cell::RefCell<Vec<After>>,
@@ -288,7 +288,6 @@ pub(super) enum After {
     /// A provider's answer changed here (`level_invalidate_capabilities`): the capability
     /// generation moves on.
     Capabilities(Pos),
-
     /// `ServerLevel.destroyBlockProgress`: breaker id, position, stage. Sent once, at the root commit.
     BreakProgress(i32, [i32; 3], i32),
     /// The block's new state, set with its updates (`Level.setBlock`).
@@ -297,6 +296,7 @@ pub(super) enum After {
     Biome((i32, i32)),
     /// Deferred interaction effects, replayed in the same root-commit order.
     Effect(DeferredEffect),
+    LevelEffect(Box<super::native_level_effects::PendingLevelEffect>),
     /// `Block.popResource`.
     Drop([i32; 3], ItemStack),
     /// The equipment attribute modifiers of the player with this UUID, after a write in place
@@ -1053,7 +1053,6 @@ impl Game<'_> {
             After::CauldronData(pos) => self.mark_block_entity_updated(pos),
             After::Changed(pos) => self.container_changed(pos),
             After::Capabilities(pos) => self.world.capability_generations.invalidate(pos),
-
             After::BreakProgress(breaker, pos, progress) => {
                 self.server_destroy_block_progress(breaker, pos, progress);
             }
@@ -1086,6 +1085,7 @@ impl Game<'_> {
                     .audio
                     .play_on(source.index(), sound, Some(at), volume, pitch),
             },
+            After::LevelEffect(effect) => self.publish_level_effect(*effect),
             // Only reached through a root commit, which sets the block itself.
             After::Block(..) => {}
             After::Drop(pos, stack) => {

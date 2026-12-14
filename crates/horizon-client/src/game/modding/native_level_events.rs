@@ -67,7 +67,9 @@ impl Game<'_> {
         if !level_event_data_ok(id, data, self.res.facts().states.len()) {
             return false;
         }
-        self.level_event_at(id, pos, data);
+        self.emit_level_effect(
+            super::native_level_effects::PendingLevelEffect::LevelEvent { id, pos, data },
+        );
         true
     }
     /// Plays level event `id` for every player on the server
@@ -86,7 +88,9 @@ impl Game<'_> {
         if !level_event_data_ok(id, data, self.res.facts().states.len()) {
             return false;
         }
-        self.global_level_event(id, pos, data);
+        self.emit_level_effect(
+            super::native_level_effects::PendingLevelEffect::GlobalLevelEvent { id, pos, data },
+        );
         true
     }
     /// Sends game event `event` (`minecraft:block_change`...) from `at`, as
