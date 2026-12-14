@@ -1216,8 +1216,8 @@ fn register_block_entity_types(
         // (its entity is the chest kind), so fall back to the stock item
         // container type: without a registered template the stock container
         // resolver cannot see what this block was templated on.
-        if let Some(kind) = horizon_client::lan::chunks::block_entity_type(&block.template)
-            .or_else(|| {
+        if let Some(kind) =
+            horizon_client::lan::chunks::block_entity_type(&block.template).or_else(|| {
                 horizon_client::containers::BlockEntity::builtin_item_container_type(
                     &block.template,
                 )
@@ -1894,16 +1894,21 @@ impl Game<'_> {
 }
 
 /// Mob types loaded from a scratch root whose `entity-types.json` has a
-/// zombie, a villager, a wandering trader, a wolf, a cat and a parrot, and the
-/// rows a content root writes for a mod's types (`mod_content`): `ruby:ghoul`
-/// (a zombie with 40 health), `ruby:settler` (a villager as it is),
-/// `ruby:merchant` (a wandering trader), the tameable `ruby:hound`,
-/// `ruby:tabby` and `ruby:macaw` (a wolf, a cat and a parrot) and `ruby:bolt`
-/// (a thrown snowball, not a mob).
+/// zombie, a skeleton, a drowned, a villager, a wandering trader, a wolf, a
+/// cat and a parrot, and the rows a content root writes for a mod's types
+/// (`mod_content`): `ruby:ghoul` (a zombie with 40 health), `ruby:archer` (a
+/// skeleton with 30 health), `ruby:kelpie` (a drowned with 26 health),
+/// `ruby:settler` (a villager as it is), `ruby:merchant` (a wandering trader),
+/// the tameable `ruby:hound`, `ruby:tabby` and `ruby:macaw` (a wolf, a cat and
+/// a parrot) and `ruby:bolt` (a thrown snowball, not a mob).
 #[cfg(test)]
 pub(super) fn living_mod_types()
 -> std::collections::HashMap<String, std::sync::Arc<horizon_client::mobs::MobType>> {
     let zombie =
+        r#""width":0.6,"height":1.95,"eye_height":1.74,"category":"monster","fire_immune":false"#;
+    let skeleton =
+        r#""width":0.6,"height":1.99,"eye_height":1.74,"category":"monster","fire_immune":false"#;
+    let drowned =
         r#""width":0.6,"height":1.95,"eye_height":1.74,"category":"monster","fire_immune":false"#;
     let villager =
         r#""width":0.6,"height":1.95,"eye_height":1.62,"category":"misc","fire_immune":false"#;
@@ -1917,6 +1922,8 @@ pub(super) fn living_mod_types()
         r#""width":0.5,"height":0.9,"eye_height":0.54,"category":"creature","fire_immune":false"#;
     let table = format!(
         r#"{{"minecraft:zombie":{{{zombie},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.23000000417232513}}}},
+        "minecraft:skeleton":{{{skeleton},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.25}}}},
+        "minecraft:drowned":{{{drowned},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.23000000417232513}}}},
         "minecraft:villager":{{{villager},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.5}}}},
         "minecraft:wandering_trader":{{{trader},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.7}}}},
         "minecraft:wolf":{{{wolf},"attributes":{{"minecraft:max_health":8.0,"minecraft:movement_speed":0.30000001192092896}}}},
@@ -1924,6 +1931,8 @@ pub(super) fn living_mod_types()
         "minecraft:parrot":{{{parrot},"attributes":{{"minecraft:max_health":6.0,"minecraft:movement_speed":0.20000000298023224}}}},
         "minecraft:snowball":{{"width":0.25,"height":0.25,"eye_height":0.0,"category":"misc","fire_immune":false}},
         "ruby:ghoul":{{{zombie},"attributes":{{"minecraft:max_health":40.0,"minecraft:movement_speed":0.23000000417232513}},"template":"minecraft:zombie"}},
+        "ruby:archer":{{{skeleton},"attributes":{{"minecraft:max_health":30.0,"minecraft:movement_speed":0.25}},"template":"minecraft:skeleton"}},
+        "ruby:kelpie":{{{drowned},"attributes":{{"minecraft:max_health":26.0,"minecraft:movement_speed":0.23000000417232513}},"template":"minecraft:drowned"}},
         "ruby:settler":{{{villager},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.5}},"template":"minecraft:villager"}},
         "ruby:merchant":{{{trader},"attributes":{{"minecraft:max_health":20.0,"minecraft:movement_speed":0.7}},"template":"minecraft:wandering_trader"}},
         "ruby:hound":{{{wolf},"attributes":{{"minecraft:max_health":8.0,"minecraft:movement_speed":0.30000001192092896}},"template":"minecraft:wolf"}},
@@ -2294,6 +2303,58 @@ mod tests {
             death_loot_table(&zombie, true).as_deref(),
             Some("minecraft:entities/zombie")
         );
+
+        for (id, template, species, expected_health, expected_keys) in [
+            (
+                "ruby:archer",
+                "minecraft:skeleton",
+                Species::Skeleton,
+                30.0,
+                &["StrayConversionTime", "FreezingTime"][..],
+            ),
+            (
+                "ruby:kelpie",
+                "minecraft:drowned",
+                Species::Drowned,
+                26.0,
+                &[
+                    "IsBaby",
+                    "CanBreakDoors",
+                    "DrownedConversionTime",
+                    "InWaterTime",
+                ][..],
+            ),
+        ] {
+            let (base, custom) = (&types[template], &types[id]);
+            assert_eq!(custom.species, species, "{id}");
+            assert_eq!(custom.class_id(), template, "{id}");
+            assert_eq!(custom.max_health, expected_health, "{id}");
+            assert_eq!(custom.speed.to_bits(), base.speed.to_bits(), "{id}");
+            assert_eq!(
+                (custom.sounds, custom.texture.as_str()),
+                (base.sounds, base.texture.as_str()),
+                "{id}"
+            );
+            let base_mob = Mob::new(4, base.clone(), at, 0.0);
+            let custom_mob = Mob::new(5, custom.clone(), at, 0.0);
+            assert_eq!(custom_mob.health, expected_health, "{id}");
+            let (base_tag, custom_tag) = (saved(&base_mob), saved(&custom_mob));
+            assert_eq!(keys(&custom_tag), keys(&base_tag), "{id}");
+            for key in expected_keys {
+                assert!(keys(&custom_tag).iter().any(|k| k == key), "{id}: {key}");
+            }
+            let loaded = horizon_client::entity_nbt::mob_from_nbt(&custom_tag, &types, 6, None)
+                .expect("it loads back");
+            assert_eq!(
+                (loaded.kind.id.as_str(), loaded.health),
+                (id, expected_health)
+            );
+            let expected_loot = format!("ruby:entities/{}", id.strip_prefix("ruby:").unwrap());
+            assert_eq!(
+                death_loot_table(&custom_mob, true).as_deref(),
+                Some(expected_loot.as_str())
+            );
+        }
     }
 
     /// A content mod's tameable type (arismoko/horizon#4031) is its template's mob: a wolf, a
