@@ -1,0 +1,4 @@
+# A player spear stab awards and wears the stack captured at the stab, using prepared vanilla resources.
+horizon-client game::spear_players::tests::player_stab_awards_the_captured_weapon_not_the_swapped_hand lib daily resources
+horizon-client game::spear_players::tests::player_stab_breaking_its_spear_counts_once_for_the_batch lib daily resources
+horizon-client game::spear_players::tests::player_stab_breaking_its_offhand_spear_wears_no_main_hand lib daily resources
