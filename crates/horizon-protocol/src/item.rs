@@ -970,6 +970,11 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
             w.string(&tag);
             Older::Rewritten(w.data)
         }
+        // Repairable: a HolderSet<Item> kept as its bytes and sent on as
+        // they are, so its items take their pinned ids here.
+        REPAIRABLE if ids::reading_older() => {
+            Older::Rewritten(v1_21_5::renumber_item_holder_set(r)?)
+        }
         // BlocksAttacks.bypassedBy: a bare tag, not the pinned HolderSet (1.21.5 to 1.21.11). The whole
         // component is read in that layout and written again in the pinned one.
         BLOCKS_ATTACKS if quirks.blocks_attacks_bypass_is_tag => {
@@ -1807,6 +1812,79 @@ mod tests {
         }
         let _up = ids::renumbering(old, Way::Up);
         assert_eq!(HashedSlot::read(&mut Reader::new(&w.data)).unwrap(), hashed);
+    }
+
+    #[test]
+    fn an_older_servers_repairable_items_take_pinned_ids_and_back() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_11.ids().unwrap();
+        // A HolderSet<Item> in 1.21.11 ids: emerald 899 (1013 pinned), stone 1.
+        let mut stored = Writer::new();
+        stored.varint(3);
+        stored.varint(899);
+        stored.varint(1);
+        let mut stack = Stack::new(1, 1);
+        stack
+            .added
+            .push((component::REPAIRABLE, Component::Raw(stored.data)));
+        let mut wire = Writer::new();
+        Template::write(&stack, &mut wire);
+        let pinned = {
+            let _up = ids::renumbering(old, Way::Up);
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        let mut want = Writer::new();
+        want.varint(3);
+        want.varint(1013);
+        want.varint(1);
+        assert_eq!(
+            pinned.added,
+            vec![(component::REPAIRABLE, Component::Raw(want.data))]
+        );
+        // Back down for the older client, and up again: the same pinned set.
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            Template::write(&pinned, &mut wire);
+        }
+        let _up = ids::renumbering(old, Way::Up);
+        let back = Template::read(&mut Reader::new(&wire.data)).unwrap();
+        assert_eq!(back.added, pinned.added);
+    }
+
+    #[test]
+    fn repairable_down_write_keeps_only_direct_counterparts() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_11.ids().unwrap();
+        // Pinned 266 has no 1.21.11 counterpart (its stand-in is 794, 687 there):
+        // written down, it drops out instead of becoming a repair material.
+        let mut stored = Writer::new();
+        stored.varint(3); // two entries
+        stored.varint(266);
+        stored.varint(794);
+        let mut stack = Stack::new(1, 1);
+        stack
+            .added
+            .push((component::REPAIRABLE, Component::Raw(stored.data)));
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            Template::write(&stack, &mut wire);
+        }
+        let read = Template::read(&mut Reader::new(&wire.data)).unwrap();
+        let mut want = Writer::new();
+        want.varint(2); // one entry left
+        want.varint(687);
+        assert_eq!(
+            read.added,
+            vec![(component::REPAIRABLE, Component::Raw(want.data))]
+        );
     }
 
     #[test]
