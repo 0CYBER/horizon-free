@@ -781,6 +781,27 @@ hurt, death and footstep playback; additional events such as trading interaction
 projectile attacks keep their existing sounds. Native and wasm packages use this same
 content definition and resource table.
 
+`sounds` can also tune step playback and voice parameters:
+
+```json
+{
+  "template": "minecraft:wandering_trader",
+  "sounds": {
+    "step": { "sound": "bird:step", "volume": 1.0, "pitch": 0.8 },
+    "volume": 0.25,
+    "voice_pitch": 0.5,
+    "ambient_interval": 200
+  }
+}
+```
+
+- `step` accepts `{ "sound": "<namespace:path>", "volume": <number>, "pitch": <number> }` in addition to a plain sound id (which plays at volume `0.15` and pitch `1.0`) or `"none"`.
+- `volume` overrides the mob's overall sound volume (`LivingEntity.getSoundVolume()`).
+- `voice_pitch` overrides the adult base pitch (`1.0` by default); babies scale their template's baby factor by this base.
+- `ambient_interval` overrides the mob's ambient sound interval in ticks (`Mob.getAmbientSoundInterval()`).
+
+`step.volume`, `step.pitch`, `volume` and `voice_pitch` must be finite `f32` numbers, and `ambient_interval` must fit in an `i32`. Omitted keys keep the template's defaults.
+
 A native mod gives a living type rules of its own each tick, as a Java mod overrides `Entity.tick`: attach an
 [entity part](../concepts/parts/entity-parts-and-mob-goals.md) to the type and implement `general_entity_tick`. It
 runs once per tick for each mob of the type that ticked, right after its template's own tick and before its

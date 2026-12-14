@@ -1,5 +1,5 @@
 //! Content sound slots retain dynamic vanilla selection when inherited.
-use horizon_mod_package::content::entity_sounds::{EntitySounds, SoundOverride};
+use horizon_mod_package::content::entity_sounds::{EntitySounds, SoundOverride, StepOverride};
 use std::borrow::Cow;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -19,12 +19,22 @@ impl Selection {
         }
     }
 }
+#[derive(Clone, Copy, Debug, Default)]
+pub enum StepSelection {
+    #[default]
+    Inherit,
+    Id(&'static str, f32, f32),
+    Mute,
+}
 #[derive(Clone, Debug, Default)]
 pub struct Sounds {
     pub ambient: Selection,
     pub hurt: Selection,
     pub death: Selection,
-    pub step: Selection,
+    pub step: StepSelection,
+    pub volume: Option<f32>,
+    pub voice_pitch: Option<f32>,
+    pub ambient_interval: Option<i32>,
 }
 impl Sounds {
     pub fn load(entity: &str, row: &serde_json::Value) -> crate::Result<Self> {
@@ -39,11 +49,22 @@ impl Sounds {
             Some(SoundOverride::Mute(_)) => Selection::Mute,
             Some(SoundOverride::Id(id)) => Selection::Id(intern_full_id(&id)),
         };
+        let step = match sounds.step {
+            None => StepSelection::Inherit,
+            Some(StepOverride::Mute(_)) => StepSelection::Mute,
+            Some(StepOverride::Id(id)) => StepSelection::Id(intern_full_id(&id), 0.15, 1.0),
+            Some(StepOverride::Sound(step)) => {
+                StepSelection::Id(intern_full_id(&step.sound), step.volume, step.pitch)
+            }
+        };
         Ok(Self {
             ambient: resolve(sounds.ambient),
             hurt: resolve(sounds.hurt),
             death: resolve(sounds.death),
-            step: resolve(sounds.step),
+            step,
+            volume: sounds.volume,
+            voice_pitch: sounds.voice_pitch,
+            ambient_interval: sounds.ambient_interval,
         })
     }
 }
@@ -92,9 +113,9 @@ pub fn step(
     state: horizon_world::registry::BlockStateId,
 ) -> Option<(Cow<'static, str>, f32, f32)> {
     match m.kind.sound_overrides.step {
-        Selection::Inherit => super::ai::inherited_step_sound(m, w, pos, state),
-        Selection::Id(id) => Some((Cow::Borrowed(id), 0.15, 1.0)),
-        Selection::Mute => None,
+        StepSelection::Inherit => super::ai::inherited_step_sound(m, w, pos, state),
+        StepSelection::Id(id, volume, pitch) => Some((Cow::Borrowed(id), volume, pitch)),
+        StepSelection::Mute => None,
     }
 }
 

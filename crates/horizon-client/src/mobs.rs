@@ -518,6 +518,10 @@ impl MobTypes {
                 .is_some_and(|members| members.contains(&id));
             let passenger_attachments =
                 riders::parse_passenger_attachments(&t["passenger_attachments"]);
+            let sound_overrides = entity_sounds::Sounds::load(&id, t)?;
+            let ambient_interval = sound_overrides
+                .ambient_interval
+                .unwrap_or_else(|| def.ambient_interval());
             out.insert(
                 id.clone(),
                 MobType {
@@ -550,7 +554,7 @@ impl MobTypes {
                     head_rot_speed: def.head_rot_speed(),
                     max_head_x_rot: def.max_head_x_rot(),
                     max_head_y_rot: def.max_head_y_rot(),
-                    ambient_interval: def.ambient_interval(),
+                    ambient_interval,
                     flags,
                     model: model.map_or_else(
                         || empty_model.clone(),
@@ -569,7 +573,7 @@ impl MobTypes {
                     brain: def.brain(),
                     anim: def.anim,
                     sounds: def.sounds,
-                    sound_overrides: entity_sounds::Sounds::load(&id, t)?,
+                    sound_overrides,
                     food: def.food_tag().map_or_else(|| Arc::from(Vec::new()), tag),
                     tempt: def
                         .tempt_tag()
@@ -4650,7 +4654,7 @@ impl Mob {
                 entity_sounds::voices(self)[if dead { 2 } else { 1 }]
             };
             if !dead {
-                self.ambient_timer = -self.ambient_interval();
+                self.ambient_timer = self.ambient_interval().wrapping_neg();
             }
             if !sound.is_empty() {
                 let pitch = self.voice_pitch();
@@ -5323,16 +5327,18 @@ impl Mob {
     pub fn ambient_interval(&self) -> i32 {
         let ridden = self.rider.is_some() || self.extra.rider.is_some();
         if self.species() == Species::HappyGhast && ridden {
-            self.kind.ambient_interval * 6
+            self.kind.ambient_interval.wrapping_mul(6)
         } else {
             self.kind.ambient_interval
         }
     }
     /// LivingEntity.getVoicePitch.
     pub fn voice_pitch(&mut self) -> f32 {
-        // HappyGhast.getVoicePitch: always 1.0, babies and all.
+        let declared = self.kind.sound_overrides.voice_pitch;
+        let base = declared.unwrap_or(1.0);
+        // HappyGhast.getVoicePitch: always 1.0 (or declared base), babies and all.
         if self.species() == Species::HappyGhast {
-            return 1.0;
+            return base;
         }
         // Parrot.getVoicePitch is `getPitch(random)`, the plain 1.0 ± 0.2 an
         // adult gets below: a parrot is never a baby (`Parrot.canBeABaby`), so
@@ -5345,9 +5351,9 @@ impl Mob {
             1.5
         };
         let pitch = (self.random.next_float() - self.random.next_float()) * 0.2
-            + if self.is_baby() { baby } else { 1.0 };
+            + if self.is_baby() { baby * base } else { base };
         // Bat.getVoicePitch: a little lower.
-        if self.species() == Species::Bat {
+        if self.species() == Species::Bat && declared.is_none() {
             pitch * 0.95
         } else {
             pitch

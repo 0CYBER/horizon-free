@@ -368,7 +368,7 @@ impl Game<'_> {
         );
         session.random.clone_from(&m.random);
         session.origin = [m.position.x, m.position.y, m.position.z];
-        session.ambient_sound_time = m.ambient_timer;
+        session.take_mob_clock(m);
         let (id, name) = (
             m.id,
             m.custom_name.as_ref().map(|plain| {
@@ -530,7 +530,7 @@ impl Game<'_> {
     pub(super) fn merchant_sync_in(&self, session: &mut merchant::Session, mob: Option<u32>) {
         if let Some(m) = mob.and_then(|id| self.mobs.iter().find(|m| m.id == id)) {
             session.random.clone_from(&m.random);
-            session.ambient_sound_time = m.ambient_timer;
+            session.take_mob_clock(m);
             session.origin = [m.position.x, m.position.y, m.position.z];
             if let Some(trade) = m.extra.trade.as_deref() {
                 session.offers = trade.offers.clone();
