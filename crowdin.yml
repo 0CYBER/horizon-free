@@ -15,3 +15,8 @@ files:
     # lang files and the review record, so a translation lands through a pull request instead of
     # behind the tooling's back.
     translation: /l10n/game/%locale_with_underscore%.json
+  - # The launcher's text, keyed by the English sentence itself: en.json is the identity
+    # catalog of every string the code asks for (`launcher/src/i18n/tests.rs` pins it),
+    # and each launcher/lang/<code>.json is that language's translation of it.
+    source: /launcher/lang/en.json
+    translation: /l10n/launcher/%locale_with_underscore%.json

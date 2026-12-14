@@ -313,12 +313,18 @@ def text_problem(english: str, text: str) -> str | None:
     return None
 
 
-HOLE = re.compile(r"\{([A-Za-z0-9_]+)\}")
+# (no HOLE regex: holes() below reads placeholders the way the Rust test does)
 
 
 def holes(text: str) -> set[str]:
-    """The `{name}` a launcher string fills in (`trf`)."""
-    return set(HOLE.findall(text))
+    """The `{name}` a launcher string fills in (`trf`), read as the Rust catalog test
+    reads it (`launcher/src/i18n/tests.rs`): every `{` opens a hole that ends at the
+    next `}`, whatever characters the name holds (a hyphen included)."""
+    found = set()
+    for part in text.split("{")[1:]:
+        if "}" in part:
+            found.add(part.split("}", 1)[0])
+    return found
 
 
 def entry_lines(body: str) -> list[str]:
@@ -447,6 +453,8 @@ def launcher_rows(directory: Path, codes: set[str], review: Path | None = None) 
     the entries no person checked. Its key set is the code's job (`i18n/tests.rs`)."""
     rows = []
     for path in sorted(directory.glob("*.json")):
+        if path.name == "en.json":
+            continue  # the English source catalog Crowdin translates from, not a language
         if codes and path.stem not in codes:
             continue
         lang = LangFile(path)

@@ -7,7 +7,7 @@ script is the part that decides whether it may: two conditions, both about the w
 push that happened to be last.
 
 *Every changed path is a language file or the review record.* Nothing else belongs on that branch, so
-`en_us.json` (the source) may never be among them, and neither may a workflow, a tool or a manifest. A
+the sources (`en_us.json`, `launcher/lang/en.json`) may never be among them, and neither may a workflow, a tool or a manifest. A
 later push that adds one takes the pull request off the automatic path without anyone noticing, which
 is why the same check runs as `l10n (changed paths)` on the pull request itself.
 
@@ -44,10 +44,27 @@ LANG = "crates/horizon-client/assets/horizon/lang"
 REVIEW = "tools/lang_review/game"
 CROWDIN = "tools/lang_review/crowdin"
 REFERENCE = "en_us.json"
+LAUNCHER_LANG = "launcher/lang"
+LAUNCHER_REVIEW = "tools/lang_review/launcher"
+LAUNCHER_CROWDIN = "tools/lang_review/crowdin-launcher"
+LAUNCHER_REFERENCE = "en.json"
+# Each lang folder and the review record its strings are checked against.
+SCOPES = {LANG: REVIEW, LAUNCHER_LANG: LAUNCHER_REVIEW}
 # A lang file stem (normalized: lower case, "_" as "-") whose approved export Crowdin
 # names differently, and the export names to try for it, in order. European Portuguese
-# is en_PT in the export, not pt_pt.
-APPROVED_ALIASES = {"pt-pt": ("en-pt",)}
+# is en_PT in the export; launcher pt is ambiguous next to pt-br, and sr next to sr_cs.
+APPROVED_ALIASES = {
+    "pt-pt": ("en-pt",),
+    "pt": ("pt-pt", "en-pt"),
+    "sr": ("sr-sp",),
+    "no": ("no-no", "nb-no", "nb"),
+    "no-no": ("nb-no", "nb"),
+}
+# Export names that must never satisfy a bare stem by region: pt-br is its own catalog
+# (European Portuguese's sibling), sr-cs the Serbian variant the launcher does not carry
+# (LAUNCHER_EXCLUDED_EXPORTS in tools/crowdin_import.py). Another locale's approval is not
+# this locale's proofread text, however unique it is in this download.
+REGIONLESS_NEVER = {"pt": {"pt-br"}, "sr": {"sr-cs"}}
 
 
 def shown(path: str) -> str:
@@ -100,9 +117,12 @@ def allowed(path: str) -> bool:
     pure = PurePosixPath(path)
     if pure.name == REFERENCE:
         return False
-    if str(pure.parent) == LANG and pure.suffix == ".json":
+    if pure.name == LAUNCHER_REFERENCE and str(pure.parent) == LAUNCHER_LANG:
+        return False
+    if pure.suffix == ".json" and str(pure.parent) in SCOPES:
         return True
-    return pure.suffix == ".json" and str(pure.parent) in (REVIEW, CROWDIN)
+    return pure.suffix == ".json" and str(pure.parent) in (
+        REVIEW, CROWDIN, LAUNCHER_REVIEW, LAUNCHER_CROWDIN)
 
 
 def entries(text: str, path: str) -> dict[str, str]:
@@ -141,17 +161,19 @@ def rewrote(base: str, head: str, path: str) -> list[str]:
                   if value.strip() and before.get(key) != value)
 
 
-def unmarked(path: str, keys: list[str], head: str = "HEAD") -> list[str]:
+def unmarked(path: str, keys: list[str], head: str = "HEAD",
+             review: str = REVIEW) -> list[str]:
     """The keys among `keys` the record does not carry in their present text."""
     text = at_head(path, head)
-    record = at_head(f"{REVIEW}/{PurePosixPath(path).stem}.json", head)
+    record = at_head(f"{review}/{PurePosixPath(path).stem}.json", head)
     return [key for key in keys if record.get(key) != text.get(key)]
 
 
 def approved_file(approved: str, stem: str) -> Path | None:
     """The approved export holding `stem`'s language, or None. Crowdin names its files by
-    locale (de_DE.json, en_PT.json), the lang files by Horizon codes (de_de): match the
-    normalized name, then an alias, then the one file for the language subtag."""
+    locale (de_DE.json, en_PT.json), the lang files by Horizon codes (de_de, fr, pt-br):
+    match the normalized name, then an alias, then the one regional export for a bare
+    language stem (fr_FR for fr) -- never another locale's export."""
     folder = Path(approved)
     if not folder.is_dir():
         return None
@@ -164,8 +186,13 @@ def approved_file(approved: str, stem: str) -> Path | None:
     for alias in APPROVED_ALIASES.get(want, ()):
         if alias in by_name:
             return by_name[alias]
-    matches = [item for name, item in by_name.items() if name.split("-")[0] == want.split("-")[0]]
-    return matches[0] if len(matches) == 1 else None
+    if "-" not in want:
+        never = REGIONLESS_NEVER.get(want, set())
+        matches = [item for name, item in by_name.items()
+                   if name.startswith(want + "-") and name not in never]
+        if len(matches) == 1:
+            return matches[0]
+    return None
 
 
 def unproven(path: str, keys: list[str], approved: str, head: str = "HEAD") -> list[str]:
@@ -177,7 +204,7 @@ def unproven(path: str, keys: list[str], approved: str, head: str = "HEAD") -> l
 
 
 def check(files: list[tuple[str, str]], base: str, head: str, paths_only: bool,
-          approved: str | None) -> list[str]:
+          approved: str | None, approved_launcher: str | None = None) -> list[str]:
     """Every reason the branch may not merge itself, most specific first; empty when there is none."""
     problems: list[str] = []
     if not files:
@@ -187,20 +214,26 @@ def check(files: list[tuple[str, str]], base: str, head: str, paths_only: bool,
             problems.append(f"{shown(path)}: not a language file or a review record")
         elif status == "D":
             continue
-        elif PurePosixPath(path).parent == PurePosixPath(LANG) and not paths_only:
+        elif not paths_only and str(PurePosixPath(path).parent) in SCOPES:
+            parent = str(PurePosixPath(path).parent)
             keys = rewrote(base, head, path)
-            stale = unmarked(path, keys, head)
+            stale = unmarked(path, keys, head, SCOPES[parent])
             if stale:
                 listed = ", ".join(stale[:6]) + (f" (+{len(stale) - 6} more)" if len(stale) > 6 else "")
                 noun = "string" if len(stale) == 1 else "strings"
                 problems.append(f"{shown(path)}: {len(stale)} {noun} no proofreader approved: {listed}")
-            if approved is not None:
-                absent = unproven(path, keys, approved, head)
+            scope_approved = approved if parent == LANG else approved_launcher
+            if scope_approved is not None:
+                absent = unproven(path, keys, scope_approved, head)
                 if absent:
                     listed = ", ".join(absent[:6]) + (f" (+{len(absent) - 6} more)" if len(absent) > 6 else "")
                     noun = "string" if len(absent) == 1 else "strings"
                     problems.append(f"{shown(path)}: {len(absent)} {noun} not in this run's approved "
-                                    f"export ({approved}): {listed}")
+                                    f"export ({scope_approved}): {listed}")
+            elif parent == LAUNCHER_LANG and keys:
+                noun = "string" if len(keys) == 1 else "strings"
+                problems.append(f"{shown(path)}: {len(keys)} {noun} changed with no approved "
+                                f"export to check them against (pass --approved-launcher)")
     return problems
 
 
@@ -211,7 +244,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--paths-only", action="store_true",
                         help="check the changed paths alone, as the required check does")
     parser.add_argument("--approved",
-                        help="this run's proofreader-approved export: every changed string must be in it")
+                        help="this run's proofreader-approved game export: every changed game string must be in it")
+    parser.add_argument("--approved-launcher",
+                        help="the same for the launcher catalog (launcher/lang)")
     parser.add_argument("--patch",
                         help="read the changed paths from this patch instead of the checkout (with --paths-only)")
     parser.add_argument("--root", help="the checkout to read (default: the one this file sits in)")
@@ -227,7 +262,8 @@ def main(argv: list[str] | None = None) -> int:
             files = in_patch(Path(arguments.patch).read_text(encoding="utf-8"))
         else:
             files = changed(arguments.base, arguments.head)
-        problems = check(files, arguments.base, arguments.head, arguments.paths_only, arguments.approved)
+        problems = check(files, arguments.base, arguments.head, arguments.paths_only,
+                         arguments.approved, arguments.approved_launcher)
     except (RuntimeError, OSError) as error:
         print(f"l10n_merge_guard: {error}", file=sys.stderr)
         return 2

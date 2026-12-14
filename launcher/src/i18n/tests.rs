@@ -349,3 +349,33 @@ fn chinese_settings_shell_strings_are_translated() {
         assert_eq!(holes(en), holes(said), "Chinese: {en:?}");
     }
 }
+
+#[test]
+fn the_english_source_catalog_covers_every_string_the_code_asks_for() {
+    // `lang/en.json` is the source file Crowdin translates the launcher from
+    // (docs/translations.md): the identity catalog of every string the code can
+    // ask for, direct `tr` calls plus catalog keys that appear as literals.
+    let (mut want, all) = strings();
+    for language in Language::ALL
+        .into_iter()
+        .filter(|language| *language != Language::English)
+    {
+        let table: HashMap<String, String> = serde_json::from_str(language.source()).unwrap();
+        want.extend(table.keys().filter(|key| all.contains(*key)).cloned());
+    }
+    let source =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("lang/en.json"))
+            .expect("lang/en.json: the English source catalog");
+    let en: HashMap<String, String> = serde_json::from_str(&source).unwrap();
+    for (key, said) in &en {
+        assert_eq!(key, said, "en.json is the identity catalog: {key:?}");
+    }
+    let have: BTreeSet<String> = en.into_keys().collect();
+    assert_eq!(
+        have,
+        want,
+        "lang/en.json must hold exactly the strings the code asks for; missing: {:?}; stale: {:?}",
+        want.difference(&have).collect::<Vec<_>>(),
+        have.difference(&want).collect::<Vec<_>>()
+    );
+}

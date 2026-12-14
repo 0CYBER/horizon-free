@@ -23,6 +23,10 @@ Either way the language keeps the text it had. An export that is not a flat map 
 larger than MAX_EXPORT_BYTES or holds a string longer than MAX_TEXT_CHARS fails the run, naming the
 language, before anything is written.
 
+`--scope launcher` runs the same sync over the launcher catalog (`launcher/lang`, source
+`en.json`, record `tools/lang_review/launcher`), with the launcher's `{hole}` rules instead
+of the game's `%s` rules; the workflow runs both scopes.
+
 `--stage` is the other direction, once: it copies the lang files into the staging folder under the
 names Crowdin's export uses, so the first `upload translations` seeds the project with the strings the
 repository already has instead of an empty folder.
@@ -143,6 +147,107 @@ NOT_IN_CROWDIN = {
     "lmo": "Lombard is not one of Crowdin's languages",
     "szl": "Silesian is not one of Crowdin's languages",
 }
+# The launcher's codes (launcher/lang/<code>.json: fr, pt-br, zh) and the Crowdin locale
+# that holds each, as in LOCALES above. Nearly all are the game's locale for the bare language;
+# pt is European Portuguese, pt-br Brazilian, sr the Serbian the game file sr_sp holds,
+# and zu (Zulu) exists only here -- the game has no zu_za. en needs no entry: en.json is
+# the source, not a translation. lmo/szl stay hand-kept (NOT_IN_CROWDIN).
+LAUNCHER_LOCALES: dict[str, tuple[str, ...]] = {
+    "af": ("af-ZA", "af"),
+    "ar": ("ar-SA", "ar"),
+    "az": ("az-AZ", "az"),
+    "ba": ("ba-RU", "ba"),
+    "be": ("be-BY", "be"),
+    "bg": ("bg-BG", "bg"),
+    "br": ("br-FR",),
+    "bs": ("bs-BA", "bs"),
+    "ca": ("ca-ES", "ca"),
+    "cs": ("cs-CZ", "cs"),
+    "cv": ("cv-CU", "cv"),
+    "cy": ("cy-GB", "cy"),
+    "da": ("da-DK", "da"),
+    "de": ("de-DE", "de"),
+    "el": ("el-GR", "el"),
+    "eo": ("eo-UY", "eo"),
+    "es": ("es-ES", "es"),
+    "et": ("et-EE", "et"),
+    "eu": ("eu-ES", "eu"),
+    "fa": ("fa-IR", "fa"),
+    "fi": ("fi-FI", "fi"),
+    "fil": ("fil-PH", "fil"),
+    "fo": ("fo-FO", "fo"),
+    "fr": ("fr-FR", "fr"),
+    "fur": ("fur-IT",),
+    "fy": ("fy-NL",),
+    "ga": ("ga-IE", "ga"),
+    "gd": ("gd-GB", "gd"),
+    "gl": ("gl-ES", "gl"),
+    "haw": ("haw-US", "haw"),
+    "he": ("he-IL", "he"),
+    "hi": ("hi-IN", "hi"),
+    "hr": ("hr-HR", "hr"),
+    "hu": ("hu-HU", "hu"),
+    "hy": ("hy-AM", "hy"),
+    "id": ("id-ID", "id"),
+    "ig": ("ig-NG", "ig"),
+    "is": ("is-IS", "is"),
+    "it": ("it-IT", "it"),
+    "ja": ("ja-JP", "ja"),
+    "ka": ("ka-GE", "ka"),
+    "kk": ("kk-KZ", "kk"),
+    "kn": ("kn-IN", "kn"),
+    "ko": ("ko-KR", "ko"),
+    "ky": ("ky-KG", "ky"),
+    "la": ("la-LA", "la"),
+    "lb": ("lb-LU", "lb"),
+    "li": ("li-LI", "li"),
+    "lo": ("lo-LA", "lo"),
+    "lt": ("lt-LT", "lt"),
+    "lv": ("lv-LV", "lv"),
+    "mk": ("mk-MK", "mk"),
+    "mn": ("mn-MN", "mn"),
+    "ms": ("ms-MY", "ms"),
+    "mt": ("mt-MT", "mt"),
+    "nl": ("nl-NL", "nl"),
+    "no": ("no-NO", "no", "nb", "nb-NO"),
+    "oc": ("oc-FR", "oc"),
+    "pl": ("pl-PL", "pl"),
+    "pt": ("pt-PT", "en-PT"),
+    "pt-br": ("pt-BR",),
+    "ro": ("ro-RO", "ro"),
+    "ru": ("ru-RU", "ru"),
+    "sah": ("sah-SAH", "sah"),
+    "se": ("se-NO", "se"),
+    "sk": ("sk-SK", "sk"),
+    "sl": ("sl-SI", "sl"),
+    "so": ("so-SO", "so"),
+    "sq": ("sq-AL", "sq"),
+    "sr": ("sr-SP", "sr"),
+    "sv": ("sv-SE",),
+    "ta": ("ta-IN", "ta"),
+    "th": ("th-TH", "th"),
+    "tr": ("tr-TR", "tr"),
+    "tt": ("tt-RU", "tt"),
+    "uk": ("uk-UA", "uk"),
+    "ur": ("ur-PK", "ur"),
+    "uz": ("uz-UZ", "uz"),
+    "vec": ("vec-IT", "vec"),
+    "vi": ("vi-VN", "vi"),
+    "yi": ("yi-DE", "yi"),
+    "yo": ("yo-NG", "yo"),
+    "zh": ("zh-CN",),
+    "zu": ("zu-ZA", "zu"),
+}
+
+# Crowdin exports every project language for every file, and the project has both Serbian
+# variants for the game's sr_cs/sr_sp. The launcher has one sr catalog (sr_sp's text), so
+# sr_cs exports are skipped for the launcher instead of colliding with sr_sp in inventory().
+LAUNCHER_EXCLUDED_EXPORTS = frozenset({"sr-cs"})
+
+GAME_ENGLISH = "en_us.json"
+LAUNCHER_ENGLISH = "en.json"
+LAUNCHER_LANG = ROOT / "launcher/lang"
+LAUNCHER_REVIEW = ROOT / "tools/lang_review/launcher"
 
 
 def key(locale: str) -> str:
@@ -150,7 +255,7 @@ def key(locale: str) -> str:
     return locale.strip().replace("_", "-").lower()
 
 
-def index() -> dict[str, str]:
+def index(locales: dict[str, tuple[str, ...]] | None = None) -> dict[str, str]:
     """Every accepted Crowdin locale, in `key()` form, to the game's code.
 
     A bare language subtag is accepted when only one code claims it: Crowdin names many languages
@@ -159,8 +264,8 @@ def index() -> dict[str, str]:
     """
     table: dict[str, str] = {}
     subtags: dict[str, set[str]] = {}
-    for code, locales in LOCALES.items():
-        for locale in locales:
+    for code, names in (LOCALES if locales is None else locales).items():
+        for locale in names:
             table[key(locale)] = code
             subtags.setdefault(key(locale).split("-")[0], set()).add(code)
     for subtag, codes in subtags.items():
@@ -294,12 +399,15 @@ def read_export(code: str, path: Path, wanted: set[str]) -> dict[str, str]:
     return {name: text for name, text in entries.items() if name in wanted}
 
 
-def inventory(folder: Path, table: dict[str, str]) -> dict[str, Path]:
+def inventory(folder: Path, table: dict[str, str],
+              excluded: frozenset[str] = frozenset()) -> dict[str, Path]:
     """The export files in `folder` by the game's code, or InventoryError when a file names no
     language the table knows or two files name the same one."""
     found: dict[str, Path] = {}
     unmapped, twice = [], []
     for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        if key(path.stem) in excluded:
+            continue  # a locale this scope does not carry (LAUNCHER_EXCLUDED_EXPORTS)
         code = language(path.stem, table)
         if code is None:
             unmapped.append(f"{folder.name}/{path.name}")
@@ -316,6 +424,15 @@ def inventory(folder: Path, table: dict[str, str]) -> dict[str, Path]:
     if problems:
         raise InventoryError("\n".join(problems))
     return found
+
+
+def acceptable_launcher(english: str, text: str) -> bool:
+    """A launcher translation the launcher can fill in: the same {holes} as the English
+    sentence (the launcher's trf), and no control character its English text does not
+    carry (lang_coverage.stray_controls, as launcher_rows checks). The game's %s rules
+    do not apply: launcher strings format {name}, never % fields."""
+    return (lang_coverage.holes(english) == lang_coverage.holes(text)
+            and not lang_coverage.stray_controls(english, text))
 
 
 def acceptable(name: str, english: str, text: str, plain: set[str]) -> bool:
@@ -376,18 +493,20 @@ def write_record(path: Path, entries: dict[str, str], order: list[str]) -> None:
 
 
 def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str] | None,
-                  lang: Path, review: Path, english: dict[str, str], write: bool) -> dict:
+                  lang: Path, review: Path, english: dict[str, str], write: bool,
+                  launcher: bool = False) -> dict:
     """One language: its exported text into `lang/<code>.json`, its proofread keys into the record.
     `proofread` is None when Crowdin exported no approved file for it."""
     target = lang / f"{code}.json"
     existing = lang_coverage.LangFile(target).entries
     incoming: dict[str, str] = {}
     dropped: list[str] = []
-    plain = lang_coverage.unformattable()
+    plain = set() if launcher else lang_coverage.unformattable()
     for name, text in exported.items():
         if not text.strip() or name not in english:
             continue  # a blank value is a gap, and a key English lost is not this file's to write
-        if not acceptable(name, english[name], text, plain):
+        if not (acceptable_launcher(english[name], text) if launcher
+                else acceptable(name, english[name], text, plain)):
             dropped.append(name)
         elif text == english[name] and existing.get(name) != text:
             # Crowdin fills an untranslated string with its English source unless the export skips
@@ -404,7 +523,7 @@ def sync_language(code: str, exported: dict[str, str], proofread: dict[str, str]
         checked = [name for name in merged if proofread.get(name) == merged[name]]
 
     record = review / f"{code}.json"
-    state = review.parent / "crowdin" / f"{code}.json"
+    state = review.parent / ("crowdin-launcher" if launcher else "crowdin") / f"{code}.json"
     ours = set(read_keys(state))
     before = lang_coverage.reviewed(record)
     if write:
@@ -447,22 +566,27 @@ class WithdrawalError(InventoryError):
 
 
 def sync(translations: Path, approved: Path, lang: Path = LANG, review: Path = REVIEW,
-         write: bool = True, allow_withdrawals: bool = False) -> list[dict]:
+         write: bool = True, allow_withdrawals: bool = False,
+         launcher: bool = False) -> list[dict]:
     """Every exported language under `translations`. Both folders' files are mapped, every export
     read and checked, and every language worked out before the first one is written: a broken export
     (ExportError) or one that would take back more marks than `withdrawal_cap` allows
     (WithdrawalError, unless `allow_withdrawals`) stops the run with the repository as it was."""
-    table = index()
-    english_file = lang_coverage.LangFile(lang / "en_us.json")
+    table = index(LAUNCHER_LOCALES if launcher else None)
+    english_name = LAUNCHER_ENGLISH if launcher else GAME_ENGLISH
+    english_file = lang_coverage.LangFile(lang / english_name)
     if english_file.problem:
-        raise SystemExit(f"{lang / 'en_us.json'}: {english_file.problem}")
+        raise SystemExit(f"{lang / english_name}: {english_file.problem}")
     english = english_file.entries
-    exported, proofread = inventory(translations, table), inventory(approved, table)
+    excluded = LAUNCHER_EXCLUDED_EXPORTS if launcher else frozenset()
+    exported = inventory(translations, table, excluded)
+    proofread = inventory(approved, table, excluded)
     # Every file in both folders, a proofread one without a translations file included.
     wanted = set(english)
     exports = {code: read_export(code, path, wanted) for code, path in sorted(exported.items())}
     checked = {code: read_export(code, path, wanted) for code, path in sorted(proofread.items())}
-    rows = [sync_language(code, entries, checked.get(code), lang, review, english, write=False)
+    rows = [sync_language(code, entries, checked.get(code), lang, review, english, write=False,
+                          launcher=launcher)
             for code, entries in exports.items()]
     over = [row for row in rows if len(row["withdrawn"]) > withdrawal_cap(row["recorded"])]
     if over and not allow_withdrawals:
@@ -473,28 +597,36 @@ def sync(translations: Path, approved: Path, lang: Path = LANG, review: Path = R
             f"approvals really were withdrawn" for row in over))
     if not write:
         return rows
-    return [sync_language(code, entries, checked.get(code), lang, review, english, write=True)
+    return [sync_language(code, entries, checked.get(code), lang, review, english, write=True,
+                          launcher=launcher)
             for code, entries in exports.items()]
 
 
-def stage(lang: Path, folder: Path, write: bool = True) -> tuple[list[dict], list[str]]:
+def stage(lang: Path, folder: Path, write: bool = True,
+          launcher: bool = False) -> tuple[list[dict], list[str]]:
     """The lang files under the names Crowdin's export uses, for the first `upload translations`.
 
     Crowdin reads translations from the folder the `translation` pattern in `crowdin.yml` names, which
     is a staging folder and empty on a fresh checkout. Without this step the first run would seed the
     project with nothing, and the download after it would carry no translation at all.
     """
+    locales = LAUNCHER_LOCALES if launcher else LOCALES
+    english_name = LAUNCHER_ENGLISH if launcher else GAME_ENGLISH
+    source = lang_coverage.LangFile(lang / english_name)
+    english = source.entries if not source.problem else {}
     rows: list[dict] = []
     hand_kept: list[str] = []
     for path in sorted(lang.glob("*.json")):
         code = path.stem
-        if code == "en_us":
+        if code == Path(english_name).stem:
             continue
-        if code not in LOCALES:
+        if code not in locales:
             hand_kept.append(code)  # `lmo`, `szl`: no Crowdin language to upload them to
             continue
         entries = lang_coverage.LangFile(path).entries
-        name = LOCALES[code][0].replace("-", "_") + ".json"
+        if english:  # keys the source no longer (or never) had cannot seed the project
+            entries = {name: text for name, text in entries.items() if name in english}
+        name = locales[code][0].replace("-", "_") + ".json"
         if write:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / name).write_bytes(render(entries, "\n").encode("utf-8"))
@@ -502,14 +634,16 @@ def stage(lang: Path, folder: Path, write: bool = True) -> tuple[list[dict], lis
     return rows, hand_kept
 
 
-def check(lang: Path = LANG) -> list[str]:
+def check(lang: Path = LANG, launcher: bool = False) -> list[str]:
     """The table and the lang folder against each other: both directions have to line up."""
+    locales = LAUNCHER_LOCALES if launcher else LOCALES
+    english_stem = Path(LAUNCHER_ENGLISH if launcher else GAME_ENGLISH).stem
     problems = [f"no Crowdin language for lang file {path.stem}: add it to tools/crowdin_import.py"
                 for path in sorted(lang.glob("*.json"))
-                if path.stem != "en_us" and path.stem not in LOCALES
+                if path.stem != english_stem and path.stem not in locales
                 and path.stem not in NOT_IN_CROWDIN]
-    problems += [f"lang file missing for Crowdin language {code}: {locales[0]}"
-                 for code, locales in sorted(LOCALES.items())
+    problems += [f"lang file missing for Crowdin language {code}: {names[0]}"
+                 for code, names in sorted(locales.items())
                  if not (lang / f"{code}.json").exists()]
     return problems
 
@@ -517,19 +651,21 @@ def check(lang: Path = LANG) -> list[str]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--translations", type=Path, default=ROOT / "l10n/game",
+    parser.add_argument("--scope", choices=["game", "launcher"], default="game",
+                        help="which catalog to sync (default: game; launcher: launcher/lang)")
+    parser.add_argument("--translations", type=Path,
                         help="Crowdin's export of every translation, one file per language")
-    parser.add_argument("--approved", type=Path, default=ROOT / "l10n/game-approved",
+    parser.add_argument("--approved", type=Path,
                         help="the same export with only proofread strings (export_only_approved)")
-    parser.add_argument("--lang", type=Path, default=LANG, help="the game's lang folder")
-    parser.add_argument("--review", type=Path, default=REVIEW, help="the game's review record")
+    parser.add_argument("--lang", type=Path, help="the lang folder for the scope")
+    parser.add_argument("--review", type=Path, help="the review record folder for the scope")
     parser.add_argument("--dry-run", action="store_true",
                         help="print what would change and write nothing")
     parser.add_argument("--stage", action="store_true",
                         help="only copy the lang files into the folder Crowdin uploads translations "
                              "from (the first run's seed), then exit")
-    parser.add_argument("--stage-dir", type=Path, default=ROOT / "l10n/game",
-                        help="with --stage: the staging folder Crowdin's `translation` pattern names")
+    parser.add_argument("--stage-dir", type=Path,
+                        help="with --stage: the staging folder Crowdin's translation pattern names")
     parser.add_argument("--allow-withdrawals", action="store_true",
                         help="take back more review marks in a language than one run may "
                              "(MIN_WITHDRAWALS, WITHDRAWAL_SHARE); only for a run by hand")
@@ -537,37 +673,45 @@ def main(argv: list[str] | None = None) -> int:
                         help="only check that the table covers every lang file, then exit")
     arguments = parser.parse_args(argv)
 
+    launcher = arguments.scope == "launcher"
+    translations = arguments.translations or (ROOT / "l10n/launcher" if launcher else ROOT / "l10n/game")
+    approved = arguments.approved or (ROOT / "l10n/launcher-approved" if launcher else ROOT / "l10n/game-approved")
+    lang = arguments.lang or (LAUNCHER_LANG if launcher else LANG)
+    review = arguments.review or (LAUNCHER_REVIEW if launcher else REVIEW)
+    stage_dir = arguments.stage_dir or (ROOT / "l10n/launcher" if launcher else ROOT / "l10n/game")
+
     if arguments.stage:
-        rows, hand_kept = stage(arguments.lang, arguments.stage_dir, write=not arguments.dry_run)
+        rows, hand_kept = stage(lang, stage_dir, write=not arguments.dry_run, launcher=launcher)
         print(f"  {'code':<10}{'keys':>6}  file")
         for row in rows:
             print(f"  {row['code']:<10}{row['keys']:>6}  {row['file']}")
         print(f"\n{len(rows)} languages, {sum(row['keys'] for row in rows)} strings staged into "
-              f"{arguments.stage_dir}; hand-kept: {', '.join(sorted(hand_kept))}")
+              f"{stage_dir}; hand-kept: {', '.join(sorted(hand_kept))}")
         return 0
 
     if arguments.check:
-        problems = check(arguments.lang)
+        problems = check(lang, launcher=launcher)
         for problem in problems:
             print(problem, file=sys.stderr)
         kept = ", ".join(sorted(NOT_IN_CROWDIN))
-        print(f"Crowdin languages: {len(LOCALES)} mapped, "
-              f"{len(list(arguments.lang.glob('*.json'))) - 1} lang files, "
+        print(f"Crowdin languages: {len(LAUNCHER_LOCALES if launcher else LOCALES)} mapped, "
+              f"{len(list(lang.glob('*.json'))) - 1} lang files, "
               f"hand-kept: {kept}, {len(problems)} problems")
         return 1 if problems else 0
 
-    if not arguments.translations.is_dir():
-        print(f"{arguments.translations} does not exist: nothing to import", file=sys.stderr)
+    if not translations.is_dir():
+        print(f"{translations} does not exist: nothing to import", file=sys.stderr)
         return 1
 
     try:
-        rows = sync(arguments.translations, arguments.approved, arguments.lang, arguments.review,
-                    write=not arguments.dry_run, allow_withdrawals=arguments.allow_withdrawals)
+        rows = sync(translations, approved, lang, review,
+                    write=not arguments.dry_run, allow_withdrawals=arguments.allow_withdrawals,
+                    launcher=launcher)
     except ExportError as error:
         print(f"{error}; nothing was written", file=sys.stderr)
         return 1
     if not rows:
-        print(f"{arguments.translations}: no exported language the table names", file=sys.stderr)
+        print(f"{translations}: no exported language the table names", file=sys.stderr)
         return 1
 
     print(f"  {'code':<10}{'keys':>6}{'written':>9}{'new':>6}{'changed':>9}{'checked':>9}")

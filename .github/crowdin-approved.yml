@@ -19,3 +19,7 @@ files:
     translation: /l10n/game/%locale_with_underscore%.json
     translation_replace:
       /l10n/game/: /l10n/game-approved/
+  - source: /launcher/lang/en.json
+    translation: /l10n/launcher/%locale_with_underscore%.json
+    translation_replace:
+      /l10n/launcher/: /l10n/launcher-approved/

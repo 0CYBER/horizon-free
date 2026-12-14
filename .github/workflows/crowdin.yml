@@ -1,7 +1,7 @@
 name: crowdin
 # The whole translation sync (docs/translations.md, "Crowdin"): main's English text goes up when it
 # changes, the project's translations come down as one pull request, and the strings a proofreader
-# approved are recorded as reviewed in tools/lang_review/game.
+# approved are recorded as reviewed in tools/lang_review/game and tools/lang_review/launcher.
 #
 # Inert until the repository has the project: the variable CROWDIN_ENABLED=true and the secrets
 # CROWDIN_PROJECT_ID and CROWDIN_PERSONAL_TOKEN (Settings → Secrets and variables → Actions). A
@@ -23,6 +23,7 @@ on:
     branches: [main]
     paths:
       - crates/horizon-client/assets/horizon/lang/en_us.json
+      - launcher/lang/en.json
       - crowdin.yml
       - .github/crowdin-approved.yml
       - tools/crowdin_import.py
@@ -72,7 +73,9 @@ jobs:
         # Crowdin reads translations from the `translation` folder in crowdin.yml, which is empty on a
         # fresh checkout; the first run has to put the repository's own text there first. A folder of
         # its own, so a language the download carries nothing for cannot keep the staged text.
-        run: python3 tools/crowdin_import.py --stage --stage-dir l10n/game-staged
+        run: |
+          python3 tools/crowdin_import.py --stage --stage-dir l10n/game-staged
+          python3 tools/crowdin_import.py --scope launcher --lang launcher/lang --stage --stage-dir l10n/launcher-staged
       - name: Upload the English text
         if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'both' || inputs.mode == 'upload'))
         uses: crowdin/github-action@d651c77756acbe11a31d77a6fb79d8a239e1e05a # v3.6.0
@@ -84,6 +87,18 @@ jobs:
           # config file, because the action adds `--config` to the command itself and two of those
           # would be a coin toss. The download below writes into the folder crowdin.yml names.
           upload_translations_args: -s crates/horizon-client/assets/horizon/lang/en_us.json -t l10n/game-staged/%locale_with_underscore%.json
+          download_translations: false
+        env:
+          CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
+          CROWDIN_PERSONAL_TOKEN: ${{ secrets.CROWDIN_PERSONAL_TOKEN }}
+      - name: Upload the launcher translations the repository already has (first run only)
+        if: github.event_name == 'workflow_dispatch' && (inputs.mode == 'both' || inputs.mode == 'upload') && inputs.upload_translations == true
+        uses: crowdin/github-action@d651c77756acbe11a31d77a6fb79d8a239e1e05a # v3.6.0
+        with:
+          config: crowdin.yml
+          upload_sources: false
+          upload_translations: true
+          upload_translations_args: -s launcher/lang/en.json -t l10n/launcher-staged/%locale_with_underscore%.json
           download_translations: false
         env:
           CROWDIN_PROJECT_ID: ${{ secrets.CROWDIN_PROJECT_ID }}
@@ -126,13 +141,15 @@ jobs:
         run: |
           python3 tools/crowdin_import.py --check
           python3 tools/crowdin_import.py --translations l10n/game --approved l10n/game-approved $ALLOW_WITHDRAWALS
+          python3 tools/crowdin_import.py --check --scope launcher --lang launcher/lang
+          python3 tools/crowdin_import.py --scope launcher --translations l10n/launcher --approved l10n/launcher-approved $ALLOW_WITHDRAWALS
           python3 tools/lang_coverage.py --summary
       - name: Write what changed as a patch
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'both' || inputs.mode == 'download'))
         run: |
           # The change itself, deletions included: a folder of files cannot say that a record is gone,
           # and copying it over a newer `main` would quietly undo whatever landed there since.
-          git add -A -- crates/horizon-client/assets/horizon/lang tools/lang_review/game tools/lang_review/crowdin
+          git add -A -- crates/horizon-client/assets/horizon/lang launcher/lang tools/lang_review/game tools/lang_review/launcher tools/lang_review/crowdin tools/lang_review/crowdin-launcher
           git -c core.quotePath=false diff --cached --binary --no-renames > l10n.patch
           git -c core.quotePath=false diff --cached --stat
       - name: Hand the patch on to the job that pushes
@@ -149,7 +166,9 @@ jobs:
           name: approved
           # What proofreaders approved in this run: the job below checks every changed string against
           # it, because a mark in the repository's record is not their word on its own.
-          path: l10n/game-approved
+          path: |
+            l10n/game-approved
+            l10n/launcher-approved
           retention-days: 1
           if-no-files-found: ignore
   pull-request:
@@ -261,7 +280,8 @@ jobs:
         env:
           SHA: ${{ steps.pr.outputs.sha }}
           BASE: ${{ github.sha }}
-          APPROVED: ${{ runner.temp }}/approved
+          APPROVED: ${{ runner.temp }}/approved/game-approved
+          APPROVED_LAUNCHER: ${{ runner.temp }}/approved/launcher-approved
         run: |
           # docs/release-flow.md, "Merging": the paths of the whole diff and every changed string, the
           # latter against the export this run's proofreading produced rather than a mark in a file.
@@ -269,7 +289,7 @@ jobs:
             echo "nothing was pushed, so there is nothing to check"
             exit 0
           fi
-          if python3 tools/l10n_merge_guard.py --base "$BASE" --approved "$APPROVED"; then
+          if python3 tools/l10n_merge_guard.py --base "$BASE" --approved "$APPROVED" --approved-launcher "$APPROVED_LAUNCHER"; then
             echo "approved=true" >> "$GITHUB_OUTPUT"
           else
             echo "approved=false" >> "$GITHUB_OUTPUT"

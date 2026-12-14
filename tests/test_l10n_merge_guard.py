@@ -17,6 +17,8 @@ from tools import l10n_merge_guard
 
 LANG = "crates/horizon-client/assets/horizon/lang"
 REVIEW = "tools/lang_review/game"
+LLANG = "launcher/lang"
+LREVIEW = "tools/lang_review/launcher"
 
 
 def run(*arguments: str) -> tuple[int, str, str]:
@@ -191,6 +193,82 @@ class GuardTests(unittest.TestCase):
         folder.mkdir(exist_ok=True)
         (folder / "en_PT.json").write_text('{\n  "a": "Maca",\n  "b": "Banana verde"\n}\n', encoding="utf-8")
         code, out, _ = self.guard("--approved", str(folder))
+        self.assertEqual(code, 0, out)
+    def launcher_base(self):
+        self.write(f"{LLANG}/en.json", '{\n  "Settings": "Settings",\n  "Hello {name}": "Hello {name}"\n}\n')
+        self.write(f"{LLANG}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Bonjour {name}"\n}\n')
+        self.write(f"{LREVIEW}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Bonjour {name}"\n}\n')
+        self.base = self.commit("launcher base")
+
+    def launcher_approved(self, body: str) -> str:
+        folder = self.root / "approved-launcher"
+        folder.mkdir(exist_ok=True)
+        (folder / "fr_FR.json").write_text(body, encoding="utf-8")
+        return str(folder)
+
+    def test_a_launcher_string_the_export_carries_may_queue_itself(self):
+        self.launcher_base()
+        self.write(f"{LLANG}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Salut {name}"\n}\n')
+        self.write(f"{LREVIEW}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Salut {name}"\n}\n')
+        self.commit("a proofread launcher string")
+        approved = self.launcher_approved('{\n  "Hello {name}": "Salut {name}"\n}\n')
+        code, out, _ = self.guard("--approved-launcher", approved)
+        self.assertEqual(code, 0, out)
+
+    def test_a_launcher_change_with_no_approved_export_waits(self):
+        self.launcher_base()
+        self.write(f"{LLANG}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Salut {name}"\n}\n')
+        self.write(f"{LREVIEW}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Salut {name}"\n}\n')
+        self.commit("marked, but this run checked no launcher export")
+        code, out, _ = self.guard()
+        self.assertEqual(code, 1)
+        self.assertIn("--approved-launcher", out)
+
+    def test_a_launcher_string_without_a_mark_waits(self):
+        self.launcher_base()
+        self.write(f"{LLANG}/fr.json", '{\n  "Settings": "Reglages",\n  "Hello {name}": "Salut {name}"\n}\n')
+        self.commit("a translator wrote it, nobody proofread it")
+        approved = self.launcher_approved('{\n  "Hello {name}": "Salut {name}"\n}\n')
+        code, out, _ = self.guard("--approved-launcher", approved)
+        self.assertEqual(code, 1)
+        self.assertIn("no proofreader approved", out)
+
+    def test_the_launcher_english_source_may_never_change_here(self):
+        self.launcher_base()
+        self.write(f"{LLANG}/en.json", '{\n  "Settings": "Settings",\n  "Hello {name}": "Hello {name}",\n  "Plain": "Plain"\n}\n')
+        self.commit("the source changed, which is not this branch's job")
+        code, out, _ = self.guard("--paths-only")
+        self.assertEqual(code, 1)
+        self.assertIn("en.json: not a language file or a review record", out)
+    def test_a_brazilian_approved_export_does_not_carry_european_portuguese(self):
+        """Another locale's approval is not this locale's proofread text."""
+        self.write(f"{LLANG}/en.json", '{\n  "Settings": "Settings"\n}\n')
+        self.write(f"{LLANG}/pt.json", '{\n  "Settings": "Definicoes"\n}\n')
+        self.write(f"{LREVIEW}/pt.json", '{\n  "Settings": "Definicoes"\n}\n')
+        self.base = self.commit("launcher pt base")
+        self.write(f"{LLANG}/pt.json", '{\n  "Settings": "Definicoes novas"\n}\n')
+        self.write(f"{LREVIEW}/pt.json", '{\n  "Settings": "Definicoes novas"\n}\n')
+        self.commit("a european portuguese string, marked by hand")
+        folder = self.root / "approved-pt-br"
+        folder.mkdir(exist_ok=True)
+        (folder / "pt_BR.json").write_text('{\n  "Settings": "Definicoes novas"\n}\n', encoding="utf-8")
+        code, out, _ = self.guard("--approved-launcher", str(folder))
+        self.assertEqual(code, 1)
+        self.assertIn("not in this run's approved export", out)
+
+    def test_an_nb_approved_export_carries_launcher_no(self):
+        """The importer accepts nb exports as Norwegian; the guard must find them too."""
+        self.write(f"{LLANG}/en.json", '{\n  "Settings": "Settings"\n}\n')
+        self.write(f"{LLANG}/no.json", '{\n  "Settings": "Innstillinger"\n}\n')
+        self.write(f"{LREVIEW}/no.json", '{\n  "Settings": "Innstillinger"\n}\n')
+        self.base = self.commit("launcher no base")
+        self.write(f"{LLANG}/no.json", '{\n  "Settings": "Innstillinger nye"\n}\n')
+        self.write(f"{LREVIEW}/no.json", '{\n  "Settings": "Innstillinger nye"\n}\n')
+        self.commit("a proofread norwegian string")
+        folder = self.root / "approved-nb"
+        folder.mkdir(exist_ok=True)
+        (folder / "nb_NO.json").write_text('{\n  "Settings": "Innstillinger nye"\n}\n', encoding="utf-8")
+        code, out, _ = self.guard("--approved-launcher", str(folder))
         self.assertEqual(code, 0, out)
 if __name__ == "__main__":
     unittest.main()
