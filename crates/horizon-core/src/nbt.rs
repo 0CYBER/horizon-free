@@ -289,11 +289,15 @@ impl Default for Limits {
     }
 }
 impl Limits {
-    /// Vanilla's bounded network NBT policy, including the minimum per-tag heap charge.
+    /// Vanilla's bounded network NBT policy (`NbtAccounter.defaultQuota()`), read with
+    /// [`read_network_accounted`] under [`NETWORK_NBT_QUOTA`]. That quota is vanilla's bound;
+    /// neither cap here refuses a tag within it. A tag takes at most 1.5 input bytes per
+    /// accounted byte (a modified UTF-8 char takes up to three and is charged two; every other
+    /// input byte is charged at least one), and every tag is charged at least 8 bytes.
     pub const fn network() -> Self {
         Self {
-            max_bytes: 2_097_152,
-            max_nodes: 2_097_152 / 8,
+            max_bytes: NETWORK_NBT_QUOTA as usize / 2 * 3,
+            max_nodes: NETWORK_NBT_QUOTA as usize / 8,
             max_depth: 512,
         }
     }
@@ -950,12 +954,32 @@ pub fn read_named_streaming(
 
 /// Read a network root (type and payload, without the file name field).
 pub fn read_network(bytes: &[u8], limits: Limits) -> Result<(Tag, usize), Error> {
+    read_network_heap(bytes, limits, None)
+}
+
+/// [`read_network`] under an `NbtAccounter` heap quota of `quota` accounted bytes (vanilla's
+/// `NbtAccounter.accountBytes` charges, not encoded bytes): `FriendlyByteBuf.readNbt` with
+/// `new NbtAccounter(quota, ..)`. A tag charged past it is refused.
+pub fn read_network_accounted(
+    bytes: &[u8],
+    limits: Limits,
+    quota: u64,
+) -> Result<(Tag, usize), Error> {
+    read_network_heap(bytes, limits, Some((0, quota)))
+}
+
+/// `NbtIo.readAnyTag`, charging `heap` as its `NbtAccounter` does when it is set.
+fn read_network_heap(
+    bytes: &[u8],
+    limits: Limits,
+    heap: Option<(u64, u64)>,
+) -> Result<(Tag, usize), Error> {
     let mut reader = Reader {
         bytes,
         offset: 0,
         limits,
         nodes: 0,
-        heap: None,
+        heap,
         stream: None,
         bounded: None,
         strict: false,
@@ -1220,7 +1244,8 @@ pub fn validate_component_value(value: &Tag) -> Result<(), String> {
         },
     )
     .map_err(|error| format!("NBT: {error}"))?;
-    read_network(&bytes, network).map_err(|error| format!("NBT: {error}"))?;
+    read_network_accounted(&bytes, network, NETWORK_NBT_QUOTA)
+        .map_err(|error| format!("NBT: {error}"))?;
     let limits = Limits {
         max_bytes: network.max_bytes + 2,
         ..Limits::default()
@@ -1320,23 +1345,15 @@ impl Tag {
     /// bytes. Container nesting is limited to 512. End represents vanilla null.
     /// Malformed input, quota exhaustion and excessive depth return an Error.
     pub fn from_network_bytes(bytes: &[u8], quota: Option<u64>) -> Result<(Self, usize), Error> {
-        let mut reader = Reader {
+        read_network_accounted(
             bytes,
-            offset: 0,
-            limits: Limits {
+            Limits {
                 max_bytes: usize::MAX,
                 max_nodes: usize::MAX,
                 max_depth: 512,
             },
-            nodes: 0,
-            heap: Some((0, quota.unwrap_or(NETWORK_NBT_QUOTA))),
-            stream: None,
-            bounded: None,
-            strict: false,
-            entering: 0,
-            rejected: 0,
-        };
-        read_network_with_reader(&mut reader)
+            quota.unwrap_or(NETWORK_NBT_QUOTA),
+        )
     }
 }
 

@@ -5,17 +5,18 @@ use crate::{Error, Result};
 use horizon_core::{nbt, nbt::Tag};
 use std::marker::PhantomData;
 
-/// Vanilla's default NBT quota for network tags (NbtAccounter.defaultQuota).
-pub const NBT_QUOTA: usize = nbt::Limits::network().max_bytes;
+/// Vanilla's default NBT quota for network tags (NbtAccounter.defaultQuota), in accounted
+/// (`NbtAccounter.accountBytes`) bytes, not encoded ones.
+pub const NBT_QUOTA: usize = nbt::NETWORK_NBT_QUOTA as usize;
 /// The most tags one network NBT value can hold within [`NBT_QUOTA`], using
 /// vanilla's minimum eight-byte per-tag heap charge.
 pub const NBT_MAX_TAGS: usize = nbt::Limits::network().max_nodes;
 
-/// Whether a peer can read `tag` as network NBT: written within [`NBT_QUOTA`], then read back by
-/// [`Reader::nbt`] under the receiver's own limits (`NbtAccounter.defaultQuota` and its tag count).
+/// Whether a peer can read `tag` as network NBT: written within the network byte cap, then read
+/// back as the receiver reads it ([`Nbt`], under `NbtAccounter.defaultQuota`).
 pub fn check_network_nbt(tag: &Tag) -> Result<()> {
     let limits = nbt::Limits {
-        max_bytes: NBT_QUOTA,
+        max_bytes: nbt::Limits::network().max_bytes,
         ..nbt::Limits::default()
     };
     let bytes = nbt::write_network(tag, limits).map_err(|e| Error::new(format!("NBT: {e}")))?;
@@ -291,24 +292,38 @@ impl<'a> Reader<'a> {
     pub fn uuid(&mut self) -> Result<u128> {
         Ok(u128::from_be_bytes(self.array()?))
     }
-    /// A network NBT tag (NbtIo.readAnyTag without a root name); `End` means none.
+    /// A network NBT tag (NbtIo.readAnyTag without a root name); `End` means none. Read under
+    /// `NbtAccounter.defaultQuota()` (`ByteBufCodecs.TAG`, `FriendlyByteBuf.readNbt`).
     pub fn nbt(&mut self) -> Result<Tag> {
-        self.nbt_within(nbt::Limits::network())
+        self.nbt_accounted(nbt::Limits::network(), nbt::NETWORK_NBT_QUOTA)
     }
     /// A trusted network NBT tag: vanilla's `unlimitedHeap` codecs
     /// (`ByteBufCodecs.TRUSTED_TAG`/`TRUSTED_COMPOUND_TAG`,
     /// `ComponentSerialization.TRUSTED_*`, `Dialog` trusted codecs). Depth
-    /// stays 512 and the packet heap charge in [`Self::nbt_within`] still
+    /// stays 512 and the packet heap charge every NBT read makes still
     /// bounds the decoded value; everything else is bounded only by the
     /// bytes actually received.
     pub fn nbt_trusted(&mut self) -> Result<Tag> {
         self.nbt_within(nbt::Limits::network_trusted())
     }
-    /// [`Self::nbt`] within `limits`, for a codec whose writer uses the same ones.
+    /// [`Self::nbt`] within `limits` and no heap quota, for a codec whose writer uses the same
+    /// limits.
     pub fn nbt_within(&mut self, limits: nbt::Limits) -> Result<Tag> {
-        let (tag, used) = nbt::read_network(&self.data[self.pos..], limits)
-            .map_err(|e| Error::new(format!("NBT: {e}")))?;
-        // One tag is bounded by `limits`; this keeps a list of them within the packet's.
+        self.nbt_read(limits, None)
+    }
+    /// [`Self::nbt`] within `limits` and a heap quota of `quota` accounted bytes
+    /// (`FriendlyByteBuf.readNbt(input, new NbtAccounter(quota, ..))`).
+    pub fn nbt_accounted(&mut self, limits: nbt::Limits, quota: u64) -> Result<Tag> {
+        self.nbt_read(limits, Some(quota))
+    }
+    fn nbt_read(&mut self, limits: nbt::Limits, quota: Option<u64>) -> Result<Tag> {
+        let bytes = &self.data[self.pos..];
+        let (tag, used) = match quota {
+            Some(quota) => nbt::read_network_accounted(bytes, limits, quota),
+            None => nbt::read_network(bytes, limits),
+        }
+        .map_err(|e| Error::new(format!("NBT: {e}")))?;
+        // One tag is bounded by its limits; this keeps a list of them within the packet's.
         self.charge(crate::retained::OwnedHeap::owned_heap_bytes(&tag))?;
         self.pos += used;
         Ok(tag)
@@ -960,34 +975,51 @@ mod tests {
         );
     }
 
-    /// A network NBT list of `n` byte tags: one root list plus `n` elements.
-    fn byte_list(n: usize) -> Vec<u8> {
-        let mut data = vec![9, 1];
+    /// A network NBT root list of `n` empty compounds.
+    fn empty_compounds(n: usize) -> Vec<u8> {
+        let mut data = vec![9, 10];
         data.extend_from_slice(&(n as i32).to_be_bytes());
-        data.resize(data.len() + n, 7);
+        data.resize(data.len() + n, 0);
         data
     }
 
     #[test]
-    fn network_nbt_holds_no_more_tags_than_vanillas_quota_admits() {
-        // Vanilla charges each tag at least 8 bytes of its 2 MiB quota (EndTag's size; a byte in a
-        // list costs it 13), so it refuses any value with more than 262,144 tags: refused here too,
-        // whatever few bytes they take.
-        assert_eq!(NBT_MAX_TAGS, 262_144);
-        let fits = byte_list(NBT_MAX_TAGS - 1);
+    fn network_nbt_is_refused_past_vanillas_accounted_quota() {
+        // NbtAccounter.defaultQuota (2,097,152): a list charges 36 plus 4 per element and an
+        // empty compound 48, so n of them cost 36 + 52n. 40,329 cost 2,097,144 and vanilla reads
+        // them; 40,330 cost 2,097,196 and vanilla refuses them, though they are only 40 KB.
+        let fits = empty_compounds(40_329);
         let mut r = Reader::new(&fits);
         match r.nbt().unwrap() {
-            Tag::List(values) => assert_eq!(values.len(), NBT_MAX_TAGS - 1),
+            Tag::List(values) => assert_eq!(values.len(), 40_329),
             other => panic!("{other:?}"),
         }
         assert_eq!(r.remaining(), 0);
-        let over = byte_list(NBT_MAX_TAGS);
-        assert!(
-            over.len() < NBT_QUOTA / 4,
-            "a few hundred KB, far under the byte quota"
-        );
-        let refused = Reader::new(&over).nbt().unwrap_err().to_string();
-        assert!(refused.contains("node limit"), "{refused}");
+        let refused = Reader::new(&empty_compounds(40_330))
+            .nbt()
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("heap quota"), "{refused}");
+    }
+
+    #[test]
+    fn network_nbt_quota_counts_string_chars_not_encoded_bytes() {
+        // 40 strings of 21,845 CJK chars: 2,621,486 bytes on the wire (three per char), but
+        // 36 + 40 * (4 + 36 + 2 * 21,845) = 1,749,236 accounted bytes, which vanilla reads.
+        let mut bytes = vec![9, 8, 0, 0, 0, 40];
+        for _ in 0..40 {
+            bytes.extend_from_slice(&65_535u16.to_be_bytes());
+            for _ in 0..21_845 {
+                bytes.extend_from_slice("\u{4e2d}".as_bytes());
+            }
+        }
+        assert_eq!(bytes.len(), 2_621_486);
+        let mut r = Reader::new(&bytes);
+        match r.nbt().unwrap() {
+            Tag::List(values) => assert_eq!(values.len(), 40),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(r.remaining(), 0);
     }
 
     #[test]

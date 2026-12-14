@@ -124,12 +124,17 @@ packet!(
     CustomClickAction { id: String => Ident, payload: Option<Tag> => ClickPayload }
 );
 /// ServerboundCustomClickActionPacket.UNTRUSTED_TAG_CODEC: an optional tag
-/// (`End` when there is none) behind its length, 65536 bytes at most.
+/// (`End` when there is none) behind its length, 65536 bytes at most, read
+/// with `new NbtAccounter(32768, 16)`.
 pub struct ClickPayload;
 impl Codec<Option<Tag>> for ClickPayload {
     fn read(r: &mut Reader) -> Result<Option<Tag>> {
         let n = r.count(65536)?;
-        let tag = Reader::new(r.bytes(n)?).nbt()?;
+        let limits = horizon_core::nbt::Limits {
+            max_depth: 16,
+            ..horizon_core::nbt::Limits::network()
+        };
+        let tag = r.within(n, |r| r.nbt_accounted(limits, 32768))?;
         Ok((tag != Tag::End).then_some(tag))
     }
     fn write(v: &Option<Tag>, w: &mut Writer) {
@@ -305,6 +310,37 @@ impl crate::retained::OwnedHeap for ClientInformation {
 mod tests {
     use super::*;
     use crate::packets::round_trip;
+
+    /// A click payload of `tag`'s network bytes behind their length.
+    fn click_payload(tag: &[u8]) -> Result<Option<Tag>> {
+        let mut w = Writer::new();
+        w.varint(tag.len() as i32);
+        w.bytes(tag);
+        ClickPayload::read(&mut Reader::new(&w.data))
+    }
+
+    #[test]
+    fn click_payload_is_read_under_vanillas_small_untrusted_accounter() {
+        // ServerboundCustomClickActionPacket.UNTRUSTED_TAG_CODEC: NbtAccounter(32768, 16).
+        // `levels` compounds nested in one another: 16 fit the depth, 17 do not.
+        let nested = |levels: usize| {
+            let mut bytes = vec![10];
+            bytes.extend((1..levels).flat_map(|_| [10, 0, 0]));
+            bytes.extend(std::iter::repeat_n(0, levels));
+            bytes
+        };
+        assert!(click_payload(&nested(16)).unwrap().is_some());
+        assert!(click_payload(&nested(17)).is_err());
+        // A byte array is charged 24 plus its length: 32,744 bytes fill the quota exactly.
+        let bytes = |len: usize| {
+            let mut bytes = vec![7];
+            bytes.extend_from_slice(&(len as i32).to_be_bytes());
+            bytes.resize(bytes.len() + len, 1);
+            bytes
+        };
+        assert!(click_payload(&bytes(32_744)).unwrap().is_some());
+        assert!(click_payload(&bytes(32_745)).is_err());
+    }
 
     #[test]
     fn configuration_round_trips() {

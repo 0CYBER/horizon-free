@@ -70,7 +70,7 @@ impl Game<'_> {
                 // network limits, is not written (an End tag goes out instead).
                 // What is written must also be read by the client under vanilla's heap quota (2 MiB of
                 // `NbtAccounter` bytes): the written bytes are read back with `from_network_bytes(.., None)`,
-                // which accounts the heap (the reader inside `check_network_nbt` does not).
+                // which accounts the heap.
                 if tags.iter().any(|tag| {
                     horizon_core::nbt::write_network(tag, horizon_core::nbt::Limits::network())
                         .ok()
