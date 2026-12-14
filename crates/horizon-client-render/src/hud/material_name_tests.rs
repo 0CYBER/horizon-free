@@ -30,7 +30,15 @@ fn ordinary_suffix_names_are_packed_beside_their_base() {
         "entity/figure_n",
     ];
     let root = source(&names);
-    let atlas = HudAtlas::pack(&root, &root, &["gui", "entity"], false, false).unwrap();
+    let atlas = HudAtlas::pack(
+        &root,
+        &root,
+        &["gui", "entity"],
+        false,
+        false,
+        Some(MAX_ATLAS_SIZE),
+    )
+    .unwrap();
     for name in names {
         assert!(atlas.sprites.contains_key(name), "missing sprite {name}");
     }

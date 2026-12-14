@@ -17,7 +17,15 @@ fn a_32x_pack_texture_keeps_the_default_sprite_size() {
     .into_iter()
     .collect();
     let root = ResourceSource::layered(overlay, defaults.clone());
-    let atlas = HudAtlas::pack(&root, &defaults, &["item"], false, false).unwrap();
+    let atlas = HudAtlas::pack(
+        &root,
+        &defaults,
+        &["item"],
+        false,
+        false,
+        Some(MAX_ATLAS_SIZE),
+    )
+    .unwrap();
     let rect = atlas.sprites["item/test"];
     let (tw, th) = rect.texels((atlas.width, atlas.height));
     assert_eq!(
@@ -47,7 +55,8 @@ fn a_pack_over_its_own_defaults_keeps_the_default_sprite_size() {
     .into_iter()
     .collect();
     let root = ResourceSource::layered(overlay, base);
-    let atlas = HudAtlas::pack(&root, &root, &["item"], false, false).unwrap();
+    let atlas =
+        HudAtlas::pack(&root, &root, &["item"], false, false, Some(MAX_ATLAS_SIZE)).unwrap();
     let rect = atlas.sprites["item/test"];
     assert_eq!(
         (rect.w, rect.h),
