@@ -55,6 +55,9 @@ impl LevelAccess for RainView<'_> {
     fn block_state(&self, pos: BlockPos) -> BlockStateId {
         self.world.block(pos.x, pos.y, pos.z)
     }
+    fn cardinal_blocks(&self, pos: BlockPos) -> [BlockStateId; 6] {
+        self.world.cardinal_blocks(pos.x, pos.y, pos.z)
+    }
     fn set_raw(&mut self, _pos: BlockPos, _state: BlockStateId) -> Option<BlockStateId> {
         None
     }

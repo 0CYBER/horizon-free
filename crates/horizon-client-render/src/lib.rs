@@ -174,6 +174,8 @@ pub mod vault;
 pub mod weather;
 pub mod widgets;
 pub mod world;
+#[cfg(test)]
+mod world_cardinal_tests;
 pub mod worldborder;
 pub use horizon_assets::zip;
 pub use horizon_client_core::Result;

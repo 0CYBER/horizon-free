@@ -918,6 +918,9 @@ impl LevelAccess for GameLevel<'_> {
     fn block_state(&self, pos: BlockPos) -> BlockStateId {
         self.world.block(pos.x, pos.y, pos.z)
     }
+    fn cardinal_blocks(&self, pos: BlockPos) -> [BlockStateId; 6] {
+        self.world.cardinal_blocks(pos.x, pos.y, pos.z)
+    }
     fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId> {
         // `Level.setBlock`: a server level of the Debug preset never changes.
         if self.debug && !self.client_side {

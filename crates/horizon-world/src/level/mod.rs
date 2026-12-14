@@ -493,12 +493,10 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         vanilla
     }
-
     /// `WorldBorder.isWithinBounds(BlockPos)` for block movement.
     fn within_world_border(&self, _pos: BlockPos) -> bool {
         true
     }
-
     /// Whether a hopper may pick up this dropped item stack. The default allows.
     fn allow_hopper_pickup_item(&self, _pos: BlockPos, _item: &str, _count: u32) -> bool {
         true
@@ -978,6 +976,10 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn before_smoke_source(&self, _state: BlockStateId, _smoke: &mut Option<bool>) {}
     /// `getBlockState`. Unloaded or out-of-bounds positions read as air.
     fn block_state(&self, pos: BlockPos) -> BlockStateId;
+    /// The six cardinal neighbour block states of `pos` in [`Direction::ALL`] order.
+    fn cardinal_blocks(&self, pos: BlockPos) -> [BlockStateId; 6] {
+        Direction::ALL.map(|d| self.block_state(update::rel(pos, d)))
+    }
     /// Storage write (`LevelChunkSection.setBlockState`). Returns the previous
     /// state, or None when nothing could be stored (unloaded chunk).
     fn set_raw(&mut self, pos: BlockPos, state: BlockStateId) -> Option<BlockStateId>;
@@ -2215,8 +2217,6 @@ mod dimension_key_tests {
         assert_eq!(vanilla_sea_level(custom), 63);
     }
 }
-
 #[cfg(test)]
 mod block_entity_neighbor_tests;
-
 mod piston_reactions;

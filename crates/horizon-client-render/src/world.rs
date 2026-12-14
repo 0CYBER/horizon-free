@@ -740,6 +740,57 @@ impl World {
             None => self.air,
         }
     }
+    /// The six cardinal neighbours of `(x, y, z)` in [`horizon_core::geometry::Direction::ALL`]
+    /// order (`Down, Up, North, South, West, East`). Interior cells resolve with a single chunk
+    /// and section lookup (and an instant uniform-section fast path).
+    #[inline]
+    pub fn cardinal_blocks(&self, x: i32, y: i32, z: i32) -> [BlockStateId; 6] {
+        let lx = x & 15;
+        let lz = z & 15;
+        if (1..=14).contains(&lx) && (1..=14).contains(&lz) {
+            let Some(chunk) = self.chunks.get_chunk(x >> 4, z >> 4) else {
+                return [self.air; 6];
+            };
+            let rel_y = y.wrapping_sub(chunk.min_y());
+            let ly = rel_y & 15;
+            if (1..=14).contains(&ly) && (chunk.min_y() & 15) == 0 {
+                let s = (rel_y as u32 >> 4) as usize;
+                return match chunk.sections.get(s) {
+                    Some(section) if section.blocks.bits() == 0 => {
+                        [BlockStateId(section.get(0)); 6]
+                    }
+                    Some(section) => {
+                        let base = (ly << 8 | lz << 4 | lx) as usize;
+                        [
+                            BlockStateId(section.get(base - 256)),
+                            BlockStateId(section.get(base + 256)),
+                            BlockStateId(section.get(base - 16)),
+                            BlockStateId(section.get(base + 16)),
+                            BlockStateId(section.get(base - 1)),
+                            BlockStateId(section.get(base + 1)),
+                        ]
+                    }
+                    None => [BlockStateId(0); 6],
+                };
+            }
+            return [
+                chunk.block(lx, y - 1, lz),
+                chunk.block(lx, y + 1, lz),
+                chunk.block(lx, y, lz - 1),
+                chunk.block(lx, y, lz + 1),
+                chunk.block(lx - 1, y, lz),
+                chunk.block(lx + 1, y, lz),
+            ];
+        }
+        [
+            self.block(x, y - 1, z),
+            self.block(x, y + 1, z),
+            self.block(x, y, z - 1),
+            self.block(x, y, z + 1),
+            self.block(x - 1, y, z),
+            self.block(x + 1, y, z),
+        ]
+    }
     /// What a reader that looked at the blocks of the box `lo..=hi` (block coordinates) keeps to
     /// know later that none of them was written: the identity and write count of each block
     /// container the box reaches, and which chunk columns it found missing. `None` when the box

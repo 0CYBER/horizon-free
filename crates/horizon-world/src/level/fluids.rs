@@ -52,16 +52,28 @@ struct SpreadContext {
     origin: BlockPos,
     states: [Option<BlockStateId>; SPREAD_CELLS],
     holes: [Option<bool>; SPREAD_CELLS],
+    visited: [u8; SPREAD_CELLS],
+    memoize: bool,
 }
 const SPREAD_REACH: i32 = 5;
 const SPREAD_SIDE: i32 = 2 * SPREAD_REACH + 1;
 const SPREAD_CELLS: usize = (SPREAD_SIDE * SPREAD_SIDE) as usize;
 impl SpreadContext {
-    fn new(origin: BlockPos) -> Self {
+    fn new(origin: BlockPos, memoize: bool) -> Self {
         Self {
             origin,
             states: [None; SPREAD_CELLS],
             holes: [None; SPREAD_CELLS],
+            visited: [u8::MAX; SPREAD_CELLS],
+            memoize,
+        }
+    }
+    fn reset_visited(&mut self, start: BlockPos) {
+        if self.memoize {
+            self.visited.fill(u8::MAX);
+            if let Some(idx) = self.index(start) {
+                self.visited[idx] = 0;
+            }
         }
     }
     fn index(&self, pos: BlockPos) -> Option<usize> {
@@ -592,8 +604,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         from: Direction,
         state: BlockStateId,
         context: &mut SpreadContext,
+        limit: i32,
     ) -> i32 {
-        let mut lowest = 1000;
+        let mut lowest = limit;
+        if pass >= lowest {
+            return lowest;
+        }
         for direction in HORIZONTAL {
             if direction == from {
                 continue;
@@ -605,7 +621,16 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 if self.context_is_hole(kind, context, test_pos) {
                     return pass;
                 }
-                if pass < self.slope_find_distance(kind, test_pos) {
+                if pass + 1 < lowest && pass < self.slope_find_distance(kind, test_pos) {
+                    if context.memoize
+                        && let Some(idx) = context.index(test_pos)
+                    {
+                        let depth = pass as u8;
+                        if context.visited[idx] <= depth {
+                            continue;
+                        }
+                        context.visited[idx] = depth;
+                    }
                     let distance = self.slope_distance(
                         kind,
                         test_pos,
@@ -613,6 +638,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                         direction.opposite(),
                         test_state,
                         context,
+                        lowest,
                     );
                     lowest = lowest.min(distance);
                 }
@@ -630,6 +656,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let mut lowest = 1000;
         let mut result: Vec<(Direction, FluidState)> = Vec::new();
         let mut context: Option<SpreadContext> = None;
+        let memoize = kind.mod_fluid().is_none();
         for direction in HORIZONTAL {
             let test_pos = rel(pos, direction);
             let test_state = self.state(test_pos);
@@ -641,11 +668,23 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             if !self.can_hold_specific_fluid(test_state, new_fluid.kind()) {
                 continue;
             }
-            let context = context.get_or_insert_with(|| SpreadContext::new(pos));
+            let context = context.get_or_insert_with(|| SpreadContext::new(pos, memoize));
             let distance = if self.context_is_hole(kind, context, test_pos) {
                 0
+            } else if lowest == 0 {
+                1
             } else {
-                self.slope_distance(kind, test_pos, 1, direction.opposite(), test_state, context)
+                let limit = (lowest + 1).min(1000);
+                context.reset_visited(test_pos);
+                self.slope_distance(
+                    kind,
+                    test_pos,
+                    1,
+                    direction.opposite(),
+                    test_state,
+                    context,
+                    limit,
+                )
             };
             if distance < lowest {
                 result.clear();

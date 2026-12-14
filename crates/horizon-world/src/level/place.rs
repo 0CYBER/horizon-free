@@ -1091,9 +1091,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             Class::Leaves => {
                 let state = wl(table.set_bool(default, p.persistent, true));
                 let mut distance = 7;
-                for direction in Direction::ALL {
-                    distance =
-                        distance.min(self.leaf_distance_at(self.rel_state(pos, direction)) + 1);
+                for neighbour in self.level.cardinal_blocks(pos) {
+                    distance = distance.min(self.leaf_distance_at(neighbour) + 1);
                     if distance == 1 {
                         break;
                     }

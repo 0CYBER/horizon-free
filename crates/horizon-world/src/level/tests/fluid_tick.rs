@@ -23,6 +23,62 @@ fn water_spreads_on_a_floor() {
     assert_eq!(w.get(BlockPos::new(8, 1, 0)), w.b().air());
     // Diagonals follow Manhattan distance.
     assert_eq!(w.prop(BlockPos::new(2, 1, 2), "level"), "4");
+
+    // Slope search: tied adjacent holes (distance 0) on North and East prune other directions.
+    {
+        let mut w = world!();
+        w.floor(0, 8, "stone");
+        let air = w.b().air();
+        w.put(BlockPos::new(0, 0, -1), air);
+        w.put(BlockPos::new(1, 0, 0), air);
+        w.set(BlockPos::new(0, 1, 0), w.id("water", &[]));
+        for _ in 0..10 {
+            w.tick();
+        }
+        assert_eq!(w.name(BlockPos::new(0, 1, -1)), "minecraft:water");
+        assert_eq!(w.name(BlockPos::new(1, 1, 0)), "minecraft:water");
+        assert_eq!(w.get(BlockPos::new(0, 1, 1)), air);
+        assert_eq!(w.get(BlockPos::new(-1, 1, 0)), air);
+    }
+
+    // Slope search: tied distance-2 holes (straight East and multi-path North-West) beat a
+    // farther distance-3 South hole.
+    {
+        let mut w = world!();
+        w.floor(0, 8, "stone");
+        let air = w.b().air();
+        let stone = w.id("stone", &[]);
+        w.put(BlockPos::new(3, 0, 0), air);
+        w.put(BlockPos::new(-1, 1, 0), stone);
+        w.put(BlockPos::new(-1, 0, -2), air);
+        w.put(BlockPos::new(0, 0, 4), air);
+        w.set(BlockPos::new(0, 1, 0), w.id("water", &[]));
+        for _ in 0..6 {
+            w.tick();
+        }
+        assert_eq!(w.name(BlockPos::new(1, 1, 0)), "minecraft:water");
+        assert_eq!(w.name(BlockPos::new(0, 1, -1)), "minecraft:water");
+        assert_eq!(w.get(BlockPos::new(0, 1, 1)), air);
+    }
+
+    // Slope search: distance-4 detour around an obstacle still directs flow North only.
+    {
+        let mut w = world!();
+        w.floor(0, 8, "stone");
+        let air = w.b().air();
+        let stone = w.id("stone", &[]);
+        w.put(BlockPos::new(1, 1, -1), stone);
+        w.put(BlockPos::new(2, 1, 0), stone);
+        w.put(BlockPos::new(1, 1, 0), stone);
+        w.put(BlockPos::new(2, 0, -1), air);
+        w.set(BlockPos::new(0, 1, 0), w.id("water", &[]));
+        for _ in 0..6 {
+            w.tick();
+        }
+        assert_eq!(w.name(BlockPos::new(0, 1, -1)), "minecraft:water");
+        assert_eq!(w.get(BlockPos::new(0, 1, 1)), air);
+        assert_eq!(w.get(BlockPos::new(-1, 1, 0)), air);
+    }
 }
 
 #[test]

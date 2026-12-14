@@ -645,8 +645,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     fn leaves_update_distance(&self, state: BlockStateId, pos: BlockPos) -> BlockStateId {
         let mut distance = 7;
-        for direction in Direction::ALL {
-            distance = distance.min(self.leaf_distance_at(self.rel_state(pos, direction)) + 1);
+        for neighbour in self.level.cardinal_blocks(pos) {
+            distance = distance.min(self.leaf_distance_at(neighbour) + 1);
             if distance == 1 {
                 break;
             }
