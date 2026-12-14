@@ -129,8 +129,10 @@ fn general_tree_loads_joins_and_saves_one_record() {
     });
 }
 
-/// `noSave`: instances load and live like any other, but produce zero
-/// persisted records.
+/// `noSave` and `entity_set_saved`: a `noSave` type always produces zero
+/// persisted records; marking a saveable general-entity root unsaved drops
+/// the root and its passenger tree from later snapshots until restored, and
+/// marking only a rider omits that rider from its root's `Passengers`.
 #[test]
 #[ignore = "daily"]
 fn no_save_type_writes_zero_records() {
@@ -144,6 +146,50 @@ fn no_save_type_writes_zero_records() {
         .unwrap();
         assert_eq!(game.resident_entities.general.rows.len(), 1);
         assert!(saved_chunk(game, (0, 0)).is_empty());
+
+        let rider_tag = record_tag("mymod:robot", [9, 9, 9, 9], b"rider", Vec::new());
+        let root_tag = record_tag("mymod:robot", [1, 2, 3, 4], b"root", vec![rider_tag]);
+        game.load_listed("mymod:robot", None, None, root_tag)
+            .unwrap();
+        let ghost_id = game.resident_entities.general.rows[0].id;
+        let root_id = game.resident_entities.general.rows[1].id;
+        let rider_id = game.resident_entities.general.rows[2].id;
+        let ghost = game.entity(ghost_id).expect("ghost handle");
+        let root = game.entity(root_id).expect("root handle");
+        let rider = game.entity(rider_id).expect("rider handle");
+
+        // Unsaved root excludes the whole tree while keeping rows live.
+        assert!(game.entity_set_saved(root, false));
+        assert_eq!(game.resident_entities.general.rows.len(), 3);
+        assert!(saved_chunk(game, (0, 0)).is_empty());
+
+        // Restoring the root and marking only the rider omits the rider alone.
+        assert!(game.entity_set_saved(root, true));
+        assert!(game.entity_set_saved(rider, false));
+        let saved = saved_chunk(game, (0, 0));
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            saved[0].get(format::UUID),
+            Some(&Tag::IntArray(vec![1, 2, 3, 4]))
+        );
+        assert!(saved[0].get(format::PASSENGERS).is_none());
+
+        // Clearing the flag on the rider brings the full tree back.
+        assert!(game.entity_set_saved(rider, true));
+        let saved = saved_chunk(game, (0, 0));
+        assert_eq!(saved.len(), 1);
+        let Tag::List(riders) = saved[0].get(format::PASSENGERS).unwrap() else {
+            panic!("the restored rider saves inside its root");
+        };
+        assert_eq!(riders.len(), 1);
+        assert_eq!(
+            riders[0].get(format::UUID),
+            Some(&Tag::IntArray(vec![9, 9, 9, 9]))
+        );
+
+        // `true` restores normal eligibility, never overriding a `noSave` type.
+        assert!(game.entity_set_saved(ghost, true));
+        assert_eq!(saved_chunk(game, (0, 0)).len(), 1);
     });
 }
 

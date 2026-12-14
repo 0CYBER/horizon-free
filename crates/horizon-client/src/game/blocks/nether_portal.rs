@@ -1714,7 +1714,7 @@ impl Game<'_> {
         Some((tag, state))
     }
 
-    fn send_through_portal(&mut self, id: u32, entry: BlockPos) {
+    pub(super) fn send_through_portal(&mut self, id: u32, entry: BlockPos) {
         let arrivals = self.portals.arrivals.len();
         // The entities that leave with it, whose spectators follow them
         // (`Entity.teleportSpectators` for each passenger and the vehicle):
@@ -1906,11 +1906,8 @@ impl Game<'_> {
                 let at = self.end_portal_exit(&plan);
                 // EndPortalBlock.getPortalDestination: PLACE_PORTAL_TICKET.
                 self.place_portal_ticket(Self::chunk_of(at));
-                let turn = end_portal_rotation(
-                    plan.end_entry,
-                    [yaw, pitch],
-                    self.level.world_spawn_angle,
-                );
+                let turn =
+                    end_portal_rotation(plan.end_entry, [yaw, pitch], self.level.world_spawn_angle);
                 (at, motion, turn)
             } else {
                 let exit =
@@ -2187,7 +2184,13 @@ impl Game<'_> {
         if !self.portals.dirty || self.remote.is_some() {
             return;
         }
-        let list = self.portals.arrivals.iter().map(arrival_tag).collect();
+        let list = self
+            .portals
+            .arrivals
+            .iter()
+            .filter(|a| !arrival_unsaved(a))
+            .map(arrival_tag)
+            .collect();
         let root = Tag::compound([("arrivals", Tag::List(list))]);
         if horizon_client::save::write_dat(&self.arrivals_path(), root).is_ok() {
             self.portals.dirty = false;
@@ -2195,7 +2198,10 @@ impl Game<'_> {
     }
 }
 
-impl Game<'_> {}
+fn arrival_unsaved(a: &Arrival) -> bool {
+    matches!(&a.transferred, Some(TransferredArrivalState::Entity(s)) if s.is_unsaved())
+        || matches!(&a.transferred, Some(TransferredArrivalState::VehicleTree(t)) if t.state.is_unsaved())
+}
 
 #[cfg(test)]
 mod tests {
@@ -2764,10 +2770,9 @@ mod tests {
         crate::game::native_guest_turn_tests::with_guests(|game| {
             game.build_registries();
             let entry = BlockPos::new(0, 64, 0);
-            game.world.chunks.insert(
-                (0, 0),
-                Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
-            );
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
             let portal = game
                 .pack
                 .assets
@@ -2922,13 +2927,7 @@ mod tests {
         let arrival = Arrival {
             tnt_used_portal: false,
             transferred: None,
-            plan: Plan::end_portal(
-                Dim::End,
-                Dim::End,
-                BlockPos::new(3, 64, -5),
-                0.9,
-                1.4,
-            ),
+            plan: Plan::end_portal(Dim::End, Dim::End, BlockPos::new(3, 64, -5), 0.9, 1.4),
             tag: tag.clone(),
         };
         let back = arrival_from_tag(&arrival_tag(&arrival)).unwrap();

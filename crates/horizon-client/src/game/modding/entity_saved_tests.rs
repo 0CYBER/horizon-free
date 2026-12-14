@@ -144,5 +144,43 @@ fn an_entity_kept_out_of_the_saves_stays_out_after_a_change_of_level() {
             .map(|(_, t)| t.len())
             .sum();
         assert_eq!(saved, 1);
+
+        // An unsaved waiting portal arrival stays live in memory without being written to the journal.
+        let dir = tempfile::tempdir().expect("temp world root");
+        game.world_root = dir.path().to_path_buf();
+        let nether = game.dim.id().to_owned();
+        let kept_id = game
+            .summon(&nether, "minecraft:pig", [1.5, 70.0, 1.5], Compound::new())
+            .expect("saved pig");
+        let transient_id = game
+            .summon(&nether, "minecraft:pig", [2.5, 70.0, 1.5], Compound::new())
+            .expect("transient pig");
+        let kept_uuid = game.uuid_for(kept_id);
+        let transient_uuid = game.uuid_for(transient_id);
+        let transient = game.entity(transient_id).expect("transient handle");
+        assert!(game.entity_set_saved(transient, false));
+
+        let portal = horizon_core::position::BlockPos::new(0, 64, 0);
+        game.send_through_portal(kept_id, portal);
+        game.send_through_portal(transient_id, portal);
+        assert!(game.arrival_pending(kept_uuid));
+        assert!(game.arrival_pending(transient_uuid));
+
+        game.save_portal_arrivals();
+        let journal = horizon_client::save::read_dat(
+            &game
+                .world_root
+                .join("data")
+                .join("horizon_portal_arrivals.dat"),
+        )
+        .expect("portal arrivals journal written");
+        let Some(horizon_core::nbt::Tag::List(entries)) = journal.get("arrivals") else {
+            panic!("expected arrivals list in journal");
+        };
+        assert_eq!(entries.len(), 1);
+        let entry_uuid = entries[0]
+            .get("entity")
+            .and_then(horizon_client::entity_nbt::uuid);
+        assert_eq!(entry_uuid, Some(kept_uuid));
     });
 }

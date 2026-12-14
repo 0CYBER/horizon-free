@@ -168,6 +168,11 @@ pub(super) struct TransferredEntityState {
 }
 
 impl TransferredEntityState {
+    /// Whether `entity_set_saved(_, false)` kept this entity out of world saves.
+    pub(in crate::game) fn is_unsaved(&self) -> bool {
+        self.unsaved
+    }
+
     /// Move the single accepted-hit owner onto a reconstructed living body.
     pub(in crate::game) fn restore_mob(&mut self, mob: &mut horizon_client::mobs::Mob) {
         if mob.health > 0.0 {

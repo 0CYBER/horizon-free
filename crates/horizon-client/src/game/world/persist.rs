@@ -291,7 +291,7 @@ pub(super) struct TransferredVehicleTree {
     source_id: u32,
     kind: VehicleTreeKind,
     name: String,
-    state: super::entity_initialization::TransferredEntityState,
+    pub(super) state: super::entity_initialization::TransferredEntityState,
     /// `None` is an unspawned saved slot, at exactly the same NBT child index.
     passengers: Vec<Option<TransferredVehicleTree>>,
 }
