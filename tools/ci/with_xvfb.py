@@ -9,6 +9,7 @@ import sys
 # desktop session uses.
 FIRST = 90
 TRIES = 20
+SHUTDOWN_TIMEOUT = 5
 
 
 def taken(number):
@@ -27,6 +28,15 @@ def taken(number):
         return False
 
 
+def stop(server):
+    server.terminate()
+    try:
+        server.wait(timeout=SHUTDOWN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        server.kill()
+        server.wait()
+
+
 def start(number):
     """Xvfb on display `number`, and the number once it reports ready; `None` where it exited
     first (another run took the display between the check and the start)."""
@@ -39,12 +49,11 @@ def start(number):
         )
         notify.close()
         if not select.select([ready], [], [], 30)[0]:
-            server.terminate()
-            server.wait()
+            stop(server)
             raise SystemExit("Xvfb did not report a ready display within 30 seconds")
         display = ready.readline().strip()
         if not display.isdigit():
-            server.wait()
+            stop(server)
             return server, None
         return server, display.decode("ascii")
 
@@ -67,8 +76,7 @@ def run(command):
             env.pop("XAUTHORITY", None)
             return subprocess.run(command, env=env).returncode
         finally:
-            server.terminate()
-            server.wait()
+            stop(server)
     raise SystemExit("Xvfb exited without reporting a ready display")
 
 

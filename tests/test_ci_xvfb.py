@@ -87,6 +87,29 @@ class XvfbTests(unittest.TestCase):
             self.assertNotEqual(asked.read_text(), f":{first}")
             self.assertEqual(result.stdout.strip(), asked.read_text())
 
+    def test_server_ignoring_termination_is_reaped_and_command_status_survives(self):
+        with tempfile.TemporaryDirectory() as directory:
+            server = Path(directory) / "Xvfb"
+            server.write_text(
+                f"#!{sys.executable}\n"
+                "import os, signal, sys\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "signal.alarm(15)\n"  # Bound the fixture's lifetime even if cleanup regresses.
+                "print(os.getpid(), flush=True)\n"
+                "fd = int(sys.argv[sys.argv.index('-displayfd') + 1])\n"
+                "os.write(fd, sys.argv[1][1:].encode() + b'\\n')\n"
+                "signal.pause()\n"
+            )
+            server.chmod(0o755)
+            result = subprocess.run(
+                [sys.executable, WRAPPER, sys.executable, "-c", "import sys; sys.exit(7)"],
+                env=dict(os.environ, PATH=directory + os.pathsep + os.environ["PATH"]),
+                text=True, capture_output=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, 7, result.stderr)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(result.stdout), 0)
+
     def test_failed_server_never_runs_the_command(self):
         with tempfile.TemporaryDirectory() as directory:
             server = Path(directory) / "Xvfb"
