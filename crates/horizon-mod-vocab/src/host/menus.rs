@@ -81,6 +81,14 @@ pub trait MenusBackend {
     /// Container id (0 for the player's inventory menu).
     #[access(WorldOnly)]
     fn menu_container_id(&self, menu: MenuRef) -> Option<i32>;
+    /// Side: both.
+    /// Synchronized state id (`AbstractContainerMenu.getStateId`): on a client, the state of
+    /// the last `ContainerSetContent` or `ContainerSetSlot` the server sent for this menu's
+    /// window (a sync for the inventory menu while another menu is open does not change the
+    /// open menu's value); on a server, the open menu's counter or the inventory menu's for
+    /// window 0. None for a stale, foreign or closed menu handle.
+    #[access(WorldOnly)]
+    fn menu_state_id(&self, menu: MenuRef) -> Option<i32>;
     /// Side: server.
     /// Registry menu type; the inventory menu has no MenuType in vanilla.
     /// The outer None means an unavailable menu.

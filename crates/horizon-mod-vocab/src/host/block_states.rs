@@ -213,6 +213,18 @@ pub trait BlockStatesBackend {
     #[access(Metadata)]
     fn block_state_friction(&self, state: BlockState) -> Option<f32>;
     /// Side: both.
+    /// `Block.getSpeedFactor()`: the horizontal movement multiplier of the state's block
+    /// (1.0 for most, 0.4 for soul sand and honey). Reads the block's declared movement
+    /// table without asking `block_speed_factor` parts. None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_speed_factor(&self, state: BlockState) -> Option<f32>;
+    /// Side: both.
+    /// `Block.getJumpFactor()`: the jump impulse multiplier of the state's block (1.0 for
+    /// most, 0.5 for honey). Reads the block's declared movement table without asking
+    /// `block_jump_factor` parts. None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_jump_factor(&self, state: BlockState) -> Option<f32>;
+    /// Side: both.
     /// `BlockState.isSolidRender()`: an opaque full cube that hides the faces beside it (stone
     /// yes; glass, leaves and single slabs no). None for an unknown state.
     #[access(Metadata)]

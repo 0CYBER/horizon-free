@@ -24,6 +24,10 @@ impl Game<'_> {
             .font
             .split_formatted(&text.resolved(), width as f32)
     }
+
+    pub(in crate::game) fn language_right_to_left(&self) -> bool {
+        horizon_client::lang::bidirectional()
+    }
 }
 
 #[cfg(test)]
@@ -189,6 +193,34 @@ mod tests {
                     .len(),
                 1
             );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_active_languages_direction_reads_outside_a_world() {
+        struct RtlPack;
+        impl horizon_client::lang::ResourceSource for RtlPack {
+            fn read(&self, path: &str) -> Option<Vec<u8>> {
+                (path == "pack.mcmeta").then(|| {
+                    br#"{"language":{"ar_sa":{"name":"Arabic","region":"Saudi Arabia","bidirectional":true}}}"#
+                        .to_vec()
+                })
+            }
+        }
+
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            assert!(game.remote.is_none());
+            let host: &dyn mod_api::ClientHost = game;
+            let _ltr = horizon_client::lang::isolate_publication(
+                horizon_client::lang::Language::of("en_us", []),
+            );
+            assert!(!host.language_right_to_left());
+
+            let _rtl = horizon_client::lang::isolate_publication(
+                horizon_client::lang::Language::load(&[&RtlPack], "ar_sa"),
+            );
+            assert!(host.language_right_to_left());
         });
     }
 }

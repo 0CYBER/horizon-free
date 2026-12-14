@@ -46,4 +46,12 @@ pub trait ClientTextClientHost {
     /// Available outside drawing on native and wasm alike.
     #[access(ClientSetup)]
     fn text_split(&self, text: &Text, width: i32) -> Result<Vec<Text>, TextFormError>;
+
+    /// Side: client.
+    /// `Language.isDefaultRightToLeft()` / `Font.isBidirectional()`: whether the client's
+    /// active language lays text right to left (from the language's `bidirectional` flag in
+    /// `pack.mcmeta`). Available outside a loaded world, including client setup, on native
+    /// and wasm.
+    #[access(ClientSetup)]
+    fn language_right_to_left(&self) -> bool;
 }

@@ -1,0 +1,7 @@
+ids = [
+    "handle:BlockStates::speed_factor",
+    "handle:BlockStates::jump_factor",
+    "handle:MenuRef::state_id",
+    "method:prelude::ClientTextClientHost::language_right_to_left",
+]
+why = "Additive mod API reads: BlockStates::speed_factor and jump_factor beside friction, MenuRef::state_id on both sides, and ClientTextClientHost::language_right_to_left outside a loaded world."

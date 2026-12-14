@@ -1,0 +1,2 @@
+horizon-client game::native_hanging_tests::a_frame_is_hidden_and_shown_through_its_handle lib daily resources
+horizon-client game::native_hooks::client_text::tests::the_active_languages_direction_reads_outside_a_world lib daily resources

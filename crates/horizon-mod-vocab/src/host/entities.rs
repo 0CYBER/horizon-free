@@ -626,8 +626,8 @@ pub trait EntitiesBackend {
     fn entity_tick_count(&self, entity: EntityRef) -> Option<i32>;
     /// Side: server.
     /// Whether the entity's model is hidden (`Entity.isInvisible`): the
-    /// invisibility effect on a player or a mob, a mob's or an armor stand's
-    /// flag.
+    /// invisibility effect on a player or a mob, a mob's, armor stand's,
+    /// item frame's or glow item frame's flag.
     #[access(WorldOnly)]
     fn entity_is_invisible(&self, entity: EntityRef) -> Option<bool>;
     /// Side: both.
@@ -1286,7 +1286,9 @@ pub trait EntitiesBackendMut {
     #[access(WorldOnly)]
     fn entity_set_portal_cooldown(&mut self, entity: EntityRef, ticks: i32) -> bool;
     /// Side: server.
-    /// Sets the entity's shared invisibility flag (`Entity.setInvisible`). Returns false for players and guests.
+    /// Sets the entity's shared invisibility flag (`Entity.setInvisible`) for
+    /// mobs, armor stands, item frames and glow item frames. Returns false for
+    /// players, guests and other kinds.
     #[access(WorldOnly)]
     fn entity_set_invisible(&mut self, entity: EntityRef, invisible: bool) -> bool;
     /// Side: server.

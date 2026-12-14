@@ -18,6 +18,23 @@ impl Game<'_> {
         self.pack.assets.registry.state(state)?;
         Some(self.res.facts().get(state).friction)
     }
+    /// `Block.getSpeedFactor()`. None for an unknown state.
+    pub(super) fn block_state_speed_factor(&self, state: BlockStateId) -> Option<f32> {
+        self.pack.assets.registry.state(state)?;
+        Some(
+            self.motion
+                .blocks
+                .get(state)
+                .ok()?
+                .coefficients
+                .speed_factor,
+        )
+    }
+    /// `Block.getJumpFactor()`. None for an unknown state.
+    pub(super) fn block_state_jump_factor(&self, state: BlockStateId) -> Option<f32> {
+        self.pack.assets.registry.state(state)?;
+        Some(self.motion.blocks.get(state).ok()?.coefficients.jump_factor)
+    }
     /// `BlockState.isSolidRender()`. None for an unknown state.
     pub(super) fn block_state_solid_render(&self, state: BlockStateId) -> Option<bool> {
         self.pack.assets.registry.state(state)?;
@@ -138,6 +155,13 @@ mod tests {
             assert_eq!(facts.light_emission(stone), Some(0));
             assert_eq!(facts.friction(ice), Some(0.98));
             assert_eq!(facts.friction(stone), Some(0.6));
+            let (soul_sand, honey) = (state("minecraft:soul_sand"), state("minecraft:honey_block"));
+            assert_eq!(facts.speed_factor(stone), Some(1.0));
+            assert_eq!(facts.speed_factor(soul_sand), Some(0.4));
+            assert_eq!(facts.speed_factor(honey), Some(0.4));
+            assert_eq!(facts.jump_factor(stone), Some(1.0));
+            assert_eq!(facts.jump_factor(soul_sand), Some(1.0));
+            assert_eq!(facts.jump_factor(honey), Some(0.5));
             assert_eq!(facts.is_solid_render(stone), Some(true));
             assert_eq!(facts.is_solid_render(glass), Some(false));
             assert_eq!(facts.is_fire(state("minecraft:fire")), Some(true));

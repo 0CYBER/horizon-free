@@ -12,6 +12,8 @@ A `BlockState` is an API-owned value pairing a `BlockKey` with a block-local can
 | `map_color(state) -> Option<u8>` | `BlockState.getMapColor`: the `MapColor.id` a map item colours a column by, 0 for none |
 | `light_emission(state) -> Option<u8>` | `BlockState.getLightEmission()`: glowstone 15 (a `dynamic_light` block's parts may answer otherwise at a position) |
 | `friction(state) -> Option<f32>` | `Block.getFriction()`: 0.6 for most, ice 0.98 |
+| `speed_factor(state) -> Option<f32>` | `Block.getSpeedFactor()`: 1.0 for most, 0.4 for soul sand and honey |
+| `jump_factor(state) -> Option<f32>` | `Block.getJumpFactor()`: 1.0 for most, 0.5 for honey |
 | `is_solid_render(state) -> Option<bool>` | `BlockState.isSolidRender()`: stone yes, glass no |
 | `is_fire(state) -> Option<bool>` | `BlockTags.FIRE`: `minecraft:fire` and `minecraft:soul_fire` yes, air no |
 | `requires_correct_tool(state) -> Option<bool>` | `BlockState.requiresCorrectToolForDrops()`: obsidian yes, dirt no |

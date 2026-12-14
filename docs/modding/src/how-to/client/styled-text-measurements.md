@@ -10,6 +10,7 @@ in client setup. Native and wasm mods use the same methods.
 | `text_split(&Text, i32)` | `Result<Vec<Text>, TextFormError>`: wrapped, styled lines. |
 | `text_string(&Text)` | `Result<String, TextFormError>`: resolved plain characters. |
 | `text_visual_order(&Text)` | `Result<Vec<VisualTextCharacter>, TextFormError>`: styled characters in display order. |
+| `language_right_to_left()` | `bool`: whether the active client language reads right to left (`Language.isDefaultRightToLeft()` / `Font.isBidirectional()`). |
 
 Construct an owned `Text` with its content, style and children. A bridge with a
 flat component representation can build a `TextForm` and call

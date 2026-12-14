@@ -272,6 +272,17 @@ impl Game<'_> {
         Some(menu.fields().window)
     }
 
+    /// Synchronized state id (`AbstractContainerMenu.getStateId`): the value the last content or
+    /// slot sync for this menu carried. None for a stale, foreign or closed menu handle.
+    pub(super) fn menu_state_id(&self, menu: MenuRef) -> Option<i32> {
+        if let Some(remote) = self.remote.as_ref() {
+            self.native_client_menu_name(menu)?;
+            return Some(remote.state_id_for(menu.fields().window));
+        }
+        let guest = self.native_menu_guest(menu)?;
+        Some(guest.menu.as_ref().map_or(guest.menu_state, |m| m.state))
+    }
+
     /// Registry menu type; the inventory menu has no MenuType in vanilla.
     /// The outer None means an unavailable menu.
     pub(super) fn menu_kind(&self, menu: MenuRef) -> Option<Option<String>> {
@@ -858,6 +869,12 @@ mod tests {
                 )
                 .unwrap();
             let menu = game.player_container_menu(player).unwrap();
+            let expected_state = game.lan.as_ref().unwrap().hub.guests[0]
+                .menu
+                .as_ref()
+                .unwrap()
+                .state;
+            assert_eq!(menu.state_id(game), Some(expected_state));
             assert_ne!(menu.container_id(game), Some(0));
             assert!(menu.close_container(game));
             let guest = &game.lan.as_ref().unwrap().hub.guests[0];
@@ -873,10 +890,13 @@ mod tests {
                 4,
                 "to the inventory, none lost or doubled"
             );
+            let inv_state = guest.menu_state;
+            assert_eq!(menu.state_id(game), None, "a closed menu reads None");
             assert!(!menu.close_container(game), "a stale menu is refused");
             // The player's own inventory menu is never closed.
             let inventory = game.player_container_menu(player).unwrap();
             assert_eq!(inventory.container_id(game), Some(0));
+            assert_eq!(inventory.state_id(game), Some(inv_state));
             assert!(!inventory.close_container(game));
         });
     }

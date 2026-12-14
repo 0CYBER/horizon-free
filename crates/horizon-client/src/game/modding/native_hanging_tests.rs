@@ -250,3 +250,61 @@ fn hanging_break_names_the_nether_it_happens_in() {
         });
     });
 }
+
+/// The shared flags byte (entry 0) the tracker holds for entity `id`.
+fn tracked_shared_flags(game: &mut super::Game<'_>, id: u32) -> Option<i8> {
+    use horizon_protocol::entity_data::Value;
+    let mut states = horizon_client::lan::entity::States::default();
+    game.lan_object_states(&mut states, false, 0);
+    let state = states
+        .as_slice()
+        .iter()
+        .find(|e| e.id == id as i32)
+        .expect("the hanging entity is tracked");
+    let entry = state
+        .meta
+        .iter()
+        .chain(&state.defaults)
+        .find(|m| m.0 == 0)?;
+    match entry.2 {
+        Value::Byte(flags) => Some(flags),
+        _ => None,
+    }
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_frame_is_hidden_and_shown_through_its_handle() {
+    super::native_guest_turn_tests::with_guests(|game| {
+        game.options.dedicated = Some(Vec::new());
+        with_hanging_in(game);
+        let frame = game.entity(FRAME).expect("the frame's handle");
+        let painting = game.entity(PAINTING).expect("the painting's handle");
+        let chunk = (
+            game.item_frames[0].pos[0] >> 4,
+            game.item_frames[0].pos[2] >> 4,
+        );
+        game.world.modified.clear();
+
+        assert_eq!(game.entity_is_invisible(frame), Some(false));
+        assert!(game.entity_set_invisible(frame, true));
+        assert_eq!(game.entity_is_invisible(frame), Some(true));
+        assert!(game.item_frames[0].invisible);
+        assert!(game.world.modified.contains(&chunk));
+        assert_eq!(
+            tracked_shared_flags(game, FRAME).map(|b| b & 0x20),
+            Some(0x20)
+        );
+
+        game.world.modified.clear();
+        assert!(game.entity_set_invisible(frame, false));
+        assert_eq!(game.entity_is_invisible(frame), Some(false));
+        assert!(!game.item_frames[0].invisible);
+        assert!(game.world.modified.contains(&chunk));
+        assert_eq!(tracked_shared_flags(game, FRAME).map(|b| b & 0x20), Some(0));
+
+        // Paintings do not store an invisibility flag.
+        assert_eq!(game.entity_is_invisible(painting), None);
+        assert!(!game.entity_set_invisible(painting, true));
+    });
+}
