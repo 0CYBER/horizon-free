@@ -41,11 +41,11 @@ impl Replay {
             Phase::Play => (play::CLIENT_INFORMATION, play::CUSTOM_PAYLOAD),
         };
         if id == info {
-            self.info = Some(payload.to_vec());
+            self.info = kept(payload);
         } else if id == custom {
             self.note_payload(payload);
         } else if phase == Phase::Play && id == play::CHAT_SESSION_UPDATE {
-            self.chat_session = Some(payload.to_vec());
+            self.chat_session = kept(payload);
         }
     }
 
@@ -54,7 +54,7 @@ impl Replay {
         let Ok(channel) = r.string(32767) else { return };
         let data = r.rest();
         match channel.as_str() {
-            BRAND => self.brand = Some(data.to_vec()),
+            BRAND => self.brand = kept(data),
             REGISTER => {
                 for c in split_channels(data) {
                     if self.channels.len() < MAX_CHANNELS || self.channels.contains(&c) {
@@ -103,10 +103,19 @@ impl Replay {
 /// The most plugin channels kept for a client: a client may register as many as it likes.
 const MAX_CHANNELS: usize = 128;
 
+/// The most bytes kept of one replayed packet (settings, brand, chat session): real ones are a few hundred.
+const MAX_KEPT_BYTES: usize = 16 * 1024;
+/// The longest plugin channel name kept; longer or non-UTF-8 names are dropped, never repaired (which would grow them).
+const MAX_CHANNEL_BYTES: usize = 256;
+
+fn kept(data: &[u8]) -> Option<Vec<u8>> {
+    (data.len() <= MAX_KEPT_BYTES).then(|| data.to_vec())
+}
+
 fn split_channels(data: &[u8]) -> impl Iterator<Item = String> + '_ {
     data.split(|b| *b == 0)
-        .filter(|c| !c.is_empty())
-        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .filter(|c| !c.is_empty() && c.len() <= MAX_CHANNEL_BYTES)
+        .filter_map(|c| std::str::from_utf8(c).ok().map(str::to_owned))
 }
 
 fn payload(channel: &str, data: &[u8]) -> Vec<u8> {
@@ -175,5 +184,20 @@ mod tests {
             &payload(REGISTER, names.join("\0").as_bytes()),
         );
         assert_eq!(replay.channels.len(), MAX_CHANNELS);
+    }
+
+    #[test]
+    fn oversized_or_invalid_input_is_dropped_so_the_replay_stays_small() {
+        let mut replay = Replay::default();
+        replay.note(Phase::Config, 0, &vec![1; MAX_KEPT_BYTES + 1]);
+        let mut data = vec![0xFF; 100];
+        data.push(0);
+        data.extend_from_slice(&vec![b'a'; MAX_CHANNEL_BYTES + 1]);
+        data.extend_from_slice(b"\0ok:x");
+        replay.note(Phase::Config, 2, &payload(REGISTER, &data));
+        let packets = replay.config_packets();
+        assert_eq!(packets.len(), 1);
+        assert!(packets[0].ends_with(b"ok:x"));
+        assert!(packets[0].len() < 64);
     }
 }
