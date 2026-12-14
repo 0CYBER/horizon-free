@@ -348,9 +348,12 @@ impl Game<'_> {
                         .strip_prefix("minecraft:")
                         .is_some_and(has_special_model)
                     {
-                        let packed =
-                            ((((light & 0xFF) / 16) << 4) | (((light >> 8) & 0xFF) / 16)) as u8;
-                        self.special_block_model(state, matrix, packed, out);
+                        self.special_block_model(
+                            state,
+                            matrix,
+                            super::minecarts::special_light(light),
+                            out,
+                        );
                     }
                     if seen.camera {
                         self.lit_entity(start..out.len());
@@ -474,7 +477,7 @@ impl Game<'_> {
 
 /// Whether vanilla's built-in block models give this block a special model,
 /// drawn by its block-entity renderer.
-fn has_special_model(block: &str) -> bool {
+pub(super) fn has_special_model(block: &str) -> bool {
     matches!(
         block,
         "bell"

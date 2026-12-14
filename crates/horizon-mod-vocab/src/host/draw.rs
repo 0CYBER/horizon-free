@@ -468,8 +468,11 @@ pub trait BlockEntityDrawContext {
     /// Draws block `block`'s model (`mymod:cog`, any block with a model) in
     /// the state with `properties` (`[("axis", "x")]`, the rest default)
     /// under `draw`'s pose, as vanilla's `submitBlockModel` draws a block in
-    /// an entity's place: a block's baked model, with its default tints. A
-    /// moving part that is no block is a standalone model
+    /// an entity's place: a block's baked model, with its default tints, plus
+    /// its default special-renderer geometry (chests, shulker boxes, banners,
+    /// heads, bells, conduits, decorated pots, enchanting table books, copper
+    /// golem statues, end portals, and end gateways) with no block entity
+    /// data. A moving part that is no block is a standalone model
     /// (`native_draw_model`). False for an unknown block or property.
     fn block(&mut self, block: BlockKey, properties: &[(&str, &str)]) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_block")

@@ -1784,6 +1784,10 @@ const MODELS: [(&str, &str); 27] = [
 /// `BlockEntityRenderer.getViewDistance` default.
 const VIEW_DISTANCE: f64 = 64.0;
 
+/// Sentinel position used by [`BlockEntityRenderer::render_state`] when drawing a block state's
+/// special model without a block entity in the world.
+const STANDALONE_POS: [i32; 3] = [i32::MAX; 3];
+
 #[path = "decorated_pot_patterns.rs"]
 mod pot_patterns;
 
@@ -3198,6 +3202,9 @@ impl BlockEntityRenderer {
         else {
             return (0.0, None);
         };
+        if pos == STANDALONE_POS {
+            return (0.0, None);
+        }
         let open = lid(pos);
         let Some(d) = double_with else {
             return (open, None);
@@ -3261,7 +3268,7 @@ impl BlockEntityRenderer {
             self.render_one(
                 &shapes,
                 scene,
-                [i32::MAX; 3],
+                STANDALONE_POS,
                 kind,
                 base,
                 packed,
@@ -3983,13 +3990,17 @@ impl BlockEntityRenderer {
         else {
             return;
         };
-        let phase = ((i64::from(pos[0]) * 7
-            + i64::from(pos[1]) * 9
-            + i64::from(pos[2]) * 13
-            + scene.game_time)
-            .rem_euclid(100) as f32
-            + scene.partial)
-            / 100.0;
+        let phase = if pos == STANDALONE_POS {
+            0.0
+        } else {
+            ((i64::from(pos[0]) * 7
+                + i64::from(pos[1]) * 9
+                + i64::from(pos[2]) * 13
+                + scene.game_time)
+                .rem_euclid(100) as f32
+                + scene.partial)
+                / 100.0
+        };
         let wave = move |name: &str, p: &mut [f32; 9]| {
             if name == "flag" {
                 p[3] = (-0.0125 + 0.01 * (2.0 * PI * phase).mcos()) * PI;
@@ -5538,6 +5549,138 @@ mod tests {
             shapes.texture("chest", "entity/chest/normal", &HashMap::new()),
             "entity/chest/normal"
         );
+    }
+
+    #[test]
+    fn render_state_draws_standalone_special_blocks_without_block_entities() {
+        use crate::block_entity_cem::tests::chest;
+        let flag_part = ModelPart::parse(&serde_json::json!({
+            "texture": [64, 64],
+            "root": {
+                "origin": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0],
+                "scale": [1.0, 1.0, 1.0],
+                "boxes": [],
+                "children": {
+                    "flag": {
+                        "origin": [0.0, 0.0, 0.0],
+                        "rotation": [0.0, 0.0, 0.0],
+                        "scale": [1.0, 1.0, 1.0],
+                        "boxes": [{
+                            "origin": [-10.0, 0.0, -2.0],
+                            "size": [20.0, 40.0, 1.0],
+                            "uv": [0, 0]
+                        }],
+                        "children": {}
+                    }
+                }
+            }
+        }));
+        let vanilla = Arc::new(BlockEntityShapes::new(
+            HashMap::from([
+                ("double_chest_left", chest()),
+                ("standing_banner", chest()),
+                ("standing_banner_flag", flag_part),
+            ]),
+            HashMap::new(),
+        ));
+        let renderer = BlockEntityRenderer {
+            shapes: RwLock::new(vanilla.clone()),
+            vanilla,
+            kinds: vec![
+                Kind::None,
+                Kind::Chest {
+                    block: "chest".into(),
+                    texture: "entity/chest/normal_left",
+                    part: ChestPart::Left,
+                    y_rot: 0.0,
+                    double_with: Some([1, 0, 0]),
+                },
+                Kind::Banner {
+                    color: 0xFFFF_FFFF,
+                    wall: false,
+                    angle: 0.0,
+                },
+                Kind::EndGateway { state: 3 },
+            ],
+            pot_patterns: HashMap::new(),
+            visibility: None,
+            sign_texts: Mutex::default(),
+            static_geometry: Mutex::default(),
+            sign_cache_enabled: AtomicBool::new(false),
+            static_cache_has_data: AtomicBool::new(false),
+            empty_snapshot_revision: AtomicU64::new(0),
+        };
+        let rect = Rect {
+            u0: 0.0,
+            v0: 0.0,
+            u1: 0.5,
+            v1: 0.5,
+            w: 16,
+            h: 16,
+        };
+        let sprites: HashMap<String, Rect> = [
+            ("entity/chest/normal_left", rect),
+            ("entity/chest/christmas_left", rect),
+            ("entity/banner/banner_base", rect),
+        ]
+        .map(|(name, r)| (name.to_owned(), r))
+        .into();
+        let world = World::new(BlockStateId(0), 1);
+        let mut scene = Scene {
+            camera: DVec3::ZERO,
+            spyglass_outline: false,
+            orientation: Quat::IDENTITY,
+            anim: &|_, _| BlockAnim::default(),
+            texts: None,
+            partial: 0.5,
+            game_time: 0,
+            max_y: 320,
+            world: &world,
+            sprites: &sprites,
+            emissive: &Default::default(),
+            translucent_sprites: &HashSet::new(),
+            atlas_revision: 1,
+            nether: false,
+            lid: &|_| 0.0,
+            sign: &|_| None,
+            sign_revision: None,
+            banner: &|_, _| {},
+            skull: &|_| None,
+            glyph: &|_| Glyph::default(),
+            glyphs: 0,
+            font: None,
+            dynamic_visible: None,
+        };
+
+        // Double chest half draws standalone without overflowing STANDALONE_POS or reading neighbors.
+        let mut chest_verts = Vec::new();
+        renderer.render_state(&scene, 1, Mat4::IDENTITY, 0xFF, &mut chest_verts);
+        assert!(
+            !chest_verts.is_empty(),
+            "double chest left half must draw standalone geometry"
+        );
+
+        // Standalone banner stays still (phase 0) regardless of game_time.
+        let mut banner_t0 = Vec::new();
+        renderer.render_state(&scene, 2, Mat4::IDENTITY, 0xFF, &mut banner_t0);
+        assert!(
+            !banner_t0.is_empty(),
+            "banner must draw standalone geometry"
+        );
+        scene.game_time = 37;
+        let mut banner_t37 = Vec::new();
+        renderer.render_state(&scene, 2, Mat4::IDENTITY, 0xFF, &mut banner_t37);
+        assert_eq!(
+            banner_t0.iter().map(|v| v.pos).collect::<Vec<_>>(),
+            banner_t37.iter().map(|v| v.pos).collect::<Vec<_>>(),
+            "standalone banner phase must stay 0 across ticks"
+        );
+
+        // Standalone end gateway emits all six faces (24 vertices) with no beam.
+        let mut gateway_verts = Vec::new();
+        renderer.render_state(&scene, 3, Mat4::IDENTITY, 0xFF, &mut gateway_verts);
+        assert_eq!(gateway_verts.len(), 24);
     }
 }
 

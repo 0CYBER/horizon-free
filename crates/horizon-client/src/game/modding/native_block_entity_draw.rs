@@ -1255,8 +1255,11 @@ impl Game<'_> {
     /// Draws block `block`'s model (`mymod:cog`, any block with a model) in
     /// the state with `properties` (`[("axis", "x")]`, the rest default)
     /// under `draw`'s pose, as vanilla's `submitBlockModel` draws a block in
-    /// an entity's place: a block's baked model, with its default tints. A
-    /// moving part that is no block is a standalone model
+    /// an entity's place: a block's baked model, with its default tints, plus
+    /// its default special-renderer geometry (chests, shulker boxes, banners,
+    /// heads, bells, conduits, decorated pots, enchanting table books, copper
+    /// golem statues, end portals, and end gateways) with no block entity
+    /// data. A moving part that is no block is a standalone model
     /// (`native_draw_model`). False for an unknown block or property.
     pub(super) fn native_draw_block(
         &self,
@@ -1284,6 +1287,18 @@ impl Game<'_> {
         let pose = draw.pose();
         let start = draw.vertices.len();
         self.block_model_vertices(id, 42, pose, draw.light, true, &mut draw.vertices);
+        if state
+            .name
+            .strip_prefix("minecraft:")
+            .is_some_and(super::text_displays::has_special_model)
+        {
+            self.special_block_model(
+                id,
+                pose,
+                super::minecarts::special_light(draw.light),
+                &mut draw.vertices,
+            );
+        }
         draw.glint_from(start);
         true
     }
@@ -3220,6 +3235,158 @@ mod tests {
         kept.sweep(200);
         assert!(!kept.entries.contains_key(&gone));
         assert!(kept.get(seen, KEY, m, 200).is_some());
+    }
+
+    #[test]
+    fn special_light_inverts_vertex_light_for_every_packed_byte() {
+        for packed in 0..=u8::MAX {
+            let light = horizon_client::block_entity_render::vertex_light(packed);
+            assert_eq!(super::super::minecarts::special_light(light), packed);
+        }
+    }
+
+    #[test]
+    fn has_special_model_covers_special_blocks_and_excludes_plain_blocks() {
+        use super::super::text_displays::has_special_model;
+        for special in [
+            "chest",
+            "trapped_chest",
+            "ender_chest",
+            "copper_chest",
+            "oxidized_copper_chest",
+            "shulker_box",
+            "red_shulker_box",
+            "white_banner",
+            "white_wall_banner",
+            "skeleton_skull",
+            "zombie_head",
+            "bell",
+            "conduit",
+            "decorated_pot",
+            "enchanting_table",
+            "copper_golem_statue",
+            "end_portal",
+            "end_gateway",
+        ] {
+            assert!(has_special_model(special), "{special} should be special");
+        }
+        for plain in ["stone", "oak_planks", "piston_head", "air", "furnace"] {
+            assert!(!has_special_model(plain), "{plain} should not be special");
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn draw_block_draws_special_renderer_blocks_with_default_data() {
+        use super::super::host::draw::GameBlockEntityDrawContext;
+        use mod_api::BlockEntityDrawContext;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.gui.atlas = horizon_client::hud::HudAtlas::build(
+                &horizon_assets::resource_source::ResourceSource::directory(
+                    game.options.resources.to_path_buf(),
+                ),
+            )
+            .unwrap();
+            let key = |name: &str| {
+                use crate::game::api_values::TryIntoApi;
+                let id = game.pack.assets.registry.default_state(name).unwrap();
+                id.try_into_api().unwrap().block()
+            };
+            let plain_count = |name: &str, props: &[(&str, &str)]| {
+                let registry = &game.pack.assets.registry;
+                let mut state = registry
+                    .default_state(name)
+                    .and_then(|id| registry.state(id))
+                    .cloned()
+                    .unwrap();
+                for (k, v) in props {
+                    *state.properties.get_mut(*k).unwrap() = (*v).to_owned();
+                }
+                let id = registry.id(&state).unwrap();
+                let mut out = Vec::new();
+                game.block_model_vertices(id, 42, Mat4::IDENTITY, 0xF0F0, true, &mut out);
+                out.len()
+            };
+
+            // Chest (single and double half), banner, and head draw special-renderer geometry
+            // with no block entity in the world.
+            for (name, props) in [
+                ("minecraft:chest", &[][..]),
+                ("minecraft:chest", &[("type", "left")][..]),
+                ("minecraft:white_banner", &[][..]),
+                ("minecraft:zombie_head", &[][..]),
+            ] {
+                let mut surface = draw();
+                let mut ctx = GameBlockEntityDrawContext {
+                    game,
+                    surface: &mut surface,
+                };
+                assert!(ctx.block(key(name), props), "{name} {props:?}");
+                assert!(
+                    surface.vertices.len() > plain_count(name, props),
+                    "{name} {props:?} should append special-renderer vertices"
+                );
+            }
+
+            // Enchanting table draws BOTH its plain blockstate faces and its special-renderer book.
+            let table_plain = plain_count("minecraft:enchanting_table", &[]);
+            assert!(table_plain > 0);
+            let mut table_surface = draw();
+            {
+                let mut ctx = GameBlockEntityDrawContext {
+                    game,
+                    surface: &mut table_surface,
+                };
+                assert!(ctx.block(key("minecraft:enchanting_table"), &[]));
+            }
+            assert!(
+                table_surface.vertices.len() > table_plain,
+                "enchanting table should emit plain faces plus special book geometry"
+            );
+
+            // Plain block emits only its baked faces.
+            let stone_plain = plain_count("minecraft:stone", &[]);
+            let mut stone_surface = draw();
+            {
+                let mut ctx = GameBlockEntityDrawContext {
+                    game,
+                    surface: &mut stone_surface,
+                };
+                assert!(ctx.block(key("minecraft:stone"), &[]));
+            }
+            assert_eq!(stone_surface.vertices.len(), stone_plain);
+
+            // Glint applies to the special-renderer geometry as well.
+            let mut glinted = draw();
+            {
+                let mut ctx = GameBlockEntityDrawContext {
+                    game,
+                    surface: &mut glinted,
+                };
+                ctx.set_glint(true);
+                assert!(ctx.block(key("minecraft:chest"), &[]));
+            }
+            assert!(!glinted.vertices.is_empty());
+            assert!(
+                glinted
+                    .vertices
+                    .iter()
+                    .all(|v| v.layer & 0xFFFF == horizon_client::mobs::render::ARMOR_GLINT),
+                "glint must cover special-renderer vertices"
+            );
+
+            // Unknown property keeps the false contract and emits nothing.
+            let mut bad = draw();
+            {
+                let mut ctx = GameBlockEntityDrawContext {
+                    game,
+                    surface: &mut bad,
+                };
+                assert!(!ctx.block(key("minecraft:chest"), &[("not_a_prop", "true")]));
+            }
+            assert!(bad.vertices.is_empty());
+        });
     }
 
     /// A mod block entity whose block no part draws for is skipped before its bounds and

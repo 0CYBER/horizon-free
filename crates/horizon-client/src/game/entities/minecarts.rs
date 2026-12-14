@@ -2617,6 +2617,12 @@ impl Game<'_> {
     }
 }
 
+/// Converts packed vertex light (`sky * 16 | (block * 16) << 8`) into the level's
+/// `sky << 4 | block` byte that [`horizon_client::block_entity_render::BlockEntityRenderer`] expects.
+pub(super) fn special_light(light: u32) -> u8 {
+    ((((light & 0xFF) / 16) << 4) | (((light >> 8) & 0xFF) / 16)) as u8
+}
+
 #[cfg(test)]
 #[path = "minecarts/minecart_tnt_tests.rs"]
 mod minecart_tnt_tests;
