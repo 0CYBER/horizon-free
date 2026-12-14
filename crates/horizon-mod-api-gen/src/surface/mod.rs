@@ -234,11 +234,11 @@ fn export_here(root: &Path) -> Result<Export, String> {
         ("mod_api_generated.rs", generated.hooks.as_str()),
         ("mod_api_generated_host.rs", generated.host.as_str()),
     ];
-    let providers = crate::capability_providers::generate(root, &included)?.0;
-    let mut with_providers = included.to_vec();
-    with_providers.push(("capability_providers_generated.rs", providers.as_str()));
+    let mut index = crate::index::Index::new(root, &included);
+    let providers = crate::capability_providers::generate_from_index(&mut index)?;
+    index.add_included("capability_providers_generated.rs", providers);
     // A listed boundary trait an older tree lacks is noted by `Roles::resolve`, not refused.
-    let wire = crate::wire::surface_reading(root, &with_providers, Some(&mut Vec::new()))?;
+    let wire = crate::wire::surface_with_index(root, index, Some(&mut Vec::new()), None)?;
     let boundary = Boundary::from_wire(&wire);
     let calls = crate::wire::boundary(root, &wire)?;
     let mut index = wire.types.index;

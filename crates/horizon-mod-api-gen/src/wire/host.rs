@@ -1024,17 +1024,15 @@ pub fn generate_coverage(root: &std::path::Path) -> Result<String, String> {
 
 fn host_and_coverage(root: &std::path::Path) -> Result<(String, String), String> {
     let generated = crate::sources(root, crate::FillMode::Require)?;
-    let (providers, provider_sources) = crate::capability_providers::generate(root, &[])?;
-    for path in provider_sources {
-        crate::rerun_if_changed(&path.display());
-    }
     let included = [
         ("mod_api_generated.rs", generated.hooks.as_str()),
         ("mod_api_generated_host.rs", generated.host.as_str()),
         ("mod_api_host_areas.rs", generated.areas.as_str()),
-        ("capability_providers_generated.rs", providers.as_str()),
     ];
-    let mut surface = super::surface(root, &included)?;
+    let mut index = crate::index::Index::new(root, &included);
+    let providers = crate::capability_providers::generate_from_index(&mut index)?;
+    index.add_included("capability_providers_generated.rs", providers);
+    let mut surface = super::surface_with_index(root, index, None, None)?;
     if !surface
         .methods
         .iter()

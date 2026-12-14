@@ -107,15 +107,25 @@ fn generate_output(
                 ("mod_api_generated.rs", hooks.as_str()),
                 ("mod_api_generated_host.rs", generated.host.as_str()),
             ];
-            let (providers, sources) = super::capability_providers::generate(root, &included)?;
             // The resolver recurses through the API's types: give it a deep stack.
+            // Build one Index inside the scoped thread and reuse it across capability
+            // providers and wire generation (Index holds syn ASTs and is !Send).
             let mut native_records = super::wire::NativeHookRecords::new();
             let records = snapshot_records.then_some(&mut native_records);
-            let generated_wire = std::thread::scope(|scope| {
+            let (providers, generated_wire) = std::thread::scope(|scope| {
                 std::thread::Builder::new()
                     .stack_size(64 << 20)
                     .spawn_scoped(scope, || {
-                        super::wire::generate_with_records(root, &included, records)
+                        let mut index = super::index::Index::new(root, &included);
+                        let providers =
+                            super::capability_providers::generate_from_index(&mut index)?;
+                        let generated_wire = super::wire::generate_with_index(
+                            root,
+                            index,
+                            providers.as_str(),
+                            records,
+                        )?;
+                        Ok::<_, String>((providers, generated_wire))
                     })
                     .map_err(|e| e.to_string())?
                     .join()
@@ -128,7 +138,7 @@ fn generate_output(
                 )
                 .map_err(|e| e.to_string())?;
             }
-            for path in sources.iter().chain(&generated_wire.sources) {
+            for path in &generated_wire.sources {
                 crate::rerun_if_changed(&path.display());
             }
             let outputs = vec![

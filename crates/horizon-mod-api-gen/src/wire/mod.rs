@@ -356,34 +356,27 @@ fn not_on_wasm(attrs: &[syn::Attribute]) -> bool {
 
 /// The methods of the bound traits, with their types resolved. `hooks` and `host` are the
 /// generated sources `mod_api` includes.
+#[cfg(test)]
 pub(super) fn surface<'a>(
     root: &'a Path,
     included: &'a [(&'a str, &'a str)],
 ) -> Result<Surface<'a>, String> {
-    surface_reading(root, included, None)
+    surface_with_index(root, Index::new(root, included), None, None)
 }
 
 /// Half-open private record ranges first allocated while resolving native-only hooks.
 pub(super) type NativeHookRecords = std::collections::BTreeMap<String, Vec<(usize, usize)>>;
 
-/// [`surface`]; with `missing`, a listed boundary trait the tree does not have is pushed there
-/// instead of refusing the tree (the surface export reads older trees whose API predates a
-/// listed trait; the build never does).
-pub(super) fn surface_reading<'a>(
+/// Resolves the bound traits' methods from an existing [`Index`]. With `missing`, a listed
+/// boundary trait the tree does not have is pushed there instead of refusing the tree (the
+/// surface export reads older trees whose API predates a listed trait; the build never does).
+pub(super) fn surface_with_index<'a>(
     root: &'a Path,
-    included: &'a [(&'a str, &'a str)],
-    missing: Option<&mut Vec<String>>,
-) -> Result<Surface<'a>, String> {
-    surface_with_records(root, included, missing, None)
-}
-
-fn surface_with_records<'a>(
-    root: &'a Path,
-    included: &'a [(&'a str, &'a str)],
+    index: Index<'a>,
     mut missing: Option<&mut Vec<String>>,
     mut native_records: Option<&mut NativeHookRecords>,
 ) -> Result<Surface<'a>, String> {
-    let mut types = Types::new(Index::new(root, included))?;
+    let mut types = Types::new(index)?;
     let api = types.index.module("mod_api", &[])?;
     let (imported, mut exported, paths) = trait_roles::declared(root)?;
     types.index.read.borrow_mut().extend(paths);
@@ -681,18 +674,19 @@ pub struct Generated {
 }
 
 pub fn generate(root: &Path, included: &[(&str, &str)]) -> Result<Generated, String> {
-    generate_with_records(root, included, None)
+    let mut index = Index::new(root, included);
+    let providers = crate::capability_providers::generate_from_index(&mut index)?;
+    generate_with_index(root, index, providers, None)
 }
 
-pub(super) fn generate_with_records(
-    root: &Path,
-    included: &[(&str, &str)],
+pub(super) fn generate_with_index<'a>(
+    root: &'a Path,
+    mut index: Index<'a>,
+    providers: impl Into<std::borrow::Cow<'a, str>>,
     native_records: Option<&mut NativeHookRecords>,
 ) -> Result<Generated, String> {
-    let providers = crate::capability_providers::generate(root, included)?.0;
-    let mut with_providers = included.to_vec();
-    with_providers.push(("capability_providers_generated.rs", providers.as_str()));
-    let surface = surface_with_records(root, &with_providers, None, native_records)?;
+    index.add_included("capability_providers_generated.rs", providers);
+    let surface = surface_with_index(root, index, None, native_records)?;
     coverage(&surface)?;
     names::check_names(&surface.methods)?;
     let mut wire = borrowed::calls(&surface.types);

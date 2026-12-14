@@ -1,7 +1,6 @@
 //! The capability provider enums `mod_api` includes, derived from its capability keys.
 use crate::index::{Found, Index};
 use quote::ToTokens;
-use std::path::Path;
 use syn::Item;
 
 /// A capability key's shape: what its providers are registered by, its handler trait as
@@ -203,12 +202,8 @@ fn written(tokens: &impl ToTokens) -> String {
         .replace("( )", "()")
 }
 
-/// The provider enums, and the source files read to derive them.
-pub fn generate(
-    root: &Path,
-    included: &[(&str, &str)],
-) -> Result<(String, Vec<std::path::PathBuf>), String> {
-    let index = &mut Index::new(root, included);
+/// The provider enums, derived from an existing [`Index`].
+pub(crate) fn generate_from_index(index: &mut Index<'_>) -> Result<String, String> {
     let declarations = key_declarations(index)?;
     let mut shapes = Vec::new();
     for (_, shape) in &declarations {
@@ -230,5 +225,16 @@ pub fn generate(
     providers.push_str(&format!(
         "pub(crate) fn builtin_block_capabilities() -> Vec<(&'static str, &'static str)> {{ vec![{block_keys}] }}\n"
     ));
+    Ok(providers)
+}
+
+/// The provider enums, and the source files read to derive them.
+#[cfg(test)]
+pub fn generate(
+    root: &std::path::Path,
+    included: &[(&str, &str)],
+) -> Result<(String, Vec<std::path::PathBuf>), String> {
+    let mut index = Index::new(root, included);
+    let providers = generate_from_index(&mut index)?;
     Ok((providers, index.read.take()))
 }

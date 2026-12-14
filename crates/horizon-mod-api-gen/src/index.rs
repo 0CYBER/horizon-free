@@ -40,7 +40,7 @@ pub(super) enum Found {
 pub(super) struct Index<'a> {
     root: &'a Path,
     /// Sources included into an inline module with `include!`, by file name.
-    included: &'a [(&'a str, &'a str)],
+    included: Vec<(&'a str, std::borrow::Cow<'a, str>)>,
     pub(super) modules: Vec<Module>,
     by_path: HashMap<(&'static str, Vec<String>), usize>,
     /// How deep `resolve` is in following imports.
@@ -76,13 +76,25 @@ impl<'a> Index<'a> {
     pub(super) fn new(root: &'a Path, included: &'a [(&'a str, &'a str)]) -> Self {
         Self {
             root,
-            included,
+            included: included
+                .iter()
+                .map(|&(name, source)| (name, std::borrow::Cow::Borrowed(source)))
+                .collect(),
             modules: Vec::new(),
             by_path: HashMap::new(),
             depth: 0,
             read: Default::default(),
             extra: Vec::new(),
         }
+    }
+
+    /// Registers an additional generated source for later `include!` expansion.
+    pub(super) fn add_included(
+        &mut self,
+        name: &'a str,
+        source: impl Into<std::borrow::Cow<'a, str>>,
+    ) {
+        self.included.push((name, source.into()));
     }
 
     /// Indexes one more crate, for this index only: the surface walk reads the facade crate
