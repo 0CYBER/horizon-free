@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::brush_block"]
+why = "Adds LevelRef::brush_block so server mods can run a vanilla brush stroke (cooldown, loot unpack, dusted state, and completion) on a brushable block entity with an optional player and explicit tool."
+migrate = "Additive handle method. Returns true only on the completing tenth stroke; false for cooldown ticks, non-brushable blocks, stale/dead/foreign-level players, stale/parked/client levels, unloaded positions, or open transactions."

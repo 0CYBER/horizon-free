@@ -1270,6 +1270,26 @@ pub trait LevelsBackendMut {
     #[access(WorldOnly)]
     fn level_invalidate_capabilities(&mut self, level: LevelRef, pos: [i32; 3]) -> bool;
     /// Side: server.
+    /// Apply one brush stroke to the brushable block entity at `pos` on `face`
+    /// (`BrushableBlockEntity.brush`), crediting `player` when given (advancement trigger and
+    /// `loot_drops`) and passing `tool` (`None` is an empty hand) without wearing or requiring a
+    /// brush item. The first stroke latches `face`, unpacks any loot table, enforces the 10-tick
+    /// cooldown, advances `dusted` across thresholds (`0->0`, `1..=2->1`, `3..=5->2`, `6..=9->3`),
+    /// and on stroke 10 drops the item on the latched face, emits level event `3008`, and turns
+    /// the block into its sand or gravel. Returns `true` only on the completing stroke.
+    /// Returns `false` with nothing changed for a non-brushable block, a stale/dead/foreign-level
+    /// player, a stale or parked level, a client, an unloaded or out-of-height position, or an
+    /// open transaction.
+    #[access(WorldOnly)]
+    fn level_brush_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        face: Direction,
+        player: Option<PlayerRef>,
+        tool: Option<&ItemStack>,
+    ) -> bool;
+    /// Side: server.
     /// Destroy a block in the level in place (`Level.destroyBlock`), optionally dropping
     /// resources with `tool` (None is an empty hand). With `collect`, return the dropped
     /// stacks without spawning their item entities; otherwise return an empty list after

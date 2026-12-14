@@ -1268,6 +1268,50 @@ impl Game<'_> {
         self.after_commit(super::transactions::After::Capabilities((x, y, z)));
         true
     }
+    /// Apply one brush stroke to the brushable block entity at `pos` on `face`
+    /// (`BrushableBlockEntity.brush`), reusing [`Game::brush_block`] with an explicit tool and
+    /// optional acting player. Returns `true` only on the completing tenth stroke.
+    pub(super) fn level_brush_block(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        face: Direction,
+        player: Option<PlayerRef>,
+        tool: Option<&ItemStack>,
+    ) -> bool {
+        if !self.transactions.is_empty()
+            || !self.native_level_write_allowed(level, pos)
+            || self.dim.key() != level.dimension()
+        {
+            return false;
+        }
+        let state = self.world.block(pos[0], pos[1], pos[2]);
+        if !matches!(
+            &*self.res.facts().get(state).name,
+            "minecraft:suspicious_sand" | "minecraft:suspicious_gravel"
+        ) || !matches!(
+            self.world.block_entities.get(&(pos[0], pos[1], pos[2])),
+            Some(horizon_client::containers::BlockEntity::Brushable(_))
+        ) {
+            return false;
+        }
+        let normal = face.normal();
+        let Some(player) = player else {
+            return self.brush_block(pos, normal, super::brush::BrushTool::Explicit(tool), false);
+        };
+        match self.player_handle_read(player) {
+            Some(super::native_server::PlayerRead::Acting { body, .. })
+                if body.is_some_and(|p| p.health.health() > 0.0) => {}
+            Some(super::native_server::PlayerRead::Guest(guest))
+                if !guest.dead && guest.dimension == self.dim.id() => {}
+            _ => return false,
+        }
+        let mut completed = false;
+        self.native_as_player_handle(player, |game| {
+            completed =
+                game.brush_block(pos, normal, super::brush::BrushTool::Explicit(tool), true);
+        }) && completed
+    }
     /// `LivingEntity.hasLineOfSight`'s clip between two points (collider shapes, no fluids):
     /// whether it misses. None as for `level_clip`.
     pub(super) fn level_line_of_sight(
@@ -3591,6 +3635,280 @@ mod tests {
                 "above the world"
             );
             assert_eq!(game.world.light_edits.len(), 1);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn brush_block_advances_dusted_unpacks_loot_and_completes_on_tenth_stroke() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::containers::BlockEntity;
+        use horizon_core::geometry::Direction;
+        use horizon_core::nbt::Tag;
+        use horizon_items::items::ItemStack;
+        use mod_api::BlockUpdateFlags;
+        use std::sync::Arc;
+
+        with_game(|game| {
+            let loot = horizon_world::loot::LootData::load(
+                &game.options.resources,
+                &Default::default(),
+                game.res.item_defaults(),
+            )
+            .unwrap();
+            game.server_loot.set(Some(Arc::new(loot)));
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let level = game.level(game.dim.id()).unwrap();
+            let pos = [3, 64, 5];
+            let sand = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:suspicious_sand")
+                .unwrap();
+            assert_eq!(
+                game.level_set_block(level, pos, sand, BlockUpdateFlags::NONE),
+                Ok(true)
+            );
+            if let Some(BlockEntity::Brushable(b)) = game.world.block_entities.get_mut(&(3, 64, 5))
+            {
+                b.loot_table = Some(Tag::String("minecraft:archaeology/desert_pyramid".into()));
+            } else {
+                panic!("suspicious_sand should create a Brushable block entity");
+            }
+            // Holding a brush must not be required or worn by `LevelRef::brush_block`.
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:brush", 1));
+            let initial_damage = game.inventory[game.selected].as_ref().unwrap().damage;
+
+            let expected_dusted = ["1", "1", "2", "2", "2", "3", "3", "3", "3"];
+            for (i, expected) in expected_dusted.iter().enumerate() {
+                assert!(
+                    !level.brush_block(game, pos, Direction::Up, None, None),
+                    "stroke {} should not complete",
+                    i + 1
+                );
+                // A second stroke inside the 10-tick cooldown must not count.
+                game.world.game_time += 5;
+                assert!(
+                    !level.brush_block(game, pos, Direction::East, None, None),
+                    "cooldown stroke after stroke {} should not count",
+                    i + 1
+                );
+                let state = game
+                    .pack
+                    .assets
+                    .registry
+                    .state(game.world.block(pos[0], pos[1], pos[2]))
+                    .unwrap();
+                assert_eq!(state.name, "minecraft:suspicious_sand");
+                assert_eq!(
+                    state.properties.get("dusted").map(String::as_str),
+                    Some(*expected),
+                    "dusted after stroke {}",
+                    i + 1
+                );
+                if i == 0 {
+                    let Some(BlockEntity::Brushable(b)) =
+                        game.world.block_entities.get(&(3, 64, 5))
+                    else {
+                        panic!("brushable block entity missing after first stroke");
+                    };
+                    assert!(
+                        b.loot_table.is_none(),
+                        "loot table should unpack on stroke 1"
+                    );
+                    assert!(b.item.is_some(), "unpacked loot item should be stored");
+                    assert_eq!(b.hit_direction, Some(1), "first face (Up) should latch");
+                }
+                game.world.game_time += 5;
+            }
+
+            assert!(
+                level.brush_block(game, pos, Direction::Up, None, None),
+                "tenth stroke should complete brushing"
+            );
+            let final_state = game
+                .pack
+                .assets
+                .registry
+                .state(game.world.block(pos[0], pos[1], pos[2]))
+                .unwrap();
+            assert_eq!(final_state.name, "minecraft:sand");
+            let drops = level.item_entities(game).unwrap();
+            assert_eq!(drops.len(), 1, "completed brush should drop the loot item");
+            assert_eq!(
+                game.inventory[game.selected].as_ref().unwrap().damage,
+                initial_damage,
+                "held brush must not wear"
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn brush_block_refuses_invalid_targets_and_open_transactions() {
+        use horizon_client::chunk::Chunk;
+        use horizon_core::geometry::Direction;
+        use mod_api::{BlockUpdateFlags, HostTransaction};
+        use std::sync::Arc;
+
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let level = game.level(game.dim.id()).unwrap();
+            let stone_pos = [2, 64, 5];
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            assert_eq!(
+                game.level_set_block(level, stone_pos, stone, BlockUpdateFlags::NONE),
+                Ok(true)
+            );
+            assert!(!level.brush_block(game, stone_pos, Direction::Up, None, None));
+            assert_eq!(game.world.block(2, 64, 5), stone);
+
+            let pos = [3, 64, 5];
+            let sand = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:suspicious_sand")
+                .unwrap();
+            assert_eq!(
+                game.level_set_block(level, pos, sand, BlockUpdateFlags::NONE),
+                Ok(true)
+            );
+
+            // Stale level, unloaded position, out-of-height position, and unknown player.
+            let stale = LevelRef::new(WorldEpoch::new(u64::MAX), game.dim.key());
+            assert!(!stale.brush_block(game, pos, Direction::Up, None, None));
+            assert!(!level.brush_block(game, [16, 64, 0], Direction::Up, None, None));
+            assert!(!level.brush_block(game, [3, 320, 5], Direction::Up, None, None));
+            let epoch = game.native_lifecycle.epoch().unwrap();
+            let bogus_player =
+                mod_api::__private::game::player_ref(mod_api::EntityRef::new(epoch, 999), 999);
+            assert!(!level.brush_block(game, pos, Direction::Up, Some(bogus_player), None));
+
+            // Inside an open transaction: refused without mutating.
+            let _: Result<(), ()> = game.transaction(|host, _| {
+                assert!(!level.brush_block(host, pos, Direction::Up, None, None));
+                Err(())
+            });
+            assert!(game.brushing.is_empty());
+
+            // Removing the brushable block entity makes the block non-brushable.
+            assert!(level.remove_block_entity(game, pos));
+            assert!(!level.brush_block(game, pos, Direction::Up, None, None));
+            assert!(game.brushing.is_empty());
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn brush_block_passes_explicit_player_and_detached_tool_to_loot_drops() {
+        use horizon_client::chunk::Chunk;
+        use horizon_client::containers::BlockEntity;
+        use horizon_core::geometry::Direction;
+        use horizon_items::items::ItemStack;
+        use mod_api::{BlockUpdateFlags, ItemKey};
+        use std::sync::{Arc, Mutex};
+
+        struct LootProbe(Arc<Mutex<Vec<(Option<u128>, Option<ItemKey>)>>>);
+
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for LootProbe {
+            fn loot_drops(
+                &self,
+                _host: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::LootDropsEvent<'_>,
+            ) {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((event.context.player, event.context.tool.map(|s| s.item())));
+            }
+        }
+
+        with_game(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::ZERO,
+                )
+                .unwrap(),
+            );
+            crate::game::native_entity_refs::tests::bind_local_player(game, 11, 123);
+            let level = game.level(game.dim.id()).unwrap();
+            let player = game.player(123).unwrap();
+            let sand = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:suspicious_sand")
+                .unwrap();
+            let brush_key = mod_api::__private::item_key("minecraft:brush").unwrap();
+
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let mods = vec![mod_api::ModEntry::new(
+                "brush_loot_probe",
+                Box::new(LootProbe(Arc::clone(&seen))) as Box<dyn mod_api::Hooks>,
+            )]
+            .into();
+            mod_platform::testing::with_mods(mods, || {
+                // 1. With explicit player and detached tool (distinct from held item).
+                let pos_a = [3, 64, 5];
+                assert_eq!(
+                    game.level_set_block(level, pos_a, sand, BlockUpdateFlags::NONE),
+                    Ok(true)
+                );
+                if let Some(BlockEntity::Brushable(b)) =
+                    game.world.block_entities.get_mut(&(3, 64, 5))
+                {
+                    b.item = Some(ItemStack::new("minecraft:diamond", 1));
+                }
+                game.inventory[game.selected] = Some(ItemStack::new("minecraft:stick", 1));
+                let detached = mod_api::ItemStack::new(brush_key, 1).unwrap();
+                for stroke in 0..10 {
+                    let done = level.brush_block(
+                        game,
+                        pos_a,
+                        Direction::Up,
+                        Some(player),
+                        Some(&detached),
+                    );
+                    assert_eq!(done, stroke == 9);
+                    game.world.game_time += 10;
+                }
+
+                // 2. Playerless and toolless.
+                let pos_b = [4, 64, 5];
+                assert_eq!(
+                    game.level_set_block(level, pos_b, sand, BlockUpdateFlags::NONE),
+                    Ok(true)
+                );
+                if let Some(BlockEntity::Brushable(b)) =
+                    game.world.block_entities.get_mut(&(4, 64, 5))
+                {
+                    b.item = Some(ItemStack::new("minecraft:emerald", 1));
+                }
+                for stroke in 0..10 {
+                    let done = level.brush_block(game, pos_b, Direction::Up, None, None);
+                    assert_eq!(done, stroke == 9);
+                    game.world.game_time += 10;
+                }
+            });
+
+            let seen = seen.lock().unwrap();
+            assert_eq!(*seen, vec![(Some(123), Some(brush_key)), (None, None)]);
         });
     }
 }

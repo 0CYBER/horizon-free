@@ -1,0 +1,4 @@
+# LevelRef::brush_block mod API tests (horizon-rust/horizon#22615).
+horizon-client game::native_level_refs::tests::brush_block_advances_dusted_unpacks_loot_and_completes_on_tenth_stroke lib daily resources
+horizon-client game::native_level_refs::tests::brush_block_refuses_invalid_targets_and_open_transactions lib daily resources
+horizon-client game::native_level_refs::tests::brush_block_passes_explicit_player_and_detached_tool_to_loot_drops lib daily resources

@@ -37,6 +37,14 @@ fn completion_state(count: i32) -> i32 {
 
 pub(super) type Brushing = HashMap<[i32; 3], BrushState>;
 
+/// Tool source for [`Game::brush_block`]: either the live inventory slot held during item use
+/// or an explicit detached stack (or empty hand) supplied by a mod handle call.
+#[derive(Clone, Copy)]
+pub(super) enum BrushTool<'a> {
+    Slot(usize),
+    Explicit(Option<&'a horizon_client::items::ItemStack>),
+}
+
 impl Game<'_> {
     /// `BrushItem.onUseTick` for a brush used `ticks` ticks so far, the
     /// hand of `slot` acting.
@@ -101,7 +109,7 @@ impl Game<'_> {
         }
         let at = hit.pos.map(|v| f64::from(v) + 0.5);
         self.audio.play(sound, Some(at), 1.0, 1.0);
-        if brushable && self.brush_block(hit.pos, hit.face, slot) {
+        if brushable && self.brush_block(hit.pos, hit.face, BrushTool::Slot(slot), true) {
             self.damage_held(1);
         }
     }
@@ -143,7 +151,13 @@ impl Game<'_> {
     }
 
     /// `BrushableBlockEntity.brush`: whether the block changed (the brush wears).
-    fn brush_block(&mut self, pos: [i32; 3], face: [i32; 3], slot: usize) -> bool {
+    pub(super) fn brush_block(
+        &mut self,
+        pos: [i32; 3],
+        face: [i32; 3],
+        tool: BrushTool<'_>,
+        with_player: bool,
+    ) -> bool {
         let time = self.world.game_time;
         let mut brush = self.brushing.remove(&pos).unwrap_or_default();
         brush.hit_face.get_or_insert(face);
@@ -167,11 +181,11 @@ impl Game<'_> {
             return false;
         }
         brush.cooldown_ends_at = time + 10;
-        self.unpack_brush_loot(pos);
+        self.unpack_brush_loot(pos, with_player);
         let before = completion_state(brush.count);
         brush.count += 1;
         if brush.count >= 10 {
-            self.brushing_completed(pos, brush.hit_face, slot);
+            self.brushing_completed(pos, brush.hit_face, tool, with_player);
             return true;
         }
         self.schedule_brushable_tick(pos);
@@ -185,7 +199,7 @@ impl Game<'_> {
 
     /// `BrushableBlockEntity.unpackLootTable`: the table's roll becomes the
     /// block entity's item.
-    fn unpack_brush_loot(&mut self, pos: [i32; 3]) {
+    fn unpack_brush_loot(&mut self, pos: [i32; 3], with_player: bool) {
         let key = (pos[0], pos[1], pos[2]);
         let Some(BlockEntity::Brushable(b)) = self.world.block_entities.get(&key) else {
             return;
@@ -199,7 +213,9 @@ impl Game<'_> {
             &BlockEntity::Brushable(b.clone()),
             "minecraft:brushable_block",
         );
-        self.trigger_loot_table(&table);
+        if with_player {
+            self.trigger_loot_table(&table);
+        }
         let loot = self.server_loot.get();
         decorated_pot::unpack_loot(
             &mut tag,
@@ -224,7 +240,13 @@ impl Game<'_> {
 
     /// `BrushableBlockEntity.brushingCompleted`: the item drops out of the
     /// brushed face and the block turns into its sand or gravel.
-    fn brushing_completed(&mut self, pos: [i32; 3], face: Option<[i32; 3]>, slot: usize) {
+    fn brushing_completed(
+        &mut self,
+        pos: [i32; 3],
+        face: Option<[i32; 3]>,
+        tool: BrushTool<'_>,
+        with_player: bool,
+    ) {
         let state = self.world.block(pos[0], pos[1], pos[2]);
         let turns_into = match &*self.res.facts().get(state).name {
             "minecraft:suspicious_sand" => "minecraft:sand",
@@ -246,9 +268,12 @@ impl Game<'_> {
                 f64::from(pos[2] + face[2]) + 0.5,
             ];
             let mut drops = vec![item];
-            let tool = self.stack_in(slot).cloned();
+            let tool = match tool {
+                BrushTool::Slot(slot) => self.stack_in(slot).cloned(),
+                BrushTool::Explicit(stack) => stack.cloned(),
+            };
             let origin = pos.map(|c| f64::from(c) + 0.5);
-            let player = Some(self.native_acting_id());
+            let player = with_player.then(|| self.native_acting_id());
             self.native_use_drops(
                 "",
                 origin,
