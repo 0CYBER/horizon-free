@@ -7,8 +7,8 @@ use horizon_client::{
 use horizon_core::nbt::Tag;
 use horizon_protocol::{
     buf::{Codec, Reader},
-    item::{Component, WirePatch, component, custom},
-    packets::play::UpdateAdvancements,
+    item::{Component, Stack, WirePatch, component, custom},
+    packets::play::{Advancement as WireAdvancement, AdvancementDisplay, UpdateAdvancements},
 };
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
@@ -219,6 +219,123 @@ fn advancement_icons_reach_local_and_remote_ui_surfaces() {
             glint_vertices(&hover, 314.0, 236.0),
             widget_glint * 2,
             "hover submits the full icon again over its widget"
+        );
+    });
+}
+
+/// `AdvancementTree.addAll` on a remote update: an added advancement
+/// inserts only once its parent is in the tree (kept, or inserted earlier
+/// in the same batch in any order); one whose parent chain never reaches
+/// a root stays out entirely, so its progress is unknown and shows no
+/// toast, even when a grandparent is present.
+#[test]
+#[ignore = "daily"]
+fn orphan_remote_advancements_are_not_inserted() {
+    fn wire(id: &str, parent: Option<&str>, at: (f32, f32)) -> WireAdvancement {
+        WireAdvancement {
+            id: id.to_owned(),
+            parent: parent.map(str::to_owned),
+            display: Some(AdvancementDisplay {
+                title: Tag::String(id.into()),
+                description: Tag::String(id.into()),
+                icon: Stack::new(1, 1),
+                frame: 0,
+                show_toast: true,
+                hidden: false,
+                background: None,
+            }),
+            requirements: vec![vec!["done".to_owned()]],
+            telemetry: false,
+            x: at.0,
+            y: at.1,
+        }
+    }
+    fn done(id: &str) -> (String, Vec<(String, Option<i64>)>) {
+        (id.to_owned(), vec![("done".to_owned(), Some(1))])
+    }
+    const ROOT: &str = "horizon_test:root";
+    with_client_game(|game| {
+        game.init_remote_for_replay().unwrap();
+        game.remote_advancements(UpdateAdvancements {
+            reset: true,
+            added: vec![wire(ROOT, None, (0.0, 0.0))],
+            removed: Vec::new(),
+            progress: vec![done(ROOT)],
+            show: true,
+        });
+        assert!(game.adv.toasts.is_empty(), "initial reset is quiet");
+        game.remote_advancements(UpdateAdvancements {
+            reset: false,
+            added: vec![
+                wire(
+                    "horizon_test:late_child",
+                    Some("horizon_test:late_parent"),
+                    (1.0, 1.0),
+                ),
+                wire("horizon_test:orphan", Some("horizon_test:missing"), (2.0, 2.0)),
+                wire(
+                    "horizon_test:orphan_child",
+                    Some("horizon_test:orphan"),
+                    (3.0, 3.0),
+                ),
+                wire("horizon_test:late_parent", Some(ROOT), (4.0, 4.0)),
+                wire("horizon_test:root_child", Some(ROOT), (5.0, 5.0)),
+            ],
+            removed: Vec::new(),
+            progress: vec![
+                done("horizon_test:late_child"),
+                done("horizon_test:orphan"),
+                done("horizon_test:orphan_child"),
+                done("horizon_test:late_parent"),
+                done("horizon_test:root_child"),
+            ],
+            show: true,
+        });
+        let ids: Vec<&str> = game
+            .adv
+            .tree
+            .list
+            .iter()
+            .map(|a| a.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ROOT,
+                "horizon_test:late_child",
+                "horizon_test:late_parent",
+                "horizon_test:root_child",
+            ],
+            "orphans stay out; a child listed before its parent inserts"
+        );
+        assert!(game.adv.tree.get("horizon_test:orphan").is_none());
+        assert!(game.adv.tree.get("horizon_test:orphan_child").is_none());
+        assert_eq!(
+            game.adv.positions,
+            Some(vec![(0.0, 0.0), (1.0, 1.0), (4.0, 4.0), (5.0, 5.0)])
+        );
+        assert!(game.adv.progress.has("horizon_test:late_child", "done"));
+        assert!(game.adv.progress.has("horizon_test:late_parent", "done"));
+        assert!(game.adv.progress.has("horizon_test:root_child", "done"));
+        assert!(
+            !game.adv.progress.has("horizon_test:orphan", "done"),
+            "orphan progress is unknown"
+        );
+        assert!(!game.adv.progress.has("horizon_test:orphan_child", "done"));
+        assert_eq!(game.adv.toasts.len(), 3, "only inserted advancements toast");
+        // A replacement takes the new place without leaving the old one
+        // behind in the parallel positions.
+        game.remote_advancements(UpdateAdvancements {
+            reset: false,
+            added: vec![wire("horizon_test:root_child", Some(ROOT), (7.0, 8.0))],
+            removed: Vec::new(),
+            progress: vec![done("horizon_test:root_child")],
+            show: true,
+        });
+        assert_eq!(game.adv.tree.list.len(), 4);
+        assert_eq!(
+            game.adv.positions,
+            Some(vec![(0.0, 0.0), (1.0, 1.0), (4.0, 4.0), (7.0, 8.0)])
         );
     });
 }
