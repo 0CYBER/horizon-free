@@ -5038,7 +5038,7 @@ impl Renderer {
             }
         }
         // Sections as one index list per frame where multi-draw is emulated.
-        let mut flat = flat_wanted.then(|| {
+        let mut flat = if flat_wanted {
             let buffers = [Some(wgpu::VertexBufferLayout {
                 array_stride: std::mem::size_of::<TerrainVertex>() as u64,
                 step_mode: wgpu::VertexStepMode::Vertex,
@@ -5077,7 +5077,9 @@ impl Renderer {
                     solid_in(layout, label, vertex, fragment, &[], cull)
                 },
             )
-        });
+        } else {
+            None
+        };
         // With flat draws' page groups the per-section solid draws read their vertices from
         // the page too (`Flat::page_group`), in either layout of the solid quads
         // (`mesher::packed`): only the origins stay a vertex buffer, at slot 1.

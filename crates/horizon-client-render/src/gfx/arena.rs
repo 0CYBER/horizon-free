@@ -1481,7 +1481,8 @@ mod tests {
             false,
             pipeline,
             solid,
-        );
+        )
+        .expect("flat terrain test pipelines");
         let stride = std::mem::size_of::<crate::mesher::TerrainVertex>() as u64;
         let mut translucent = Arena::translucent(&device, stride, 4 * GRAIN);
         translucent.page_limit = 4 * GRAIN;
