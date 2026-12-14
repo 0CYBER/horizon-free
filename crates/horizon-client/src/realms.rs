@@ -4673,11 +4673,13 @@ impl Screen {
         kind: ResetKind,
         creation: Option<(String, String)>,
     ) {
-        let worlds = self
+        let mut worlds = self
             .saves
             .as_deref()
             .map(crate::title::list_worlds)
             .unwrap_or_default();
+        // LevelSummary.canUpload excludes worlds that require manual conversion.
+        worlds.retain(|world| !world.manual_conversion);
         self.subscreen = SubScreen::UploadSelect {
             server,
             slot,

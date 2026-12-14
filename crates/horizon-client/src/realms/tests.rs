@@ -1122,6 +1122,37 @@ fn reset_frames_register_focus_and_dispatch_through_the_title() {
     .unwrap();
 }
 
+#[test]
+fn upload_picker_excludes_mcregion_but_keeps_anvil() {
+    use horizon_core::nbt::Tag;
+    let saves = tempfile::tempdir().unwrap();
+    for (folder, version) in [("Old", 19132), ("Anvil", 19133)] {
+        crate::save::write_dat(
+            &saves.path().join(folder).join("level.dat"),
+            Tag::compound([(
+                "Data",
+                Tag::compound([
+                    ("version", Tag::Int(version)),
+                    ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                ]),
+            )]),
+        )
+        .unwrap();
+    }
+    let mut screen = listed(vec![server(7, None)]);
+    screen.saves = Some(saves.path().to_owned());
+    screen.open_upload_select(server(7, None), 1, ResetKind::Reset, None);
+    let SubScreen::UploadSelect { worlds, .. } = screen.subscreen else {
+        panic!("expected upload picker");
+    };
+    for (folder, version) in [("Old", 19132), ("Anvil", 19133)] {
+        let eligible = worlds.iter().any(|world| world.folder == folder);
+        println!("storage-upload {version} {eligible}");
+    }
+    assert_eq!(worlds.len(), 1);
+    assert_eq!(worlds[0].folder, "Anvil");
+}
+
 /// `RealmsCreateWorldFlow.createTemporaryWorldFolder`: level.dat without
 /// `singleplayer_uuid`, the world generation and game rules, and no player file or
 /// weather/clocks (the Realm's server makes those on its own).

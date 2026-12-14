@@ -2191,6 +2191,87 @@ pub(super) fn only_world(f: &Fixture) -> WorldEntry {
     worlds[0].clone()
 }
 
+fn storage_world(f: &Fixture, version: i32) {
+    crate::save::write_dat(
+        &f.title.saves.join("Old/level.dat"),
+        Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("LevelName", Tag::String("Old".into())),
+                ("version", Tag::Int(version)),
+                ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+            ]),
+        )]),
+    )
+    .unwrap();
+}
+
+#[test]
+fn mcregion_world_requires_conversion_before_play() {
+    for version in [19132, 19133] {
+        let mut f = Fixture::new();
+        storage_world(&f, version);
+        let world = only_world(&f);
+        assert!(!world.corrupted);
+        f.select();
+        let buttons = f.title.buttons(480.0, 262.0);
+        let enabled = |id| buttons.iter().find(|b| b.id == id).unwrap().enabled;
+        let actions = [10, 13, 15, 14].map(enabled);
+        let [play, edit, recreate, delete] = actions;
+        println!("storage-actions {version} {play} {edit} {recreate} {delete}");
+        let anvil = version == 19133;
+        assert_eq!(actions, [anvil, anvil, anvil, true]);
+        if !anvil {
+            let info = world_info(&world);
+            assert_eq!(info.plain(), "Must be converted!");
+            assert_eq!(info.spans[0].style.color, Some(crate::text::RED));
+            assert_eq!(f.title.play(world), Action::None);
+            assert!(matches!(f.title.mode, Mode::Select { .. }));
+        }
+    }
+}
+
+#[test]
+fn mcregion_restore_returns_to_the_selector_or_request_origin() {
+    for requested in [false, true] {
+        let mut f = Fixture::new();
+        storage_world(&f, 19132);
+        let dir = f.title.saves.join("Old");
+        let file = dir.join("level.dat");
+        let saved = fs::read(&file).unwrap();
+        fs::rename(&file, dir.join("level.dat_old")).unwrap();
+        fs::write(&file, b"truncated").unwrap();
+        if requested {
+            assert!(f.title.ask_world_request("Old", "Clock Mod".into()));
+            assert_eq!(f.click("Yes"), Action::None);
+        } else {
+            f.select();
+            assert_eq!(f.click("Attempt to Recover"), Action::None);
+        }
+        f.click("Attempt to Restore");
+        f.finish_backup();
+        assert!(matches!(
+            f.title.mode,
+            Mode::Recovered { success: true, .. }
+        ));
+        assert_eq!(f.click("Continue"), Action::None);
+        if requested {
+            assert!(matches!(f.title.mode, Mode::Main));
+        } else {
+            let Mode::Select {
+                worlds,
+                selected: Some(index),
+            } = &f.title.mode
+            else {
+                panic!("expected the refreshed world list");
+            };
+            assert!(worlds[*index].manual_conversion);
+            assert!(!worlds[*index].can_play());
+        }
+        assert_eq!(fs::read(file).unwrap(), saved);
+    }
+}
+
 #[test]
 fn a_stable_world_opens_at_once() {
     let mut f = Fixture::new();

@@ -4370,7 +4370,7 @@ pub enum DatIssue {
 /// `Data` compound's `version` (`asInt(0)` when absent or not a number —
 /// 19132 for the Region format, 19133 for Anvil), anything else throws
 /// `Unknown data version: <hex>` there.
-fn level_data_version(data: &Tag) -> Option<i32> {
+pub(crate) fn level_data_version(data: &Tag) -> Option<i32> {
     match number(data.get("version")).unwrap_or(0) as i32 {
         version @ (19132 | 19133) => Some(version),
         _ => None,
@@ -4381,18 +4381,22 @@ fn level_data_version(data: &Tag) -> Option<i32> {
 /// `collectIssues` calls `makeLevelSummary` and throws away the summary; its
 /// only effect here is that gate on `Data.version`.
 pub fn level_dat_issue(dir: &Path, old: bool) -> Option<DatIssue> {
+    level_dat_version(dir, old).err()
+}
+
+/// Read the storage version from the file being opened, including after a restore.
+pub(crate) fn level_dat_version(dir: &Path, old: bool) -> std::result::Result<i32, DatIssue> {
     let file = if old { "level.dat_old" } else { "level.dat" };
-    match try_read_dat(&dir.join(file)) {
-        Ok(root) => match root.get("Data") {
-            Some(data @ Tag::Compound(_)) if level_data_version(data).is_some() => None,
-            Some(data @ Tag::Compound(_)) => Some(DatIssue::Unreadable(format!(
-                "Unknown data version: {:x}",
-                number(data.get("version")).unwrap_or(0) as i32 as u32
-            ))),
-            _ => Some(DatIssue::Unreadable("Invalid root tag".into())),
-        },
-        Err(issue) => Some(issue),
-    }
+    let root = try_read_dat(&dir.join(file))?;
+    let Some(data @ Tag::Compound(_)) = root.get("Data") else {
+        return Err(DatIssue::Unreadable("Invalid root tag".into()));
+    };
+    level_data_version(data).ok_or_else(|| {
+        DatIssue::Unreadable(format!(
+            "Unknown data version: {:x}",
+            number(data.get("version")).unwrap_or(0) as i32 as u32
+        ))
+    })
 }
 /// `WorldOpenFlows.openWorldLoadLevelData`: what keeps `world`'s level data from reading, which
 /// opens RecoverWorldDataScreen instead of the world. A folder with neither level.dat nor

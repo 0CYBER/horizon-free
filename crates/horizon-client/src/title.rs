@@ -187,6 +187,8 @@ pub struct WorldEntry {
     pub version: String,
     /// `LevelSummary.isLocked`: another running copy has the world open.
     pub locked: bool,
+    /// McRegion saves require conversion in an older game before Anvil can read them.
+    pub manual_conversion: bool,
     /// `LevelSummary.CorruptedLevelSummary`: level.dat did not read, so the row
     /// only knows its folder and offers recovery instead of play.
     pub corrupted: bool,
@@ -202,8 +204,8 @@ pub struct WorldEntry {
 }
 impl WorldEntry {
     /// Whether `other` is the same save as this one: its folder, and the level data that names and dates it
-    /// (name, version, modified time, game mode, hardcore, corrupted). Play's own state (locked, files to fix)
-    /// is not part of it.
+    /// (name, version, storage format, modified time, game mode, hardcore, corrupted). Play's own state
+    /// (locked, files to fix) is not part of it.
     pub fn is_same_save(&self, other: &WorldEntry) -> bool {
         self.folder == other.folder
             && self.name == other.name
@@ -211,6 +213,7 @@ impl WorldEntry {
             && self.game_mode == other.game_mode
             && self.hardcore == other.hardcore
             && self.version == other.version
+            && self.manual_conversion == other.manual_conversion
             && self.corrupted == other.corrupted
     }
     /// `LevelSummary.isCompatible`: the saved series is this build's.
@@ -219,7 +222,7 @@ impl WorldEntry {
     }
     /// `LevelSummary.isDisabled`.
     fn disabled(&self) -> bool {
-        self.locked || !self.compatible()
+        self.locked || self.manual_conversion || !self.compatible()
     }
     /// `LevelSummary.primaryActionActive`: a corrupted world offers recovery.
     fn can_play(&self) -> bool {
@@ -245,6 +248,7 @@ impl WorldEntry {
             commands: false,
             version: String::new(),
             locked: false,
+            manual_conversion: false,
             corrupted: true,
             incompatible: None,
             file_fixing: false,
@@ -672,6 +676,7 @@ fn read_world(path: &Path, folder: String) -> Option<WorldEntry> {
             })
             .unwrap_or_else(|| lang::get_or("selectWorld.versionUnknown", "Unknown")),
         locked: crate::save::SessionLock::is_locked(path),
+        manual_conversion: crate::save::level_data_version(data) == Some(19132),
         corrupted: false,
         incompatible: crate::save::incompatible_version(path),
         file_fixing: crate::save::needs_file_fixes(path),
@@ -715,6 +720,12 @@ fn world_info(world: &WorldEntry) -> crate::text::Text {
                 "Locked by another running instance of Minecraft.",
             ),
             0xFF5555,
+        );
+    }
+    if world.manual_conversion {
+        return crate::text::Text::colored(
+            lang::get_or("selectWorld.conversion", "Must be converted!"),
+            crate::text::RED,
         );
     }
     // LevelSummary.createInfo: a world from another series says so in red.
@@ -1686,8 +1697,8 @@ impl Title {
     /// `play`, with `return_to` as the main page an alert returns to (a request's Yes returns to Main, not to
     /// its question).
     fn play_from(&mut self, world: WorldEntry, return_to: Mode) -> Action {
-        // LevelSummary.primaryActionActive: a world another copy has open cannot be joined.
-        if world.locked {
+        // A request or Continue after recovery can reach Play without the list's buttons.
+        if world.locked || world.manual_conversion {
             return Action::None;
         }
         // `LevelStorageSource.validateAndCreateAccess`: a world folder holding
@@ -1721,10 +1732,19 @@ impl Title {
         }
         // openWorldLoadLevelData: a level.dat that does not read opens
         // RecoverWorldDataScreen instead of the world.
-        let issues = recover_issues(&self.saves.join(&world.folder));
-        if issues[0].is_some() {
-            self.set_mode(Mode::Recover { world, issues });
-            return Action::None;
+        let dir = self.saves.join(&world.folder);
+        match crate::save::level_dat_version(&dir, false) {
+            Err(issue) => {
+                let issues = [Some(issue), crate::save::level_dat_issue(&dir, true)];
+                self.set_mode(Mode::Recover { world, issues });
+                return Action::None;
+            }
+            // Continue still carries the corrupted entry from before level.dat_old was restored.
+            Ok(19132) => {
+                self.back_from_world(&world.folder);
+                return Action::None;
+            }
+            Ok(_) => {}
         }
         // openWorldCheckVersionCompatibility: a world from another series is an AlertScreen.
         if let Some(version) = crate::save::incompatible_version(&self.saves.join(&world.folder)) {
@@ -2440,6 +2460,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 Vec::new()
             } else if world.locked {
                 atlas.font.split(&red("selectWorld.locked"), 175.0)
+            } else if world.manual_conversion {
+                atlas
+                    .font
+                    .split(&red("selectWorld.conversion.tooltip"), 175.0)
             } else if world.incompatible.is_some() {
                 atlas
                     .font
