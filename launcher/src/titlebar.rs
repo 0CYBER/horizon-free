@@ -193,15 +193,23 @@ pub fn render(theme: &Theme, window: &Window) -> Option<Div> {
 
 #[cfg(target_os = "linux")]
 pub fn resize_handles(window: &Window) -> Option<Div> {
-    use gpui::{div, prelude::*, px, CursorStyle, Decorations, MouseButton, ResizeEdge};
+    use gpui::Decorations;
 
     if matches!(window.window_decorations(), Decorations::Server) || window.is_maximized() {
         return None;
     }
 
-    let handle = |id, edge, cursor| {
+    Some(resize_edges())
+}
+
+#[cfg(target_os = "linux")]
+fn resize_edges() -> Div {
+    use gpui::{div, prelude::*, px, CursorStyle, MouseButton, ResizeEdge};
+
+    let handle = |id: &'static str, edge, cursor| {
         div()
             .id(id)
+            .debug_selector(move || id.into())
             .absolute()
             .cursor(cursor)
             .on_mouse_down(MouseButton::Left, move |_, window, _| {
@@ -209,72 +217,77 @@ pub fn resize_handles(window: &Window) -> Option<Div> {
             })
     };
 
-    Some(
-        div()
-            .absolute()
-            .size_full()
-            .child(
-                handle("resize-left", ResizeEdge::Left, CursorStyle::ResizeLeft)
-                    .left_0()
-                    .top(px(8.))
-                    .bottom(px(8.))
-                    .w(px(5.)),
-            )
-            .child(
-                handle("resize-right", ResizeEdge::Right, CursorStyle::ResizeRight)
-                    .right_0()
-                    .top(px(8.))
-                    .bottom(px(8.))
-                    .w(px(5.)),
-            )
-            .child(
-                handle("resize-bottom", ResizeEdge::Bottom, CursorStyle::ResizeDown)
-                    .bottom_0()
-                    .left(px(8.))
-                    .right(px(8.))
-                    .h(px(5.)),
-            )
-            .child(
-                handle(
-                    "resize-top-left",
-                    ResizeEdge::TopLeft,
-                    CursorStyle::ResizeUpLeftDownRight,
-                )
-                .left_0()
+    div()
+        .absolute()
+        .inset_0()
+        .child(
+            handle("resize-top", ResizeEdge::Top, CursorStyle::ResizeUp)
                 .top_0()
-                .size(px(8.)),
-            )
-            .child(
-                handle(
-                    "resize-top-right",
-                    ResizeEdge::TopRight,
-                    CursorStyle::ResizeUpRightDownLeft,
-                )
-                .right_0()
-                .top_0()
-                .size(px(8.)),
-            )
-            .child(
-                handle(
-                    "resize-bottom-left",
-                    ResizeEdge::BottomLeft,
-                    CursorStyle::ResizeUpRightDownLeft,
-                )
+                .left(px(8.))
+                .right(px(8.))
+                .h(px(5.)),
+        )
+        .child(
+            handle("resize-left", ResizeEdge::Left, CursorStyle::ResizeLeft)
                 .left_0()
-                .bottom_0()
-                .size(px(8.)),
-            )
-            .child(
-                handle(
-                    "resize-bottom-right",
-                    ResizeEdge::BottomRight,
-                    CursorStyle::ResizeUpLeftDownRight,
-                )
+                .top(px(8.))
+                .bottom(px(8.))
+                .w(px(5.)),
+        )
+        .child(
+            handle("resize-right", ResizeEdge::Right, CursorStyle::ResizeRight)
                 .right_0()
+                .top(px(8.))
+                .bottom(px(8.))
+                .w(px(5.)),
+        )
+        .child(
+            handle("resize-bottom", ResizeEdge::Bottom, CursorStyle::ResizeDown)
                 .bottom_0()
-                .size(px(8.)),
-            ),
-    )
+                .left(px(8.))
+                .right(px(8.))
+                .h(px(5.)),
+        )
+        .child(
+            handle(
+                "resize-top-left",
+                ResizeEdge::TopLeft,
+                CursorStyle::ResizeUpLeftDownRight,
+            )
+            .left_0()
+            .top_0()
+            .size(px(8.)),
+        )
+        .child(
+            handle(
+                "resize-top-right",
+                ResizeEdge::TopRight,
+                CursorStyle::ResizeUpRightDownLeft,
+            )
+            .right_0()
+            .top_0()
+            .size(px(8.)),
+        )
+        .child(
+            handle(
+                "resize-bottom-left",
+                ResizeEdge::BottomLeft,
+                CursorStyle::ResizeUpRightDownLeft,
+            )
+            .left_0()
+            .bottom_0()
+            .size(px(8.)),
+        )
+        .child(
+            handle(
+                "resize-bottom-right",
+                ResizeEdge::BottomRight,
+                CursorStyle::ResizeUpLeftDownRight,
+            )
+            .right_0()
+            .bottom_0()
+            .size(px(8.)),
+        )
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -503,3 +516,103 @@ mod windows {
 
 #[cfg(target_os = "windows")]
 pub use windows::render;
+
+#[cfg(all(test, target_os = "linux", debug_assertions))]
+mod tests {
+    use super::resize_edges;
+    use gpui::{div, prelude::*, px, Context, IntoElement, Render, TestAppContext, Window};
+
+    struct GripHost {
+        flex_col: bool,
+    }
+
+    impl Render for GripHost {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let root = div()
+                .debug_selector(|| "window-root".into())
+                .relative()
+                .size_full();
+            let root = if self.flex_col {
+                root.flex().flex_col()
+            } else {
+                root
+            };
+            root.child(div().size_full()).child(resize_edges())
+        }
+    }
+
+    #[gpui::test]
+    async fn linux_resize_grips_cover_every_edge_and_corner_inside_window(cx: &mut TestAppContext) {
+        for flex_col in [false, true] {
+            let (_, window) = cx.add_window_view(|_, _| GripHost { flex_col });
+            let root = window.debug_bounds("window-root").unwrap();
+            assert!(root.size.width > px(16.) && root.size.height > px(16.));
+
+            let top = window.debug_bounds("resize-top").unwrap();
+            let bottom = window.debug_bounds("resize-bottom").unwrap();
+            let left = window.debug_bounds("resize-left").unwrap();
+            let right = window.debug_bounds("resize-right").unwrap();
+            let top_left = window.debug_bounds("resize-top-left").unwrap();
+            let top_right = window.debug_bounds("resize-top-right").unwrap();
+            let bottom_left = window.debug_bounds("resize-bottom-left").unwrap();
+            let bottom_right = window.debug_bounds("resize-bottom-right").unwrap();
+
+            for (name, bounds) in [
+                ("resize-top", top),
+                ("resize-bottom", bottom),
+                ("resize-left", left),
+                ("resize-right", right),
+                ("resize-top-left", top_left),
+                ("resize-top-right", top_right),
+                ("resize-bottom-left", bottom_left),
+                ("resize-bottom-right", bottom_right),
+            ] {
+                assert!(
+                    bounds.left() >= root.left()
+                        && bounds.top() >= root.top()
+                        && bounds.right() <= root.right()
+                        && bounds.bottom() <= root.bottom(),
+                    "{name} ({bounds:?}) escaped window box ({root:?}) when flex_col={flex_col}"
+                );
+            }
+
+            // Full top strip between the two 8 px top corners.
+            assert_eq!(top.top(), root.top());
+            assert_eq!(top.left(), root.left() + px(8.));
+            assert_eq!(top.right(), root.right() - px(8.));
+            assert_eq!(top.size.height, px(5.));
+
+            // Remaining edge strips.
+            assert_eq!(bottom.bottom(), root.bottom());
+            assert_eq!(bottom.left(), root.left() + px(8.));
+            assert_eq!(bottom.right(), root.right() - px(8.));
+            assert_eq!(bottom.size.height, px(5.));
+
+            assert_eq!(left.left(), root.left());
+            assert_eq!(left.top(), root.top() + px(8.));
+            assert_eq!(left.bottom(), root.bottom() - px(8.));
+            assert_eq!(left.size.width, px(5.));
+
+            assert_eq!(right.right(), root.right());
+            assert_eq!(right.top(), root.top() + px(8.));
+            assert_eq!(right.bottom(), root.bottom() - px(8.));
+            assert_eq!(right.size.width, px(5.));
+
+            // Four 8x8 corners.
+            assert_eq!(top_left.origin, root.origin);
+            assert_eq!(top_left.size, gpui::size(px(8.), px(8.)));
+
+            assert_eq!(top_right.top(), root.top());
+            assert_eq!(top_right.right(), root.right());
+            assert_eq!(top_right.size, gpui::size(px(8.), px(8.)));
+
+            assert_eq!(bottom_left.left(), root.left());
+            assert_eq!(bottom_left.bottom(), root.bottom());
+            assert_eq!(bottom_left.size, gpui::size(px(8.), px(8.)));
+
+            assert_eq!(bottom_right.right(), root.right());
+            assert_eq!(bottom_right.bottom(), root.bottom());
+            assert_eq!(bottom_right.size, gpui::size(px(8.), px(8.)));
+        }
+    }
+}
