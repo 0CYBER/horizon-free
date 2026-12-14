@@ -25,7 +25,7 @@ pub struct ParticleGroup {
 /// How a [`ParticleGroup`]'s particles blend: the layer they draw on, which decides their order
 /// against the translucent terrain (`SingleQuadParticle.Layer`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// exhaustive: vanilla's two quad layers, matched without a wildcard
+#[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum ParticleBlend {
     /// `SingleQuadParticle.Layer.OPAQUE`: drawn with the terrain, writing depth; the sprite's
@@ -34,4 +34,29 @@ pub enum ParticleBlend {
     /// `SingleQuadParticle.Layer.TRANSLUCENT`: drawn after the translucent terrain, blended by
     /// each particle's alpha.
     Translucent,
+    /// Additive glow (`BlendFunction.LIGHTNING`: `SrcAlpha`, `One`, `Add` on colour and alpha):
+    /// drawn after the translucent particle layer, depth-tested without writing depth.
+    Additive,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ParticleBlend;
+    use crate::wire::{Reader, Record, Writer};
+
+    #[test]
+    fn particle_blend_wire_round_trip_and_discriminants() {
+        for (blend, expected_tag) in [
+            (ParticleBlend::Opaque, 0u32),
+            (ParticleBlend::Translucent, 1u32),
+            (ParticleBlend::Additive, 2u32),
+        ] {
+            let mut w = Writer::new();
+            blend.encode(&mut w);
+            let bytes = w.into_bytes();
+            assert_eq!(bytes, expected_tag.to_le_bytes());
+            let decoded: ParticleBlend = Reader::decode(&bytes).unwrap();
+            assert_eq!(decoded, blend);
+        }
+    }
 }

@@ -4841,22 +4841,20 @@ impl ParticleEngine {
             let light = particle_light(p, partial, light_cache, light_at);
             let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u32;
             let color = (c(alpha) << 24) | (c(rgb[2]) << 16) | (c(rgb[1]) << 8) | c(rgb[0]);
-            let overlay = if p.additive {
+            let additive = p.additive || blend == Some(ParticleBlend::Additive);
+            let overlay = if additive {
                 crate::gfx::ADDITIVE_PARTICLE_OVERLAY
+            } else if match blend {
+                Some(ParticleBlend::Opaque) => false,
+                Some(ParticleBlend::Translucent) => true,
+                Some(_) | None => sprite_translucent,
+            } {
+                crate::gfx::TRANSLUCENT_PARTICLE_OVERLAY
             } else {
-                let layer = match blend {
-                    Some(ParticleBlend::Opaque) => false,
-                    Some(ParticleBlend::Translucent) => true,
-                    None => sprite_translucent,
-                };
-                if layer {
-                    crate::gfx::TRANSLUCENT_PARTICLE_OVERLAY
-                } else {
-                    0
-                }
+                0
             };
             let layer_hdr = overlay | (u32::from(hdr_tier(p.ty)) << 16);
-            let target: &mut Vec<Vertex> = if p.additive {
+            let target: &mut Vec<Vertex> = if additive {
                 additive_guard.get_or_insert_with(|| {
                     let mut guard = self.additive.lock().unwrap_or_else(|e| e.into_inner());
                     if !*additive_cleared {

@@ -462,7 +462,7 @@ fn existing_fieldless_enum_layouts_match_baseline() {
     );
     assert_eq!(
         <crate::particle_groups::ParticleBlend as Wire>::layout(&mut vec![]),
-        0x47bb6488ff677f03,
+        0x6560ddf9fe1ce5c4,
         "ParticleBlend"
     );
     assert_eq!(

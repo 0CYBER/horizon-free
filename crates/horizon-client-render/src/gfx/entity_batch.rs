@@ -25,9 +25,9 @@ const STAGED: [usize; 3] = [0, 8, 9];
 pub const TERRAIN_MODEL_SOLID_OVERLAY: u32 = 42;
 pub const TERRAIN_MODEL_CUTOUT_OVERLAY: u32 = 43;
 pub const TERRAIN_MODEL_CUTOUT_MIPPED_OVERLAY: u32 = 44;
-/// The overlay of a resource pack's Polytone custom particle drawn additively
-/// (`additive_translucent`): fog tints its colour as vanilla's particle shader does, which the
-/// other additive geometry does not take.
+/// The overlay of a particle drawn additively (mod `ParticleBlend::Additive` groups and resource
+/// packs' Polytone `additive_translucent`): fog tints its colour as vanilla's particle shader
+/// does, which the other additive geometry does not take.
 pub const ADDITIVE_PARTICLE_OVERLAY: u32 = 45;
 /// Native terrain-array UV/payloads must never enter a shared-atlas shader-pack pass.
 pub fn is_native_terrain(layer: u32) -> bool {
@@ -405,6 +405,95 @@ impl EntityBatch {
             }
         }
         self.kinds.clear();
+    }
+}
+
+/// Contiguous quad runs in `frame.additive` for classic (non-OIT) rendering. When
+/// `particles_only` is false, yields `(quad_range, is_dragon_rays)` for non-particle additive
+/// entities (drawn before translucent terrain); when true, yields `(quad_range, false)` for
+/// `ADDITIVE_PARTICLE_OVERLAY` quads (drawn after translucent particles).
+pub(super) fn additive_runs(
+    additive: &[Vertex],
+    particles_only: bool,
+) -> impl Iterator<Item = (std::ops::Range<u32>, bool)> + '_ {
+    let mut first = 0u32;
+    additive
+        .as_chunks::<4>()
+        .0
+        .chunk_by(|a, b| {
+            let ka = (
+                a[0].layer & 0xffff == DRAGON_RAYS_OVERLAY,
+                a[0].layer & 0xffff == ADDITIVE_PARTICLE_OVERLAY,
+            );
+            let kb = (
+                b[0].layer & 0xffff == DRAGON_RAYS_OVERLAY,
+                b[0].layer & 0xffff == ADDITIVE_PARTICLE_OVERLAY,
+            );
+            ka == kb
+        })
+        .filter_map(move |run| {
+            let ov = run[0][0].layer & 0xffff;
+            let start = first;
+            first += run.len() as u32;
+            let is_particle = ov == ADDITIVE_PARTICLE_OVERLAY;
+            (is_particle == particles_only).then_some((start..first, ov == DRAGON_RAYS_OVERLAY))
+        })
+}
+
+/// Whether `additive` has any quads belonging to the selected classic stage (`particles_only`:
+/// `ADDITIVE_PARTICLE_OVERLAY` after translucent particles; `!particles_only`: dragon eyes/rays
+/// before translucent terrain).
+pub(super) fn has_additive_runs(additive: &[Vertex], particles_only: bool) -> bool {
+    additive
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|q| (q[0].layer & 0xffff == ADDITIVE_PARTICLE_OVERLAY) == particles_only)
+}
+
+/// Borrowed GPU resources for drawing classic additive runs without borrowing `Renderer::own_timing`.
+pub(super) struct AdditiveTargets<'a> {
+    pub(super) entity_group: &'a wgpu::BindGroup,
+    pub(super) indices: &'a wgpu::Buffer,
+    pub(super) entity_buffer: &'a wgpu::Buffer,
+    pub(super) additive_pipeline: &'a wgpu::RenderPipeline,
+    pub(super) dragon_rays_pipeline: &'a wgpu::RenderPipeline,
+    pub(super) world_group: &'a wgpu::BindGroup,
+}
+
+impl<'a> AdditiveTargets<'a> {
+    /// Draw the selected classic additive runs (`particles_only`) from `entity_buffer`.
+    pub(super) fn draw(
+        &self,
+        pass: &mut wgpu::RenderPass<'a>,
+        additive: &[Vertex],
+        particles_only: bool,
+        world_quads: u32,
+        rebind_indices: bool,
+    ) {
+        pass.set_bind_group(0, self.entity_group, &[]);
+        if rebind_indices {
+            pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+        }
+        pass.set_vertex_buffer(0, self.entity_buffer.slice(..));
+        if particles_only {
+            pass.set_pipeline(self.additive_pipeline);
+        }
+        for (range, rays) in additive_runs(additive, particles_only) {
+            if !particles_only {
+                pass.set_pipeline(if rays {
+                    self.dragon_rays_pipeline
+                } else {
+                    self.additive_pipeline
+                });
+            }
+            pass.draw_indexed(
+                range.start * 6..range.end * 6,
+                (world_quads * 4) as i32,
+                0..1,
+            );
+        }
+        pass.set_bind_group(0, self.world_group, &[]);
     }
 }
 
@@ -953,5 +1042,34 @@ mod tests {
                         .sum::<usize>()
             );
         }
+    }
+
+    #[test]
+    fn additive_runs_splits_particles_from_dragon_eyes_and_rays() {
+        let additive: Vec<Vertex> = [
+            ADDITIVE_PARTICLE_OVERLAY | (2 << 16),
+            ADDITIVE_PARTICLE_OVERLAY,
+            0,
+            DRAGON_RAYS_OVERLAY,
+            DRAGON_RAYS_OVERLAY,
+            ADDITIVE_PARTICLE_OVERLAY,
+        ]
+        .into_iter()
+        .flat_map(|layer| {
+            [Vertex {
+                normal: [0; 4],
+                pos: [0.0; 3],
+                uv: [0.0; 2],
+                layer,
+                color: 0,
+                light: 0,
+                glint_uv: [0.0; 2],
+            }; 4]
+        })
+        .collect();
+        let entities: Vec<_> = additive_runs(&additive, false).collect();
+        let particles: Vec<_> = additive_runs(&additive, true).collect();
+        assert_eq!(entities, [(2..3, false), (3..5, true)]);
+        assert_eq!(particles, [(0..2, false), (5..6, false)]);
     }
 }

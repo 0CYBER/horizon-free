@@ -310,4 +310,53 @@ mod tests {
         );
         assert_eq!(e.mod_sets["mymod:shade"].group, Some(1));
     }
+
+    #[test]
+    fn additive_group_routes_declarative_and_provider_particles_to_additive_layer() {
+        let (scene, pack) = (Scene::new(), Pack::new("additive"));
+        let level = scene.level();
+        let mut e = pack.engine(vec![
+            group(
+                "mymod:glow",
+                ParticleBlend::Additive,
+                &["mymod:glow", "mymod:orbit"],
+            ),
+            group("mymod:shade", ParticleBlend::Translucent, &["mymod:shade"]),
+        ]);
+        e.providers.insert("mymod:orbit".into(), Arc::new(Stay));
+        pack.reload(&mut e);
+
+        spawn(&mut e, &ParticleOptions::named("mymod:plain"), 1.0);
+        spawn(&mut e, &ParticleOptions::named("mymod:shade"), 2.0);
+        spawn(&mut e, &ParticleOptions::named("mymod:glow"), 3.0);
+        spawn(&mut e, &ParticleOptions::named("mymod:orbit"), 4.0);
+        e.tick(&level);
+
+        // Non-additive particles stay in the main vertex buffer (`plain` opaque, `shade`
+        // translucent); both declarative (`glow`) and provider-driven (`orbit`) particles in the
+        // additive group route into the additive buffer with `ADDITIVE_PARTICLE_OVERLAY`.
+        assert_eq!(drawn(&e), [(1, false), (2, true)]);
+        let additive = e.take_additive();
+        let additive_quads: Vec<(i32, u32)> = additive
+            .chunks(4)
+            .map(|quad| {
+                let x = quad.iter().map(|v| v.pos[0]).sum::<f32>() / 4.0;
+                (x.round() as i32, quad[0].layer & 0xffff)
+            })
+            .collect();
+        assert_eq!(
+            additive_quads,
+            [
+                (3, crate::gfx::ADDITIVE_PARTICLE_OVERLAY),
+                (4, crate::gfx::ADDITIVE_PARTICLE_OVERLAY),
+            ]
+        );
+
+        // After the particles expire, rendering clears the additive buffer.
+        e.tick(&level);
+        e.tick(&level);
+        e.tick(&level);
+        assert!(drawn(&e).is_empty());
+        assert!(e.take_additive().is_empty());
+    }
 }
