@@ -11,6 +11,7 @@ pub mod mansion;
 pub mod mineshaft;
 pub mod mod_types;
 pub mod monument;
+pub mod monument_floor;
 pub mod nether_fossil;
 pub mod ocean_ruin;
 pub mod piece_limited;

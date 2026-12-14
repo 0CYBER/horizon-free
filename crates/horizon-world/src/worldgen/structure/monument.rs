@@ -170,7 +170,15 @@ impl MonumentBuilding {
         direction: Direction,
     ) -> Self {
         let frame = PieceFrame::new(
-            make_bounding_box(west, 39, north, direction, 58, 23, 58),
+            make_bounding_box(
+                west,
+                super::monument_floor::monument_floor_y(),
+                north,
+                direction,
+                58,
+                23,
+                58,
+            ),
             Some(direction),
         );
         let mut g = Graph { rooms: Vec::new() };
