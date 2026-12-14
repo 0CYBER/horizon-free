@@ -234,7 +234,11 @@ impl Game<'_> {
         let Some(r) = &self.remote else { return };
         let atlas = &self.gui.atlas;
         let w = batch.width;
+        // DeathScreen draws the styled cause component; the TitleConfirmScreen
+        // replaces the death screen and keeps only its background
+        // (`DeathScreen.handleExitToTitleScreen`).
         if self.screen == Screen::Dead
+            && self.ui.death_confirm.is_none()
             && let Some(message) = &r.death_message
         {
             // DeathScreen draws the styled cause component.

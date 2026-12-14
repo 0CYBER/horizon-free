@@ -1,0 +1,2 @@
+# DeathScreen.TitleConfirmScreen keeps only the death background, using prepared vanilla resources.
+horizon-client game::remote::death_confirm_tests::the_title_confirm_screen_draws_no_death_cause lib daily resources
