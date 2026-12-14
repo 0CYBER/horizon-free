@@ -1,4 +1,10 @@
-# A discarded general mod entity row leaves at the removal sweep (#21592).
+# A discarded general mod entity row leaves at the removal sweep (#21592);
+# its riders get off at the discard, and a cross-level tree teleport inside
+# the tick walk refuses until after it (#21611).
 horizon-client game::general::tick_tests::a_discarded_row_leaves_at_the_sweep lib daily resources
 horizon-client game::general::tick_tests::a_discarded_vehicles_general_rider_walks_and_saves_as_a_root lib daily resources
 horizon-client game::general::tick_tests::a_sweep_inside_the_walk_defers_the_row_until_after_it lib daily resources
+horizon-client game::general::tick_tests::a_general_rider_gets_off_at_the_discard_before_the_sweep lib daily resources
+horizon-client game::general::tick_tests::a_rider_discarding_its_vehicle_advances_exactly_once lib daily resources
+horizon-client game::general::tick_tests::a_rider_whose_vehicle_discards_itself_still_ticks_once lib daily resources
+horizon-client game::general::tick_tests::a_cross_level_teleport_inside_the_walk_refuses_until_after_it lib daily resources
