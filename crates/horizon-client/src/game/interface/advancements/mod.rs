@@ -2273,6 +2273,8 @@ impl Game<'_> {
         let mut offer = |t: Option<Target>, b: Aabb| {
             if let Some(t) = t
                 && let Some(d) = super::ray_box(eye, dir, 100.0, b)
+                && (d > 0.0
+                    || !matches!(t, Target::Mob(id) if self.mobs.iter().any(|m| m.id == id && !super::pick_entity::mob_can_be_picked_from_inside(m))))
                 && best.is_none_or(|(_, bd)| d < bd)
             {
                 best = Some((t, d));
@@ -2283,11 +2285,8 @@ impl Game<'_> {
                 offer(e.selector_target(), e.bounds());
             }
         });
-        let aabb = |(lo, hi): ([f64; 3], [f64; 3])| {
-            Aabb::new(
-                Vec3::new(lo[0], lo[1], lo[2]),
-                Vec3::new(hi[0], hi[1], hi[2]),
-            )
+        let aabb = |(l, h): ([f64; 3], [f64; 3])| {
+            Aabb::new(Vec3::new(l[0], l[1], l[2]), Vec3::new(h[0], h[1], h[2]))
         };
         for f in self.item_frames.iter() {
             offer(Some(Target::Frame(f.id)), aabb(f.bounds()));

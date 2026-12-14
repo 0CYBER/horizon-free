@@ -1,9 +1,68 @@
 //! Pick Block on an entity (`Minecraft.pickBlockOrEntity`'s entity case and
 //! `ServerGamePacketListenerImpl.handlePickItemFromEntity`): the client aims,
 //! the server answers with `Entity.getPickResult`.
-use super::{Game, lan_actions::guest_within_entity_range};
-use horizon_client::{items::ItemStack, save::uuid_text};
+use super::{Game, interact_location, lan_actions::guest_within_entity_range, ray_box};
+use horizon_client::{
+    items::ItemStack,
+    mobs::{Mob, Species, sulfur_cube},
+    save::uuid_text,
+};
+use horizon_core::geometry::Vec3;
 use mod_api::{BlockPos, CrosshairTarget, EntityRef};
+
+/// `Entity.canBePickedFromInside`, with `SulfurCube`'s override: a sulfur
+/// cube carrying a block cannot be picked when the view ray starts inside
+/// its bounding box (`!this.hasBodyItem()`).
+pub(super) fn mob_can_be_picked_from_inside(m: &Mob) -> bool {
+    m.species() != Species::SulfurCube || !sulfur_cube::has_body(m)
+}
+
+/// Nearest pickable mob along the ray `(eye, dir)` within `reach`
+/// (`ProjectileUtil.getEntityHitResult`), skipping `skipped` (the ridden
+/// vehicle and the camera entity) and zero-distance candidates whose
+/// `Entity.canBePickedFromInside` is false.
+pub(super) fn pick_mob_within(
+    mobs: &[Mob],
+    eye: [f64; 3],
+    dir: [f64; 3],
+    reach: f64,
+    skipped: [Option<u32>; 2],
+) -> Option<(usize, f64, [f64; 3])> {
+    let mut best: Option<(usize, f64, [f64; 3])> = None;
+    // Conservative rejection before computing pose/dims/bounds and ray-AABB intersection:
+    // every vanilla unscaled mob fits well within 16 blocks of `m.position`.
+    let cheap_limit = reach + 16.0;
+    for (i, m) in mobs.iter().enumerate() {
+        // ProjectileUtil.getEntityHitResult skips the mob the player rides (it shares
+        // the root vehicle) and the camera entity the pick starts from. CAN_BE_PICKED
+        // is isPickable, `!isRemoved` rather than alive (a health-0 fake player still
+        // answers a click), and NO_SPECTATORS skips a player in spectator mode.
+        if m.removed || m.extra.spectator || skipped.contains(&Some(m.id)) {
+            continue;
+        }
+        if m.extra.model_scale <= 1.0
+            && m.extra.size == 0
+            && m.size_answer.is_none()
+            && ((m.position.x - eye[0]).abs() > cheap_limit
+                || (m.position.z - eye[2]).abs() > cheap_limit
+                || (m.position.y - eye[1]).abs() > cheap_limit)
+        {
+            continue;
+        }
+        if let Some(t) = ray_box(eye, dir, reach, m.bounds())
+            && (t > 0.0 || mob_can_be_picked_from_inside(m))
+            && best.is_none_or(|b| t < b.1)
+        {
+            let point = Vec3::new(
+                eye[0] + dir[0] * t,
+                eye[1] + dir[1] * t,
+                eye[2] + dir[2] * t,
+            );
+            best = Some((i, t, interact_location(point, m.position)));
+        }
+    }
+    best
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct CrosshairEntityHit {
@@ -430,5 +489,125 @@ mod frame_pick_tests {
                 .item,
             "minecraft:diamond"
         );
+    }
+
+    /// `ProjectileUtil.getEntityHitResult` checks `Entity.canBePickedFromInside`
+    /// when the ray starts inside an entity's box, and `SulfurCube` returns
+    /// `!hasBodyItem()`: a block-holding sulfur cube is skipped from inside its
+    /// box so it neither intercepts the crosshair nor blocks mobs behind it,
+    /// while an empty sulfur cube and outside rays still pick normally.
+    #[test]
+    fn a_block_holding_sulfur_cube_is_not_picked_from_inside_its_box() {
+        use super::pick_mob_within;
+        use horizon_client::mobs::{Anim, Brain, Flags, Mob, MobType, Part, Species};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+
+        let make_type = |id: &str, species: Species, width: f64, height: f64| {
+            Arc::new(MobType {
+                shadow: None,
+                id: id.into(),
+                species,
+                width,
+                height,
+                eye_height: height * 0.8,
+                category: "monster".into(),
+                max_health: 10.0,
+                speed: 0.2,
+                flying_speed: 0.4,
+                attack_damage: 0.0,
+                attack_knockback: 0.0,
+                follow_range: 16.0,
+                step_height: 0.6,
+                armor: 0.0,
+                armor_toughness: 0.0,
+                knockback_resistance: 0.0,
+                jump_strength: 0.42,
+                attributes: Arc::default(),
+                item_stack_limits: Default::default(),
+                attribute_bounds: Default::default(),
+                gravity: 0.08,
+                safe_fall_distance: 3.0,
+                fall_damage_multiplier: 1.0,
+                water_efficiency: 0.0,
+                water_slowdown: 0.8,
+                air_speed: 0.02,
+                baby_scale: 0.5,
+                head_rot_speed: 10.0,
+                max_head_x_rot: 40.0,
+                max_head_y_rot: 75.0,
+                ambient_interval: 120,
+                flags: Flags::default(),
+                model: Arc::new(Part {
+                    name: "root".into(),
+                    pose: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                    polygons: Vec::new(),
+                    children: Vec::new(),
+                }),
+                layers: Default::default(),
+                texture: String::new(),
+                brain: Brain::Passive,
+                anim: Anim::Rabbit,
+                sounds: [""; 3],
+                sound_overrides: Default::default(),
+                food: Arc::default(),
+                tempt: Arc::default(),
+                passenger_attachments: Vec::new(),
+            })
+        };
+
+        let sulfur_type = make_type("minecraft:sulfur_cube", Species::SulfurCube, 1.0, 1.0);
+        let cow_type = make_type("minecraft:cow", Species::Cow, 0.9, 1.4);
+
+        let mut cube = Mob::new(1, sulfur_type, Vec3::new(0.0, 0.0, 0.0), 0.0);
+        cube.extra.size = 2;
+        cube.extra.set_body(Some("minecraft:stone".into()));
+        let inside_eye = [0.0, 0.5, 0.0];
+        let dir = [0.0, 0.0, 1.0];
+
+        // Inside a block-holding sulfur cube: not picked.
+        assert_eq!(
+            pick_mob_within(
+                std::slice::from_ref(&cube),
+                inside_eye,
+                dir,
+                4.5,
+                [None, None]
+            ),
+            None
+        );
+
+        // A mob behind the block-holding sulfur cube is still picked through it.
+        let behind = Mob::new(2, cow_type, Vec3::new(0.0, 0.0, 2.5), 0.0);
+        let hit = pick_mob_within(&[cube.clone(), behind], inside_eye, dir, 4.5, [None, None])
+            .expect("mob behind block-holding sulfur cube should be picked");
+        assert_eq!(hit.0, 1);
+        assert!(hit.1 > 0.0);
+
+        // From outside its box, the block-holding sulfur cube IS picked.
+        let outside_eye = [0.0, 0.5, -2.0];
+        let outside_hit = pick_mob_within(
+            std::slice::from_ref(&cube),
+            outside_eye,
+            dir,
+            4.5,
+            [None, None],
+        )
+        .expect("block-holding sulfur cube should be picked from outside");
+        assert_eq!(outside_hit.0, 0);
+        assert!(outside_hit.1 > 0.0);
+
+        // An empty sulfur cube (no body block) IS picked from inside its box at distance 0.
+        cube.extra.set_body(None);
+        let empty_hit = pick_mob_within(
+            std::slice::from_ref(&cube),
+            inside_eye,
+            dir,
+            4.5,
+            [None, None],
+        )
+        .expect("empty sulfur cube should be picked from inside");
+        assert_eq!(empty_hit.0, 0);
+        assert_eq!(empty_hit.1, 0.0);
     }
 }

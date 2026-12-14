@@ -6822,40 +6822,13 @@ impl Game<'_> {
     /// (`ProjectileUtil.getHitResultOnViewVector` with another range).
     pub(super) fn mob_hit_within(&self, reach: f64) -> Option<(usize, f64, [f64; 3])> {
         let (eye, dir) = self.aim()?;
-        let mut best: Option<(usize, f64, [f64; 3])> = None;
-        let skipped = [self.riding, self.remote_camera_id()];
-        // Conservative rejection before computing pose/dims/bounds and ray-AABB intersection:
-        // every vanilla unscaled mob fits well within 16 blocks of `m.position`.
-        let cheap_limit = reach + 16.0;
-        for (i, m) in self.mobs.iter().enumerate() {
-            // ProjectileUtil.getEntityHitResult skips the mob the player rides (it shares
-            // the root vehicle) and the camera entity the pick starts from. CAN_BE_PICKED
-            // is isPickable, `!isRemoved` rather than alive (a health-0 fake player still
-            // answers a click), and NO_SPECTATORS skips a player in spectator mode.
-            if m.removed || m.extra.spectator || skipped.contains(&Some(m.id)) {
-                continue;
-            }
-            if m.extra.model_scale <= 1.0
-                && m.extra.size == 0
-                && m.size_answer.is_none()
-                && ((m.position.x - eye[0]).abs() > cheap_limit
-                    || (m.position.z - eye[2]).abs() > cheap_limit
-                    || (m.position.y - eye[1]).abs() > cheap_limit)
-            {
-                continue;
-            }
-            if let Some(t) = ray_box(eye, dir, reach, m.bounds())
-                && best.is_none_or(|b| t < b.1)
-            {
-                let point = Vec3::new(
-                    eye[0] + dir[0] * t,
-                    eye[1] + dir[1] * t,
-                    eye[2] + dir[2] * t,
-                );
-                best = Some((i, t, interact_location(point, m.position)));
-            }
-        }
-        best
+        pick_entity::pick_mob_within(
+            &self.mobs,
+            eye,
+            dir,
+            reach,
+            [self.riding, self.remote_camera_id()],
+        )
     }
     /// `Player.isSweepAttack` with the player's speed as it is, then
     /// `native_sweep_attack`, on either side: whether the hit on `target` sweeps.
