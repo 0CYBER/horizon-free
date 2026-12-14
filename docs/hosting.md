@@ -447,7 +447,14 @@ restarted server answers from there, and so does a tile the memory has dropped, 
 sample, and one tile takes about 3 KB (10 MB for a pass of 256 chunks). The folder is emptied when the world's seed, its
 generator settings or data packs, or this build of Horizon change, and held to 512 MiB a level: past it the file
 written longest ago goes first (`horizon-lod-disk-mb` under `[properties]` sets the 512; 0 keeps nothing). Saved chunks are not in it: they are laid over a
-sample as the tile is made, so builds show as before, and a damaged file only costs a new sample. Vanilla clients never hear of it. Start the server with
+sample as the tile is made, so builds show as before, and a damaged file only costs a new sample. The first time far terrain reads
+a saved chunk for a tile coarser than a block a column, it also writes the chunk's far summary in
+`data/horizon_far_summaries/` of the level's folder (vanilla never reads it): the chunk's columns as the tiles of
+2, 4, 8 and 16 blocks a column draw them, so the next read is one small record instead of a whole chunk to
+decode. A summary is written again when its chunk was saved since, and ignored when the game's version or the
+world's block states (its mods) changed. Summaries take about 4.3 MB on disk per 1,000 chunks, half of what the
+chunks themselves take (about 9 MB); deleting the folder only makes them be written again, and frees the space
+older summaries kept (a world that had them from an earlier Horizon keeps their files' size until then). Vanilla clients never hear of it. Start the server with
 `HORIZON_FAR_TIMING=1` and it logs a `[far]` line every 10 seconds while tiles are served: tiles sent, how long
 they waited in the queue, took to sample, and waited to be sent (a player's connection with a backlog waits, as does one
 that just changed level), how busy each thread was and how many may work now. The console also says when that number changes.

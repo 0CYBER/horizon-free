@@ -237,8 +237,10 @@ fn far_floating_cells_per_level() {
             let columns = sampler.grid(x, z, width, 18);
             let all_saved = width <= far_lod::SAVED_LOD_STRIDE
                 && (x.div_euclid(16)..=(x + 18 * width - 1).div_euclid(16)).all(|cx| {
-                    (z.div_euclid(16)..=(z + 18 * width - 1).div_euclid(16))
-                        .all(|cz| save.lod_surfaces_shared(cx, cz, &assets, &biomes).is_some())
+                    (z.div_euclid(16)..=(z + 18 * width - 1).div_euclid(16)).all(|cz| {
+                        save.lod_saved_shared(cx, cz, false, &assets, &biomes)
+                            .is_some()
+                    })
                 });
             let out = if all_saved { &mut saved } else { &mut seeded };
             out.tiles += 1;

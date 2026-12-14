@@ -21,13 +21,14 @@ pub mod block_entity_encode;
 mod block_entity_order;
 pub mod far_changes;
 mod far_lod;
-use far_lod::SavedLodSampler;
+mod far_summaries;
+use far_lod::{SavedFar, SavedLodSampler};
 
-/// Saved chunks kept decoded for far terrain (`far_lod`). It stays here, at the path
+/// Saved chunks kept read for far terrain (`far_lod`). It stays here, at the path
 /// `internals.json` lists it under.
 #[derive(Default)]
 struct LodDecoded {
-    chunks: crate::fast_hash::FxHashMap<(i32, i32), (std::time::Instant, LodSurfaces)>,
+    chunks: crate::fast_hash::FxHashMap<(i32, i32), (std::time::Instant, SavedFar)>,
     order: std::collections::VecDeque<(i32, i32)>,
 }
 mod far_regions;
@@ -2600,6 +2601,9 @@ struct RegionFiles {
     clock: u64,
     /// Each region's write stamp (`far_regions::writing`).
     written: HashMap<(i32, i32), u64>,
+    /// The second a test has the writer stamp records with.
+    #[cfg(test)]
+    second: Option<u32>,
 }
 impl RegionFiles {
     #[cfg(test)]
@@ -2762,6 +2766,10 @@ fn write_region_records_kept(
     let timestamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as u32);
+    #[cfg(test)]
+    let timestamp = (cache.lock().ok())
+        .and_then(|cache| cache.second)
+        .unwrap_or(timestamp);
     let compressed = compress_records(records, timestamp);
     let mut by_region: BTreeMap<(i32, i32), Vec<(ChunkPos, Option<ChunkRecord>)>> = BTreeMap::new();
     for (&((x, z), _), record) in records.iter().zip(compressed) {
@@ -6320,6 +6328,7 @@ impl<G: ChunkGenerator> ChunkGenerator for Persistent<G> {
             || self.save.world_generation(),
             crate::lod_net::caches().disk,
         );
+        self.save.keep_far_summaries(&self.registry, &self.biomes);
         Box::new(SavedLodSampler {
             seen: self.save.far_changes().end(),
             generator: self,

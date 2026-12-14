@@ -20,6 +20,8 @@ pub(super) struct Outstanding {
     portals: saved_portals::SavedPortals,
     /// And far terrain made from saved chunks (`far_lod`).
     pub(super) far: super::far_changes::FarChanges,
+    /// Far summaries of the chunks far terrain read (`far_summaries`).
+    pub(super) summaries: OnceLock<Arc<super::far_summaries::FarSummaries>>,
     /// Whether the drain of the writes queued so far already had its final
     /// save-palette-stats line, so polling [`SaveDir::writes_finished`] at no
     /// outstanding writes prints it once, not on every poll. Starts set:
@@ -36,6 +38,7 @@ impl Default for Outstanding {
             done: Condvar::new(),
             portals: saved_portals::SavedPortals::default(),
             far: Default::default(),
+            summaries: OnceLock::new(),
             final_reported: std::sync::atomic::AtomicBool::new(true),
         }
     }
