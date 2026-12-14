@@ -127,7 +127,13 @@ impl Title {
         match &self.mode {
             Mode::Main => {
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                draw_logo(atlas, batch, w);
+                if self.title_banner_parallax.get()
+                    && crate::options_ui::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
+                {
+                    self.draw_main_logo(atlas, batch, w, h, cursor);
+                } else {
+                    draw_logo(atlas, batch, w);
+                }
                 if let Some(splash) = self.splash_text(hide_splash) {
                     let tw = HudBatch::text_width(atlas, splash);
                     let start = batch.vertices.len();

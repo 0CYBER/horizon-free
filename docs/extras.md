@@ -326,6 +326,14 @@ of P1: the others follow P1's answer.
   (`lod::ZoomAim`, `fov.rs`). Off until a measurement shows those tiles arrive
   while the zoom is still held.
 
+### 3D title banner parallax (`titleBannerParallax`, default off)
+- Off — the default — the title screen's 3D `"RUST EDITION"` banner stays at neutral
+  perspective (matching vanilla's static placement and silhouette).
+- On (`titleBannerParallax:true` under Extras → Menus), after a minute idle on the
+  main title screen (`60 s → 240 s`, excluding time spent in sub-screens), the
+  banner smoothly wakes into cursor-following 3D parallax (`±3.2°` yaw, `±2.5°`
+  pitch). Custom resource-pack `edition.png` textures remain untouched.
+
 ## Shared rules
 
 - All extras are hidden with F1 and drawn in the HUD layer: under screens, over

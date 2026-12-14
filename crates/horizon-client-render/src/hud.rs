@@ -182,6 +182,9 @@ pub struct HudAtlas {
     /// Where client mods' dynamic textures go (`dynamic_textures`): packed only with a client
     /// mod loaded, and out of `sprites`, which name each image instead.
     pub dynamic_texture_page: Option<dynamic_textures::Page>,
+    /// Sampled palette of vanilla 26.3's `gui/title/edition` when Horizon
+    /// rebuilt it as "RUST EDITION"; `None` when a resource pack supplied its own.
+    pub edition_palette: Option<crate::title_edition::Palette>,
 }
 /// Atlas rows reserved for glyphs rasterized at run time.
 pub const GLYPH_ROWS: u32 = 512;
@@ -1352,6 +1355,7 @@ impl HudAtlas {
             blinks: Default::default(),
             white,
             dynamic_texture_page: None,
+            edition_palette: None,
         })
     }
     /// The boot screen's atlas, before any pack loads: the theme's run-time
@@ -1427,6 +1431,7 @@ impl HudAtlas {
             emissive: Default::default(),
             blinks: Default::default(),
             dynamic_texture_page: None,
+            edition_palette: None,
         }
     }
     /// Shelf placements of `images` (tallest first) in the narrowest atlas
@@ -1823,13 +1828,33 @@ impl HudAtlas {
             }
         }
         // The title screen's "JAVA EDITION" banner reads "RUST EDITION".
-        if let Some(edition) = images
-            .iter_mut()
-            .find(|i| i.0 == crate::title_edition::SPRITE)
-            && let Some(pixels) =
-                crate::title_edition::rust_edition(edition.1, edition.2, &edition.3)
+        // Without horizon-extras the original static banner is retained; with it, the
+        // live overlay is also disabled when a pack claims LIVE_SPRITE.
+        let extras_enabled =
+            crate::options_ui::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed);
+        let live_edition = extras_enabled
+            && !images
+                .iter()
+                .any(|i| i.0 == crate::title_edition::LIVE_SPRITE);
+        let edition_palette = if extras_enabled
+            && let Some(edition) = images
+                .iter_mut()
+                .find(|i| i.0 == crate::title_edition::SPRITE)
+            && let Some((pixels, palette)) =
+                crate::title_edition::rust_edition_with_palette(edition.1, edition.2, &edition.3)
         {
             edition.3 = pixels;
+            live_edition.then_some(palette)
+        } else {
+            None
+        };
+        if edition_palette.is_some() {
+            images.push((
+                crate::title_edition::LIVE_SPRITE.into(),
+                crate::title_edition::LIVE_WIDTH as u32,
+                crate::title_edition::LIVE_HEIGHT as u32,
+                Vec::new(),
+            ));
         }
         images.push(("horizon/white".into(), 4, 4, vec![255; 64]));
         // The controller's art, unless a pack brought its own (walked above, as a mod's GUI
@@ -2095,6 +2120,7 @@ impl HudAtlas {
             font,
             white,
             dynamic_texture_page: None,
+            edition_palette,
         })
     }
     /// `misc/<name>.png` on its own, or a transparent texel if the resource
