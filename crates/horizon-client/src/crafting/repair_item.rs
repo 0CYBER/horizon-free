@@ -60,8 +60,13 @@ pub(super) fn assemble(ctx: &Context, stacks: &[&ItemStack]) -> Option<ItemStack
     let remaining =
         (max(first) - damage(first)) + (max(second) - damage(second)) + durability * 5 / 100;
     let mut out = ItemStack::new(&first.item, 1);
-    out.data_mut()
-        .set_other("minecraft:max_damage", Some(Tag::Int(durability as i32)));
+    // Setting the prototype's own maximum leaves it out of the patch
+    // (`DataComponentMap.set` drops a value equal to the default), so only
+    // a durability the item itself does not carry is written.
+    if durability != i64::from(out.max_damage(info(&out))) {
+        out.data_mut()
+            .set_other("minecraft:max_damage", Some(Tag::Int(durability as i32)));
+    }
     out.damage = (durability - remaining).max(0) as u32;
     // `setDamageValue(0)` still stores `minecraft:damage`: without it the result stops being damageable.
     if out.damage == 0 {
