@@ -1,0 +1,6 @@
+ids = [
+    "handle:BlockStates::propagates_skylight_down",
+    "handle:BlockStates::is_air",
+    "handle:BlockStates::is_bonemealable",
+]
+why = "Additive: exposes BlockState.propagatesSkylightDown() (StateFacts::skylight_down), BlockState.isAir() (Behaviours::is_air, the engine's per-state air flag rather than #minecraft:air), and instanceof BonemealableBlock (Interface::Bonemealable) on BlockStates on both sides, returning None for unknown states or hosts without a game."

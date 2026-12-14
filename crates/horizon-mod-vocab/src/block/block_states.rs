@@ -209,6 +209,23 @@ impl BlockStates<'_> {
     pub fn is_solid_render(&self, state: BlockState) -> Option<bool> {
         self.backend?.block_state_solid_render(state)
     }
+    /// `BlockState.propagatesSkylightDown()`: whether skylight passes straight through `state`
+    /// without attenuating (air and glass yes, stone no). None as for `replaceable`.
+    pub fn propagates_skylight_down(&self, state: BlockState) -> Option<bool> {
+        self.backend?.block_state_propagates_skylight_down(state)
+    }
+    /// `BlockState.isAir()`: the engine's exported per-state air flag (air and cave air yes,
+    /// stone and short grass no), not the `#minecraft:air` tag a data pack may change. None as
+    /// for `replaceable`.
+    pub fn is_air(&self, state: BlockState) -> Option<bool> {
+        self.backend?.block_state_is_air(state)
+    }
+    /// `instanceof BonemealableBlock`: whether `state`'s block implements vanilla's
+    /// `BonemealableBlock` interface (wheat, oak saplings and grass blocks yes, stone no). None
+    /// as for `replaceable`.
+    pub fn is_bonemealable(&self, state: BlockState) -> Option<bool> {
+        self.backend?.block_state_is_bonemealable(state)
+    }
     /// `BlockTags.FIRE`: `state`'s block is `minecraft:fire` or `minecraft:soul_fire`. None as for
     /// `replaceable`.
     pub fn is_fire(&self, state: BlockState) -> Option<bool> {
@@ -279,6 +296,9 @@ mod tests {
         assert_eq!(facts.speed_factor(state), None);
         assert_eq!(facts.jump_factor(state), None);
         assert_eq!(facts.is_solid_render(state), None);
+        assert_eq!(facts.propagates_skylight_down(state), None);
+        assert_eq!(facts.is_air(state), None);
+        assert_eq!(facts.is_bonemealable(state), None);
         assert_eq!(facts.is_fire(state), None);
         assert_eq!(facts.is_redstone_conductor(state), None);
         assert_eq!(facts.is_fire(state), None);

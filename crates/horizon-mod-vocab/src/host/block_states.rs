@@ -236,6 +236,24 @@ pub trait BlockStatesBackend {
     #[access(Metadata)]
     fn block_state_solid_render(&self, state: BlockState) -> Option<bool>;
     /// Side: both.
+    /// `BlockState.propagatesSkylightDown()`: whether skylight passes straight through this state
+    /// without attenuating (air, glass and leaves yes; stone no). Reads the engine's per-state
+    /// skylight flag, including block-specific overrides. None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_propagates_skylight_down(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `BlockState.isAir()`: the engine's exported per-state air flag (`minecraft:air`,
+    /// `minecraft:cave_air`, `minecraft:void_air`), not the `#minecraft:air` tag a data pack may
+    /// change. None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_is_air(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `instanceof BonemealableBlock`: whether the state's block implements vanilla's
+    /// `BonemealableBlock` interface (wheat, oak saplings, grass blocks and rooted dirt yes;
+    /// stone and planks no). None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_is_bonemealable(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
     /// `BlockTags.FIRE`: the state's block is `minecraft:fire` or `minecraft:soul_fire`, the two
     /// fire blocks of vanilla's tag. Air and other blocks answer false. None for an unknown state.
     #[access(Metadata)]

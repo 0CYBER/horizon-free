@@ -40,6 +40,26 @@ impl Game<'_> {
         self.pack.assets.registry.state(state)?;
         Some(self.res.facts().get(state).solid_render)
     }
+    /// `BlockState.propagatesSkylightDown()`. None for an unknown state.
+    pub(super) fn block_state_propagates_skylight_down(&self, state: BlockStateId) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        Some(self.res.facts().get(state).skylight_down)
+    }
+    /// `BlockState.isAir()`. None for an unknown state.
+    pub(super) fn block_state_is_air(&self, state: BlockStateId) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        Some(self.res.behaviours().is_air(state))
+    }
+    /// `instanceof BonemealableBlock`. None for an unknown state.
+    pub(super) fn block_state_is_bonemealable(&self, state: BlockStateId) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        Some(
+            self.res
+                .behaviours()
+                .data(state)
+                .implements(horizon_world::level::classes::Interface::Bonemealable),
+        )
+    }
     /// `BlockTags.FIRE` (`minecraft:fire`, `minecraft:soul_fire`): the state's block is in the tag.
     /// None for an unknown state.
     pub(super) fn block_state_is_fire(&self, state: BlockStateId) -> Option<bool> {
@@ -164,6 +184,53 @@ mod tests {
             assert_eq!(facts.jump_factor(honey), Some(0.5));
             assert_eq!(facts.is_solid_render(stone), Some(true));
             assert_eq!(facts.is_solid_render(glass), Some(false));
+            assert_eq!(facts.propagates_skylight_down(glass), Some(true));
+            assert_eq!(
+                facts.propagates_skylight_down(state("minecraft:air")),
+                Some(true)
+            );
+            assert_eq!(facts.propagates_skylight_down(stone), Some(false));
+            assert_eq!(facts.is_air(state("minecraft:air")), Some(true));
+            assert_eq!(facts.is_air(state("minecraft:cave_air")), Some(true));
+            assert_eq!(facts.is_air(stone), Some(false));
+            assert_eq!(facts.is_air(state("minecraft:short_grass")), Some(false));
+            assert_eq!(facts.is_bonemealable(state("minecraft:wheat")), Some(true));
+            assert_eq!(
+                facts.is_bonemealable(state("minecraft:oak_sapling")),
+                Some(true)
+            );
+            assert_eq!(
+                facts.is_bonemealable(state("minecraft:grass_block")),
+                Some(true)
+            );
+            assert_eq!(
+                facts.is_bonemealable(state("minecraft:rooted_dirt")),
+                Some(true)
+            );
+            assert_eq!(facts.is_bonemealable(stone), Some(false));
+            assert_eq!(
+                facts.is_bonemealable(state("minecraft:oak_planks")),
+                Some(false)
+            );
+            let unknown: BlockState =
+                mod_api::BlockStateRecord::new(stone.block(), u16::MAX).into();
+            assert_eq!(facts.propagates_skylight_down(unknown), None);
+            assert_eq!(facts.is_air(unknown), None);
+            assert_eq!(facts.is_bonemealable(unknown), None);
+            assert_eq!(
+                game.block_state_propagates_skylight_down(horizon_world::registry::BlockStateId(
+                    u32::MAX
+                )),
+                None
+            );
+            assert_eq!(
+                game.block_state_is_air(horizon_world::registry::BlockStateId(u32::MAX)),
+                None
+            );
+            assert_eq!(
+                game.block_state_is_bonemealable(horizon_world::registry::BlockStateId(u32::MAX)),
+                None
+            );
             assert_eq!(facts.is_fire(state("minecraft:fire")), Some(true));
             assert_eq!(facts.is_fire(state("minecraft:soul_fire")), Some(true));
             assert_eq!(facts.is_fire(stone), Some(false));
