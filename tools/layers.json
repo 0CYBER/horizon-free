@@ -164,7 +164,6 @@
     "horizon-client -> horizon-chat-filter",
     "horizon-client -> horizon-dualsense",
     "horizon-client -> horizon-friends",
-    "horizon-client -> horizon-hdr",
     "horizon-client -> horizon-optifine",
     "horizon-client -> horizon-shader-api",
     "horizon-client -> horizon-shaders",
