@@ -308,13 +308,11 @@ impl BlockShapes {
     fn check(&self) -> Result<(), String> {
         self.check_selection("shapes")?;
         for boxes in self.values.values().chain(self.default.iter()) {
-            if boxes.len() > 16
-                || boxes.iter().any(|bounds| {
-                    bounds.iter().any(|value| !value.is_finite())
-                        || (0..3).any(|axis| bounds[axis] > bounds[axis + 3])
-                })
-            {
-                return Err("shape needs at most 16 finite boxes with ordered bounds".into());
+            if boxes.iter().any(|bounds| {
+                bounds.iter().any(|value| !value.is_finite())
+                    || (0..3).any(|axis| bounds[axis] > bounds[axis + 3])
+            }) {
+                return Err("shape needs finite boxes with ordered bounds".into());
             }
         }
         Ok(())
@@ -1778,6 +1776,9 @@ fn check_block(file: &Block) -> Result<(), String> {
                 "state property {name:?} is lower case letters, digits and underscores"
             ));
         }
+        if name == "waterlogged" && !matches!(property, StateProperty::Boolean) {
+            return Err("state property \"waterlogged\" must be boolean".into());
+        }
         let values = property.values();
         if values.is_empty() {
             return Err(format!("state property {name:?} needs a value"));
@@ -2199,7 +2200,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    const MANIFEST_TEXT: &str = r#"
+    pub(super) const MANIFEST_TEXT: &str = r#"
 id = "ruby"
 name = "Ruby"
 version = "0.1.0"
@@ -2261,16 +2262,6 @@ capabilities = ["registries"]
                 "{value}"
             );
         }
-        let oversized = BlockShapes(StateValues {
-            property: String::new(),
-            properties: vec![],
-            values: BTreeMap::new(),
-            default: Some(vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]; 17]),
-        });
-        assert!(oversized.check().is_err());
-        let mut nonfinite = oversized;
-        nonfinite.default = Some(vec![[f64::NAN; 6]]);
-        assert!(nonfinite.check().is_err());
     }
 
     #[test]
@@ -2349,7 +2340,11 @@ capabilities = ["registries"]
         assert!(collision.values["x"].is_empty());
     }
 
-    fn hmod(name: &str, manifest: &str, files: &[(&str, &[u8])]) -> Result<Content, String> {
+    pub(super) fn hmod(
+        name: &str,
+        manifest: &str,
+        files: &[(&str, &[u8])],
+    ) -> Result<Content, String> {
         let dir = scratch(name);
         let path = dir.join("m.hmod");
         std::fs::write(&path, Package::write_files(manifest, files)?).unwrap();
@@ -4388,6 +4383,9 @@ capabilities = ["registries"]
         }
     }
 }
+
+#[cfg(test)]
+mod waterlogged_tests;
 
 #[cfg(test)]
 mod context_shape_tests {

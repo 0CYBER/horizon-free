@@ -330,10 +330,10 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             Some(None) => return None,
             _ => {}
         }
-        self.placement_at(block, 0, ctx)
+        self.place_with_waterlogged(block, ctx)
     }
 
-    fn placement_at(
+    pub(crate) fn placement_at(
         &mut self,
         block: BlockId,
         depth: usize,

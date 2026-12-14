@@ -217,6 +217,9 @@ pub struct BlockData {
     pub growing_plant_body: Option<BlockId>,
     pub growing_plant_kelp: bool,
     pub schedule_fluid_ticks: bool,
+    /// Declared boolean `waterlogged` property from a content mod: copies source water
+    /// on default placement and schedules water ticks on default shape updates.
+    pub declared_waterlogged: bool,
     pub weather: u8,
     pub ignite_odds: i32,
     pub burn_odds: i32,
@@ -1095,6 +1098,9 @@ fn build_with_gameplay<G: GameplayStateSource>(
             growing_plant_body,
             growing_plant_kelp,
             schedule_fluid_ticks: field("scheduleFluidTicks")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            declared_waterlogged: field("declaredWaterlogged")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             // `WeatheringCopper.getAge`: copper golem statues name the field

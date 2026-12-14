@@ -385,3 +385,413 @@ fn connecting_blocks_and_vanilla_fences_use_content_tags() {
     }
     fs::remove_dir_all(&scratch).unwrap();
 }
+
+#[test]
+fn declared_solid_bit_follows_collision_shape() {
+    let scratch = std::env::temp_dir().join(format!("horizon-mod-solid-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(base.join("worldgen/blocks")).unwrap();
+    let facts = r#"{"states":[
+      ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}],
+      ["minecraft:poppy",false,false,"",{"id":"minecraft:poppy"}],
+      ["minecraft:forced_on",false,false,"",{"id":"minecraft:forced_on"}],
+      ["minecraft:forced_off",false,false,"",{"id":"minecraft:forced_off"}]],
+      "defaults":{"minecraft:stone":0,"minecraft:poppy":1,"minecraft:forced_on":2,"minecraft:forced_off":3}}"#;
+    fs::write(base.join("facts.json"), facts).unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states":[{"item":"minecraft:stone"},{"item":"minecraft:poppy"},{"item":"minecraft:forced_on"},{"item":"minecraft:forced_off"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("items.json"),
+        r#"{"minecraft:stone":{},"minecraft:poppy":{},"minecraft:forced_on":{},"minecraft:forced_off":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        r#"{"minecraft:item":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:poppy":{"protocol_id":1},"minecraft:forced_on":{"protocol_id":2},"minecraft:forced_off":{"protocol_id":3}}},"minecraft:block":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:poppy":{"protocol_id":1},"minecraft:forced_on":{"protocol_id":2},"minecraft:forced_off":{"protocol_id":3}}}}"#,
+    )
+    .unwrap();
+    // State rows: [block_idx, flags, fluid_kind, fluid_level, fluid_falling]
+    // Preserve extra bits (0b0101_0100 = 84) while toggling bit 0 (SOLID = 1).
+    let behaviours_text = r#"{
+      "states":[
+        [0, 85, 0, 0, false],
+        [1, 84, 0, 0, false],
+        [2, 85, 0, 0, false],
+        [3, 84, 0, 0, false]
+      ],
+      "blocks":[
+        {"name":"minecraft:stone","class":["Block"],"interfaces":[],"fields":{}},
+        {"name":"minecraft:poppy","class":["FlowerBlock","Block"],"interfaces":[],"fields":{}},
+        {"name":"minecraft:forced_on","class":["Block"],"interfaces":[],"fields":{}},
+        {"name":"minecraft:forced_off","class":["Block"],"interfaces":[],"fields":{}}
+      ],
+      "items":{}
+    }"#;
+    fs::write(base.join("block-behaviours.json"), behaviours_text).unwrap();
+    // Write block-properties.nbt with force_solid_on (bit 0) and force_solid_off (bit 1).
+    let mut blocks_nbt = nbt::Compound::new();
+    blocks_nbt.insert("minecraft:stone".into(), Tag::Byte(0));
+    blocks_nbt.insert("minecraft:poppy".into(), Tag::Byte(0));
+    blocks_nbt.insert("minecraft:forced_on".into(), Tag::Byte(1));
+    blocks_nbt.insert("minecraft:forced_off".into(), Tag::Byte(2));
+    let mut root_nbt = nbt::Compound::new();
+    root_nbt.insert("blocks".into(), Tag::Compound(blocks_nbt));
+    let nbt_bytes = nbt::write_named(
+        &nbt::NamedTag {
+            name: nbt::JavaString::from(""),
+            tag: Tag::Compound(root_nbt),
+        },
+        nbt::Limits::tables(),
+    )
+    .unwrap();
+    fs::write(base.join("worldgen/blocks/block-properties.nbt"), nbt_bytes).unwrap();
+
+    let m = folder_mod(
+        &scratch.join("mod"),
+        &[
+            ("horizon-mod.toml", &manifest("solidtest", "")),
+            // 1. collision_shapes overrides shapes: full outline + thin collision (avg 0.708 < 0.729) => non-solid (84)
+            (
+                "data/solidtest/horizon/block/a_thin_collision.json",
+                r#"{"template":"minecraft:stone","shapes":{"default":[[0,0,0,1,1,1]]},"collision_shapes":{"default":[[0,0,0,1,0.125,1]]}}"#,
+            ),
+            // 2. shapes alone (tall pole, height 1.0 => solid 85 on non-solid poppy template)
+            (
+                "data/solidtest/horizon/block/b_tall_pole.json",
+                r#"{"template":"minecraft:poppy","shapes":{"default":[[0.4,0,0.4,0.6,1,0.6]]}}"#,
+            ),
+            // 3. no declared shape => keeps template's solid bit (stone stays 85)
+            (
+                "data/solidtest/horizon/block/c_no_shape.json",
+                r#"{"template":"minecraft:stone"}"#,
+            ),
+            // 4. force_solid_on wins over thin collision (stays 85)
+            (
+                "data/solidtest/horizon/block/d_forced_on.json",
+                r#"{"template":"minecraft:forced_on","collision_shapes":{"default":[[0,0,0,1,0.125,1]]}}"#,
+            ),
+            // 5. force_solid_off wins over full cube collision (stays 84)
+            (
+                "data/solidtest/horizon/block/e_forced_off.json",
+                r#"{"template":"minecraft:forced_off","collision_shapes":{"default":[[0,0,0,1,1,1]]}}"#,
+            ),
+            // 6. per-state collision shapes (false => thin 84, true => slab avg 0.833 >= 0.729 => solid 85)
+            (
+                "data/solidtest/horizon/block/f_per_state.json",
+                r#"{"template":"minecraft:stone","state_properties":{"tall":{"type":"boolean"}},"collision_shapes":{"property":"tall","values":{"false":[[0,0,0,1,0.125,1]],"true":[[0,0,0,1,0.5,1]]}}}"#,
+            ),
+        ],
+    );
+    let mods = [m];
+    let plan = Plan::new(&base, &mods).unwrap();
+    let mut doc: J = serde_json::from_str(behaviours_text).unwrap();
+    plan.json("block-behaviours.json", &mut doc).unwrap();
+    let J::Arr(states) = doc.get("states").unwrap() else {
+        panic!("expected states array");
+    };
+    let flag = |idx: usize| -> u64 {
+        let J::Arr(row) = &states[idx] else {
+            panic!("expected state row {idx}");
+        };
+        let J::Num(n) = &row[1] else {
+            panic!("expected flag number at {idx}");
+        };
+        n.as_u64().unwrap()
+    };
+    // Vanilla rows untouched
+    assert_eq!(flag(0), 85);
+    assert_eq!(flag(1), 84);
+    assert_eq!(flag(2), 85);
+    assert_eq!(flag(3), 84);
+    // Declared blocks in sorted id order:
+    assert_eq!(
+        flag(4),
+        84,
+        "a_thin_collision clears SOLID, keeps other bits"
+    );
+    assert_eq!(flag(5), 85, "b_tall_pole sets SOLID via height >= 1.0");
+    assert_eq!(flag(6), 85, "c_no_shape keeps template SOLID");
+    assert_eq!(flag(7), 85, "d_forced_on wins over thin collision");
+    assert_eq!(flag(8), 84, "e_forced_off wins over full collision");
+    assert_eq!(flag(9), 84, "f_per_state[tall=false] is thin non-solid");
+    assert_eq!(flag(10), 85, "f_per_state[tall=true] is full cube solid");
+    fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
+fn declared_waterlogged_validates_templates_and_populates_tables() {
+    let scratch =
+        std::env::temp_dir().join(format!("horizon-mod-waterlogged-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(base.join("worldgen")).unwrap();
+    let facts_text = r#"{"states":[
+      ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}],
+      ["minecraft:poppy",false,false,"",{"id":"minecraft:poppy"}],
+      ["minecraft:lava",false,true,"",{"id":"minecraft:lava"}],
+      ["minecraft:kelp",false,true,"",{"id":"minecraft:kelp"}]],
+      "defaults":{"minecraft:stone":0,"minecraft:poppy":1,"minecraft:lava":2,"minecraft:kelp":3}}"#;
+    fs::write(base.join("facts.json"), facts_text).unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states":[{"item":"minecraft:stone"},{"item":"minecraft:poppy"},{"item":"minecraft:lava"},{"item":"minecraft:kelp"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("items.json"),
+        r#"{"minecraft:stone":{},"minecraft:poppy":{},"minecraft:lava":{},"minecraft:kelp":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        r#"{"minecraft:item":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:poppy":{"protocol_id":1},"minecraft:lava":{"protocol_id":2},"minecraft:kelp":{"protocol_id":3}}},"minecraft:block":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:poppy":{"protocol_id":1},"minecraft:lava":{"protocol_id":2},"minecraft:kelp":{"protocol_id":3}}}}"#,
+    )
+    .unwrap();
+    // FluidKind::ALL: 0=Empty, 1=FlowingWater, 2=Water, 3=FlowingLava, 4=Lava
+    let behaviours_text = r#"{
+      "states":[
+        [0, 1, 0, 0, false],
+        [1, 0, 0, 0, false],
+        [2, 0, 4, 8, false],
+        [3, 0, 2, 8, false]
+      ],
+      "blocks":[
+        {"name":"minecraft:stone","class":["Block"],"interfaces":[],"fields":{}},
+        {"name":"minecraft:poppy","class":["FlowerBlock","Block"],"interfaces":[],"fields":{}},
+        {"name":"minecraft:lava","class":["LiquidBlock","Block"],"interfaces":[],"fields":{}},
+        {"name":"minecraft:kelp","class":["KelpBlock","Block"],"interfaces":["LiquidBlockContainer"],"fields":{}}
+      ],
+      "items":{}
+    }"#;
+    fs::write(base.join("block-behaviours.json"), behaviours_text).unwrap();
+
+    // 1. LiquidBlock template (lava) must be refused.
+    let lava_mod = folder_mod(
+        &scratch.join("mod-lava"),
+        &[
+            ("horizon-mod.toml", &manifest("wltest", "")),
+            (
+                "data/wltest/horizon/block/bad_lava.json",
+                r#"{"template":"minecraft:lava","state_properties":{"waterlogged":{"type":"boolean"}}}"#,
+            ),
+        ],
+    );
+    let err = match Plan::new(&base, &[lava_mod]) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("LiquidBlock template with declared waterlogged must fail"),
+    };
+    assert!(
+        err.contains("wltest:bad_lava")
+            && err.contains("state_properties.waterlogged")
+            && err.contains("minecraft:lava"),
+        "{err}"
+    );
+
+    // 2. All-water template (kelp) must be refused.
+    let kelp_mod = folder_mod(
+        &scratch.join("mod-kelp"),
+        &[
+            ("horizon-mod.toml", &manifest("wltest", "")),
+            (
+                "data/wltest/horizon/block/bad_kelp.json",
+                r#"{"template":"minecraft:kelp","state_properties":{"waterlogged":{"type":"boolean"}}}"#,
+            ),
+        ],
+    );
+    let err = match Plan::new(&base, &[kelp_mod]) {
+        Err(e) => e.to_string(),
+        Ok(_) => panic!("all-water template with declared waterlogged must fail"),
+    };
+    assert!(
+        err.contains("wltest:bad_kelp")
+            && err.contains("state_properties.waterlogged")
+            && err.contains("minecraft:kelp"),
+        "{err}"
+    );
+
+    // 3. Dry templates (open poppy + blocked stone) succeed and populate all tables.
+    let ok_mod = folder_mod(
+        &scratch.join("mod-ok"),
+        &[
+            ("horizon-mod.toml", &manifest("wltest", "")),
+            (
+                "data/wltest/horizon/block/a_flower.json",
+                r#"{"template":"minecraft:poppy","state_properties":{"waterlogged":{"type":"boolean"}}}"#,
+            ),
+            (
+                "data/wltest/horizon/block/b_block.json",
+                r#"{"template":"minecraft:stone","state_properties":{"waterlogged":{"type":"boolean"}}}"#,
+            ),
+        ],
+    );
+    let mods = [ok_mod];
+    let plan = Plan::new(&base, &mods).unwrap();
+
+    // block-behaviours.json
+    let mut behaviours: J = serde_json::from_str(behaviours_text).unwrap();
+    plan.json("block-behaviours.json", &mut behaviours).unwrap();
+    let J::Arr(blocks) = behaviours.get("blocks").unwrap() else {
+        panic!("expected blocks");
+    };
+    for name in ["wltest:a_flower", "wltest:b_block"] {
+        let row = blocks
+            .iter()
+            .find(|b| b.get("name").and_then(J::as_str) == Some(name))
+            .unwrap();
+        let J::Arr(ifaces) = row.get("interfaces").unwrap() else {
+            panic!("expected interfaces");
+        };
+        assert!(
+            ifaces
+                .iter()
+                .any(|i| i.as_str() == Some("SimpleWaterloggedBlock")),
+            "{name} should implement SimpleWaterloggedBlock"
+        );
+        assert_eq!(
+            row.get("fields").unwrap().get("declaredWaterlogged"),
+            Some(&J::Bool(true))
+        );
+    }
+    let J::Arr(b_states) = behaviours.get("states").unwrap() else {
+        panic!("expected states");
+    };
+    // States 4 (a_flower dry), 5 (a_flower wet), 6 (b_block dry), 7 (b_block wet)
+    for (idx, wet) in [(4, false), (5, true), (6, false), (7, true)] {
+        let J::Arr(row) = &b_states[idx] else {
+            panic!("expected row {idx}");
+        };
+        let expected_ord = if wet { 2u64 } else { 0u64 };
+        let expected_amt = if wet { 8u64 } else { 0u64 };
+        assert_eq!(row[2], J::Num(expected_ord.into()), "fluid kind at {idx}");
+        assert_eq!(row[3], J::Num(expected_amt.into()), "fluid amount at {idx}");
+        assert_eq!(row[4], J::Bool(false), "fluid falling at {idx}");
+    }
+
+    // facts.json
+    let mut facts_doc: J = serde_json::from_str(facts_text).unwrap();
+    plan.json("facts.json", &mut facts_doc).unwrap();
+    let J::Arr(f_states) = facts_doc.get("states").unwrap() else {
+        panic!("expected facts states");
+    };
+    for (idx, wet) in [(4, false), (5, true), (6, false), (7, true)] {
+        let J::Arr(row) = &f_states[idx] else {
+            panic!("expected facts row {idx}");
+        };
+        assert_eq!(row[2], J::Bool(wet), "facts has_fluid at {idx}");
+    }
+
+    // worldgen/block_flags.json
+    let mut flags_doc: J =
+        serde_json::from_str(r#"[[false,false],[false,false],[false,true],[false,true]]"#).unwrap();
+    plan.json("worldgen/block_flags.json", &mut flags_doc)
+        .unwrap();
+    let J::Arr(wg_states) = &flags_doc else {
+        panic!("expected block_flags array");
+    };
+    for (idx, wet) in [(4, false), (5, true), (6, false), (7, true)] {
+        let J::Arr(row) = &wg_states[idx] else {
+            panic!("expected block_flags row {idx}");
+        };
+        assert_eq!(row[1], J::Bool(wet), "worldgen has_fluid at {idx}");
+    }
+
+    // mob-data.json: OPEN (133 = LAND|AIR|VALID_EMPTY_SPAWN) -> WATER (7 = LAND|WATER|AIR)
+    // BLOCKED (512 = SOLID) -> stays BLOCKED with WATER bit added (514)
+    let mut mob_doc: J = serde_json::from_str(
+        r#"{"states":[["BLOCKED",512,1.0],["OPEN",133,0.0],["LAVA",0,0.0],["WATER",2,0.0]]}"#,
+    )
+    .unwrap();
+    plan.json("mob-data.json", &mut mob_doc).unwrap();
+    let J::Arr(m_states) = mob_doc.get("states").unwrap() else {
+        panic!("expected mob states");
+    };
+    let mob_row = |idx: usize| -> (&str, u64) {
+        let J::Arr(row) = &m_states[idx] else {
+            panic!("expected mob row {idx}");
+        };
+        let path = row[0].as_str().unwrap();
+        let J::Num(n) = &row[1] else {
+            panic!("expected mob flags {idx}");
+        };
+        (path, n.as_u64().unwrap())
+    };
+    assert_eq!(mob_row(4), ("OPEN", 133), "dry flower keeps OPEN");
+    assert_eq!(
+        mob_row(5),
+        ("WATER", (133 | 2) & !128),
+        "wet flower becomes WATER, sets WATER, clears VALID_EMPTY_SPAWN"
+    );
+    assert_eq!(mob_row(6), ("BLOCKED", 512), "dry stone keeps BLOCKED");
+    assert_eq!(
+        mob_row(7),
+        ("BLOCKED", 512 | 2),
+        "wet stone keeps BLOCKED and sets WATER"
+    );
+    fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
+fn placement_definitions_includes_mod_double_plants() {
+    let scratch =
+        std::env::temp_dir().join(format!("horizon-mod-double-plant-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(
+        base.join("facts.json"),
+        r#"{"states":[
+          ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}],
+          ["minecraft:tall_grass",false,false,"",{"id":"minecraft:tall_grass","properties":{"half":"lower"}}],
+          ["minecraft:tall_grass",false,false,"",{"id":"minecraft:tall_grass","properties":{"half":"upper"}}]],
+          "defaults":{"minecraft:stone":0,"minecraft:tall_grass":1}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states":[{"item":"minecraft:stone"},{"item":"minecraft:tall_grass"},{"item":"minecraft:tall_grass"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("items.json"),
+        r#"{"minecraft:stone":{},"minecraft:tall_grass":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        r#"{"minecraft:item":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:tall_grass":{"protocol_id":1}}},"minecraft:block":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:tall_grass":{"protocol_id":1}}}}"#,
+    )
+    .unwrap();
+    let m = folder_mod(
+        &scratch.join("mod"),
+        &[
+            ("horizon-mod.toml", &manifest("planttest", "")),
+            (
+                "data/planttest/horizon/block/tall_reed.json",
+                r#"{"template":"minecraft:tall_grass"}"#,
+            ),
+            (
+                "data/planttest/horizon/block/plain_stone.json",
+                r#"{"template":"minecraft:stone"}"#,
+            ),
+        ],
+    );
+    let mods = [m];
+    let plan = Plan::new(&base, &mods).unwrap();
+    let mut doc: J =
+        serde_json::from_str(r#"{"double_plants":["minecraft:tall_grass"],"mossy_carpets":[]}"#)
+            .unwrap();
+    plan.json("worldgen/blocks/placement-definitions.json", &mut doc)
+        .unwrap();
+    let J::Arr(double_plants) = doc.get("double_plants").unwrap() else {
+        panic!("expected double_plants array");
+    };
+    let names: Vec<&str> = double_plants.iter().filter_map(J::as_str).collect();
+    assert!(names.contains(&"minecraft:tall_grass"));
+    assert!(names.contains(&"planttest:tall_reed"));
+    assert!(!names.contains(&"planttest:plain_stone"));
+    fs::remove_dir_all(&scratch).unwrap();
+}

@@ -57,7 +57,28 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.level.send_block_updated(pos);
             return state;
         }
+        if self.b.data(state).declared_waterlogged {
+            self.waterlogged_tick(state, pos);
+        }
         self.update_shape_at(0, state, pos, direction, neighbour_pos, neighbour)
+    }
+
+    pub(crate) fn place_with_waterlogged(
+        &mut self,
+        block: BlockId,
+        ctx: &super::place::PlacementContext,
+    ) -> Option<BlockStateId> {
+        let state = self.placement_at(block, 0, ctx)?;
+        if self.b.block_data(block).declared_waterlogged {
+            let source = self.fluid_at(ctx.pos).kind() == FluidKind::Water;
+            Some(
+                self.b
+                    .table
+                    .set_bool(state, self.b.props.waterlogged, source),
+            )
+        } else {
+            Some(state)
+        }
     }
 
     pub(crate) fn schedule_water_tick(&mut self, pos: BlockPos) {

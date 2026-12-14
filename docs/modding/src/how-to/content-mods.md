@@ -415,8 +415,11 @@ outline passes skylight without attenuation when dry, but attenuates it by 1 whe
 
 Movement collision is independently selectable with `collision_shapes`; it does not change the outline,
 render solidity, occlusion or lighting. Both take the same table format. Boxes are
-`[minX,minY,minZ,maxX,maxY,maxZ]` in block units (one block is 1), at most 16 per shape.
+`[minX,minY,minZ,maxX,maxY,maxZ]` in block units (one block is 1).
 Coordinates must be finite and each minimum must not exceed its maximum. `[]` is an empty shape.
+A block's legacy solid bit (`is_solid`) follows its declared collision shape (`collision_shapes`, else
+`shapes`) unless the template forces solidity on or off; blocks without a declared shape keep their
+template's bit.
 
 ```json
 {
