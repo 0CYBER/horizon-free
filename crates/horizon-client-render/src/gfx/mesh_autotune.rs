@@ -225,11 +225,25 @@ impl MeshTuneConfig {
         64u32.div_ceil(self.slice_quads)
     }
 
+    /// Conservative output-memory byte estimate for a mesh output struct whose per-vertex
+    /// payload is `wire_bytes` bytes.
+    pub const fn estimated_output_bytes(self, wire_bytes: u32) -> u32 {
+        self.max_vertices()
+            .saturating_mul(wire_bytes)
+            .saturating_add(self.max_primitives().saturating_mul(MESH_PRIMITIVE_BYTES))
+            .saturating_add(MESH_OUTPUT_HEADER_BYTES)
+    }
+
+    /// Returns `true` when this slice shape's estimated mesh output struct with `wire_bytes`
+    /// per vertex fits within `max_mesh_output_memory_size` bytes.
+    pub const fn fits_output(self, wire_bytes: u32, max_mesh_output_memory_size: u32) -> bool {
+        self.estimated_output_bytes(wire_bytes) <= max_mesh_output_memory_size
+    }
+
     /// Conservative LDS byte estimate for `ms_terrain`'s `var<workgroup> terrain_mesh_out`.
+    #[allow(dead_code)]
     pub const fn estimated_lds_bytes(self) -> u32 {
-        self.max_vertices() * TERRAIN_WIRE_BYTES
-            + self.max_primitives() * MESH_PRIMITIVE_BYTES
-            + MESH_OUTPUT_HEADER_BYTES
+        self.estimated_output_bytes(TERRAIN_WIRE_BYTES)
     }
 
     /// Short display tag (e.g. `8x16+cull` or `16x16+nocull+nohiz`).
@@ -467,7 +481,10 @@ pub fn config_fits_limits(cfg: MeshTuneConfig, limits: &wgpu::Limits) -> bool {
     if cfg.max_primitives() > limits.max_mesh_output_primitives {
         return false;
     }
-    if cfg.estimated_lds_bytes() > limits.max_compute_workgroup_storage_size {
+    if !cfg.fits_output(
+        TERRAIN_WIRE_BYTES,
+        limits.max_compute_workgroup_storage_size,
+    ) {
         return false;
     }
     if cfg.workgroup_size > limits.max_mesh_invocations_per_workgroup {
@@ -2415,6 +2432,30 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    #[test]
+    fn fits_output_prunes_32_quad_slices_for_material_wire_under_32kib() {
+        const GUARANTEED_MIN_OUTPUT_BYTES: u32 = 32 * 1024;
+        const MATERIAL_WIRE_BYTES: u32 = 256;
+
+        let slice8 = MeshTuneConfig::with_params(8, 16, false);
+        let slice16 = MeshTuneConfig::with_params(16, 32, false);
+        let slice32 = MeshTuneConfig::with_params(32, 64, false);
+
+        // 8-quad and 16-quad slices fit ~256 B/vertex HorizonMaterialOut under 32 KiB.
+        assert!(slice8.fits_output(MATERIAL_WIRE_BYTES, GUARANTEED_MIN_OUTPUT_BYTES));
+        assert!(slice16.fits_output(MATERIAL_WIRE_BYTES, GUARANTEED_MIN_OUTPUT_BYTES));
+        // 32-quad slices (128 verts * 256 B = 32 KiB before primitives/header) exceed 32 KiB.
+        assert!(!slice32.fits_output(MATERIAL_WIRE_BYTES, GUARANTEED_MIN_OUTPUT_BYTES));
+
+        // Existing TERRAIN_WIRE_BYTES budget remains identical for all slice sizes.
+        for cfg in [slice8, slice16, slice32] {
+            let exact = cfg.estimated_lds_bytes();
+            assert_eq!(exact, cfg.estimated_output_bytes(TERRAIN_WIRE_BYTES));
+            assert!(cfg.fits_output(TERRAIN_WIRE_BYTES, exact));
+            assert!(!cfg.fits_output(TERRAIN_WIRE_BYTES, exact - 1));
+        }
     }
 
     #[test]

@@ -76,14 +76,27 @@ const VIS_OPAQUE_CULL_ASSIGN: &str = "vis_opaque_out.primitives[p_out].cull = cu
 const VIS_CUTOUT_CULL_ASSIGN: &str = "vis_cutout_out.primitives[p_out].cull = cull_terrain_triangle(clips[0], clips[1], clips[2]);\n\
         vis_cutout_out.primitives[p_out + 1u].cull = cull_terrain_triangle(clips[0], clips[2], clips[3]);";
 
-/// Expands mesh shader WGSL template tokens for `cfg`.
+/// Expands mesh shader WGSL template tokens for `cfg` with `@group(2)` bindings starting at `0`.
 pub(in crate::gfx) fn expand_mesh_wgsl(template: &str, cfg: MeshShaderConfig) -> String {
+    expand_mesh_wgsl_with_binding_base(template, cfg, 0)
+}
+
+/// Expands mesh shader WGSL template tokens for `cfg`, placing the three `@group(2)` mesh slice
+/// bindings at `binding_base`, `binding_base + 1`, and `binding_base + 2`.
+pub(in crate::gfx) fn expand_mesh_wgsl_with_binding_base(
+    template: &str,
+    cfg: MeshShaderConfig,
+    binding_base: u32,
+) -> String {
     let cull_field = if cfg.primitive_cull {
         "@builtin(cull_primitive) cull: bool,"
     } else {
         ""
     };
     template
+        .replace("$MESH_BINDING_BASE+2", &(binding_base + 2).to_string())
+        .replace("$MESH_BINDING_BASE+1", &(binding_base + 1).to_string())
+        .replace("$MESH_BINDING_BASE", &binding_base.to_string())
         .replace("$SLICE_QUADS", &format!("{}u", cfg.slice_quads))
         .replace("$MESH_WG_SIZE", &cfg.workgroup_size.to_string())
         .replace("$MAX_VERTICES", &cfg.max_vertices().to_string())
@@ -113,6 +126,64 @@ pub(in crate::gfx) fn expand_mesh_wgsl(template: &str, cfg: MeshShaderConfig) ->
                 ""
             },
         )
+}
+
+/// Pure frame-level inputs for [`mesh_frame_allowed`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::gfx) struct MeshGateInputs {
+    pub has_mesh_terrain: bool,
+    pub mesh_oom_backing_off: bool,
+    pub has_flat: bool,
+    pub visbuf_pages_fit: bool,
+    pub gpu_frame: bool,
+    pub world_warp: bool,
+    pub msaa_on: bool,
+    pub title: bool,
+    pub pack_terrain: bool,
+    pub terrain_looks: bool,
+    pub has_external: bool,
+    pub external_caps: Option<crate::gfx::external::Capabilities>,
+    pub has_mirror_plane: bool,
+    pub has_shadow_view: bool,
+    pub has_lods: bool,
+    pub cull_non_hiz_active: bool,
+    pub counters_frame: bool,
+}
+
+/// Decides whether the current world frame may draw solid terrain through the direct mesh
+/// shader pipeline.
+pub(in crate::gfx) fn mesh_frame_allowed(inputs: &MeshGateInputs) -> bool {
+    let external_ok = !inputs.has_external
+        || inputs
+            .external_caps
+            .is_some_and(|caps| !caps.material && !caps.displacement && !caps.looks);
+    inputs.has_mesh_terrain
+        && !inputs.mesh_oom_backing_off
+        && inputs.has_flat
+        && inputs.visbuf_pages_fit
+        && !inputs.gpu_frame
+        // Meshlet culling tests flat boxes and faces, as GPU culling does.
+        && !inputs.world_warp
+        && !inputs.msaa_on
+        && !inputs.title
+        && !inputs.pack_terrain
+        && !inputs.terrain_looks
+        && external_ok
+        // Non-flat water mirror draws `self.draws[..solid_draws]`, which mesh frames leave empty.
+        && !inputs.has_mirror_plane
+        && !inputs.has_shadow_view
+        // Far-terrain LOD draws on mesh frames use vanilla `solid_opaque`/`solid_cutout`
+        // (single color target, no pack `surface` MRT), so keep `has_lods` gating off
+        // `mesh_frame` when a `[material]` pack is active while allowing LODs on
+        // vanilla and post/sky/tonemap-only mesh frames (#22229).
+        && !(inputs.has_lods
+            && inputs.has_external
+            && inputs.external_caps.is_some_and(|caps| caps.material))
+        // Honor explicit non-Hi-Z occlusion A/B modes (`HORIZON_GPU_CULL=shader|early`)
+        // by routing them through the legacy terrain path rather than skipping occlusion,
+        // while still allowing single-pass Mesh on automatic raster fallback.
+        && !inputs.cull_non_hiz_active
+        && !inputs.counters_frame
 }
 
 /// Whether `device` was opened with mesh shaders.
@@ -1749,13 +1820,53 @@ pub(in crate::gfx) fn create_mesh_terrain_pipeline_cached(
     constants: &[(&str, f64)],
     cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
+    create_mesh_terrain_pipeline_with(
+        device,
+        Some("Terrain direct mesh pipeline"),
+        layout,
+        module,
+        "ms_terrain",
+        fragment_entry,
+        &[Some(wgpu::ColorTargetState {
+            format: color_format,
+            blend: None,
+            write_mask: wgpu::ColorWrites::ALL,
+        })],
+        depth_format,
+        wgpu::CompareFunction::GreaterEqual,
+        true,
+        Default::default(),
+        constants,
+        cache,
+    )
+}
+
+/// Builds a direct mesh-only (`task: None`) pipeline with caller-specified color targets,
+/// depth compare/write state, and multisample state (shared by vanilla terrain, visbuffer,
+/// and future MRT / MSAA / v0.2 material pipelines).
+#[allow(clippy::too_many_arguments)]
+pub(in crate::gfx) fn create_mesh_terrain_pipeline_with(
+    device: &wgpu::Device,
+    label: Option<&str>,
+    layout: Option<&wgpu::PipelineLayout>,
+    module: &wgpu::ShaderModule,
+    mesh_entry: &str,
+    fragment_entry: &str,
+    targets: &[Option<wgpu::ColorTargetState>],
+    depth_format: Option<wgpu::TextureFormat>,
+    depth_compare: wgpu::CompareFunction,
+    depth_write_enabled: bool,
+    multisample: wgpu::MultisampleState,
+    constants: &[(&str, f64)],
+    cache: Option<&wgpu::PipelineCache>,
+) -> wgpu::RenderPipeline {
     device.create_mesh_pipeline(&wgpu::MeshPipelineDescriptor {
-        label: Some("Terrain direct mesh pipeline"),
+        label,
         layout,
         task: None,
         mesh: wgpu::MeshState {
             module,
-            entry_point: Some("ms_terrain"),
+            entry_point: Some(mesh_entry),
             compilation_options: Default::default(),
         },
         primitive: wgpu::PrimitiveState {
@@ -1765,12 +1876,12 @@ pub(in crate::gfx) fn create_mesh_terrain_pipeline_cached(
         },
         depth_stencil: depth_format.map(|format| wgpu::DepthStencilState {
             format,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+            depth_write_enabled: Some(depth_write_enabled),
+            depth_compare: Some(depth_compare),
             stencil: Default::default(),
             bias: Default::default(),
         }),
-        multisample: Default::default(),
+        multisample,
         fragment: Some(wgpu::FragmentState {
             module,
             entry_point: Some(fragment_entry),
@@ -1778,11 +1889,7 @@ pub(in crate::gfx) fn create_mesh_terrain_pipeline_cached(
                 constants,
                 ..Default::default()
             },
-            targets: &[Some(wgpu::ColorTargetState {
-                format: color_format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
+            targets,
         }),
         multiview: None,
         cache,
@@ -1797,44 +1904,25 @@ fn create_vis_mesh_pipeline(
     fragment_entry: &str,
     constants: &[(&str, f64)],
 ) -> wgpu::RenderPipeline {
-    device.create_mesh_pipeline(&wgpu::MeshPipelineDescriptor {
-        label: Some("Terrain visbuffer direct mesh pipeline"),
+    create_mesh_terrain_pipeline_with(
+        device,
+        Some("Terrain visbuffer direct mesh pipeline"),
         layout,
-        task: None,
-        mesh: wgpu::MeshState {
-            module,
-            entry_point: Some(mesh_entry),
-            compilation_options: Default::default(),
-        },
-        primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        },
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
-            stencil: Default::default(),
-            bias: Default::default(),
-        }),
-        multisample: Default::default(),
-        fragment: Some(wgpu::FragmentState {
-            module,
-            entry_point: Some(fragment_entry),
-            compilation_options: wgpu::PipelineCompilationOptions {
-                constants,
-                ..Default::default()
-            },
-            targets: &[Some(wgpu::ColorTargetState {
-                format: crate::gfx::visbuffer::IDS,
-                blend: None,
-                write_mask: wgpu::ColorWrites::RED,
-            })],
-        }),
-        multiview: None,
-        cache: None,
-    })
+        module,
+        mesh_entry,
+        fragment_entry,
+        &[Some(wgpu::ColorTargetState {
+            format: crate::gfx::visbuffer::IDS,
+            blend: None,
+            write_mask: wgpu::ColorWrites::RED,
+        })],
+        Some(wgpu::TextureFormat::Depth32Float),
+        wgpu::CompareFunction::GreaterEqual,
+        true,
+        Default::default(),
+        constants,
+        None,
+    )
 }
 
 /// Renderer-owned hardware direct mesh-shader terrain store and pipelines.
@@ -2271,6 +2359,204 @@ mod tests {
         assert!(pick(true, all - MESH_SHADER).is_empty());
         assert!(!experimental(wgpu::Features::empty()).is_enabled());
         assert!(experimental(MESH_SHADER).is_enabled());
+    }
+
+    #[test]
+    fn expand_mesh_wgsl_is_byte_for_byte_identical_for_all_tunable_configs() {
+        let template = include_str!("../terrain_mesh.wgsl");
+        let legacy_template = template
+            .replace("@binding($MESH_BINDING_BASE+2)", "@binding(2)")
+            .replace("@binding($MESH_BINDING_BASE+1)", "@binding(1)")
+            .replace("@binding($MESH_BINDING_BASE)", "@binding(0)");
+        assert!(
+            !legacy_template.contains("$MESH_BINDING_BASE"),
+            "legacy reference template must have all binding tokens resolved"
+        );
+
+        let legacy_expand = |src: &str, cfg: MeshShaderConfig| -> String {
+            let cull_field = if cfg.primitive_cull {
+                "@builtin(cull_primitive) cull: bool,"
+            } else {
+                ""
+            };
+            src.replace("$SLICE_QUADS", &format!("{}u", cfg.slice_quads))
+                .replace("$MESH_WG_SIZE", &cfg.workgroup_size.to_string())
+                .replace("$MAX_VERTICES", &cfg.max_vertices().to_string())
+                .replace("$MAX_PRIMITIVES", &cfg.max_primitives().to_string())
+                .replace("$PRIMITIVE_CULL_FIELD", cull_field)
+                .replace(
+                    "$TERRAIN_PRIMITIVE_CULL_ASSIGN",
+                    if cfg.primitive_cull {
+                        TERRAIN_CULL_ASSIGN
+                    } else {
+                        ""
+                    },
+                )
+                .replace(
+                    "$VIS_OPAQUE_PRIMITIVE_CULL_ASSIGN",
+                    if cfg.primitive_cull {
+                        VIS_OPAQUE_CULL_ASSIGN
+                    } else {
+                        ""
+                    },
+                )
+                .replace(
+                    "$VIS_CUTOUT_PRIMITIVE_CULL_ASSIGN",
+                    if cfg.primitive_cull {
+                        VIS_CUTOUT_CULL_ASSIGN
+                    } else {
+                        ""
+                    },
+                )
+        };
+
+        let mut tested = 0usize;
+        for sq in [8u32, 16, 32] {
+            for wg in [16u32, 32, 64] {
+                for cull in [false, true] {
+                    let cfg = MeshShaderConfig::with_params(sq, wg, cull);
+                    if !cfg.is_valid() {
+                        continue;
+                    }
+                    tested += 1;
+                    let actual = expand_mesh_wgsl(template, cfg);
+                    let expected = legacy_expand(&legacy_template, cfg);
+                    assert_eq!(
+                        actual.as_bytes(),
+                        expected.as_bytes(),
+                        "expand_mesh_wgsl drifted for {}",
+                        cfg.tag()
+                    );
+                    assert!(
+                        !actual.contains('$'),
+                        "unexpanded token left in {} output",
+                        cfg.tag()
+                    );
+                    assert!(
+                        actual.contains("@group(2) @binding(0) var<storage, read> active_slices")
+                    );
+                    assert!(actual.contains("@group(2) @binding(1) var<uniform> mesh_draw"));
+                    assert!(actual.contains("@group(2) @binding(2) var<storage, read> draw_meta"));
+                }
+            }
+        }
+        assert_eq!(tested, 10, "expected all 10 valid tunable configs");
+
+        // Non-zero binding base shifts all three @group(2) bindings and still validates.
+        let shifted = "enable wgpu_mesh_shader;\n".to_owned()
+            + &crate::gfx::terrain_shader()
+            + &expand_mesh_wgsl_with_binding_base(template, MeshShaderConfig::default(), 3);
+        assert!(shifted.contains("@group(2) @binding(3) var<storage, read> active_slices"));
+        assert!(shifted.contains("@group(2) @binding(4) var<uniform> mesh_draw"));
+        assert!(shifted.contains("@group(2) @binding(5) var<storage, read> draw_meta"));
+        validate_wgsl("terrain_mesh_shifted_bindings", &shifted);
+    }
+
+    #[test]
+    fn mesh_frame_allowed_truth_table() {
+        use crate::gfx::external::Capabilities;
+
+        let base = MeshGateInputs {
+            has_mesh_terrain: true,
+            mesh_oom_backing_off: false,
+            has_flat: true,
+            visbuf_pages_fit: true,
+            gpu_frame: false,
+            world_warp: false,
+            msaa_on: false,
+            title: false,
+            pack_terrain: false,
+            terrain_looks: false,
+            has_external: false,
+            external_caps: None,
+            has_mirror_plane: false,
+            has_shadow_view: false,
+            has_lods: false,
+            cull_non_hiz_active: false,
+            counters_frame: false,
+        };
+        assert!(mesh_frame_allowed(&base));
+
+        // Post/sky/tonemap-only Horizon v0.2 pack (e.g. golden_hour) is allowed.
+        let post_sky_tonemap_pack = MeshGateInputs {
+            has_external: true,
+            external_caps: Some(Capabilities {
+                replaces_sky: true,
+                tone_curve: true,
+                ..Default::default()
+            }),
+            ..base
+        };
+        assert!(
+            mesh_frame_allowed(&post_sky_tonemap_pack),
+            "post/sky/tonemap-only v0.2 pack must be allowed on mesh path"
+        );
+
+        let blocked_cases: &[(&str, fn(&mut MeshGateInputs))] = &[
+            ("no mesh_terrain", |g| g.has_mesh_terrain = false),
+            ("oom backoff", |g| g.mesh_oom_backing_off = true),
+            ("no flat", |g| g.has_flat = false),
+            ("visbuf pages overflow", |g| g.visbuf_pages_fit = false),
+            ("gpu_frame active", |g| g.gpu_frame = true),
+            ("world_warp active", |g| g.world_warp = true),
+            ("msaa_on", |g| g.msaa_on = true),
+            ("title frame", |g| g.title = true),
+            ("pack_terrain", |g| g.pack_terrain = true),
+            ("terrain_looks", |g| g.terrain_looks = true),
+            ("external pipeline without capabilities", |g| {
+                g.has_external = true;
+                g.external_caps = None;
+            }),
+            ("v0.2 [material] pack", |g| {
+                g.has_external = true;
+                g.external_caps = Some(Capabilities {
+                    material: true,
+                    ..Default::default()
+                });
+            }),
+            ("v0.2 [displacement] pack", |g| {
+                g.has_external = true;
+                g.external_caps = Some(Capabilities {
+                    displacement: true,
+                    ..Default::default()
+                });
+            }),
+            ("v0.2 looks pack", |g| {
+                g.has_external = true;
+                g.external_caps = Some(Capabilities {
+                    looks: true,
+                    ..Default::default()
+                });
+            }),
+            ("water mirror / reflection plane", |g| {
+                g.has_mirror_plane = true;
+            }),
+            ("post/sky pack with active water mirror", |g| {
+                g.has_external = true;
+                g.external_caps = Some(Capabilities {
+                    reflection: true,
+                    replaces_sky: true,
+                    tone_curve: true,
+                    ..Default::default()
+                });
+                g.has_mirror_plane = true;
+            }),
+            ("shadow_view", |g| g.has_shadow_view = true),
+            ("non-Hi-Z cull override", |g| g.cull_non_hiz_active = true),
+            ("counters_frame", |g| g.counters_frame = true),
+        ];
+        for (label, mutate) in blocked_cases {
+            let mut inputs = base;
+            mutate(&mut inputs);
+            assert!(
+                !mesh_frame_allowed(&inputs),
+                "expected mesh_frame_allowed=false for {label}"
+            );
+        }
+        // Vanilla and post/sky/tonemap-only frames allow far-terrain LODs alongside mesh shaders (#22229).
+        let mut vanilla_lods = base;
+        vanilla_lods.has_lods = true;
+        assert!(mesh_frame_allowed(&vanilla_lods));
     }
 
     #[test]

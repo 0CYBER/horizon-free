@@ -8,14 +8,14 @@
 // - y: slice_quad_count (1..=SLICE_QUADS)
 // - z: cached origin_idx (`block_slots[arena_slot >> 6u]`)
 // - w: flags (bits 0..7) | ((page & 0x3fu) << 8u)
-@group(2) @binding(0) var<storage, read> active_slices: array<vec4<u32>>;
+@group(2) @binding($MESH_BINDING_BASE) var<storage, read> active_slices: array<vec4<u32>>;
 // x: pass_kind (1 = opaque, 2 = cutout), y: page_bits,
 // z: bitcast<u32>(viewport_width), w: bitcast<u32>(viewport_height)
-@group(2) @binding(1) var<uniform> mesh_draw: vec4<u32>;
+@group(2) @binding($MESH_BINDING_BASE+1) var<uniform> mesh_draw: vec4<u32>;
 // Read-only view of pg.state:
 // [3]: opaque total_slices, [7]: cutout total_slices,
 // [8]: opaque wg_stride, [9]: cutout wg_stride, [10]: cutout slice_base
-@group(2) @binding(2) var<storage, read> draw_meta: array<u32>;
+@group(2) @binding($MESH_BINDING_BASE+2) var<storage, read> draw_meta: array<u32>;
 
 struct MeshPrimitive {
     @builtin(triangle_indices) indices: vec3<u32>,
