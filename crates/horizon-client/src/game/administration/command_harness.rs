@@ -9,8 +9,10 @@
 //! `use_item` dispatches the main-hand server packet; `map_state` reads saved map metadata;
 //! `use_block` uses the main hand at a block top;
 //! `break` destroys a block as the server player; `portal` sends the player
-//! through the nether portal it stands in; `falling` counts physical falling
-//! blocks by dimension, block and gravity.
+//! through the nether portal it stands in; `random_tick` runs the sampled
+//! single-position block and fluid random-tick kernel (optionally with its own
+//! seed); `falling` counts physical falling blocks by dimension, block and
+//! gravity.
 use super::Game;
 use horizon_client::{Result, text::Text};
 use serde_json::{Value, json};
@@ -589,6 +591,21 @@ impl Game<'_> {
                     if op["record"].as_bool() == Some(true) {
                         let record = json!({
                             "cmd": "#tick",
+                            "messages": messages.iter().map(spans).collect::<Vec<_>>(),
+                            "results": [],
+                        });
+                        out.push_str(&record.to_string());
+                        out.push('\n');
+                    }
+                }
+                "random_tick" => {
+                    let parsed = parse_random_tick_op(&op)?;
+                    self.chat_capture = Some(Vec::new());
+                    self.harness_owner(|g| g.run_random_tick_op(parsed))?;
+                    let messages = self.chat_capture.take().unwrap_or_default();
+                    if parsed.record {
+                        let record = json!({
+                            "cmd": "#random_tick",
                             "messages": messages.iter().map(spans).collect::<Vec<_>>(),
                             "results": [],
                         });
@@ -1272,5 +1289,179 @@ impl Game<'_> {
         }
         std::fs::write(output, out)?;
         Ok(())
+    }
+
+    fn run_random_tick_op(&mut self, parsed: RandomTickOp) -> Result<()> {
+        // Sampled single-position kernel from `ServerLevel.tickChunk` only
+        // (excludes tick scheduling, random-tick selection, and precipitation).
+        let saved = parsed.seed.map(|seed| {
+            std::mem::replace(
+                &mut self.world.random,
+                horizon_core::random::LevelRandom::for_level(
+                    horizon_core::random::LegacyRandom::new(seed),
+                ),
+            )
+        });
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.with_level(|b, level, ticks| {
+                for _ in 0..parsed.n {
+                    b.random_tick(level, ticks, parsed.pos);
+                }
+            });
+        }));
+        if let Some(saved) = saved {
+            self.world.random = saved;
+        }
+        if let Err(payload) = result {
+            std::panic::resume_unwind(payload);
+        }
+        self.process_level_events()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RandomTickOp {
+    pos: horizon_core::position::BlockPos,
+    n: usize,
+    seed: Option<i64>,
+    record: bool,
+}
+
+fn parse_random_tick_op(op: &Value) -> Result<RandomTickOp> {
+    let coords = op
+        .get("pos")
+        .and_then(Value::as_array)
+        .filter(|a| a.len() == 3)
+        .ok_or("random_tick: pos must be a 3-integer array")?;
+    let parse_coord = |index: usize, min: i64, max: i64| -> Result<i32> {
+        let value = coords[index]
+            .as_i64()
+            .ok_or_else(|| format!("random_tick.pos[{index}] must be an integer"))?;
+        if !(min..=max).contains(&value) {
+            return Err(
+                format!("random_tick.pos[{index}] out of range [{min}, {max}]: {value}").into(),
+            );
+        }
+        Ok(value as i32)
+    };
+    let x = parse_coord(0, -30_000_000, 30_000_000)?;
+    let y = parse_coord(1, -2032, 2031)?;
+    let z = parse_coord(2, -30_000_000, 30_000_000)?;
+    let n = match op.get("n") {
+        None => 1,
+        Some(v) => {
+            let count = v.as_i64().ok_or("random_tick.n must be an integer")?;
+            if !(0..=4096).contains(&count) {
+                return Err(format!("random_tick.n out of range [0, 4096]: {count}").into());
+            }
+            count as usize
+        }
+    };
+    let seed = match op.get("seed") {
+        None => None,
+        Some(v) => Some(v.as_i64().ok_or("random_tick.seed must be an integer")?),
+    };
+    let record = op["record"].as_bool() == Some(true);
+    Ok(RandomTickOp {
+        pos: horizon_core::position::BlockPos::new(x, y, z),
+        n,
+        seed,
+        record,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::position::BlockPos;
+    use horizon_core::random::{LegacyRandom, LevelRandom, RandomSource};
+
+    #[test]
+    fn parse_random_tick_op_validates_pos_n_and_seed() {
+        let parsed = parse_random_tick_op(&json!({
+            "op": "random_tick",
+            "pos": [12, 64, -8],
+            "n": 7,
+            "seed": 123456789_i64,
+            "record": true,
+        }))
+        .unwrap();
+        assert_eq!(
+            parsed,
+            RandomTickOp {
+                pos: BlockPos::new(12, 64, -8),
+                n: 7,
+                seed: Some(123456789),
+                record: true,
+            }
+        );
+
+        let defaults = parse_random_tick_op(&json!({
+            "op": "random_tick",
+            "pos": [-30_000_000, -2032, 30_000_000],
+        }))
+        .unwrap();
+        assert_eq!(
+            defaults,
+            RandomTickOp {
+                pos: BlockPos::new(-30_000_000, -2032, 30_000_000),
+                n: 1,
+                seed: None,
+                record: false,
+            }
+        );
+
+        for invalid in [
+            json!({"op": "random_tick"}),
+            json!({"op": "random_tick", "pos": [1, 2]}),
+            json!({"op": "random_tick", "pos": [1.5, 2, 3]}),
+            json!({"op": "random_tick", "pos": [30_000_001, 0, 0]}),
+            json!({"op": "random_tick", "pos": [0, 2032, 0]}),
+            json!({"op": "random_tick", "pos": [0, -2033, 0]}),
+            json!({"op": "random_tick", "pos": [0, 0, 0], "n": -1}),
+            json!({"op": "random_tick", "pos": [0, 0, 0], "n": 4097}),
+            json!({"op": "random_tick", "pos": [0, 0, 0], "n": "1"}),
+            json!({"op": "random_tick", "pos": [0, 0, 0], "seed": 1.5}),
+            json!({"op": "random_tick", "pos": [0, 0, 0], "seed": null}),
+        ] {
+            assert!(
+                parse_random_tick_op(&invalid).is_err(),
+                "expected error for {invalid}"
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn seeded_random_tick_op_ticks_position_and_restores_level_random() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let level_seed = 987654321_i64;
+            game.world.random = LevelRandom::for_level(LegacyRandom::new(level_seed));
+            let expected_next = LevelRandom::for_level(LegacyRandom::new(level_seed)).next_long();
+
+            let pos = BlockPos::new(5, 64, 5);
+            assert!(game.run_command("setblock 5 64 5 minecraft:farmland[moisture=7]"));
+            let before = game.world.block(pos.x, pos.y, pos.z);
+
+            let op = parse_random_tick_op(&json!({
+                "op": "random_tick",
+                "pos": [pos.x, pos.y, pos.z],
+                "n": 1,
+                "seed": 42,
+            }))
+            .unwrap();
+            game.run_random_tick_op(op).unwrap();
+
+            assert_eq!(
+                game.world.random.next_long(),
+                expected_next,
+                "seeded random_tick must not disturb the level random source"
+            );
+            assert_ne!(
+                game.world.block(pos.x, pos.y, pos.z),
+                before,
+                "seeded random_tick should advance farmland moisture at the chosen position"
+            );
+        });
     }
 }

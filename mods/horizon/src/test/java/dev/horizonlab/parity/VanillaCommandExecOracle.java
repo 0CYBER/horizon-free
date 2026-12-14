@@ -856,6 +856,44 @@ public final class VanillaCommandExecOracle {
                             out.append(gson.toJson(record)).append('\n');
                         }
                     }
+                    case "random_tick" -> {
+                        // Sampled single-position kernel from ServerLevel.tickChunk only
+                        // (excludes tick scheduling, random-tick selection, and precipitation).
+                        if (!op.has("pos") || !op.get("pos").isJsonArray() || op.getAsJsonArray("pos").size() != 3) {
+                            throw new IllegalArgumentException("random_tick: pos must be a 3-integer array");
+                        }
+                        JsonArray coords = op.getAsJsonArray("pos");
+                        BlockPos pos = new BlockPos(
+                            parseStrictInt(coords.get(0), "random_tick.pos[0]", -30_000_000, 30_000_000),
+                            parseStrictInt(coords.get(1), "random_tick.pos[1]", -2032, 2031),
+                            parseStrictInt(coords.get(2), "random_tick.pos[2]", -30_000_000, 30_000_000)
+                        );
+                        int n = op.has("n") ? parseStrictInt(op.get("n"), "random_tick.n", 0, 4096) : 1;
+                        ServerLevel targetLevel = player.level();
+                        net.minecraft.util.RandomSource random = op.has("seed")
+                            ? net.minecraft.util.RandomSource.create(parseStrictLong(op.get("seed"), "random_tick.seed"))
+                            : targetLevel.getRandom();
+                        messages.clear();
+                        for (int i = 0; i < n; i++) {
+                            var state = targetLevel.getBlockState(pos);
+                            if (state.isRandomlyTicking()) {
+                                state.randomTick(targetLevel, pos, random);
+                            }
+                            var fluidState = state.getFluidState();
+                            if (fluidState.isRandomlyTicking()) {
+                                fluidState.randomTick(targetLevel, pos, random);
+                            }
+                        }
+                        if (op.has("record") && op.get("record").getAsBoolean()) {
+                            JsonObject record = new JsonObject();
+                            record.addProperty("cmd", "#random_tick");
+                            JsonArray m = new JsonArray();
+                            messages.forEach(m::add);
+                            record.add("messages", m);
+                            record.add("results", new JsonArray());
+                            out.append(gson.toJson(record)).append('\n');
+                        }
+                    }
                     case "dragon_contacts" -> {
                         // Optional fixture: the shared runner still compiles on its own.
                         try {
@@ -1510,6 +1548,26 @@ public final class VanillaCommandExecOracle {
         @Override public boolean shouldInformAdmins() { return true; }
         @Override public boolean isSingleplayerOwner(NameAndId nameAndId) { return nameAndId.name().equalsIgnoreCase("Player"); }
         @Override public int getMaxPlayers() { return 8; }
+    }
+
+    private static long parseStrictLong(com.google.gson.JsonElement element, String field) {
+        if (element == null || !element.isJsonPrimitive() || !element.getAsJsonPrimitive().isNumber()) {
+            throw new IllegalArgumentException(field + " must be an integer");
+        }
+        String raw = element.getAsJsonPrimitive().getAsString();
+        try {
+            return Long.parseLong(raw);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(field + " must be an integer: " + raw, e);
+        }
+    }
+
+    private static int parseStrictInt(com.google.gson.JsonElement element, String field, int min, int max) {
+        long value = parseStrictLong(element, field);
+        if (value < min || value > max) {
+            throw new IllegalArgumentException(field + " out of range [" + min + ", " + max + "]: " + value);
+        }
+        return (int) value;
     }
 
     public static void main(String[] args) throws Exception {
