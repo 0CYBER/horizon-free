@@ -56,7 +56,7 @@ fn liar(lie: Lie, from: usize, ticks: usize) -> impl FnMut(usize, &mut Op) {
         (None::<[f64; 3]>, None::<[f64; 3]>, 0.0f32, ticks);
     move |step, op| {
         // A teleport puts both where it says.
-        if let Op::Teleported(at, _) = op {
+        if let Op::Teleported(at, _, _) = op {
             (told, honest) = (Some(*at), Some(*at));
         }
         let Op::Moved(Some(p), rotation, _) = op else {

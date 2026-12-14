@@ -25,7 +25,7 @@ use horizon_core::geometry::Vec3;
 use std::io::{Read, Write};
 
 /// The layout of the file. A build reads only its own.
-pub const FORMAT: u32 = 6;
+pub const FORMAT: u32 = 7;
 
 const MAGIC: &[u8; 8] = b"HZACWIN\0";
 
@@ -50,7 +50,7 @@ pub enum Op {
     MadeAnew,
     ChangedNear(u64, [i32; 3]),
     EntityGone(u64),
-    Teleported([f64; 3], bool),
+    Teleported([f64; 3], bool, Option<bool>),
     Clear,
     /// More calls came between two turns than the log keeps: the ones after it are gone.
     Lost,
@@ -84,7 +84,10 @@ impl Op {
             Self::MadeAnew => record.made_anew(),
             Self::ChangedNear(tick, pos) => record.changed_near(*tick, *pos),
             Self::EntityGone(tick) => record.entity_gone(*tick),
-            Self::Teleported(at, kept) => record.teleported(*at, *kept),
+            Self::Teleported(at, kept, Some(flying)) => {
+                record.teleported_with_flight(*at, *kept, *flying);
+            }
+            Self::Teleported(at, kept, None) => record.teleported(*at, *kept),
             Self::Clear => record.clear(),
             Self::Lost => {}
             Self::Lag(lag) => record.set_lag(*lag),
@@ -143,10 +146,11 @@ impl Op {
                 w.u8(10);
                 w.u64(*t);
             }
-            Self::Teleported(at, kept) => {
+            Self::Teleported(at, kept, flying) => {
                 w.u8(11);
                 w.three(*at);
                 w.bool(*kept);
+                w.opt(*flying, W::bool);
             }
             Self::Clear => w.u8(12),
             Self::Lost => w.u8(13),
@@ -189,7 +193,7 @@ impl Op {
             8 => Self::MadeAnew,
             9 => Self::ChangedNear(r.u64()?, r.pos()?),
             10 => Self::EntityGone(r.u64()?),
-            11 => Self::Teleported(r.three()?, r.bool()?),
+            11 => Self::Teleported(r.three()?, r.bool()?, r.opt(R::bool)?),
             12 => Self::Clear,
             13 => Self::Lost,
             14 => Self::Launched(r.u8()?, r.bool()?),

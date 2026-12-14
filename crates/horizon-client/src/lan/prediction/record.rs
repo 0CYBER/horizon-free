@@ -107,6 +107,9 @@ pub struct Restart {
     pub at: [f64; 3],
     /// It kept the player's motion (an End gateway's).
     pub kept_motion: bool,
+    /// The server's `abilities.flying` at the moment the accept arrived, before any later packet in
+    /// the same burst toggled flight; `None` for legacy recordings without this field.
+    pub flying: Option<bool>,
     /// Client ticks ended before the client accepted it, and changes the server sent before it sent
     /// the teleport: the ones after are the replay's.
     pub ended: u64,
@@ -570,7 +573,19 @@ impl Record {
     /// there, standing still unless the teleport `kept_motion` (an End gateway's). The ticks it ended
     /// before stay, for a replay that hasn't played them yet; the one under way starts again.
     pub fn teleported(&mut self, at: [f64; 3], kept_motion: bool) {
-        self.note(|| Op::Teleported(at, kept_motion));
+        self.note(|| Op::Teleported(at, kept_motion, None));
+        self.teleported_inner(at, kept_motion, None);
+    }
+
+    /// Like [`Record::teleported`], recording the server's `abilities.flying` at the moment the
+    /// accept arrived so a kept or fresh replay starts from the flight the client kept through the
+    /// teleport without absorbing a post-teleport flight toggle from the same packet burst.
+    pub fn teleported_with_flight(&mut self, at: [f64; 3], kept_motion: bool, flying: bool) {
+        self.note(|| Op::Teleported(at, kept_motion, Some(flying)));
+        self.teleported_inner(at, kept_motion, Some(flying));
+    }
+
+    fn teleported_inner(&mut self, at: [f64; 3], kept_motion: bool, flying: Option<bool>) {
         self.restart_tick();
         // What the server sent after the teleport, before it heard this accept, reaches the client
         // after the teleport: a knockback among it moves the client from where the teleport put it,
@@ -579,6 +594,7 @@ impl Record {
         self.restart = Some(Restart {
             at,
             kept_motion,
+            flying,
             ended: self.ended,
             changed,
         });
@@ -884,5 +900,40 @@ mod tests {
         // The first two are gone.
         assert!(r.changes_since(1).is_none());
         assert_eq!(r.changes_since(2).unwrap().count(), CHANGES_KEPT);
+    }
+
+    #[test]
+    fn teleported_with_flight_captures_flight_at_accept_and_roundtrips_window_op() {
+        let mut r = Record::default();
+        assert!(r.take_log().is_none());
+        r.teleported_with_flight([1.0, 92.5, -2.0], false, true);
+        let restart = r.take_restart().unwrap();
+        assert_eq!(restart.flying, Some(true));
+        r.teleported([1.0, 92.5, -2.0], false);
+        assert_eq!(r.take_restart().unwrap().flying, None);
+        let logged = r.take_log().unwrap();
+        r.stop_log();
+        assert_eq!(logged.len(), 2);
+
+        let mut replayed = Record::default();
+        logged[0].apply(&mut replayed);
+        let first = replayed.take_restart().unwrap();
+        assert_eq!(first.flying, Some(true));
+        logged[1].apply(&mut replayed);
+        let second = replayed.take_restart().unwrap();
+        assert_eq!(second.flying, None);
+
+        let mut buf = super::super::window::codec::W::default();
+        super::super::window::codec::put_restart(&mut buf, &first);
+        super::super::window::codec::put_restart(&mut buf, &second);
+        let mut reader = super::super::window::codec::R::new(&buf.0);
+        assert_eq!(
+            super::super::window::codec::get_restart(&mut reader).unwrap(),
+            first
+        );
+        assert_eq!(
+            super::super::window::codec::get_restart(&mut reader).unwrap(),
+            second
+        );
     }
 }

@@ -483,6 +483,7 @@ impl Replay {
         let restart = Restart {
             at,
             kept_motion: false,
+            flying: None,
             ended: record.ended(),
             // What the server sent that the client hadn't handled yet still reaches it: a knockback
             // among it moves the client after the replay's moves agree with it again.
@@ -530,6 +531,13 @@ impl Replay {
         let at = Vec3::new(restart.at[0], restart.at[1], restart.at[2]);
         let body = &mut self.body;
         (body.position, body.old_position, body.velocity) = (at, at, Vec3::ZERO);
+        // At a teleport the client keeps the flight it had (`handleMovePlayer` moves it only),
+        // recorded at the accept before any post-teleport toggle in the same burst. Setting it
+        // here heals a replay that missed a may-fly player's flight without absorbing a later
+        // toggle that the replay still has to play.
+        if let Some(flying) = restart.flying {
+            body.flying = flying;
+        }
         // A client keeps what it has fallen through a teleport (powder snow holds a fall of 2.5
         // blocks up, and a sneak stops at no edge after one): the body that played it has it.
         if !self.kept {
@@ -3467,6 +3475,167 @@ mod tests {
         .unwrap();
         assert!(steps.iter().all(|s| s.played.state & Played::FLYING == 0));
         assert!(steps.iter().filter(|s| s.over.ticks > 0).count() > 30);
+    }
+
+    /// A client teleported into midair at tick 20 while flying: `may_fly` is whether the server
+    /// lets it fly. The replay starts with `flying` false (having missed the flight before the
+    /// teleport); at the teleport the hub records `may_fly` as the accepted flight. With `may_fly`
+    /// false the client still hovers in midair (`client +0 +0 +0`), reproducing the live hover
+    /// symptom.
+    fn teleported_fly_case(
+        fixture: &crate::test_fixtures::Vanilla,
+        may_fly: bool,
+    ) -> Vec<(Option<Over>, Option<Played>)> {
+        let mut scene = floor(fixture);
+        let start = Vec3::new(20.5, 40.5, 12.5);
+        let to = Vec3::new(20.5, 40.5, 30.5);
+        let mut client = PlayerMotion::new(&fixture.motion, start).unwrap();
+        client.client_side = true;
+        (client.may_fly, client.flying) = (true, true);
+        let mut server = PlayerMotion::new(&fixture.motion, start).unwrap();
+        server.may_fly = may_fly;
+        let mut record = Record::default();
+        record.teleported([start.x, start.y, start.z], false);
+        let mut replay: Option<Box<Replay>> = None;
+        let mut out = Vec::new();
+        for tick in 0..45u64 {
+            record.pinged(tick);
+            if tick == 20 {
+                record.changed(tick, Change::Teleport);
+                server.flying = may_fly;
+                (client.position, client.velocity) = (to, Vec3::ZERO);
+                record.teleported_with_flight([to.x, to.y, to.z], false, may_fly);
+            }
+            assert!(record.pong(tick, tick));
+            let input = if may_fly && tick >= 30 { 16 } else { 0 };
+            within(fixture, &mut scene, &mut client, |w| {
+                w.controlled_simulation_tick(keys(input)).unwrap()
+            });
+            let p = client.position;
+            let ground = u8::from(client.ground.on_ground);
+            record.moved(Some([p.x, p.y, p.z]), Some((0.0, 0.0)), ground);
+            record.tick_end(input, client.sprinting);
+            let over = super::turn::turn(
+                &mut record,
+                &mut replay,
+                &server,
+                super::turn::Turn {
+                    held: false,
+                    waiting: false,
+                    position: [p.x, p.y, p.z],
+                    tolerance: 0.03,
+                    blatant_speed: 0.25,
+                },
+                |b, keys, sprinting| {
+                    within(fixture, &mut scene, b, |w| w.replayed_tick(keys, sprinting))
+                },
+            )
+            .0;
+            if tick >= 20 {
+                out.push((
+                    over,
+                    replay.as_deref().and_then(|r| r.ticks.back().copied()),
+                ));
+            }
+        }
+        out
+    }
+
+    /// Teleported into midair while flying (creative, or flight a mod gave it): the client
+    /// keeps its flight through the teleport, hovers and climbs on jump — no tick lands off
+    /// after it, though the replay missed the flight before the teleport. A non-flying may-fly
+    /// player who double-taps jump in the same packet burst right after accepting a teleport
+    /// also stays clean, because the restart carries the pre-toggle flight (`false`) instead of
+    /// the post-burst `server.flying` (`true`). A survival player hovering in midair after a
+    /// teleport still lands off the replay.
+    #[test]
+    fn a_flying_player_teleported_into_midair_is_clean_but_a_survival_one_is_flagged() {
+        let Some(fixture) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let flown = teleported_fly_case(fixture, true);
+        assert!(
+            flown
+                .iter()
+                .any(|(_, p)| p.is_some_and(|p| p.state & Played::FLYING != 0)),
+            "the client flew"
+        );
+        for (tick, (over, played)) in flown.iter().enumerate() {
+            assert!(
+                over.is_none(),
+                "tick {} after the teleport: {over:?} {played:?}",
+                tick + 20
+            );
+        }
+
+        // Non-flying may-fly player accepts a teleport and double-taps jump in the same batch
+        // before the replay runs, so `server.flying` is already true when `turn` executes.
+        let mut scene = floor(fixture);
+        let start = Vec3::new(20.5, 40.5, 12.5);
+        let to = Vec3::new(20.5, 40.5, 30.5);
+        let mut client = PlayerMotion::new(&fixture.motion, start).unwrap();
+        client.client_side = true;
+        client.may_fly = true;
+        let mut server = PlayerMotion::new(&fixture.motion, start).unwrap();
+        server.may_fly = true;
+        let mut record = Record::default();
+        record.teleported_with_flight([start.x, start.y, start.z], false, false);
+        let mut replay: Option<Box<Replay>> = None;
+        let mut burst_flew = false;
+        for tick in 0..30u64 {
+            record.pinged(tick);
+            if tick == 20 {
+                record.changed(tick, Change::Teleport);
+                (client.position, client.velocity) = (to, Vec3::ZERO);
+                record.teleported_with_flight([to.x, to.y, to.z], false, false);
+            }
+            assert!(record.pong(tick, tick));
+            let input = if tick == 18 || tick == 20 { 16 } else { 0 };
+            within(fixture, &mut scene, &mut client, |w| {
+                w.controlled_simulation_tick(keys(input)).unwrap()
+            });
+            // Hub processes S::PlayerAbilities from the same tick burst before guest_replay runs.
+            server.flying = client.flying;
+            let p = client.position;
+            let ground = u8::from(client.ground.on_ground);
+            record.moved(Some([p.x, p.y, p.z]), Some((0.0, 0.0)), ground);
+            record.tick_end(input, client.sprinting);
+            let over = super::turn::turn(
+                &mut record,
+                &mut replay,
+                &server,
+                super::turn::Turn {
+                    held: false,
+                    waiting: false,
+                    position: [p.x, p.y, p.z],
+                    tolerance: 0.03,
+                    blatant_speed: 0.25,
+                },
+                |b, keys, sprinting| {
+                    within(fixture, &mut scene, b, |w| w.replayed_tick(keys, sprinting))
+                },
+            )
+            .0;
+            if tick >= 20 {
+                burst_flew |= replay
+                    .as_deref()
+                    .and_then(|r| r.ticks.back())
+                    .is_some_and(|p| p.state & Played::FLYING != 0);
+                assert!(
+                    over.is_none(),
+                    "same-burst toggle flagged at tick {tick}: {over:?}"
+                );
+            }
+        }
+        assert!(burst_flew, "same-burst double-tap should enter flight");
+
+        let hovered = teleported_fly_case(fixture, false);
+        assert!(
+            hovered
+                .iter()
+                .any(|(over, _)| over.is_some_and(|o| o.ticks > 0)),
+            "a survival player hovering in midair after a teleport is still flagged: {hovered:?}"
+        );
     }
 
     /// A small deterministic generator for the reach tests (the crate has no rand dependency).

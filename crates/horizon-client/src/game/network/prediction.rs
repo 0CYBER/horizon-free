@@ -167,6 +167,13 @@ impl Game<'_> {
                 .next()
                 .is_some();
                 if let Some(motion) = g.motion.as_deref_mut() {
+                    // The abilities as the hub (a client's toggle) and the mods left them: the
+                    // guest's own turn resyncs its body from them only after this replay
+                    // (`guest_server_tick`), so the copy the replay clones, applies ability
+                    // changes from and takes flight at a teleport would lag them by a turn.
+                    motion.may_fly = g.abilities.may_fly;
+                    motion.flying = g.abilities.flying;
+                    motion.flying_speed = g.abilities.flying_speed;
                     motion.glider = glider;
                     motion.leather_boots = super::worn_boots::leather_boots(&g.armor);
                     motion.item_use_speed = item_use.map(|(speed, _)| speed);
