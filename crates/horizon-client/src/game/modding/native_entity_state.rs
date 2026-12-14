@@ -68,9 +68,8 @@ impl Game<'_> {
         self.native_target_body(self.native_entity_target(entity)?)
     }
 
-    /// The body a read of the entity's own movement state answers from: the server's entity,
-    /// or on a client the local player's body, whose sprinting, fluids and pose the client
-    /// keeps itself (`LocalPlayer`). None on a client for any other entity.
+    /// The server's entity, or on a client the local player's own body (`LocalPlayer`).
+    /// None on a client for any other entity.
     fn native_own_state_body(&self, entity: EntityRef) -> Option<Body<'_>> {
         if self.is_logical_server() {
             return self.native_entity_body(entity);
@@ -331,7 +330,7 @@ impl Game<'_> {
     }
     /// The entity's air (`Entity.getAirSupply`): players and mobs.
     pub(super) fn entity_air_supply(&self, entity: EntityRef) -> Option<i32> {
-        match self.native_entity_body(entity)? {
+        match self.native_own_state_body(entity)? {
             Body::Player(p) => Some(p.air),
             Body::Mob(m) => Some(m.air),
             Body::Other => None,
@@ -372,7 +371,7 @@ impl Game<'_> {
     /// The most air the entity holds (`Entity.getMaxAirSupply`): 300, a
     /// dolphin's 4800, an axolotl's 6000.
     pub(super) fn entity_max_air_supply(&self, entity: EntityRef) -> Option<i32> {
-        match self.native_entity_body(entity)? {
+        match self.native_own_state_body(entity)? {
             Body::Mob(m) => Some(max_air(Some(m.species()))),
             _ => Some(max_air(None)),
         }

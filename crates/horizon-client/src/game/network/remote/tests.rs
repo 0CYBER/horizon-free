@@ -2642,6 +2642,7 @@ fn client_handle_reads_answer_from_the_clients_copy() {
     use horizon_core::geometry::Vec3;
     use horizon_protocol::{
         connection::Pipe,
+        entity_data::{Value, serializer},
         packets::play::{self, Clientbound as C, SpawnInfo},
     };
     use mod_api::{EntityRef, EquipmentSlot, GlobalPos};
@@ -2692,6 +2693,15 @@ fn client_handle_reads_answer_from_the_clients_copy() {
         let pos = died.pos();
         assert_eq!([pos.x, pos.y, pos.z], [4, 70, -9]);
         let _: GlobalPos = died;
+
+        // The server syncs air through Entity.DATA_AIR_SUPPLY_ID.
+        game.handle_packet(C::SetEntityData(play::SetEntityData {
+            id: 7,
+            values: vec![(1, serializer::INT, Value::Int(173))],
+        }))
+        .unwrap();
+        assert_eq!(me.air_supply(game), Some(173));
+        assert_eq!(me.max_air_supply(game), Some(300));
 
         // Health, maximum health, effects and equipment come from the packets.
         game.handle_packet(C::SetHealth(play::SetHealth {
@@ -2824,6 +2834,8 @@ fn client_handle_reads_answer_from_the_clients_copy() {
         assert_eq!(other.position(game), Some([10.0, 64.0, 12.0]));
         assert!(other.velocity(game).is_some());
         assert!(other.rotation(game).is_some());
+        assert_eq!(other.air_supply(game), None);
+        assert_eq!(other.max_air_supply(game), None);
         assert!(game.living(other).is_none(), "only the local player");
         assert!(game.entity(99).is_none());
         let untracked = EntityRef::new(me.epoch(), 99);
@@ -2835,6 +2847,8 @@ fn client_handle_reads_answer_from_the_clients_copy() {
         other_level.dimension = "test:other_overworld".into();
         game.enter_remote_dimension(&other_level, true, Reason::Other);
         assert_eq!(me.position(game), None);
+        assert_eq!(me.air_supply(game), None);
+        assert_eq!(me.max_air_supply(game), None);
         assert_eq!(living.health(game), None);
         assert_eq!(level.block(game, at), None);
         assert!(!level.is_loaded(game, at));
