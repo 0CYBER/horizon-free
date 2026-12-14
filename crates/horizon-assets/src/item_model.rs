@@ -21,6 +21,7 @@ mod fluid_container;
 mod foreign;
 mod mod_properties;
 mod special;
+mod static_mask;
 pub use fluid_container::{FluidAppearance, FluidContainer, FluidContainerTextures};
 pub use mod_properties::{
     SpecialModelSlot, is_item_model_type, is_mod_id, is_range_property, is_select_property,
@@ -29,6 +30,7 @@ pub use mod_properties::{
     register_tint_sources, special_model_slot,
 };
 pub use special::{SpecialKind, SpecialModel};
+pub use static_mask::StaticComponentMask;
 
 type Result<T> = std::result::Result<T, DecodeError>;
 
@@ -476,24 +478,6 @@ pub struct SwitchCase {
 }
 
 impl ItemModelNode {
-    /// Whether this node tree always resolves to the exact same layers, transforms, and tints
-    /// for a plain stack (no component patch) regardless of [`Context`] (owner, level, display
-    /// context, seed, count) or [`ItemEnv`] callbacks.
-    pub fn is_static_without_components(&self) -> bool {
-        match self {
-            Self::Empty => true,
-            Self::Model(leaf) => leaf.tints.iter().all(TintSource::is_constant),
-            Self::Composite { models, .. } => models.iter().all(Self::is_static_without_components),
-            Self::Condition { .. }
-            | Self::Select { .. }
-            | Self::RangeDispatch { .. }
-            | Self::Special { .. }
-            | Self::RegisteredSpecial { .. }
-            | Self::FluidContainer(_)
-            | Self::BundleSelectedItem
-            | Self::Registered { .. } => false,
-        }
-    }
     pub fn decode(v: &Value) -> Result<Self> {
         let m = object(v)?;
         let kind = ident(required(m, "type")?)?;

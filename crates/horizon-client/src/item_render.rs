@@ -15,6 +15,8 @@ pub mod gui;
 mod special;
 #[cfg(test)]
 mod special_parts_tests;
+mod static_cache;
+pub use static_cache::StaticDisplayCache;
 #[cfg(test)]
 mod tint_tests;
 
@@ -31,6 +33,7 @@ use horizon_assets::{
     item_model::{
         ClientItem, Context, DisplayContext, FoilType, ItemEnv, ItemModelNode, ItemModels,
         LayerContent, LevelState, OwnerState, PreparedParts, SpecialModel, StackView,
+        StaticComponentMask,
     },
     model::Direction,
     palette::PalettedPermutations,
@@ -41,7 +44,7 @@ use serde_json::Value;
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{
-        Arc, Mutex, RwLock, RwLockReadGuard, Weak,
+        Arc, Mutex, RwLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
@@ -842,84 +845,39 @@ pub struct CachedStaticItem {
     pub bounding_box: (Vec3, Vec3),
 }
 
-/// Borrowed reader for one [`DisplayContext`]'s static item cache: holds the `RwLock` read guard
-/// across a batch of items (dropped items, item frames), releasing and re-acquiring only on a
-/// cold cache miss. Falls back to the freshly built item without blocking when the cache lock is
-/// busy (for example, when another batch read guard for the same display is live on this thread).
-pub struct StaticDisplayCache<'a> {
-    renderer: &'a ItemRenderer,
-    display: DisplayContext,
-    guard: Option<RwLockReadGuard<'a, FxHashMap<String, Arc<CachedStaticItem>>>>,
-    fallback: Option<Arc<CachedStaticItem>>,
-}
-
-impl StaticDisplayCache<'_> {
-    /// Look up or populate `item` in this display context's static cache, returning a direct
-    /// reference into the held cache guard (zero per-item locks, zero `Arc` clones, zero heap
-    /// allocations on hit). Falls back to the built item without blocking when the cache lock is
-    /// busy (for example, when another batch read guard for this display is live on the current
-    /// thread). Returns `None` for air or any dynamic / foil / missing item.
-    pub fn get(&mut self, item: &str) -> Option<&CachedStaticItem> {
-        let lock = &self.renderer.static_cache[self.display.index()];
-        if self.guard.is_none() {
-            self.guard = lock.try_read().ok();
-        }
-        let present = self
-            .guard
-            .as_ref()
-            .is_some_and(|cache| cache.contains_key(item));
-        if present {
-            return self
-                .guard
-                .as_ref()
-                .and_then(|cache| cache.get(item))
-                .map(Arc::as_ref);
-        }
-        if !self.renderer.is_static_item(item) {
-            return None;
-        }
-        // Drop our read guard before baking or trying the write lock so there is never a
-        // read-to-write upgrade deadlock on this thread.
-        self.guard = None;
-        let built = self.renderer.build_static_item(item, self.display)?;
-        let fallback = match lock.try_write() {
-            Ok(mut cache) => Arc::clone(cache.entry(item.to_owned()).or_insert(built)),
-            Err(_) => built,
-        };
-        self.guard = lock.try_read().ok();
-        if self
-            .guard
-            .as_ref()
-            .is_some_and(|cache| cache.contains_key(item))
-        {
-            self.fallback = None;
-            return self
-                .guard
-                .as_ref()
-                .and_then(|cache| cache.get(item))
-                .map(Arc::as_ref);
-        }
-        Some(Arc::as_ref(self.fallback.insert(fallback)))
-    }
-}
-
 /// The baked item models and everything resolution needs.
 pub struct ItemRenderer {
     pub models: ItemModels,
     library: Arc<ModelLibrary>,
     sprites: FileSprites,
     baked: RwLock<FxHashMap<String, BakedEntry>>,
+    /// Bumped whenever [`Self::baked`] clears at capacity so [`Self::gui_drawn`] cannot hit on a
+    /// recycled `BakedItemModel` address.
+    baked_epoch: AtomicU64,
     special_extents: RwLock<FxHashMap<String, Arc<Vec<Vec3>>>>,
     /// Prototype item ids classified static at pack load (plain stacks resolve identically
     /// regardless of owner, level, seed, count, or `ItemEnv`).
     static_items: FxHashSet<String>,
+    /// Loaded client item definitions whose model tree is context-independent, mapped to the
+    /// exact [`StaticComponentMask`] of components they can read.
+    static_definitions: FxHashMap<String, StaticComponentMask>,
+    /// Prototype item ids whose default `minecraft:item_model` is context-independent, mapped to
+    /// its [`StaticComponentMask`].
+    static_component_items: FxHashMap<String, StaticComponentMask>,
     /// Cached static [`ItemRenderState`] and bounding box per `(DisplayContext, item_id)`.
     static_cache: [RwLock<FxHashMap<String, Arc<CachedStaticItem>>>; DisplayContext::COUNT],
+    /// Cached static [`ItemRenderState`] and bounding box for component-carrying stacks per
+    /// `(DisplayContext, StaticStackKey)`.
+    static_component_cache: [RwLock<FxHashMap<static_cache::StaticStackKey, Arc<CachedStaticItem>>>;
+        DisplayContext::COUNT],
+    /// Shared entry budget for `static_cache`, `static_component_cache`, `baked`, and `gui_drawn`,
+    /// derived from [`crate::hud::HudAtlas::ITEM_CACHE_CAPACITY`].
+    pub(crate) cache_capacity: usize,
     /// Monotonic generation bumped on every [`ItemRenderer`] load (resource pack reload).
     generation: u64,
     /// GUI items already drawn: the HUD vertices of a static item at a GUI position
     /// (`gui::draw`), which are the same every frame it stays there.
-    pub(crate) gui_drawn: Mutex<HashMap<gui::DrawnKey, Arc<[crate::hud::HudVertex]>>>,
+    pub(crate) gui_drawn: Mutex<gui::GuiDrawnCache>,
     /// Entity model layers of the special renderers, with the head of each skull type a native
     /// mod registered, under its kind.
     parts: HashMap<String, ModelPart>,
@@ -1117,6 +1075,10 @@ impl ItemRenderer {
             })
             .unwrap_or_default();
         let static_items: FxHashSet<String> = models.static_item_ids().into_iter().collect();
+        let static_definitions: FxHashMap<String, StaticComponentMask> =
+            models.static_definition_masks().into_iter().collect();
+        let static_component_items: FxHashMap<String, StaticComponentMask> =
+            models.static_component_item_masks().into_iter().collect();
         Ok(Self {
             glint_atlas: Mutex::default(),
             core_gui_atlas: Mutex::default(),
@@ -1131,9 +1093,14 @@ impl ItemRenderer {
                 translucent: RwLock::default(),
             },
             baked: RwLock::default(),
+            baked_epoch: AtomicU64::new(0),
             special_extents: RwLock::default(),
             static_items,
+            static_definitions,
+            static_component_items,
             static_cache: std::array::from_fn(|_| RwLock::default()),
+            static_component_cache: std::array::from_fn(|_| RwLock::default()),
+            cache_capacity: crate::hud::HudAtlas::ITEM_CACHE_CAPACITY,
             generation: NEXT_RENDERER_GENERATION.fetch_add(1, Ordering::Relaxed),
             gui_drawn: Mutex::default(),
             parts,
@@ -1141,6 +1108,18 @@ impl ItemRenderer {
             grass,
             cit,
         })
+    }
+    /// Shared entry budget for this renderer's caches, derived from
+    /// [`crate::hud::HudAtlas::ITEM_CACHE_CAPACITY`].
+    pub fn cache_capacity(&self) -> usize {
+        self.cache_capacity
+    }
+    pub(crate) fn baked_epoch(&self) -> u64 {
+        self.baked_epoch.load(Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    pub(crate) fn set_cache_capacity(&mut self, capacity: usize) {
+        self.cache_capacity = capacity.max(1);
     }
     /// Monotonic pack-load generation id, bumped whenever resource packs reload.
     pub fn generation(&self) -> u64 {
@@ -1157,12 +1136,7 @@ impl ItemRenderer {
         if self.cit.is_some() {
             return None;
         }
-        Some(StaticDisplayCache {
-            renderer: self,
-            display,
-            guard: self.static_cache[display.index()].try_read().ok(),
-            fallback: None,
-        })
+        Some(StaticDisplayCache::new(self, display))
     }
     /// Look up or populate the cached [`CachedStaticItem`] for a plain `item` id and `display`.
     /// When the cache lock is busy (for example, when a [`StaticDisplayCache`] read guard for this
@@ -1185,6 +1159,9 @@ impl ItemRenderer {
         }
         let built = self.build_static_item(item, display)?;
         if let Ok(mut cache) = lock.try_write() {
+            if !cache.contains_key(item) && cache.len() >= self.cache_capacity {
+                cache.clear();
+            }
             return Some(Arc::clone(cache.entry(item.to_owned()).or_insert(built)));
         }
         if let Ok(cache) = lock.try_read()
@@ -1193,19 +1170,6 @@ impl ItemRenderer {
             return Some(Arc::clone(hit));
         }
         Some(built)
-    }
-    /// Fast path of [`Self::resolve_static`] for a live [`crate::items::ItemStack`]: returns
-    /// `None` whenever the stack is empty, damaged, carries any component patch (`data()`), or
-    /// CIT rules are active.
-    pub fn resolve_static_stack(
-        &self,
-        stack: &crate::items::ItemStack,
-        display: DisplayContext,
-    ) -> Option<Arc<CachedStaticItem>> {
-        if self.cit.is_some() || stack.count == 0 || stack.damage != 0 || stack.data().is_some() {
-            return None;
-        }
-        self.resolve_static(&stack.item, display)
     }
     fn build_static_item(
         &self,
@@ -1345,6 +1309,13 @@ impl ItemRenderer {
             model,
         };
         if let Ok(mut cache) = self.baked.write() {
+            if !cache.contains_key(key) && cache.len() >= self.cache_capacity {
+                cache.clear();
+                self.baked_epoch.fetch_add(1, Ordering::Relaxed);
+                if let Ok(mut drawn) = self.gui_drawn.try_lock() {
+                    drawn.clear();
+                }
+            }
             return cache.entry(key.to_owned()).or_insert(entry).clone();
         }
         entry
@@ -2864,7 +2835,7 @@ mod tests {
         )
     }
 
-    fn build_static_cache_pack(
+    pub(super) fn build_static_cache_pack(
         root: &std::path::Path,
         widget_model: &str,
         morph_dynamic: bool,
@@ -2883,6 +2854,13 @@ mod tests {
             "test:bow": {"minecraft:item_model": "test:bow"},
             "test:trimmed": {"minecraft:item_model": "test:trimmed"},
             "test:dyed": {"minecraft:item_model": "test:dyed"},
+            "test:cmd": {"minecraft:item_model": "test:cmd"},
+            "test:breakable": {
+                "minecraft:item_model": "test:breakable",
+                "minecraft:max_damage": 10,
+                "minecraft:damage": 0
+            },
+            "test:named_select": {"minecraft:item_model": "test:named_select"},
             "test:potion": {"minecraft:item_model": "test:potion"},
             "test:bundle": {"minecraft:item_model": "test:bundle"},
             "test:grass": {"minecraft:item_model": "test:grass"},
@@ -2959,6 +2937,21 @@ mod tests {
         );
         write_test_file(
             root,
+            "assets/test/items/cmd.json",
+            r#"{"model":{"type":"minecraft:condition","property":"minecraft:custom_model_data","index":0,"on_true":{"type":"minecraft:model","model":"test:item/b","tints":[{"type":"minecraft:custom_model_data","index":0,"default":-1}]},"on_false":{"type":"minecraft:model","model":"test:item/a"}}}"#,
+        );
+        write_test_file(
+            root,
+            "assets/test/items/breakable.json",
+            r#"{"model":{"type":"minecraft:condition","property":"minecraft:broken","on_true":{"type":"minecraft:model","model":"test:item/b"},"on_false":{"type":"minecraft:model","model":"test:item/a"}}}"#,
+        );
+        write_test_file(
+            root,
+            "assets/test/items/named_select.json",
+            r#"{"model":{"type":"minecraft:select","property":"minecraft:component","component":"minecraft:custom_name","cases":[{"when":"Special","model":{"type":"minecraft:model","model":"test:item/b"}}],"fallback":{"type":"minecraft:model","model":"test:item/a"}}}"#,
+        );
+        write_test_file(
+            root,
             "assets/test/items/potion.json",
             r#"{"model":{"type":"minecraft:model","model":"test:item/b","tints":[{"type":"minecraft:potion","default":-13083194}]}}"#,
         );
@@ -2987,7 +2980,7 @@ mod tests {
         .unwrap()
     }
 
-    fn assert_states_bit_equal(a: &ItemRenderState, b: &ItemRenderState, label: &str) {
+    pub(super) fn assert_states_bit_equal(a: &ItemRenderState, b: &ItemRenderState, label: &str) {
         assert_eq!(a.display, b.display, "{label}: display");
         assert_eq!(
             a.oversized_in_gui, b.oversized_in_gui,
@@ -3053,18 +3046,16 @@ mod tests {
             }
         }
 
-        // Dynamic item definitions must never hit the static cache.
+        // Truly dynamic or env-dependent item definitions must never hit the static cache.
         for dynamic in [
             "minecraft:air",
-            "test:foil_apple",
             "test:compass",
             "test:clock",
             "test:bow",
-            "test:trimmed",
-            "test:dyed",
             "test:potion",
             "test:bundle",
             "test:grass",
+            "test:named_select",
             "test:nonexistent",
         ] {
             assert!(!r.is_static_item(dynamic), "{dynamic} must not be static");
@@ -3077,58 +3068,27 @@ mod tests {
             assert!(reader.get(dynamic).is_none());
         }
 
-        // Component patches, damage, or zero count on an otherwise static item must bypass cache.
+        // Plain-item `is_static_item` / `StaticDisplayCache::get` still exclude items with
+        // prototype foil or component-driven models (those go through `resolve_static_stack`).
+        for component_driven in [
+            "test:foil_apple",
+            "test:trimmed",
+            "test:dyed",
+            "test:cmd",
+            "test:breakable",
+        ] {
+            assert!(
+                !r.is_static_item(component_driven),
+                "{component_driven} is not a plain-static item"
+            );
+            let mut reader = r.static_cache_for(DisplayContext::Ground).unwrap();
+            assert!(reader.get(component_driven).is_none());
+        }
+
+        // Zero-count stacks must always bypass cache.
         let empty = crate::items::ItemStack::new("test:widget", 0);
         assert!(
             r.resolve_static_stack(&empty, DisplayContext::Ground)
-                .is_none()
-        );
-
-        let mut damaged = crate::items::ItemStack::new("test:widget", 1);
-        damaged.damage = 5;
-        assert!(
-            r.resolve_static_stack(&damaged, DisplayContext::Ground)
-                .is_none()
-        );
-
-        let mut enchanted = crate::items::ItemStack::new("test:widget", 1);
-        enchanted
-            .data_mut()
-            .enchantments
-            .push((Arc::from("minecraft:sharpness"), 1));
-        assert!(
-            r.resolve_static_stack(&enchanted, DisplayContext::Ground)
-                .is_none()
-        );
-
-        let mut custom_model_data = crate::items::ItemStack::new("test:widget", 1);
-        custom_model_data.data_mut().other.push((
-            "minecraft:custom_model_data".into(),
-            Tag::Compound(horizon_core::nbt::Compound::new()),
-        ));
-        assert!(
-            r.resolve_static_stack(&custom_model_data, DisplayContext::Ground)
-                .is_none()
-        );
-
-        let mut named = crate::items::ItemStack::new("test:widget", 1);
-        named.data_mut().custom_name = Some(Tag::String("Renamed".into()));
-        assert!(
-            r.resolve_static_stack(&named, DisplayContext::Ground)
-                .is_none()
-        );
-
-        let mut dyed = crate::items::ItemStack::new("test:widget", 1);
-        dyed.data_mut().dyed_color = Some(0x112233);
-        assert!(
-            r.resolve_static_stack(&dyed, DisplayContext::Ground)
-                .is_none()
-        );
-
-        let mut trimmed = crate::items::ItemStack::new("test:widget", 1);
-        trimmed.data_mut().trim = Some(("minecraft:gold".into(), "minecraft:coast".into()));
-        assert!(
-            r.resolve_static_stack(&trimmed, DisplayContext::Ground)
                 .is_none()
         );
 
@@ -3157,7 +3117,6 @@ mod tests {
         scratch = reused.layers;
         assert!(scratch.capacity() >= cap_before);
     }
-
     #[test]
     fn static_cache_invalidates_on_resource_pack_reload_and_cit() {
         use horizon_assets::item_model::NoEnv;
