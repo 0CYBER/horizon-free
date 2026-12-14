@@ -18,13 +18,16 @@
 //!
 //! An initial URL must use HTTPS (plain http only on the loopback, for test fixtures); redirect
 //! targets must use HTTPS. Retry-After delays are capped at 60 seconds. Each destination
-//! directory is swept once before use for generated partials whose owning process has exited.
+//! directory is swept once before use for stale or mismatched partials (and legacy partials
+//! whose owning process has exited).
 use crate::i18n::tr;
 use futures_util::{stream, StreamExt};
 use reqwest::{header, Client, Response, StatusCode, Url};
+use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
+    fmt::Write as _,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -40,6 +43,10 @@ use tokio::{
 
 pub const CANCELLED: &str = "Download cancelled. Download again to go on where it stopped.";
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
+const PARTIAL_PREFIX: &str = ".horizon-partial-";
+const PARTIAL_DATA_SUFFIX: &str = ".part";
+const PARTIAL_META_SUFFIX: &str = ".meta";
+const STALE_PARTIAL_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 type Sweeps = HashMap<PathBuf, Arc<tokio::sync::OnceCell<()>>>;
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -123,6 +130,8 @@ struct Counters {
     total: AtomicU64,
     verified: AtomicU64,
     file_micros: AtomicU64,
+    #[cfg(test)]
+    readbacks: AtomicU64,
 }
 #[derive(Clone, Debug)]
 pub struct Progress {
@@ -293,6 +302,7 @@ impl Downloader {
         url: &str,
         range: Option<(u64, u64)>,
         etag: Option<&str>,
+        cancel: &AtomicBool,
     ) -> Result<Connection<'_>, Failure> {
         let mut url = Url::parse(url).map_err(Failure::permanent)?;
         if !crate::proxy::secure_url(url.as_str()) {
@@ -310,8 +320,10 @@ impl Downloader {
                     .or_insert_with(|| Arc::new(Semaphore::new(self.config.per_host)))
                     .clone()
             };
-            let host = budget.acquire_owned().await.unwrap();
-            let global = self.network.clone().acquire_owned().await.unwrap();
+            let host = cancellable(cancel, budget.acquire_owned()).await?.unwrap();
+            let global = cancellable(cancel, self.network.clone().acquire_owned())
+                .await?
+                .unwrap();
             let count = Count::new(&self.metrics.counters.connections);
             let client =
                 self.client_for_proxy(crate::proxy::spec_for(url.as_str()).map(proxy_address))?;
@@ -324,7 +336,7 @@ impl Downloader {
             if let Some(etag) = etag {
                 request = request.header(header::IF_RANGE, etag);
             }
-            let response = request.send().await?;
+            let response = cancellable(cancel, request.send()).await??;
             if response.status().is_redirection() {
                 let location = response
                     .headers()
@@ -362,26 +374,54 @@ impl Downloader {
         }
         Err(Failure::permanent("Too many redirects"))
     }
-    async fn pause(&self, attempt: u32, after: Duration) {
+    async fn pause(
+        &self,
+        attempt: u32,
+        after: Duration,
+        cancel: &AtomicBool,
+    ) -> Result<(), Failure> {
         self.metrics.counters.retried.fetch_add(1, Relaxed);
         let mut random = [0; 8];
         let _ = getrandom::fill(&mut random);
         let jitter = u64::from_ne_bytes(random) % 251;
-        tokio::time::sleep(after.min(MAX_RETRY_AFTER).max(Duration::from_millis(
-            (250u64.saturating_mul(1u64 << attempt.min(7)) + jitter).min(30_000),
-        )))
-        .await;
+        cancellable(
+            cancel,
+            tokio::time::sleep(after.min(MAX_RETRY_AFTER).max(Duration::from_millis(
+                (250u64.saturating_mul(1u64 << attempt.min(7)) + jitter).min(30_000),
+            ))),
+        )
+        .await
     }
     /// A failed stream retains only bytes flushed to disk. Reusing them requires a strong ETag.
+    ///
+    /// When streaming sequentially from byte 0 (`PieceTarget::Single` without an initial resume
+    /// offset), computes the SHA-1 digest while writing chunks (resetting on any full restart) and
+    /// returns `Ok(Some((bytes_written, hex_sha1)))` so the caller can verify without a read-back.
     async fn piece(
         &self,
         artifact: &Artifact,
-        path: &Path,
-        bounds: Option<(u64, u64, u64)>,
-        validator: Option<&str>,
-    ) -> Result<(), Failure> {
-        let mut copied = 0;
-        let mut validator = validator.map(str::to_owned);
+        partial: &PartialPaths,
+        target: PieceTarget<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<Option<(u64, String)>, Failure> {
+        let (bounds, mut validator, mut copied, save_single_meta) = match target {
+            PieceTarget::Single {
+                validator,
+                initial_copied,
+            } => (None, validator.map(str::to_owned), initial_copied, true),
+            PieceTarget::Segment {
+                start,
+                end,
+                total,
+                validator,
+            } => (
+                Some((start, end, total)),
+                validator.map(str::to_owned),
+                0,
+                false,
+            ),
+        };
+        let mut meta_saved = validator.is_some() && copied > 0;
         let (start, end, total) = bounds.unwrap_or((
             0,
             artifact.size.unwrap_or(0).saturating_sub(1),
@@ -392,7 +432,7 @@ impl Downloader {
                 copied = 0;
             }
             if copied > 0 && total > 0 && copied == end - start + 1 {
-                return Ok(());
+                return Ok(None);
             }
             let ranged = bounds.is_some() || (copied > 0 && validator.is_some() && total > 0);
             let result = async {
@@ -401,6 +441,7 @@ impl Downloader {
                         &artifact.url,
                         ranged.then_some((start + copied, end)),
                         validator.as_deref(),
+                        cancel,
                     )
                     .await?;
                 let response = &mut connection.response;
@@ -438,19 +479,38 @@ impl Downloader {
                 {
                     return Err(Failure::range("Inconsistent Content-Length"));
                 }
-                let mut file = fs::OpenOptions::new().write(true).open(path).await?;
-                if !ranged {
-                    file.set_len(0).await?;
+                let mut file = fs::OpenOptions::new()
+                    .create(true)
+                    .write(true)
+                    .truncate(!ranged)
+                    .open(&partial.data)
+                    .await?;
+                if save_single_meta && !meta_saved {
+                    if let Some(etag) = validator.as_ref() {
+                        let meta = PartialMeta {
+                            sha1: artifact.sha1.to_ascii_lowercase(),
+                            size: artifact.size,
+                            etag: Some(etag.clone()),
+                            chunk: None,
+                            completed: Vec::new(),
+                        };
+                        save_meta(&partial.meta, &meta).await;
+                        meta_saved = true;
+                    }
                 }
                 file.seek(std::io::SeekFrom::Start(start + copied)).await?;
                 let mut writer = BufWriter::with_capacity(self.config.buffer, file);
+                let mut hasher = (!ranged).then(Sha1::new);
                 let mut received = 0;
                 let body = async {
-                    while let Some(chunk) = response.chunk().await? {
+                    while let Some(chunk) = cancellable(cancel, response.chunk()).await?? {
                         if expected.is_some_and(|n| received + chunk.len() as u64 > n) {
                             return Err(Failure::range("Response exceeds expected length"));
                         }
                         writer.write_all(&chunk).await?;
+                        if let Some(hash) = &mut hasher {
+                            hash.update(&chunk);
+                        }
                         received += chunk.len() as u64;
                         self.metrics
                             .counters
@@ -465,20 +525,27 @@ impl Downloader {
                 .await;
                 writer.flush().await?;
                 copied += received;
-                body
+                body?;
+                Ok(hasher.map(|h| (received, format!("{:x}", h.finalize()))))
             }
             .await;
             match result {
-                Ok(()) => return Ok(()),
+                Ok(digest) => return Ok(digest),
                 Err(e) if e.retry && attempt < self.config.retries => {
-                    self.pause(attempt, e.after).await
+                    self.pause(attempt, e.after, cancel).await?;
                 }
                 Err(e) => return Err(e),
             }
         }
         unreachable!()
     }
-    async fn transfer(&self, artifact: &Artifact, path: &Path) -> Result<(), Failure> {
+    async fn transfer(
+        &self,
+        artifact: &Artifact,
+        partial: &PartialPaths,
+        cancel: &AtomicBool,
+    ) -> Result<Option<(u64, String)>, Failure> {
+        let mut saved_meta = load_meta(&partial.meta, artifact).await;
         if let Some(size) = artifact.size.filter(|&size| {
             size >= self.config.threshold
                 && size > self.config.minimum_segment
@@ -486,9 +553,12 @@ impl Downloader {
         }) {
             let mut attempt = 0;
             let probe = loop {
-                match self.request(&artifact.url, Some((0, 0)), None).await {
+                match self
+                    .request(&artifact.url, Some((0, 0)), None, cancel)
+                    .await
+                {
                     Err(e) if e.retry && attempt < self.config.retries => {
-                        self.pause(attempt, e.after).await;
+                        self.pause(attempt, e.after, cancel).await?;
                         attempt += 1;
                     }
                     result => break result,
@@ -505,41 +575,96 @@ impl Downloader {
                         == Some(expected.as_str())
                 {
                     let validator = strong_etag(&probe.response);
-                    let valid = probe
-                        .response
-                        .chunk()
-                        .await
-                        .is_ok_and(|c| c.is_some_and(|c| c.len() == 1))
-                        && probe.response.chunk().await.is_ok_and(|c| c.is_none());
+                    let first = cancellable(cancel, probe.response.chunk()).await?;
+                    let valid = first.is_ok_and(|c| c.is_some_and(|c| c.len() == 1))
+                        && cancellable(cancel, probe.response.chunk())
+                            .await?
+                            .is_ok_and(|c| c.is_none());
                     drop(probe);
                     if valid {
-                        fs::OpenOptions::new()
-                            .write(true)
-                            .open(path)
-                            .await?
-                            .set_len(size)
-                            .await?;
-                        // More chunks than connections let a fast stream take over a slow one's remaining work.
-                        let chunk = self
-                            .config
-                            .minimum_segment
-                            .max(size.div_ceil((self.config.segments * 4) as u64));
-                        let result = stream::iter((0..size.div_ceil(chunk)).map(|i| {
-                            self.piece(
-                                artifact,
-                                path,
-                                Some((i * chunk, ((i + 1) * chunk).min(size) - 1, size)),
-                                validator.as_deref(),
-                            )
+                        let existing_len = fs::metadata(&partial.data).await.map(|m| m.len()).ok();
+                        let resumed_meta = saved_meta.as_ref().filter(|m| {
+                            m.chunk.is_some_and(|c| c > 0)
+                                && validator.is_some()
+                                && m.etag == validator
+                                && existing_len == Some(size)
+                        });
+                        let (chunk, meta_state, completed_set) =
+                            if let Some(meta) = resumed_meta.cloned() {
+                                let chunk = meta.chunk.unwrap();
+                                let done: HashSet<u64> = meta.completed.iter().copied().collect();
+                                (chunk, meta, done)
+                            } else {
+                                // More chunks than connections let a fast stream take over a slow one's remaining work.
+                                let chunk = self
+                                    .config
+                                    .minimum_segment
+                                    .max(size.div_ceil((self.config.segments * 4) as u64));
+                                fs::OpenOptions::new()
+                                    .create(true)
+                                    .write(true)
+                                    .truncate(true)
+                                    .open(&partial.data)
+                                    .await?
+                                    .set_len(size)
+                                    .await?;
+                                let meta = PartialMeta {
+                                    sha1: artifact.sha1.to_ascii_lowercase(),
+                                    size: Some(size),
+                                    etag: validator.clone(),
+                                    chunk: Some(chunk),
+                                    completed: Vec::new(),
+                                };
+                                if validator.is_some() {
+                                    save_meta(&partial.meta, &meta).await;
+                                } else {
+                                    let _ = fs::remove_file(&partial.meta).await;
+                                }
+                                (chunk, meta, HashSet::new())
+                            };
+                        let state = Arc::new(tokio::sync::Mutex::new(meta_state));
+                        let remaining: Vec<u64> = (0..size.div_ceil(chunk))
+                            .filter(|i| !completed_set.contains(i))
+                            .collect();
+                        let mut work = stream::iter(remaining.into_iter().map(|i| {
+                            let state = state.clone();
+                            let validator = validator.as_deref();
+                            async move {
+                                self.piece(
+                                    artifact,
+                                    partial,
+                                    PieceTarget::Segment {
+                                        start: i * chunk,
+                                        end: ((i + 1) * chunk).min(size) - 1,
+                                        total: size,
+                                        validator,
+                                    },
+                                    cancel,
+                                )
+                                .await?;
+                                if validator.is_some() {
+                                    let mut guard = state.lock().await;
+                                    guard.completed.push(i);
+                                    guard.completed.sort_unstable();
+                                    guard.completed.dedup();
+                                    save_meta(&partial.meta, &guard).await;
+                                }
+                                Ok::<(), Failure>(())
+                            }
                         }))
-                        .buffer_unordered(self.config.segments)
-                        .collect::<Vec<_>>()
-                        .await
-                        .into_iter()
-                        .collect::<Result<Vec<_>, _>>();
-                        match result {
-                            Ok(_) => return Ok(()),
-                            Err(e) if e.range => {}
+                        .buffer_unordered(self.config.segments);
+                        let mut segmented_result = Ok(());
+                        while let Some(res) = work.next().await {
+                            if let Err(e) = res {
+                                segmented_result = Err(e);
+                                break;
+                            }
+                        }
+                        match segmented_result {
+                            Ok(()) => return Ok(None),
+                            Err(e) if e.range => {
+                                saved_meta = None;
+                            }
                             Err(e) => return Err(e),
                         }
                     }
@@ -550,21 +675,76 @@ impl Downloader {
                 }
             }
         }
-        fs::OpenOptions::new()
-            .write(true)
-            .open(path)
-            .await?
-            .set_len(0)
-            .await?;
-        match self.piece(artifact, path, None, None).await {
+        if let (Some(meta), Some(total)) = (
+            saved_meta
+                .as_ref()
+                .filter(|m| m.chunk.is_none() && m.etag.is_some()),
+            artifact.size.filter(|&s| s > 0),
+        ) {
+            let disk_len = fs::metadata(&partial.data)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            if disk_len == total {
+                return Ok(None);
+            }
+            if disk_len > 0 && disk_len < total {
+                match self
+                    .piece(
+                        artifact,
+                        partial,
+                        PieceTarget::Single {
+                            validator: meta.etag.as_deref(),
+                            initial_copied: disk_len,
+                        },
+                        cancel,
+                    )
+                    .await
+                {
+                    Ok(_) => return Ok(None),
+                    Err(e) if e.range => {
+                        partial.remove().await;
+                        return self
+                            .piece(
+                                artifact,
+                                partial,
+                                PieceTarget::Single {
+                                    validator: None,
+                                    initial_copied: 0,
+                                },
+                                cancel,
+                            )
+                            .await;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let _ = fs::remove_file(&partial.meta).await;
+        match self
+            .piece(
+                artifact,
+                partial,
+                PieceTarget::Single {
+                    validator: None,
+                    initial_copied: 0,
+                },
+                cancel,
+            )
+            .await
+        {
             Err(e) if e.range => {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .open(path)
-                    .await?
-                    .set_len(0)
-                    .await?;
-                self.piece(artifact, path, None, None).await
+                partial.remove().await;
+                self.piece(
+                    artifact,
+                    partial,
+                    PieceTarget::Single {
+                        validator: None,
+                        initial_copied: 0,
+                    },
+                    cancel,
+                )
+                .await
             }
             result => result,
         }
@@ -585,7 +765,7 @@ impl Downloader {
     }
     async fn one(&self, artifact: &Artifact, cancel: &AtomicBool) -> Result<(), String> {
         let start = Instant::now();
-        let operation = async {
+        let result = async {
             if artifact.sha1.len() != 40 || !artifact.sha1.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(Failure::permanent("Artifact requires a 40-character SHA-1"));
             }
@@ -600,50 +780,47 @@ impl Downloader {
                     }
                 }
             };
-            let _unique = lock.acquire().await.unwrap();
-            let _file = self.files.acquire().await.unwrap();
+            let _unique = cancellable(cancel, lock.acquire()).await?.unwrap();
+            let _file = cancellable(cancel, self.files.acquire()).await?.unwrap();
             let _active = Count::new(&self.metrics.counters.active);
             let parent = artifact
                 .path
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
-            self.sweep(parent).await;
-            if valid(artifact, &artifact.path, self.config.buffer).await? {
+            cancellable(cancel, self.sweep(parent)).await?;
+            if cancellable(cancel, valid(artifact, &artifact.path, self.config.buffer)).await?? {
                 return Ok(());
             }
             fs::create_dir_all(parent).await?;
-            let mut nonce = [0; 8];
-            getrandom::fill(&mut nonce).map_err(Failure::permanent)?;
-            let temporary = parent.join(format!(
-                ".horizon-download-{}-{:x}.part",
-                std::process::id(),
-                u64::from_ne_bytes(nonce)
-            ));
-            fs::OpenOptions::new()
-                .create_new(true)
-                .write(true)
-                .open(&temporary)
-                .await?;
-            let scratch = Scratch(temporary);
-            let result = async {
-                self.transfer(artifact, &scratch.0).await?;
-                if !valid(artifact, &scratch.0, self.config.buffer).await? {
-                    return Err(Failure::permanent(
-                        "Downloaded size or SHA-1 does not match the manifest",
-                    ));
+            let partial = PartialPaths::for_artifact(parent, artifact);
+            let streaming = self.transfer(artifact, &partial, cancel).await?;
+            let verified = match streaming {
+                Some((size, digest)) => {
+                    artifact.size.is_none_or(|expected| size == expected)
+                        && digest.eq_ignore_ascii_case(&artifact.sha1)
                 }
-                if cancel.load(Relaxed) {
-                    return Err(Failure::permanent(CANCELLED));
+                None => {
+                    #[cfg(test)]
+                    self.metrics.counters.readbacks.fetch_add(1, Relaxed);
+                    cancellable(cancel, valid(artifact, &partial.data, self.config.buffer))
+                        .await??
                 }
-                fs::rename(&scratch.0, &artifact.path).await?;
-                Ok(())
+            };
+            if !verified {
+                partial.remove().await;
+                return Err(Failure::permanent(
+                    "Downloaded size or SHA-1 does not match the manifest",
+                ));
             }
-            .await;
-            let _ = fs::remove_file(&scratch.0).await;
-            result
-        };
-        let result = tokio::select! {biased; _=cancelled(cancel)=>Err(Failure::permanent(CANCELLED)),result=operation=>result};
+            if cancel.load(Relaxed) {
+                return Err(Failure::permanent(CANCELLED));
+            }
+            fs::rename(&partial.data, &artifact.path).await?;
+            let _ = fs::remove_file(&partial.meta).await;
+            Ok(())
+        }
+        .await;
         self.metrics.counters.file_micros.store(
             start.elapsed().as_micros().min(u64::MAX as u128) as u64,
             Relaxed,
@@ -762,12 +939,14 @@ impl Downloader {
         let operation = async {
             for attempt in 0..=self.config.retries {
                 let result = async {
-                    let mut connection = self.request(url, None, None).await?;
+                    let mut connection = self.request(url, None, None, cancel).await?;
                     if connection.response.status() != StatusCode::OK {
                         return Err(Failure::permanent("Unexpected partial metadata response"));
                     }
                     let mut body = Vec::new();
-                    while let Some(chunk) = connection.response.chunk().await? {
+                    while let Some(chunk) =
+                        cancellable(cancel, connection.response.chunk()).await??
+                    {
                         if body.len() + chunk.len() > 16 << 20 {
                             return Err(Failure::permanent("Metadata exceeds 16 MiB"));
                         }
@@ -783,7 +962,9 @@ impl Downloader {
                 match result {
                     Ok(body) => return Ok(body),
                     Err(e) if e.retry && attempt < self.config.retries => {
-                        self.pause(attempt, e.after).await
+                        if let Err(cancel_err) = self.pause(attempt, e.after, cancel).await {
+                            return Err(cancel_err.message);
+                        }
                     }
                     Err(e) => return Err(e.message),
                 }
@@ -813,43 +994,218 @@ fn retry_after(value: &str, now: SystemTime) -> Duration {
         .unwrap_or_default()
         .min(MAX_RETRY_AFTER)
 }
+enum PieceTarget<'a> {
+    Single {
+        validator: Option<&'a str>,
+        initial_copied: u64,
+    },
+    Segment {
+        start: u64,
+        end: u64,
+        total: u64,
+        validator: Option<&'a str>,
+    },
+}
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PartialMeta {
+    sha1: String,
+    size: Option<u64>,
+    etag: Option<String>,
+    /// Present when the partial file is pre-sized for segmented transfers.
+    chunk: Option<u64>,
+    /// Sorted indices of segments completely written and flushed to the partial file.
+    #[serde(default)]
+    completed: Vec<u64>,
+}
+struct PartialPaths {
+    data: PathBuf,
+    meta: PathBuf,
+}
+impl PartialPaths {
+    fn for_artifact(parent: &Path, artifact: &Artifact) -> Self {
+        let key = partial_key(artifact);
+        Self {
+            data: parent.join(format!("{PARTIAL_PREFIX}{key}{PARTIAL_DATA_SUFFIX}")),
+            meta: parent.join(format!("{PARTIAL_PREFIX}{key}{PARTIAL_META_SUFFIX}")),
+        }
+    }
+    async fn remove(&self) {
+        let _ = fs::remove_file(&self.data).await;
+        let _ = fs::remove_file(&self.meta).await;
+    }
+}
+fn partial_key(artifact: &Artifact) -> String {
+    let mut hash = Sha1::new();
+    if let Some(name) = artifact.path.file_name() {
+        hash.update(name.as_encoded_bytes());
+    }
+    hash.update(b"\0");
+    hash.update(artifact.sha1.to_ascii_lowercase().as_bytes());
+    hash.update(b"\0");
+    if let Some(size) = artifact.size {
+        hash.update(size.to_le_bytes());
+    }
+    let digest = hash.finalize();
+    let mut key = String::with_capacity(32);
+    for byte in &digest[..16] {
+        let _ = write!(&mut key, "{byte:02x}");
+    }
+    key
+}
+fn is_strong_etag_value(value: &str) -> bool {
+    value.len() >= 2 && value.starts_with('"') && value.ends_with('"')
+}
+async fn load_meta(path: &Path, artifact: &Artifact) -> Option<PartialMeta> {
+    let bytes = fs::read(path).await.ok()?;
+    let meta: PartialMeta = serde_json::from_slice(&bytes).ok()?;
+    if !meta.sha1.eq_ignore_ascii_case(&artifact.sha1) || meta.size != artifact.size {
+        return None;
+    }
+    if meta
+        .etag
+        .as_deref()
+        .is_some_and(|tag| !is_strong_etag_value(tag))
+    {
+        return None;
+    }
+    Some(meta)
+}
+async fn save_meta(path: &Path, meta: &PartialMeta) {
+    if let Ok(bytes) = serde_json::to_vec(meta) {
+        let _ = fs::write(path, bytes).await;
+    }
+}
 fn sweep_partials(parent: &Path) {
+    sweep_partials_at(parent, SystemTime::now(), STALE_PARTIAL_AGE);
+}
+fn sweep_partials_at(parent: &Path, now: SystemTime, max_age: Duration) {
     let Ok(entries) = std::fs::read_dir(parent) else {
         return;
     };
+    let mut partials: HashMap<String, (Option<PathBuf>, Option<PathBuf>)> = HashMap::new();
     for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
         let name = entry.file_name();
-        let Some((pid, nonce)) = name
-            .to_str()
-            .and_then(|s| s.strip_prefix(".horizon-download-"))
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        // Legacy per-PID partials from older launcher versions.
+        if let Some((pid, nonce)) = name
+            .strip_prefix(".horizon-download-")
             .and_then(|s| s.strip_suffix(".part"))
             .and_then(|s| s.split_once('-'))
-        else {
-            continue;
-        };
-        let Ok(pid) = pid.parse::<u32>() else {
-            continue;
-        };
-        if pid == 0
-            || nonce.is_empty()
-            || nonce.len() > 16
-            || !nonce.bytes().all(|b| b.is_ascii_hexdigit())
         {
+            if let Ok(pid) = pid.parse::<u32>() {
+                if pid > 0
+                    && !nonce.is_empty()
+                    && nonce.len() <= 16
+                    && nonce.bytes().all(|b| b.is_ascii_hexdigit())
+                    && !crate::backend::process_alive(pid)
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
             continue;
         }
-        if entry.file_type().is_ok_and(|kind| kind.is_file()) && !crate::backend::process_alive(pid)
-        {
-            let _ = std::fs::remove_file(entry.path());
+        // Deterministic resumable partials (.horizon-partial-<32-hex>.{part,meta}).
+        if let Some(rest) = name.strip_prefix(PARTIAL_PREFIX) {
+            if let Some(key) = rest.strip_suffix(PARTIAL_DATA_SUFFIX) {
+                if key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    partials.entry(key.to_owned()).or_default().0 = Some(entry.path());
+                }
+            } else if let Some(key) = rest.strip_suffix(PARTIAL_META_SUFFIX) {
+                if key.len() == 32 && key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    partials.entry(key.to_owned()).or_default().1 = Some(entry.path());
+                }
+            }
         }
     }
+    for (part, meta) in partials.into_values() {
+        let keep = match (&part, &meta) {
+            (Some(part_path), Some(meta_path)) => {
+                partial_is_fresh_and_valid(part_path, meta_path, now, max_age)
+            }
+            _ => false,
+        };
+        if !keep {
+            if let Some(path) = part {
+                let _ = std::fs::remove_file(path);
+            }
+            if let Some(path) = meta {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+fn partial_is_fresh_and_valid(
+    part_path: &Path,
+    meta_path: &Path,
+    now: SystemTime,
+    max_age: Duration,
+) -> bool {
+    let (Ok(part_stat), Ok(meta_stat)) =
+        (std::fs::metadata(part_path), std::fs::metadata(meta_path))
+    else {
+        return false;
+    };
+    let latest_mtime = match (part_stat.modified(), meta_stat.modified()) {
+        (Ok(a), Ok(b)) => a.max(b),
+        (Ok(t), Err(_)) | (Err(_), Ok(t)) => t,
+        (Err(_), Err(_)) => return false,
+    };
+    if now
+        .duration_since(latest_mtime)
+        .is_ok_and(|age| age >= max_age)
+    {
+        return false;
+    }
+    let Ok(bytes) = std::fs::read(meta_path) else {
+        return false;
+    };
+    let Ok(parsed) = serde_json::from_slice::<PartialMeta>(&bytes) else {
+        return false;
+    };
+    if parsed.sha1.len() != 40 || !parsed.sha1.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    if parsed
+        .etag
+        .as_deref()
+        .is_none_or(|tag| !is_strong_etag_value(tag))
+    {
+        return false;
+    }
+    let part_len = part_stat.len();
+    if parsed.size.is_some_and(|expected| part_len > expected) {
+        return false;
+    }
+    if parsed.chunk.is_some() && parsed.size.is_some_and(|expected| part_len != expected) {
+        return false;
+    }
+    true
 }
 fn strong_etag(response: &Response) -> Option<String> {
     response
         .headers()
         .get(header::ETAG)
         .and_then(|s| s.to_str().ok())
-        .filter(|s| s.starts_with('"') && s.ends_with('"'))
+        .filter(|s| is_strong_etag_value(s))
         .map(str::to_owned)
+}
+async fn cancellable<T, F>(cancel: &AtomicBool, future: F) -> Result<T, Failure>
+where
+    F: std::future::Future<Output = T>,
+{
+    if cancel.load(Relaxed) {
+        return Err(Failure::permanent(CANCELLED));
+    }
+    tokio::select! {
+        biased;
+        _ = cancelled(cancel) => Err(Failure::permanent(CANCELLED)),
+        value = future => Ok(value),
+    }
 }
 async fn cancelled(cancel: &AtomicBool) {
     loop {
@@ -879,18 +1235,6 @@ async fn valid(artifact: &Artifact, path: &Path, buffer: usize) -> Result<bool, 
         hash.update(&buffer[..n]);
     }
     Ok(format!("{:x}", hash.finalize()).eq_ignore_ascii_case(&artifact.sha1))
-}
-/// On dropped/cancelled futures, unlink asynchronously after all stream handles have dropped.
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let path = self.0.clone();
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn(async move {
-                let _ = fs::remove_file(path).await;
-            });
-        }
-    }
 }
 static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
 pub fn run<F: std::future::Future>(future: F) -> F::Output {

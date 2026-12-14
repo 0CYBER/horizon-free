@@ -282,8 +282,8 @@ async fn cancellation_and_inactivity_release_resources_and_cleanup() {
     let (result, _) = tokio::join!(engine.download(&artifact, &cancel), stop);
     assert_eq!(result.unwrap_err(), CANCELLED);
     assert!(!artifact.path.exists());
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    let partial = PartialPaths::for_artifact(dir.path(), &artifact);
+    assert!(partial.data.exists());
     assert_eq!(engine.progress().connections, 0);
     let slow = Server::new(body.clone(), Duration::from_millis(80)).await;
     let stalled = slow.artifact(&dir.path().join("stalled"), "/file", &body);
@@ -813,8 +813,8 @@ async fn required_failures_abort_queued_and_active_siblings() {
     assert_eq!(engine.progress().connections, 0);
     assert_eq!(engine.progress().pending, 0);
     assert_eq!(engine.progress().failed, 2);
-    tokio::time::sleep(Duration::from_millis(30)).await;
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert!(!artifacts[0].path.exists());
+    assert!(!artifacts[1].path.exists());
 }
 
 #[tokio::test]
@@ -892,4 +892,245 @@ fn a_poisoned_client_cache_recovers_for_the_next_request() {
     );
     *visible.lock().unwrap_or_else(|e| e.into_inner()) = None;
     assert!(current_progress_in(&visible).is_none());
+}
+
+#[tokio::test]
+async fn single_stream_verifies_from_streaming_digest_without_readback() {
+    let body = data(16 << 10);
+    let server = Server::new(body.clone(), Duration::ZERO).await;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Downloader::new(config()).unwrap();
+    let cancel = AtomicBool::new(false);
+
+    // Fresh single-stream download verifies from the streaming SHA-1 digest with 0 read-backs.
+    let single = server.artifact(&dir.path().join("single"), "/file", &body);
+    engine.download(&single, &cancel).await.unwrap();
+    assert_eq!(fs::read(&single.path).await.unwrap(), body);
+    assert_eq!(engine.metrics.counters.readbacks.load(Relaxed), 0);
+
+    // Full restart from byte 0 (unknown size truncated mid-stream) resets hasher and still avoids read-back.
+    let mut restarted = server.artifact(&dir.path().join("restarted"), "/truncate", &body);
+    restarted.size = None;
+    engine.download(&restarted, &cancel).await.unwrap();
+    assert_eq!(fs::read(&restarted.path).await.unwrap(), body);
+    assert_eq!(engine.metrics.counters.readbacks.load(Relaxed), 0);
+
+    // Segmented transfer still verifies via read-back.
+    let big = data(64 << 10);
+    let big_server = Server::new(big.clone(), Duration::ZERO).await;
+    let segmented = big_server.artifact(&dir.path().join("segmented"), "/file", &big);
+    engine.download(&segmented, &cancel).await.unwrap();
+    assert_eq!(fs::read(&segmented.path).await.unwrap(), big);
+    assert_eq!(engine.metrics.counters.readbacks.load(Relaxed), 1);
+}
+
+#[tokio::test]
+async fn cancelled_single_stream_keeps_partial_and_resumes_without_refetching() {
+    let body = data(16 << 10);
+    let server = Server::new(body.clone(), Duration::ZERO).await;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Downloader::new(config()).unwrap();
+    let artifact = server.artifact(&dir.path().join("single-resume"), "/slow", &body);
+    let partial = PartialPaths::for_artifact(dir.path(), &artifact);
+
+    let cancel = AtomicBool::new(false);
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(55)).await;
+        cancel.store(true, Relaxed);
+    };
+    let (first, _) = tokio::join!(engine.download(&artifact, &cancel), stop);
+    assert_eq!(first.unwrap_err(), CANCELLED);
+    assert!(!artifact.path.exists());
+    assert!(partial.data.exists(), "partial data file should be kept");
+    assert!(partial.meta.exists(), "partial metadata should be kept");
+    let saved_len = fs::metadata(&partial.data).await.unwrap().len();
+    assert!(
+        saved_len > 0 && saved_len < body.len() as u64,
+        "expected partial progress, got {saved_len}/{}",
+        body.len()
+    );
+
+    let requests_before = server.state.requests.lock().unwrap().len();
+    engine
+        .download(&artifact, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&artifact.path).await.unwrap(), body);
+    assert!(!partial.data.exists(), "partial data cleaned up on publish");
+    assert!(!partial.meta.exists(), "partial meta cleaned up on publish");
+    assert_eq!(
+        engine.metrics.counters.readbacks.load(Relaxed),
+        1,
+        "resumed transfer must verify via read-back"
+    );
+
+    let requests = server.state.requests.lock().unwrap();
+    let resume_requests = &requests[requests_before..];
+    assert_eq!(resume_requests.len(), 1);
+    assert_eq!(
+        resume_requests[0].1,
+        Some((saved_len, body.len() as u64 - 1)),
+        "resume should request only remaining bytes"
+    );
+}
+
+#[tokio::test]
+async fn cancelled_segmented_keeps_partial_and_resumes_only_incomplete_segments() {
+    let body = data(64 << 10);
+    let server = Server::new(body.clone(), Duration::ZERO).await;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Downloader::new(Config {
+        segments: 2,
+        threshold: 32 << 10,
+        minimum_segment: 8 << 10,
+        ..config()
+    })
+    .unwrap();
+    let artifact = server.artifact(&dir.path().join("seg-resume"), "/slow", &body);
+    let partial = PartialPaths::for_artifact(dir.path(), &artifact);
+
+    // Wait until at least one 8 KiB segment finishes (~80ms at 10ms/KiB) before cancelling.
+    let cancel = AtomicBool::new(false);
+    let stop = async {
+        loop {
+            if let Some(meta) = load_meta(&partial.meta, &artifact).await {
+                if !meta.completed.is_empty() {
+                    cancel.store(true, Relaxed);
+                    break;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    };
+    let (first, _) = tokio::join!(engine.download(&artifact, &cancel), stop);
+    assert_eq!(first.unwrap_err(), CANCELLED);
+    assert!(!artifact.path.exists());
+    let meta = load_meta(&partial.meta, &artifact)
+        .await
+        .expect("segmented partial meta should be persisted");
+    let chunk = meta.chunk.expect("segmented chunk size");
+    let completed: HashSet<u64> = meta.completed.iter().copied().collect();
+    assert!(!completed.is_empty());
+    assert!(completed.len() < (body.len() as u64).div_ceil(chunk) as usize);
+
+    let requests_before = server.state.requests.lock().unwrap().len();
+    engine
+        .download(&artifact, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&artifact.path).await.unwrap(), body);
+    assert!(!partial.data.exists());
+    assert!(!partial.meta.exists());
+
+    let requests = server.state.requests.lock().unwrap();
+    for &(_, range) in &requests[requests_before..] {
+        if let Some((start, end)) = range {
+            // Skip the 0-0 probe request.
+            if start == 0 && end == 0 {
+                continue;
+            }
+            let seg_index = start / chunk;
+            assert!(
+                !completed.contains(&seg_index),
+                "already-completed segment {seg_index} (range {start}-{end}) should not be refetched"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn poisoned_partial_fails_checksum_cleanly_and_is_discarded() {
+    let body = data(16 << 10);
+    let server = Server::new(body.clone(), Duration::ZERO).await;
+    let dir = tempfile::tempdir().unwrap();
+    let engine = Downloader::new(config()).unwrap();
+    let artifact = server.artifact(&dir.path().join("poisoned"), "/slow", &body);
+    let partial = PartialPaths::for_artifact(dir.path(), &artifact);
+
+    let cancel = AtomicBool::new(false);
+    let stop = async {
+        tokio::time::sleep(Duration::from_millis(55)).await;
+        cancel.store(true, Relaxed);
+    };
+    let (first, _) = tokio::join!(engine.download(&artifact, &cancel), stop);
+    assert_eq!(first.unwrap_err(), CANCELLED);
+    let mut bytes = fs::read(&partial.data).await.unwrap();
+    assert!(!bytes.is_empty());
+    bytes[0] ^= 0xff;
+    fs::write(&partial.data, &bytes).await.unwrap();
+
+    // Resuming from the poisoned partial must fail checksum cleanly and discard both files.
+    let err = engine
+        .download(&artifact, &AtomicBool::new(false))
+        .await
+        .unwrap_err();
+    assert!(err.contains("SHA-1"), "unexpected error: {err}");
+    assert!(!artifact.path.exists());
+    assert!(!partial.data.exists(), "poisoned partial must be discarded");
+    assert!(!partial.meta.exists(), "poisoned meta must be discarded");
+
+    // Subsequent download starts fresh and succeeds.
+    engine
+        .download(&artifact, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    assert_eq!(fs::read(&artifact.path).await.unwrap(), body);
+}
+
+#[test]
+fn sweep_partials_removes_stale_and_mismatched_without_touching_recent_valid() {
+    let dir = tempfile::tempdir().unwrap();
+    let sha1 = "a".repeat(40);
+    let write_pair = |key: &str, data: &[u8], meta: Option<&str>| {
+        let part = dir
+            .path()
+            .join(format!("{PARTIAL_PREFIX}{key}{PARTIAL_DATA_SUFFIX}"));
+        let meta_path = dir
+            .path()
+            .join(format!("{PARTIAL_PREFIX}{key}{PARTIAL_META_SUFFIX}"));
+        std::fs::write(&part, data).unwrap();
+        if let Some(m) = meta {
+            std::fs::write(&meta_path, m).unwrap();
+        }
+        (part, meta_path)
+    };
+
+    let valid_meta = serde_json::to_string(&PartialMeta {
+        sha1: sha1.clone(),
+        size: Some(1024),
+        etag: Some("\"v1\"".into()),
+        chunk: None,
+        completed: Vec::new(),
+    })
+    .unwrap();
+    let (recent_part, recent_meta) = write_pair(&"1".repeat(32), b"abc", Some(&valid_meta));
+    let (orphan_part, _) = write_pair(&"2".repeat(32), b"abc", None);
+    let orphan_meta = dir.path().join(format!(
+        "{PARTIAL_PREFIX}{}{PARTIAL_META_SUFFIX}",
+        "3".repeat(32)
+    ));
+    std::fs::write(&orphan_meta, &valid_meta).unwrap();
+    let (oversized_part, oversized_meta) =
+        write_pair(&"4".repeat(32), &vec![0; 2048], Some(&valid_meta));
+    let (corrupt_part, corrupt_meta) = write_pair(&"5".repeat(32), b"abc", Some("{not json"));
+    let unrelated = dir.path().join("keep.txt");
+    std::fs::write(&unrelated, b"user").unwrap();
+
+    // Sweep at current time: keeps recent valid partial and unrelated file, drops orphans/mismatches.
+    sweep_partials_at(dir.path(), SystemTime::now(), STALE_PARTIAL_AGE);
+    assert!(recent_part.exists() && recent_meta.exists());
+    assert!(!orphan_part.exists());
+    assert!(!orphan_meta.exists());
+    assert!(!oversized_part.exists() && !oversized_meta.exists());
+    assert!(!corrupt_part.exists() && !corrupt_meta.exists());
+    assert!(unrelated.exists());
+
+    // Sweep after max_age has elapsed: removes the now-stale partial, keeps unrelated file.
+    sweep_partials_at(
+        dir.path(),
+        SystemTime::now() + STALE_PARTIAL_AGE + Duration::from_secs(60),
+        STALE_PARTIAL_AGE,
+    );
+    assert!(!recent_part.exists() && !recent_meta.exists());
+    assert!(unrelated.exists());
 }
