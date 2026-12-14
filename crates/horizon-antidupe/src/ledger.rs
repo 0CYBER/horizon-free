@@ -465,6 +465,10 @@ struct Inner {
     hold_limit_reached: bool,
     alert_tick: u64,
     reported: HashSet<(u8, u64, Arc<str>, String)>,
+    /// `(id, item, home, post_crash)` of unknown previously observed IDs already reported at
+    /// that home in this process (capped at `MAX_HELD`; restarts re-alert once by design):
+    /// re-censusing the same stack is the same finding, not a new resurrection at every sweep.
+    unknown_reported: HashSet<(u64, Arc<str>, LocationKey, bool)>,
     // Only outstanding reservations can introduce an ID below the observed high-water mark.
     reserved: BTreeMap<u64, u64>,
     stopped: bool,
@@ -645,6 +649,7 @@ impl Ledger {
                 mod_copies: config.mod_copies,
                 alert_tick: 0,
                 reported: HashSet::new(),
+                unknown_reported: HashSet::new(),
                 reserved: BTreeMap::new(),
                 stopped: false,
             }),
@@ -1282,15 +1287,21 @@ impl Inner {
             Ok(true) => {}
             Ok(false) => {
                 if !resurrected {
-                    self.hold_live(tick, records, id, by_crash);
-                    self.alert_with_recovery(
-                        tick,
-                        AlertKind::Resurrection,
-                        id,
-                        stack.item.clone(),
-                        (actor, by_crash),
-                        format!("{loc:?} contains an unknown previously observed ID"),
-                    );
+                    let key = (id, stack.item.clone(), loc, by_crash);
+                    if !self.unknown_reported.contains(&key) {
+                        if self.unknown_reported.len() < MAX_HELD {
+                            self.unknown_reported.insert(key);
+                        }
+                        self.hold_live(tick, records, id, by_crash);
+                        self.alert_with_recovery(
+                            tick,
+                            AlertKind::Resurrection,
+                            id,
+                            stack.item.clone(),
+                            (actor, by_crash),
+                            format!("{loc:?} contains an unknown previously observed ID"),
+                        );
+                    }
                 }
                 if !rollback {
                     return;

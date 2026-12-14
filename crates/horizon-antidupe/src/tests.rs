@@ -216,6 +216,38 @@ fn resurrected_terminal_and_compacted_ids_alert() {
     assert!(!alert.post_crash);
 }
 
+/// A stack pre-generated before the ledger knew it is re-censused at every sweep: in alert
+/// mode the same unknown ID at the same home alerts once, not at every tick. At another
+/// home it is a new finding and alerts again.
+#[test]
+fn an_unknown_id_at_the_same_home_alerts_once_in_alert_mode() {
+    let scratch = Scratch::new();
+    let ledger = scratch.ledger();
+    let id = ledger.reserve(1).start;
+    let item = [totem(id, slot(1, 0))];
+    view(&*ledger, 1, Pass::Load, 1, &item);
+    assert_eq!(
+        ledger.transaction(&transaction(2, &item, &[])),
+        Verdict::Allow
+    );
+    ledger.flush(Flush::Shutdown);
+    drop(ledger);
+
+    // The checkpoint compacted the ended ID: it is now only previously observed.
+    let ledger = scratch.ledger();
+    view(&*ledger, 3, Pass::Load, 1, &item);
+    let alert = assert_alert(&*ledger, id, AlertKind::Resurrection);
+    assert!(alert.detail.contains("unknown"), "{alert:?}");
+    assert!(!alert.post_crash);
+    for (tick, pass) in [(4, Pass::Load), (5, Pass::Save), (6, Pass::Load)] {
+        view(&*ledger, tick, pass, 1, &item);
+        assert!(drain(&*ledger).is_empty(), "tick {tick} re-alerted");
+    }
+    view(&*ledger, 7, Pass::Load, 2, &[totem(id, slot(2, 0))]);
+    let alert = assert_alert(&*ledger, id, AlertKind::Resurrection);
+    assert!(alert.detail.contains("unknown"), "{alert:?}");
+}
+
 #[test]
 fn live_at_names_only_the_home_of_a_live_id() {
     let scratch = Scratch::new();
