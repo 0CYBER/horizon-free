@@ -1188,6 +1188,50 @@ fn sent_entity_events(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<(i
     sent
 }
 
+/// An arrow is noted as freshly joined on every tick until the hub tracks it. In a level that
+/// ticks while its only player is elsewhere, nothing tracks it, and the level must not keep
+/// each tick's copy for a viewer that may come later (#22369).
+#[test]
+fn a_level_nobody_watches_keeps_no_fresh_entity_backlog() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    hub.guests
+        .update(0, |g| g.dimension = "minecraft:the_nether".into());
+    let arrow = EntityState {
+        id: 50,
+        uuid: 50,
+        kind: "minecraft:arrow".into(),
+        position: [0.5, 64.0, 0.5],
+        ..EntityState::default()
+    };
+    let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+    let border = crate::worldborder::WorldBorder::default();
+    let mut next_entity = 51;
+    let mut ctx = TickCtx {
+        sea_level: 63,
+        world: &mut world,
+        entities: &[],
+        next_entity: &mut next_entity,
+        spawn: [0.5, 64.0, 0.5],
+        spawn_angle: [0.0; 2],
+        spawn_dimension: "minecraft:overworld",
+        difficulty: 2,
+        difficulty_locked: false,
+        clock_rate: 1.0,
+        tick_rate: 20.0,
+        tick_frozen: false,
+        tick_steps: Default::default(),
+        collision: None,
+        border: &border,
+        streaming: None,
+    };
+    for tick in 0..100 {
+        hub.note_fresh_joined(std::slice::from_ref(&arrow));
+        let held: usize = hub.fresh_joined.values().map(Vec::len).sum();
+        assert!(held <= 1, "tick {tick}: {held} copies of the arrow kept");
+        let _ = hub.tick_level(&mut ctx);
+    }
+}
+
 /// The blocks the guest was sent as `ClientboundBlockUpdatePacket`s, in order, with the
 /// state each one carries.
 fn sent_block_updates(rx: &std::sync::mpsc::Receiver<crate::lan::Out>) -> Vec<([i32; 3], i32)> {
