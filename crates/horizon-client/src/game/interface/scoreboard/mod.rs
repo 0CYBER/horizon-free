@@ -64,6 +64,46 @@ impl Recorded {
     }
 }
 #[derive(Default)]
+struct EntityHolderCache {
+    /// The score holders followed by the team members from the last lookup.
+    /// Keeping the names makes direct edits to the public scoreboard fields visible.
+    names: Vec<String>,
+    uuids: HashSet<[i32; 4]>,
+}
+
+impl EntityHolderCache {
+    fn uuids(&mut self, board: &Scoreboard) -> &HashSet<[i32; 4]> {
+        let current = board
+            .scores
+            .keys()
+            .map(String::as_str)
+            .chain(board.team_members());
+        if self
+            .names
+            .iter()
+            .map(String::as_str)
+            .eq(current)
+        {
+            return &self.uuids;
+        }
+
+        self.names = board
+            .scores
+            .keys()
+            .cloned()
+            .chain(board.team_members().map(str::to_owned))
+            .collect();
+        self.uuids = self
+            .names
+            .iter()
+            .filter(|holder| holder.len() == 36)
+            .filter_map(|holder| uuid_from_text(holder))
+            .collect();
+        &self.uuids
+    }
+}
+
+#[derive(Default)]
 pub(super) struct ScoreState {
     pub board: Scoreboard,
     /// `/data ... storage`.
@@ -71,6 +111,13 @@ pub(super) struct ScoreState {
     pub stopwatches: horizon_client::stopwatches::Stopwatches,
     loaded: bool,
     recorded: Recorded,
+    entity_holders: EntityHolderCache,
+}
+
+impl ScoreState {
+    pub(in crate::game) fn entity_holder_uuids(&mut self) -> &HashSet<[i32; 4]> {
+        self.entity_holders.uuids(&self.board)
+    }
 }
 
 fn in_range(v: i32, (lo, hi): IntRange) -> bool {

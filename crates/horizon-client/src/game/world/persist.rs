@@ -36,7 +36,7 @@ use horizon_client::{
     entity_nbt,
     mobs::{Mob, Who},
     random_source,
-    save::{ChunkExtras, random_uuid, text, uuid_from_text, uuid_text},
+    save::{ChunkExtras, random_uuid, text, uuid_text},
     scoreboard::Scoreboard,
 };
 use horizon_core::{
@@ -2418,27 +2418,23 @@ impl Game<'_> {
                 self.score.board.entity_removed(&uuid_text(*uuid));
             }
         }
-        let board = &self.score.board;
-        let held: HashSet<[i32; 4]> = board
-            .scores
-            .keys()
-            .map(String::as_str)
-            .chain(board.team_members())
-            .filter(|holder| holder.len() == 36)
-            .filter_map(uuid_from_text)
-            .collect();
-        if held.is_empty() {
+        if self.persist.uuids.is_empty() {
             return;
         }
-        let candidates: Vec<(u32, [i32; 4])> = self
-            .persist
-            .uuids
-            .iter()
-            .filter(|(id, uuid)| {
-                !self.persist.score_destroyed.contains(*id) && held.contains(*uuid)
-            })
-            .map(|(&id, &uuid)| (id, uuid))
-            .collect();
+        let candidates: Vec<(u32, [i32; 4])> = {
+            let held = self.score.entity_holder_uuids();
+            if held.is_empty() {
+                return;
+            }
+            self.persist
+                .uuids
+                .iter()
+                .filter(|(id, uuid)| {
+                    !self.persist.score_destroyed.contains(*id) && held.contains(*uuid)
+                })
+                .map(|(&id, &uuid)| (id, uuid))
+                .collect()
+        };
         if candidates.is_empty() {
             return;
         }
