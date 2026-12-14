@@ -1110,6 +1110,26 @@ impl Game<'_> {
             .and_then(|map| map.paint(colors))
             .unwrap_or(false)
     }
+    /// Reads the per-map mod data entry stored under `key` on map `id`.
+    pub(super) fn level_map_custom_data(
+        &self,
+        level: LevelRef,
+        id: i32,
+        key: &str,
+    ) -> Option<horizon_core::nbt::Compound> {
+        if key.is_empty() || !self.level_handle_current(level) {
+            return None;
+        }
+        if self.is_logical_server() {
+            self.with_map(id, |map| map.custom_data.get(key).cloned())
+                .flatten()
+        } else {
+            self.maps
+                .data
+                .get(&id)
+                .and_then(|map| map.custom_data.get(key).cloned())
+        }
+    }
     /// `MapItemSavedData.setLocked` for a mod's call (`set_locked`). False on a client, for a
     /// stale handle and a map nothing made; true otherwise, the flag set as given.
     pub(super) fn level_set_map_locked(&mut self, level: LevelRef, id: i32, locked: bool) -> bool {
@@ -1121,6 +1141,22 @@ impl Game<'_> {
                 map.set_locked(locked);
                 true
             }
+            None => false,
+        }
+    }
+    /// Writes or removes a per-map mod data entry under `key` on map `id`.
+    pub(super) fn level_set_map_custom_data(
+        &mut self,
+        level: LevelRef,
+        id: i32,
+        key: &str,
+        data: Option<horizon_core::nbt::Compound>,
+    ) -> bool {
+        if key.is_empty() || !self.native_world_data_allowed(level) {
+            return false;
+        }
+        match self.map(id) {
+            Some(map) => map.set_custom_data(key, data),
             None => false,
         }
     }

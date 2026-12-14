@@ -424,6 +424,9 @@ pub struct MapDecoration {
     /// Whether it shows in an item frame and on the cartography screen
     /// (`MapDecorationType.showOnItemFrame`); a held map shows all.
     pub shown_on_frame: bool,
+    /// Optional label drawn below the decoration (`MapDecoration.name`, as
+    /// banner markers draw their custom name).
+    pub name: Option<Text>,
 }
 // no wire: borrowed call-scoped view; transport uses owned snapshots rather than serializing references.
 /// One mob's frame, as `EntityRenderer.extractRenderState` fills a

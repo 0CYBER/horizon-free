@@ -802,6 +802,12 @@ pub trait LevelsBackend {
     /// a map id nothing ever made.
     #[access(WorldOnly)]
     fn level_map_data(&self, level: LevelRef, id: i32) -> Option<MapState>;
+    /// Side: both.
+    /// Reads the per-map mod data entry stored under `key` on map `id`. On the server this reads
+    /// from memory or `data/minecraft/maps/<id>.dat`; on a client it reads the synced copy for a
+    /// map the client holds or sees framed. None for a missing map, missing key, or stale handle.
+    #[access(WorldOnly)]
+    fn level_map_custom_data(&self, level: LevelRef, id: i32, key: &str) -> Option<Compound>;
     /// Side: server.
     /// `BlockAndTintGetter.canSeeSky`: the sky light at `pos` is full (15), so nothing above
     /// blocks it. None as for `brightness`.
@@ -1278,6 +1284,18 @@ pub trait LevelsBackendMut {
     /// handle, a client and a map id nothing made.
     #[access(WorldOnly)]
     fn level_set_map_locked(&mut self, level: LevelRef, id: i32, locked: bool) -> bool;
+    /// Side: server.
+    /// Writes or removes (`None`) a per-map mod data compound under `key` on map `id`. The
+    /// entry is persisted in `data/minecraft/maps/<id>.dat` and synced to every player holding or
+    /// framing the map. False for an empty key, a stale handle, a client, or a map id nothing made.
+    #[access(WorldOnly)]
+    fn level_set_map_custom_data(
+        &mut self,
+        level: LevelRef,
+        id: i32,
+        key: &str,
+        data: Option<Compound>,
+    ) -> bool;
     /// Side: server.
     /// `Bukkit.createMap(world)` / `MapItem.create`: a new unlocked map in the level's dimension,
     /// centred on `center` (`[x, z]`, kept as given, not snapped to the map grid as `createFresh`
