@@ -448,7 +448,14 @@ pub(super) fn game_forwarders(root: &Path) -> Result<String, String> {
                     format!("self, {args}")
                 };
                 let sig = entry.sig.to_token_stream();
-                let call = if entry.attrs.iter().any(|a| a.path().is_ident("service")) {
+                let call = if let Some(attr) =
+                    entry.attrs.iter().find(|a| a.path().is_ident("published"))
+                {
+                    let func = attr
+                        .parse_args::<syn::Ident>()
+                        .map_err(|error| format!("{name}: {error}"))?;
+                    format!("mod_api::__private::{func}()")
+                } else if entry.attrs.iter().any(|a| a.path().is_ident("service")) {
                     "self".into()
                 } else {
                     let target = entry

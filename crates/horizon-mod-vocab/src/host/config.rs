@@ -18,6 +18,12 @@ pub trait ConfigHost {
     /// player turned off in Options > Mods (`on`) stays in the list.
     #[access(Metadata)]
     fn loaded_mod_ids(&self) -> Vec<String>;
+    /// The packages enabled and admitted at startup, in dispatch order: the same view
+    /// registration reads through [`RegistrationContext::mods`]. Shared, so cloning it
+    /// copies no package.
+    #[access(Metadata)]
+    #[published(loaded_mods)]
+    fn mods(&self) -> LoadedMods;
     /// The engine's `DataVersion` written into level data and chunks.
     /// Constant on both sides, including before a world is open; this describes this
     /// game build, not the version of a remote server or an older save.

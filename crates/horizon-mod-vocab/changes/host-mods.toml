@@ -1,0 +1,2 @@
+ids = ["method:prelude::ConfigHost::mods", "handle:LoadedMods::display_name"]
+why = "Additive: ConfigHost::mods() exposes the shared startup LoadedMods inventory to any hook on either side, and LoadedMods::display_name(id) resolves a package's display name (answering Minecraft for minecraft and falling back to the id)."

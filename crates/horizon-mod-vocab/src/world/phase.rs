@@ -684,6 +684,18 @@ impl LoadedMods {
     pub fn get(&self, id: &str) -> Option<&PackageInfo> {
         self.entries.iter().find(|entry| entry.id() == id)
     }
+
+    /// Display name to show for `id`: `"Minecraft"` for `"minecraft"`, the package's
+    /// manifest [`name`](PackageInfo::name) when non-empty, otherwise `id` itself.
+    pub fn display_name<'a>(&'a self, id: &'a str) -> &'a str {
+        if id == "minecraft" {
+            return "Minecraft";
+        }
+        match self.get(id) {
+            Some(entry) if !entry.name().is_empty() => entry.name(),
+            _ => id,
+        }
+    }
 }
 
 /// Why a registration read was refused.
@@ -1259,5 +1271,72 @@ fn the_registration_context_lists_installed_packages_with_their_details() {
         let base = context.mods().get("base").unwrap();
         assert_eq!(base.runtime(), None);
         assert!(context.mods().get("missing").is_none());
+    });
+}
+
+#[test]
+fn a_host_reads_an_installed_packages_name_and_version() {
+    use crate::prelude::ConfigHost;
+    struct TestHost;
+    impl crate::Host for TestHost {}
+    crate::impl_host_areas!(TestHost);
+
+    let details = crate::PackageDetails {
+        name: "Machines".to_owned(),
+        ..Default::default()
+    };
+    let packages = vec![
+        PackageInfo::new(
+            "machines".to_owned(),
+            "2.1.0".to_owned(),
+            PackageKind::Code,
+            crate::Side::Both,
+            vec!["machines".to_owned()],
+            vec![],
+        )
+        .with_details(details),
+    ];
+    with_test_package_inventory(packages, || {
+        let host: &dyn crate::Host = &TestHost;
+        let mods = ConfigHost::mods(host);
+        let machines = mods.get("machines").expect("installed package");
+        assert_eq!(machines.name(), "Machines");
+        assert_eq!(machines.version(), "2.1.0");
+        assert!(mods.get("minecraft").is_none());
+        assert!(mods.get("missing").is_none());
+    });
+}
+
+#[test]
+fn a_mods_display_name_is_minecraft_for_the_game_and_its_id_without_a_name() {
+    let named = crate::PackageDetails {
+        name: "Machines".to_owned(),
+        ..Default::default()
+    };
+    let packages = vec![
+        PackageInfo::new(
+            "machines".to_owned(),
+            "2.1.0".to_owned(),
+            PackageKind::Code,
+            crate::Side::Both,
+            vec!["machines".to_owned()],
+            vec![],
+        )
+        .with_details(named),
+        PackageInfo::new(
+            "unnamed".to_owned(),
+            "1.0.0".to_owned(),
+            PackageKind::Content,
+            crate::Side::Client,
+            vec!["unnamed".to_owned()],
+            vec![],
+        ),
+    ];
+    with_test_package_inventory(packages, || {
+        let mods = LoadedMods::new();
+        assert_eq!(mods.display_name("minecraft"), "Minecraft");
+        assert_eq!(mods.display_name("machines"), "Machines");
+        assert_eq!(mods.display_name("unnamed"), "unnamed");
+        assert_eq!(mods.display_name("missing"), "missing");
     });
 }
