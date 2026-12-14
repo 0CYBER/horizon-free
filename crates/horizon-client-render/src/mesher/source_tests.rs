@@ -245,7 +245,14 @@ fn a_dispatched_mesh_keeps_streaming_busy_until_its_result_is_adopted() {
     let mut world = World::new(BlockStateId(0), 0);
     for z in -1..=1 {
         for x in -1..=1 {
-            streaming.insert_remote(&mut world, Chunk::empty(x, z));
+            // The centre section holds a block: an all-air section resolves
+            // inline on the update thread and never dispatches a job
+            // (#17408), so it cannot keep the streamer busy this way.
+            let mut chunk = Chunk::empty(x, z);
+            if (x, z) == (0, 0) {
+                chunk.set(0, -64, 0, 1);
+            }
+            streaming.insert_remote(&mut world, chunk);
         }
     }
     world.dirty_sections.clear();

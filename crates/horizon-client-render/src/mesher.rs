@@ -1254,6 +1254,13 @@ fn world_tint(tint: Tint, tints: &mut Tints, [x, y, z]: [i32; 3]) -> Option<u32>
     })
 }
 impl MeshTables {
+    /// Whether a mod section-geometry renderer would add quads to a mesh, even an
+    /// all-air section's (`Mesher::mesh_reusing`): such sections cannot be resolved
+    /// with an empty mesh off the meshing workers.
+    pub(crate) fn has_section_geometry(&self) -> bool {
+        !self.section_geometry.is_empty()
+    }
+
     pub fn new(
         assets: &Assets,
         render: &RenderAssets,
