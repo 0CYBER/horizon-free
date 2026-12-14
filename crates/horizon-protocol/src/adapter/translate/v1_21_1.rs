@@ -155,6 +155,36 @@ pub(super) fn client_information(payload: &[u8]) -> Result<Vec<u8>> {
 }
 
 /// BlockHitResult gained its world-border flag in 1.21.2.
+/// Entity data in 1.21.2's indexes from 1.21.1's: the fields 1.21.2 inserted (AbstractArrow's
+/// in-ground flag at 10, AgeableWaterCreature's baby flag at 16) take their defaults and later
+/// entries move up one (the mirror of the session step's down-conversion). A packet with no
+/// entry at or past the insertion index is left alone.
+pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
+    use crate::adapter::pinned_ids::entity_type as entity;
+    use crate::entity_data::{Value, serializer};
+    let Some(kind) = session.kinds.lock().unwrap().get(&data.id).copied() else {
+        return;
+    };
+    let inserted = match kind {
+        entity::ARROW | entity::SPECTRAL_ARROW | entity::TRIDENT => Some(10),
+        entity::SQUID | entity::GLOW_SQUID | entity::DOLPHIN => Some(16),
+        _ => None,
+    };
+    let Some(at) = inserted else {
+        return;
+    };
+    if !data.values.iter().any(|(index, _, _)| *index >= at) {
+        return;
+    }
+    for (index, _, _) in &mut data.values {
+        if (*index).ge(&at) && *index < 0xFE {
+            *index += 1;
+        }
+    }
+    data.values
+        .push((at, serializer::BOOLEAN, Value::Bool(false)));
+}
+
 pub(super) fn use_item_on(payload: &[u8]) -> Result<Vec<u8>> {
     let mut r = Reader::new(payload);
     let p = play::UseItemOn::read(&mut r)?;
@@ -407,6 +437,46 @@ mod tests {
                 (100, day, ticking)
             );
         }
+    }
+
+    #[test]
+    fn inserted_arrow_and_water_creature_fields_take_their_defaults() {
+        use crate::adapter::pinned_ids::entity_type as entity;
+        use crate::entity_data::{Value, serializer};
+        let session = Session::new(ServerVersion::V1_21_1);
+        // Arrow: colour at 10 in 1.21.1 lands at 11, in-ground flag synthesized at 10.
+        session.kinds.lock().unwrap().insert(1, entity::ARROW);
+        let mut arrow = play::SetEntityData {
+            id: 1,
+            values: vec![(10, serializer::INT, Value::Int(5))],
+        };
+        entity_data(&session, &mut arrow);
+        assert!(
+            arrow
+                .values
+                .contains(&(10, serializer::BOOLEAN, Value::Bool(false)))
+        );
+        assert!(arrow.values.contains(&(11, serializer::INT, Value::Int(5))));
+        // Squid: dark ticks at 16 in 1.21.1 land at 17, baby flag synthesized at 16.
+        session.kinds.lock().unwrap().insert(2, entity::GLOW_SQUID);
+        let mut squid = play::SetEntityData {
+            id: 2,
+            values: vec![(16, serializer::INT, Value::Int(7))],
+        };
+        entity_data(&session, &mut squid);
+        assert!(
+            squid
+                .values
+                .contains(&(16, serializer::BOOLEAN, Value::Bool(false)))
+        );
+        assert!(squid.values.contains(&(17, serializer::INT, Value::Int(7))));
+        // A partial update below the insertion index is left alone.
+        let mut partial = play::SetEntityData {
+            id: 2,
+            values: vec![(0, serializer::BYTE, Value::Byte(0))],
+        };
+        entity_data(&session, &mut partial);
+        assert_eq!(partial.values.len(), 1);
     }
 
     #[test]
