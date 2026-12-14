@@ -537,7 +537,12 @@ fn list_with_packs(
     }));
     out.extend(ports.into_iter().map(|pack| port_instance(store, pack)));
     out.extend(packs.into_iter().map(|pack| registry_instance(store, pack)));
-    out[1..].sort_by_key(|i| (i.group.clone(), i.name.to_lowercase()));
+    out[1..].sort_by_key(|i| {
+        (
+            i.group.as_deref().map(str::to_lowercase),
+            i.name.to_lowercase(),
+        )
+    });
     out
 }
 

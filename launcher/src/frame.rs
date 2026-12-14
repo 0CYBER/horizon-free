@@ -282,17 +282,18 @@ impl Launcher {
         let selected = self.selected_instance().map(|i| i.id.clone());
         let on_packs = self.page == Page::Mods && self.mods.on_modpacks();
         let mut out = Vec::new();
-        let mut group = None;
         let mut list = div().flex().flex_col().gap(px(4.));
         let flush = |list: Div, out: &mut Vec<AnyElement>| {
             out.push(list.into_any_element());
             div().flex().flex_col().gap(px(4.))
         };
+        let mut group_key: Option<String> = None;
         for (order, i) in self.instances.list.clone().into_iter().enumerate() {
-            if i.group != group {
+            let key = i.group.as_deref().map(str::to_lowercase);
+            if key != group_key {
                 list = flush(list, &mut out);
-                group = i.group.clone();
-                if let Some(g) = group.as_ref().filter(|_| open) {
+                group_key = key;
+                if let Some(g) = i.group.as_ref().filter(|_| open) {
                     out.push(
                         ui::text(12., FontWeight::MEDIUM, ink::DIM)
                             .px(px(8.))

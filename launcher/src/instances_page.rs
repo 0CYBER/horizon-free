@@ -200,11 +200,12 @@ impl Launcher {
         let selected = self.selected_instance().map(|i| i.id.clone());
         let on_packs = self.page == Page::Mods && self.mods.on_modpacks();
         let mut out = Vec::new();
-        let mut group = None;
+        let mut group_key: Option<String> = None;
         for i in self.instances.list.clone() {
-            if i.group != group {
-                group = i.group.clone();
-                if let Some(g) = &group {
+            let key = i.group.as_deref().map(str::to_lowercase);
+            if key != group_key {
+                group_key = key;
+                if let Some(g) = &i.group {
                     out.push(heading(g.to_uppercase()).into_any_element());
                 }
             }
