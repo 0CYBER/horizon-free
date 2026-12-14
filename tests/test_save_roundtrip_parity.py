@@ -156,5 +156,124 @@ class SaveRoundtripDatFileSetTests(unittest.TestCase):
         self.assertEqual(self.rows(report, 'data/other.dat'), [])
 
 
+class SaveRoundtripLowerSkyPadTests(unittest.TestCase):
+    """compare_chunks() accepts all-zero SkyLight equivalence only on the lower sky-pad section."""
+
+    KEY = ('r.0.0.mca', 0, 0)
+    ALL_ZERO_LIGHT = ('B', [0] * 2048)
+    EMPTY_LIGHT = ('B', [])
+
+    def terrain_section(self, y, **extra):
+        section = {
+            'Y': ('b', y),
+            'block_states': {'palette': [{'Name': 'minecraft:air'}]},
+            'biomes': {'palette': ['minecraft:plains']},
+        }
+        section.update(extra)
+        return section
+
+    def chunk(self, sections, status='minecraft:full', y_pos=-4):
+        return {
+            'Status': status,
+            'yPos': y_pos,
+            'sections': sections,
+        }
+
+    def compare(self, vanilla_chunk, horizon_chunk):
+        report = []
+        roundtrip.compare_chunks({self.KEY: vanilla_chunk}, {self.KEY: horizon_chunk}, report)
+        return report
+
+    def test_lower_sky_pad_absent_vs_all_zero_is_equivalent(self):
+        vanilla = self.chunk([self.terrain_section(-4)])
+        horizon = self.chunk([
+            {'Y': ('b', -5), 'SkyLight': self.ALL_ZERO_LIGHT},
+            self.terrain_section(-4),
+        ])
+        self.assertEqual(self.compare(vanilla, horizon), [])
+
+        vanilla_empty = self.chunk([
+            {'Y': ('b', -5), 'SkyLight': self.EMPTY_LIGHT},
+            self.terrain_section(-4),
+        ])
+        self.assertEqual(self.compare(vanilla_empty, horizon), [])
+
+    def test_lower_sky_pad_with_single_nonzero_nibble_reports_mismatch(self):
+        for bad_byte in (0x01, 0x10, -128):
+            with self.subTest(bad_byte=bad_byte):
+                nonzero = ('B', [0] * 2047 + [bad_byte])
+                vanilla = self.chunk([self.terrain_section(-4)])
+                horizon = self.chunk([
+                    {'Y': ('b', -5), 'SkyLight': nonzero},
+                    self.terrain_section(-4),
+                ])
+                report = self.compare(vanilla, horizon)
+                self.assertEqual(report, [(f'chunk.sections.SkyLight[-5] @{self.KEY}', None, 'present')])
+
+    def test_non_pad_sections_keep_exact_sky_light_comparison(self):
+        # Terrain section at yPos (-4) stays exact.
+        vanilla_min = self.chunk([self.terrain_section(-4)])
+        horizon_min = self.chunk([self.terrain_section(-4, SkyLight=self.ALL_ZERO_LIGHT)])
+        self.assertEqual(
+            self.compare(vanilla_min, horizon_min),
+            [(f'chunk.sections.SkyLight[-4] @{self.KEY}', None, 'present')],
+        )
+
+        # Upper pad section (20) stays exact.
+        vanilla_top = self.chunk([self.terrain_section(-4)])
+        horizon_top = self.chunk([
+            self.terrain_section(-4),
+            {'Y': ('b', 20), 'SkyLight': self.ALL_ZERO_LIGHT},
+        ])
+        self.assertEqual(
+            self.compare(vanilla_top, horizon_top),
+            [(f'chunk.sections.SkyLight[20] @{self.KEY}', None, 'present')],
+        )
+
+    def test_lower_sky_pad_block_light_stays_exact(self):
+        vanilla = self.chunk([self.terrain_section(-4)])
+        horizon = self.chunk([
+            {'Y': ('b', -5), 'BlockLight': self.ALL_ZERO_LIGHT},
+            self.terrain_section(-4),
+        ])
+        self.assertEqual(
+            self.compare(vanilla, horizon),
+            [(f'chunk.sections.BlockLight[-5] @{self.KEY}', None, 'present')],
+        )
+
+    def test_lower_sky_pad_rejects_malformed_or_terrain_bearing_pad_and_non_full_chunks(self):
+        # Malformed length byte array stays exact.
+        vanilla = self.chunk([self.terrain_section(-4)])
+        horizon_short = self.chunk([
+            {'Y': ('b', -5), 'SkyLight': ('B', [0] * 16)},
+            self.terrain_section(-4),
+        ])
+        self.assertEqual(
+            self.compare(vanilla, horizon_short),
+            [(f'chunk.sections.SkyLight[-5] @{self.KEY}', None, 'present')],
+        )
+
+        # Lower pad carrying terrain tags stays exact.
+        horizon_terrain = self.chunk([
+            self.terrain_section(-5, SkyLight=self.ALL_ZERO_LIGHT),
+            self.terrain_section(-4),
+        ])
+        self.assertEqual(
+            self.compare(vanilla, horizon_terrain),
+            [(f'chunk.sections.SkyLight[-5] @{self.KEY}', None, 'present')],
+        )
+
+        # Non-full chunks stay exact.
+        vanilla_proto = self.chunk([self.terrain_section(-4)], status='minecraft:light')
+        horizon_proto = self.chunk([
+            {'Y': ('b', -5), 'SkyLight': self.ALL_ZERO_LIGHT},
+            self.terrain_section(-4),
+        ], status='minecraft:light')
+        self.assertEqual(
+            self.compare(vanilla_proto, horizon_proto),
+            [(f'chunk.sections.SkyLight[-5] @{self.KEY}', None, 'present')],
+        )
+
+
 if __name__ == '__main__':
     unittest.main()

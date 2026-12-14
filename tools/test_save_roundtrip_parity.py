@@ -463,15 +463,55 @@ def decode_container(container, count, minimum, default):
     return [palette[i] if i < len(palette) else None for i in unpack(container['data'][1], bits, count)]
 
 
+def _int_tag(value):
+    if isinstance(value, tuple) and len(value) == 2:
+        value = value[1]
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def decode_light_layer(layer):
+    """Decode a section light byte array into 4096 4-bit nibbles, or None if malformed.
+
+    Absent (None) or empty (0-byte) storage decodes to 4096 zeros.
+    A 2048-byte packed layer decodes to two nibbles per byte (low nibble first).
+    """
+    if layer is None:
+        return [0] * 4096
+    if isinstance(layer, tuple) and len(layer) == 2 and layer[0] == 'B':
+        raw = layer[1]
+    elif isinstance(layer, (bytes, bytearray, list)):
+        raw = layer
+    else:
+        return None
+    if len(raw) == 0:
+        return [0] * 4096
+    if len(raw) != 2048:
+        return None
+    nibbles = []
+    for byte in raw:
+        if not isinstance(byte, int) or isinstance(byte, bool) or not (-128 <= byte <= 255):
+            return None
+        b = byte & 0xFF
+        nibbles.append(b & 0x0F)
+        nibbles.append((b >> 4) & 0x0F)
+    return nibbles
+
+
+def is_all_zero_light(layer):
+    """True when a light layer is absent/empty or 2048 bytes whose decoded nibbles are all 0."""
+    nibbles = decode_light_layer(layer)
+    return nibbles is not None and not any(nibbles)
+
+
 def normalize_chunk(root):
     root = unwrap(root)
     sections = {}
     for s in root.get('sections', []):
         y = s['Y'][1] if isinstance(s['Y'], tuple) else s['Y']
-        blocks = decode_container(s['block_states'], 4096, 4, 'minecraft:air')
+        blocks = decode_container(s['block_states'], 4096, 4, 'minecraft:air') if 'block_states' in s else ['minecraft:air'] * 4096
         biomes = decode_container(s['biomes'], 64, 1, 'minecraft:plains') if 'biomes' in s else None
         sections[y] = {'blocks': blocks, 'biomes': biomes, 'BlockLight': s.get('BlockLight'),
-                       'SkyLight': s.get('SkyLight')}
+                       'SkyLight': s.get('SkyLight'), 'has_terrain': 'block_states' in s or 'biomes' in s}
     out = {k: v for k, v in root.items() if k != 'sections'}
     out['block_entities'] = {(e['x'], e['y'], e['z']): e for e in root.get('block_entities', [])}
     for key in ('block_ticks', 'fluid_ticks'):
@@ -503,8 +543,13 @@ def compare_chunks(vanilla, horizon, report):
             rule = re.compile(r'^chunk\.(Status|Heightmaps\.\w+_WG|entities)$')
             out = [(path.replace('chunk.', 'chunk.promoted.', 1) if rule.match(path) else path, p, q)
                    for path, p, q in out]
+        va_min_y = _int_tag(va.get('yPos'))
+        ha_min_y = _int_tag(ha.get('yPos'))
+        full_chunks = va.get('Status') == 'minecraft:full' and ha.get('Status') == 'minecraft:full'
+        lower_sky_pad_y = va_min_y - 1 if full_chunks and va_min_y is not None and va_min_y == ha_min_y else None
         for y in sorted(set(vs) | set(hs)):
-            empty = {'blocks': ['minecraft:air'] * 4096, 'biomes': None, 'BlockLight': None, 'SkyLight': None}
+            empty = {'blocks': ['minecraft:air'] * 4096, 'biomes': None, 'BlockLight': None, 'SkyLight': None,
+                     'has_terrain': False}
             a, b = vs.get(y, empty), hs.get(y, empty)
             blocks = [(i, p, q) for i, (p, q) in enumerate(zip(a['blocks'], b['blocks'])) if p != q]
             if blocks:
@@ -514,6 +559,10 @@ def compare_chunks(vanilla, horizon, report):
                 out.append((f'chunk.sections.biomes[{y}]', 'differ', ''))
             for light in ('BlockLight', 'SkyLight'):
                 if a[light] != b[light]:
+                    if (light == 'SkyLight' and y == lower_sky_pad_y
+                            and not a['has_terrain'] and not b['has_terrain']
+                            and is_all_zero_light(a[light]) and is_all_zero_light(b[light])):
+                        continue
                     out.append((f'chunk.sections.{light}[{y}]', None if a[light] is None else 'present',
                                 None if b[light] is None else 'present'))
         # Before its terrain a chunk has no blocks, light or heightmaps yet.
