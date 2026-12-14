@@ -4,6 +4,12 @@
 level, position, block state and `include_data`, true when a creative player picks with Ctrl. Return
 `None` to keep the game's item.
 
+To ask for that same stack from a server mod without giving it to the player or checking reach, call
+`PlayerRef::clone_item_stack(host, level, pos, include_data)`. It returns the block's own clone item
+unless a block part's `clone_item_stack` replaces it (run with that player as the acting player),
+without copying block-entity data onto the stack, and returns `None` for air, an unloaded position,
+a level other than the one in place, a stale or dead player, or a client.
+
 ## Light emission
 
 `BlockPart::light_emission` supplies positional light for blocks that declare

@@ -1941,4 +1941,21 @@ pub trait PlayersBackendMut {
     /// stale, unavailable or fake player and a client.
     #[access(WorldOnly)]
     fn player_select_entities(&mut self, player: PlayerRef, token: &str) -> Option<Vec<EntityRef>>;
+    /// Side: server.
+    /// `BlockState.getCloneItemStack(level, pos, include_data)`: the stack Pick Block gives
+    /// this player for the block at `pos`, before `addBlockDataToItem`. Returns the block's
+    /// own clone item (such as a crop's seed or a piston head's piston) unless a block part's
+    /// `clone_item_stack` answers in its place (run with this player as the acting player).
+    /// Block-entity data is not copied onto the stack; reach and game mode are not checked,
+    /// and nothing is given to the player. None for air (an empty stack), a stale or
+    /// unavailable player, a dead player, a level other than the one in place, an unloaded
+    /// position, or a client.
+    #[access(WorldOnly)]
+    fn player_clone_item_stack(
+        &mut self,
+        player: PlayerRef,
+        level: LevelRef,
+        pos: [i32; 3],
+        include_data: bool,
+    ) -> Option<ItemStack>;
 }

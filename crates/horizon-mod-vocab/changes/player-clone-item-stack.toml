@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::clone_item_stack"]
+why = "PlayerRef::clone_item_stack(host, level, pos, include_data) (server) reads the stack Pick Block gives a player for the block at pos (vanilla's BlockState.getCloneItemStack, before addBlockDataToItem), running any block part's clone_item_stack with this player without copying block-entity data or checking reach."
+migrate = "Additive. None for air, a stale, unavailable or dead player, a level other than the one in place, an unloaded position, or a client."

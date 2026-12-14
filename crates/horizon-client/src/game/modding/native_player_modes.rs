@@ -99,6 +99,29 @@ impl Game<'_> {
         let victim = self.native_target_team(self.native_entity_target(other.entity())?)?;
         Some(self.player_may_harm(victim, attacker))
     }
+
+    /// `BlockState.getCloneItemStack(level, pos, include_data)` for `player`:
+    /// the block's own clone item unless a block part's `clone_item_stack`
+    /// answers in its place, run with `player` as the acting player. Does not
+    /// copy block-entity data, check reach or game mode, or give anything to
+    /// the player.
+    pub(super) fn player_clone_item_stack(
+        &mut self,
+        player: PlayerRef,
+        level: mod_api::LevelRef,
+        pos: [i32; 3],
+        include_data: bool,
+    ) -> Option<ItemStack> {
+        if !self.level_in_place(level) || !self.world.is_loaded_at(pos[0], pos[1], pos[2]) {
+            return None;
+        }
+        let mut stack = None;
+        self.native_as_player_handle(player, |game| {
+            stack = game.acting_clone_stack(pos, include_data);
+        })
+        .then_some(stack)
+        .flatten()
+    }
 }
 
 #[cfg(test)]

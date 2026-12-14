@@ -256,7 +256,7 @@ impl Game<'_> {
             self.world.block_entities.get(&key),
             Some(BlockEntity::CopperGolemStatue(_))
         );
-        if (include_data || banner || pot || statue)
+        if (banner || pot || statue)
             && let Some(saved) = self.saved_block_entity(key)
         {
             let mut picked = block_entity_item::pick(&saved);
@@ -267,6 +267,29 @@ impl Game<'_> {
         }
         apply_patch(&mut stack, patch);
         Some(stack)
+    }
+
+    /// `BlockState.getCloneItemStack` of the block at `pos` for the acting
+    /// player: the block's own clone item unless a block part's
+    /// `clone_item_stack` answers in its place. Does not copy block-entity
+    /// data (`add_block_data`).
+    pub(in crate::game) fn acting_clone_stack(
+        &self,
+        pos: [i32; 3],
+        include_data: bool,
+    ) -> Option<ItemStack> {
+        let stack = self.clone_stack(pos, include_data);
+        let state = self.world.block(pos[0], pos[1], pos[2]);
+        let mut replacement = None;
+        self.native_clone_item_stack(
+            self.dim.level(),
+            horizon_core::position::BlockPos::new(pos[0], pos[1], pos[2]),
+            &self.res.facts().get(state).name,
+            state,
+            include_data,
+            &mut replacement,
+        );
+        replacement.or(stack)
     }
 
     /// `ShulkerBoxBlock.playerWillDestroy`: a Creative player's filled box is
@@ -771,6 +794,132 @@ mod tests {
             assert_eq!(picked(2).as_deref(), Some("minecraft:diamond"));
             assert_eq!(picked(3).as_deref(), Some("pick_test:plain"));
             assert_eq!(picked(4), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_clone_item_stack_read_gives_the_pick_answer() {
+        use super::super::native_entity_refs::tests::run_fresh_cases;
+        use super::super::native_guest_turn_tests::with_guests;
+        use horizon_client::chunk::Chunk;
+        use mod_api::{self, *};
+        use std::sync::{Arc, Mutex};
+
+        const CHILD: &str = "HORIZON_MOD_CLONE_ITEM_STACK_READ_CHILD";
+        if run_fresh_cases(
+            "game::block_items::tests::the_clone_item_stack_read_gives_the_pick_answer",
+            CHILD,
+            &["game"],
+        ) {
+            return;
+        }
+
+        struct Picker(Arc<Mutex<Vec<bool>>>);
+        #[mod_api::horizon_part]
+        impl BlockPart for Picker {
+            fn clone_item_stack(
+                &self,
+                _: &dyn Host,
+                event: &mut CloneItemStackEvent<'_>,
+            ) -> Option<mod_api::ItemStack> {
+                self.0.lock().unwrap().push(event.include_data);
+                event.include_data.then(|| {
+                    mod_api::ItemStack::new(
+                        mod_api::__private::item_key("minecraft:diamond").unwrap(),
+                        1,
+                    )
+                    .unwrap()
+                })
+            }
+        }
+        struct TestMod(Arc<Mutex<Vec<bool>>>);
+        #[mod_api::__subscriptions]
+        impl Hooks for TestMod {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let stone = r.block_key("minecraft:stone");
+                r.block_part(stone, Picker(self.0.clone()));
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mods: Mods = Arc::from([ModEntry::new("clone_read", Box::new(TestMod(seen.clone())))]);
+        mod_platform::__private::install(mods.clone());
+        crate::game::api_values::install_parts(&mods).unwrap();
+
+        with_guests(|game| {
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let level = game.level(game.dim.id()).unwrap();
+            let player = game.player(12).unwrap();
+            let guest = game.player(13).unwrap();
+            let item = |id| mod_api::__private::item_key(id).unwrap();
+
+            let state = |name| game.pack.assets.registry.default_state(name).unwrap();
+            game.world.set(1, 64, 0, state("minecraft:wheat")).unwrap();
+            game.world.set(2, 64, 0, state("minecraft:stone")).unwrap();
+            game.world.set(3, 64, 0, state("minecraft:chest")).unwrap();
+            let mut chest_items = vec![None; 27];
+            chest_items[0] = Some(horizon_client::items::ItemStack::new("minecraft:apple", 3));
+            game.world
+                .block_entities
+                .insert((3, 64, 0), crate::game::BlockEntity::Chest(chest_items));
+            game.world
+                .block_names
+                .insert((3, 64, 0), Tag::String("Stash".into()));
+
+            // A crop gives its seed.
+            let wheat = player
+                .clone_item_stack(game, level, [1, 64, 0], false)
+                .expect("wheat clone stack");
+            assert_eq!(wheat.item(), item("minecraft:wheat_seeds"));
+
+            // A block part's answer replaces the block's item.
+            let replaced = guest
+                .clone_item_stack(game, level, [2, 64, 0], true)
+                .expect("replaced stack");
+            assert_eq!(replaced.item(), item("minecraft:diamond"));
+            let fallback = guest
+                .clone_item_stack(game, level, [2, 64, 0], false)
+                .expect("fallback stack");
+            assert_eq!(fallback.item(), item("minecraft:stone"));
+            assert_eq!(*seen.lock().unwrap(), vec![true, false]);
+
+            // A chest holding items and a name gives a plain chest, with no block-entity data.
+            let chest = player
+                .clone_item_stack(game, level, [3, 64, 0], true)
+                .expect("chest clone stack");
+            assert_eq!(chest.item(), item("minecraft:chest"));
+            assert!(chest.components().is_none());
+            // Ctrl + Pick Block still copies the chest's block-entity data via add_block_data.
+            let picked_chest = game.picked_stack([3, 64, 0], true).expect("picked chest");
+            assert_eq!(&*picked_chest.item, "minecraft:chest");
+            assert!(picked_chest.data().is_some_and(|d| d.custom_name.is_some()));
+
+            // Air and an unloaded position return None.
+            assert!(
+                player
+                    .clone_item_stack(game, level, [4, 64, 0], false)
+                    .is_none()
+            );
+            assert!(
+                player
+                    .clone_item_stack(game, level, [100, 64, 0], false)
+                    .is_none()
+            );
+
+            // A dead player returns None.
+            game.lan.as_mut().unwrap().hub.guests.update_all(|g| {
+                if g.uuid == 13 {
+                    g.dead = true;
+                }
+            });
+            assert!(
+                guest
+                    .clone_item_stack(game, level, [1, 64, 0], false)
+                    .is_none()
+            );
         });
     }
 }

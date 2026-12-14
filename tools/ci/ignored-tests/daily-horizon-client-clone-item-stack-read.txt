@@ -1,0 +1,2 @@
+# The PlayerRef::clone_item_stack read test uses prepared resources.
+horizon-client game::block_items::tests::the_clone_item_stack_read_gives_the_pick_answer lib daily resources
