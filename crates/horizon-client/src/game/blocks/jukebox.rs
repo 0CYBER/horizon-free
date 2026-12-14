@@ -41,7 +41,10 @@ fn jukebox_playable(
 }
 
 /// `JukeboxSong.fromStack`: the song the disc names, by its id.
-fn song_of_record(record: &ItemStack, items: &horizon_client::items::Items) -> Option<String> {
+pub(in crate::game) fn song_of_record(
+    record: &ItemStack,
+    items: &horizon_client::items::Items,
+) -> Option<String> {
     jukebox_playable(record, items).flatten()
 }
 

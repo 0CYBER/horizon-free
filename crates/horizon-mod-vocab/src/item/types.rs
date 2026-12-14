@@ -73,6 +73,43 @@ impl EnchantmentInfo {
     }
 }
 
+/// The registry facts for a jukebox song (`JukeboxSong`), as resolved from a
+/// music disc stack's `minecraft:jukebox_playable` component.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct JukeboxSongInfo {
+    /// Registry name, including namespace (for example `minecraft:13`).
+    pub id: Identifier,
+    /// Sound event played when the disc is inserted (`sound_event`).
+    pub sound_event: Identifier,
+    /// Song length in ticks (`ceil(length_in_seconds * 20)`).
+    pub length_ticks: u32,
+    /// Redstone comparator signal strength while playing (`0..=15`).
+    pub comparator_output: u8,
+    /// Song title shown in the disc tooltip and "Now Playing" overlay.
+    pub description: Text,
+}
+
+impl JukeboxSongInfo {
+    /// Construct registry facts for a jukebox song.
+    pub fn new(
+        id: Identifier,
+        sound_event: Identifier,
+        length_ticks: u32,
+        comparator_output: u8,
+        description: Text,
+    ) -> Self {
+        Self {
+            id,
+            sound_event,
+            length_ticks,
+            comparator_output,
+            description,
+        }
+    }
+}
+
 /// One armor slot of an `ArmorHurtEvent`: the piece in `slot`, the durability
 /// damage vanilla works out for it (`damage`, `max(1, hit / 4)`) and the damage it
 /// takes (`new_damage`, starts equal; a mod may change it, below 1 for none; the

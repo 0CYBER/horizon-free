@@ -1,0 +1,3 @@
+ids = ["method:prelude::ItemsHost::jukebox_song", "type:JukeboxSongInfo"]
+why = "Adds Host::jukebox_song(stack) and JukeboxSongInfo so mods on both sides can read a music disc stack's resolved jukebox song facts (registry id, sound event, length in ticks, comparator output, and description) from loaded vanilla, data-pack, mod, and synced remote song registries without playing the disc."
+migrate = "Additive. Call host.jukebox_song(&stack) on either side; returns None when the stack carries no resolvable registered song."

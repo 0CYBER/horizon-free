@@ -62,6 +62,15 @@ pub trait ItemsHost {
     /// overflow the parser.
     #[access(WorldOnly)]
     fn item_from_snbt(&self, snbt: &str) -> Option<ItemStack>;
+    /// Side: both.
+    /// The jukebox song facts (`JukeboxSong`) resolved from `stack`'s effective
+    /// `minecraft:jukebox_playable` component (per-stack override, else item default),
+    /// looked up in the loaded `minecraft:jukebox_song` registry (vanilla, data packs,
+    /// mods, and on a remote client the server's synced registry). Returns `None` when
+    /// the stack has no song, the component was removed (`!minecraft:jukebox_playable`),
+    /// the component is an inline song without a registry id, or the song id is unknown.
+    #[access(WorldOnly)]
+    fn jukebox_song(&self, stack: &ItemStack) -> Option<JukeboxSongInfo>;
 }
 /// The server host's methods of the `items` area, implemented by the game and reached through [`ServerHost`].
 #[horizon_mod_api_macros::host_area]
