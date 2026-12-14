@@ -2620,6 +2620,9 @@ fn write_light(lights: &[(usize, SectionLight)], sky: bool, w: &mut Writer) {
 }
 
 #[cfg(test)]
+mod light_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::chunk::{MIN_Y, SECTIONS};
@@ -3004,7 +3007,7 @@ mod tests {
         }
     }
 
-    fn encoder() -> ChunkEncoder {
+    pub(super) fn encoder() -> ChunkEncoder {
         let states = ["minecraft:air", "minecraft:stone", "minecraft:water"]
             .map(|n| (Arc::<str>::from(n), n.ends_with("water")));
         ChunkEncoder::new(states, &Builtin::default(), &[], &[])
@@ -3292,36 +3295,6 @@ mod tests {
         assert_eq!(sent(&light.block_mask), [3]);
         assert_eq!(light.sky, [vec![0x55; 2048]]);
         assert_eq!(light.block, [vec![0xAA; 2048]]);
-    }
-
-    /// A neighbour still a proto chunk counts for the light layers as it
-    /// will once loaded (#4294: vanilla counts a neighbour at
-    /// INITIALIZE_LIGHT).
-    #[test]
-    fn a_proto_neighbour_counts_for_the_light_layers() {
-        let encoder = encoder();
-        let mut world = crate::world::World::new(horizon_world::registry::BlockStateId(0), 0);
-        for x in -1..=1 {
-            for z in -1..=1 {
-                let mut chunk = Chunk::empty(x, z);
-                chunk.set(0, MIN_Y, 0, 1);
-                world.chunks.insert((x, z), Arc::new(chunk));
-            }
-        }
-        // The neighbour east has a block ten sections up.
-        let mut tall = Chunk::empty(1, 0);
-        tall.set(0, MIN_Y, 0, 1);
-        tall.set(0, MIN_Y + 16 * 10, 0, 1);
-        world.chunks.insert((1, 0), Arc::new(tall));
-        let centre = world.chunks[&(0, 0)].clone();
-        let loaded = encoder.body_in(&centre, &world);
-        world.chunks.remove(&(1, 0));
-        assert_ne!(encoder.body_in(&centre, &world), loaded);
-        let mut sections = SectionMask::EMPTY;
-        sections.insert(0);
-        sections.insert(10);
-        let proto = |x, z| ((x, z) == (1, 0)).then_some(sections);
-        assert_eq!(encoder.body_with(&centre, &world, &proto), loaded);
     }
 
     #[test]
