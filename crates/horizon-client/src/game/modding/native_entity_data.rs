@@ -244,12 +244,27 @@ impl Game<'_> {
     /// Whether the entity is in its level: from when `entity_join_level` let
     /// it in (false while that hook runs for it and before) until it
     /// leaves or a mod removes it. Players, and the kinds that hook doesn't
-    /// tell (displays, markers, interactions, evoker fangs, area effect
-    /// clouds, ominous item spawners), are in it while the handle names them.
+    /// tell (evoker fangs, area effect clouds, ominous item spawners, and
+    /// unsimulated kinds outside displays, markers and interactions), are in
+    /// it while the handle names them.
     /// False for a stale handle or on a client.
     pub(super) fn entity_added_to_level(&self, entity: EntityRef) -> bool {
         match self.native_entity_target(entity) {
             None => false,
+            Some(Target::Other(id))
+                if self
+                    .others
+                    .iter()
+                    .find(|other| other.id == id)
+                    .is_some_and(|other| {
+                        super::native_entities::is_joinable_other(&other.kind)
+                    }) =>
+            {
+                self.persist
+                    .live
+                    .binary_search_by_key(&entity.id(), |l| l.0)
+                    .is_ok()
+            }
             Some(
                 Target::Player
                 | Target::Guest(_)

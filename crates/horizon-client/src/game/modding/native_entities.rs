@@ -152,6 +152,20 @@ impl Game<'_> {
     }
 }
 
+/// Whether an `OtherEntity` kind joins and leaves the level through the entity
+/// lifecycle hooks (`entity_join_level`, `entity_leave_level`): displays, markers,
+/// and interactions.
+pub(super) fn is_joinable_other(kind: &str) -> bool {
+    matches!(
+        kind,
+        "minecraft:block_display"
+            | "minecraft:item_display"
+            | "minecraft:text_display"
+            | "minecraft:marker"
+            | "minecraft:interaction"
+    )
+}
+
 /// The entities the walk does not hold: Horizon keeps these in lists of their own.
 #[derive(Clone, Copy)]
 enum Apart {
@@ -159,6 +173,7 @@ enum Apart {
     Cushion(usize),
     Painting(usize),
     Frame(usize),
+    Other(usize),
     Dragon,
 }
 
@@ -171,7 +186,7 @@ enum Slot {
 
 /// Entities joining and leaving the level (`native_entity_join_level`,
 /// `native_entity_leave_level`), for every kind in the entity walk and the
-/// five kept apart from it. Kept out of `native_hooks.rs`, whose lines may not hold macros.
+/// lists kept apart from it. Kept out of `native_hooks.rs`, whose lines may not hold macros.
 impl Game<'_> {
     /// Whether an entity may have joined since the last announcement. A join
     /// in another level may cause one harmless walk of this level.
@@ -431,6 +446,11 @@ impl Game<'_> {
         for (i, f) in self.item_frames.iter().enumerate() {
             offer(Slot::Apart(Apart::Frame(i)), f.id, f.join);
         }
+        for (i, o) in self.others.iter().enumerate() {
+            if is_joinable_other(&o.kind) {
+                offer(Slot::Apart(Apart::Other(i)), o.id, o.join);
+            }
+        }
         if let Some(d) = self.dragon.as_ref() {
             offer(Slot::Apart(Apart::Dragon), d.id, d.join);
         }
@@ -478,6 +498,10 @@ impl Game<'_> {
                 };
                 (kind.into(), block(f.pos))
             }
+            Slot::Apart(Apart::Other(i)) => {
+                let o = &self.others[i];
+                (o.kind.clone().into(), o.position)
+            }
             Slot::Apart(Apart::Dragon) => (
                 "minecraft:ender_dragon".into(),
                 self.dragon.as_ref().map_or(Vec3::ZERO, |d| d.position),
@@ -492,6 +516,7 @@ impl Game<'_> {
             Slot::Apart(Apart::Cushion(i)) => drop(self.cushions.remove(i)),
             Slot::Apart(Apart::Painting(i)) => drop(self.paintings.remove(i)),
             Slot::Apart(Apart::Frame(i)) => drop(self.item_frames.remove(i)),
+            Slot::Apart(Apart::Other(i)) => drop(self.others.remove(i)),
             Slot::Apart(Apart::Dragon) => self.discard_resident_dragon(),
         }
     }
@@ -692,6 +717,7 @@ impl Game<'_> {
         self.cushions.iter().for_each(|c| seen(c.id));
         self.paintings.iter().for_each(|p| seen(p.id));
         self.item_frames.iter().for_each(|f| seen(f.id));
+        self.others.iter().for_each(|o| seen(o.id));
         if let Some(d) = self.dragon.as_ref() {
             seen(d.id);
         }
@@ -1127,6 +1153,7 @@ mod tests {
                 assert_eq!(joins.lock().unwrap().len(), 9);
             });
         });
+        assert_displays_markers_and_interactions_join_and_cancel();
     }
 
     #[test]
@@ -1170,5 +1197,184 @@ mod tests {
         assert!(position_ok([0.5, 64.0, 0.5]));
         assert!(!position_ok([3.0e7, 64.0, 0.5]));
         assert!(!position_ok([0.5, f64::NAN, 0.5]));
+    }
+
+    fn assert_displays_markers_and_interactions_join_and_cancel() {
+        use horizon_client::chunk::Chunk;
+        use mod_api::{EntityJoinLevelEvent, EntityLeaveLevelEvent, Flow, Hooks, Host};
+        use std::sync::{Arc, Mutex};
+
+        #[derive(Clone, Default)]
+        struct Observer {
+            joins: Arc<Mutex<Vec<(u32, String, [f64; 3], bool, bool)>>>,
+            leaves: Arc<Mutex<Vec<(u32, String)>>>,
+            cancel_kind: Arc<Mutex<Option<String>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for Observer {
+            fn entity_join_level(
+                &self,
+                host: &mut dyn ServerHost,
+                event: &mut EntityJoinLevelEvent<'_>,
+            ) -> Flow {
+                let added_during = {
+                    let host: &dyn Host = host;
+                    host.entity(event.entity)
+                        .is_some_and(|entity| entity.added_to_level(host))
+                };
+                self.joins.lock().unwrap().push((
+                    event.entity,
+                    event.kind.into(),
+                    event.pos,
+                    event.loaded_from_disk,
+                    added_during,
+                ));
+                if self.cancel_kind.lock().unwrap().as_deref() == Some(event.kind) {
+                    Flow::Cancel
+                } else {
+                    Flow::Continue
+                }
+            }
+            fn entity_leave_level(
+                &self,
+                _: &mut dyn ServerHost,
+                event: &mut EntityLeaveLevelEvent<'_>,
+            ) {
+                self.leaves
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.into()));
+            }
+        }
+
+        let kinds = [
+            "minecraft:block_display",
+            "minecraft:item_display",
+            "minecraft:text_display",
+            "minecraft:marker",
+            "minecraft:interaction",
+        ];
+        let observer = Observer::default();
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "utility-entity-join-observer",
+            Box::new(observer.clone()),
+        )]
+        .into();
+
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_entity_refs::tests::with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                game.native_joins_skip();
+
+                // Fresh spawns fire `entity_join_level` with `loaded_from_disk = false`.
+                let mut fresh_ids = Vec::new();
+                for (index, kind) in kinds.iter().enumerate() {
+                    let pos = [1.5 + index as f64, 65.0, 2.5];
+                    let id = game
+                        .summon("minecraft:overworld", kind, pos, Compound::new())
+                        .expect("fresh display/marker/interaction should spawn");
+                    fresh_ids.push((id, *kind, pos));
+                    let entity = game.entity(id).expect("spawned entity handle");
+                    assert!(entity.added_to_level(game));
+                }
+                let expected_fresh: Vec<_> = fresh_ids
+                    .iter()
+                    .map(|&(id, kind, pos)| (id, kind.to_owned(), pos, false, false))
+                    .collect();
+                assert_eq!(*observer.joins.lock().unwrap(), expected_fresh);
+
+                // Discarding a joined utility entity fires `entity_leave_level` once.
+                let first_id = fresh_ids[0].0;
+                let first_handle = game.entity(first_id).unwrap();
+                assert!(first_handle.discard(game));
+                assert!(!first_handle.added_to_level(game));
+                game.native_leaves_flush();
+                assert_eq!(
+                    *observer.leaves.lock().unwrap(),
+                    vec![(first_id, kinds[0].to_owned())]
+                );
+
+                // Canceling a fresh spawn rejects the entity and never fires leave.
+                observer.joins.lock().unwrap().clear();
+                observer.leaves.lock().unwrap().clear();
+                *observer.cancel_kind.lock().unwrap() = Some("minecraft:text_display".into());
+                let pos = [3.5, 66.0, 4.5];
+                assert!(
+                    game.summon(
+                        "minecraft:overworld",
+                        "minecraft:text_display",
+                        pos,
+                        Compound::new()
+                    )
+                    .is_none()
+                );
+                assert!(
+                    game.summon_with_nbt("minecraft:text_display", pos, "{}")
+                        .is_err()
+                );
+                let canceled_fresh_ids: Vec<u32> = observer
+                    .joins
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|entry| entry.0)
+                    .collect();
+                assert_eq!(canceled_fresh_ids.len(), 2);
+                for id in canceled_fresh_ids {
+                    assert!(!game.others.iter().any(|o| o.id == id));
+                    assert!(!game.persist.raw.contains_key(&id));
+                }
+                game.native_leaves_flush();
+                assert!(observer.leaves.lock().unwrap().is_empty());
+
+                // Disk restore fires `entity_join_level` with `loaded_from_disk = true`
+                // and honors cancellation (here `minecraft:marker` is canceled).
+                observer.joins.lock().unwrap().clear();
+                *observer.cancel_kind.lock().unwrap() = Some("minecraft:marker".into());
+                let disk_tags: Vec<Tag> = kinds
+                    .iter()
+                    .enumerate()
+                    .map(|(index, kind)| {
+                        let mut compound = Compound::new();
+                        compound.insert("id".into(), Tag::String((*kind).into()));
+                        compound.insert(
+                            "Pos".into(),
+                            Tag::List(
+                                [4.5 + index as f64, 70.0, 5.5]
+                                    .map(|v: f64| Tag::Double(v.to_bits()))
+                                    .to_vec(),
+                            ),
+                        );
+                        Tag::Compound(compound)
+                    })
+                    .collect();
+                game.world.queue_entity_nbt((0, 0), disk_tags);
+                game.spawn_loaded_entities();
+
+                let disk_joins = observer.joins.lock().unwrap().clone();
+                assert_eq!(disk_joins.len(), kinds.len());
+                for (index, (id, kind, pos, loaded_from_disk, added_during)) in
+                    disk_joins.into_iter().enumerate()
+                {
+                    assert_eq!(kind, kinds[index]);
+                    assert_eq!(pos, [4.5 + index as f64, 70.0, 5.5]);
+                    assert!(loaded_from_disk);
+                    assert!(!added_during);
+                    if kind == "minecraft:marker" {
+                        assert!(!game.others.iter().any(|o| o.id == id));
+                        assert!(!game.persist.raw.contains_key(&id));
+                    } else {
+                        assert!(game.others.iter().any(|o| o.id == id));
+                        let handle = game.entity(id).unwrap();
+                        assert!(handle.added_to_level(game));
+                    }
+                }
+                game.native_leaves_flush();
+                assert!(observer.leaves.lock().unwrap().is_empty());
+            });
+        });
     }
 }

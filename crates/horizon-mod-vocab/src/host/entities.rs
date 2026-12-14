@@ -182,8 +182,9 @@ pub trait EntitiesBackend {
     /// Whether the entity is in its level: from when `entity_join_level` let
     /// it in (false while that hook runs for it and before) until it
     /// leaves or a mod removes it. Players, and the kinds that hook doesn't
-    /// tell (displays, markers, interactions, evoker fangs, area effect
-    /// clouds, ominous item spawners), are in it while the handle names them.
+    /// tell (evoker fangs, area effect clouds, ominous item spawners, and
+    /// unsimulated kinds outside displays, markers and interactions), are in
+    /// it while the handle names them.
     /// False for a stale handle or on a client.
     #[access(WorldOnly)]
     fn entity_added_to_level(&self, entity: EntityRef) -> bool;
