@@ -549,7 +549,9 @@ def settings_pages(args, name):
             game.wait_targets()
             menu = game.menu()
             check(menu['undeclared'] == [], f"undeclared on {page}: {menu['undeclared']}")
-            check(declared(game).get('Done') is True, f'{page} declares {declared(game)}')
+            # The page's way out: Done, or Back on Mods.
+            leave = 'Back' if page == 'mods' else 'Done'
+            check(declared(game).get(leave) is True, f'{page} declares {declared(game)}, not {leave}')
         # A Graphics page's Done, drawn its own way, is pressed by B.
         game.ctl('options', 'graphics')
         time.sleep(SETTLE)
@@ -1625,7 +1627,6 @@ STUDIO_RECORDINGS, STUDIO_BUTTONS = 12, 3
 EXTRAS_ABOUT = 'Optional additions, all off by default'
 AUTO_RECONNECT = 'Auto-reconnect'
 AUTO_RECONNECT_ABOUT = 'Rejoins a server after a lost connection or a restart'
-FIRST_EXTRA = 'Own name tag'
 LAST_MENU_EXTRA = 'Resource pack browser'
 GREYED_EXTRA = 'Sort key'
 ROW_WALK = 40
@@ -1634,6 +1635,18 @@ ROW_WALK = 40
 def label_of(game, text):
     """The widget whose label has this in it, or None while the list hides it."""
     return next((w for w in game.widgets() if text in w.get('label', '')), None)
+
+
+def first_extra(game):
+    """Where the list's first row that takes the focus is, with the list at its top. Extras get added above the
+    others, so the cases ask the page instead of naming one. A row is as wide as the Mods note and in line with it."""
+    note = label_of(game, ZOOM_INSTALL)
+    if note is None:
+        return None
+    left, _, width, _ = note['bounds']
+    rows = [tuple(w['bounds']) for w in game.widgets()
+            if w.get('enabled') and w['bounds'][0] == left and w['bounds'][2] == width]
+    return min(rows, key=lambda rect: rect[1], default=None)
 
 
 def ring_on(game, rect):
@@ -1667,8 +1680,10 @@ def extras_shell(args, name):
         shot(game, 'extras-open')
 
         # From the search field across to the first row, then down: a greyed row is stepped over, hidden rows scroll in.
+        first = first_extra(game)
+        check(first is not None, f'no row to reach: {labels(game)}')
         game.pad('right')
-        check(FIRST_EXTRA in (game.focused_label() or ''), f'the D-pad never reached {FIRST_EXTRA}: {game.focused_label()}')
+        check(game.focus() == first, f'right from the search field went to {game.focus()}, not the first row {first}')
         # A presses with a click: the row it pressed doesn't stay lit once the focus moves on.
         game.pad('south')
         pressed = game.focus()
@@ -1842,17 +1857,23 @@ def extras_shell_edges(args, name):
         time.sleep(SETTLE)
         game.wait_targets()
         check((game.menu()['focus'] or {}).get('kind') == 'field', f"Extras opened on {game.menu()['focus']}")
+        first = first_extra(game)
+        check(first is not None, f'no row to reach: {labels(game)}')
         game.pad('down')
-        check(FIRST_EXTRA in (game.focused_label() or ''),
-              f'down from the search field went to {game.focused_label()}, not {FIRST_EXTRA}')
+        check(game.focus() == first, f'down from the search field went to {game.focus()}, not the first row {first}')
 
-        # The right stick moves the list until the focused row's middle is above the list's top.
+        # The first row is a switch, off. The right stick moves the list until its middle is above the list's top: a notch
+        # moves further than half a row, so only a row whose place at the list's top is known lands there.
         note = label_of(game, ZOOM_INSTALL)
         check(note is not None, f'no Mods note to find the list by: {labels(game)}')
-        if not note or FIRST_EXTRA not in (game.focused_label() or ''):
+        if not note:
             return check.failures
         top = note['bounds'][1] - GROUP_NAME_H
-        before = game.focused_label()
+        before = game.focused_label() or ''
+        switch = before.removesuffix(': Off')
+        check(switch != before, f'the first row is no switch that is off: {before}')
+        if game.focus() != first or switch == before:
+            return check.failures
         for _ in range(STICK_NOTCHES):
             focus = game.focus()
             if not focus or focus[1] + focus[3] / 2 < top:
@@ -1867,8 +1888,7 @@ def extras_shell_edges(args, name):
         shown = game.focus()
         check(shown and shown[1] >= top, f'A did not scroll the row into view under {top}: {shown}')
         after = game.focused_label()
-        check(after and after != before and after.split(':')[0] == before.split(':')[0],
-              f'A on the half-hidden row left it {before} -> {after}')
+        check(after == f'{switch}: On', f'A on the half-hidden row left it {before} -> {after}')
         shot(game, 'extras-revealed')
     finally:
         game.quit()
