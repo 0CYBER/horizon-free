@@ -1522,21 +1522,65 @@ pub(super) fn make_streaming(
         .horizon
         .leaf_culling_effective(pack.packs_override_leaves);
     streaming.biome_zoom = BiomeZoom::new(obfuscate_seed(seed));
-    let facts = horizon_world::dimension_type::DimensionFacts::of_builtin_level(
-        horizon_core::LevelKey::builtin_or_overworld(dim.id()),
-    );
-    streaming.sky_light = facts.height.has_skylight;
-    streaming.nether_shading =
-        facts.cardinal_light == horizon_world::dimension_type::CardinalLight::Nether;
+    (streaming.sky_light, streaming.nether_shading) = level_light(dim.id(), shape);
     // A server draws nothing: neither the integrated server nor the
     // dedicated one meshes sections.
     streaming.mesh = options.execution_role.is_client();
     Ok((streaming, save, locator, generator_type))
 }
 
+/// Level `level`'s (sky light, Nether shading), from its own dimension type, a data pack's
+/// included: `ChunkMap.<init>` gives the level a sky light engine when `DimensionType.hasSkyLight`
+/// (which `shape` holds, as the chunk encoder and the save read it), and
+/// `ClientLevel.cardinalLighting` shades by `DimensionType.cardinalLightType`.
+fn level_light(level: &str, shape: horizon_client::chunk::LevelShape) -> (bool, bool) {
+    use horizon_world::dimension_type::{CardinalLight, DimensionFacts};
+    let key = horizon_core::LevelKey::parse(level).unwrap_or(horizon_core::LevelKey::OVERWORLD);
+    let facts = DimensionFacts::of_level(key);
+    (
+        shape.sky_light,
+        facts.cardinal_light == CardinalLight::Nether,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A level takes its sky light and shading from its own type, not from the built-in level of
+    /// the same name or the Overworld's (#22376).
+    #[test]
+    fn levels_take_sky_light_and_shading_from_their_own_type() {
+        use horizon_client::chunk::LevelShape;
+        use horizon_core::LevelKey;
+        use horizon_world::dimension_type::{CardinalLight, DimensionFacts};
+        struct Forget(LevelKey);
+        impl Drop for Forget {
+            fn drop(&mut self) {
+                DimensionFacts::remove_level(self.0);
+            }
+        }
+        let skyless = LevelShape {
+            sky_light: false,
+            ..LevelShape::OVERWORLD
+        };
+        // A data pack level whose type has no sky and the Nether's cardinal light.
+        let key = LevelKey::parse("test:sky_light_pocket").unwrap();
+        let _forget = Forget(key);
+        let mut own = DimensionFacts::overworld().clone();
+        own.id = "test:sky_light_pocket".into();
+        own.height.has_skylight = false;
+        own.cardinal_light = CardinalLight::Nether;
+        DimensionFacts::add_level(key, Box::leak(Box::new(own)));
+        assert_eq!(level_light("test:sky_light_pocket", skyless), (false, true));
+        // A pack's Overworld type without sky light: the default cardinal light stays.
+        assert_eq!(level_light("minecraft:overworld", skyless), (false, false));
+        // A pack giving the Nether sky light keeps the Nether's shading.
+        assert_eq!(
+            level_light("minecraft:the_nether", LevelShape::OVERWORLD),
+            (true, true)
+        );
+    }
 
     /// A world whose level.dat does not read but whose level.dat_old does: only the
     /// dedicated server restores it unasked. Every role here carries the launch configuration
