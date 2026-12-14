@@ -1100,6 +1100,8 @@ pub struct Entities {
     /// that moved checks only the chunks within its view distance.
     chunk_members: Vec<Vec<u32>>,
     flags: Vec<Vec<u8>>,
+    /// Per-viewer entity indices newly paired this tick, kept between ticks.
+    starts_scratch: Vec<Vec<usize>>,
     /// Whether a client starts tracking each entity this tick.
     pairs: Vec<bool>,
     /// The entities that appeared or moved to another section this tick
@@ -1312,7 +1314,7 @@ impl Entities {
             for v in &mut *viewers {
                 if v.entity_id == e.id
                     || v.tracker.is_tracking(e.id)
-                    || !sees(v, &probe, &chunks, &mut [0])
+                    || !sees(v, &probe, &chunks, &mut [0], None)
                 {
                     continue;
                 }
@@ -1566,7 +1568,8 @@ impl Entities {
         // player's packets keep their order, as vanilla's do.
         let mut flags = std::mem::take(&mut self.flags);
         flags.resize_with(viewers.len(), Vec::new);
-        let mut starts: Vec<Vec<usize>> = vec![Vec::new(); viewers.len()];
+        let mut starts = std::mem::take(&mut self.starts_scratch);
+        starts.resize_with(viewers.len(), Vec::new);
         let mut players: Vec<(&mut Viewer, &mut Vec<u8>, &mut Vec<usize>)> = viewers
             .iter_mut()
             .zip(&mut flags)
@@ -1584,15 +1587,18 @@ impl Entities {
             );
             let (cells_on, stats) = (self.cells.on(), self.cells.stats());
             crate::parallel::par_chunks_mut(&mut players, 16, |players| {
+                let mut held: Vec<u8> = Vec::new();
+                let mut touched: Vec<usize> = Vec::new();
+                held.resize(chunks.len(), 0);
                 for (v, flags, starts) in players {
                     flags.clear();
+                    starts.clear();
                     // A cell that holds an entity hidden from it since its last
                     // sweep is no longer one this client tracks whole.
                     if !v.tracker.hide_added.is_empty() {
                         cells::drop_hidden(v, probes, chunks);
                     }
-                    let mut held = vec![0; chunks.len()];
-                    let (chunks, held) = (&**chunks, &mut held);
+                    let (chunks, held) = (&**chunks, &mut *held);
                     let mut kept = 0;
                     let room = horizon_protocol::viewed_levels::MAX_ENTITIES;
                     // A client that moved (ChunkMap.move), or whose own entity
@@ -1630,7 +1636,9 @@ impl Entities {
                             for &index in members {
                                 let index = index as usize;
                                 let p = &probes[index];
-                                if p.id == v.entity_id || !sees(v, p, chunks, held) {
+                                if p.id == v.entity_id
+                                    || !sees(v, p, chunks, held, Some(&mut touched))
+                                {
                                     continue;
                                 }
                                 if v.tracker.seen.contains_key(&p.id) {
@@ -1656,7 +1664,7 @@ impl Entities {
                         for (index, (p, &entity_moved)) in probes.iter().zip(is_moved).enumerate() {
                             let tracks = v.tracker.seen.contains_key(&p.id);
                             let flag = if p.id == v.entity_id
-                                || (entity_moved && !sees(v, p, chunks, held))
+                                || (entity_moved && !sees(v, p, chunks, held, Some(&mut touched)))
                             {
                                 0
                             } else if tracks {
@@ -1682,7 +1690,7 @@ impl Entities {
                         for &index in moved {
                             let p = &probes[index];
                             let tracks = flags[index] & TRACKS != 0;
-                            if p.id != v.entity_id && sees(v, p, chunks, held) {
+                            if p.id != v.entity_id && sees(v, p, chunks, held, Some(&mut touched)) {
                                 if !tracks {
                                     flags[index] = SEES;
                                     starts.push(index);
@@ -1693,6 +1701,14 @@ impl Entities {
                             }
                         }
                     }
+                    for &idx in &touched {
+                        held[idx] = 0;
+                    }
+                    touched.clear();
+                    debug_assert!(
+                        held.iter().all(|&v| v == 0),
+                        "sparse held reset must leave all chunk entries zeroed"
+                    );
                     // Usually the client still sees all it tracks.
                     let mut removed = Vec::new();
                     if kept != v.tracker.seen.len() {
@@ -1739,6 +1755,7 @@ impl Entities {
                 self.pairs[index] = true;
             }
         }
+        self.starts_scratch = starts;
         // The entities with something to send or someone to pair with: an unchanged leash
         // is all the pass below would do with the rest, which is nothing.
         let active: Vec<usize> = (0..entities.len())
@@ -3596,5 +3613,209 @@ mod tests {
             matches!(paired, Some(play::Clientbound::AddEntity(ref a)) if a.id == 1),
             "{paired:?}"
         );
+    }
+
+    #[test]
+    fn sparse_held_reset_prevents_chunk_leakage_across_viewers_in_same_worker_chunk() {
+        // 8 viewers all processed in a single 16-viewer `par_chunks_mut` worker chunk:
+        // overlapping, disjoint, and empty chunk sets so any leaked `1` (not held) or
+        // `2` (held) from viewer `i` to viewer `i + 1` causes an immediate mismatch.
+        let entity_chunks = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0)];
+        let mut all: Vec<EntityState> = entity_chunks
+            .iter()
+            .enumerate()
+            .flat_map(|(ci, &(cx, cz))| {
+                (0..3).map(move |j| {
+                    let id = 100 + (ci as i32) * 10 + j;
+                    let mut e = state(f64::from(cx * 16 + 4 + j * 2));
+                    e.id = id;
+                    e.uuid = id as u128;
+                    e.position[2] = f64::from(cz * 16 + 8);
+                    e
+                })
+            })
+            .collect();
+
+        // Include each viewer's own stationary entity in `all` so after tick 0 `states`
+        // finds `v.entity_id` with `!is_moved[s.index]`, making `all == false` on tick 2 and
+        // exercising both incremental branches (dense `seen.len() * 4 > probes.len()` and sparse
+        // `seen.len() * 4 <= probes.len()`) with `Some(&mut touched)`.
+        for k in 0..8 {
+            let id = 1 + k;
+            let mut e = state(8.0);
+            e.id = id;
+            e.uuid = id as u128;
+            e.position[2] = 8.0;
+            all.push(e);
+        }
+
+        let viewer_chunk_sets: Vec<crate::fast_hash::FxHashSet<(i32, i32)>> = vec![
+            [(0, 0), (1, 0)].into_iter().collect(),
+            [(-1, 0), (0, 1)].into_iter().collect(), // disjoint from viewer 0
+            [(0, 0), (-1, 0), (2, 0)].into_iter().collect(), // overlaps 0 and 1
+            crate::fast_hash::FxHashSet::default(),  // empty
+            [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (2, 0)]
+                .into_iter()
+                .collect(), // all chunks (dense incremental branch)
+            [(0, -1)].into_iter().collect(), // single chunk after full-set viewer (sparse incremental branch)
+            [(1, 0), (2, 0)].into_iter().collect(),
+            [(0, 0)].into_iter().collect(),
+        ];
+
+        let mut level = Entities::default();
+        let mut trackers: Vec<Tracker> = (0..viewer_chunk_sets.len())
+            .map(|_| Tracker::default())
+            .collect();
+        let mut outs: Vec<Vec<crate::lan::Body>> = vec![Vec::new(); viewer_chunk_sets.len()];
+
+        for tick in 0..4 {
+            // Move one entity into a different chunk on tick 2 to exercise both incremental paths.
+            if tick == 2 {
+                all[0].position[0] = 36.0; // moves from (0, 0) to (2, 0)
+            }
+            let refs: Vec<&EntityState> = all.iter().collect();
+            for out in &mut outs {
+                out.clear();
+            }
+            let mut viewers: Vec<Viewer> = trackers
+                .iter_mut()
+                .zip(outs.iter_mut())
+                .zip(&viewer_chunk_sets)
+                .enumerate()
+                .map(|(k, ((tracker, out), chunks))| Viewer {
+                    entity_id: 1 + k as i32,
+                    horizon: true,
+                    sources: None,
+                    spectator: false,
+                    permission: 0,
+                    moved: tick == 0 || (tick == 1 && k % 2 == 0),
+                    position: [8.0, 64.0, 8.0],
+                    view_distance: 8,
+                    chunks,
+                    tracker,
+                    out,
+                    gone: None,
+                })
+                .collect();
+            level.tick(&refs, &Riding::default(), &mut viewers, |_| Some(5));
+
+            // Compare each viewer's tracked set against the fresh-per-viewer oracle.
+            for (k, (tracker, chunks)) in trackers.iter().zip(&viewer_chunk_sets).enumerate() {
+                let viewer_id = 1 + k as i32;
+                let mut expected: Vec<i32> = all
+                    .iter()
+                    .filter(|e| {
+                        if e.id == viewer_id {
+                            return false;
+                        }
+                        let c = (
+                            (e.position[0].floor() as i32) >> 4,
+                            (e.position[2].floor() as i32) >> 4,
+                        );
+                        chunks.contains(&c)
+                    })
+                    .map(|e| e.id)
+                    .collect();
+                expected.sort_unstable();
+                let mut actual: Vec<i32> = tracker.seen.keys().copied().collect();
+                actual.sort_unstable();
+                assert_eq!(actual, expected, "tick {tick}, viewer {k}");
+            }
+        }
+    }
+
+    #[test]
+    fn starts_scratch_does_not_leak_when_viewer_is_removed_between_ticks() {
+        let chunks_a: crate::fast_hash::FxHashSet<(i32, i32)> = [(0, 0)].into_iter().collect();
+        let chunks_b: crate::fast_hash::FxHashSet<(i32, i32)> = [(2, 0)].into_iter().collect();
+        let mut level = Entities::default();
+        let mut trackers = [Tracker::default(), Tracker::default()];
+        let mut outs: [Vec<crate::lan::Body>; 2] = [Vec::new(), Vec::new()];
+
+        let mut entities: Vec<EntityState> = (0..4)
+            .map(|i| {
+                let mut e = state(4.0 + f64::from(i));
+                e.id = 10 + i;
+                e.uuid = (10 + i) as u128;
+                e
+            })
+            .collect();
+        let mut far = state(36.0);
+        far.id = 50;
+        far.uuid = 50;
+        entities.push(far);
+
+        // Tick 1: viewer 0 sees chunk (0, 0) (ids 10..=13); viewer 1 sees chunk (2, 0) (id 50).
+        {
+            let refs: Vec<&EntityState> = entities.iter().collect();
+            let (t0, t1) = trackers.split_at_mut(1);
+            let (o0, o1) = outs.split_at_mut(1);
+            let mut viewers = vec![
+                Viewer {
+                    entity_id: 1,
+                    horizon: true,
+                    sources: None,
+                    spectator: false,
+                    permission: 0,
+                    moved: true,
+                    position: [8.0, 64.0, 8.0],
+                    view_distance: 4,
+                    chunks: &chunks_a,
+                    tracker: &mut t0[0],
+                    out: &mut o0[0],
+                    gone: None,
+                },
+                Viewer {
+                    entity_id: 2,
+                    horizon: true,
+                    sources: None,
+                    spectator: false,
+                    permission: 0,
+                    moved: true,
+                    position: [36.0, 64.0, 8.0],
+                    view_distance: 4,
+                    chunks: &chunks_b,
+                    tracker: &mut t1[0],
+                    out: &mut o1[0],
+                    gone: None,
+                },
+            ];
+            level.tick(&refs, &Riding::default(), &mut viewers, |_| Some(5));
+        }
+        assert_eq!(trackers[0].seen.len(), 4);
+        assert_eq!(
+            trackers[1].seen.keys().copied().collect::<Vec<_>>(),
+            vec![50]
+        );
+
+        // Tick 2: remove viewer 0 so viewer 1 shifts into slot 0 of `starts_scratch`, and add a
+        // new entity in chunk (2, 0). Viewer 1 must track only (2, 0) entities (50 and 99), with
+        // no stale starts leaked from viewer 0's previous slot-0 entries.
+        let mut extra = state(38.0);
+        extra.id = 99;
+        extra.uuid = 99;
+        entities.push(extra);
+        outs[1].clear();
+        {
+            let refs: Vec<&EntityState> = entities.iter().collect();
+            let mut viewers = vec![Viewer {
+                entity_id: 2,
+                horizon: true,
+                sources: None,
+                spectator: false,
+                permission: 0,
+                moved: true,
+                position: [36.0, 64.0, 8.0],
+                view_distance: 4,
+                chunks: &chunks_b,
+                tracker: &mut trackers[1],
+                out: &mut outs[1],
+                gone: None,
+            }];
+            level.tick(&refs, &Riding::default(), &mut viewers, |_| Some(5));
+        }
+        let mut actual: Vec<i32> = trackers[1].seen.keys().copied().collect();
+        actual.sort_unstable();
+        assert_eq!(actual, vec![50, 99]);
     }
 }

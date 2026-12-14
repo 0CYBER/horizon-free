@@ -546,6 +546,10 @@ pub struct Hub {
     /// Each placed guest's entities gone this tick, where they were last sent (only while the
     /// prediction records).
     entity_gone: Vec<Vec<[f64; 3]>>,
+    /// Placed guest indices collected during `track_entities`, kept between ticks.
+    entity_placed_scratch: Vec<usize>,
+    /// Placed guests' `EntityState`s built during `track_entities`, kept between ticks.
+    guest_entity_states_scratch: Vec<EntityState>,
     /// Server mods' commands, a root in the commands report's format, sent
     /// after vanilla's; the key the game last set them for.
     mod_commands: (serde_json::Value, Option<u64>),
@@ -948,6 +952,8 @@ impl Hub {
             synced: Vec::new(),
             entity_out: Vec::new(),
             entity_gone: Vec::new(),
+            entity_placed_scratch: Vec::new(),
+            guest_entity_states_scratch: Vec::new(),
             mod_commands: (serde_json::Value::Null, None),
             selector_tokens: Vec::new(),
             native_menu_events: Vec::new(),
@@ -4140,51 +4146,52 @@ impl Hub {
 
     /// All entities as one client sees them: the world's and the other players.
     pub(in crate::lan) fn track_entities(&mut self, ctx: &mut TickCtx) {
-        let mut all: Vec<EntityState> = Vec::with_capacity(ctx.entities.len() + self.guests.len());
         let modified_particles =
             mod_api::__private::listened(mod_api::HookId::EffectParticleModification);
-        let placed: Vec<usize> = (0..self.guests.len())
-            .filter(|&i| self.here(&self.guests[i]) && self.guests[i].body_present())
-            .collect();
-        let guest_states: Vec<_> = placed
-            .into_iter()
-            .map(|i| {
-                let equipment = self.guest_equipment(i);
-                let g = &self.guests[i];
-                let mut state = self.player_state(
-                    g.entity_id,
-                    g.uuid,
-                    g.position,
-                    (g.yaw, g.pitch, g.head_yaw),
-                    g.on_ground,
-                    (g.sneaking, g.sprinting, g.sleeping),
-                    guest_body(g),
-                    g.living_flags,
-                    g.bed,
-                    g.info.model_customisation,
-                    g.info.main_hand,
-                    g.health,
-                    equipment,
-                    g.motion
-                        .as_ref()
-                        .map(|m| super::attributes::syncable(&m.attributes))
-                        .unwrap_or_default(),
-                    self.player_effect_meta(g, modified_particles),
-                );
-                state.spectator = g.spectator();
-                state.watching = g.watching;
-                state.hidden = self.tracker_hidden(g.uuid);
-                stuck_meta(&mut state.meta, &mut state.defaults, g.stuck);
-                frozen_meta(&mut state, g.motion.as_ref().map_or(0, |m| m.ticks_frozen));
-                // Entity.getDeltaMovement: the server copy's, which a glide sends.
-                if let Some(v) = g.motion.as_ref().map(|m| m.velocity) {
-                    state.velocity = [v.x, v.y, v.z];
-                }
-                shoulder_meta(&mut state, g.shoulders);
-                state
-            })
-            .collect();
-        all.extend(guest_states);
+        let mut placed = std::mem::take(&mut self.entity_placed_scratch);
+        placed.clear();
+        placed.extend(
+            (0..self.guests.len())
+                .filter(|&i| self.here(&self.guests[i]) && self.guests[i].body_present()),
+        );
+        let mut all = std::mem::take(&mut self.guest_entity_states_scratch);
+        all.clear();
+        for &i in &placed {
+            let equipment = self.guest_equipment(i);
+            let g = &self.guests[i];
+            let mut state = self.player_state(
+                g.entity_id,
+                g.uuid,
+                g.position,
+                (g.yaw, g.pitch, g.head_yaw),
+                g.on_ground,
+                (g.sneaking, g.sprinting, g.sleeping),
+                guest_body(g),
+                g.living_flags,
+                g.bed,
+                g.info.model_customisation,
+                g.info.main_hand,
+                g.health,
+                equipment,
+                g.motion
+                    .as_ref()
+                    .map(|m| super::attributes::syncable(&m.attributes))
+                    .unwrap_or_default(),
+                self.player_effect_meta(g, modified_particles),
+            );
+            state.spectator = g.spectator();
+            state.watching = g.watching;
+            state.hidden = self.tracker_hidden(g.uuid);
+            stuck_meta(&mut state.meta, &mut state.defaults, g.stuck);
+            frozen_meta(&mut state, g.motion.as_ref().map_or(0, |m| m.ticks_frozen));
+            // Entity.getDeltaMovement: the server copy's, which a glide sends.
+            if let Some(v) = g.motion.as_ref().map(|m| m.velocity) {
+                state.velocity = [v.x, v.y, v.z];
+            }
+            shoulder_meta(&mut state, g.shoulders);
+            all.push(state);
+        }
+        self.entity_placed_scratch = placed;
         let mut entities: Vec<&EntityState> = all.iter().chain(ctx.entities).collect();
         // ChunkMap.tick: the level's entities, once for all its players.
         let mut level = self
@@ -4250,6 +4257,7 @@ impl Hub {
         });
         self.entity_gone = gone;
         self.entity_out = outs;
+        self.guest_entity_states_scratch = all;
         self.send_view_entities(views);
         self.entities.insert(self.config.dimension.clone(), level);
     }
