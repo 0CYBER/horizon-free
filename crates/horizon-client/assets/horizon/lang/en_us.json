@@ -325,6 +325,7 @@
   "horizon.agent.copy_details": "Copy Connection Details",
   "horizon.multiplayer.join": "Join",
   "horizon.multiplayer.cancel_reconnecting": "Cancel Reconnecting",
+  "horizon.multiplayer.reconnecting": "Reconnecting in %s s (attempt %s of %s)",
   "horizon.multiplayer.join_friend": "Join a Friend",
   "horizon.multiplayer.invite_code": "Invite Code",
   "horizon.multiplayer.relay": "Relay (optional)",

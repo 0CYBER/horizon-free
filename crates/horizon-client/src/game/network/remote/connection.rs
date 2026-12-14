@@ -169,7 +169,7 @@ impl Game<'_> {
         realm: bool,
         server_name: Option<&str>,
     ) -> Result<()> {
-        self.realm_session = realm;
+        self.last_server.realm = realm;
         // A new connection starts with no menu: a snapshot detached on a
         // previous one has nothing to serve here.
         self.mod_screen_detached_menu = None;
@@ -229,7 +229,7 @@ impl Game<'_> {
                 item_data.clone(),
             ),
             None => {
-                self.extras_connecting(address, name, lan);
+                self.last_server.connecting(address, name, lan);
                 match cookies {
                     Some(cookies) => Session::connect_transferred(
                         address,
@@ -530,7 +530,7 @@ impl Game<'_> {
     }
     /// Prepare a client session and remote state to receive packets from a studio replay.
     pub(super) fn init_remote_for_replay_body(&mut self) -> Result<()> {
-        self.realm_session = false;
+        self.last_server.realm = false;
         self.reset_tutorial();
         self.perf.world_opening();
         self.world_biomes = None;
@@ -861,7 +861,7 @@ impl Game<'_> {
         self.finish_perf();
         if reason.is_none() {
             // Leaving on purpose: nothing for auto-reconnect to retry.
-            self.extras_left();
+            self.last_server.left();
         }
         self.clear_waypoints();
         self.hud_disconnected();
@@ -981,7 +981,7 @@ impl Game<'_> {
             return Ok(());
         }
         // `getCurrentServer().isRealm()`: the connection came from Realms.
-        let realm = !single_player && self.realm_session;
+        let realm = !single_player && self.last_server.realm;
         title.mode = match reason {
             // `ClientCommonPacketListenerImpl.createDisconnectScreen`.
             Some(reason) => horizon_client::title::Mode::Multiplayer(

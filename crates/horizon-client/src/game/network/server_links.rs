@@ -167,9 +167,9 @@ impl Game<'_> {
         // PacketListener.fillCrashReport, then fillListenerSpecificCrashDetails.
         let server_type = if self.integrated.is_some() {
             "<none>"
-        } else if self.realm_session {
+        } else if self.last_server.realm {
             "REALM"
-        } else if self.server_is_lan() {
+        } else if self.last_server.lan() {
             "LAN"
         } else {
             "OTHER"

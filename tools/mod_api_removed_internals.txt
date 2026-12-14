@@ -93,6 +93,18 @@ horizon_client_render::sprites::Sprites::decode_file  kind=method  #20091
 horizon_client_render::sprites::Sprites::decode_file_data  kind=method  #20091
 horizon_client_render::mesher::mod_geometry::Renderer  kind=struct  #19713
 horizon_client::game::native_hooks::Game<'_>::screen_menu  kind=method  #20038
+horizon_client::game::Game<'_>::realm_session  #15378
+horizon_client::game::extras::ExtrasState::reconnect  #15378
+horizon_client::game::extras::reconnect::Game<'_>::extras_connecting  #15378
+horizon_client::game::extras::reconnect::Game<'_>::extras_joined  #15378
+horizon_client::game::extras::reconnect::Game<'_>::extras_left  #15378
+horizon_client::game::extras::reconnect::Game<'_>::extras_retry  #15378
+horizon_client::game::extras::reconnect::Game<'_>::offer_reconnect  #15378
+horizon_client::game::extras::reconnect::Game<'_>::reconnect_after  #15378
+horizon_client::game::extras::reconnect::Game<'_>::server_address  #15378
+horizon_client::game::extras::reconnect::Game<'_>::server_is_lan  #15378
+horizon_client_lib::reconnect::Retry  #15378
+horizon_client_lib::reconnect::Tracker  #15378
 horizon_client::game::pad::Pads::player_replaced  #21747
 horizon_client::game::pad::Pads::health  kind=field  #21747
 horizon_client_input::gamepad::HealthWatch  kind=struct  #21747

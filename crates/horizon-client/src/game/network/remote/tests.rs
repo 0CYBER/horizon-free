@@ -6131,7 +6131,7 @@ fn leaving_a_realm_returns_to_realms_and_a_server_to_its_list() {
         for (realm, reason) in [(true, None), (false, None), (true, lost()), (false, lost())] {
             let (client, _server) = horizon_protocol::connection::Pipe::pair();
             game.connect_local(client, "realm-leave-test").unwrap();
-            game.realm_session = realm;
+            game.last_server.realm = realm;
             let kicked = reason.is_some();
             game.leave_server(reason).unwrap();
             let mode = &game.title.as_ref().expect("the title screen").mode;

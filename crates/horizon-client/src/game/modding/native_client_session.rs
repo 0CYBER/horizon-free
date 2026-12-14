@@ -808,7 +808,7 @@ pub(super) mod tests {
             assert_eq!(game.client_session().client_frame_stats(), None);
             game.remote = None;
             // A reconnect target must not be mistaken for the current session.
-            game.extras_connecting("stale.example:25565", "OldPlayer", false);
+            game.last_server.connecting("stale.example:25565", "OldPlayer", false);
             assert_eq!(game.client_session().client_server(), None);
         });
     }
