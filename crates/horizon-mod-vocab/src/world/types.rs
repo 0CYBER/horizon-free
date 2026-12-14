@@ -1851,6 +1851,28 @@ pub trait LevelWriteHost: LevelTicksHost + LevelRandomHost {
     fn level_event(&mut self, _id: i32, _pos: [i32; 3], _data: i32) -> bool {
         unimplemented!("LevelWriteHost::level_event")
     }
+    /// Tell the neighbours of `pos` that a block changed there, as `LevelRef::update_neighbors`
+    /// does from a server hook: `Neighbours` (`Level.updateNeighborsAt`),
+    /// `NeighboursExcept(direction)` (`updateNeighborsAtExceptFromFacing`: a diode's front) or
+    /// `OutputSignal` (`updateNeighbourForOutputSignal`). `source` is the state whose block
+    /// vanilla passes as the one that changed. The updates run inside this write, in order with
+    /// its own, so a part's `tick_block` can do what `DiodeBlock.updateNeighborsInFront` does.
+    /// False, with nothing done, off an authoritative server, for a position that is not loaded,
+    /// or for an invalid `source`.
+    fn update_neighbors(
+        &mut self,
+        _pos: [i32; 3],
+        _source: BlockState,
+        _update: crate::NeighbourUpdate,
+    ) -> bool {
+        unimplemented!("LevelWriteHost::update_neighbors")
+    }
+    /// Tell the block at `pos` that `source`'s block beside it changed (`Level.neighborChanged`),
+    /// as `LevelRef::neighbor_changed` does: a diode tells the block in front of it this before
+    /// updating that block's neighbours. False as for `update_neighbors`.
+    fn neighbor_changed(&mut self, _pos: [i32; 3], _source: BlockState) -> bool {
+        unimplemented!("LevelWriteHost::neighbor_changed")
+    }
 }
 
 /// Search parameters for `LevelRef::find_nearest_structure`.

@@ -749,6 +749,21 @@ pub trait LevelAccess: BlockEntityNeighbors {
         _handled: &mut bool,
     ) {
     }
+    /// `BlockBehaviour.onPlace` from `LevelChunk.setBlockState` on a server, before the placed
+    /// block's own `onPlace` runs. The level may change blocks (`Behaviours::set_block` with
+    /// `ticks`); setting `handled` skips the block's own `onPlace`. A level that changed the block
+    /// without setting `handled` must put the block's state as it is now in `state`: the block's
+    /// own `onPlace` then runs only if it is still the placed block. The default does nothing.
+    fn before_on_place(
+        &mut self,
+        _ticks: &mut Ticks,
+        _pos: BlockPos,
+        _state: &mut BlockStateId,
+        _old: BlockStateId,
+        _moved: bool,
+        _handled: &mut bool,
+    ) {
+    }
     /// `BlockState.tick` from `ServerLevel.tickBlock` (a due scheduled tick
     /// whose block is still there), before the block handles it. The level
     /// may change the block (`Behaviours::set_block` with `ticks`); setting

@@ -2432,6 +2432,74 @@ pub(super) mod tests {
         });
     }
 
+    /// `tick_block`'s host updates neighbours as `Level.updateNeighborsAt` and its kin do, and
+    /// tells one block of a change (`Level.neighborChanged`), inside the tick's write; a block
+    /// part's `on_place` runs where `onPlace` does and may write and handle it (#21398). TNT
+    /// shows each: it primes (and leaves) on a neighbour update while powered, and on placement
+    /// beside power unless the part handles that.
+    #[test]
+    #[ignore = "daily"]
+    fn the_tick_host_updates_neighbours_and_a_part_handles_on_place() {
+        use mod_platform::__private::part_tests::{
+            on_places, tick_neighbours_and_on_place_game_thread, tick_writes,
+        };
+
+        tick_neighbours_and_on_place_game_thread();
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let registry = game.pack.assets.registry;
+            let state = |name: &str| registry.default_state(name).unwrap();
+            for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+                let mut chunk = horizon_client::chunk::Chunk::empty(x, z);
+                chunk.lit = true;
+                game.world.chunks.insert((x, z), std::sync::Arc::new(chunk));
+            }
+            game.block_ticks
+                .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
+                .unwrap();
+            // Put down without telling anyone: glass, the redstone block two east of it, and TNT
+            // east of and south of the redstone block, powered and not yet primed.
+            let (glass, power, east, south) = ([4, 64, 5], [6, 64, 5], [7, 64, 5], [6, 64, 6]);
+            for (pos, name) in [
+                (glass, "minecraft:glass"),
+                (power, "minecraft:redstone_block"),
+                (east, "minecraft:tnt"),
+                (south, "minecraft:tnt"),
+            ] {
+                game.world.set(pos[0], pos[1], pos[2], state(name)).unwrap();
+            }
+            let at = |p: [i32; 3]| horizon_core::position::BlockPos::new(p[0], p[1], p[2]);
+            let block = |game: &mut super::super::Game<'_>, p: [i32; 3]| {
+                let id = game.world.block(p[0], p[1], p[2]);
+                registry.state(id).unwrap().name.clone()
+            };
+            let tick_glass = |game: &mut super::super::Game<'_>| {
+                game.with_level(|b, level, ticks| b.schedule_tick(level, ticks, at(glass), 1));
+                game.world.game_time += 1;
+                game.tick_scheduled().unwrap();
+            };
+            // First tick: the redstone block's neighbours but its south side. The east TNT
+            // primes and goes; the south one is not told.
+            tick_glass(game);
+            assert_eq!(tick_writes(), [true]);
+            assert_eq!(&*block(game, east), "minecraft:air");
+            assert_eq!(&*block(game, south), "minecraft:tnt");
+            // Second tick: the south TNT alone is told, and primes.
+            tick_glass(game);
+            assert_eq!(tick_writes(), [true]);
+            assert_eq!(&*block(game, south), "minecraft:air");
+
+            // TNT set on the redstone block: its part is told where it landed, writes stone on
+            // top of it and handles the placement, so the TNT doesn't prime.
+            let dimension = game.dim.id().to_owned();
+            let top = [6, 65, 5];
+            assert!(game.native_set_block(&dimension, top, state("minecraft:tnt"), 3));
+            assert_eq!(on_places(), [(top, false)]);
+            assert_eq!(&*block(game, top), "minecraft:tnt");
+            assert_eq!(&*block(game, [6, 66, 5]), "minecraft:stone");
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn a_level_handle_reads_redstone_through_should_check_weak_power() {

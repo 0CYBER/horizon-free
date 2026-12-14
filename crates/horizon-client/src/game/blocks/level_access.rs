@@ -591,6 +591,36 @@ impl LevelAccess for GameLevel<'_> {
             }
         }
     }
+    fn before_on_place(
+        &mut self,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+        state: &mut BlockStateId,
+        old: BlockStateId,
+        moved: bool,
+        handled: &mut bool,
+    ) {
+        if self.native_authoritative
+            && api_values::block_state::block_listens(mod_api::HookId::OnPlace, *state)
+        {
+            // Any block the hook writes moves the world's revision on.
+            let revision = self.world.revision;
+            self.native_on_place(
+                ticks,
+                native_hooks::OnPlaceCall {
+                    dimension: self.dimension,
+                    pos,
+                    state: *state,
+                    old,
+                    moved,
+                    handled,
+                },
+            );
+            if !*handled && self.world.revision != revision {
+                *state = self.block_state(pos);
+            }
+        }
+    }
     fn before_tick_block(
         &mut self,
         ticks: &mut Ticks,

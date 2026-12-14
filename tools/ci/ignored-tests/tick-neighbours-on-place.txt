@@ -1,0 +1,2 @@
+# tick_neighbours_on_place: tick_block's host updates neighbours and a part handles on_place; needs the prepared resources.
+horizon-client game::native_entity_refs::tests::the_tick_host_updates_neighbours_and_a_part_handles_on_place lib daily resources

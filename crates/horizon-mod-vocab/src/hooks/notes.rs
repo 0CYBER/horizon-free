@@ -3044,7 +3044,11 @@ registration path.
   `level.update_neighbors(host, pos, state, NeighbourUpdate::Neighbours)` makes the blocks around it read it again
   (`Level.updateNeighborsAt`; a block that powers what it is attached to, as a lever does, also updates there). A
   diode's front takes `level.neighbor_changed(host, front, state)` then `NeighbourUpdate::NeighboursExcept(facing)`
-  (`DiodeBlock.updateNeighborsInFront`). Both act on the level in place and are refused elsewhere.
+  (`DiodeBlock.updateNeighborsInFront`). Both act on the level in place and are refused elsewhere. Inside a
+  part's `tick_block`, where there is no `ServerHost`, the tick's own host does the same: `level.update_neighbors(pos,
+  state, update)` and `level.neighbor_changed(front, state)` on the `LevelWriteHost`, run in order with the tick's
+  writes. A block's `on_place` part runs where `BlockBehaviour.onPlace` does, with the same write host: recompute
+  from the neighbours, schedule the first tick, and return `Flow::Cancel` to skip the template's own `onPlace`.
 
 - Item behaviour, on the server for every player: `hurt_enemy` hears a player's hit land on a mob with the
   held stack, `inventory_tick` runs each tick, on the `ItemPart`s of every stack a player carries (armour and off hand included), and
