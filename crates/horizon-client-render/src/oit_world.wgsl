@@ -54,13 +54,9 @@ fn oit_terrain_alpha(in: OitAlphaWire) -> f32 {
     if alpha < OIT_ALPHA_CUTOUT { discard; }
     return alpha;
 }
-// Stage 1: (-nearest, furthest, nearest device depth, nearest opaque device
-// depth), combined by max blending.
-@fragment fn fs_oit_bounds(in: OitAlphaWire) -> @location(0) vec4<f32> {
-    let alpha = oit_terrain_alpha(in);
-    let linear = oit_linear_depth(in.clip.z);
-    let opaque = select(0.0, in.clip.z, alpha > OIT_FULLY_OPAQUE_ALPHA);
-    return vec4(-linear, linear, in.clip.z, opaque);
+// Stage 1: signed far/opaque depth and nearest depth, combined by max blending.
+@fragment fn fs_oit_bounds(in: OitAlphaWire) -> @location(0) vec2<f32> {
+    return oit_encode_bounds(oit_terrain_alpha(in), in.clip.z);
 }
 // Stage 2.
 @fragment fn fs_oit_transmittance(in: OitAlphaWire) -> OitCoefficients {
@@ -100,8 +96,8 @@ struct OitFragment {
     // pass: Metal's `position.z` can differ from the rasterizer's depth by an ulp, which dropped
     // random pixels of an opaque body. A few ulps farther (a positive float's bits minus one is
     // the next smaller value) keeps it, and culls anything behind it by a visible distance.
-    if b.a <= 0.0 { discard; }
-    return bitcast<f32>(bitcast<u32>(b.a) - 4u);
+    if b.r <= 0.0 { discard; }
+    return bitcast<f32>(bitcast<u32>(b.r) - 4u);
 }
 // The sum over the world, renormalized to the coverage the transform gives.
 @fragment fn fs_oit_composite(@builtin(position) pos: vec4<f32>) -> OitFragment {
@@ -131,5 +127,5 @@ struct OitFragment {
     // Additive surfaces add light but no coverage.
     if coverage < 0.00001 && dot(accumulated.rgb, vec3(1.0)) < 0.00001 { discard; }
     let scale = select(1.0, coverage / accumulated.a, accumulated.a > 0.00001);
-    return OitFragment(vec4(accumulated.rgb * scale, coverage), textureLoad(oit_bounds, p, 0).b);
+    return OitFragment(vec4(accumulated.rgb * scale, coverage), textureLoad(oit_bounds, p, 0).g);
 }

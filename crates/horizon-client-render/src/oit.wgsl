@@ -38,15 +38,28 @@ fn oit_transmittance(absorbance: f32) -> f32 {
     return clamp(exp(-absorbance), 0.0001, 1.0);
 }
 
+// Reversed Z, max blending in RG32F. G is the nearest device depth.
+// R is negative for a translucent surface: max then selects the farthest.
+// A fully opaque surface instead writes positive Z, beating every negative
+// value. The nearest opaque surface wins, exactly the clamp of the far
+// bound to that surface. Zero (the far plane) needs no cull in either case.
+// Keep both in device space: sign and abs lose no depth bits.
+fn oit_encode_bounds(alpha: f32, z: f32) -> vec2<f32> {
+    return vec2(select(-z, z, alpha > OIT_FULLY_OPAQUE_ALPHA), z);
+}
+
 // Where a fragment sits in its pixel's depth range, 0 to 1. The last
 // OIT_LOW_PRECISION_BINS bins stretch over whatever is past the first ten
 // blocks, so a thin pane near the eye keeps its resolution in a deep range.
 fn oit_normalize_depth(device_depth: f32, pixel: vec2<f32>) -> f32 {
     let bounds = textureLoad(oit_bounds, vec2<i32>(pixel), 0);
-    let nearest = -bounds.r;
-    // Clamp the far bound to the nearest opaque see-through fragment inline
-    // instead of copying `bounds` into a second full-screen Rgba32Float target.
-    let furthest = select(bounds.g, min(bounds.g, oit_linear_depth(bounds.a)), bounds.a > 0.0);
+    // Nearest (usually the only layer), or a pixel with no accepted
+    // bounds: the numerator below is clamped to zero in either case.
+    if device_depth >= bounds.g {
+        return 0.0;
+    }
+    let nearest = oit_linear_depth(bounds.g);
+    let furthest = oit_linear_depth(abs(bounds.r));
     let linear = oit_linear_depth(device_depth);
     let range = max(furthest - nearest, 0.0001);
     let within = clamp(linear - nearest, 0.0, range);
@@ -199,11 +212,9 @@ fn oit_sample_transmittance(pixel: vec2<i32>, depth: f32, current: f32) -> f32 {
 // `sampleColorForAccumulation`). `color` is the classic result, fogged:
 // weighting a fogged colour equals fogging the weighted one, since the fog
 // is a mix and vanilla premultiplies the fog colour by the same alpha.
-fn oit_bounds_fragment(alpha: f32, clip: vec4<f32>) -> vec4<f32> {
+fn oit_bounds_fragment(alpha: f32, clip: vec4<f32>) -> vec2<f32> {
     if alpha < 0.01 { discard; }
-    let linear = oit_linear_depth(clip.z);
-    let opaque = select(0.0, clip.z, alpha > OIT_FULLY_OPAQUE_ALPHA);
-    return vec4(-linear, linear, clip.z, opaque);
+    return oit_encode_bounds(alpha, clip.z);
 }
 fn oit_transmittance_fragment(alpha: f32, clip: vec4<f32>) -> OitCoefficients {
     return oit_add_transmittance(1.0 - alpha, clip.z, clip.xy);

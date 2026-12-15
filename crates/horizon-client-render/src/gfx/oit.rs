@@ -8,14 +8,14 @@
 use super::oit_features::Features;
 use glam::Mat4;
 
-/// The depth bounds' clear: `LevelRenderer.DEPTH_BOUNDS_CLEAR_COLOR`.
+/// Max-blend identities for the signed far/opaque depth and the nearest depth.
 const BOUNDS_CLEAR: wgpu::Color = wgpu::Color {
     r: -(f32::MAX as f64),
     g: 0.0,
     b: 0.0,
     a: 0.0,
 };
-const BOUNDS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba32Float;
+pub(super) const BOUNDS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg32Float;
 const COEFFICIENT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// The shader's bind group: `terrain.wgsl` holds groups 0 and 1.
 const GROUP: u32 = 2;
@@ -31,7 +31,7 @@ pub enum Stage {
 /// What the device must support: max blending on 32-bit float targets.
 ///
 /// `FLOAT32_BLENDABLE` is a Vulkan/WebGPU feature. wgpu's Metal adapter reports
-/// it, but Metal's physical format features refuse blending on `Rgba32Float`.
+/// it even where the original `Rgba32Float` bounds were not blendable.
 /// Our device requests `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES`, so
 /// `create_render_pipeline` validates blend state against those physical
 /// features and rejects OIT's depth-bounds pipeline at world load. Ask the
@@ -39,7 +39,12 @@ pub enum Stage {
 pub fn features(adapter: &wgpu::Adapter) -> wgpu::Features {
     features_for(
         adapter.features(),
-        adapter.get_texture_format_features(BOUNDS_FORMAT).flags,
+        // Keep the previous eligibility gate: a narrower attachment must not
+        // turn OIT on for an adapter where the user was on the fallback path.
+        adapter.get_texture_format_features(BOUNDS_FORMAT).flags
+            & adapter
+                .get_texture_format_features(wgpu::TextureFormat::Rgba32Float)
+                .flags,
     )
 }
 
@@ -1138,6 +1143,47 @@ mod tests {
                 module.entry_points.iter().any(|e| e.name == *entry),
                 "{entry}"
             );
+        }
+    }
+
+    #[test]
+    fn signed_depth_bounds_preserve_the_clamped_interval_and_opaque_depth() {
+        // The reference is the RGBA32F reduction: -nearest and farthest
+        // linear distances, nearest device depth, and nearest opaque depth.
+        // Exercise ties, both endpoints and every order/opacity combination.
+        let projection = super::super::world_projection(70.0, 16.0 / 9.0, 512.0);
+        let [x, y] = projection_terms(&projection);
+        let linear = |d: f32| y / (d + x);
+        let depths = [0.0_f32, 1e-6, 0.001, 0.5, 0.5_f32.next_up(), 1.0];
+        for a in depths {
+            for b in depths {
+                for c in depths {
+                    for mask in 0..8 {
+                        let mut old = [-f32::MAX, 0.0, 0.0, 0.0];
+                        let mut pair = [BOUNDS_CLEAR.r as f32, BOUNDS_CLEAR.g as f32];
+                        for (i, z) in [a, b, c].into_iter().enumerate() {
+                            let opaque = mask & (1 << i) != 0;
+                            old[0] = old[0].max(-linear(z));
+                            old[1] = old[1].max(linear(z));
+                            old[2] = old[2].max(z);
+                            if opaque {
+                                old[3] = old[3].max(z);
+                            }
+                            pair[0] = pair[0].max(if opaque { z } else { -z });
+                            pair[1] = pair[1].max(z);
+                        }
+                        let far = if old[3] > 0.0 {
+                            old[1].min(linear(old[3]))
+                        } else {
+                            old[1]
+                        };
+                        assert_eq!(linear(pair[1]), -old[0]);
+                        assert_eq!(linear(pair[0].abs()), far);
+                        assert_eq!(pair[1], old[2]);
+                        assert_eq!(pair[0].max(0.0), old[3]);
+                    }
+                }
+            }
         }
     }
 

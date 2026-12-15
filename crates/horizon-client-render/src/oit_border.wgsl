@@ -1,7 +1,7 @@
 // Improved transparency's stages for the world border (`OIT_WORLD_BORDER`:
 // `world_border.fsh` with `OIT_ADDITIVE`), appended to border.wgsl after
 // oit.wgsl.
-@fragment fn fs_oit_border_bounds(in: Out) -> @location(0) vec4<f32> {
+@fragment fn fs_oit_border_bounds(in: Out) -> @location(0) vec2<f32> {
     return oit_bounds_fragment(border_color(in).a, in.clip);
 }
 @fragment fn fs_oit_border_transmittance(in: Out) -> OitCoefficients {
