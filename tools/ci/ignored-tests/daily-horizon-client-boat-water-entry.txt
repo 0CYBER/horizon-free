@@ -1,0 +1,2 @@
+# Boat land->water float regression using prepared vanilla resources.
+horizon-client game::lan_vehicles::controller_tests::a_guest_boat_paddled_from_land_into_water_floats lib daily resources

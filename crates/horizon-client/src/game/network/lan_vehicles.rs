@@ -800,7 +800,14 @@ impl Game<'_> {
         };
         self.boats.update(i, |b| {
             b.previous = old;
-            b.velocity = target.subtract(old);
+            // A player-driven boat keeps no delta movement on the server:
+            // `AbstractBoat.tick`'s non-authoritative branch zeroes it every
+            // tick and `vehicle.move(PLAYER, …)` restitutes from that zero.
+            // Storing the client's displacement here instead would broadcast
+            // it as `SetEntityMotion` (the tracker's velocity), and the
+            // `floatBoat` snap displacement on land→water entry then plunges
+            // the driver's boat under water, where it sticks.
+            b.velocity = Vec3::ZERO;
             b.position = target;
             b.previous_yaw = b.yaw;
             b.yaw = p.yaw;
@@ -1590,6 +1597,16 @@ mod controller_tests {
             "the driver moves the boat: {:?}",
             game.boats[0].position
         );
+        // The server boat keeps no motion (vanilla `AbstractBoat.tick`'s
+        // non-authoritative branch zeroes it): the tracker broadcasts this
+        // velocity, so storing the client's displacement would feed the
+        // `floatBoat` snap displacement back to the driver on land→water
+        // entry and plunge the boat under water, where it sticks.
+        assert_eq!(
+            game.boats[0].velocity,
+            Vec3::ZERO,
+            "no displacement stored as the boat's motion"
+        );
         // `ServerPlayer.getKnownMovement` of the second seat: it does not
         // drive the boat, so it takes the vehicle's (`Entity.getKnownSpeed`)
         // — the move the driver's client sent. A rider sends no position of
@@ -1601,6 +1618,28 @@ mod controller_tests {
         assert!(
             (x - 0.3).abs() < 1.0e-9 && y == 0.0 && z == 0.0,
             "the second seat's charge carries the boat's move: {seen:?}"
+        );
+        // A snap-like vertical displacement (the `floatBoat` snap on
+        // land→water entry) is accepted as a position but likewise leaves
+        // the server boat with no motion to broadcast.
+        game.guest_move_vehicle(
+            3,
+            &play::MoveVehicleRequest {
+                position: [start.x + 0.6, start.y + 0.5, start.z],
+                yaw: 0.0,
+                pitch: 0.0,
+                on_ground: false,
+            },
+        );
+        assert_eq!(
+            game.boats[0].position.y,
+            start.y + 0.5,
+            "the vertical move is accepted"
+        );
+        assert_eq!(
+            game.boats[0].velocity,
+            Vec3::ZERO,
+            "a snap-like vertical displacement is not stored either"
         );
         // handleMoveVehicle's `vehicle.move` runs AbstractBoat.checkFallDamage:
         // a boat that lands on the ground (a fall loaded from its save, here)
@@ -1645,6 +1684,151 @@ mod controller_tests {
             game.boats[0].fall_distance, 0.0,
             "a cobweb resets the fall of a boat its guest drives"
         );
+    }
+
+    /// The SMP land→water sink (#23894): the driver's client ticks its boat,
+    /// sends each new place with `guest_move_vehicle`, and applies the
+    /// server boat's velocity whenever the tracker would broadcast it (only
+    /// changes are sent). Paddling off the stone shore into the water must
+    /// float at the surface, never go under: with the displacement stored
+    /// as motion, the `floatBoat` snap displacement comes back as a
+    /// downward velocity and the boat plunges in and sticks on the seabed.
+    #[test]
+    #[ignore = "daily"]
+    fn a_guest_boat_paddled_from_land_into_water_floats() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let settings = Settings::default();
+        let loaded = load_resources(
+            horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+            Vec::new(),
+            None,
+            &root,
+            &settings,
+            std::time::Instant::now(),
+            false,
+            crate::game::execution_role::ExecutionRole::IntegratedServer,
+            &Progress::new(),
+            &mut |_, _| unreachable!(),
+        )
+        .unwrap();
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.resources = root.clone();
+        options.game_dir = Some(
+            std::env::temp_dir().join(format!("horizon-boat-loop-unit-{}", std::process::id())),
+        );
+        options.execution_role = crate::game::execution_role::ExecutionRole::IntegratedServer;
+        let mut game = Game::new(
+            &loaded.resources,
+            loaded.pack,
+            loaded.gui.unwrap(),
+            options,
+            settings,
+            Audio::silent(&horizon_assets::resource_source::ResourceSource::directory(
+                root.clone(),
+            )),
+            None,
+        )
+        .unwrap();
+        game.build_registries();
+        game.set_allow_commands(true);
+        let registry = &game.pack.assets.registry;
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let water = registry.default_state("minecraft:water").unwrap();
+        for cz in 0..3 {
+            game.world.chunks.insert(
+                (0, cz),
+                Arc::new(horizon_client::chunk::Chunk::empty(0, cz)),
+            );
+        }
+        // Stone shore with its top at 200 for z < 8, then seabed top at 199
+        // under one water block (surface at 199 + 8/9).
+        for x in 0..10 {
+            for z in 0..40 {
+                if z < 8 {
+                    game.world.set(x, 199, z, stone).unwrap();
+                } else {
+                    game.world.set(x, 198, z, stone).unwrap();
+                    game.world.set(x, 199, z, water).unwrap();
+                }
+            }
+        }
+        let start = Vec3::new(4.5, 200.0, 4.5);
+        game.boats.push(crate::game::boats::Boat::new(
+            7,
+            "oak".into(),
+            start,
+            0.0,
+        ));
+        game.lan_host(
+            super::super::lan::LanSettings {
+                port: 0,
+                guest_commands: true,
+                force_game_mode: false,
+            },
+            NetConfig {
+                announce: false,
+                ..NetConfig::loopback(0, "boat-loop-test".into(), 3)
+            },
+            HubConfig {
+                default_game_mode: 0,
+                guest_commands: true,
+                force_game_mode: false,
+                hardcore: false,
+                view_distance: 2,
+                simulation_distance: 2,
+                dimension: "minecraft:overworld".into(),
+                allow_flight: false,
+                seed: 0,
+                max_players: 3,
+                integrated: false,
+                levels: Default::default(),
+                level_seeds: Default::default(),
+            },
+        )
+        .unwrap();
+        let mut host = game.lan.take().unwrap();
+        let mut driver = guest(2, 21);
+        (driver.vehicle, driver.vehicle_order) = (Some(7), 1);
+        host.hub.guests.push(driver);
+        game.lan = Some(host);
+        let mut client = crate::game::boats::Boat::new(7, "oak".into(), start, 0.0);
+        client.input = [false, false, true, false];
+        let mut sent = Vec3::ZERO;
+        let mut entered = false;
+        for _ in 0..120 {
+            client = game.tick_boat(client, true);
+            game.guest_move_vehicle(
+                2,
+                &play::MoveVehicleRequest {
+                    position: [client.position.x, client.position.y, client.position.z],
+                    yaw: client.yaw,
+                    pitch: 0.0,
+                    on_ground: client.on_ground,
+                },
+            );
+            let server_velocity = game.boats[0].velocity;
+            if server_velocity != sent {
+                client.velocity = server_velocity;
+                sent = server_velocity;
+            }
+            entered |= client.status == crate::game::boats::Status::InWater;
+            assert!(
+                !entered || client.status != crate::game::boats::Status::UnderWater,
+                "the boat went under water at y={}",
+                client.position.y
+            );
+        }
+        assert_eq!(client.status, crate::game::boats::Status::InWater);
+        // The surface (summed in float as vanilla does) less the depth at
+        // which buoyancy balances gravity: 0.65 × the 0.5625 hull height.
+        let surface = f64::from(199.0_f32 + 8.0 / 9.0);
+        let expected = surface - 0.65 * 0.5625;
+        assert!(
+            (client.position.y - expected).abs() < 0.002,
+            "floating at {}, expected {expected}",
+            client.position.y
+        );
+        assert_eq!(game.boats[0].velocity, Vec3::ZERO);
     }
 
     /// handleMoveVehicle for a horse its guest's client moves: `vehicle.move`
