@@ -126,7 +126,20 @@ impl Paletted {
                 "palette long count disagrees with its bits per entry",
             ));
         }
-        let data = r.fixed_longs(n)?;
+        // `fixed_longs` reads one long at a time through `Reader::i64`;
+        // with the count already validated against what is left, take the
+        // whole run at once and convert it in bulk. Same charge and error.
+        if r.remaining() / 8 < n {
+            return Err(Error::new("fixed long array past the end"));
+        }
+        r.charge(n * 8)?;
+        let bytes = r.bytes(n * 8)?;
+        let data = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|&chunk| i64::from_be_bytes(chunk))
+            .collect();
         Ok(Self {
             bits,
             palette,
