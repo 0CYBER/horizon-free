@@ -3,6 +3,7 @@
 //! powder snow's block-inside effects and freezing. Entity lifecycle, other
 //! block-inside effects and audiovisual event consumers remain separate work.
 mod player_init;
+mod position_observer;
 use crate::{
     Result, assets::Assets, collisions::SceneCollisions, living_attributes::attribute_error,
     world::World,
@@ -23,7 +24,6 @@ use horizon_world::{
     collision_exclusions,
     edge_backoff::{self, EdgeBackoffInput, EdgeBackoffWorld},
     entity_move::{self, CollisionFlags, EntityMoveWorld, MovementHistory, MoverType},
-    entity_obstruction::EntityIdentity,
     ground_support::{GroundState, find_supporting_block},
     living_air::{self, LivingAirWorld},
     living_fall::ImpulseContext,
@@ -43,6 +43,7 @@ use horizon_world::{
     world_movement::MovementRequest,
     worldgen::tags::TagDefinitions,
 };
+pub use position_observer::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
@@ -1132,7 +1133,7 @@ impl MotionWorld<'_, '_, '_> {
     fn context(&self) -> CollisionContext<'static> {
         CollisionContext::for_entity(
             CollisionEntity {
-                identity: EntityIdentity(0),
+                identity: self.entity_identity(),
                 kind: horizon_world::collision_context::EntityContextKind::Player,
                 y: self.player.position.y,
                 descending: self.player.shift_key_down,
@@ -2937,7 +2938,8 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
         self.player.position
     }
     fn set_position(&mut self, p: Vec3) -> Result<()> {
-        self.player.position = p;
+        let from = std::mem::replace(&mut self.player.position, p);
+        position_observer::notify_position_written(from, p, self.player);
         Ok(())
     }
     fn record_movement(&mut self, mover: MoverType, movement: Vec3) -> Result<()> {
@@ -3009,7 +3011,7 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
             &mut self.movement_collisions(),
             &self.player.collision_exclusions,
             MovementRequest {
-                entity: EntityIdentity(0),
+                entity: self.entity_identity(),
                 context: self.context(),
                 bounds,
                 movement,

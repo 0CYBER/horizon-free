@@ -21,7 +21,7 @@ impl MotionWorld<'_, '_, '_> {
             &mut self.movement_collisions(),
             &self.player.collision_exclusions,
             CollisionCheckRequest {
-                entity: EntityIdentity(0),
+                entity: self.entity_identity(),
                 context,
                 bounds,
                 candidate_budget: 1_000_000,
@@ -33,6 +33,7 @@ impl MotionWorld<'_, '_, '_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use horizon_world::entity_obstruction::EntityIdentity;
 
     /// A server's player lands after a 10-block fall in one of two cobwebs side by side, at
     /// x 20 and 21, with a mod's box over the first. The web at 21 still catches it

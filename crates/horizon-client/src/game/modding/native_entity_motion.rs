@@ -132,6 +132,12 @@ impl Game<'_> {
     /// zero. On a client, another entity's is the motion the server last
     /// sent it (`Entity.lerpMotion`). API 379.
     pub(super) fn entity_velocity(&self, entity: EntityRef) -> Option<[f64; 3]> {
+        if let Some((id, write)) = self.native_lifecycle.entity_sections.player_write
+            && id == entity.id()
+            && self.native_lifecycle.epoch() == Some(entity.epoch())
+        {
+            return Some([write.velocity.x, write.velocity.y, write.velocity.z]);
+        }
         let t = self.native_entity_read_target(entity)?;
         if !self.is_logical_server() {
             // The client's copy: its own player's motion, and the motion the
@@ -312,6 +318,12 @@ impl Game<'_> {
     /// Whether the entity stands on a block (`Entity.onGround`). API
     /// 379.
     pub(super) fn entity_on_ground(&self, entity: EntityRef) -> Option<bool> {
+        if let Some((id, write)) = self.native_lifecycle.entity_sections.player_write
+            && id == entity.id()
+            && self.native_lifecycle.epoch() == Some(entity.epoch())
+        {
+            return Some(write.on_ground);
+        }
         let t = self.native_entity_target(entity)?;
         if let Some(p) = self.native_client_player(t) {
             return Some(p.ground.on_ground);

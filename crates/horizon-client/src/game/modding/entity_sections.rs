@@ -95,6 +95,7 @@ pub(super) struct EntitySections {
     /// A projectile row is lent during its individual tick. Position reads during its write
     /// boundary use this value until the row is restored.
     pub(super) write_position: Option<(u32, [f64; 3])>,
+    pub(super) player_write: Option<(u32, horizon_client::motion::PlayerPositionWrite)>,
     /// Projectile ids seen by the current pass; kept to forget rows removed during settlement.
     pub(super) projectile_ids: Vec<u32>,
     /// Projectile ids resident after settlement; kept to avoid a fresh set per pass.
@@ -676,6 +677,38 @@ impl Game<'_> {
         }
         if respawned {
             self.entity_section_forget(self.own_entity_id() as u32);
+        }
+        result
+    }
+
+    /// Record the write-time values while motion borrows the world, then deliver through
+    /// Game so listeners retain all normal host reads, including rotation and dimension.
+    pub(in crate::game) fn with_local_player_section_observer<R>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let Ok(id) = u32::try_from(self.own_entity_id()) else {
+            return f(self);
+        };
+        if id == 0 || self.entity_section_scope().is_none() {
+            return f(self);
+        }
+        let (result, writes) = horizon_client::motion::record_player_writes(|| f(self));
+        for write in writes {
+            let from = [write.from.x, write.from.y, write.from.z];
+            let to = [write.to.x, write.to.y, write.to.z];
+            let sections = &mut self.native_lifecycle.entity_sections;
+            let previous = sections.player_write.replace((id, write));
+            let position = sections.write_position.replace((id, to));
+            let delivered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                self.entity_section_step(id, from, to);
+            }));
+            let sections = &mut self.native_lifecycle.entity_sections;
+            sections.write_position = position;
+            sections.player_write = previous;
+            if let Err(payload) = delivered {
+                std::panic::resume_unwind(payload);
+            }
         }
         result
     }

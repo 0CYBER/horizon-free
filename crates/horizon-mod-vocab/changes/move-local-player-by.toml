@@ -1,0 +1,5 @@
+ids = [
+    "trait:prelude::ClientMotionClientHost",
+    "method:prelude::ClientMotionClientHost::move_local_player_by",
+]
+why = "Additive client host method move_local_player_by(delta: [f64; 3]) -> Result<Option<[f64; 3]>, LevelWriteError> displaces the local player through ordinary collision resolution (Entity.move(MoverType.SELF, delta)), preserving step height, ground, fall, and velocity effects."

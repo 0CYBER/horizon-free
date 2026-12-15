@@ -624,29 +624,28 @@ impl Game<'_> {
         }
     }
 
-    /// `Entity.move(mover, …)` for the local player, pushed by a lid: an
-    /// ordinary move, so the collision scan stops and steps it and its end
-    /// writes the ground state (`Entity.setOnGroundWithMovement`). A lid
-    /// lifting the body off the ground leaves it airborne, and the next tick's
-    /// gravity lands it on the lid instead of a stale ground flag holding it.
+    /// `Entity.move(mover, …)` for the local player pushed by a lid: ordinary move with
+    /// collision/step/ground updates (`Entity.setOnGroundWithMovement`).
     fn shulker_push_player(&mut self, mover: MoverType, movement: Vec3) {
         let entities = self.player_entity_collisions();
-        if let Some(player) = self.player.as_mut() {
-            let _ = MotionWorld {
-                entities: &entities,
-                player,
-                scene: &mut self.world,
-                assets: &self.pack.assets,
-                collision_binding: self.collision,
-                resources: self.motion,
-                health: &self.health_resources,
-                loop_context: &self.loop_context,
-                damage_hooks: &self.damage_hooks,
-                tag_items: Some(world_items!(self)),
-                block_registries: Some(&self.pack.block_registries),
+        self.with_local_player_section_observer(|game| {
+            if let Some(player) = game.player.as_mut() {
+                let _ = MotionWorld {
+                    entities: &entities,
+                    player,
+                    scene: &mut game.world,
+                    assets: &game.pack.assets,
+                    collision_binding: game.collision,
+                    resources: game.motion,
+                    health: &game.health_resources,
+                    loop_context: &game.loop_context,
+                    damage_hooks: &game.damage_hooks,
+                    tag_items: Some(world_items!(game)),
+                    block_registries: Some(&game.pack.block_registries),
+                }
+                .lid_push(mover, movement);
             }
-            .lid_push(mover, movement);
-        }
+        });
     }
 
     fn push_for_piston(
