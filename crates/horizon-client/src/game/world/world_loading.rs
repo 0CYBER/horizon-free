@@ -387,6 +387,9 @@ impl WorldRequest {
         let mut world = Game::world_for_mods(res.facts().air, level.seed);
         world.attachments = save.load_attachments();
         world.shape = shape;
+        world.set_alias(horizon_core::chunk_alias::LevelAlias::new(
+            super::chunk_alias::level_chunk_alias_for(dim.id(), level.seed),
+        ));
         world.generator_type = Some(generator_type);
         world.fast_lava = horizon_world::dimension_type::DimensionFacts::of_level(
             horizon_core::LevelKey::parse(dim.id()).unwrap_or(horizon_core::LevelKey::OVERWORLD),

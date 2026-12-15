@@ -745,8 +745,10 @@ impl Game<'_> {
                 if text(tag.get("id")).as_deref() == Some("minecraft:hopper")
                     && self.data_block_name([p.0, p.1, p.2]) == "minecraft:hopper"
                 {
-                    self.hoppers
-                        .insert(*p, super::machines::HopperState::load(tag));
+                    self.hoppers.insert(
+                        self.world.block_entities.stored(*p),
+                        super::machines::HopperState::load(tag),
+                    );
                 }
             }
         }

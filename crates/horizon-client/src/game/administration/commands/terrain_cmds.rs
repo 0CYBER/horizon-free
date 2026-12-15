@@ -475,7 +475,7 @@ impl Game<'_> {
                         p,
                         entity,
                         &name,
-                        self.world.block_names.get(&key).cloned(),
+                        self.world.block_name(key).cloned(),
                         self.world.block_lock(key),
                     );
                     true

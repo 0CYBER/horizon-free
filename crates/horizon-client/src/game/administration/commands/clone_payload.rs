@@ -113,7 +113,7 @@ impl Game<'_> {
             .unwrap_or_default();
         CloneBlockPayload {
             entity: self.world.block_entities.get(&key).cloned(),
-            name: self.world.block_names.get(&key).cloned(),
+            name: self.world.block_name(key).cloned(),
             pending: self.world.block_entity_extras(key).pending_loot,
             self_id,
             before,
@@ -129,13 +129,10 @@ impl Game<'_> {
         payload: CloneBlockPayload,
         moving: bool,
     ) {
-        let key = (pos[0], pos[1], pos[2]);
+        let key = self.world.block_entities.stored((pos[0], pos[1], pos[2]));
         if let Some(entity) = payload.entity {
             self.world.block_entities.insert(key, entity);
-            match payload.name {
-                Some(name) => self.world.block_names.insert(key, name),
-                None => self.world.block_names.remove(&key),
-            };
+            self.world.set_block_name(key, payload.name);
             self.world.with_chunk_extras(key, |extras| {
                 extras.pending_loot.remove(&key);
                 extras

@@ -433,7 +433,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let client_side = self.level.is_client_side();
         if !client_side && block_changed && self.b.instance_of(old, Class::Comparator) {
             // LevelChunk removes the old ComparatorBlockEntity with its output.
-            self.ticks.comparator_outputs.remove(&pos);
+            let key = self.ticks.stored(pos);
+            self.ticks.comparator_outputs.remove(&key);
         }
         // Both sides remove the entity, but only the server runs preRemoveSideEffects.
         let side_effects =

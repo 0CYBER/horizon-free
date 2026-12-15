@@ -98,17 +98,19 @@ impl HopperState {
 
 impl Game<'_> {
     pub(super) fn hopper_cooldown(&self, pos: Pos) -> i32 {
-        self.hoppers.get(&pos).map_or_else(
-            || {
-                self.world
-                    .chunks
-                    .get(&(pos.0 >> 4, pos.2 >> 4))
-                    .and_then(|c| c.saved.as_deref())
-                    .and_then(|s| s.block_entity_sources.iter().find(|(p, _)| *p == pos))
-                    .map_or(-1, |(_, tag)| HopperState::load(tag).cooldown)
-            },
-            |s| s.cooldown,
-        )
+        self.hoppers
+            .get(&self.world.block_entities.stored(pos))
+            .map_or_else(
+                || {
+                    self.world
+                        .chunks
+                        .get(&(pos.0 >> 4, pos.2 >> 4))
+                        .and_then(|c| c.saved.as_deref())
+                        .and_then(|s| s.block_entity_sources.iter().find(|(p, _)| *p == pos))
+                        .map_or(-1, |(_, tag)| HopperState::load(tag).cooldown)
+                },
+                |s| s.cooldown,
+            )
     }
 }
 
@@ -1083,8 +1085,15 @@ impl Game<'_> {
         }
         if success && was_empty && view.kind == Kind::Hopper {
             let dest = view.parts[0].0;
-            let from_ticked = from_hopper.and_then(|p| self.hoppers.get(&p).map(|h| h.ticked));
-            let state = self.hoppers.entry(dest).or_default();
+            let from_ticked = from_hopper.and_then(|p| {
+                self.hoppers
+                    .get(&self.world.block_entities.stored(p))
+                    .map(|h| h.ticked)
+            });
+            let state = self
+                .hoppers
+                .entry(self.world.block_entities.stored(dest))
+                .or_default();
             if state.cooldown <= 8 {
                 let skip = i32::from(from_ticked.is_some_and(|t| state.ticked >= t));
                 state.cooldown = 8 - skip;
@@ -1240,7 +1249,10 @@ impl Game<'_> {
         // Every hopper keeps its cooldown and the tick it last ticked
         // (`HopperBlockEntity.tickedGameTime`), idle ones too: a hopper that
         // receives an item reads it for its cooldown (8, or 7 once it ticked).
-        let state = self.hoppers.entry(pos).or_default();
+        let state = self
+            .hoppers
+            .entry(self.world.block_entities.stored(pos))
+            .or_default();
         state.cooldown = state.cooldown.wrapping_sub(1);
         state.ticked = time;
         if state.cooldown > 0 {
@@ -1257,7 +1269,7 @@ impl Game<'_> {
                 .name,
         ) == "minecraft:hopper";
         if !hopper {
-            self.hoppers.remove(&pos);
+            self.hoppers.remove(&self.world.block_entities.stored(pos));
             return;
         }
         let state = self.world.block(pos.0, pos.1, pos.2);
@@ -1281,7 +1293,12 @@ impl Game<'_> {
         let Some(view) = c.view(pos, false) else {
             return;
         };
-        if self.hoppers.get(&pos).is_some_and(|h| h.cooldown > 0) || !enabled {
+        if self
+            .hoppers
+            .get(&self.world.block_entities.stored(pos))
+            .is_some_and(|h| h.cooldown > 0)
+            || !enabled
+        {
             return;
         }
         self.native_prepare_hopper_transfer([pos.0, pos.1, pos.2]);
@@ -1295,7 +1312,10 @@ impl Game<'_> {
             changed |= self.hopper_suck(pos, &view);
         }
         if changed {
-            self.hoppers.entry(pos).or_default().cooldown = 8;
+            self.hoppers
+                .entry(self.world.block_entities.stored(pos))
+                .or_default()
+                .cooldown = 8;
             self.container_changed(pos);
         }
     }
@@ -1374,7 +1394,11 @@ impl Game<'_> {
     /// `tryMoveItems(…, () -> addItem(hopper, itemEntity))`; true when the
     /// item entity was taken whole.
     fn hopper_take_item(&mut self, pos: Pos, i: usize) -> bool {
-        if self.hoppers.get(&pos).is_some_and(|h| h.cooldown > 0) {
+        if self
+            .hoppers
+            .get(&self.world.block_entities.stored(pos))
+            .is_some_and(|h| h.cooldown > 0)
+        {
             return false;
         }
         let state = self.world.block(pos.0, pos.1, pos.2);
@@ -1415,7 +1439,10 @@ impl Game<'_> {
             }
         }
         if changed {
-            self.hoppers.entry(pos).or_default().cooldown = 8;
+            self.hoppers
+                .entry(self.world.block_entities.stored(pos))
+                .or_default()
+                .cooldown = 8;
             self.container_changed(pos);
         }
         taken
@@ -2545,8 +2572,10 @@ mod brewing_fuel_transfer_tests {
                 .unwrap();
             game.world.set(x, y, z, hopper).unwrap();
             game.world.set(x, y + 1, z, stone).unwrap();
-            game.hoppers
-                .insert((x, y, z), super::HopperState::default());
+            game.hoppers.insert(
+                game.world.block_entities.stored((x, y, z)),
+                super::HopperState::default(),
+            );
             game.world
                 .block_entities
                 .insert((x, y, z), BlockEntity::Chest(vec![None; 5]));
@@ -2579,7 +2608,10 @@ mod brewing_fuel_transfer_tests {
             .default_state("minecraft:hopper")
             .unwrap();
         game.world.set(pos.0, pos.1, pos.2, hopper).unwrap();
-        game.hoppers.insert(pos, HopperState::default());
+        game.hoppers.insert(
+            game.world.block_entities.stored(pos),
+            HopperState::default(),
+        );
         game.world
             .block_entities
             .insert(pos, BlockEntity::Chest(vec![None; HOPPER_SLOTS]));
@@ -2591,6 +2623,33 @@ mod brewing_fuel_transfer_tests {
         item.ticks = ticks;
         game.dropped.push(item);
         pos
+    }
+
+    /// On an aliased level a hopper keeps one cooldown, reached at any alias: caught at its stored
+    /// position, read and ticked at the alias 4 chunks east, and still one entry.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hopper_keeps_one_cooldown_at_every_alias() {
+        #[derive(Debug)]
+        struct RepeatX4;
+        impl horizon_core::chunk_alias::ChunkAlias for RepeatX4 {
+            fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
+                [cx.rem_euclid(4), cz]
+            }
+        }
+        with_game(|game| {
+            game.world
+                .set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+                    std::sync::Arc::new(RepeatX4),
+                )));
+            let pos = hopper_under_a_resting_item(game, 1);
+            game.hoppers_catch_items(&FxHashMap::from_iter([(2, None)]));
+            let alias = (pos.0 + 64, pos.1, pos.2);
+            assert_eq!(game.hopper_cooldown(alias), 8);
+            game.tick_hopper(alias);
+            assert_eq!(game.hopper_cooldown(pos), 7);
+            assert_eq!(game.hoppers.len(), 1);
+        });
     }
 
     /// An item resting in the bowl that ran its tick without moving is caught
@@ -2836,7 +2895,10 @@ mod brewing_fuel_transfer_tests {
             for ((x, y, z), state) in [(west, west_state), (east, enabled)] {
                 game.world.set(x, y, z, state).unwrap();
                 game.world.set(x, y + 1, z, stone).unwrap();
-                game.hoppers.insert((x, y, z), HopperState::default());
+                game.hoppers.insert(
+                    game.world.block_entities.stored((x, y, z)),
+                    HopperState::default(),
+                );
                 game.world
                     .block_entities
                     .insert((x, y, z), BlockEntity::Chest(vec![None; HOPPER_SLOTS]));

@@ -395,10 +395,11 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     pub(crate) fn comparator_refresh(&mut self, pos: BlockPos, state: BlockStateId) {
         let b = self.b;
         let output = self.comparator_calculate_output(pos, state);
+        let key = self.ticks.stored(pos);
         let old = self
             .ticks
             .comparator_outputs
-            .insert(pos, output)
+            .insert(key, output)
             .unwrap_or(0);
         if old != output || b.table.text(state, b.props.mode) == "compare" {
             let should = self.diode_should_turn_on(pos, state);
@@ -1367,7 +1368,7 @@ impl<L: super::signal_access::SignalAccess + ?Sized> Signals<'_, L> {
     pub(crate) fn comparator_output(&self, pos: BlockPos) -> i32 {
         self.ticks
             .comparator_outputs
-            .get(&pos)
+            .get(&self.ticks.stored(pos))
             .copied()
             .unwrap_or(0)
     }

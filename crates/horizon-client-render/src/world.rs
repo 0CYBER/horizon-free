@@ -5,6 +5,7 @@ use crate::{
     fast_hash::{FxHashMap, FxHashSet},
     section_mask::SectionMask,
 };
+use horizon_core::chunk_alias::LevelAlias;
 use horizon_core::random::{LegacyRandom, LevelRandom};
 use horizon_world::registry::BlockStateId;
 use std::sync::{Arc, OnceLock};
@@ -178,7 +179,8 @@ pub struct World {
     /// Each chest's `ContainerOpenersCounter`: opener count and largest
     /// interaction range.
     pub chest_openers: FxHashMap<(i32, i32, i32), (i32, f64)>,
-    /// `BaseContainerBlockEntity.name`: custom names of container block entities.
+    /// `BaseContainerBlockEntity.name`: custom names of container block entities, keyed by
+    /// stored position ([`Self::block_name`] and [`Self::set_block_name`] map a position first).
     pub block_names: FxHashMap<(i32, i32, i32), horizon_core::nbt::Tag>,
     /// States (by id) whose writes are recorded in `watched_writes` (sculk
     /// blocks, which need a block entity).
@@ -769,6 +771,7 @@ impl World {
     /// write, which `set` makes real at the root commit or which this takes back on an abort,
     /// so nothing outside sees it. False outside the resident chunks or the world's height.
     pub fn set_stored(&mut self, x: i32, y: i32, z: i32, state: BlockStateId) -> bool {
+        let (x, z) = self.stored_column(x, z);
         let Some(previous) = self
             .chunks
             .mutate_chunk((x >> 4, z >> 4), |chunk| {
@@ -842,6 +845,18 @@ impl World {
         nearby.truncate(limit);
         nearby.into_iter().map(|(_, key)| key).collect()
     }
+    /// Give this world its level's chunk alias (`horizon_core::chunk_alias`): chunks, block
+    /// entities and the extras kept beside them are then stored once and found from any alias.
+    /// Set on a new world, before any chunk arrives.
+    pub fn set_alias(&mut self, alias: LevelAlias) {
+        self.block_entities.set_alias(alias.clone());
+        self.chunks.set_alias(alias);
+    }
+    /// The stored block column block column (`x`, `z`) names: itself, without an alias.
+    #[inline(always)]
+    pub fn stored_column(&self, x: i32, z: i32) -> (i32, i32) {
+        self.chunks.alias().block(x, z)
+    }
     /// Resident storage write; marks the touched sections (and neighbours on
     /// section borders) for remeshing and the surrounding chunks for relighting.
     /// Neighbour updates, drops and block entities belong to the gameplay layer.
@@ -857,6 +872,8 @@ impl World {
         state: BlockStateId,
         notify: bool,
     ) -> crate::Result<()> {
+        // An aliased position's write lands, and is logged, at the stored one.
+        let (x, z) = self.stored_column(x, z);
         let Some(write) = self.chunks.mutate_chunk((x >> 4, z >> 4), |chunk| {
             let min_y = chunk.min_y();
             let sections = chunk.sections.len() as i32;
@@ -1174,12 +1191,14 @@ impl World {
     }
     /// Persisted container capacity override; absence preserves vanilla capacity.
     pub fn container_stack_limit(&self, key: (i32, i32, i32)) -> Option<u32> {
+        let key = self.block_entities.stored(key);
         self.chunks
             .get_chunk(key.0 >> 4, key.2 >> 4)
             .and_then(|c| c.container_stack_limits.get(&key).copied())
     }
     /// Store with the authoritative saved block entity fields.
     pub fn set_container_stack_limit(&mut self, key: (i32, i32, i32), limit: u32) {
+        let key = self.block_entities.stored(key);
         use horizon_core::nbt::{Compound, Tag};
         self.with_chunk_extras(key, |extras| {
             if !extras.block_entity_sources.iter().any(|(p, _)| *p == key) {
@@ -1200,6 +1219,7 @@ impl World {
     /// without, as the tag it was loaded or set with carries it (Horizon's
     /// model holds no field for it).
     pub fn block_lock(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
+        let key = self.block_entities.stored(key);
         self.chunks
             .get_chunk(key.0 >> 4, key.2 >> 4)?
             .saved
@@ -1213,7 +1233,29 @@ impl World {
     /// The tag a modelled block entity was loaded or set with: the fields
     /// Horizon keeps outside its model (`components`, `lock`, a container's
     /// name) survive on it for a save or a loot roll.
+    /// The custom name of the container at `key`, whichever alias names it.
+    pub fn block_name(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
+        self.block_names.get(&self.block_entities.stored(key))
+    }
+    /// Sets or clears the custom name of the container at `key` (at its stored position).
+    /// Whether it changed.
+    pub fn set_block_name(
+        &mut self,
+        key: (i32, i32, i32),
+        name: Option<horizon_core::nbt::Tag>,
+    ) -> bool {
+        let key = self.block_entities.stored(key);
+        if self.block_names.get(&key) == name.as_ref() {
+            return false;
+        }
+        match name {
+            Some(name) => self.block_names.insert(key, name),
+            None => self.block_names.remove(&key),
+        };
+        true
+    }
     pub fn block_entity_source(&self, key: (i32, i32, i32)) -> Option<&horizon_core::nbt::Tag> {
+        let key = self.block_entities.stored(key);
         self.chunks
             .get(&(key.0 >> 4, key.2 >> 4))?
             .saved
@@ -1225,6 +1267,7 @@ impl World {
     }
     /// Updates a container's lock without changing its stored components.
     pub fn set_block_lock(&mut self, key: (i32, i32, i32), tag: &horizon_core::nbt::Tag) {
+        let key = self.block_entities.stored(key);
         self.update_block_entity_metadata(key, tag, false);
     }
 
@@ -1235,6 +1278,7 @@ impl World {
         key: (i32, i32, i32),
         tag: &horizon_core::nbt::Tag,
     ) -> bool {
+        let key = self.block_entities.stored(key);
         self.update_block_entity_metadata(key, tag, true)
     }
 
@@ -1305,6 +1349,8 @@ impl World {
     /// The fields Horizon keeps beside a block entity's model, for a journal: the tag it was
     /// loaded or set with (its `lock`) and its pending loot metadata.
     pub fn block_entity_extras(&self, key: (i32, i32, i32)) -> BlockEntityExtras {
+        // Kept at the stored position, as everything keyed by a block is on an aliased level.
+        let key = self.block_entities.stored(key);
         let saved = self
             .chunks
             .get_chunk(key.0 >> 4, key.2 >> 4)
@@ -1320,6 +1366,7 @@ impl World {
         }
     }
     pub fn block_stack_id(&self, key: (i32, i32, i32)) -> horizon_core::provenance::StackId {
+        let key = self.block_entities.stored(key);
         self.chunks
             .get_chunk(key.0 >> 4, key.2 >> 4)
             .and_then(|chunk| chunk.saved.as_ref())
@@ -1332,6 +1379,7 @@ impl World {
         key: (i32, i32, i32),
         id: horizon_core::provenance::StackId,
     ) {
+        let key = self.block_entities.stored(key);
         self.with_chunk_extras(key, |extras| {
             extras.block_stack_ids.retain(|(pos, _)| *pos != key);
             if id.is_tracked() {
@@ -1348,6 +1396,7 @@ impl World {
 
     /// Puts back what [`World::block_entity_extras`] kept.
     pub fn set_block_entity_extras(&mut self, key: (i32, i32, i32), kept: BlockEntityExtras) {
+        let key = self.block_entities.stored(key);
         self.with_chunk_extras(key, |extras| {
             extras.block_entity_sources.retain(|(p, _)| *p != key);
             extras
@@ -1369,6 +1418,7 @@ impl World {
         &mut self,
         key: (i32, i32, i32),
     ) -> horizon_core::provenance::StackId {
+        let key = self.block_entities.stored(key);
         let mut id = horizon_core::provenance::StackId::NONE;
         self.with_chunk_extras(key, |extras| {
             if let Some(index) = extras
@@ -1385,7 +1435,8 @@ impl World {
     }
     /// Run `f` on the keep-as-loaded data of the chunk holding `key`, put back
     /// for the next save (`block_entity_sources` is where Horizon restores the
-    /// block entity fields its model does not hold).
+    /// block entity fields its model does not hold). `key` is a stored position
+    /// ([`crate::block_entities::BlockEntities::stored`]): the extras are keyed by those, and `f` compares with it.
     pub fn with_chunk_extras(
         &mut self,
         key: (i32, i32, i32),
@@ -1513,6 +1564,69 @@ mod tests {
         world.set_container_stack_limit(key, 30);
         world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
         assert_eq!(world.container_stack_limit(key), None);
+    }
+
+    /// On an aliased level a chest's pending loot and stack limit are kept at its stored position
+    /// and found from any alias: read at the alias, a generated chest there opened empty.
+    #[test]
+    fn a_chests_loot_is_found_from_every_copy() {
+        use crate::chunk::{ChunkExtras, PendingContainerLoot};
+        use horizon_core::nbt::{Compound, Tag};
+        let stored = (3, 70, 4);
+        let mut extras = ChunkExtras::default();
+        let loot = PendingContainerLoot {
+            table: Tag::String("minecraft:chests/ruined_portal".into()),
+            seed: Some(Tag::Long(7)),
+        };
+        extras.pending_loot.insert(stored, loot.clone());
+        let mut tag = Compound::new();
+        tag.insert("horizon:stack_limit".into(), Tag::Int(10));
+        extras
+            .block_entity_sources
+            .push((stored, Tag::Compound(tag)));
+        let mut chunk = Chunk::empty(0, 0);
+        chunk.saved = Some(Arc::new(extras));
+        let mut world = World::new(BlockStateId(0), 0);
+        // X repeats every four chunks, 64 blocks.
+        world.set_alias(crate::chunk_map::tests::repeat_x(4));
+        world.chunks.insert((0, 0), Arc::new(chunk));
+        for x in [3, 67, -61] {
+            let at = (x, 70, 4);
+            assert_eq!(
+                world.block_entity_extras(at).pending_loot,
+                Some(loot.clone()),
+                "x {x}"
+            );
+            assert_eq!(world.container_stack_limit(at), Some(10), "x {x}");
+        }
+        // A lock set at one copy locks every copy.
+        let mut lock = Compound::new();
+        lock.insert("lock".into(), Tag::Compound(Compound::new()));
+        world.set_block_lock((67, 70, 4), &Tag::Compound(lock));
+        for x in [3, 67, -61] {
+            assert!(world.block_lock((x, 70, 4)).is_some(), "lock at x {x}");
+        }
+        // A custom name set at one copy names every copy; clearing it at another clears it.
+        assert!(world.set_block_name((-61, 70, 4), Some(Tag::String("Box".into()))));
+        for x in [3, 67, -61] {
+            assert_eq!(
+                world.block_name((x, 70, 4)),
+                Some(&Tag::String("Box".into()))
+            );
+        }
+        assert!(!world.set_block_name((3, 70, 4), Some(Tag::String("Box".into()))));
+        assert!(world.set_block_name((67, 70, 4), None));
+        assert!(world.block_name((3, 70, 4)).is_none());
+        // So does a components map set at another.
+        let mut components = Compound::new();
+        let mut map = Compound::new();
+        map.insert("minecraft:custom_name".into(), Tag::String("Box".into()));
+        components.insert("components".into(), Tag::Compound(map));
+        assert!(world.set_block_entity_metadata((-61, 70, 4), &Tag::Compound(components)));
+        for x in [3, 67, -61] {
+            let source = world.block_entity_source((x, 70, 4)).expect("source");
+            assert!(source.get("components").is_some(), "components at x {x}");
+        }
     }
 
     /// `/weather thunder` then `/weather clear` in a frozen world: the levels sit at their

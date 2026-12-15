@@ -51,6 +51,9 @@ pub struct Ticks {
     /// Worldgen shape updates collect the ticks they schedule here, for the
     /// proto chunks of their region, instead of scheduling them.
     pub(crate) capture: Option<Vec<CapturedTick>>,
+    /// The level's chunk alias: a tick or block event at any alias of a position is kept at the
+    /// stored position, with that chunk's ticks.
+    alias: horizon_core::chunk_alias::LevelAlias,
     /// How deep the level is in code vanilla runs with no entity (`onPlace`,
     /// `affectNeighborsAfterRemoval`, `Level.destroyBlock(pos, drop)`,
     /// `TntBlock.prime(level, pos)`): a game event posted there has no source
@@ -93,6 +96,7 @@ impl Ticks {
             block_event_keys: Default::default(),
             handling_tick: 0,
             capture: None,
+            alias: Default::default(),
             sourceless: 0,
             last_mods_switched: 0,
         }
@@ -156,7 +160,8 @@ impl Ticks {
     pub fn is_handling_tick(&self) -> bool {
         self.handling_tick > 0
     }
-    /// Register a loaded chunk's saved block and fluid ticks.
+    /// Register a loaded chunk's saved block and fluid ticks. `pos` is the stored chunk
+    /// (`ChunkAlias::stored`): ticks are kept, saved and run there.
     pub fn add_chunk(
         &mut self,
         pos: ChunkPos,
@@ -177,6 +182,7 @@ impl Ticks {
         pos: BlockPos,
         mut piston: super::pistons::MovingPiston,
     ) {
+        let pos = self.stored(pos);
         self.take_moving_piston(pos);
         // The shared ticker sequence: the id also orders this ticker against
         // the other block entities' tickers in `Level.blockEntityTickers`.
@@ -189,6 +195,7 @@ impl Ticks {
         &mut self,
         pos: BlockPos,
     ) -> Option<super::pistons::MovingPiston> {
+        let pos = self.stored(pos);
         let slot = self.moving_piston_slot(pos)?;
         self.moving_piston_ids.remove(&pos);
         Some(self.moving_pistons.remove(slot).1)
@@ -198,6 +205,7 @@ impl Ticks {
     /// the slot by binary search. The hint is trusted only when that slot
     /// holds `pos`; a Vec edited from outside falls back to a scan.
     pub(crate) fn moving_piston_slot(&self, pos: BlockPos) -> Option<usize> {
+        let pos = self.stored(pos);
         if let Some(&id) = self.moving_piston_ids.get(&pos)
             && let Ok(slot) = self.moving_pistons.binary_search_by_key(&id, |(_, m)| m.id)
             && self.moving_pistons[slot].0 == pos
@@ -213,7 +221,8 @@ impl Ticks {
     }
     /// `ServerLevel.blockEvent`'s dedupe: queue `event` at the back unless the
     /// same event is already queued. Returns whether it was queued.
-    pub fn queue_block_event(&mut self, event: super::pistons::BlockEventData) -> bool {
+    pub fn queue_block_event(&mut self, mut event: super::pistons::BlockEventData) -> bool {
+        event.pos = self.stored(event.pos);
         if self.block_event_keys.insert(event) {
             self.block_events.push_back(event);
             true
@@ -239,8 +248,34 @@ impl Ticks {
     pub fn add_empty_chunk(&mut self, pos: ChunkPos) -> Result<(), TickError> {
         self.add_chunk(pos, ChunkTicks::default(), ChunkTicks::default())
     }
+    /// Unregister the stored chunk `pos` (`ChunkAlias::stored`), handing back its ticks.
     pub fn remove_chunk(&mut self, pos: ChunkPos) -> (Option<ChunkTicks>, Option<ChunkTicks>) {
         (self.blocks.remove_chunk(pos), self.fluids.remove_chunk(pos))
+    }
+    /// The level's chunk alias these ticks keep their positions by.
+    pub fn alias(&self) -> &horizon_core::chunk_alias::LevelAlias {
+        &self.alias
+    }
+    /// Give these ticks their level's chunk alias (`World::set_alias`). Block events queued
+    /// before it (a mod's level-load handler) are moved to their stored positions, and those that
+    /// now name one event are merged, as `ServerLevel.blockEvent` merges equal ones.
+    pub fn set_alias(&mut self, alias: horizon_core::chunk_alias::LevelAlias) {
+        self.alias = alias;
+        if self.block_events.is_empty() {
+            return;
+        }
+        let queued = std::mem::take(&mut self.block_events);
+        self.block_event_keys.clear();
+        for event in queued {
+            self.queue_block_event(event);
+        }
+    }
+    /// The stored position `pos` names: itself, without an alias. Every alias of a position
+    /// shares its ticks, block events, moving pistons and comparator output.
+    #[inline(always)]
+    pub(crate) fn stored(&self, mut pos: BlockPos) -> BlockPos {
+        (pos.x, pos.z) = self.alias.block(pos.x, pos.z);
+        pos
     }
     /// Each region's chunks' ticks moved into a `Ticks` of its own, for the region's block ticks on a thread of
     /// its own. Each region counts sub-ticks in a range of its own, so nothing it makes
@@ -258,6 +293,8 @@ impl Ticks {
                 let mut t =
                     Ticks::new(seeds.get(r).copied().unwrap_or(r as i32) ^ self.random_tick_value);
                 t.sub_tick = self.sub_tick.wrapping_add(band);
+                // The region's ticks keep their positions by the level's alias, as these do.
+                t.alias = self.alias.clone();
                 for &pos in keys {
                     region_of.insert((pos.x, pos.z), r);
                     if let Some(ticks) = self.blocks.remove_chunk(pos) {
@@ -341,6 +378,7 @@ impl Ticks {
         delay: i32,
         priority: TickPriority,
     ) -> ScheduleResult {
+        let pos = self.stored(pos);
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
                 fluid: false,
@@ -366,6 +404,7 @@ impl Ticks {
         fluid: FluidKind,
         delay: i32,
     ) -> ScheduleResult {
+        let pos = self.stored(pos);
         if let Some(captured) = &mut self.capture {
             captured.push(CapturedTick {
                 fluid: true,
@@ -385,10 +424,12 @@ impl Ticks {
         self.fluids.schedule(tick)
     }
     pub fn has_block_tick(&self, pos: BlockPos, block: BlockId) -> bool {
+        let pos = self.stored(pos);
         self.blocks
             .has_scheduled(pos, TickTypeId(u32::from(block.0)))
     }
     pub fn will_block_tick_this_tick(&mut self, pos: BlockPos, block: BlockId) -> bool {
+        let pos = self.stored(pos);
         self.blocks
             .will_tick_this_tick(pos, TickTypeId(u32::from(block.0)))
     }
@@ -536,7 +577,7 @@ mod block_event_queue_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::Ticks;
+    use super::{BlockId, TickPriority, Ticks};
     use crate::{level::pistons::MovingPiston, registry::BlockStateId};
     use horizon_core::{geometry::Direction, position::BlockPos};
 
@@ -571,6 +612,82 @@ mod tests {
                 "pos {i}"
             );
         }
+    }
+
+    /// A stand-in alias: X repeats every `.0` chunks.
+    #[derive(Debug)]
+    struct RepeatX(i32);
+    impl horizon_core::chunk_alias::ChunkAlias for RepeatX {
+        fn stored(&self, cx: i32, cz: i32) -> [i32; 2] {
+            [cx.rem_euclid(self.0), cz]
+        }
+    }
+
+    /// On an aliased level a moving piston added at one alias of a position is found and removed
+    /// at another: added at x 3 on a 64-block repeat, taken at x 67.
+    #[test]
+    fn a_moving_piston_is_one_ticker_at_every_alias() {
+        let mut ticks = Ticks::new(0);
+        ticks.set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+            std::sync::Arc::new(RepeatX(4)),
+        )));
+        ticks.add_moving_piston(BlockPos::new(3, 5, 1), piston(0.5));
+        assert!(ticks.moving_piston_slot(BlockPos::new(-61, 5, 1)).is_some());
+        assert!(ticks.take_moving_piston(BlockPos::new(67, 5, 1)).is_some());
+        assert!(ticks.moving_pistons.is_empty());
+        assert_eq!(
+            ticks.stored(BlockPos::new(67, 5, 1)),
+            BlockPos::new(3, 5, 1)
+        );
+    }
+
+    /// Block events a level-load handler queued before the level's alias reached its ticks move
+    /// to their stored positions when it does: two that name one block run once.
+    #[test]
+    fn block_events_queued_before_the_alias_merge_at_their_stored_position() {
+        let mut ticks = Ticks::new(0);
+        let event = |x| super::super::pistons::BlockEventData {
+            pos: BlockPos::new(x, 5, 1),
+            block: super::super::states::BlockId(0),
+            param_a: 1,
+            param_b: 2,
+            note_override: None,
+        };
+        assert!(ticks.queue_block_event(event(3)));
+        assert!(ticks.queue_block_event(event(67)));
+        ticks.set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+            std::sync::Arc::new(RepeatX(4)),
+        )));
+        assert_eq!(ticks.block_events.len(), 1);
+        assert_eq!(
+            ticks.pop_block_event().map(|e| e.pos),
+            Some(BlockPos::new(3, 5, 1))
+        );
+    }
+
+    /// On an aliased level a tick or block event scheduled at any alias of a position is the one
+    /// stored there: scheduled at x 67 on a 64-block repeat, it is found at x 3 and at x -61.
+    #[test]
+    fn ticks_and_block_events_are_kept_at_the_stored_position() {
+        let mut ticks = Ticks::new(0);
+        ticks.set_alias(horizon_core::chunk_alias::LevelAlias::new(Some(
+            std::sync::Arc::new(RepeatX(4)),
+        )));
+        // Only stored chunk 0 is loaded: x 67 is in chunk 4, its alias.
+        ticks
+            .add_chunk(
+                horizon_core::position::ChunkPos { x: 0, z: 0 },
+                Default::default(),
+                Default::default(),
+            )
+            .unwrap();
+        let block = BlockId(7);
+        let scheduled =
+            ticks.schedule_block(0, BlockPos::new(67, 5, 1), block, 2, TickPriority::Normal);
+        assert_eq!(scheduled, horizon_core::ticks::ScheduleResult::Added);
+        assert!(ticks.has_block_tick(BlockPos::new(3, 5, 1), block));
+        assert!(ticks.has_block_tick(BlockPos::new(-61, 5, 1), block));
+        assert!(!ticks.has_block_tick(BlockPos::new(4, 5, 1), block));
     }
 
     #[test]

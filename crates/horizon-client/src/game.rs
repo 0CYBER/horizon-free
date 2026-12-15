@@ -3015,7 +3015,7 @@ impl Game<'_> {
             entity,
             block,
             source,
-            self.world.block_names.get(&key),
+            self.world.block_name(key),
             self.world.block_lock(key),
         ))
     }
@@ -6683,6 +6683,9 @@ impl Game<'_> {
         self.world_flat = wg.is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Flat);
         self.world_debug = wg.is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Debug);
         self.block_ticks = self.levels.new_ticks(self.level.seed as i32);
+        // The level's alias reaches its ticks at once, before a level-load handler schedules any.
+        self.block_ticks
+            .set_alias(self.world.chunks.alias().clone());
         self.tick_chunks.clear();
         self.clear_entities();
         self.player = None;

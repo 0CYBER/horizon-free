@@ -3545,10 +3545,7 @@ mod shulker_lock_drop_tests {
                 };
                 assert_eq!(slots[0].as_ref().unwrap().count, 3);
                 assert_eq!(slots[26].as_ref().unwrap().count, 5);
-                assert_eq!(
-                    game.world.block_names.get(&key),
-                    Some(&Tag::String("Box".into()))
-                );
+                assert_eq!(game.world.block_name(key), Some(&Tag::String("Box".into())));
             }
             let start = game.dropped.len();
             match route {

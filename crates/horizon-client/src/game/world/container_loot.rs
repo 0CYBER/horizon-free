@@ -75,6 +75,10 @@ impl Game<'_> {
     /// Consumes metadata before callbacks, so reentrant access cannot roll twice.
     /// A player context is captured from the admitted actor, also during as_guest.
     pub(super) fn unpack_loot(&mut self, target: LootTarget, player: Option<mod_api::PlayerRef>) {
+        // Without loot data nothing can roll: the metadata stays for a later access.
+        if self.server_loot.get().is_none() {
+            return;
+        }
         let (pending, pos, occupied) = match target {
             LootTarget::Block(key) => {
                 let Some(pending) = take_block_pending(&mut self.world, key) else {
@@ -282,6 +286,8 @@ pub(super) fn take_block_pending(
     world: &mut horizon_client::world::World,
     key: (i32, i32, i32),
 ) -> Option<PendingContainerLoot> {
+    // Pending loot is kept at the stored position: a chest opened at any alias rolls it once.
+    let key = world.block_entities.stored(key);
     if !world.block_entities.contains_key(&key)
         || !world
             .chunks
@@ -484,10 +490,11 @@ impl super::GameLevel<'_> {
         let LootTarget::Block(key) = target else {
             unreachable!("level inventory access")
         };
-        let Some(pending) = take_block_pending(self.world, key) else {
+        // Without loot data nothing can roll: the metadata stays for a later access.
+        let Some(loot) = self.loot.as_ref() else {
             return;
         };
-        let Some(loot) = self.loot.as_ref() else {
+        let Some(pending) = take_block_pending(self.world, key) else {
             return;
         };
         let biome = self.world.chunks.get(&(key.0 >> 4, key.2 >> 4)).map(|c| {

@@ -86,7 +86,7 @@ impl Game<'_> {
     /// Plain projection for the existing container-title consumers. The live
     /// `BaseContainerBlockEntity` name remains a Component, not rendered text.
     pub(super) fn block_name_plain(&self, key: (i32, i32, i32)) -> Option<String> {
-        self.world.block_names.get(&key).map(|name| match name {
+        self.world.block_name(key).map(|name| match name {
             Tag::String(text) => text.to_string_lossy(),
             component => horizon_client::component::name_text(component).plain(),
         })
@@ -114,7 +114,7 @@ impl Game<'_> {
             entity,
             self.world.block_entity_source(key),
         );
-        if let (Some(name), Tag::Compound(map)) = (self.world.block_names.get(&key), &mut tag) {
+        if let (Some(name), Tag::Compound(map)) = (self.world.block_name(key), &mut tag) {
             map.insert("CustomName".into(), name.clone());
         }
         if matches!(entity, BlockEntity::Mod(_)) {
@@ -144,14 +144,7 @@ impl Game<'_> {
         } else {
             tag.get("CustomName").and_then(block_entity_nbt::component)
         };
-        if self.world.block_names.get(&key) == name.as_ref() {
-            return false;
-        }
-        match name {
-            Some(name) => self.world.block_names.insert(key, name),
-            None => self.world.block_names.remove(&key),
-        };
-        true
+        self.world.set_block_name(key, name)
     }
 
     /// `BlockState.getCloneItemStack` of the block at `pos`, then, with

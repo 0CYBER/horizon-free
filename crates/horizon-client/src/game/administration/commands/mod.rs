@@ -3138,6 +3138,7 @@ impl Game<'_> {
             .then(|| horizon_client::save::PendingContainerLoot::from_tag(tag))
             .flatten();
         let mut changed = false;
+        let key = self.world.block_entities.stored(key);
         self.world.with_chunk_extras(key, |extras| {
             changed = extras.pending_loot.get(&key) != pending.as_ref();
             extras.pending_loot.remove(&key);
@@ -3151,6 +3152,8 @@ impl Game<'_> {
         key: (i32, i32, i32),
         tag: &mut horizon_core::nbt::Tag,
     ) {
+        // Pending loot is kept at the stored position (`take_loot_table`).
+        let key = world.block_entities.stored(key);
         if !matches!(
             world.block_entities.get(&key),
             Some(horizon_client::containers::BlockEntity::Chest(_))
