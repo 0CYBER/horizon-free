@@ -940,6 +940,7 @@ pub(super) mod audience_tests {
                     assert!(!game.dimension_type().has_ender_dragon_fight);
                     assert!(!game.has_boss_bar_sources());
 
+                    let _facts_lock = crate::game::world_loading::dimension_facts_test_lock();
                     let _guard = ResetLevelFacts;
                     let mut own = DimensionFacts::overworld().clone();
                     own.has_ender_dragon_fight = true;

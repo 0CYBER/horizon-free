@@ -840,6 +840,7 @@ pub(super) fn level_shapes(
         horizon_client::datapack::worldgen_overrides(&enabled, |b| biomes.contains(b));
     horizon_client::save::merge_saved_world_gen_dimensions_from(gen_settings, &mut overrides);
     let shapes = shapes_of(&overrides);
+    set_level_types(&overrides, &shapes);
     set_level_sea_levels(
         &overrides,
         horizon_world::worldgen::overrides::mod_dimensions(),
@@ -1000,8 +1001,17 @@ pub(super) fn shapes_of(
         })
         .collect();
     shapes.extra = extra.leak();
-    set_level_types(overrides, &shapes);
     shapes
+}
+
+/// Serialises tests that mutate `DimensionFacts`'s process-wide level table so a parallel
+/// `set_levels` (from another test or `prepare_world`'s `set_level_types`) cannot wipe entries
+/// another test is asserting on.
+#[cfg(test)]
+pub(in crate::game) fn dimension_facts_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The dimension types the mods and packs changed or added, for the levels `shapes` holds: what
@@ -1010,6 +1020,8 @@ fn set_level_types(
     overrides: &horizon_world::worldgen::overrides::WorldgenOverrides,
     shapes: &horizon_client::chunk::LevelShapes,
 ) {
+    #[cfg(test)]
+    let _facts_lock = dimension_facts_test_lock();
     use horizon_core::LevelKey;
     let levels = [
         "minecraft:overworld",
@@ -1606,6 +1618,7 @@ mod tests {
             ..LevelShape::OVERWORLD
         };
         // A data pack level whose type has no sky and the Nether's cardinal light.
+        let _facts_lock = dimension_facts_test_lock();
         let key = LevelKey::parse("test:sky_light_pocket").unwrap();
         let _forget = Forget(key);
         let mut own = DimensionFacts::overworld().clone();

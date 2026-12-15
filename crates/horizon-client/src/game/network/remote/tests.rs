@@ -2474,6 +2474,14 @@ fn client_handles_reach_a_custom_level() {
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         use horizon_world::dimension_type::DimensionFacts;
+        let _facts_lock = crate::game::world_loading::dimension_facts_test_lock();
+        struct ResetLevelFacts;
+        impl Drop for ResetLevelFacts {
+            fn drop(&mut self) {
+                DimensionFacts::set_levels(Vec::new());
+            }
+        }
+        let _reset_facts = ResetLevelFacts;
         let stale_key = horizon_core::LevelKey::parse("test:stale_guest_facts").unwrap();
         let mut stale = DimensionFacts::overworld().clone();
         stale.coordinate_scale = 19.0;
@@ -2625,7 +2633,6 @@ fn client_handles_reach_a_custom_level() {
         game.connect_local(client, "SecondFactsSession").unwrap();
         let key = horizon_core::LevelKey::parse("test:pocket").unwrap();
         assert_eq!(game.dimension_facts_for(key).coordinate_scale, 1.0);
-        DimensionFacts::set_levels(Vec::new());
     });
 }
 

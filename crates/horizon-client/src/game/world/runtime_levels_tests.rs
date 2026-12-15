@@ -1340,6 +1340,7 @@ fn a_level_the_player_left_in_single_player_still_unloads_and_deletes() {
 #[ignore = "daily"]
 fn reopening_one_id_with_any_seed_reuses_the_metadata_its_first_open_leaked() {
     with_opener("cycle", "cycle:a", flat(), |game, seen| {
+        let _facts_lock = crate::game::world_loading::dimension_facts_test_lock();
         seen.mode.store(IDLE, Ordering::SeqCst);
         let key = horizon_core::LevelKey::parse("cycle:a").unwrap();
         let mut first = None;
