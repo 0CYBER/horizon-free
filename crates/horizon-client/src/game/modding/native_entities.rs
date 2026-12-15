@@ -361,6 +361,11 @@ impl Game<'_> {
             skipped.contains(&id)
                 || self
                     .persist
+                    .live
+                    .binary_search_by_key(&id, |entry| entry.0)
+                    .is_ok()
+                || self
+                    .persist
                     .removals
                     .iter()
                     .chain(self.persist.destroying_vehicles.iter())
@@ -423,9 +428,21 @@ impl Game<'_> {
         use horizon_client::join_seq::{JoinSeq, Joined};
         let mut best: Option<(Slot, u32, JoinSeq)> = None;
         let mut offer = |slot: Slot, id: u32, seq: JoinSeq| {
-            if skipped.contains(&id) || self.persist.removals.iter().chain(self.persist.destroying_vehicles.iter()).any(|target| {
-                matches!(*target, super::commands::Target::Boat(n) | super::commands::Target::Cart(n) if n == id)
-            }) {
+            if skipped.contains(&id)
+                || self
+                    .persist
+                    .live
+                    .binary_search_by_key(&id, |entry| entry.0)
+                    .is_ok()
+                || self
+                    .persist
+                    .removals
+                    .iter()
+                    .chain(self.persist.destroying_vehicles.iter())
+                    .any(|target| {
+                        matches!(*target, super::commands::Target::Boat(n) | super::commands::Target::Cart(n) if n == id)
+                    })
+            {
                 return;
             }
             if seq > mark
@@ -464,12 +481,9 @@ impl Game<'_> {
     }
 
     fn remember_join(&mut self, id: u32, kind: String) {
-        let index = self
-            .persist
-            .live
-            .binary_search_by_key(&id, |entry| entry.0)
-            .unwrap_or_else(|i| i);
-        self.persist.live.insert(index, (id, kind, true));
+        if let Err(index) = self.persist.live.binary_search_by_key(&id, |entry| entry.0) {
+            self.persist.live.insert(index, (id, kind, true));
+        }
     }
     /// The type id and position a mod is told of.
     fn slot_kind_and_position(&self, slot: Slot) -> (std::borrow::Cow<'static, str>, Vec3) {

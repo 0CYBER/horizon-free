@@ -5116,8 +5116,7 @@ impl Game<'_> {
         // `EntityTickList.forEach`: a projectile that joined during this
         // tick's entity pass (a mob's shot) first ticks on the next one; a
         // player's or a dispenser's, which join before the pass, tick now.
-        let through = self.ticked_entities_through;
-        let (mut round, has_each) = self.native_projectile_pre_batch(&ticking, through);
+        let (mut round, has_each) = self.native_projectile_pre_batch(&ticking);
         let mut projectiles = self.creatures.projectiles.lift();
         let mut proj_ids: Vec<u32> = if has_each {
             projectiles.iter().map(|p| p.id).collect()
@@ -5160,7 +5159,7 @@ impl Game<'_> {
             redirectable_projectile_indices(&projectiles, &redirectable_types);
         let mut i = 0;
         while i < projectiles.len() {
-            if projectiles[i].id > through {
+            if self.entity_joined_this_pass(projectiles[i].id) {
                 i += 1;
                 continue;
             }
@@ -5218,7 +5217,9 @@ impl Game<'_> {
                     i = if proj_changed {
                         projectiles
                             .iter()
-                            .position(|p| p.id <= through && p.join > current_join)
+                            .position(|p| {
+                                !self.entity_joined_this_pass(p.id) && p.join > current_join
+                            })
                             .unwrap_or(projectiles.len())
                     } else {
                         i + 1
@@ -5229,7 +5230,9 @@ impl Game<'_> {
                     let Some(new_i) = projectiles.iter().position(|p| p.id == current_id) else {
                         i = projectiles
                             .iter()
-                            .position(|p| p.id <= through && p.join > current_join)
+                            .position(|p| {
+                                !self.entity_joined_this_pass(p.id) && p.join > current_join
+                            })
                             .unwrap_or(projectiles.len());
                         continue;
                     };
@@ -5511,7 +5514,7 @@ impl Game<'_> {
                 i = if proj_changed {
                     projectiles
                         .iter()
-                        .position(|p| p.id <= through && p.join > current_join)
+                        .position(|p| !self.entity_joined_this_pass(p.id) && p.join > current_join)
                         .unwrap_or(projectiles.len())
                 } else {
                     i + 1

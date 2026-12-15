@@ -2381,10 +2381,12 @@ fn slowest_steps(notes: &[(f32, String)]) -> String {
 }
 
 impl Game<'_> {
-    /// Rebind only an already-owning transfer, before installing it in this level.
-    /// Memory still belongs to the parked source until the caller moves it.
-    pub(super) fn rebind_transferred_entity(
+    /// Rebind an already-bound transferred entity's attachment map into `dim`'s
+    /// attachment index on this game, retiring its previous registration.
+    pub(super) fn rebind_transferred_entity_in(
         &mut self,
+        dim: Dim,
+        epoch: mod_api::WorldEpoch,
         id: u32,
         entity: &mut impl horizon_mod_runtime::attachments::HasAttachmentLifetime,
     ) {
@@ -2392,17 +2394,27 @@ impl Game<'_> {
         if !slot.is_bound() {
             return;
         }
-        let Some(level) = self.level(self.dim.id()) else {
-            return;
-        };
         let Some(map) = self.entity_attachments.get_mut(&id) else {
             return;
         };
         slot.bind(
             map,
-            self.attachment_indexes.entry(self.dim).or_default(),
-            mod_api::AttachmentHolder::Entity(mod_api::EntityRef::new(level.epoch(), id)),
+            self.attachment_indexes.entry(dim).or_default(),
+            mod_api::AttachmentHolder::Entity(mod_api::EntityRef::new(epoch, id)),
         );
+    }
+
+    /// Rebind only an already-owning transfer, before installing it in this level.
+    /// Memory still belongs to the parked source until the caller moves it.
+    pub(super) fn rebind_transferred_entity(
+        &mut self,
+        id: u32,
+        entity: &mut impl horizon_mod_runtime::attachments::HasAttachmentLifetime,
+    ) {
+        let Some(level) = self.level(self.dim.id()) else {
+            return;
+        };
+        self.rebind_transferred_entity_in(self.dim, level.epoch(), id, entity);
     }
 }
 

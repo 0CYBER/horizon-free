@@ -53,6 +53,45 @@ pub(super) struct GatewayArrival {
     target: Vec3,
 }
 
+impl GatewayArrival {
+    /// Destination chunk that must be loaded to resolve this arrival.
+    pub(super) fn target_chunk(&self) -> (i32, i32) {
+        (
+            (self.target.x.floor() as i32) >> 4,
+            (self.target.z.floor() as i32) >> 4,
+        )
+    }
+
+    pub(super) fn live_id(&self) -> Option<u32> {
+        match self.traveller {
+            Arriving::Live(id) => Some(id),
+            Arriving::Pearl(_) => None,
+        }
+    }
+
+    pub(super) fn pearl_id(&self) -> Option<u32> {
+        match &self.traveller {
+            Arriving::Pearl(pearl) => Some(pearl.id),
+            Arriving::Live(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl GatewayArrival {
+    pub(super) fn live_for_test(id: u32, exit: [i32; 3]) -> Self {
+        Self {
+            traveller: Arriving::Live(id),
+            job: GatewayJob::Known { exit, exact: true },
+            target: Vec3::new(
+                f64::from(exit[0]) + 0.5,
+                f64::from(exit[1]),
+                f64::from(exit[2]) + 0.5,
+            ),
+        }
+    }
+}
+
 /// What waits at a gateway's exit.
 #[derive(Clone, Debug)]
 enum Arriving {
@@ -128,6 +167,10 @@ pub(super) fn fallback_spawn(own: Option<Vec3>, world: Option<[i32; 3]>) -> Vec3
     Vec3::new(s.x.floor() + 0.5, s.y, s.z.floor() + 0.5)
 }
 
+/// Ticks to cache a foreign-gateway exit resolved via `GatewayJob::Find` while concurrent
+/// travellers arrive and the source owner applies the propagated `exit_portal` update.
+pub(super) const RESOLVED_EXIT_TTL: u16 = 40;
+
 #[derive(Default)]
 pub(super) struct EndState {
     /// Ticks until the player can use a gateway again (TheEndGatewayBlockEntity cooldown).
@@ -156,6 +199,11 @@ pub(super) struct EndState {
     flash: EndFlash,
     /// Gateways waiting for their 3x3 footprint chunks to load before placing.
     pub(super) pending_gateways: Vec<[i32; 3]>,
+    /// Exits already created on this game for a foreign source gateway (`GatewayJob::Find`),
+    /// paired with a short tick TTL (`RESOLVED_EXIT_TTL`), so concurrent arrivals from the same
+    /// unsaved gateway share one exit portal before the source owner applies the propagated
+    /// `exit_portal` update without retaining stale exits indefinitely.
+    resolved_exits: horizon_core::fast_hash::FxHashMap<[i32; 3], ([i32; 3], u16)>,
 }
 
 /// EndFlashState: a purple flash in the End sky every 600 ticks that also
@@ -304,6 +352,151 @@ impl EndState {
     /// Where each eye is, for `status`.
     pub(super) fn eye_positions(&self) -> impl Iterator<Item = (u32, [f64; 3])> {
         self.eyes.iter().map(|e| (e.id, e.position.to_array()))
+    }
+    /// Moves gateway travel, exit search, ticket and pending-gateway state owned by a lent
+    /// region into `dest`.
+    pub(super) fn lend_region_state(
+        &mut self,
+        dest: &mut Self,
+        moved_ids: &horizon_core::fast_hash::FxHashSet<u32>,
+        owns_chunk: impl Fn((i32, i32)) -> bool,
+    ) {
+        let mut kept_arrivals = Vec::with_capacity(self.arrivals.len());
+        for arrival in std::mem::take(&mut self.arrivals) {
+            let moves = match &arrival.traveller {
+                Arriving::Live(id) => moved_ids.contains(id),
+                Arriving::Pearl(p) => {
+                    owns_chunk(((p.position.x.floor() as i32) >> 4, (p.position.z.floor() as i32) >> 4))
+                }
+            };
+            if moves {
+                if let Arriving::Pearl(p) = &arrival.traveller
+                    && let Some(t) = self.gateways.remove(&p.id)
+                {
+                    dest.gateways.insert(p.id, t);
+                }
+                dest.arrivals.push(arrival);
+            } else {
+                kept_arrivals.push(arrival);
+            }
+        }
+        self.arrivals = kept_arrivals;
+        for &id in moved_ids {
+            if let Some(t) = self.gateways.remove(&id) {
+                dest.gateways.insert(id, t);
+            }
+        }
+        let mut kept_tickets = Vec::with_capacity(self.tickets.len());
+        for (chunk, ticks) in std::mem::take(&mut self.tickets) {
+            if owns_chunk(chunk) {
+                dest.tickets.push((chunk, ticks));
+            } else {
+                kept_tickets.push((chunk, ticks));
+            }
+        }
+        self.tickets = kept_tickets;
+        let mut kept_search = Vec::with_capacity(self.search.len());
+        for (gateway, chunks) in std::mem::take(&mut self.search) {
+            if owns_chunk((gateway[0] >> 4, gateway[2] >> 4)) {
+                dest.search.push((gateway, chunks));
+            } else {
+                kept_search.push((gateway, chunks));
+            }
+        }
+        self.search = kept_search;
+        let mut kept_pending = Vec::with_capacity(self.pending_gateways.len());
+        for pos in std::mem::take(&mut self.pending_gateways) {
+            if owns_chunk((pos[0] >> 4, pos[2] >> 4)) {
+                dest.pending_gateways.push(pos);
+            } else {
+                kept_pending.push(pos);
+            }
+        }
+        self.pending_gateways = kept_pending;
+        let mut kept_eyes = Vec::with_capacity(self.eyes.len());
+        for eye in std::mem::take(&mut self.eyes) {
+            let chunk = (
+                (eye.position.x.floor() as i32) >> 4,
+                (eye.position.z.floor() as i32) >> 4,
+            );
+            if owns_chunk(chunk) {
+                dest.eyes.push(eye);
+            } else {
+                kept_eyes.push(eye);
+            }
+        }
+        self.eyes = kept_eyes;
+    }
+    /// Removes and returns pending `Arriving::Live` gateway arrivals whose entity id is in `ids`.
+    pub(super) fn take_live_arrivals(
+        &mut self,
+        ids: &horizon_core::fast_hash::FxHashSet<u32>,
+    ) -> Vec<GatewayArrival> {
+        let mut taken = Vec::new();
+        let mut kept = Vec::with_capacity(self.arrivals.len());
+        for arrival in std::mem::take(&mut self.arrivals) {
+            if matches!(arrival.traveller, Arriving::Live(id) if ids.contains(&id)) {
+                taken.push(arrival);
+            } else {
+                kept.push(arrival);
+            }
+        }
+        self.arrivals = kept;
+        taken
+    }
+    /// Absorbs gateway travel, exit search, ticket and pending-gateway state back from a
+    /// returning or merged region.
+    pub(super) fn take_region_state_back(&mut self, from: &mut Self) {
+        self.gateways.extend(from.gateways.drain());
+        self.arrivals.append(&mut from.arrivals);
+        self.tickets.append(&mut from.tickets);
+        self.eyes.append(&mut from.eyes);
+        for (gateway, chunks) in from.search.drain(..) {
+            if let Some((_, existing)) = self.search.iter_mut().find(|(g, _)| *g == gateway) {
+                for c in chunks {
+                    if !existing.contains(&c) {
+                        existing.push(c);
+                    }
+                }
+            } else {
+                self.search.push((gateway, chunks));
+            }
+        }
+        for pos in from.pending_gateways.drain(..) {
+            if !self.pending_gateways.contains(&pos) {
+                self.pending_gateways.push(pos);
+            }
+        }
+        for (gateway, (exit, ttl)) in from.resolved_exits.drain() {
+            self.resolved_exits
+                .entry(gateway)
+                .and_modify(|(_, existing_ttl)| *existing_ttl = (*existing_ttl).max(ttl))
+                .or_insert((exit, ttl));
+        }
+        from.areas.clear();
+    }
+    /// Decrements `resolved_exits` TTLs by one tick and drops expired entries.
+    pub(super) fn tick_resolved_exits(&mut self) {
+        self.resolved_exits.retain(|_, (_, ttl)| {
+            *ttl = ttl.saturating_sub(1);
+            *ttl > 0
+        });
+    }
+    #[cfg(test)]
+    pub(super) fn resolved_exit_for_test(&self, gateway: [i32; 3]) -> Option<[i32; 3]> {
+        self.resolved_exits.get(&gateway).map(|&(exit, _)| exit)
+    }
+    /// Clears all per-level/per-region End state when returning a game to the spare pool.
+    pub(super) fn clear_region_state(&mut self) {
+        self.gateway_cooldown = 0;
+        self.gateways.clear();
+        self.arrivals.clear();
+        self.areas.clear();
+        self.search.clear();
+        self.tickets.clear();
+        self.eyes.clear();
+        self.pending_gateways.clear();
+        self.resolved_exits.clear();
     }
 }
 
@@ -1080,6 +1273,65 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// Sends a newly discovered gateway exit back to the region/server that owns `gateway`'s
+    /// source chunk so its block entity records `exit_portal` without the resolver needing to
+    /// load a foreign chunk.
+    fn propagate_gateway_exit(
+        &self,
+        owner: super::region_map::RegionId,
+        gateway: [i32; 3],
+        exit: [i32; 3],
+        exact: bool,
+    ) {
+        let dim = self.dim;
+        self.regions.tasks.region(owner, move |w| {
+            w.apply_remote_gateway_exit(dim, gateway, exit, exact, 4);
+        });
+    }
+
+    /// Applies a gateway exit discovered by another region/server to the local source gateway
+    /// block entity, forwarding if chunk ownership moved while the task was in flight.
+    pub(super) fn apply_remote_gateway_exit(
+        &mut self,
+        dim: Dim,
+        gateway: [i32; 3],
+        exit: [i32; 3],
+        exact: bool,
+        hops: u8,
+    ) {
+        let chunk = (gateway[0] >> 4, gateway[2] >> 4);
+        if let Some(owner) = self.foreign_chunk_owner(dim, chunk) {
+            if hops > 0 {
+                self.regions.tasks.region(owner, move |w| {
+                    w.apply_remote_gateway_exit(dim, gateway, exit, exact, hops - 1);
+                });
+            }
+            return;
+        }
+        if self.dim == dim {
+            let _ = self.set_gateway_exit(gateway, exit, exact);
+        } else if let Some(p) = self.levels.parked.get_mut(&dim) {
+            if !p.world.chunks.contains_key(&chunk) {
+                return;
+            }
+            let block_id = p.world.block(gateway[0], gateway[1], gateway[2]);
+            if &*self.res.facts().get(block_id).name != "minecraft:end_gateway" {
+                return;
+            }
+            if let BlockEntity::EndGateway(g) = p
+                .world
+                .block_entities
+                .get_or_insert_with((gateway[0], gateway[1], gateway[2]), || {
+                    BlockEntity::EndGateway(Default::default())
+                })
+            {
+                g.exit_portal = Some(exit);
+                g.exact_teleport = exact;
+                p.world.mark_dirty(chunk);
+            }
+        }
+    }
+
     fn known_gateway_exit(&self, gateway: [i32; 3]) -> Option<([i32; 3], bool)> {
         match self
             .world
@@ -1237,16 +1489,22 @@ impl Game<'_> {
             }
             GatewayJob::NoDestination => Err("gateway has no destination".into()),
             GatewayJob::Find { gateway, exact } => {
-                if !self
-                    .world
-                    .chunks
-                    .contains_key(&(gateway[0] >> 4, gateway[2] >> 4))
-                {
+                let source_chunk = (gateway[0] >> 4, gateway[2] >> 4);
+                let foreign_source = self.foreign_chunk_owner(self.dim, source_chunk);
+                if foreign_source.is_none() && !self.world.chunks.contains_key(&source_chunk) {
                     return Err("gateway source chunk is not loaded".into());
                 }
                 // The player and the entities may resolve the same gateway: the
                 // first one to arrive finds the exit, the others use it.
-                let known = self.known_gateway_exit(gateway);
+                let known = if foreign_source.is_none() {
+                    self.known_gateway_exit(gateway)
+                } else {
+                    self.end
+                        .resolved_exits
+                        .get(&gateway)
+                        .copied()
+                        .map(|(exit, _)| (exit, exact))
+                };
                 if let Some((exit, exact)) = known {
                     if !exact && !self.search_chunks_loaded(gateway, exit, FIND_EXIT_REACH) {
                         return Ok(None);
@@ -1339,7 +1597,14 @@ impl Game<'_> {
                 self.place_gateway(exit)?;
                 self.set_gateway_exit(exit, gateway, false)?;
                 // setExitPosition keeps the gateway's own exactTeleport.
-                self.set_gateway_exit(gateway, exit, exact)?;
+                if let Some(owner) = foreign_source {
+                    self.end
+                        .resolved_exits
+                        .insert(gateway, (exit, RESOLVED_EXIT_TTL));
+                    self.propagate_gateway_exit(owner, gateway, exit, exact);
+                } else {
+                    self.set_gateway_exit(gateway, exit, exact)?;
+                }
                 Ok(Some(bottom_center(exit_target(exit, exact, |e| {
                     find_exit(self, e)
                 }))))
@@ -1933,10 +2198,10 @@ impl Game<'_> {
     fn arrive_through_gateway(&mut self, arrival: GatewayArrival) -> Option<GatewayArrival> {
         let chunk = |at: Vec3| ((at.x.floor() as i32) >> 4, (at.z.floor() as i32) >> 4);
         if !self.world.chunks.contains_key(&chunk(arrival.target))
-            || arrival
-                .job
-                .source_chunk()
-                .is_some_and(|c| !self.world.chunks.contains_key(&c))
+            || arrival.job.source_chunk().is_some_and(|c| {
+                self.foreign_chunk_owner(self.dim, c).is_none()
+                    && !self.world.chunks.contains_key(&c)
+            })
         {
             return Some(arrival);
         }
@@ -2016,6 +2281,7 @@ impl Game<'_> {
             *ticks = ticks.saturating_sub(1);
             *ticks > 0
         });
+        self.end.tick_resolved_exits();
         let mut areas = Vec::new();
         let arrivals = self.end.arrivals.iter().map(|a| {
             (
@@ -2024,11 +2290,14 @@ impl Game<'_> {
             )
         });
         let tickets = self.end.tickets.iter();
-        let sources = self
+        let sources: Vec<(i32, i32)> = self
             .end
             .arrivals
             .iter()
-            .filter_map(|a| a.job.source_chunk());
+            .filter_map(|a| a.job.source_chunk())
+            .chain(self.gateway_source_chunks())
+            .filter(|&c| self.foreign_chunk_owner(self.dim, c).is_none())
+            .collect();
         let search = self
             .end
             .search
@@ -2038,7 +2307,6 @@ impl Game<'_> {
         for c in arrivals
             .chain(tickets.map(|&(c, _)| c))
             .chain(sources)
-            .chain(self.gateway_source_chunks())
             .chain(search)
         {
             if !areas.contains(&c) {
@@ -2298,6 +2566,61 @@ mod tests {
 
         world.chunks.insert((1, 0), Arc::new(Chunk::empty(1, 0)));
         assert!(Game::is_gateway_footprint_loaded(&world, origin));
+    }
+
+    #[test]
+    fn end_state_lend_and_take_back_preserve_eyes_and_live_arrivals() {
+        let mut src = EndState::default();
+        let mut dest = EndState::default();
+
+        // Two eyes in flight: one in chunk (0, 0) (lent) and one in chunk (5, 5) (kept).
+        src.add_remote_eye(10, [4.5, 70.0, 4.5], [0.1, 0.0, 0.0]);
+        src.add_remote_eye(20, [84.5, 70.0, 84.5], [0.1, 0.0, 0.0]);
+
+        let moved = horizon_core::fast_hash::FxHashSet::default();
+        src.lend_region_state(&mut dest, &moved, |c| c == (0, 0));
+
+        let src_ids: Vec<u32> = src.eye_positions().map(|(id, _)| id).collect();
+        let dest_ids: Vec<u32> = dest.eye_positions().map(|(id, _)| id).collect();
+        assert_eq!(src_ids, vec![20]);
+        assert_eq!(dest_ids, vec![10]);
+
+        src.take_region_state_back(&mut dest);
+        let mut back_ids: Vec<u32> = src.eye_positions().map(|(id, _)| id).collect();
+        back_ids.sort_unstable();
+        assert_eq!(back_ids, vec![10, 20]);
+        assert_eq!(dest.eye_positions().count(), 0);
+
+        // take_live_arrivals extracts only matching Arriving::Live entries.
+        src.arrivals
+            .push(GatewayArrival::live_for_test(30, [10, 70, 10]));
+        src.arrivals
+            .push(GatewayArrival::live_for_test(31, [20, 70, 20]));
+        let mut ids = horizon_core::fast_hash::FxHashSet::default();
+        ids.insert(30);
+        let taken = src.take_live_arrivals(&ids);
+        assert_eq!(
+            taken.iter().filter_map(GatewayArrival::live_id).collect::<Vec<_>>(),
+            vec![30]
+        );
+        assert_eq!(
+            src.arrivals
+                .iter()
+                .filter_map(GatewayArrival::live_id)
+                .collect::<Vec<_>>(),
+            vec![31]
+        );
+
+        // resolved_exits merges max TTL on take_region_state_back and expires after TTL ticks.
+        src.resolved_exits.insert([4, 70, 0], ([1024, 70, 0], 1));
+        dest.resolved_exits.insert([4, 70, 0], ([1024, 70, 0], 3));
+        src.take_region_state_back(&mut dest);
+        assert_eq!(src.resolved_exit_for_test([4, 70, 0]), Some([1024, 70, 0]));
+        src.tick_resolved_exits();
+        src.tick_resolved_exits();
+        assert_eq!(src.resolved_exit_for_test([4, 70, 0]), Some([1024, 70, 0]));
+        src.tick_resolved_exits();
+        assert_eq!(src.resolved_exit_for_test([4, 70, 0]), None);
     }
 }
 

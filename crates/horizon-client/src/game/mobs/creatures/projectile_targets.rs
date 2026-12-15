@@ -279,14 +279,13 @@ impl Game<'_> {
     pub(super) fn native_projectile_pre_batch(
         &mut self,
         ticking: &impl Fn(i32, i32) -> bool,
-        through: u32,
     ) -> (super::super::native_ticks::TickRound, bool) {
         let mut round = self.native_tick_round();
         if round.is_listening() {
             let mut i = 0;
             while let Some(p) = self.creatures.projectiles.get(i) {
                 let (id, join, at, kind) = (p.id, p.join, p.position, p.entity_type());
-                if id <= through
+                if !self.entity_joined_this_pass(id)
                     && ticking(at.x.floor() as i32, at.z.floor() as i32)
                     && !round.each(kind)
                 {
@@ -301,7 +300,7 @@ impl Game<'_> {
                             .creatures
                             .projectiles
                             .iter()
-                            .position(|p| p.id <= through && p.join > join)
+                            .position(|p| !self.entity_joined_this_pass(p.id) && p.join > join)
                             .unwrap_or(self.creatures.projectiles.len());
                         continue;
                     }
@@ -314,7 +313,7 @@ impl Game<'_> {
                 .creatures
                 .projectiles
                 .iter()
-                .any(|p| p.id <= through && round.each(p.entity_type()));
+                .any(|p| !self.entity_joined_this_pass(p.id) && round.each(p.entity_type()));
         (round, has_each)
     }
 

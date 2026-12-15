@@ -1,0 +1,10 @@
+# Worker region tick phases: conduits/bells, chunk postprocessing, End gateways, knots/eyes/general rows and Spares::give cleanup.
+horizon-client game::regions::tests::worker_region_postprocesses_newly_lit_chunk_marks lib daily resources
+horizon-client game::regions::tests::worker_region_resolves_end_gateway_travel_and_arrivals lib daily resources
+horizon-client game::regions::tests::worker_region_ticks_bell_and_conduit_block_entity_servers lib daily resources
+horizon-client game::regions::tests::worker_region_ticks_knots_eyes_general_and_spares_give_clears_state lib daily resources
+horizon-client game::regions::tests::region_handoff_preserves_join_lifecycle_dragon_live_and_gateway_arrivals lib daily resources
+horizon-client game::regions::tests::worker_region_ticks_higher_block_entities_and_defers_mid_pass_spawns lib daily resources
+horizon-client game::regions::tests::general_row_indexed_attachments_rebind_across_lend_parcel_and_return lib daily resources
+horizon-client game::regions::tests::worker_region_routes_foreign_end_gateway_arrival_to_server_or_owner lib daily resources
+horizon-client game::regions::tests::unsaved_distant_end_gateway_find_resolves_across_owner_and_updates_source lib daily resources

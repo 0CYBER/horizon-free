@@ -1723,6 +1723,7 @@ impl Game<'_> {
             .take_gateways(|n| n.dim == dim && held.contains(&n.conn))
         {
             if let Some(c) = note.job.source_chunk()
+                && self.foreign_chunk_owner(dim, c).is_none()
                 && !self.end.areas.contains(&c)
             {
                 self.end.areas.push(c);
@@ -1791,7 +1792,10 @@ impl Game<'_> {
                 || trip
                     .gateway
                     .and_then(GatewayJob::source_chunk)
-                    .is_some_and(|c| !self.world.chunks.contains_key(&c))
+                    .is_some_and(|c| {
+                        self.foreign_chunk_owner(self.dim, c).is_none()
+                            && !self.world.chunks.contains_key(&c)
+                    })
                 || self.spectator_waits(trip)
             {
                 k += 1;

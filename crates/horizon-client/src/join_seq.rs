@@ -78,6 +78,10 @@ impl JoinSeq {
     pub fn get(self) -> u64 {
         self.0
     }
+    /// The sequence immediately before `self`, saturating at [`Self::UNJOINED`].
+    pub fn saturating_prev(self) -> Self {
+        Self(self.0.saturating_sub(1))
+    }
 }
 
 /// A kind that stores when it joined.
