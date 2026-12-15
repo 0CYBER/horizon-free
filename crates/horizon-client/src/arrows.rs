@@ -700,6 +700,11 @@ pub fn reads_targets(p: &Projectile) -> bool {
 /// entity stops there and is not kept: the game hands it to
 /// `finish_entity_hit` once it has hurt the entity.
 pub fn tick(p: &mut Projectile, scene: &ArrowScene, targets: &[(Who, Aabb)]) -> (bool, Hit) {
+    horizon_threads::work::set_chunk(
+        horizon_core::jmath::floor_i32(p.position.x) >> 4,
+        horizon_core::jmath::floor_i32(p.position.z) >> 4,
+    );
+    horizon_threads::work::set_entity(horizon_threads::work::entity_id(p.entity_type()));
     tick_with(p, scene, targets, true, false)
 }
 /// One arrow tick whose hit is canceled (`ProjectileImpactEvent`): the arrow

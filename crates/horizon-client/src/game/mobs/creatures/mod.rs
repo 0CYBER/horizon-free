@@ -5214,6 +5214,11 @@ impl Game<'_> {
                 }
                 at = projectiles[i].position;
             }
+            horizon_threads::work::set_chunk(
+                horizon_core::jmath::floor_i32(at.x) >> 4,
+                horizon_core::jmath::floor_i32(at.z) >> 4,
+            );
+            horizon_threads::work::set_entity(horizon_threads::work::entity_id(current_kind));
             // A ghast's fireball or a wind charge is pickable, so a pearl, an
             // arrow or a trident can strike it (`Projectile.isPickable`,
             // `Projectile.onHit`).
@@ -5491,6 +5496,7 @@ impl Game<'_> {
                 i += 1;
             }
         }
+        horizon_threads::work::clear_work();
         self.creatures.pickable_projectile_targets = winds;
         for (block, position, movement) in snow_contacts {
             self.powder_snow_particle(block, position, movement);

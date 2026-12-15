@@ -353,7 +353,8 @@ impl<M: MobSlot> Group<M> {
         };
         w.controlling_player_movement = controlling_player_movement;
         self.ticked.insert(self.mobs[i].mob().id);
-        let sampled = super::super::tick_profile::start_mob(&self.mobs[i].mob().kind);
+        let mob = self.mobs[i].mob();
+        let sampled = super::super::tick_profile::start_mob(&mob.kind, mob.position);
         // The level's stream is one for every lane: a turn that draws from it waits for the
         // turns before it. On its own stream it waits for none.
         let mut own = self.own_random.then(|| {

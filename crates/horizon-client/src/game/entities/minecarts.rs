@@ -1726,13 +1726,15 @@ impl Game<'_> {
             };
             hint = i + 1;
             let p = self.carts[i].position;
-            if Some(id) == self.riding
-                || ridden.contains(&id)
-                || !ticking(p.x.floor() as i32, p.z.floor() as i32)
-            {
+            let (bx, bz) = (
+                horizon_core::jmath::floor_i32(p.x),
+                horizon_core::jmath::floor_i32(p.z),
+            );
+            if Some(id) == self.riding || ridden.contains(&id) || !ticking(bx, bz) {
                 continue;
             }
             let kind = self.carts[i].kind.id();
+            horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
             horizon_threads::work::set_entity(horizon_threads::work::entity_id(kind));
             if !self.native_tick_pre_one(&mut round, id, kind) {
                 continue;
@@ -1764,7 +1766,15 @@ impl Game<'_> {
             if let Some(i) = cart_at(&self.carts, id, hint) {
                 hint = i + 1;
                 let p = self.carts[i].position;
-                if ticking(p.x.floor() as i32, p.z.floor() as i32) {
+                let (bx, bz) = (
+                    horizon_core::jmath::floor_i32(p.x),
+                    horizon_core::jmath::floor_i32(p.z),
+                );
+                if ticking(bx, bz) {
+                    horizon_threads::work::set_chunk(bx >> 4, bz >> 4);
+                    horizon_threads::work::set_entity(horizon_threads::work::entity_id(
+                        self.carts[i].kind.id(),
+                    ));
                     // `Entity.isInLava` is false while `firstTick` stands.
                     // The tick recorded whether it was the cart's first
                     // (`first_tick_now`), on the server and rider paths
@@ -1776,6 +1786,7 @@ impl Game<'_> {
                 }
             }
         }
+        horizon_threads::work::clear_work();
     }
     /// `lavaHurt` twice a tick in lava: from `LavaFluid.entityInside` in the
     /// behaviour's `applyEffectsFromBlocks`, then from `AbstractMinecart.tick`'s

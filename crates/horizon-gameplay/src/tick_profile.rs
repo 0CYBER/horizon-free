@@ -155,8 +155,15 @@ pub fn add(dim: &'static str, kind: &MobType, started: Instant) {
     add_kind(dim, &kind.id, started);
 }
 
-/// A mob of type `kind` starts its tick: the CPU sampler's work, and `horizon-report`'s cost by mob type when sampled.
-pub fn start_mob(kind: &Arc<MobType>) -> Option<(Instant, Arc<MobType>)> {
+/// A mob of type `kind` at `pos` starts its tick: the CPU sampler's work, and `horizon-report`'s cost by mob type when sampled.
+pub fn start_mob(
+    kind: &Arc<MobType>,
+    pos: horizon_core::geometry::Vec3,
+) -> Option<(Instant, Arc<MobType>)> {
+    horizon_threads::work::set_chunk(
+        horizon_core::jmath::floor_i32(pos.x) >> 4,
+        horizon_core::jmath::floor_i32(pos.z) >> 4,
+    );
     horizon_threads::work::set_entity(horizon_threads::work::entity_id(&kind.id));
     start().map(|t| (t, Arc::clone(kind)))
 }
@@ -440,5 +447,81 @@ mod tests {
         let costs = take();
         assert_eq!(costs.len(), 1);
         assert_eq!(costs[0].kind, "minecraft:pig");
+    }
+
+    /// `start_mob` records the mob's chunk (including negative coordinates) and entity type
+    /// for CPU sampler context, and `end_mob` clears both back to zero.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn start_mob_records_chunk_and_end_mob_clears_it() {
+        use horizon_client::mobs::{Anim, Brain, Part, Species};
+        use horizon_core::geometry::Vec3;
+
+        let kind = Arc::new(MobType {
+            shadow: None,
+            id: "minecraft:zombie".into(),
+            species: Species::Zombie,
+            width: 0.6,
+            height: 1.95,
+            eye_height: 1.74,
+            category: "monster".into(),
+            max_health: 20.0,
+            speed: 0.23,
+            flying_speed: 0.4,
+            attack_damage: 3.0,
+            attack_knockback: 0.0,
+            follow_range: 35.0,
+            step_height: 0.6,
+            armor: 2.0,
+            armor_toughness: 0.0,
+            knockback_resistance: 0.0,
+            jump_strength: 0.42,
+            attributes: Arc::default(),
+            item_stack_limits: Arc::default(),
+            attribute_bounds: Default::default(),
+            gravity: 0.08,
+            safe_fall_distance: 3.0,
+            fall_damage_multiplier: 1.0,
+            water_efficiency: 0.0,
+            water_slowdown: 0.8,
+            air_speed: 0.02,
+            baby_scale: 0.5,
+            head_rot_speed: 10.0,
+            max_head_x_rot: 40.0,
+            max_head_y_rot: 75.0,
+            ambient_interval: 80,
+            flags: Default::default(),
+            model: Arc::new(Part {
+                name: "root".into(),
+                pose: [0.0; 9],
+                polygons: Vec::new(),
+                children: Vec::new(),
+            }),
+            layers: Default::default(),
+            texture: String::new(),
+            brain: Brain::Passive,
+            anim: Anim::Humanoid { zombie_arms: true },
+            sounds: ["entity.zombie.ambient"; 3],
+            sound_overrides: Default::default(),
+            food: Arc::default(),
+            tempt: Arc::default(),
+            passenger_attachments: Vec::new(),
+        });
+
+        let sampled = start_mob(&kind, Vec3::new(-16.1, 64.0, -0.1));
+        let ctx = horizon_threads::sampler::context();
+        assert_eq!(ctx.chunk, (-2, -1));
+        assert_eq!(
+            horizon_threads::work::name(horizon_threads::work::Space::Entity, ctx.entity_type),
+            Some("minecraft:zombie")
+        );
+
+        let sampled = start_mob(&kind, Vec3::new(32.0, 64.0, 15.9)).or(sampled);
+        assert_eq!(horizon_threads::sampler::context().chunk, (2, 0));
+
+        end_mob("minecraft:overworld", sampled);
+        let cleared = horizon_threads::sampler::context();
+        assert_eq!(cleared.chunk, (0, 0));
+        assert_eq!(cleared.entity_type, 0);
     }
 }
