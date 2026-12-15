@@ -249,6 +249,10 @@ name = "sprite_cache_parity"
 path = "../horizon-client/examples/sprite_cache_parity.rs"
 
 [[example]]
+name = "spawning_bench"
+path = "../horizon-client/examples/spawning_bench.rs"
+
+[[example]]
 name = "client_probe"
 path = "../horizon-client/examples/probe/main.rs"
 
