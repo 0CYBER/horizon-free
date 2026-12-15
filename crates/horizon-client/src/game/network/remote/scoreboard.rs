@@ -44,8 +44,9 @@ impl Game<'_> {
         }
         Ok(())
     }
-    /// `handleSetPlayerTeamPacket`. A server past the team count/byte caps
-    /// (`MAX_TEAMS`, `MAX_SCOREBOARD_BYTES`) ends the connection.
+    /// `handleSetPlayerTeamPacket`. A server past the byte cap
+    /// (`MAX_SCOREBOARD_BYTES`) ends the connection; team count is uncapped,
+    /// as in vanilla.
     pub(super) fn remote_team_body(&mut self, p: play::SetPlayerTeam) -> Result<()> {
         use horizon_client::scoreboard::{
             CollisionRule, MAX_SCOREBOARD_BYTES, Visibility, tag_to_json,

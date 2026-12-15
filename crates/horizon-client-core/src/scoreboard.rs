@@ -770,10 +770,6 @@ impl ScoreEntry {
 /// plugin-heavy servers stay in the low hundreds, so 1024 is generous. The
 /// cap also bounds the scan-and-sort each add performs.
 pub const MAX_OBJECTIVES: usize = 1024;
-/// The most teams one scoreboard keeps through [`Scoreboard::try_add_team`]
-/// (the peer-facing add; see its docs). Same reasoning as
-/// [`MAX_OBJECTIVES`]: real servers use handfuls of named teams.
-pub const MAX_TEAMS: usize = 1024;
 /// The most charged bytes of objectives plus teams (names, criteria, display
 /// components and team members; see [`Scoreboard::state_bytes`]). Names alone
 /// may be 32767 bytes each on the wire, so a count cap by itself would still
@@ -862,7 +858,9 @@ impl Default for Scoreboard {
     }
 }
 fn ranked<T>(items: &mut [T], order: &OpenOrder, name: impl Fn(&T) -> &str) {
-    let rank: BTreeMap<&str, usize> = order
+    // A hash map, not a tree: this runs per peer add, and a board built from
+    // thousands of teams must not pay a log factor per entry per add.
+    let rank: std::collections::HashMap<&str, usize> = order
         .iter()
         .enumerate()
         .map(|(i, k)| (k.as_str(), i))
@@ -870,8 +868,10 @@ fn ranked<T>(items: &mut [T], order: &OpenOrder, name: impl Fn(&T) -> &str) {
     items.sort_by_key(|t| rank.get(name(t)).copied().unwrap_or(usize::MAX));
 }
 impl Scoreboard {
-    fn reorder(&mut self) {
+    fn reorder_objectives(&mut self) {
         ranked(&mut self.objectives, &self.objective_order, |o| &o.name);
+    }
+    fn reorder_teams(&mut self) {
         ranked(&mut self.teams, &self.team_order, |t| &t.name);
     }
     /// Charged bytes of the objectives and teams kept ([`MAX_SCOREBOARD_BYTES`]).
@@ -888,16 +888,18 @@ impl Scoreboard {
             )
             // Memberships naming no kept team (only a local caller can still
             // make one; `add_to_team` refuses) stay charged too.
-            .saturating_add(
+            .saturating_add({
+                let names: std::collections::HashSet<&str> =
+                    self.teams.iter().map(|t| t.name.as_str()).collect();
                 self.team_of
                     .iter()
-                    .filter(|(_, team)| self.team(team).is_none())
+                    .filter(|(_, team)| !names.contains(team.as_str()))
                     .fold(0usize, |sum, (player, team)| {
                         sum.saturating_add(
                             player.len().saturating_add(team.len()).saturating_add(32),
                         )
-                    }),
-            )
+                    })
+            })
     }
     pub fn objective(&self, name: &str) -> Option<&Objective> {
         self.objectives.iter().find(|o| o.name == name)
@@ -976,7 +978,7 @@ impl Scoreboard {
             .or_default()
             .push(objective.name.clone());
         self.objectives.push(objective);
-        self.reorder();
+        self.reorder_objectives();
         true
     }
     /// `removeObjective`: holders left without scores stay tracked.
@@ -987,7 +989,7 @@ impl Scoreboard {
         self.objectives.retain(|o| o.name != name);
         self.objective_order.remove(name);
         // Removing shifts the keys after it back.
-        self.reorder();
+        self.reorder_objectives();
         self.display.retain(|_, o| o != name);
         if let Some(list) = self.by_criteria.get_mut(&criteria) {
             list.retain(|n| n != name);
@@ -1131,30 +1133,35 @@ impl Scoreboard {
         if self.team(name).is_none() {
             self.teams.push(Team::new(name));
             self.team_order.insert(name);
-            self.reorder();
+            self.reorder_teams();
         }
         self.team_mut(name).expect("just added")
     }
     /// [`Self::add_team`] for state a peer builds: `None` past
-    /// [`MAX_TEAMS`] teams or [`MAX_SCOREBOARD_BYTES`] charged bytes, so the
-    /// caller can refuse the connection instead of growing without bound.
+    /// [`MAX_SCOREBOARD_BYTES`] charged bytes, so the caller can refuse the
+    /// connection instead of growing without bound. There is no count cap:
+    /// vanilla's client adds every team a server sends, and plugin servers
+    /// commonly keep one team per player, NPC or hologram (rank prefixes,
+    /// name colours), which passes any count a handful-of-teams assumption
+    /// would pick; the byte cap is what bounds the memory instead.
     /// `add_team` itself stays uncapped for the local simulation (commands,
     /// mods), whose boards are the operator's own.
     pub fn try_add_team(&mut self, name: &str) -> Option<&mut Team> {
         if self.team(name).is_some() {
             return self.team_mut(name);
         }
-        if self.teams.len() >= MAX_TEAMS
-            || self
-                .state_bytes()
-                .saturating_add(team_charge(&Team::new(name)))
-                > MAX_SCOREBOARD_BYTES
+        if self
+            .state_bytes()
+            .saturating_add(team_charge(&Team::new(name)))
+            > MAX_SCOREBOARD_BYTES
         {
             return None;
         }
+        // Appended in arrival order, no re-rank: re-sorting per peer add made
+        // building a many-team board quadratic. The streamed order (saving,
+        // spectator list) still comes from `team_order` (see `teams_streamed`).
         self.teams.push(Team::new(name));
         self.team_order.insert(name);
-        self.reorder();
         self.team_mut(name)
     }
     /// `getPlayerTeams().stream()` (what saving uses).
@@ -1174,7 +1181,7 @@ impl Scoreboard {
             self.team_of.remove(p);
         }
         self.team_order.remove(name);
-        self.reorder();
+        self.reorder_teams();
     }
     pub fn players_team(&self, player: &str) -> Option<&Team> {
         self.team(self.team_of.get(player)?)
@@ -1498,7 +1505,7 @@ mod tests {
     }
 
     #[test]
-    fn objectives_and_teams_are_capped_by_count_and_bytes() {
+    fn objectives_are_capped_by_count_and_bytes_teams_by_bytes_only() {
         let mut sb = Scoreboard::default();
         for i in 0..MAX_OBJECTIVES {
             assert!(sb.try_add_objective(
@@ -1529,12 +1536,15 @@ mod tests {
             None,
         ));
 
+        // Teams have no count cap (vanilla adds every team a server sends;
+        // plugin servers keep one per player/NPC): past the old 1024 cap they
+        // are still accepted, and only the byte cap below refuses one.
         let mut sb = Scoreboard::default();
-        for i in 0..MAX_TEAMS {
-            assert!(sb.try_add_team(&format!("t{i}")).is_some());
+        for i in 0..1500 {
+            assert!(sb.try_add_team(&format!("t{i}")).is_some(), "team t{i}");
         }
-        assert!(sb.try_add_team("one-too-many").is_none());
-        // A kept team still resolves at the cap.
+        assert_eq!(sb.teams.len(), 1500);
+        // A kept team still resolves.
         assert!(sb.try_add_team("t0").is_some());
 
         let mut sb = Scoreboard::default();
