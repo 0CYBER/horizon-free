@@ -2205,6 +2205,24 @@ impl Game<'_> {
         amount: f32,
         mut source: Damage,
     ) -> bool {
+        // A named kind read where no catalog was at hand (a mob spear's
+        // `damage_type` component) carries no tags: take the catalog's. An
+        // unregistered bare id is dropped by vanilla, so the stab falls
+        // back to the spear's own damage source.
+        if let horizon_client::mobs::DamageKind::Named(named) = source.kind {
+            match horizon_client::mobs::NamedDamage::registered(
+                &self.health_resources.damage,
+                named.name,
+            ) {
+                Some(registered) => {
+                    source.kind = horizon_client::mobs::DamageKind::Named(registered);
+                }
+                None if named.tags == 0 => {
+                    source.kind = horizon_client::mobs::DamageKind::Spear;
+                }
+                None => {}
+            }
+        }
         if source.attacker_species.is_none()
             && let Some(Who::Mob(id)) = source.attacker
         {
@@ -2798,7 +2816,10 @@ impl Game<'_> {
                     attack,
                 } => {
                     self.combat.post_attack = attack;
-                    self.mob_hits_player(amount, from, kind);
+                    // The landed hit of this blow, as `AttackPlayer` records
+                    // it: what follows it in the batch (`IgniteIfHit`, a
+                    // spear stab's Fire Aspect) runs only if it hurt.
+                    self.combat.hit_landed = self.mob_hits_player(amount, from, kind);
                 }
                 MobEvent::ElderCurse { at, silent } => self.elder_curse(at, silent),
                 MobEvent::SetVelocity { target, velocity } => {
@@ -3064,6 +3085,25 @@ impl Game<'_> {
                     source,
                 } => {
                     self.combat.hit_landed = self.mob_attacks_mob(target, amount, source);
+                }
+                MobEvent::StabPostAttack {
+                    attacker,
+                    target,
+                    damage_type,
+                } => {
+                    // `LivingEntity.stabAttack`: doPostAttackEffects only
+                    // when the stab dealt its damage. An unregistered
+                    // `damage_type` id is dropped by vanilla, leaving the
+                    // spear's own source.
+                    if self.combat.hit_landed {
+                        let damage_type =
+                            if self.health_resources.damage.id(damage_type).is_some() {
+                                damage_type
+                            } else {
+                                "minecraft:spear"
+                            };
+                        self.stab_post_attack(attacker, target, damage_type);
+                    }
                 }
                 MobEvent::DamageMob {
                     target,

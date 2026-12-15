@@ -1,0 +1,8 @@
+# A mob spear stab's knockback attribute, damage type, post-attack effects and attack sound, and the crossbow's release tick: prepared-resource tests.
+horizon-client game::crossbow::tests::releasing_a_crossbow_ticks_its_use_once_more lib daily resources
+horizon-client game::enchant_effects::tests::a_mob_spear_stab_runs_its_post_attack_effects_on_the_victim lib daily resources
+horizon-client game::enchant_effects::tests::a_refused_stab_of_the_player_does_not_ignite lib daily resources
+horizon-client-lib mobs::spear_use::tests::a_stab_of_the_player_ignites_only_if_the_hit_lands lib daily resources
+horizon-client-lib mobs::spear_use::tests::a_stab_plays_the_attackers_attack_sound lib daily resources
+horizon-client-lib mobs::spear_use::tests::a_stab_reads_the_stacks_damage_type_component lib daily resources
+horizon-client-lib mobs::spear_use::tests::a_stabs_knockback_counts_the_attack_knockback_attribute lib daily resources

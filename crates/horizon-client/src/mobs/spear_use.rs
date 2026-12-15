@@ -7,7 +7,7 @@
 //! living entity flags tell the clients (`mob_meta`), so the arm and the
 //! spear are drawn charging for them as well.
 use super::{
-    Damage, DamageKind, Mob, MobEvent, MobWorld, Species, Who,
+    Damage, DamageKind, Mob, MobEvent, MobWorld, NamedDamage, Species, Who,
     brain::Timed,
     gear,
     goals::{Cx, Goal, LOOK, MOVE, goal_clone, reduced},
@@ -326,9 +326,11 @@ fn stab_attack(
     // `EnchantmentHelper.modifyDamage`.
     let damage = base_damage + gear::melee_bonus(m, species);
     let from = [m.position.x, m.position.y, m.position.z];
-    // `weaponItem.getDamageSource(this)`: the spear's, for the hurt and the pushes.
+    // `weaponItem.getDamageSource(this)`: the stack's `damage_type`
+    // component when it sets one, else the spear item's own source.
+    let (kind, kind_name) = spear_damage_kind(m);
     let source = Damage {
-        kind: DamageKind::Spear,
+        kind,
         attacker: Some(Who::Mob(m.id)),
         from: Some(from),
         attacker_species: Some(m.species()),
@@ -338,29 +340,44 @@ fn stab_attack(
     let mut affected = deals_knockback;
     if deals_damage {
         match target {
-            Who::Player => events.push(w.route_player_event(MobEvent::DamagePlayer {
-                amount: damage,
-                from,
-                kind: "minecraft:spear",
-                attack: true,
-            })),
-            Who::Mob(id) => events.push(MobEvent::AttackMob {
-                target: id,
-                amount: damage,
-                source,
-            }),
+            Who::Player => {
+                events.push(w.route_player_event(MobEvent::DamagePlayer {
+                    amount: damage,
+                    from,
+                    kind: kind_name,
+                    attack: true,
+                }));
+                // `EnchantmentHelper.doPostAttackEffects`, only once the
+                // stab's damage landed (`LivingEntity.stabAttack`): Fire
+                // Aspect.
+                let burn = gear::fire_aspect(m);
+                if burn > 0 {
+                    events.push(w.route_player_event(MobEvent::IgniteIfHit(target, burn)));
+                }
+            }
+            Who::Mob(id) => {
+                events.push(MobEvent::AttackMob {
+                    target: id,
+                    amount: damage,
+                    source,
+                });
+                // `EnchantmentHelper.doPostAttackEffects` of the attacker
+                // weapon (Fire Aspect, Bane of Arthropods): the game runs
+                // it only when this hit landed.
+                events.push(MobEvent::StabPostAttack {
+                    attacker: m.id,
+                    target: id,
+                    damage_type: kind_name,
+                });
+            }
         }
         affected = true;
-        // `EnchantmentHelper.doPostAttackEffects`: Fire Aspect.
-        let burn = gear::fire_aspect(m);
-        if burn > 0 {
-            events.push(w.route_player_event(MobEvent::Ignite(target, burn)));
-        }
     }
     if deals_knockback {
         cause_extra_knockback(m, target, 0.4_f32, source, w, events);
-        // `LivingEntity.getKnockback`: the Knockback enchantment, halved.
-        let power = gear::knockback(m) as f32 / 2.0;
+        // `LivingEntity.getKnockback`: the `attack_knockback` attribute plus
+        // the Knockback enchantment (`modifyKnockback`), halved.
+        let power = (m.attrs.attack_knockback as f32 + gear::knockback(m) as f32) / 2.0;
         cause_extra_knockback(m, target, power, source, w, events);
     }
     // `LivingEntity.stabAttack`: `!target.is(CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE)`.
@@ -377,7 +394,73 @@ fn stab_attack(
         affected = true;
         events.push(w.route_player_event(MobEvent::StabDismount { target }));
     }
+    if affected {
+        // `LivingEntity.stabAttack` ends with `playAttackSound` once the
+        // stab affected its target. A damaging stab of a mob leaves the
+        // axolotl's sound to `mob_hits_mob`, which plays it when the hit
+        // lands hurt, so it is not played twice; a knockback-only stab
+        // and a stab of the player still play it here.
+        play_attack_sound(m, events, deals_damage && matches!(target, Who::Mob(_)));
+    }
     affected
+}
+
+/// `ItemStack.getDamageSource` of the weapon in the main hand: its
+/// `damage_type` component's type when the stack sets one, else the spear
+/// type every kinetic item's own source is. A type other than the spear's
+/// rides as a named kind whose tags the game re-resolves from its catalog
+/// when the hit lands (the mob tick has none).
+fn spear_damage_kind(m: &Mob) -> (DamageKind, &'static str) {
+    use horizon_core::nbt::Tag;
+    let name = m
+        .extra
+        .main_hand_stack()
+        .and_then(|stack| stack.data())
+        .and_then(|data| data.other("minecraft:damage_type"));
+    let name = match name {
+        Some(Tag::String(id)) => {
+            let id = id.to_string_lossy();
+            if id.is_empty() {
+                return (DamageKind::Spear, "minecraft:spear");
+            } else if id.contains(':') {
+                id
+            } else {
+                format!("minecraft:{id}")
+            }
+        }
+        _ => return (DamageKind::Spear, "minecraft:spear"),
+    };
+    if name == "minecraft:spear" {
+        return (DamageKind::Spear, "minecraft:spear");
+    }
+    let named = NamedDamage::bare(&name);
+    (DamageKind::Named(named), named.name)
+}
+
+/// `LivingEntity.playAttackSound` of the stabbing mob, as the melee path in
+/// `combat::do_hurt_target` plays it: the species overrides (Creaking,
+/// Rabbit, Panda, Axolotl, Dolphin) and nothing for the rest. With
+/// `damaging_mob`, the axolotl's sound is skipped: `mob_hits_mob` plays it
+/// for the damaging hit on a mob, and this stab must not play it again.
+fn play_attack_sound(m: &mut Mob, events: &mut Vec<MobEvent>, damaging_mob: bool) {
+    if super::creaking::is_creaking(m) {
+        m.voice("entity.creaking.attack", events);
+    }
+    if m.species() == Species::Rabbit {
+        super::rabbit::attack_sound(m, events);
+    }
+    let at = [m.position.x, m.position.y, m.position.z];
+    let sound = match m.species() {
+        Species::Panda => Some("entity.panda.bite"),
+        Species::Axolotl if !damaging_mob => Some("entity.axolotl.attack"),
+        Species::Dolphin => Some("entity.dolphin.attack"),
+        _ => None,
+    };
+    if let Some(sound) = sound
+        && !m.silent
+    {
+        events.push(MobEvent::Sound(sound, at, 1.0, 1.0));
+    }
 }
 
 /// `LivingEntity.causeExtraKnockback`: a push along the attacker's facing,
@@ -1052,6 +1135,252 @@ mod tests {
             seconds_to_disable_blocking(&m, &items),
             5.0,
             "main hand in use"
+        );
+    }
+
+    /// `LivingEntity.getKnockback` of a stab: the attacker's
+    /// `attack_knockback` attribute (the ravager's base 1.5) plus its
+    /// Knockback enchantment level (1), halved — a push of 1.25 after the
+    /// stab's own 0.4.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stabs_knockback_counts_the_attack_knockback_attribute() {
+        use super::stab_attack;
+        use crate::mobs::{MobEvent, Who, gear, world::with_test_world};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+        let mut powers: Vec<f64> = Vec::new();
+        let ran = with_test_world(&[], |w, types| {
+            let mut m = Mob::new(
+                1,
+                Arc::new(types.types["minecraft:ravager"].clone()),
+                Vec3::new(0.5, 64.0, 0.5),
+                0.0,
+            );
+            m.extra
+                .set_main_hand_stack(Some(crate::items::ItemStack::new(
+                    "minecraft:iron_spear",
+                    1,
+                )));
+            gear::upgrade(&mut m, gear::MAIN, "minecraft:knockback", 1);
+            let mut events = Vec::new();
+            assert!(stab_attack(
+                &mut m,
+                Who::Mob(2),
+                5.0,
+                (true, true, false),
+                w,
+                &mut events
+            ));
+            powers = events
+                .iter()
+                .filter_map(|e| match e {
+                    MobEvent::Knockback { power, .. } => Some(*power),
+                    _ => None,
+                })
+                .collect();
+        });
+        if !ran {
+            return;
+        }
+        assert_eq!(powers, vec![f64::from(0.4_f32), 1.25]);
+    }
+
+    /// `ItemStack.getDamageSource` of a stab: the stack's `damage_type`
+    /// component replaces the spear type for a mob victim and for the
+    /// player, and a mob victim's hit is followed by its post-attack event.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stab_reads_the_stacks_damage_type_component() {
+        use super::stab_attack;
+        use crate::mobs::{DamageKind, MobEvent, Who, world::with_test_world};
+        use horizon_core::geometry::Vec3;
+        use horizon_core::nbt::Tag;
+        use std::sync::Arc;
+        let mut out: Vec<String> = Vec::new();
+        let ran = with_test_world(&[], |w, types| {
+            let mut spear = crate::items::ItemStack::new("minecraft:iron_spear", 1);
+            spear.data_mut().set_other(
+                "minecraft:damage_type",
+                Some(Tag::String("minecraft:generic".into())),
+            );
+            let mut m = Mob::new(
+                1,
+                Arc::new(types.types["minecraft:zombie"].clone()),
+                Vec3::new(0.5, 64.0, 0.5),
+                0.0,
+            );
+            m.extra.set_main_hand_stack(Some(spear));
+            let mut events = Vec::new();
+            assert!(stab_attack(
+                &mut m,
+                Who::Mob(2),
+                5.0,
+                (true, false, false),
+                w,
+                &mut events
+            ));
+            for e in &events {
+                match e {
+                    MobEvent::AttackMob { source, .. } => match source.kind {
+                        DamageKind::Named(named) => out.push(named.name.to_owned()),
+                        other => out.push(format!("{other:?}")),
+                    },
+                    MobEvent::StabPostAttack {
+                        attacker,
+                        target,
+                        damage_type,
+                    } => {
+                        out.push(format!("post {attacker}->{target} {damage_type}"));
+                    }
+                    _ => {}
+                }
+            }
+            let mut events = Vec::new();
+            assert!(stab_attack(
+                &mut m,
+                Who::Player,
+                5.0,
+                (true, false, false),
+                w,
+                &mut events
+            ));
+            for e in &events {
+                if let MobEvent::DamagePlayer { kind, .. } = e {
+                    out.push((*kind).to_owned());
+                }
+            }
+        });
+        if !ran {
+            return;
+        }
+        assert_eq!(
+            out,
+            vec![
+                "minecraft:generic",
+                "post 1->2 minecraft:generic",
+                "minecraft:generic",
+            ]
+        );
+    }
+
+    /// `LivingEntity.stabAttack` runs Fire Aspect only when the stab's
+    /// damage landed: stabbing the player queues `IgniteIfHit` after the
+    /// damage, never the unconditional `Ignite` that would burn a player
+    /// whose hit the hurt cooldown refused.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stab_of_the_player_ignites_only_if_the_hit_lands() {
+        use super::stab_attack;
+        use crate::mobs::{MobEvent, Who, gear, world::with_test_world};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+        let mut ignites: Vec<String> = Vec::new();
+        let ran = with_test_world(&[], |w, types| {
+            let mut m = Mob::new(
+                1,
+                Arc::new(types.types["minecraft:zombie"].clone()),
+                Vec3::new(0.5, 64.0, 0.5),
+                0.0,
+            );
+            gear::upgrade(&mut m, gear::MAIN, "minecraft:fire_aspect", 1);
+            let mut events = Vec::new();
+            assert!(stab_attack(
+                &mut m,
+                Who::Player,
+                5.0,
+                (true, false, false),
+                w,
+                &mut events
+            ));
+            for e in &events {
+                match e {
+                    MobEvent::IgniteIfHit(who, seconds) => {
+                        ignites.push(format!("if-hit {who:?} {seconds}"));
+                    }
+                    MobEvent::Ignite(who, seconds) => {
+                        ignites.push(format!("unconditional {who:?} {seconds}"));
+                    }
+                    _ => {}
+                }
+            }
+        });
+        if !ran {
+            return;
+        }
+        assert_eq!(ignites, vec!["if-hit Player 4"]);
+    }
+
+    /// `LivingEntity.stabAttack` ends with `playAttackSound` when the stab
+    /// affected its target: an axolotl's stab sounds its attack, a silent
+    /// one's does not, and a zombie's has no override to play. A damaging
+    /// stab of a mob leaves the axolotl sound to `mob_hits_mob` (which
+    /// plays it when the hit lands), so the stab does not play it twice;
+    /// a damaging stab of the player still plays it once here.
+    #[test]
+    #[ignore = "daily"]
+    fn a_stab_plays_the_attackers_attack_sound() {
+        use super::stab_attack;
+        use crate::mobs::{MobEvent, Who, world::with_test_world};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+        let mut heard: Vec<Vec<&'static str>> = Vec::new();
+        let ran = with_test_world(&[], |w, types| {
+            for (kind, silent, who, deals_damage) in [
+                ("minecraft:axolotl", false, Who::Mob(2), false),
+                ("minecraft:axolotl", true, Who::Mob(2), false),
+                ("minecraft:zombie", false, Who::Mob(2), false),
+                ("minecraft:axolotl", false, Who::Mob(2), true),
+                ("minecraft:axolotl", false, Who::Player, true),
+            ] {
+                let mut m = Mob::new(
+                    1,
+                    Arc::new(types.types[kind].clone()),
+                    Vec3::new(0.5, 64.0, 0.5),
+                    0.0,
+                );
+                m.silent = silent;
+                m.extra
+                    .set_main_hand_stack(Some(crate::items::ItemStack::new(
+                        "minecraft:iron_spear",
+                        1,
+                    )));
+                let mut events = Vec::new();
+                assert!(stab_attack(
+                    &mut m,
+                    who,
+                    5.0,
+                    (deals_damage, true, false),
+                    w,
+                    &mut events
+                ));
+                heard.push(
+                    events
+                        .iter()
+                        .filter_map(|e| match e {
+                            MobEvent::Sound(sound, _, volume, pitch)
+                                if *volume == 1.0 && *pitch == 1.0 =>
+                            {
+                                Some(*sound)
+                            }
+                            _ => None,
+                        })
+                        .collect(),
+                );
+            }
+        });
+        if !ran {
+            return;
+        }
+        assert_eq!(
+            heard,
+            vec![
+                vec!["entity.axolotl.attack"],
+                Vec::<&'static str>::new(),
+                Vec::<&'static str>::new(),
+                Vec::<&'static str>::new(),
+                vec!["entity.axolotl.attack"],
+            ]
         );
     }
 

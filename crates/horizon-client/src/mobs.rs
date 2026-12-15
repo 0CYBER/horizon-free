@@ -668,24 +668,37 @@ impl NamedDamage {
     /// registries hold a handful of ids, so one copy of each is kept for the
     /// rest of the run.
     pub fn registered(catalog: &horizon_world::damage_source::Catalog, name: &str) -> Option<Self> {
+        let id = catalog.id(name)?;
+        let name = Self::intern(name);
+        let tags = Self::TAG_FLAGS
+            .iter()
+            .filter(|(_, tag)| catalog.in_tag(id, tag))
+            .fold(0, |tags, (flag, _)| tags | flag);
+        Some(Self { name, tags })
+    }
+    /// The name interned for the run, as [`Self::registered`] keeps it.
+    fn intern(name: &str) -> &'static str {
         use std::{collections::HashSet, sync::Mutex};
         static NAMES: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
-        let id = catalog.id(name)?;
         let mut names = NAMES.lock().unwrap_or_else(|e| e.into_inner());
         let names = names.get_or_insert_with(HashSet::new);
-        let name = match names.get(name) {
+        match names.get(name) {
             Some(&found) => found,
             None => {
                 let leaked: &'static str = Box::leak(name.to_owned().into_boxed_str());
                 names.insert(leaked);
                 leaked
             }
-        };
-        let tags = Self::TAG_FLAGS
-            .iter()
-            .filter(|(_, tag)| catalog.in_tag(id, tag))
-            .fold(0, |tags, (flag, _)| tags | flag);
-        Some(Self { name, tags })
+        }
+    }
+    /// The damage type `name` without its tags: where no catalog is at hand
+    /// (a mob tick reading its weapon's `damage_type` component), the game
+    /// re-resolves the tags from its catalog when the hit lands.
+    pub fn bare(name: &str) -> Self {
+        Self {
+            name: Self::intern(name),
+            tags: 0,
+        }
     }
     pub const fn has(self, tag: u32) -> bool {
         self.tags & tag != 0
@@ -2319,6 +2332,19 @@ pub enum MobEvent {
     /// target off its mount.
     StabDismount {
         target: Who,
+    },
+    /// `EnchantmentHelper.doPostAttackEffects` of a mob's spear stab
+    /// (`LivingEntity.stabAttack`): the attacker weapon's effects on the mob
+    /// victim (Fire Aspect's ignite, Bane of Arthropods' slowness), run by
+    /// the game only when the stab before it dealt damage
+    /// (`combat.hit_landed`).
+    StabPostAttack {
+        attacker: u32,
+        target: u32,
+        /// The stab's resolved damage type (`ItemStack.getDamageSource`),
+        /// for the post-attack effects' `damage_source_properties`
+        /// requirements.
+        damage_type: &'static str,
     },
     /// `LivingEntity.knockback(power, x, z, source)`; a ram's blocked again first (`RamTarget.tick`).
     Knockback {

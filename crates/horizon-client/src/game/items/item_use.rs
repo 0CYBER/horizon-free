@@ -365,7 +365,7 @@ impl Game<'_> {
             {
                 game.native_player_ready_arrow(*uuid, name, &arrow);
             }
-            game.release_used_item(&stack, ticks, hand_changed);
+            game.release_used_item(slot, &stack, ticks, hand_changed);
             if let Some((uuid, name)) = &player {
                 game.native_player_stop_using_item(*uuid, name);
             }

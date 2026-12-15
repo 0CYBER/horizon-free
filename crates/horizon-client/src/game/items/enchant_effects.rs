@@ -944,6 +944,111 @@ impl Game<'_> {
             _ => {}
         }
     }
+    /// `EnchantmentHelper.doPostAttackEffects` of a mob's spear stab
+    /// (`LivingEntity.stabAttack`, only once its damage landed): the
+    /// attacker weapon's `minecraft:post_attack` effects on the victim
+    /// (ignite, apply_mob_effect), as [`Self::post_attack`] runs them for
+    /// the player. The victim's own equipment (Thorns) already ran inside
+    /// `mob_attacks_mob`, before this event.
+    pub(super) fn stab_post_attack(
+        &mut self,
+        attacker: u32,
+        target: u32,
+        damage_type: &'static str,
+    ) {
+        use horizon_client::mobs::finalize as f;
+        let Some(victim_index) = self.mobs.iter().position(|m| m.id == target) else {
+            return;
+        };
+        let (attacker_kind, held) = match self.mobs.iter().find(|m| m.id == attacker) {
+            Some(m) => (
+                m.kind.id.clone(),
+                f::item_stack(m, f::MAINHAND),
+            ),
+            None => return,
+        };
+        let Some(held) = held else { return };
+        let victim_mob = &self.mobs[victim_index];
+        let kind = victim_mob.kind.id.clone();
+        // `Enchantment.damageContext`: ORIGIN is the victim's position.
+        let origin = [
+            victim_mob.position.x,
+            victim_mob.position.y,
+            victim_mob.position.z,
+        ];
+        let ctx = EffectContext {
+            this: Some(&kind),
+            attacker: Some(&attacker_kind),
+            direct_attacker: Some(&attacker_kind),
+            damage_type: Some(damage_type),
+            is_direct: true,
+            items: Some(world_items!(self)),
+            origin: Some(origin),
+            ..Default::default()
+        };
+        let mut ignite = 0.0f32;
+        let mut mob_effects = Vec::new();
+        let mut hook_calls: Vec<(String, String, std::sync::Arc<horizon_core::nbt::Tag>, u32)> =
+            Vec::new();
+        for (id, level) in held.all_enchantments().iter() {
+            let Some(def) = world_stations!(self).enchantments.get(id) else {
+                continue;
+            };
+            for (effect_index, effect) in def.effects["minecraft:post_attack"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let e = &effect["effect"];
+                if effect["enchanted"] != "attacker" || effect["affected"] != "victim" {
+                    continue;
+                }
+                let kind_of = match e["type"].as_str() {
+                    Some(k) if k.contains(':') => k.to_owned(),
+                    Some(k) => format!("minecraft:{k}"),
+                    None => continue,
+                };
+                let own = !kind_of.starts_with("minecraft:");
+                if !own && !matches!(&*kind_of, "minecraft:ignite" | "minecraft:apply_mob_effect") {
+                    continue;
+                }
+                let mut random = self.world.random.clone();
+                let ok = effect.get("requirements").is_none_or(|r| {
+                    self.res
+                        .stations()
+                        .enchantments
+                        .condition(r, *level, &ctx, &mut random)
+                });
+                self.world.random = random;
+                if !ok {
+                    continue;
+                }
+                if own {
+                    if let Some(data) = def.native_post_attack.get(&effect_index) {
+                        hook_calls.push((id.to_string(), kind_of, data.clone(), *level));
+                    }
+                } else if kind_of == "minecraft:ignite" {
+                    ignite =
+                        ignite.max(horizon_client::enchant::level_value(&e["duration"], *level));
+                } else {
+                    mob_effects.push((e.clone(), *level));
+                }
+            }
+        }
+        if ignite > 0.0
+            && let Some(m) = self.mobs.get_mut(victim_index)
+            && !m.kind.flags.fire_immune
+        {
+            m.ignite_for_ticks((ignite * 20.0) as i32);
+        }
+        for (effect, level) in mob_effects {
+            self.apply_mob_effect(victim_index, &effect, level);
+        }
+        for (id, kind_of, data, level) in hook_calls {
+            self.native_enchant_effect(&id, &kind_of, &data, level, target);
+        }
+    }
     /// `ItemStack.hurtAndBreak` for what the player has in `slot`: nothing for
     /// an item that takes no wear or a creative player, Unbreaking's share
     /// from the level's random, and a piece worn out leaves the slot.
@@ -2007,6 +2112,108 @@ mod tests {
             game.armor[3] = Some(boots);
             game.wear_boots(1);
             assert!(game.armor[3].is_none());
+        });
+    }
+
+    /// `LivingEntity.stabAttack` runs `EnchantmentHelper.doPostAttackEffects`
+    /// when its damage lands: a zombie's Bane of Arthropods I spear slows
+    /// the spider it stabs for 1.5 s at amplifier 3 (the enchantment's
+    /// level-1 duration bounds are both 1.5) and its Fire Aspect I sets it
+    /// alight for 4 s, while a cow (not `#sensitive_to_bane_of_arthropods`)
+    /// only burns.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mob_spear_stab_runs_its_post_attack_effects_on_the_victim() {
+        use horizon_client::mobs::{Damage, DamageKind, MobEvent, Species, Who};
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            use horizon_client::motion::PlayerMotion;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            let kind = |id: &str| game.res.mob_types().get(id).unwrap().clone();
+            let mut spear = ItemStack::new("minecraft:iron_spear", 1);
+            spear.data_mut().enchantments = vec![
+                ("minecraft:bane_of_arthropods".into(), 1),
+                ("minecraft:fire_aspect".into(), 1),
+            ];
+            let mut attacker = Mob::new(901, kind("minecraft:zombie"), Vec3::ZERO, 0.0);
+            finalize::set_item_stack(&mut attacker, finalize::MAINHAND, spear);
+            game.mobs.push(attacker);
+            game.mobs
+                .push(Mob::new(902, kind("minecraft:spider"), Vec3::ZERO, 0.0));
+            game.mobs
+                .push(Mob::new(903, kind("minecraft:cow"), Vec3::ZERO, 0.0));
+            let stab = |target: u32| {
+                vec![
+                    MobEvent::AttackMob {
+                        target,
+                        amount: 1.0,
+                        source: Damage {
+                            kind: DamageKind::Spear,
+                            attacker: Some(Who::Mob(901)),
+                            from: Some([0.0, 0.0, 0.0]),
+                            attacker_species: Some(Species::Zombie),
+                            direct: true,
+                            direct_on_fire: false,
+                        },
+                    },
+                    MobEvent::StabPostAttack {
+                        attacker: 901,
+                        target,
+                        damage_type: "minecraft:spear",
+                    },
+                ]
+            };
+            game.handle_mob_events(stab(902)).unwrap();
+            let spider = game.mobs.iter().find(|m| m.id == 902).unwrap();
+            let slowness = spider
+                .extra
+                .effects
+                .iter()
+                .find(|e| e.id == "minecraft:slowness")
+                .expect("bane slowness on the spider");
+            assert_eq!((slowness.duration, slowness.amplifier), (30, 3));
+            assert_eq!(spider.fire_ticks, 4 * 20, "fire aspect I burns 4 s");
+            game.handle_mob_events(stab(903)).unwrap();
+            let cow = game.mobs.iter().find(|m| m.id == 903).unwrap();
+            assert!(!cow.has_effect("minecraft:slowness"), "a cow is no arthropod");
+            assert_eq!(cow.fire_ticks, 4 * 20, "fire aspect still burns the cow");
+        });
+    }
+
+    /// `LivingEntity.stabAttack` gates Fire Aspect on the stab's damage
+    /// landing: a landed stab of the player ignites them, and the same
+    /// stab inside the hurt cooldown — refused — does not burn them again.
+    #[test]
+    #[ignore = "daily"]
+    fn a_refused_stab_of_the_player_does_not_ignite() {
+        use horizon_client::mobs::{MobEvent, Who};
+        use horizon_core::geometry::Vec3;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            use horizon_client::motion::PlayerMotion;
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            let stab = || {
+                vec![
+                    MobEvent::DamagePlayer {
+                        amount: 5.0,
+                        from: [1.0, 0.0, 0.0],
+                        kind: "minecraft:spear",
+                        attack: true,
+                    },
+                    MobEvent::IgniteIfHit(Who::Player, 4),
+                ]
+            };
+            game.handle_mob_events(stab()).unwrap();
+            assert!(
+                game.player.as_ref().unwrap().fire_ticks > 0,
+                "a landed stab's Fire Aspect ignites the player"
+            );
+            game.player.as_mut().unwrap().fire_ticks = 0;
+            game.handle_mob_events(stab()).unwrap();
+            assert_eq!(
+                game.player.as_ref().unwrap().fire_ticks,
+                0,
+                "a stab refused by the hurt cooldown leaves the player unburnt"
+            );
         });
     }
 

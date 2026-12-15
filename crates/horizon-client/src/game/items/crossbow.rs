@@ -859,4 +859,79 @@ mod tests {
         inventory[7] = None;
         assert_eq!(slot("minecraft:bow", &None, &inventory), None);
     }
+
+    /// `LivingEntity.releaseUsingItem` re-ticks a `useOnRelease` item once
+    /// (`updatingUsingItem`) after `releaseUsing` and before the use stops:
+    /// a crossbow let go at 13 of its 25 charge ticks (past the middle
+    /// point, 0.5) still plays the middle loading sound on the release
+    /// tick, and one let go at 25 loads its arrow on that tick.
+    #[test]
+    #[ignore = "daily"]
+    fn releasing_a_crossbow_ticks_its_use_once_more() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        let mut resources = None;
+        let (mut game, _) = game_with_player(&mut resources, &root);
+        let slot = game.selected;
+        *game.held_mut() = Some(ItemStack::new(CROSSBOW, 1));
+        game.inventory[1] = Some(ItemStack::new(ARROW, 1));
+        assert!(game.start_using_item());
+        // Tick the charge up to the tick before the middle point (12/25).
+        for ticks in 0..13 {
+            let stack = game.held().cloned().unwrap();
+            game.tick_crossbow(slot, ticks, &stack);
+        }
+        game.audio.capture.as_mut().unwrap().clear();
+        let stack = game.held().cloned().unwrap();
+        game.release_used_item(slot, &stack, 13, false);
+        let heard: Vec<&str> = game
+            .audio
+            .capture
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|s| s.event.as_str())
+            .collect();
+        assert!(
+            heard.contains(&"minecraft:item.crossbow.loading_middle"),
+            "{heard:?}"
+        );
+        assert_eq!(game.using, None, "the release tick ends the use");
+
+        // A fresh charge let go exactly at the charge time loads on the
+        // release tick.
+        *game.held_mut() = Some(ItemStack::new(CROSSBOW, 1));
+        assert!(game.start_using_item());
+        for ticks in 0..25 {
+            let stack = game.held().cloned().unwrap();
+            game.tick_crossbow(slot, ticks, &stack);
+        }
+        assert!(
+            game.held()
+                .and_then(|s| s.data())
+                .is_none_or(|d| d.charged.is_empty()),
+            "not loaded yet"
+        );
+        game.audio.capture.as_mut().unwrap().clear();
+        let stack = game.held().cloned().unwrap();
+        game.release_used_item(slot, &stack, 25, false);
+        let held = game.held().expect("the crossbow stays held");
+        assert_eq!(
+            held.data().map(|d| d.charged.len()),
+            Some(1),
+            "loaded on the release tick"
+        );
+        let heard: Vec<&str> = game
+            .audio
+            .capture
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|s| s.event.as_str())
+            .collect();
+        assert!(
+            heard.contains(&"minecraft:item.crossbow.loading_end"),
+            "{heard:?}"
+        );
+        assert_eq!(game.using, None);
+    }
 }

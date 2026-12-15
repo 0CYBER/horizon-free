@@ -145,7 +145,7 @@ impl Game<'_> {
         let hand_changed = self.use_hand_changed(slot);
         if !self.right || hand_changed || self.screen != Screen::Playing {
             self.using = None;
-            self.release_used_item(&stack, ticks, hand_changed);
+            self.release_used_item(slot, &stack, ticks, hand_changed);
             return;
         }
         // ServerPlayer.updateUsingItem: USING_ITEM every tick of the use.
@@ -327,12 +327,28 @@ impl Game<'_> {
     /// when its hand changed), a spyglass stops scoping, and a mod's own
     /// release follows. A mod's `Stop` may skip the release. `stopUsingItem`
     /// ends the use after it.
-    pub(super) fn release_used_item(&mut self, stack: &ItemStack, ticks: u32, hand_changed: bool) {
+    pub(super) fn release_used_item(
+        &mut self,
+        slot: usize,
+        stack: &ItemStack,
+        ticks: u32,
+        hand_changed: bool,
+    ) {
         let canceled = !hand_changed && !self.use_item_stopped(stack, ticks);
         let (release, spyglass) = item_use::release_parts(canceled, hand_changed);
         match &*stack.item {
             "minecraft:crossbow" if release => {
                 self.release_crossbow(stack, self.ticks_held(stack, ticks));
+                // `LivingEntity.releaseUsingItem`: a `useOnRelease` item
+                // (the crossbow) re-ticks its use once (`updatingUsingItem`)
+                // before `stopUsingItem`, so a charge crossing a sound or
+                // the loading point on this tick still plays and loads.
+                self.tick_crossbow(slot, ticks, stack);
+                // The re-tick set the use active again; the use is over
+                // before the release hooks run (as `release_using_item`'s
+                // `using.take()` leaves it), so a hook that releases again
+                // finds nothing instead of recursing on the revived use.
+                self.using = None;
             }
             "minecraft:trident" if release => self.release_trident(self.ticks_held(stack, ticks)),
             "minecraft:spyglass" if spyglass => self.stop_spyglass(),
