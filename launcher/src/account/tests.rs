@@ -18,6 +18,10 @@ struct Mock {
     busy: usize,
     xerr: Option<u64>,
     owns_game: bool,
+    /// Entitlements calls so far / the first call that owns the game (tests
+    /// where the selected account no longer owns it but another does).
+    entitlement_calls: usize,
+    owns_from_call: usize,
     /// The profile endpoint answers as the splitscreen partner (uuid `c`).
     partner_profile: bool,
     no_profile: bool,
@@ -131,7 +135,9 @@ fn route(mock: &mut Mock, method: &str, path: &str, auth: &str, body: &str) -> (
                 return reply(401, json!({"error": "Unauthorized"}));
             }
             assert_eq!(auth, "Bearer mc-token");
-            let items = if mock.owns_game {
+            let call = mock.entitlement_calls;
+            mock.entitlement_calls += 1;
+            let items = if mock.owns_game && call >= mock.owns_from_call {
                 json!([{"name": "product_minecraft", "signature": "x"}, {"name": "game_minecraft", "signature": "x"}])
             } else {
                 json!([])
@@ -812,6 +818,58 @@ fn the_game_plays_only_as_an_account_that_owns_it() {
     let mut accounts = signed_in(&store, &secrets("mc-token", true));
     let refused = launch_for_game(&ep, Some("test-client"), &store, &mut accounts);
     assert_eq!(refused.unwrap_err(), NoOwner::default());
+}
+
+/// The gate trusts this launch's verdict, not the keychain copy a failed
+/// save left behind — in both directions.
+#[test]
+fn the_owner_gate_trusts_this_launch_when_the_save_fails() {
+    let _guard = unsaved_guard();
+    let _ = take_unsaved();
+    // Cached not-owner, services say Owns, keychain refuses the save: the
+    // pass holds a session, so the game still plays (with the warning).
+    let (_, ep) = mock(|_| {});
+    let store = MemoryStore::default();
+    let stale = Secrets {
+        minecraft_expires_at: now() + 60,
+        ..secrets("old-token", false)
+    };
+    let mut accounts = signed_in(&store, &stale);
+    let refusing = Refusing(store);
+    let pass = launch_for_game(&ep, Some("test-client"), &refusing, &mut accounts).unwrap();
+    assert!(pass.session.is_some(), "the verified session plays");
+    assert!(pass.unsaved.is_some(), "and says the save failed");
+    let _ = take_unsaved();
+
+    // Selected account just got a No from the services (its cached copy still
+    // says owns, the save of the new answer failed), another account owns:
+    // the gate refuses for the selected account instead of trusting the cache.
+    let (_m, ep) = mock(|m| m.owns_from_call = 1);
+    let store = MemoryStore::default();
+    let stale = Secrets {
+        minecraft_expires_at: now() + 60,
+        ..secrets("old-token", true)
+    };
+    let mut accounts = signed_in(&store, &stale);
+    store
+        .set(
+            "other",
+            &serde_json::to_string(&secrets("mc-token", true)).unwrap(),
+        )
+        .unwrap();
+    accounts.accounts.push(Account {
+        uuid: "other".into(),
+        name: "Alex".into(),
+        skin: None,
+        cape: None,
+    });
+    let refusing = Refusing(store);
+    let refused = launch_for_game(&ep, Some("test-client"), &refusing, &mut accounts).unwrap_err();
+    assert!(
+        refused.to_string().starts_with("This account doesn't own"),
+        "{refused}"
+    );
+    let _ = take_unsaved();
 }
 
 #[test]
