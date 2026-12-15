@@ -1,1 +1,4 @@
+# A mod's block entity drawn away from its block (draw.block_entity): a child-process game.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_block_entity_nested_tests::a_mod_block_entity_is_drawn_away_from_its_block_under_the_callers_pose lib daily child-process
 horizon-client game::native_block_entity_draw::tests::unhandled_mod_block_entities_are_skipped_and_handled_ones_still_draw lib daily resources

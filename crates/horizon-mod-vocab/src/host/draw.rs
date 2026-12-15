@@ -553,6 +553,22 @@ pub trait BlockEntityDrawContext {
     fn block(&mut self, block: BlockKey, properties: &[(&str, &str)]) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_block")
     }
+    /// Draws the mod block entity `entity` (its type and saved fields) of a
+    /// block in state `state` under `draw`'s pose, as it is drawn in the world:
+    /// the block's part draws a copy of it with `block_entity_submit`, from the
+    /// block's lower north-west corner, with this frame's clocks and light. A
+    /// block that is not in the world shows what its block entity draws: a
+    /// carried block, a block in a mob's hands, a block that moves. The block's
+    /// model is not drawn: draw it with [`block`](Self::block). The copy's
+    /// `keep` does nothing, and its `spin` parts are turned to this frame. The
+    /// part sees this frame's block position and no world around it, as a
+    /// scene's block (`Scene`) does, so `block_entity_render_bounding_box` is
+    /// not asked for the copy. False, with nothing drawn, for an unknown
+    /// state, a block entity no part drew, and a call from inside such a draw
+    /// (one level only).
+    fn block_entity(&mut self, state: BlockState, entity: &SceneBlockEntity) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_block_entity")
+    }
     /// Draws `stack` under `draw`'s pose as an item is drawn in the world
     /// (`ItemModelResolver.updateForTopItem` and `ItemStackRenderState.submit`), centred on the
     /// pose's origin, in its model's `display` transform: `Fixed` as a

@@ -213,6 +213,36 @@ sprite and tint, light 0): a registered fluid model does not override the sprite
 in the world and item fluid rendering, and a look naming no sprite — or one the atlas lacks —
 answers `missingno` at the look's tint. A fluid with no declared look answers `None`.
 
+## A block entity away from its block
+
+A block entity, mob or player submit hook (or `render_hand`) draws a mod's block entity that is not
+in the world with `draw.block_entity(state, &entity)`: a block that a player carries, a block in a
+mob's hands, a block that moves. `entity` is a `SceneBlockEntity`, its type and saved fields, as a
+scene takes it; `state` is the block's state.
+
+```rust,ignore
+let state = host.block_state_id("mymod:crate[facing=north]")?;
+// the type the mod declared for the block, as placing it makes it
+let kind = host.block_states().block_entity_type(state)?;
+let mut fields = ModBlockEntityFields::default();
+fields.nbt = saved; // the block entity's saved data, as the block was taken up with it
+let entity = SceneBlockEntity::new(Identifier::parse(&kind)?, fields);
+draw.translate([-0.5; 3]); // the block's corner at the origin: the block is centred
+if draw.block_entity(state, &entity) {
+    draw.block(state.block(), &[("facing", "north")]); // the block's own model, if it has one
+}
+```
+
+- The block's part draws a copy of the entity with `block_entity_submit`, as it draws it in the
+  world, from the block's lower north-west corner under the current pose. The copy gets this
+  frame's partial tick, clocks and light, and this frame's block position. It has no world
+  around it, as a scene's block has none.
+- `keep` does nothing in the copy, and its `spin` parts are turned to this frame.
+- Only the block entity is drawn. Draw the block's model with `draw.block`.
+- It answers false, with nothing drawn, for an unknown state, for a block entity that no part
+  drew (a vanilla block entity among them), and for a call from inside such a draw: a block
+  entity that draws itself stops there.
+
 ## Before and after a living entity draws
 
 Each mob and player in view gets the render hook pair once a frame, NeoForge's

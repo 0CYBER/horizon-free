@@ -251,10 +251,14 @@ impl Game<'_> {
     }
     /// `block_state_block_entity_type`: the factory the game uses to make the block entity of a
     /// block of this state (`BlockEntity::for_block`, the same call placement makes), named by
-    /// `save::block_entity_id` (a barrel or trapped chest stays its own type). None for an unknown
+    /// `save::block_entity_id` (a barrel or trapped chest stays its own type). A mod's block
+    /// answers the type a mod declared for it, as `new_block_entity` makes it. None for an unknown
     /// state and for a state whose block has no block entity.
     pub(super) fn block_state_block_entity_type(&self, state: BlockStateId) -> Option<String> {
         let name = &self.pack.assets.registry.state(state)?.name;
+        if let Some(declared) = horizon_client::block_entity_types::type_for(name) {
+            return Some(declared.to_owned());
+        }
         let entity = crate::containers::BlockEntity::for_block(name)?;
         let kind = crate::save::block_entity_id(&entity, name);
         (!kind.is_empty()).then(|| kind.to_owned())

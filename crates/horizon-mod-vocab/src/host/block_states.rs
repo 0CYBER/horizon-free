@@ -154,7 +154,8 @@ pub trait BlockStatesBackend {
     fn block_state_has_block_entity(&self, state: BlockState) -> Option<bool>;
     /// Side: both.
     /// The id of the block entity type a block of this state carries (`minecraft:chest`): the type
-    /// its `newBlockEntity` makes, as the game picks it when the block is placed. None for an
+    /// its `newBlockEntity` makes, as the game picks it when the block is placed; for a mod's block,
+    /// the type the mod declared for it (`r.block_entity_type(..).blocks(..)`). None for an
     /// unknown state and for a state with no block entity, as `has_block_entity` answers `false`.
     /// A Horizon addition: vanilla has no single call for it.
     #[access(Metadata)]

@@ -447,6 +447,10 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
         self.game
             .native_draw_block(&mut *self.surface, block, properties)
     }
+    fn block_entity(&mut self, state: BlockState, entity: &SceneBlockEntity) -> bool {
+        self.game
+            .native_draw_block_entity(&mut *self.surface, state, entity)
+    }
     fn item(
         &mut self,
         stack: &ItemStack,
