@@ -170,9 +170,12 @@ impl PlayerMotion {
             }
         }
     }
+    /// `LivingEntity.getDimensions(pose)`, the box `Player.canPlayerFitWithinBlocksAndEntitiesWhen`
+    /// tests: the pose's vanilla box at the scale. That method is final, so an `entity_size`
+    /// answer (`EntityEvent.Size`, fired only by `refreshDimensions`) never reaches a pose-fit
+    /// test; it sizes the body the pose then takes (`refresh_dimensions`).
     pub fn dimensions_for_pose(&mut self, pose: Pose) -> Result<Dimensions> {
-        let scale = self.attribute("minecraft:scale")? as f32;
-        Ok(effective_dimensions(pose, scale, self.size_answer))
+        Ok(pose.dimensions(self.attribute("minecraft:scale")? as f32))
     }
     pub fn refresh_dimensions(&mut self) -> Result<()> {
         self.scale = self.attribute("minecraft:scale")? as f32;
