@@ -2257,12 +2257,23 @@ impl Goal for Tempt {
         let Some(p) = cx.w.selected_player() else {
             return false;
         };
+        let wants =
+            p.alive && !p.spectator && (self.wants(&p.main_hand) || self.wants(&p.off_hand));
+        // With no visibility hook to answer, a player who is not tempting or
+        // past the widest possible range (visibility clamps to 10, so the
+        // reach is at most 100 blocks) cannot start the goal whatever the
+        // visibility would be: skip computing it. A hook is still asked every
+        // call, exactly as before.
+        if cx.w.mob_hooks.is_none() && !wants {
+            return false;
+        }
+        let dist = m.distance_sqr(p.position);
+        if cx.w.mob_hooks.is_none() && dist > 10_000.0 {
+            return false;
+        }
         let range =
             cx.w.player_visibility(p, m.id, p.visibility_percent(m.species()));
-        p.alive
-            && !p.spectator
-            && (self.wants(&p.main_hand) || self.wants(&p.off_hand))
-            && m.distance_sqr(p.position) <= (10.0 * range).max(2.0).powi(2)
+        wants && dist <= (10.0 * range).max(2.0).powi(2)
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if self.can_scare

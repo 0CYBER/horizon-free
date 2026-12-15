@@ -1282,8 +1282,7 @@ fn ai_and_finish_tick(
         }
         walk_and_freeze(m, w, level, events);
         push_entities(m, w, level, events);
-        ageable_step(m, w, level, events);
-        animal_step(m, events);
+        ageable_animal_step(m, w, level, events);
         if m.species() == Species::Chicken {
             // Chicken.aiStep runs without AI too: the wings, the slowed fall
             // (a chicken summoned falling stops by 0.6 a tick) and the eggs.
@@ -2643,43 +2642,24 @@ pub(super) fn play_ambient(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>
 fn turtle_ambient_silent(m: &Mob) -> bool {
     m.fluids.in_water || !m.on_ground || m.is_baby()
 }
-/// `Animal.aiStep`: age-based love clearing and countdown, following the age step.
-/// Both the normal and NoAI paths run it after the age step.
-fn animal_step(m: &mut Mob, events: &mut Vec<MobEvent>) {
-    if m.alive() {
-        if m.extra.age != 0 {
-            m.extra.in_love = 0;
-        }
-        if m.extra.in_love > 0 {
-            m.extra.in_love -= 1;
-            if m.extra.in_love % 10 == 0 {
-                // The heart's speed and getRandomX/Y/Z, drawn even on the server.
-                let (w, h) = (f64::from(m.width()), f64::from(m.height()));
-                let r = &mut m.random;
-                let velocity = [
-                    r.next_gaussian() * 0.02,
-                    r.next_gaussian() * 0.02,
-                    r.next_gaussian() * 0.02,
-                ];
-                let x = m.position.x + w * (2.0 * r.next_double() - 1.0);
-                let y = m.position.y + h * r.next_double() + 0.5;
-                let z = m.position.z + w * (2.0 * r.next_double() - 1.0);
-                events.push(MobEvent::ParticleAt {
-                    kind: "heart",
-                    at: [x, y, z],
-                    velocity,
-                });
-            }
-        }
-    }
-}
-/// `AgeableMob.aiStep` runs even when `Mob.serverAiStep` is disabled.
-fn ageable_step(
+/// `AgeableMob.aiStep` then `Animal.aiStep`, in that order on both the normal
+/// and NoAI paths. The common adult case (age 0, no love, no particle timer)
+/// is a no-op in both halves whatever the species or liveness -- `canAgeUp`
+/// needs a baby and the breeding pause needs a positive age -- so it returns
+/// before either species test; everything else runs the steps unchanged.
+fn ageable_animal_step(
     m: &mut Mob,
     w: &MobWorld,
     level: &mut DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) {
+    if m.extra.forced_age_timer == 0
+        && m.extra.age == 0
+        && m.extra.in_love == 0
+        && m.extra.age_lock_particle_timer == 0
+    {
+        return;
+    }
     // AgeableMob.aiStep: a forced age-up's particles (`sendParticles`, so the
     // players are sent them), then the age.
     if m.extra.forced_age_timer > 0 {
@@ -2703,7 +2683,8 @@ fn ageable_step(
     // AgeableMob.aiStep: an age counts only for its subclasses (a tadpole
     // counts its own age up, a zombie's baby age never moves). `canAgeUp`:
     // a baby grows unless an age lock holds it; a breeding pause counts down.
-    if m.alive() && super::finalize::ageable(m.species()) {
+    let ageable = super::finalize::ageable(m.species());
+    if m.alive() && ageable {
         if can_age_up(m) {
             let (bw, bh, _) = m.dims();
             // AgeableMob.setAge(getAge() + 1): the crossing is where a species'
@@ -2730,8 +2711,35 @@ fn ageable_step(
             m.extra.age -= 1;
         }
     }
-    if super::finalize::ageable(m.species()) {
+    if ageable {
         make_age_locked_particle(m, events);
+    }
+    // Animal.aiStep: age-based love clearing and countdown, after the age step.
+    if m.alive() {
+        if m.extra.age != 0 {
+            m.extra.in_love = 0;
+        }
+        if m.extra.in_love > 0 {
+            m.extra.in_love -= 1;
+            if m.extra.in_love % 10 == 0 {
+                // The heart's speed and getRandomX/Y/Z, drawn even on the server.
+                let (w, h) = (f64::from(m.width()), f64::from(m.height()));
+                let r = &mut m.random;
+                let velocity = [
+                    r.next_gaussian() * 0.02,
+                    r.next_gaussian() * 0.02,
+                    r.next_gaussian() * 0.02,
+                ];
+                let x = m.position.x + w * (2.0 * r.next_double() - 1.0);
+                let y = m.position.y + h * r.next_double() + 0.5;
+                let z = m.position.z + w * (2.0 * r.next_double() - 1.0);
+                events.push(MobEvent::ParticleAt {
+                    kind: "heart",
+                    at: [x, y, z],
+                    velocity,
+                });
+            }
+        }
     }
 }
 
@@ -2877,8 +2885,7 @@ fn ai_step(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut 
     if m.kind.flags.climber {
         m.climbing = m.horizontal_collision;
     }
-    ageable_step(m, w, level, events);
-    animal_step(m, events);
+    ageable_animal_step(m, w, level, events);
     burn_undead(m, w, events);
     species_ai_step(m, w, level, events);
 }
