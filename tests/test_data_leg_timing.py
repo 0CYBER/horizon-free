@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class DataLegTimingTests(unittest.TestCase):
 
+    @unittest.skipUnless(os.name == "posix", "the fake cargo is a shebang script Windows cannot exec")
     def test_real_cargo_boundary_markers_keep_payloads_private(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)
