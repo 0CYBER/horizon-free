@@ -125,22 +125,16 @@ impl Game<'_> {
             None => spec == damage_type,
         };
         let p = self.player.as_ref()?;
-        let angle = match from {
-            Some(src) => {
-                // calculateViewVector(0, yHeadRot) against the flattened direction.
-                let yaw = (-self.yaw).to_radians();
-                let view = [yaw.sin() as f64, yaw.cos() as f64];
-                let (dx, dz) = (src[0] - p.position.x, src[2] - p.position.z);
-                let len = (dx * dx + dz * dz).sqrt();
-                let to = if len < 1.0e-4 {
-                    [0.0, 0.0]
-                } else {
-                    [dx / len, dz / len]
-                };
-                (to[0] * view[0] + to[1] * view[1]).acos()
-            }
-            None => f64::from(std::f32::consts::PI),
-        };
+        let angle = from.map_or(
+            horizon_world::view_direction::BLOCKING_FALLBACK_ANGLE,
+            |[x, y, z]| {
+                horizon_world::view_direction::blocking_angle(
+                    horizon_core::geometry::Vec3::new(x, y, z),
+                    p.position,
+                    self.yaw,
+                )
+            },
+        );
         let (threshold, base, factor) = component.item_damage;
         Some(Blocking {
             rules: BlockingRules {

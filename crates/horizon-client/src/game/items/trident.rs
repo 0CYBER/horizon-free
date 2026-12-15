@@ -4,7 +4,7 @@
 //! return to the owner, pickup) with `ThrownTridentRenderer`, and Channeling's
 //! lightning on a hit (`channeling.json`).
 use super::level_sounds::LevelSound;
-use super::{Game, commands::Target, minecarts::CartHit, view_vector};
+use super::{Game, commands::Target, minecarts::CartHit};
 use horizon_client::{
     arrows::{Pickup, back_off, clip_block_hit},
     collisions::SceneCollisions,
@@ -197,47 +197,37 @@ impl Game<'_> {
             // trident_spin_attack_strength: 1.5 + 0.75 per level above the first.
             let spin_stack = self.held().cloned();
             let strength = 1.5 + 0.75 * (riptide as f32 - 1.0);
-            let d = view_vector(self.yaw, self.pitch);
+            let push = horizon_world::view_direction::riptide_push(self.pitch, self.yaw, strength);
             if let Some(p) = self.player.as_mut() {
-                p.velocity = Vec3::new(
-                    p.velocity.x + d[0] * f64::from(strength),
-                    p.velocity.y + d[1] * f64::from(strength),
-                    p.velocity.z + d[2] * f64::from(strength),
-                );
+                p.velocity = p.velocity.add_vector(push);
                 // Player.startAutoSpinAttack(20, 8, stack).
                 p.auto_spin_attack_ticks = 20;
                 p.auto_spin_attack_dmg = 8.0;
                 p.auto_spin_attack_item = spin_stack;
             }
-            // `player.move(SELF, (0, 1.1999999, 0))` when on the ground: the lift
-            // stops at a ceiling. A self move through the move gate (arismoko/horizon#2414);
-            // PR 1a records the movement unchanged.
-            let lift = self
-                .player
-                .as_ref()
-                .filter(|p| p.ground.on_ground)
-                .map(|p| p.bounds());
-            if let Some(bounds) = lift {
-                let mut scene = SceneCollisions {
-                    world: &self.world,
-                    binding: self.collision,
-                    subject: None,
-                };
-                let up = Vec3::new(0.0, f64::from(1.1999999f32), 0.0);
-                let mut gate = horizon_client::move_gate::armed(
-                    &self.loop_context,
-                    self.player.as_ref().map_or(0, |p| p.entity_id as u32),
-                    "minecraft:player",
-                    horizon_world::entity_move::MoverType::SelfMovement,
-                    up,
-                );
-                let moved = horizon_client::move_gate::scene_resolve(
-                    &mut gate, &mut scene, bounds, up, 0.0, true,
-                )
-                .unwrap_or(Vec3::ZERO);
-                if let Some(p) = self.player.as_mut() {
-                    p.position.y += moved.y;
+            // The self move clips to the ceiling and ends ground contact
+            // before the release tick chooses its friction and jump.
+            if self.player.as_ref().is_some_and(|p| p.ground.on_ground) {
+                let entities = self.player_entity_collisions();
+                let player = self.player.as_mut().expect("grounded player");
+                let before = player.position;
+                let _ = horizon_client::motion::MotionWorld {
+                    entities: &entities,
+                    player,
+                    scene: &mut self.world,
+                    assets: &self.pack.assets,
+                    collision_binding: self.collision,
+                    resources: self.motion,
+                    health: &self.health_resources,
+                    loop_context: &self.loop_context,
+                    damage_hooks: &self.damage_hooks,
+                    tag_items: Some(world_items!(self)),
+                    block_registries: Some(&self.pack.block_registries),
                 }
+                .move_self(
+                    &mut horizon_world::move_gate::MoveGate::new(),
+                    Vec3::new(0.0, f64::from(1.1999999_f32), 0.0),
+                );
                 // `ServerPlayer.move` sends its client nothing: the client lifted
                 // itself. The acting player's record moves with its body, or the
                 // turn's end would send the lift back as a teleport that stops
@@ -245,7 +235,12 @@ impl Game<'_> {
                 if let Some(conn) = self.lan_acting
                     && let Some(host) = self.lan.as_mut()
                 {
-                    host.hub.update_guest(conn, |g| g.position[1] += moved.y);
+                    let moved = player.position.subtract(before);
+                    host.hub.update_guest(conn, |g| {
+                        g.position[0] += moved.x;
+                        g.position[1] += moved.y;
+                        g.position[2] += moved.z;
+                    });
                 }
             }
             if !server_client {
@@ -2027,6 +2022,7 @@ mod tests {
                 .update_guest(13, |g| {
                     g.sender = PlayerSender::new(tx, Arc::default());
                     g.on_ground = true;
+                    (g.yaw, g.pitch) = (37.42, -16.72);
                 })
                 .unwrap();
             let mut riptide = super::ItemStack::new("minecraft:trident", 1);
@@ -2035,6 +2031,12 @@ mod tests {
                 game.player.as_mut().unwrap().fluids.was_touching_water = true;
                 *game.held_mut() = Some(riptide);
                 game.release_trident(10);
+                let body = game.player.as_ref().unwrap();
+                assert!(!body.ground.on_ground);
+                assert_eq!(
+                    body.velocity,
+                    super::Vec3::new(-0.872950553894043, 0.43144577741622925, 1.1409696340560913)
+                );
             })
             .unwrap();
             let guest = game.lan.as_ref().unwrap().hub.guest(13).unwrap();

@@ -107,6 +107,30 @@ fn a_breaking_hit_plays_no_block_sound_and_broadcasts_the_damage() {
     }
 }
 
+#[test]
+#[ignore = "daily"]
+fn shield_edges_follow_the_float_table_and_vector_normalization_cutoff() {
+    let mut resources = None;
+    let mut game = game(&mut resources).expect("prepared game resources");
+    game.offhand = Some(ItemStack::new("minecraft:shield", 1));
+    game.using = Some((OFFHAND_SLOT, 20));
+    game.player.as_mut().unwrap().position = Vec3::ZERO;
+    let blocked = |game: &Game<'_>, source| {
+        game.player_blocking(source, "minecraft:mob_attack", false)
+            .unwrap()
+            .blocked(5.0)
+    };
+    game.yaw = 37.42;
+    // The first hit lies inside the unquantized arc but outside vanilla's.
+    assert_eq!(blocked(&game, Some([1.0, 0.0, 0.76515])), 0.0);
+    assert_eq!(blocked(&game, Some([1.0, 0.0, 0.7652])), 5.0);
+    game.yaw = 0.0;
+    let cutoff = f64::from(1e-5_f32);
+    assert_eq!(blocked(&game, Some([0.0, 1.0, -cutoff.next_down()])), 5.0);
+    assert_eq!(blocked(&game, Some([0.0, 1.0, -cutoff])), 0.0);
+    assert_eq!(blocked(&game, None), 0.0);
+}
+
 /// `RegistryCodecs.holderSet` takes a tag, one id or a list of them, so a
 /// `bypassed_by` in any of those forms lets that damage type through.
 #[test]

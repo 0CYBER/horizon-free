@@ -969,9 +969,8 @@ impl Replay {
             // starts where the client did, out of the shallow water it stood in (whose drag would
             // slow the push's tick). A ceiling stops the lift short: where the lifted body doesn't
             // land as the client did, it stays down and the launch's first tick allows the lift.
-            // Vanilla's lift ends the ground; Horizon's client keeps it, and its keys push as on
-            // the ground on the push's tick (a jump too, where the jump key is held): the lifted
-            // body takes the one that lands closer, each played as the tick is (below).
+            // Older clients kept ground contact for the launch tick. Play both
+            // candidates and take the one that lands closer (below).
             lifting = lift && self.body.ground.on_ground;
             self.launch = Some(launch);
             // Without the drift: the body's velocity is the push's, played. Taking the client's

@@ -14,4 +14,4 @@ horizon-client game::prediction_riptide_tests::a_launch_the_trident_does_not_giv
 horizon-client game::prediction_riptide_tests::a_launch_through_a_change_the_client_has_not_heard_is_not_flagged lib daily resources
 horizon-client game::prediction_riptide_tests::an_honest_riptide_launch_is_not_flagged lib daily resources
 horizon-client game::prediction_riptide_tests::each_use_heard_together_slows_as_its_own_item lib daily resources
-horizon-client game::prediction_riptide_tests::horizons_client_jumps_off_the_lift_with_the_jump_key_held lib daily resources
+horizon-client game::prediction_riptide_tests::riptide_lift_leaves_the_client_airborne_before_jump lib daily resources

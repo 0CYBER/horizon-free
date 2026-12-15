@@ -9,6 +9,22 @@ pub fn view_vector(pitch: f32, yaw: f32) -> Vec3 {
     let sp = trig::sin(f64::from(pitch));
     Vec3::new(f64::from(sy * cp), f64::from(-sp), f64::from(cy * cp))
 }
+/// `TridentItem.releaseUsing`: unlike the view vector, cosine takes positive
+/// yaw. Normalize and scale in floats before widening for `Entity.push`.
+pub fn riptide_push(pitch: f32, yaw: f32, strength: f32) -> Vec3 {
+    let pitch = f64::from(pitch * trig::DEG_TO_RAD);
+    let yaw = f64::from(yaw * trig::DEG_TO_RAD);
+    let cp = trig::cos(pitch);
+    let x = -trig::sin(yaw) * cp;
+    let y = -trig::sin(pitch);
+    let z = trig::cos(yaw) * cp;
+    let scale = strength / (x * x + y * y + z * z).sqrt();
+    Vec3::new(
+        f64::from(x * scale),
+        f64::from(y * scale),
+        f64::from(z * scale),
+    )
+}
 /// Java Math.acos comparisons use the pinned pure-Rust implementation. The
 /// platform C-library acos is not bit-identical to the reference JVM.
 pub fn acos(value: f64) -> f64 {

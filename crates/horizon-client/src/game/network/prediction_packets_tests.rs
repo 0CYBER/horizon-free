@@ -904,38 +904,29 @@ impl Bench {
     /// the spin.
     pub(super) fn launch(&mut self, game: &mut Game<'_>, level: u8) {
         let strength = (1.5 + 0.75 * (f64::from(level) - 1.0)) * self.rule.2;
-        let (yaw, pitch) = (
-            f64::from(self.client.yaw).to_radians(),
-            f64::from(self.client.pitch).to_radians(),
-        );
-        let look = [
-            -yaw.sin() * pitch.cos(),
-            -pitch.sin(),
-            yaw.cos() * pitch.cos(),
-        ];
         let c = &mut self.client;
-        c.velocity = c.velocity.add_vector(Vec3::new(
-            look[0] * strength,
-            look[1] * strength,
-            look[2] * strength,
-        ));
+        let push = horizon_world::view_direction::riptide_push(c.pitch, c.yaw, strength as f32);
+        c.velocity = c.velocity.add_vector(push);
         c.auto_spin_attack_ticks = 20;
         if c.ground.on_ground {
-            // `move(SELF, (0, 1.1999999, 0))`: up to the ceiling.
-            let air = game
-                .pack
-                .assets
-                .registry
-                .default_state("minecraft:air")
-                .unwrap();
-            let (x, z) = (c.position.x.floor() as i32, c.position.z.floor() as i32);
-            let head = c.position.y + 1.8;
-            let top = head + f64::from(1.199_999_9_f32);
-            let free = (head.floor() as i32..=top.floor() as i32)
-                .all(|y| self.world.block(x, y, z) == air);
-            if free {
-                c.position.y += f64::from(1.199_999_9_f32);
+            MotionWorld {
+                entities: &[],
+                player: c,
+                scene: &mut self.world,
+                assets: &game.pack.assets,
+                collision_binding: game.collision,
+                resources: game.motion,
+                health: &game.health_resources,
+                loop_context: &game.loop_context,
+                damage_hooks: &game.damage_hooks,
+                tag_items: None,
+                block_registries: None,
             }
+            .move_self(
+                &mut horizon_world::move_gate::MoveGate::new(),
+                Vec3::new(0.0, horizon_client::lan::prediction::launch::LIFT, 0.0),
+            )
+            .unwrap();
         }
         self.launches += 1;
     }

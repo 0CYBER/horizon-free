@@ -1,0 +1,3 @@
+horizon-client game::deflect::tests::a_player_redirect_sets_the_table_velocity_without_snapping_rotation lib daily resources
+horizon-client game::minecarts::tests::an_unpowered_rail_stops_a_cart_just_below_the_speed_threshold lib daily resources
+horizon-client game::shield::use_tests::shield_edges_follow_the_float_table_and_vector_normalization_cutoff lib daily resources

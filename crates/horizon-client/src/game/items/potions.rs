@@ -603,7 +603,7 @@ impl Game<'_> {
                 p.position.y + f64::from(p.dimensions.height) / 2.0,
                 p.position.z,
             ];
-            let look = super::view_vector(self.yaw, self.pitch);
+            let look = super::pick_view_vector(self.yaw, self.pitch);
             // The player's draws come from the world's random.
             let velocities =
                 horizon_client::mobs::infested_silverfish(&mut self.world.random, look);

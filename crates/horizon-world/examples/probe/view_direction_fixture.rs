@@ -38,6 +38,20 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
                     f64_bits(v.z)
                 )?;
             }
+            "riptide" => {
+                let v = view_direction::riptide_push(
+                    single(&f["pitch"]),
+                    single(&f["yaw"]),
+                    single(&f["strength"]),
+                );
+                writeln!(
+                    out,
+                    "push {:016x} {:016x} {:016x}",
+                    f64_bits(v.x),
+                    f64_bits(v.y),
+                    f64_bits(v.z)
+                )?;
+            }
             "blocking" => writeln!(
                 out,
                 "angle {:016x}",

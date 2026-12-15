@@ -1,5 +1,12 @@
 use super::*;
 
+#[test]
+fn strafe_fireball_uses_the_float_dot_at_the_edge_of_its_arc() {
+    // At 9.5 degrees the biased angle rounds to 9.99999F, not 10.
+    assert!(within_strafe_angle(0.0, 0.16734260908141957, -1.0));
+    assert!(!within_strafe_angle(0.0, 0.1673427885018913, -1.0));
+}
+
 /// Vanilla 26.3's `EnderDragon.findClosestNode` builds 24 nodes by feeding a
 /// float angle to `Mth.cos`/`Mth.sin`, which index a 65,536-entry table of
 /// f32 sines rather than calling `cosf`. Each pair is the `x`/`z` vanilla

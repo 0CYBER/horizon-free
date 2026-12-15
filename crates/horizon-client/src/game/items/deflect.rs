@@ -3,7 +3,7 @@
 //! `ProjectileDeflection.AIM_DEFLECT` instead of hurting anything. It flies on
 //! along the player's view and is the player's now (`Projectile.deflect`
 //! sets the owner), so a ghast it meets dies of it (`Ghast.isReflectedFireball`).
-use super::{Game, ray_box, view_vector};
+use super::{Game, ray_box};
 use horizon_client::{
     mobs::Who,
     projectiles::{Projectile, ProjectileKind, Turn},
@@ -331,19 +331,17 @@ impl Game<'_> {
         turned
     }
 
-    /// The deflection itself: the view as the new movement, the player as
+    /// `ProjectileDeflection.AIM_DEFLECT`: the view as the new movement, the player as
     /// owner. False, and nothing changes, when the projectile refuses.
     fn turn_projectile(&mut self, i: usize) -> bool {
-        let dir = view_vector(self.yaw, self.pitch);
+        let look = horizon_world::view_direction::view_vector(self.pitch, self.yaw);
         let (guest, owner_uuid) = (self.lan_acting, Some(self.acting_player_uuid()));
         self.creatures.projectiles.update(i, |p| {
-            let owner = (Some(Who::Player), owner_uuid, guest);
-            let look = Vec3::new(dir[0], dir[1], dir[2]);
-            if !p.deflect(Turn::Direction(Some(look)), [1.0; 3], owner, true) {
+            // AIM_DEFLECT sets velocity only. The next projectile tick turns
+            // from the old angles, not from an already snapped rotation.
+            if !aim_deflect(p, Some(look), Some(Who::Player), owner_uuid, guest) {
                 return false;
             }
-            p.yaw = dir[0].atan2(dir[2]).to_degrees() as f32;
-            p.pitch = dir[1].atan2(dir[0].hypot(dir[2])).to_degrees() as f32;
             // Not into the one who turned it on its way out.
             p.left_owner = false;
             true
@@ -460,6 +458,24 @@ mod tests {
         // Past `WindCharge.noDeflectTicks`.
         p.no_deflect_ticks = 0;
         p
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_player_redirect_sets_the_table_velocity_without_snapping_rotation() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        let mut p = wind_charge();
+        (p.yaw, p.pitch) = (70.0, -30.0);
+        game.creatures.projectiles.push(p);
+        (game.yaw, game.pitch) = (37.42, -16.72);
+        assert!(game.turn_projectile(0));
+        let p = &game.creatures.projectiles[0];
+        assert_eq!((p.yaw, p.pitch), (70.0, -30.0));
+        assert_eq!(
+            p.velocity,
+            Vec3::new(-0.5819516777992249, 0.28762292861938477, 0.7605705857276917)
+        );
     }
 
     #[test]

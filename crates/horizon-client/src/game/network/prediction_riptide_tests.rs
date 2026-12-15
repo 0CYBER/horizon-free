@@ -765,15 +765,11 @@ fn each_use_heard_together_slows_as_its_own_item() {
     assert!(fast.prediction >= 1, "{}", fast.lines.join("\n"));
 }
 
-/// Horizon's own client let go of a Riptide trident standing on the ground: `release_trident`
-/// lifts it and leaves its ground flag as it was, and the tick's movement after it (the client
-/// handles the use key before the player's tick) starts from that ground: with the jump key held,
-/// it jumps, 0.42 up where the push is across, and the sprint's jump boost ahead (a push that
-/// climbs faster hides the rise, not the boost). The bench's client launches the same way, and
-/// lands where Horizon's does.
+/// Riptide's lift precedes the movement tick. Even with jump held, the
+/// airborne player gets neither a ground jump nor the sprint jump boost.
 #[test]
 #[ignore = "daily"]
-fn horizons_client_jumps_off_the_lift_with_the_jump_key_held() {
+fn riptide_lift_leaves_the_client_airborne_before_jump() {
     if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
         return;
     }
@@ -826,15 +822,10 @@ fn horizons_client_jumps_off_the_lift_with_the_jump_key_held() {
                 walked.position.y - lifted.position.y,
             );
             assert!((lifted.position.y - start.y - LIFT).abs() < 1e-6, "lifted");
-            assert!(lifted.ground.on_ground, "the lift ended the ground");
-            assert!(
-                jumped.no_jump_delay > 0 && walked.no_jump_delay == 0,
-                "no jump off the lift"
-            );
-            assert!(
-                jumped.position.y - walked.position.y > 0.3,
-                "the jump didn't rise"
-            );
+            assert!(!lifted.ground.on_ground);
+            assert_eq!(jumped.no_jump_delay, 0);
+            assert_eq!(jumped.position, walked.position);
+            assert_eq!(jumped.velocity, walked.velocity);
             // The bench's client, as it sends what Horizon's would.
             (bench.client.yaw, bench.client.pitch) = (0.0, 0.0);
             bench.launch(game, 3);
@@ -856,12 +847,24 @@ fn horizons_client_jumps_off_the_lift_with_the_jump_key_held() {
             .unwrap();
             let off = bench.client.position.distance(jumped.position);
             assert!(off < 1e-9, "the bench's client is {off} from Horizon's");
+
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            game.world.set(24, FLOOR + 2, 24, stone).unwrap();
+            let (clipped, _) = own(game, &body, false);
+            assert_eq!(clipped.bounds().max_position().y, f64::from(FLOOR + 2));
+            assert!(clipped.collision.vertical);
+            assert!(!clipped.ground.on_ground);
         });
     });
 }
 
 /// Let go from the ground with the jump key, forward and sprint held from the release on, as
-/// Horizon's client does it (it jumps off the lift): not flagged, looking up, across or up and
+/// Horizon's client does it: not flagged, looking up, across or up and
 /// across.
 #[test]
 #[ignore = "daily"]

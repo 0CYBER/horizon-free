@@ -37,6 +37,15 @@ def corpus():
     for _ in range(12000):
         value=lambda:rng.choice(values) if rng.randrange(4)==0 else rng.uniform(-10000,10000)
         yield dict(mode='blocking',source=vec([value(),value(),value()]),position=vec([value(),value(),value()]),yaw=single(rng.choice(values) if rng.randrange(4)==0 else rng.uniform(-10000,10000)))
+    for pitch in [-90, -16.72, 0, 37.42, 90]:
+        for yaw in [-270.1, -37.42, 0, 37.42, 90, 179.99]:
+            for strength in [1.5, 2.25, 3]:
+                yield dict(mode='riptide', pitch=single(pitch), yaw=single(yaw), strength=single(strength))
+    cutoff = struct.unpack('>f', struct.pack('>f', 1e-5))[0]
+    for z in [math.nextafter(cutoff, 0), cutoff, math.nextafter(cutoff, 1)]:
+        yield dict(mode='blocking', source=vec([0, 1, -z]), position=vec([0, 0, 0]), yaw=single(0))
+    for z in [0.76515, 0.7652]:
+        yield dict(mode='blocking', source=vec([1, 0, z]), position=vec([0, 0, 0]), yaw=single(37.42))
     yield dict(mode='fallback')
 
 

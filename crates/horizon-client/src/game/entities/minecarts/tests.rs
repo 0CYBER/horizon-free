@@ -55,6 +55,41 @@ fn a_furnace_cart_is_capped_at_half_the_rule_speed_under_the_new_physics() {
     });
 }
 
+/// `NewMinecartBehavior.calculateHaltTrackSpeed` uses a strict length
+/// threshold. The first pair rounds to 0.03 with hypot but one ulp below
+/// that with the sum of squares.
+#[test]
+#[ignore = "daily"]
+fn an_unpowered_rail_stops_a_cart_just_below_the_speed_threshold() {
+    super::super::native_entity_refs::tests::with_game(|game| {
+        let mut features = game.level.enabled_features.to_vec();
+        features.push("minecraft:minecart_improvements".into());
+        game.level.enabled_features = features.into();
+        game.ui.rules =
+            horizon_client::gamerules::GameRules::with_features(&game.level.enabled_features);
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        let rail = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:powered_rail")
+            .unwrap();
+        game.world.set(0, 64, 2, rail).unwrap();
+        for (x, z, stops) in [(0.00717, 0.029130587017772228, true), (0.0, 0.03, false)] {
+            let at = Vec3::new(0.5, 64.1, 2.5);
+            let mut cart = Minecart::new(1, CartKind::Rideable, at);
+            cart.on_rails = true;
+            cart.first_tick = false;
+            cart.velocity = Vec3::new(x, 0.0, z);
+            game.move_along_track_new(&mut cart, [0.0; 2]);
+            assert_eq!(cart.position.z == at.z, stops);
+        }
+    });
+}
+
 /// `NewMinecartBehavior.moveAlongTrack` calls `setOldPosAndRot` before each
 /// track step: on a tick that steps over more than one rail, the old yaw and
 /// pitch are the ones the previous step recorded, not the tick's first.
