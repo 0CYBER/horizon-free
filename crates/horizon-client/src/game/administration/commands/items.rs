@@ -227,9 +227,22 @@ impl Game<'_> {
                 }
             }
             // A stand and the dragon hold the shared `Equipment`: every slot.
+            // Vanilla range order (SlotRanges): weapon.mainhand/offhand,
+            // then armor.* as HEAD, CHEST, LEGS, FEET, BODY — the head is
+            // unrestricted, so a wildcard replace reaches it first.
             Owner::Entity(target @ (Target::Stand(id) | Target::Dragon(id))) => {
-                for (i, key) in horizon_items::equipment::SLOT_NAMES.iter().enumerate() {
-                    let aliases: &[&str] = match *key {
+                for i in [
+                    horizon_items::equipment::MAINHAND,
+                    horizon_items::equipment::OFFHAND,
+                    horizon_items::equipment::HEAD,
+                    horizon_items::equipment::CHEST,
+                    horizon_items::equipment::LEGS,
+                    horizon_items::equipment::FEET,
+                    horizon_items::equipment::BODY,
+                    horizon_items::equipment::SADDLE,
+                ] {
+                    let key = horizon_items::equipment::SLOT_NAMES[i];
+                    let aliases: &[&str] = match key {
                         "mainhand" => &["weapon", "weapon.mainhand"],
                         "offhand" => &["weapon.offhand"],
                         "feet" => &["armor.feet"],
