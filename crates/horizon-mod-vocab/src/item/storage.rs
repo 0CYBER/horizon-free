@@ -21,10 +21,35 @@
 //! networks that sleep while idle.
 use crate::content::resource::{Ends, move_once};
 use crate::{
-    BlockSide, Capability, CapabilityKey, ITEMS, ItemResource, ResourceHandler, ServerHost,
-    Transaction,
+    BlockSide, Capability, CapabilityKey, ITEMS, ItemResource, LevelRef, ResourceHandler,
+    ServerHost, Transaction,
 };
 use std::marker::PhantomData;
+
+/// Canonical backing-slot identity for a container slot owned by a block entity: `slot` of the
+/// container at `pos` in `level` (matching [`MenuSlotBacking::BlockEntity`](crate::MenuSlotBacking::BlockEntity)).
+///
+/// Returned by [`ResourceHandler::backing`](crate::ResourceHandler::backing) and
+/// [`ItemPlace::backing`](crate::ItemPlace::backing) so storage mods can count a furnace's
+/// shared sides, both halves of a double chest, or a multiblock's blocks once without ad hoc
+/// position logic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+// exhaustive: a plain value record (level, pos, slot)
+pub struct StorageSlot {
+    /// The level the owning block entity is in.
+    pub level: LevelRef,
+    /// The owning block entity's position.
+    pub pos: [i32; 3],
+    /// The slot's index in the owning block entity's container.
+    pub slot: usize,
+}
+
+impl StorageSlot {
+    /// Identifies a slot in its owning container, independent of the access face.
+    pub fn new(level: LevelRef, pos: [i32; 3], slot: usize) -> Self {
+        Self { level, pos, slot }
+    }
+}
 
 /// The most entries one [`StoragePage`] holds: the host's cap, whatever limit a caller asks.
 pub const MAX_STORAGE_PAGE: usize = 256;

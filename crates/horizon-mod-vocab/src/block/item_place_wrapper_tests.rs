@@ -222,3 +222,404 @@ fn the_wasm_boundary_refuses_wrappers_nested_past_its_depth() {
     assert_eq!(wrapped(16), Err(crate::wire::WireError::Depth));
     assert_eq!(wrapped(100_000), Err(crate::wire::WireError::Depth));
 }
+
+#[test]
+fn storage_slot_backing_resolves_custom_handlers_and_item_places() {
+    use crate::prelude::StorageSlot;
+    use crate::{
+        Backend, BackendMut, BackendMutRef, BackendRef, BlockCapabilityProvider, BlockKey,
+        BlockProviderOf, BlockSide, CapabilityProviders, Direction, Host, MenuRef, MenuSlotBacking,
+        PlayerRef, ServerHost, WorldEpoch,
+    };
+    use std::sync::Arc;
+
+    const MULTIBLOCK_ANCHOR: [i32; 3] = [10, 64, 10];
+    const MULTIBLOCK_WING: [i32; 3] = [11, 64, 10];
+    const DEFAULT_HANDLER_POS: [i32; 3] = [20, 64, 10];
+
+    struct MultiblockItems {
+        level: LevelRef,
+        anchor: [i32; 3],
+    }
+    impl ResourceHandler<ItemResource> for MultiblockItems {
+        fn backing(&self, _host: &mut dyn ServerHost, index: usize) -> Option<StorageSlot> {
+            (index < 4).then_some(StorageSlot {
+                level: self.level,
+                pos: self.anchor,
+                slot: index,
+            })
+        }
+        fn size(&self, _: &mut dyn ServerHost) -> usize {
+            4
+        }
+        fn resource(&self, _: &mut dyn ServerHost, _: usize) -> Option<ItemResource> {
+            None
+        }
+        fn amount(&self, _: &mut dyn ServerHost, _: usize) -> u32 {
+            0
+        }
+        fn capacity(&self, _: &mut dyn ServerHost, _: usize, _: &ItemResource) -> u32 {
+            64
+        }
+        fn insert(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            _: usize,
+            _: &ItemResource,
+            _: u32,
+        ) -> u32 {
+            0
+        }
+        fn extract(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            _: usize,
+            _: &ItemResource,
+            _: u32,
+        ) -> u32 {
+            0
+        }
+    }
+
+    struct PlainHandler;
+    impl ResourceHandler<ItemResource> for PlainHandler {
+        fn size(&self, _: &mut dyn ServerHost) -> usize {
+            2
+        }
+        fn resource(&self, _: &mut dyn ServerHost, _: usize) -> Option<ItemResource> {
+            None
+        }
+        fn amount(&self, _: &mut dyn ServerHost, _: usize) -> u32 {
+            0
+        }
+        fn capacity(&self, _: &mut dyn ServerHost, _: usize, _: &ItemResource) -> u32 {
+            64
+        }
+        fn insert(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            _: usize,
+            _: &ItemResource,
+            _: u32,
+        ) -> u32 {
+            0
+        }
+        fn extract(
+            &self,
+            _: &mut dyn ServerHost,
+            _: &Transaction,
+            _: usize,
+            _: &ItemResource,
+            _: u32,
+        ) -> u32 {
+            0
+        }
+    }
+
+    struct MultiProvider;
+    impl BlockCapabilityProvider<dyn ResourceHandler<ItemResource>> for MultiProvider {
+        fn provide(
+            &self,
+            _host: &mut dyn ServerHost,
+            at: BlockSide,
+        ) -> Option<Box<dyn ResourceHandler<ItemResource>>> {
+            if at.pos == MULTIBLOCK_ANCHOR || at.pos == MULTIBLOCK_WING {
+                Some(Box::new(MultiblockItems {
+                    level: at.level,
+                    anchor: MULTIBLOCK_ANCHOR,
+                }))
+            } else {
+                None
+            }
+        }
+    }
+
+    struct PlainProvider;
+    impl BlockCapabilityProvider<dyn ResourceHandler<ItemResource>> for PlainProvider {
+        fn provide(
+            &self,
+            _host: &mut dyn ServerHost,
+            at: BlockSide,
+        ) -> Option<Box<dyn ResourceHandler<ItemResource>>> {
+            (at.pos == DEFAULT_HANDLER_POS).then(|| Box::new(PlainHandler) as _)
+        }
+    }
+
+    const MULTI_BLOCK: BlockKey = BlockKey(1);
+    const PLAIN_BLOCK: BlockKey = BlockKey(2);
+
+    struct TestProviders;
+
+    impl crate::parts::CapabilitiesCapabilityProviders for TestProviders {
+        fn provided(&self, by: crate::ProvidedBy, name: &str) -> bool {
+            matches!(by, crate::ProvidedBy::Block) && name == ITEMS.name
+        }
+        fn block_capability_names(&self) -> Vec<String> {
+            vec![ITEMS.name.to_owned()]
+        }
+        fn block_capability_proxyable(&self, _: &str) -> bool {
+            false
+        }
+        fn block_capability_proxyable_names(&self) -> Vec<String> {
+            Vec::new()
+        }
+        fn mods_switched(&self) -> u64 {
+            0
+        }
+    }
+
+    impl crate::parts::BlocksCapabilityProviders for TestProviders {
+        fn block_provider(
+            &self,
+            name: &str,
+            _: Option<crate::BlockEntityTypeKey>,
+            block: Option<BlockKey>,
+            index: &mut u32,
+        ) -> Option<(BlockProviderOf, &'static str, bool)> {
+            if name != ITEMS.name || *index > 0 {
+                return None;
+            }
+            *index += 1;
+            if block == Some(MULTI_BLOCK) {
+                Some((
+                    BlockProviderOf::ResourceHandlerItemResource(Arc::new(MultiProvider)),
+                    "testmod",
+                    false,
+                ))
+            } else if block == Some(PLAIN_BLOCK) {
+                Some((
+                    BlockProviderOf::ResourceHandlerItemResource(Arc::new(PlainProvider)),
+                    "testmod",
+                    false,
+                ))
+            } else {
+                None
+            }
+        }
+    }
+
+    impl crate::parts::ItemsCapabilityProviders for TestProviders {
+        fn item_provider(
+            &self,
+            _: &str,
+            _: crate::ItemKey,
+            _: &mut u32,
+        ) -> Option<(crate::ItemProviderOf, &'static str, bool)> {
+            None
+        }
+        fn place_provider(&self, _: &str) -> Option<(Arc<dyn PlaceProvider>, &'static str)> {
+            None
+        }
+    }
+
+    impl crate::parts::EntitiesCapabilityProviders for TestProviders {
+        fn entity_provider(
+            &self,
+            _: &str,
+            _: &str,
+            _: &mut u32,
+        ) -> Option<(crate::EntityProviderOf, &'static str, bool)> {
+            None
+        }
+    }
+
+    impl crate::parts::DefaultCapabilitiesCapabilityProviders for TestProviders {
+        fn block_container(&self, _: &str) -> Option<crate::ModContainer> {
+            None
+        }
+        fn block_fluids(&self, _: &str) -> Option<crate::ModFluidTanks> {
+            None
+        }
+        fn block_energy(&self, _: &str) -> Option<crate::ModEnergyBuffer> {
+            None
+        }
+        fn block_container_keeps_contents(&self, _: &str) -> bool {
+            false
+        }
+        fn item_container_provider(
+            &self,
+            _: &str,
+            _: &mut u32,
+        ) -> Option<Arc<dyn crate::ItemContainerProvider>> {
+            None
+        }
+    }
+
+    impl CapabilityProviders for TestProviders {}
+
+    struct BackingHost {
+        level: LevelRef,
+        menu: MenuRef,
+    }
+
+    impl crate::prelude::LevelsBackend for BackingHost {
+        fn level_in_place(&self, level: LevelRef) -> bool {
+            level == self.level
+        }
+        fn level_block(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockKey> {
+            if level != self.level {
+                return None;
+            }
+            if pos == MULTIBLOCK_ANCHOR || pos == MULTIBLOCK_WING {
+                Some(MULTI_BLOCK)
+            } else if pos == DEFAULT_HANDLER_POS {
+                Some(PLAIN_BLOCK)
+            } else {
+                None
+            }
+        }
+    }
+
+    impl crate::prelude::MenusBackend for BackingHost {
+        fn menu_slot_backing(&self, menu: MenuRef, slot: usize) -> Option<MenuSlotBacking> {
+            if menu != self.menu {
+                return None;
+            }
+            match slot {
+                0 => Some(MenuSlotBacking::BlockEntity {
+                    level: self.level,
+                    pos: MULTIBLOCK_ANCHOR,
+                    slot: 2,
+                }),
+                1 => Some(MenuSlotBacking::Player(0)),
+                _ => None,
+            }
+        }
+    }
+
+    impl crate::prelude::ItemsBackend for BackingHost {
+        fn container_size(&self, _: BlockSide) -> Option<usize> {
+            None
+        }
+    }
+
+    impl crate::prelude::MenusClientBackend for BackingHost {}
+    impl Backend for BackingHost {}
+    impl BackendMut for BackingHost {}
+    crate::impl_host_areas!(BackingHost);
+    crate::impl_server_host_areas!(BackingHost);
+    crate::impl_backend_areas!(BackingHost, except(items, levels, menus));
+    crate::impl_backend_mut_areas!(BackingHost);
+
+    static PROVIDERS: TestProviders = TestProviders;
+
+    impl Host for BackingHost {
+        fn backend(&self) -> Option<BackendRef<'_>> {
+            Some(BackendRef::of(self))
+        }
+        fn capability_providers(&self) -> &'static dyn CapabilityProviders {
+            &PROVIDERS
+        }
+    }
+    impl ServerHost for BackingHost {
+        fn backend_mut(&mut self) -> Option<BackendMutRef<'_>> {
+            Some(BackendMutRef::of(self))
+        }
+    }
+
+    let level = LevelRef::new(WorldEpoch::new(1), crate::DimensionKey::OVERWORLD);
+    let menu = MenuRef {
+        player: PlayerRef {
+            entity: crate::EntityRef::new(WorldEpoch::new(1), 1),
+            uuid: STEVE,
+        },
+        window: 1,
+        generation: 1,
+    };
+    let mut host = BackingHost { level, menu };
+
+    // Two blocks of a multiblock report identical backing slots.
+    let anchor_cap = level
+        .capability(&mut host, &ITEMS, MULTIBLOCK_ANCHOR, Some(Direction::North))
+        .unwrap();
+    let wing_cap = level
+        .capability(&mut host, &ITEMS, MULTIBLOCK_WING, Some(Direction::South))
+        .unwrap();
+    let expected = StorageSlot {
+        level,
+        pos: MULTIBLOCK_ANCHOR,
+        slot: 2,
+    };
+    assert_eq!(anchor_cap.backing(&mut host, 2), Some(expected));
+    assert_eq!(wing_cap.backing(&mut host, 2), Some(expected));
+    assert_ne!(
+        anchor_cap.backing(&mut host, 1),
+        anchor_cap.backing(&mut host, 2)
+    );
+    assert_eq!(anchor_cap.backing(&mut host, 9), None);
+
+    // A handler that does not override `backing` reports `None`.
+    let plain_cap = level
+        .capability(&mut host, &ITEMS, DEFAULT_HANDLER_POS, None)
+        .unwrap();
+    assert_eq!(plain_cap.backing(&mut host, 0), None);
+
+    // `ItemPlace::backing` for BlockEntity, Strict, OneByOne, MenuSlot, and non-block places.
+    let anchor_place = ItemPlace::BlockEntity {
+        level,
+        pos: MULTIBLOCK_ANCHOR,
+        side: Some(Direction::Up),
+        slot: 2,
+    };
+    let wing_place = ItemPlace::BlockEntity {
+        level,
+        pos: MULTIBLOCK_WING,
+        side: Some(Direction::Down),
+        slot: 2,
+    };
+    assert_eq!(anchor_place.backing(&mut host), Some(expected));
+    assert_eq!(wing_place.backing(&mut host), Some(expected));
+    assert_eq!(
+        ItemPlace::Strict(Box::new(wing_place.clone())).backing(&mut host),
+        Some(expected)
+    );
+    assert_eq!(
+        ItemPlace::OneByOne(Box::new(wing_place.clone())).backing(&mut host),
+        Some(expected)
+    );
+    assert_eq!(
+        ItemPlace::Strict(Box::new(ItemPlace::OneByOne(Box::new(wing_place.clone()))))
+            .backing(&mut host),
+        Some(expected)
+    );
+    assert_eq!(
+        ItemPlace::MenuSlot { menu, slot: 0 }.backing(&mut host),
+        Some(expected)
+    );
+    assert_eq!(
+        ItemPlace::MenuSlot { menu, slot: 1 }.backing(&mut host),
+        None
+    );
+    assert_eq!(
+        ItemPlace::MenuSlot { menu, slot: 9 }.backing(&mut host),
+        None
+    );
+    assert_eq!(
+        ItemPlace::InfiniteMaterials {
+            player: STEVE,
+            inner: Box::new(anchor_place),
+        }
+        .backing(&mut host),
+        None
+    );
+    assert_eq!(
+        ItemPlace::PlayerSlot {
+            player: STEVE,
+            slot: 0,
+        }
+        .backing(&mut host),
+        None
+    );
+    assert_eq!(
+        ItemPlace::PlayerHand {
+            player: STEVE,
+            hand: Hand::Main,
+        }
+        .backing(&mut host),
+        None
+    );
+    assert_eq!(ItemPlace::Scratch(1).backing(&mut host), None);
+}

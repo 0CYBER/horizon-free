@@ -530,6 +530,35 @@ impl ItemPlace {
         self.stack(host).map_or(0, |stack| stack.count())
     }
 
+    /// Canonical backing-slot identity for this place when it names a block-entity container
+    /// slot: [`Self::BlockEntity`] asks its [`ITEMS`] handler's
+    /// [`ResourceHandler::backing`](crate::ResourceHandler::backing), [`Self::MenuSlot`] maps
+    /// [`MenuSlotBacking::BlockEntity`], [`Self::Strict`] and [`Self::OneByOne`] unwrap, and
+    /// every other place returns `None`.
+    pub fn backing(&self, host: &mut dyn ServerHost) -> Option<crate::StorageSlot> {
+        let mut place = self;
+        while let ItemPlace::Strict(inner) | ItemPlace::OneByOne(inner) = place {
+            place = inner;
+        }
+        match place {
+            ItemPlace::BlockEntity {
+                level,
+                pos,
+                side,
+                slot,
+            } => level
+                .capability(host, &ITEMS, *pos, *side)?
+                .backing(host, *slot),
+            ItemPlace::MenuSlot { menu, slot } => match menu.slot_backing(host, *slot)? {
+                MenuSlotBacking::BlockEntity { level, pos, slot } => {
+                    Some(crate::StorageSlot::new(level, pos, slot))
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Puts up to `amount` of `resource` here, in transaction `tx`: how much went
     /// (`ItemAccess.insert`). What doesn't stack with what is here, or doesn't fit, goes where
     /// vanilla puts an item split off it: a player's into their inventory, else dropped at the

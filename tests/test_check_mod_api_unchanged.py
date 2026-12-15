@@ -560,6 +560,39 @@ class CompareTests(unittest.TestCase):
             with self.subTest(case):
                 self.assertEqual(self.compare_handler_addition(view, arm, call)[0], 1)
 
+    def test_a_new_held_method_needs_its_own_import_and_dispatch_without_changing_old_calls(self):
+        def wire(methods):
+            forwarders, arms = [], []
+            for name, number, slot in methods:
+                forwarders.append(f'fn {name}(&self) {{ w.put(&self.0); let r = host_import!('
+                                  f'"held-Slots<Item>::{name}#1234567890abcdef", {slot}u32, w); }}')
+                arms.append(f'{number} => {{ let receiver = crate::wire::guest::handler::<dyn crate :: Slots '
+                            f'< crate :: Item >>(input.take()?)?; let answer = receiver.{name}(); '
+                            'out.put_owned(answer);  }\n')
+            return ('impl crate :: Slots < crate :: Item > for crate::wire::guest::Held {\n'
+                    + ''.join(forwarders) + '}\npub fn hook(id: u32, input: Reader) {\nmatch id {\n'
+                    + ''.join(arms) + '_ => return Err(Invalid)\n}}\n')
+
+        base = wire([("read", 65279561, 0)])
+        head = wire([("owner", 1048406784, 0), ("read", 65279561, 1)])
+        old = {"wire_guest_generated.rs": base}
+
+        def compare(text):
+            return self.run_compare(old, {"wire_guest_generated.rs": text}, allow_added=True)[0]
+
+        self.assertEqual(compare(head), 0)
+        for label, changed in {
+            "old signature": head.replace("read#1234", "read#abcd"),
+            "old dispatch": head.replace("receiver.read()", "receiver.write()"),
+            "reused id": head.replace("1048406784", "65279561"),
+            "other receiver": head.replace("dyn crate :: Slots", "dyn crate :: Other", 1),
+            "other method": head.replace("receiver.owner()", "receiver.read()"),
+            "missing import": head.replace("held-Slots<Item>::owner", "Other::owner"),
+            "missing dispatch": head.replace("1048406784", "860704099"),
+        }.items():
+            with self.subTest(label=label):
+                self.assertEqual(compare(changed), 1)
+
     def test_a_changed_existing_arm_beside_an_added_hook_fails(self):
         cases = {
             "an existing arm's text": ((857, 859, 863, 862), lambda text: text.replace("out.put(&p1.visible);", "")),

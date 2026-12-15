@@ -513,6 +513,15 @@ pub trait ResourceHandler<R> {
         false
     }
 
+    /// Canonical backing-slot identity for index `index`, when this handler is backed by a
+    /// block-entity container slot. Defaults to `None` (never synthesized from the queried
+    /// position). The game's [`ITEMS`](crate::ITEMS) handler resolves through the container view
+    /// so shared furnace sides and double-chest halves report the same [`StorageSlot`], while
+    /// transient containers such as composters return `None`.
+    fn backing(&self, _host: &mut dyn ServerHost, _index: usize) -> Option<crate::StorageSlot> {
+        None
+    }
+
     /// How many indices it has.
     fn size(&self, host: &mut dyn ServerHost) -> usize;
     /// What index `index` holds, if anything.

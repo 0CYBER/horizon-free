@@ -1,0 +1,6 @@
+ids = [
+    "type:StorageSlot",
+    "method:ResourceHandler::backing",
+    "handle:ItemPlace::backing",
+]
+why = "Storage mods can identify each underlying block-entity container slot with StorageSlot { level, pos, slot } (matching MenuSlotBacking::BlockEntity) via ResourceHandler::backing and ItemPlace::backing, so shared furnace sides, double-chest halves, and multiblock handlers deduplicate without ad hoc position logic."

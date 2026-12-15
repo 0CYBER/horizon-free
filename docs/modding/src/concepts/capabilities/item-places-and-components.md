@@ -31,6 +31,7 @@ Keep the contents in the stack and use these methods to access it:
 | `place.stack(host)` | The stack, or `None` |
 | `place.resource(host)` | Its resource without a count, or `None` |
 | `place.amount(host)` | Its count, or 0 |
+| `place.backing(host)` | Its canonical `StorageSlot`, or `None` |
 | `place.insert(host, tx, &resource, amount)` | How much was inserted |
 | `place.extract(host, tx, &resource, amount)` | How much was extracted |
 | `place.exchange(host, tx, &resource, amount)` | How much was exchanged, or 0 if the exchange fails |
@@ -84,6 +85,21 @@ These correspond to NeoForge's other `ItemAccess` factories:
 
 Wrappers may nest to any depth in a native mod's own code. A place sent across the wasm
 boundary may nest at most 15 wrappers deep, and a deeper one is refused there.
+
+## Backing-slot identity
+
+Storage networks that scan containers across multiple faces or blocks can identify each underlying
+container slot with `StorageSlot { level, pos, slot }`, matching `MenuSlotBacking::BlockEntity`:
+
+- `handler.backing(host, index)` on `ResourceHandler` returns `Option<StorageSlot>`. The game's
+  `ITEMS` handler resolves through the container view so shared furnace sides and both halves of a
+  double chest report the same `StorageSlot` for each shared slot, while distinct slots differ and
+  transient containers without a block entity (such as composters) return `None`. Custom handlers
+  default to `None` and may override `backing` to report shared slots across a multiblock.
+- `place.backing(host)` on `ItemPlace` delegates `BlockEntity` to its `ITEMS` handler, maps
+  `MenuSlot` through `MenuSlotBacking::BlockEntity`, unwraps `Strict` and `OneByOne`, and returns
+  `None` for every other place (including `InfiniteMaterials`, player, entity, nested, mod and
+  scratch places).
 
 ## Editing the whole stack
 

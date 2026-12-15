@@ -350,6 +350,68 @@ def notes_only_add_sections(base, head, *, allow_new=True, revisions=()):
     return all(any(matches(section, other) for other in remaining) for section in base[1:])
 
 
+def held_export_id(key):
+    """wire/names.rs::export_id: the low 30 bits of FNV-1a on Owner::method."""
+    value = 0xcbf29ce484222325
+    for byte in key.encode():
+        value = ((value ^ byte) * 0x100000001b3) & 0x3fffffff
+    return str(value)
+
+
+def guest_wire_without_held_additions(guest, base):
+    """Match both directions of a new method on an existing held object.
+
+    A held impl emits adjacent `fn ... { ... }fn ... { ... }` on one line. Keep every old method
+    on that line for the ordinary comparison, including its import hash. Only a new named import
+    paired with its own previously unused dispatch id, receiver type and method can come out.
+    """
+    known = {name.partition("#")[0] for name in HOST_IMPORT.findall(base) if name.startswith("held-")}
+    owners = {key.rsplit("::", 1)[0] for key in known}
+    added = set()
+    for name in HOST_IMPORT.findall(guest):
+        key = name.partition("#")[0]
+        if key not in known and key.rsplit("::", 1)[0] in owners:
+            added.add(name)
+    if not added:
+        return guest, set()
+
+    dispatch = guest.find(GUEST_DISPATCH)
+    if dispatch < 0:
+        return None, set()
+    arms = {arm[0].partition(" ")[0]: arm for arm in GUEST_ARM.finditer(guest, dispatch)}
+    old_ids = {arm[0].partition(" ")[0] for arm in GUEST_ARM.finditer(base, max(0, base.find(GUEST_DISPATCH)))}
+    remove = []
+    for name in added:
+        key, _, signature = name.removeprefix("held-").partition("#")
+        owner, method = key.rsplit("::", 1)
+        if not re.fullmatch(r"[a-f0-9]{16}", signature) or not re.fullmatch(r"\w+", method):
+            return None, set()
+        number = held_export_id(key)
+        arm = arms.pop(number, None)
+        if number in old_ids or not arm:
+            return None, set()
+        receiver = re.match(r"\d+ => \{ let receiver = crate::wire::guest::handler::<dyn (.+?)>"
+                            r"\(input\.take\(\)\?\)\?; ", arm[0])
+        calls = GUEST_HOOK_CALL.findall(arm[0])
+        if not receiver or calls != [method] or receiver[1].replace("crate :: ", "").replace(" ", "") != owner:
+            return None, set()
+        header = f"impl {receiver[1]} for crate::wire::guest::Held {{\n"
+        start = guest.find(header)
+        if start < 0 or header not in base:
+            return None, set()
+        start += len(header)
+        end = guest.find("\n", start)
+        # The final brace on this line closes the impl, not the last function.
+        match = re.compile(r"(?:\A|(?<=\}))fn " + re.escape(method) + r"\(.*?\}(?=fn \w+\(|\}\Z)").search(
+            guest[start:end])
+        if not match or HOST_IMPORT.findall(match[0]) != [name] or "w.put(&self.0);" not in match[0]:
+            return None, set()
+        remove.extend([(start + match.start(), start + match.end()), arm.span()])
+    for start, end in sorted(remove, reverse=True):
+        guest = guest[:start] + guest[end:]
+    return guest, added
+
+
 def guest_wire_without_calls(guest, base):
     """The head's and the base's guest wire with the head's added host calls' forwarders removed and every import's
     position number blanked, and the names of those calls; (None, None, set()) when an added call's line holds another.
@@ -523,10 +585,14 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
         base = read_text(base_dir / GUEST_WIRE, [base_root] if base_root else [])
         head = read_text(head_dir / GUEST_WIRE, [head_root] if head_root else [])
         full = head
+        head, held_calls = guest_wire_without_held_additions(head, base)
+        if head is None:
+            return nothing
         head, base, calls = guest_wire_without_calls(head, base)
         if head is None:
             return nothing
         head, handlers = guest_wire_without_handlers(head, base, handlers_taken_by_calls(full, calls))
+        calls.update(held_calls)
         if hooks:
             try:
                 native_records = native_hook_records(head_dir / NATIVE_HOOK_RECORDS)

@@ -19,6 +19,27 @@ impl View {
             self.slots_for_face_iter(face)
         }
     }
+
+    /// Canonical backing identity for side-local `slot` reached through `face`: the owning
+    /// block entity's position and local slot index. Composters have no block entity and build
+    /// their container per access, so they return `None` on every face.
+    fn slot_backing(
+        &self,
+        level: LevelRef,
+        face: Option<Direction>,
+        slot: usize,
+    ) -> Option<mod_api::StorageSlot> {
+        if matches!(self.kind, Kind::Composter(_)) {
+            return None;
+        }
+        let view_slot = self.capability_slots(face).nth(slot)?;
+        let (pos, slot) = self.locate(view_slot)?;
+        Some(mod_api::StorageSlot {
+            level,
+            pos: [pos.0, pos.1, pos.2],
+            slot,
+        })
+    }
 }
 
 impl Game<'_> {
@@ -183,6 +204,18 @@ impl Game<'_> {
         let view = self.capability_view(at)?;
         let slot = view.capability_slots(at.side).nth(slot)?;
         self.containers().get(&view, slot).cloned()
+    }
+    /// The canonical backing slot reached by `at` at side-local `slot` (`container_size`):
+    /// resolves through the same `View` as the side's slots so each double-chest slot reports
+    /// the half that owns it and shared furnace faces resolve to the same slot. None for
+    /// composters (transient containers without a block entity) or out-of-range slots.
+    pub(in crate::game) fn container_slot_backing(
+        &self,
+        at: BlockSide,
+        slot: usize,
+    ) -> Option<mod_api::StorageSlot> {
+        let view = self.capability_view(at)?;
+        view.slot_backing(at.level, at.side, slot)
     }
     /// Keeps what a capability write to slot `slot` of `view` changes: that slot alone where a
     /// write there changes nothing else, else each block entity of the view whole.
@@ -515,6 +548,165 @@ mod tests {
             [0, 1]
         );
         assert_eq!(view(Kind::Furnace, 3).slots_to_add(None), [0, 1, 2]);
+    }
+
+    fn test_level() -> LevelRef {
+        LevelRef::new(
+            mod_api::WorldEpoch::new(1),
+            mod_api::DimensionKey::OVERWORLD,
+        )
+    }
+
+    #[test]
+    fn view_slot_backing_resolves_furnace_faces() {
+        let level = test_level();
+        let furnace = view(Kind::Furnace, 3);
+        let slot = |s| {
+            Some(mod_api::StorageSlot {
+                level,
+                pos: [0, 0, 0],
+                slot: s,
+            })
+        };
+        // Top exposes input (0); sides expose fuel (1); down exposes output (2) then fuel (1).
+        assert_eq!(furnace.slot_backing(level, Some(Direction::Up), 0), slot(0));
+        assert_eq!(furnace.slot_backing(level, Some(Direction::Up), 1), None);
+        assert_eq!(
+            furnace.slot_backing(level, Some(Direction::North), 0),
+            slot(1)
+        );
+        assert_eq!(
+            furnace.slot_backing(level, Some(Direction::South), 0),
+            slot(1)
+        );
+        assert_eq!(
+            furnace.slot_backing(level, Some(Direction::Down), 0),
+            slot(2)
+        );
+        assert_eq!(
+            furnace.slot_backing(level, Some(Direction::Down), 1),
+            slot(1)
+        );
+        // Shared fuel slot across North, South, Down(1) and unsided(1) has one identity.
+        assert_eq!(
+            furnace.slot_backing(level, Some(Direction::North), 0),
+            furnace.slot_backing(level, Some(Direction::Down), 1)
+        );
+        assert_eq!(
+            furnace.slot_backing(level, Some(Direction::North), 0),
+            furnace.slot_backing(level, None, 1)
+        );
+        // Top (input) and side (fuel) differ.
+        assert_ne!(
+            furnace.slot_backing(level, Some(Direction::Up), 0),
+            furnace.slot_backing(level, Some(Direction::East), 0)
+        );
+    }
+
+    #[test]
+    fn view_slot_backing_resolves_brewing_stand_and_mod_container() {
+        let level = test_level();
+        let brewing = view(Kind::Brewing, 5);
+        // Bottle slot 0 is shared between sides and down.
+        assert_eq!(
+            brewing.slot_backing(level, Some(Direction::West), 0),
+            brewing.slot_backing(level, Some(Direction::Down), 0)
+        );
+        // Top ingredient (slot 3) matches down's index 3, differs from side's blaze powder (slot 4).
+        assert_eq!(
+            brewing.slot_backing(level, Some(Direction::Up), 0),
+            brewing.slot_backing(level, Some(Direction::Down), 3)
+        );
+        assert_ne!(
+            brewing.slot_backing(level, Some(Direction::Up), 0),
+            brewing.slot_backing(level, Some(Direction::East), 3)
+        );
+
+        let mut mod_container = ModContainer {
+            slots: 4,
+            ..Default::default()
+        };
+        mod_container.faces[Direction::Up as usize] = vec![2, 0];
+        mod_container.faces[Direction::North as usize] = vec![0];
+        let custom = View {
+            parts: vec![((5, 64, 9), 4)],
+            kind: Kind::Mod,
+            container: Some(Arc::new(mod_container)),
+        };
+        assert_eq!(
+            custom.slot_backing(level, Some(Direction::Up), 1),
+            custom.slot_backing(level, Some(Direction::North), 0)
+        );
+        assert_eq!(
+            custom.slot_backing(level, Some(Direction::Up), 0),
+            Some(mod_api::StorageSlot {
+                level,
+                pos: [5, 64, 9],
+                slot: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn view_slot_backing_returns_none_for_composter_on_every_face() {
+        let level = test_level();
+        for composter_level in [0, 7, 8] {
+            let composter = view(Kind::Composter(composter_level), 1);
+            for face in [
+                None,
+                Some(Direction::Up),
+                Some(Direction::Down),
+                Some(Direction::North),
+                Some(Direction::East),
+            ] {
+                assert_eq!(composter.slot_backing(level, face, 0), None);
+            }
+        }
+    }
+
+    #[test]
+    fn view_slot_backing_resolves_double_chest_to_owning_half() {
+        let level = test_level();
+        let right = (10, 64, 20);
+        let left = (11, 64, 20);
+        let double = View {
+            parts: vec![(right, 27), (left, 27)],
+            kind: Kind::Generic,
+            container: None,
+        };
+        assert_eq!(
+            double.slot_backing(level, None, 0),
+            Some(mod_api::StorageSlot {
+                level,
+                pos: [10, 64, 20],
+                slot: 0,
+            })
+        );
+        assert_eq!(
+            double.slot_backing(level, Some(Direction::North), 26),
+            Some(mod_api::StorageSlot {
+                level,
+                pos: [10, 64, 20],
+                slot: 26,
+            })
+        );
+        assert_eq!(
+            double.slot_backing(level, Some(Direction::Down), 27),
+            Some(mod_api::StorageSlot {
+                level,
+                pos: [11, 64, 20],
+                slot: 0,
+            })
+        );
+        assert_eq!(
+            double.slot_backing(level, None, 53),
+            Some(mod_api::StorageSlot {
+                level,
+                pos: [11, 64, 20],
+                slot: 26,
+            })
+        );
+        assert_eq!(double.slot_backing(level, None, 54), None);
     }
 }
 

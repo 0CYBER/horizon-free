@@ -112,6 +112,10 @@ impl ResourceHandler<ItemResource> for GameItems {
             .is_some_and(|backend| backend.container_set_stack_limit(self.0, limit, tx))
     }
 
+    fn backing(&self, host: &mut dyn ServerHost, index: usize) -> Option<crate::StorageSlot> {
+        backend_of(&*host)?.container_slot_backing(self.0, index)
+    }
+
     fn size(&self, host: &mut dyn ServerHost) -> usize {
         backend_of(&*host)
             .and_then(|backend| backend.container_size(self.0))
