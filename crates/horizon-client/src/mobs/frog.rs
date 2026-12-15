@@ -134,12 +134,13 @@ pub fn register(m: &mut Mob) {
     g.add(2, LaySpawn::default());
     g.add(3, LongJump::default());
     g.add(4, Croak);
+    g.add(5, TryFindLand::default());
     g.add(
-        5,
+        6,
         Unless(laying_trip, Stroll::avoiding_water(1.0).interval(1)),
     );
-    g.add(6, LookAtPlayer::new(6.0));
-    g.add(7, RandomLookAround::default());
+    g.add(7, LookAtPlayer::new(6.0));
+    g.add(8, RandomLookAround::default());
 }
 
 /// `Entity.setPose` and `Frog.onSyncedDataUpdated(DATA_POSE)`.
@@ -329,6 +330,63 @@ impl<G: Goal + Clone + 'static> Goal for Unless<G> {
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         self.1.tick(m, cx)
+    }
+}
+
+/// `FrogAi`'s idle `TryFindLand`: a frog in water makes for the nearest standable
+/// block within 8 blocks, at speed 1.5, and looks again at most every 60 ticks.
+#[derive(Clone, Debug, Default)]
+struct TryFindLand {
+    target: Option<[i32; 3]>,
+    last_try: i64,
+}
+impl Goal for TryFindLand {
+    goal_clone!();
+    fn flags(&self) -> u8 {
+        MOVE
+    }
+    fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
+        if !m.fluids.in_water {
+            return false;
+        }
+        let now = cx.w.game_time;
+        if now - self.last_try < 60 {
+            return false;
+        }
+        self.last_try = now;
+        let at = [
+            m.position.x.floor() as i32,
+            m.position.y.floor() as i32,
+            m.position.z.floor() as i32,
+        ];
+        // `canStandOn`: an empty collision shape at the cell (and no water in it),
+        // a non-empty block below.
+        self.target = manhattan_box(at, 8)
+            .into_iter()
+            .filter(|p| {
+                LaySpawn::empty(cx.w, *p)
+                    && !LaySpawn::empty(cx.w, [p[0], p[1] - 1, p[2]])
+                    && cx.w.fluid(p[0], p[1], p[2]) != Fluid::Water
+            })
+            .min_by_key(|p| {
+                let dx = f64::from(p[0]) + 0.5 - m.position.x;
+                let dy = f64::from(p[1]) - m.position.y;
+                let dz = f64::from(p[2]) + 0.5 - m.position.z;
+                (dx * dx + dy * dy + dz * dz).to_bits()
+            });
+        self.target.is_some()
+    }
+    fn can_continue(&mut self, m: &mut Mob, _cx: &mut Cx) -> bool {
+        !m.ai.nav.is_done()
+    }
+    fn start(&mut self, m: &mut Mob, cx: &mut Cx) {
+        if let Some(p) = self.target {
+            let path = m.create_path_to(cx.w, p, 0);
+            m.nav_move_to_path(cx.w, path, 1.5);
+        }
+    }
+    fn stop(&mut self, m: &mut Mob, _: &mut Cx) {
+        m.nav_stop();
     }
 }
 
@@ -1199,6 +1257,62 @@ mod tests {
                 }
             }
         ));
+    }
+
+    /// `TryFindLand`: a frog in water heads for the nearest standable block within 8
+    /// (not a random spot within 15), and looks again only after 60 ticks.
+    #[test]
+    #[ignore = "daily"]
+    fn try_find_land_takes_the_nearest_shore_after_its_cooldown() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                for x in -2..=1 {
+                    for z in -2..=1 {
+                        world.chunks.insert(
+                            (x, z),
+                            std::sync::Arc::new(crate::chunk::Chunk::empty(x, z)),
+                        );
+                    }
+                }
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let water = registry.default_state("minecraft:water").unwrap();
+                for x in -16..=16 {
+                    for z in -16..=16 {
+                        world.set(x, 63, z, stone).unwrap();
+                        if x <= 3 {
+                            world.set(x, 64, z, water).unwrap();
+                        }
+                    }
+                }
+            },
+            |w, _types| {
+                let mut m = frog();
+                m.position = Vec3::new(0.5, 64.0, 0.5);
+                m.fluids.in_water = true;
+                let mut events = Vec::new();
+                let mut fixture = crate::health::TestLevel::new(0);
+                let mut cx = Cx {
+                    w,
+                    level: &mut fixture.level(),
+                    events: &mut events,
+                };
+                let mut goal = TryFindLand::default();
+                assert!(goal.can_use(&mut m, &mut cx), "land at distance 4");
+                assert_eq!(goal.target, Some([4, 64, 0]));
+                assert!(
+                    !goal.can_use(&mut m, &mut cx),
+                    "inside the 60 tick cooldown"
+                );
+                goal.last_try -= 60;
+                assert!(goal.can_use(&mut m, &mut cx), "the cooldown has passed");
+                goal.start(&mut m, &mut cx);
+                assert_eq!(m.ai.nav.speed_modifier, 1.5, "TryFindLand walks at 1.5");
+                goal.stop(&mut m, &mut cx);
+                assert!(m.ai.nav.is_done(), "stopping drops the shore path");
+            },
+        );
+        assert!(ran, "vanilla data is missing");
     }
 
     /// `Frog.travelInWater`: the move uses `getSpeed` (the speed the move

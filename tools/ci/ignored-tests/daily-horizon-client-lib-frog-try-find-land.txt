@@ -1,0 +1,1 @@
+horizon-client-lib mobs::frog::tests::try_find_land_takes_the_nearest_shore_after_its_cooldown lib daily resources
