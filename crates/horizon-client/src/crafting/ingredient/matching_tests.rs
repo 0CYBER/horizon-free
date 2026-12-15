@@ -294,7 +294,16 @@ fn unclaimed_custom_kind_fails_the_file_but_an_empty_answer_only_warns() {
     use crate::crafting::Recipes;
     use horizon_world::loot::PackOverlay;
     use serde_json::json;
-    let items = Items::for_tests(Default::default());
+    let mut items = Items::for_tests(Default::default());
+    let mut registered = (*items.items).clone();
+    registered.insert(
+        std::sync::Arc::from("minecraft:stick"),
+        crate::items::ItemInfo {
+            id: std::sync::Arc::from("minecraft:stick"),
+            ..Default::default()
+        },
+    );
+    items.items = std::sync::Arc::new(registered);
     let recipe = || {
         vec![(
             "fixture:needs_mod".to_string(),
