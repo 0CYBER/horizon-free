@@ -3508,6 +3508,8 @@ impl Game<'_> {
         if let Some(block) = &s.block {
             self.native_screen_draw(block, &s.data, batch, [ox, oy]);
             self.native_screen_draw_v2(block, &s.data, batch, [ox, oy], s.pos());
+        } else if let Some(menu) = self.remote_menu_type() {
+            self.native_menu_screen_draw(menu, &s.data, batch, [ox, oy]);
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         if s.screen.own_labels {
@@ -3567,32 +3569,29 @@ impl Game<'_> {
         self.api_menu_button(&context, &mut taken, carried);
         self.put_back_mod_block_entity(pos, taken, &items);
     }
+    fn native_screen_cursor(&self, batch: &HudBatch) -> [f32; 2] {
+        let (ox, oy) = self.inventory_origin(batch);
+        [self.cursor.0 - ox, self.cursor.1 - oy]
+    }
     /// The cursor from the open mod screen's top left, with its block and
     /// data, for its press and tooltip hooks.
     fn native_screen_at(&self) -> Option<(String, Vec<i32>, [f32; 2])> {
         let s = self.shown_native_screen()?;
         let block = s.block.as_ref()?;
-        let r = self.renderer.as_ref()?;
-        let batch = HudBatch::new(
-            [r.config.width, r.config.height],
-            self.settings.gui_scale_inputs(),
-        );
-        let (ox, oy) = self.inventory_origin(&batch);
-        let at = [self.cursor.0 - ox, self.cursor.1 - oy];
+        let batch = self.batch_for_size()?;
+        let at = self.native_screen_cursor(&batch);
         Some((block.clone(), s.data.clone(), at))
     }
     /// A press on the open mod screen's own button (`native_screen_click`)
     /// goes to the server as a menu button click (true).
     pub(super) fn native_screen_press(&mut self, right: bool) -> bool {
-        if self.inventory_target().0.is_some() {
+        if self.mod_screen.is_none() {
             return false;
         }
-        let Some((block, data, at)) = self.native_screen_at() else {
+        let Some(batch) = self.batch_for_size() else {
             return false;
         };
-        let mut button = None;
-        self.native_screen_click(&block, &data, at, right, &mut button);
-        let Some(button) = button else {
+        let Some(button) = self.native_screen_button(&batch, right) else {
             return false;
         };
         // No menu open: the click still sounds.
@@ -3600,21 +3599,10 @@ impl Game<'_> {
         self.audio.play_button_click();
         true
     }
-    /// The open mod screen's tooltip under the cursor (`native_screen_tooltip`).
+    /// The open mod screen's tooltip under the cursor.
     pub(super) fn draw_native_screen_tooltip(&mut self, batch: &mut HudBatch) {
-        // Over no item: an empty slot still gets the mod's hint (which fuel it takes).
-        // A carried stack hides only slot tooltips, as AbstractContainerScreen's;
-        // the screen's other parts keep theirs, as a vanilla widget's tooltip does.
-        let slot = self.slot_at(batch, self.cursor.0, self.cursor.1);
-        if slot.is_some_and(|i| self.slot_view(i).is_some()) {
-            return;
-        }
-        let Some((block, data, at)) = self.native_screen_at() else {
-            return;
-        };
-        let mut lines = Vec::new();
-        self.native_screen_tooltip(&block, &data, at, &mut lines);
-        let lines: Vec<(horizon_client::text::Text, u32)> = lines
+        let lines: Vec<(horizon_client::text::Text, u32)> = self
+            .native_screen_tooltip_lines(batch)
             .into_iter()
             .map(|l| (horizon_client::text::Text::literal(l), u32::MAX))
             .collect();

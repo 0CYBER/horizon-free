@@ -5,9 +5,9 @@ pub trait Hooks {
     /// registered menu type. Place every container slot declared by that type.
     /// The server can move items into every slot of a blockless menu, so this
     /// layout must show them all. Leaving the answer empty closes the window.
-    /// The block-scoped screen and draw hooks still handle block-owned menus.
-    /// To add controls, use the screen render and input hooks, matching
-    /// the menu type in `ScreenView::menu`.
+    /// Use `menu_screen_draw`, `menu_screen_click` and `menu_screen_tooltip`
+    /// on the same part for custom controls. Block-owned menus still use
+    /// their block's screen hooks.
     #[hook(
         side = "client",
         contract = "replace",
