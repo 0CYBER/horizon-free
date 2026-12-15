@@ -484,7 +484,7 @@ impl Game<'_> {
         // LivingEntity.tick: a sleeper's xRot is 0.
         if sleeping.is_some() {
             self.pitch = 0.0;
-            self.snap_player_model_pitch();
+            self.snap_player_model_rotation();
         }
         // The player's own model (third person, the inventory's preview).
         if !self.replay.playing() {

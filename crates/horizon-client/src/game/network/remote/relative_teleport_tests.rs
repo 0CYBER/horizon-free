@@ -76,5 +76,64 @@ fn a_relative_teleport_shifts_the_old_position_by_its_offset() {
             Vec3::new(1.5, 64.0, 2.5)
         );
         assert_eq!(game.previous_position, Vec3::new(1.5, 64.0, 2.5));
+
+        // `setValuesFromPositionPacket` puts the old rotations through the
+        // same relative rules: an absolute yaw/pitch snaps the model's old
+        // yaw and head pitch to the new ones, and a relative one shifts the
+        // old ones by the packet's deltas and keeps the ease. Head yaw is
+        // not written by the packet (vanilla sets `yHeadRot` only in
+        // `Player.aiStep`), so it keeps its scrambled old values either way.
+        game.tick_player_model();
+        let scramble = |game: &mut crate::game::Game<'_>| {
+            let m = game.player_model.as_mut().unwrap();
+            m.yaw = 10.0;
+            m.previous_yaw = 9.0;
+            m.head_yaw = 10.0;
+            m.previous_head_yaw = 9.0;
+            m.head_pitch = 5.0;
+            m.previous_head_pitch = 4.0;
+        };
+        let angles = |game: &crate::game::Game<'_>| {
+            let m = game.player_model.as_ref().unwrap();
+            (
+                m.yaw,
+                m.previous_yaw,
+                m.head_yaw,
+                m.previous_head_yaw,
+                m.head_pitch,
+                m.previous_head_pitch,
+            )
+        };
+        scramble(game);
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 4,
+            position: [1.5, 64.0, 2.5],
+            delta: [0.0; 3],
+            yaw: 170.0,
+            pitch: -40.0,
+            relatives: 0,
+        }))
+        .unwrap();
+        assert_eq!(
+            angles(game),
+            (170.0, 170.0, 10.0, 9.0, -40.0, -40.0),
+            "absolute: old yaw and head pitch are the new ones; head yaw is untouched"
+        );
+        scramble(game);
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 5,
+            position: [0.0; 3],
+            delta: [0.0; 3],
+            yaw: 30.0,
+            pitch: 10.0,
+            relatives: relative::Y_ROT | relative::X_ROT,
+        }))
+        .unwrap();
+        assert_eq!(
+            angles(game),
+            (200.0, 39.0, 10.0, 9.0, -30.0, 14.0),
+            "relative: the old yaw and pitch shift by the packet's deltas; \
+             head yaw is untouched"
+        );
     });
 }

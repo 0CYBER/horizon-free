@@ -1,0 +1,2 @@
+# handleRotatePlayer's setOldRot snap of the own model's yaw needs prepared client resources.
+horizon-client game::remote::abilities::tests::a_server_rotation_snaps_the_own_models_yaw_and_pitch lib daily resources

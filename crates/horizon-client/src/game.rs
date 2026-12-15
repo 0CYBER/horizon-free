@@ -8389,7 +8389,7 @@ impl Game<'_> {
         self.pitch = 0.0;
         if self.lan_acting.is_none() {
             self.previous_position = at;
-            self.snap_player_model_pitch();
+            self.snap_player_model_rotation();
         }
         self.occupy_bed(head);
         true
@@ -8437,7 +8437,7 @@ impl Game<'_> {
             self.pitch = 0.0;
             if self.lan_acting.is_none() {
                 self.previous_position = at;
-                self.snap_player_model_pitch();
+                self.snap_player_model_rotation();
             }
         }
     }
@@ -8470,7 +8470,7 @@ impl Game<'_> {
             }
             // LivingEntity.tick: a sleeper's xRot is 0.
             self.pitch = 0.0;
-            self.snap_player_model_pitch();
+            self.snap_player_model_rotation();
         }
         // ServerLevel.tick: once enough of the players have slept 100 ticks,
         // skip to morning if `advance_time` is on, wake everyone, and

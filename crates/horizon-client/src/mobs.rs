@@ -1765,6 +1765,10 @@ pub struct Mob {
     /// `Entity.mainSupportingBlockPos`: the block it stood on after its last
     /// move.
     pub supporting: Option<[i32; 3]>,
+    /// `Entity.onGroundNoBlocks`: the last supporting-block search found
+    /// none, so a later miss stores the empty result instead of keeping
+    /// `supporting` (`checkSupportingBlock`).
+    pub on_ground_no_blocks: bool,
     /// The block under the mob's feet by name (`minecraft:grass_block`), kept for the
     /// packs' random-model rules (`rule_index`); `None` without rules or off the ground.
     pub standing_on: Option<String>,
@@ -4124,6 +4128,7 @@ impl Mob {
             no_gravity: false,
             no_physics: false,
             supporting: None,
+            on_ground_no_blocks: false,
             standing_on: None,
             no_ai: false,
             behaviour: Default::default(),

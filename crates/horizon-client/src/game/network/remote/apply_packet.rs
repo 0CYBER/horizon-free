@@ -800,7 +800,7 @@ impl Game<'_> {
                                         self.previous_position = at;
                                     }
                                     self.pitch = 0.0;
-                                    self.snap_player_model_pitch();
+                                    self.snap_player_model_rotation();
                                 }
                             }
                             // Entity.DATA_SHARED_FLAGS_ID's sprinting bit: the

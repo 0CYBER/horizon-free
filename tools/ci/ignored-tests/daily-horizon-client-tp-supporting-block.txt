@@ -1,0 +1,2 @@
+# TeleportCommand.setOnGround's checkSupportingBlock refresh needs prepared client resources.
+horizon-client game::commands::teleport_mob_tests::tp_landing_refreshes_the_mobs_supporting_block lib daily resources

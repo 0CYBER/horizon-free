@@ -50,7 +50,7 @@ impl Game<'_> {
             p.pitch
         })
         .clamp(-90.0, 90.0);
-        self.snap_player_model_pitch();
+        self.snap_player_model_rotation();
         self.send(S::MovePlayerRot(play::MovePlayerRot {
             yaw: self.yaw,
             pitch: self.pitch,
@@ -88,5 +88,83 @@ mod tests {
         // Before any packet: vanilla's default 0.1, a still player at the base speed 0.1.
         assert_eq!(walking_speed(None), 0.1);
         assert_eq!(fov(walking_speed(None), 0.1), 1.0);
+    }
+
+    /// `handleRotatePlayer` sets both rotations then `setOldRot` snaps both
+    /// old ones (`absSnapRotationTo`): the own model's yaw and head pitch do
+    /// not ease for a frame after a server rotation, relative or absolute.
+    /// Head yaw is vanilla's exception: the packet never writes
+    /// `yHeadRot`/`yHeadRotO`, so it keeps its old values and eases in the
+    /// tick that follows (`Player.aiStep` sets `yHeadRot` there).
+    #[test]
+    #[ignore = "daily"]
+    fn a_server_rotation_snaps_the_own_models_yaw_and_pitch() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        use horizon_client::motion::PlayerMotion;
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::packets::play::Clientbound as C;
+
+        with_client_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap());
+            game.yaw = 10.0;
+            game.pitch = 5.0;
+            game.tick_player_model();
+            let scramble = |game: &mut Game<'_>| {
+                let m = game.player_model.as_mut().unwrap();
+                m.yaw = 10.0;
+                m.previous_yaw = 9.0;
+                m.head_yaw = 10.0;
+                m.previous_head_yaw = 9.0;
+                m.head_pitch = 5.0;
+                m.previous_head_pitch = 4.0;
+            };
+            let angles = |game: &Game<'_>| {
+                let m = game.player_model.as_ref().unwrap();
+                (
+                    m.yaw,
+                    m.previous_yaw,
+                    m.head_yaw,
+                    m.previous_head_yaw,
+                    m.head_pitch,
+                    m.previous_head_pitch,
+                )
+            };
+            scramble(game);
+            game.handle_packet(C::PlayerRotation(play::PlayerRotation {
+                yaw: 170.0,
+                relative_yaw: false,
+                pitch: -40.0,
+                relative_pitch: false,
+            }))
+            .unwrap();
+            assert_eq!(
+                angles(game),
+                (170.0, 170.0, 10.0, 9.0, -40.0, -40.0),
+                "absolute: old yaw and pitch are the new ones, no one-frame ease; \
+                 head yaw is untouched and still carries its old values"
+            );
+            // The tick that lays the model's old rotations down from its
+            // current ones keeps the snapped yaw, and only there does the
+            // head yaw take the new yaw (from the head's own old value).
+            game.tick_player_model();
+            assert_eq!(angles(game).1, 170.0, "previous_yaw after the tick");
+            assert_eq!(angles(game).2, 170.0, "head_yaw after the tick");
+            assert_eq!(angles(game).3, 10.0, "previous_head_yaw after the tick");
+
+            scramble(game);
+            game.handle_packet(C::PlayerRotation(play::PlayerRotation {
+                yaw: 30.0,
+                relative_yaw: true,
+                pitch: 10.0,
+                relative_pitch: true,
+            }))
+            .unwrap();
+            assert_eq!(
+                angles(game),
+                (200.0, 200.0, 10.0, 9.0, -30.0, -30.0),
+                "relative: the deltas apply first, then both old rotations snap; \
+                 head yaw again keeps its old values"
+            );
+        });
     }
 }
