@@ -103,7 +103,7 @@ impl Codec<Vec<NetOffer>> for Offers {
             let components: Vec<_> = c
                 .components
                 .iter()
-                .filter(|(kind, _)| !older || ids::component(*kind) >= 0)
+                .filter(|(kind, value)| !older || crate::item::sendable_added(*kind, value))
                 .collect();
             w.varint(if older { older_item(c.item) } else { c.item });
             w.varint(c.count);

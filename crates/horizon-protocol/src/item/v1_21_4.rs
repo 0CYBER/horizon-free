@@ -187,7 +187,7 @@ pub(super) fn write_stack(stack: Option<&Stack>, w: &mut Writer) {
     let added: Vec<_> = stack
         .added
         .iter()
-        .filter(|(kind, _)| ids::component(*kind) >= 0)
+        .filter(|(kind, value)| sendable_added(*kind, value))
         .collect();
     let additional = hidden.iter().any(|kind| ADDITIONAL.contains(kind));
     let (additional_id, hide_id) = tooltip_ids();

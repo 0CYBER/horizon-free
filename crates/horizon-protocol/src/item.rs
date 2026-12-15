@@ -573,9 +573,7 @@ impl Component {
                     && matches!(ids::active(),Some((ids,ids::Way::Down)) if ids.quirks.count_first_templates)
                 {
                     write_legacy_container(bytes).ok()
-                } else if kind == component::DAMAGE_RESISTANT
-                    && matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.either_holders_and_tag_resistance && !ids.quirks.components_before_1_21_2)
-                {
+                } else if kind == component::DAMAGE_RESISTANT && bare_tag_resistance_down() {
                     write_tag_resistance(bytes).ok()
                 } else if kind == component::INSTRUMENT {
                     write_instrument_down(bytes)
@@ -916,8 +914,33 @@ fn write_instrument_down(bytes: &[u8]) -> Option<Vec<u8>> {
     Some(w.data)
 }
 
-/// A pinned damage_resistant naming a tag (a 0, then the tag) as a client before 26.1 reads it: the bare tag
-/// (TagKey.streamCodec). Any other holder set is refused and kept as it is.
+/// Whether `damage_resistant` is being written down as a bare `TagKey` string (1.21.2–1.21.11).
+fn bare_tag_resistance_down() -> bool {
+    matches!(
+        ids::active(),
+        Some((ids, ids::Way::Down))
+            if ids.quirks.either_holders_and_tag_resistance && !ids.quirks.components_before_1_21_2
+    )
+}
+
+/// Whether an added component can be represented on the wire for the version currently being
+/// written. Components the older client lacks (`ids::component < 0`) or whose pinned value has
+/// no wire representation in that version (such as a direct-list `damage_resistant` HolderSet
+/// for 1.21.2–1.21.11 bare-tag clients) are dropped before the patch count is written rather
+/// than emitted verbatim.
+pub(crate) fn sendable_added(kind: i32, c: &Component) -> bool {
+    if ids::component(kind) < 0 {
+        return false;
+    }
+    if kind == component::DAMAGE_RESISTANT && bare_tag_resistance_down() {
+        return matches!(c, Component::Raw(bytes) if write_tag_resistance(bytes).is_ok());
+    }
+    true
+}
+
+/// A pinned damage_resistant naming a tag (a 0, then the tag) as a 1.21.2–1.21.11 client reads it:
+/// the bare tag (TagKey.streamCodec). Direct-list holder sets have no bare-tag form and are dropped
+/// by [`sendable_added`] before the patch is written.
 fn write_tag_resistance(bytes: &[u8]) -> Result<Vec<u8>> {
     let mut r = Reader::new(bytes);
     if r.varint()? != 0 {
@@ -1368,12 +1391,17 @@ fn value_down(kind: i32, quirks: ids::Quirks, pinned: &[u8]) -> Result<Vec<u8>> 
     Ok(w.data)
 }
 
-/// A stack's components, without those an older client being written for lacks.
+/// A stack's components, without those an older client being written for lacks or cannot represent.
 fn write_patch(s: &Stack, w: &mut Writer) {
     let has = |kind: i32| ids::component(kind) >= 0;
-    w.varint(s.added.iter().filter(|(k, _)| has(*k)).count() as i32);
+    let added: Vec<_> = s
+        .added
+        .iter()
+        .filter(|(k, c)| sendable_added(*k, c))
+        .collect();
+    w.varint(added.len() as i32);
     w.varint(s.removed.iter().filter(|k| has(**k)).count() as i32);
-    for (kind, c) in s.added.iter().filter(|(k, _)| has(*k)) {
+    for (kind, c) in added {
         w.varint(ids::component(*kind));
         write_value(*kind, c, w);
     }
@@ -1488,7 +1516,11 @@ impl Codec<Option<Stack>> for DelimitedSlot {
             return;
         }
         let has = |kind: i32| ids::component(kind) >= 0;
-        let added: Vec<_> = s.added.iter().filter(|(k, _)| has(*k)).collect();
+        let added: Vec<_> = s
+            .added
+            .iter()
+            .filter(|(k, c)| sendable_added(*k, c))
+            .collect();
         let removed: Vec<_> = s.removed.iter().filter(|k| has(**k)).collect();
         w.varint(added.len() as i32);
         w.varint(removed.len() as i32);
@@ -2837,6 +2869,178 @@ mod tests {
         let mut bare = vec![1, 0x82, 0x07, 1, 0, resistant_id, 17];
         bare.extend(b"minecraft:is_fire");
         assert_eq!(w.data, bare);
+    }
+
+    /// For 1.21.2–1.21.11 bare-tag clients, tag-form `damage_resistant` strips the HolderSet 0
+    /// and round-trips, while direct-list HolderSets (and trailing-byte values) are dropped from
+    /// Slot, DelimitedSlot, Template, and merchant costs instead of emitting malformed bytes.
+    #[test]
+    fn damage_resistant_down_roundtrips_tags_and_drops_direct_holder_sets_before_26_1() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        use crate::packets::play::{NetCost, NetOffer, Offers};
+
+        let mut pinned_tag: Vec<u8> = vec![0, 17];
+        pinned_tag.extend(b"minecraft:is_fire");
+        let mut trailing_tag = pinned_tag.clone();
+        trailing_tag.push(0x01);
+
+        // Tag-form round-trips through Slot and DelimitedSlot across the whole 1.21.2–1.21.11 range.
+        for version in [
+            ServerVersion::V1_21_11,
+            ServerVersion::V1_21_5,
+            ServerVersion::V1_21_4,
+            ServerVersion::V1_21_3,
+        ] {
+            let old = version.ids().unwrap();
+            let mut stack = Stack::new(1, 1);
+            stack.added = vec![
+                (
+                    component::DAMAGE_RESISTANT,
+                    Component::Raw(pinned_tag.clone()),
+                ),
+                (component::DAMAGE, Component::Int(7)),
+            ];
+            let mut slot_wire = Writer::new();
+            let mut delimited_wire = Writer::new();
+            let resistant_id = {
+                let _down = ids::renumbering(old, Way::Down);
+                Slot::write(&Some(stack.clone()), &mut slot_wire);
+                DelimitedSlot::write(&Some(stack.clone()), &mut delimited_wire);
+                ids::component(component::DAMAGE_RESISTANT) as u8
+            };
+            // Exact bare tag bytes (no leading HolderSet 0) right after the component kind id.
+            let mut expected_prefix = vec![1, 1, 2, 0, resistant_id, 17];
+            expected_prefix.extend(b"minecraft:is_fire");
+            assert!(
+                slot_wire.data.starts_with(&expected_prefix),
+                "{version:?}: slot wire did not write bare tag"
+            );
+            {
+                let _up = ids::renumbering(old, Way::Up);
+                let mut r = Reader::new(&slot_wire.data);
+                let back = Slot::read(&mut r).unwrap().unwrap();
+                assert_eq!(r.remaining(), 0, "{version:?}: slot trailing bytes");
+                assert_eq!(back.added, stack.added, "{version:?}: slot round-trip");
+
+                let mut r = Reader::new(&delimited_wire.data);
+                let back = DelimitedSlot::read(&mut r).unwrap().unwrap();
+                assert_eq!(r.remaining(), 0, "{version:?}: delimited trailing bytes");
+                assert_eq!(back.added, stack.added, "{version:?}: delimited round-trip");
+            }
+        }
+
+        // Direct-list HolderSets (e.g. [2, 5] for one damage type, [1] for empty direct set)
+        // and malformed trailing bytes are dropped so sibling components stay synchronized.
+        for bad in [vec![2, 5], vec![1], trailing_tag] {
+            for version in [
+                ServerVersion::V1_21_11,
+                ServerVersion::V1_21_5,
+                ServerVersion::V1_21_4,
+                ServerVersion::V1_21_3,
+            ] {
+                let old = version.ids().unwrap();
+                let mut stack = Stack::new(1, 1);
+                stack.added = vec![
+                    (component::DAMAGE_RESISTANT, Component::Raw(bad.clone())),
+                    (component::DAMAGE, Component::Int(7)),
+                ];
+                let expected_added = vec![(component::DAMAGE, Component::Int(7))];
+
+                let mut slot_wire = Writer::new();
+                let mut delimited_wire = Writer::new();
+                let mut template_wire = Writer::new();
+                {
+                    let _down = ids::renumbering(old, Way::Down);
+                    Slot::write(&Some(stack.clone()), &mut slot_wire);
+                    DelimitedSlot::write(&Some(stack.clone()), &mut delimited_wire);
+                    Template::write(&stack, &mut template_wire);
+                }
+                let _up = ids::renumbering(old, Way::Up);
+                let mut r = Reader::new(&slot_wire.data);
+                let back = Slot::read(&mut r).unwrap().unwrap();
+                assert_eq!(r.remaining(), 0, "{version:?} bad={bad:?}: slot desync");
+                assert_eq!(back.added, expected_added);
+
+                let mut r = Reader::new(&delimited_wire.data);
+                let back = DelimitedSlot::read(&mut r).unwrap().unwrap();
+                assert_eq!(
+                    r.remaining(),
+                    0,
+                    "{version:?} bad={bad:?}: delimited desync"
+                );
+                assert_eq!(back.added, expected_added);
+
+                let mut r = Reader::new(&template_wire.data);
+                let back = Template::read(&mut r).unwrap();
+                assert_eq!(r.remaining(), 0, "{version:?} bad={bad:?}: template desync");
+                assert_eq!(back.added, expected_added);
+            }
+        }
+
+        // Merchant trade costs follow the same bare-tag / direct-set-drop rules.
+        let v1_21_11 = ServerVersion::V1_21_11.ids().unwrap();
+        let offer = NetOffer {
+            cost_a: NetCost {
+                item: 1,
+                count: 1,
+                components: vec![
+                    (component::DAMAGE_RESISTANT, Component::Raw(vec![2, 5])),
+                    (component::DAMAGE, Component::Int(3)),
+                ],
+            },
+            result: Stack::new(1, 1),
+            cost_b: Some(NetCost {
+                item: 1,
+                count: 1,
+                components: vec![(
+                    component::DAMAGE_RESISTANT,
+                    Component::Raw(pinned_tag.clone()),
+                )],
+            }),
+            out_of_stock: false,
+            uses: 0,
+            max_uses: 10,
+            xp: 1,
+            special_price: 0,
+            price_multiplier: 0.0,
+            demand: 0,
+        };
+        let mut offers_wire = Writer::new();
+        let offers = vec![offer];
+        {
+            let _down = ids::renumbering(v1_21_11, Way::Down);
+            Offers::write(&offers, &mut offers_wire);
+        }
+        {
+            let _up = ids::renumbering(v1_21_11, Way::Up);
+            let mut r = Reader::new(&offers_wire.data);
+            let offers = Offers::read(&mut r).unwrap();
+            assert_eq!(r.remaining(), 0);
+            assert_eq!(
+                offers[0].cost_a.components,
+                vec![(component::DAMAGE, Component::Int(3))]
+            );
+            assert_eq!(
+                offers[0].cost_b.as_ref().unwrap().components,
+                vec![(component::DAMAGE_RESISTANT, Component::Raw(pinned_tag))]
+            );
+        }
+
+        // 26.2 and pinned 26.3 keep direct-list HolderSets intact.
+        let mut direct_stack = Stack::new(1, 1);
+        direct_stack.added = vec![(component::DAMAGE_RESISTANT, Component::Raw(vec![2, 5]))];
+        for ids_opt in [None, ServerVersion::V26_2.ids()] {
+            let mut w = Writer::new();
+            {
+                let _down = ids_opt.map(|old| ids::renumbering(old, Way::Down));
+                Slot::write(&Some(direct_stack.clone()), &mut w);
+            }
+            let _up = ids_opt.map(|old| ids::renumbering(old, Way::Up));
+            let mut r = Reader::new(&w.data);
+            let back = Slot::read(&mut r).unwrap().unwrap();
+            assert_eq!(r.remaining(), 0);
+            assert_eq!(back.added, direct_stack.added);
+        }
     }
 
     /// A direct instrument's durability_damage VarInt is 26.3's alone: an older side gets the bytes without it.
