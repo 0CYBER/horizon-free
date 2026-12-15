@@ -363,8 +363,10 @@ fn a_server_whose_listing_fails_leaves_no_folder_behind() {
     fs::write(prepared.join("horizon-resources.json"), "{}").unwrap();
     set_up_in(&runtime_root(), &version, "v1", "26.3").unwrap();
     assert!(program().is_some() && game_files_ready());
-    // The list save writes `servers.json.tmp` first: a directory there fails it.
-    fs::create_dir_all(data.join("servers.json.tmp")).unwrap();
+    // A directory at `servers.json` fails `add()` (while `ports_taken()` tolerates an unreadable
+    // list), so `create()` still creates the folder, runs `init` and `settings`, then fails when
+    // updating the listing and removes the new folder.
+    fs::create_dir_all(data.join("servers.json")).unwrap();
     let spec = NewServer {
         name: "Friends".into(),
         eula: true,
