@@ -49,6 +49,7 @@ fn furnaces_set_by_commands_in_regions_smelt_before_and_after_a_restart() {
             [far, y, 0.5],
             None,
             true,
+            false,
         );
         until(&mut game, "two regions of the Overworld", 240, |g| {
             regions_of(g, Dim::Overworld) == 2

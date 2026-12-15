@@ -2597,7 +2597,8 @@ impl Game<'_> {
                     TeleportMotion::Stop,
                 )?
             {
-                self.teleport_to(t, to, None, false);
+                // SpreadPlayersCommand passes resetCamera=true.
+                self.teleport_to(t, to, None, false, true);
                 self.teleport_stops(t);
             }
             let closest = points

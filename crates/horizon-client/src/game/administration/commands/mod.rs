@@ -1634,8 +1634,9 @@ impl Game<'_> {
         pos: [f64; 3],
         rotation: Option<[f32; 2]>,
         turn_riders: bool,
+        reset_camera: bool,
     ) {
-        self.teleport_to_relative(t, pos, rotation, [false; 3], turn_riders);
+        self.teleport_to_relative(t, pos, rotation, [false; 3], turn_riders, reset_camera);
     }
     fn teleport_to_relative(
         &mut self,
@@ -1644,10 +1645,11 @@ impl Game<'_> {
         rotation: Option<[f32; 2]>,
         relative: [bool; 3],
         turn_riders: bool,
+        reset_camera: bool,
     ) {
         // An entity in another level is teleported in the level that holds it.
         let _ = self.in_target_level(t, |g| {
-            g.teleport_to_in_level(t, pos, rotation, relative, turn_riders)
+            g.teleport_to_in_level(t, pos, rotation, relative, turn_riders, reset_camera)
         });
     }
     pub(super) fn teleport_to_in_level(
@@ -1657,8 +1659,9 @@ impl Game<'_> {
         rotation: Option<[f32; 2]>,
         relative: [bool; 3],
         turn_riders: bool,
+        reset_camera: bool,
     ) {
-        let from = self.place_teleport_filed(t, pos, rotation, relative, turn_riders);
+        let from = self.place_teleport_filed(t, pos, rotation, relative, turn_riders, reset_camera);
         if let (Some(entity), Some(to)) = (self.network_entity_id(t), self.target_position(t))
             && let (true, Some(from)) = (self.options.dedicated.is_some(), from)
         {
@@ -1675,6 +1678,7 @@ impl Game<'_> {
         rotation: Option<[f32; 2]>,
         relative: [bool; 3],
         turn_riders: bool,
+        reset_camera: bool,
     ) -> Option<[f64; 3]> {
         use super::entity::Entity;
         let from = self.target_position(t);
@@ -1693,7 +1697,14 @@ impl Game<'_> {
             Target::General(_) => {}
             Target::Guest(_) => {
                 self.for_player(t, |g| {
-                    g.teleport_to_relative(Target::Player, pos, rotation, relative, turn_riders)
+                    g.teleport_to_relative(
+                        Target::Player,
+                        pos,
+                        rotation,
+                        relative,
+                        turn_riders,
+                        reset_camera,
+                    )
                 });
             }
             Target::Player => {
@@ -1708,6 +1719,16 @@ impl Game<'_> {
                 // `Entity.teleportSetPosition` reads `PositionMoveRotation.of(this)`
                 // after the wake.
                 let v = self.tp_wake(v, relative);
+                // ServerPlayer.teleportTo(resetCamera): after the wake and
+                // before the move, setCamera(this) hands the view back to the
+                // player, so the tick camera does not drag them to the watched
+                // entity again. `TeleportCommand.performTeleport` and
+                // `SpreadPlayersCommand` pass true. A guest acting through
+                // this swapped body keeps the host's camera: their own ends
+                // on the teleport counter in their tick (lan_camera.rs).
+                if reset_camera && self.lan_acting.is_none() {
+                    self.set_camera(None);
+                }
                 // ServerPlayer.teleport: removeVehicle before placing the player.
                 self.stop_riding();
                 // A server's player teleported within their level is placed at once;
@@ -2287,7 +2308,8 @@ impl Game<'_> {
                 if !self.teleport_across(t, level, pos, rotation, true, TeleportMotion::Stop)? {
                     // TeleportCommand.teleportToEntity: the destination's angles,
                     // which the riders turn to as well.
-                    self.teleport_to(t, pos, rotation, true);
+                    // TeleportCommand.performTeleport passes resetCamera=true.
+                    self.teleport_to(t, pos, rotation, true, true);
                     self.tp_lands(t);
                 }
             }
@@ -2401,7 +2423,8 @@ impl Game<'_> {
             )? {
                 continue;
             }
-            self.teleport_to_relative(t, pos, rotation, relative, turn_riders);
+            // TeleportCommand.performTeleport passes resetCamera=true.
+            self.teleport_to_relative(t, pos, rotation, relative, turn_riders, true);
             // LookAt.perform after a successful teleportTo.
             if let Some(f) = facing {
                 self.send_player_look_at(t, anchored_eyes, f, facing_entity);
@@ -4627,11 +4650,25 @@ mod teleport_pitch_tests {
         ] {
             game.yaw = 10.0;
             game.pitch = 20.0;
-            game.teleport_to_in_level(Target::Player, [0.0; 3], Some(rotation), [false; 3], true);
+            game.teleport_to_in_level(
+                Target::Player,
+                [0.0; 3],
+                Some(rotation),
+                [false; 3],
+                true,
+                false,
+            );
             assert_eq!([game.yaw, game.pitch], expected);
             game.mobs[0].yaw = 10.0;
             game.mobs[0].head_pitch = 20.0;
-            game.teleport_to_in_level(Target::Mob(42), [0.0; 3], Some(rotation), [false; 3], true);
+            game.teleport_to_in_level(
+                Target::Mob(42),
+                [0.0; 3],
+                Some(rotation),
+                [false; 3],
+                true,
+                false,
+            );
             assert_eq!([game.mobs[0].yaw, game.mobs[0].head_pitch], expected);
         }
         game.build_registries();
@@ -4705,7 +4742,14 @@ mod teleport_pitch_tests {
             let at = Vec3::new(0.5, 64.0, 0.5);
             game.player = Some(PlayerMotion::new(game.motion, at).unwrap());
 
-            game.teleport_to_in_level(Target::Player, [at.x, at.y, at.z], None, [false; 3], false);
+            game.teleport_to_in_level(
+                Target::Player,
+                [at.x, at.y, at.z],
+                None,
+                [false; 3],
+                false,
+                false,
+            );
 
             assert!(game.player.as_ref().is_some_and(|p| p.teleported));
         });
@@ -4992,6 +5036,7 @@ mod teleport_rider_tests {
                 Some([90.0, 0.0]),
                 [false; 3],
                 true,
+                false,
             );
             let vehicle = game.mobs.iter().find(|m| m.id == 42).unwrap();
             assert_eq!(vehicle.position, Vec3::new(10.0, 70.0, -4.0));
@@ -5011,6 +5056,7 @@ mod teleport_rider_tests {
                 Some([180.0, 0.0]),
                 [false; 3],
                 true,
+                false,
             );
             let rider = game.mobs.iter().find(|m| m.id == 43).unwrap();
             assert_eq!(rider.yaw, 210.0, "the rider turns by the vehicle's turn");
@@ -5021,6 +5067,7 @@ mod teleport_rider_tests {
                 Some([0.0, 0.0]),
                 [false; 3],
                 false,
+                false,
             );
             let rider = game.mobs.iter().find(|m| m.id == 43).unwrap();
             assert_eq!(
@@ -5029,7 +5076,14 @@ mod teleport_rider_tests {
             );
             // Entity.teleport's stopRiding(): a target that is itself a passenger
             // leaves its vehicle, or the next sync seats it where it was.
-            game.teleport_to_in_level(Target::Mob(43), [0.0, 64.0, 0.0], None, [false; 3], false);
+            game.teleport_to_in_level(
+                Target::Mob(43),
+                [0.0, 64.0, 0.0],
+                None,
+                [false; 3],
+                false,
+                false,
+            );
             let rider = game.mobs.iter().find(|m| m.id == 43).unwrap();
             assert_eq!(rider.extra.mount, None, "the teleported rider dismounted");
             assert_eq!(rider.position, Vec3::new(0.0, 64.0, 0.0));
@@ -5060,6 +5114,7 @@ mod teleport_rider_tests {
                 Some([40.0, 0.0]),
                 [false; 3],
                 true,
+                false,
             );
             let rider2 = game.mobs.iter().find(|m| m.id == 51).unwrap();
             assert_eq!(
@@ -5074,6 +5129,7 @@ mod teleport_rider_tests {
                 Some([50.0, 0.0]),
                 [false; 3],
                 true,
+                false,
             );
             let rider2 = game.mobs.iter().find(|m| m.id == 51).unwrap();
             assert_eq!(
@@ -5086,6 +5142,7 @@ mod teleport_rider_tests {
                 [10.0, 64.0, 10.0],
                 Some([0.0, 0.0]),
                 [false; 3],
+                false,
                 false,
             );
             let rider2 = game.mobs.iter().find(|m| m.id == 51).unwrap();

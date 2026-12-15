@@ -394,7 +394,7 @@ fn no_listener_files_no_entity() {
                 crate::game::creatures::SpawnSite::Plain,
             )
             .unwrap();
-        game.teleport_to(Target::Mob(id), [40.0, 70.0, 3.0], None, true);
+        game.teleport_to(Target::Mob(id), [40.0, 70.0, 3.0], None, true, false);
         assert!(game.native_lifecycle.entity_sections.filed.is_empty());
     });
 }
@@ -412,13 +412,13 @@ fn a_server_mob_moved_twice_in_one_tick_is_told_each_move() {
                 )
                 .unwrap();
             // Before its first tick, A -> B -> C by two teleports.
-            game.teleport_to(Target::Mob(id), [-0.25, 70.0, 3.0], None, true);
-            game.teleport_to(Target::Mob(id), [-0.25, 130.0, 3.0], None, true);
+            game.teleport_to(Target::Mob(id), [-0.25, 70.0, 3.0], None, true, false);
+            game.teleport_to(Target::Mob(id), [-0.25, 130.0, 3.0], None, true, false);
             // Out of the section and back: two more.
-            game.teleport_to(Target::Mob(id), [-0.25, 130.0, 20.0], None, true);
-            game.teleport_to(Target::Mob(id), [-0.25, 130.0, 3.0], None, true);
+            game.teleport_to(Target::Mob(id), [-0.25, 130.0, 20.0], None, true, false);
+            game.teleport_to(Target::Mob(id), [-0.25, 130.0, 3.0], None, true, false);
             // Inside the section: none.
-            game.teleport_to(Target::Mob(id), [-8.0, 129.0, 9.0], None, true);
+            game.teleport_to(Target::Mob(id), [-8.0, 129.0, 9.0], None, true, false);
             assert_eq!(
                 calls.lock().unwrap().as_slice(),
                 &[
@@ -752,7 +752,7 @@ fn a_mods_random_teleport_of_a_mob_is_told_at_once() {
             crate::game::native_living_position::tests::floor_and_zombies(game);
             // The zombie at (0.5, 64, 0.5) is filed where it stands, then sent to land on the
             // floor at (-3.5, 64, -3.5): one section west and one north.
-            game.teleport_to(Target::Mob(12), [0.5, 64.0, 0.5], None, true);
+            game.teleport_to(Target::Mob(12), [0.5, 64.0, 0.5], None, true, false);
             assert!(calls.lock().unwrap().is_empty());
             let zombie = game.living(game.entity(12).unwrap()).unwrap();
             assert!(game.living_random_teleport(zombie, [-3.5, 66.0, -3.5], None));
@@ -944,7 +944,7 @@ fn an_entity_moved_into_another_level_is_told_once_at_its_next_crossing() {
             );
             game.enter_level(Nether).unwrap();
             let moved = game.dropped[0].id;
-            game.teleport_to(Target::Item(moved), [24.5, 80.0, 8.5], None, true);
+            game.teleport_to(Target::Item(moved), [24.5, 80.0, 8.5], None, true, false);
             assert_eq!(
                 calls.lock().unwrap().as_slice(),
                 &[(false, moved, [0, 5, 0], [1, 5, 0], true)]

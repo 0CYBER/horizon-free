@@ -6089,6 +6089,7 @@ impl Game<'_> {
                 None,
                 [false; 3],
                 true,
+                false,
             );
             if let Some(m) = game.mobs.iter_mut().find(|m| m.id == id) {
                 m.fall_distance = 0.0;

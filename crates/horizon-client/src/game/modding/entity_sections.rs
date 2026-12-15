@@ -588,8 +588,10 @@ impl Game<'_> {
         rotation: Option<[f32; 2]>,
         relative: [bool; 3],
         turn_riders: bool,
+        reset_camera: bool,
     ) -> Option<[f64; 3]> {
-        let from = self.place_teleport_in_level(t, pos, rotation, relative, turn_riders);
+        let from =
+            self.place_teleport_in_level(t, pos, rotation, relative, turn_riders, reset_camera);
         if let (Some(entity), Some(to)) = (self.network_entity_id(t), self.target_position(t)) {
             self.entity_section_moved(entity as u32, from, to);
         }

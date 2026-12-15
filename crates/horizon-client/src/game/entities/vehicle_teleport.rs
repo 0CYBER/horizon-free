@@ -420,7 +420,8 @@ impl Game<'_> {
                     .map(|motion| super::commands::teleport_velocity(motion, relative, false)),
                 TeleportMotion::Stop => None,
             };
-            let from = game.place_teleport_in_level(target, at, rotation, [false; 3], turn_riders);
+            let from =
+                game.place_teleport_in_level(target, at, rotation, [false; 3], turn_riders, false);
             if let Some(from) = from
                 && game.options.dedicated.is_some()
             {
@@ -618,6 +619,7 @@ impl Game<'_> {
                             turn,
                             [false; 3],
                             true,
+                            false,
                         );
                     }
                 }

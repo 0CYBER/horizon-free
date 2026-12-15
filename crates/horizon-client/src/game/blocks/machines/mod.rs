@@ -2733,6 +2733,7 @@ mod brewing_fuel_transfer_tests {
                     None,
                     [false; 3],
                     false,
+                    false,
                 )
             },
         );

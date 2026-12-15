@@ -37,7 +37,7 @@ fn spread<'a>(game: &mut Game<'a>, port: u16, names: &[&'static str]) -> Vec<Bot
     for (name, at) in [("Bravo", [4800.5, y, 5.5]), ("Delta", [-4800.5, y, 4800.5])] {
         if names.contains(&name) {
             let conn = guest_conn(game, name);
-            game.teleport_to(Target::Guest(conn), at, None, true);
+            game.teleport_to(Target::Guest(conn), at, None, true, false);
         }
     }
     for (name, x, z) in [

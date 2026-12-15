@@ -1,1 +1,2 @@
 horizon-client game::commands::extra::spectate_tests::spectate_checks_named_player_mode_not_source lib daily resources
+horizon-client game::commands::extra::spectate_tests::a_teleport_ends_the_host_spectator_camera lib daily resources
