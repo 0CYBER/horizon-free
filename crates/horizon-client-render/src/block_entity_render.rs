@@ -154,7 +154,18 @@ fn pack_color(rgb: u32, alpha: u32, brightness: f32) -> u32 {
 /// carry no normals of their own (vanilla computes each face's from its
 /// polygon, then `minecraft_mix_light` uses it in the shader).
 fn pack_normal(normal: Vec3) -> [i8; 4] {
-    let c = |v: f32| (v.clamp(-1.0, 1.0) * 127.0).round() as i8;
+    // `(v.clamp(-1.0, 1.0) * 127.0).round() as i8` per component, without the
+    // libm `round` call this runs on every polygon: for `|x| <= 127` the
+    // truncating cast is exact and `a - i` is exact (Sterbenz), so testing
+    // the fraction against 0.5 reproduces `round` (half away from zero,
+    // NaN to 0) with plain SSE2 conversions.
+    let c = |v: f32| -> i8 {
+        let x = v.clamp(-1.0, 1.0) * 127.0;
+        let a = x.abs();
+        let i = a as i32;
+        let rounded = i + i32::from(a - i as f32 >= 0.5);
+        (if x < 0.0 { -rounded } else { rounded }) as i8
+    };
     [c(normal.x), c(normal.y), c(normal.z), 127]
 }
 
