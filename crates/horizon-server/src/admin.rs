@@ -310,7 +310,7 @@ pub fn players(shared: &Shared) -> Response {
             "max_players": game.as_ref().map(|g| g["max_players"].clone()),
             "ops": ops,
             "whitelist": {
-                "enabled": whitelist_on(dir),
+                "enabled": whitelist_on(dir, shared.phase() == crate::api::Phase::Stopped),
                 "players": white.entries().iter()
                     .map(|e| json!({ "name": e.user.name, "uuid": uuid(e.user.id) }))
                     .collect::<Vec<_>>(),
@@ -343,15 +343,22 @@ fn uuid(id: u128) -> String {
     )
 }
 
-/// Whether the whitelist is on: the game writes `white-list` to server.properties when `/whitelist on|off`
-/// changes it; server.toml catches up when it stops.
-fn whitelist_on(dir: &Path) -> bool {
-    std::fs::read(dir.join(config::PROPERTIES))
+/// Whether the whitelist is on: while the game runs, `white-list` in server.properties is live (the game
+/// writes it for `/whitelist on|off`). Once it is stopped that file is only the last run's copy, and the
+/// documented stopped edits (`horizon-server whitelist`, `PATCH /api/v1/config`) change server.toml alone,
+/// which the next start writes out: so a stopped server is read from the setting.
+fn whitelist_on(dir: &Path, stopped: bool) -> bool {
+    let properties = std::fs::read(dir.join(config::PROPERTIES))
         .ok()
         .and_then(|b| horizon_platform::java_properties::Properties::load_file(&b).ok())
-        .and_then(|p| p.get("white-list").map(|v| v == "true"))
-        .or_else(|| config::Config::load(dir).ok().map(|c| c.server.whitelist))
-        .unwrap_or(false)
+        .and_then(|p| p.get("white-list").map(|v| v == "true"));
+    let settings = config::Config::load(dir).ok().map(|c| c.server.whitelist);
+    if stopped {
+        settings.or(properties)
+    } else {
+        properties.or(settings)
+    }
+    .unwrap_or(false)
 }
 
 /// `GET /api/v1/metrics/prometheus`: the latest sample in Prometheus's text format, for any monitoring
@@ -814,6 +821,33 @@ mod tests {
             assert!(body.get("mods").is_none());
         }
         peer.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A stopped whitelist edit changes server.toml alone: the players reply
+    /// must not keep reporting the previous run's `white-list`.
+    #[test]
+    fn a_stopped_whitelist_edit_is_reported_from_server_toml() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-admin-whitelist-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server.properties"), "white-list=true\n").unwrap();
+        std::fs::write(
+            dir.join(config::FILE),
+            config::TEMPLATE.replace("whitelist = true", "whitelist = false"),
+        )
+        .unwrap();
+        let shared = Shared::with_install(&dir, None);
+        shared.set_phase(crate::api::Phase::Stopped);
+        let read: Value = serde_json::from_str(&players(&shared).body).unwrap();
+        assert_eq!(read["whitelist"]["enabled"], false, "the stopped setting");
+        // While the game runs its own file is the live one.
+        shared.set_phase(crate::api::Phase::Running);
+        let read: Value = serde_json::from_str(&players(&shared).body).unwrap();
+        assert_eq!(read["whitelist"]["enabled"], true, "the game's live file");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
