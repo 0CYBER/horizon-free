@@ -533,6 +533,25 @@ pub fn shadow_light(frame: &Frame, shadow: &Shadow) -> Vec3 {
     moon_light(frame, shadow, frame.sky.moon_angle)
 }
 
+/// How far in degrees a native pack's light moves between Shadow Cache redraws: the sun covers
+/// it in about 0.8 s of a running day, and a shadow 10 blocks long moves 0.04 blocks.
+pub const NATIVE_LIGHT_STEP: f32 = 0.25;
+
+/// `shadow_light` with the moon at `moon_angle` degrees (a native pack's `[sky] moon_period`),
+/// stepped for the Shadow Cache: with it on and a pack whose terrain shadow can be kept
+/// (`keepable`: no `[vertex]` or `[displacement]`), its sky angle moves in steps of
+/// `NATIVE_LIGHT_STEP`, so the kept map stays the light's between steps instead of being drawn
+/// again every frame of a running day. `shaders/` packs keep `shadow_light`, to Iris's bit.
+pub fn native_light(frame: &Frame, shadow: &Shadow, moon_angle: f32, keepable: bool) -> Vec3 {
+    let angle = light_angle(frame, moon_angle);
+    let angle = if frame.shadow_cache && keepable {
+        (angle / NATIVE_LIGHT_STEP).round() * NATIVE_LIGHT_STEP
+    } else {
+        angle
+    };
+    body(angle, shadow.sun_path_rotation).normalize()
+}
+
 /// `shadow_light` with the moon at `moon_angle` degrees (a native pack's `[sky] moon_period`).
 pub fn moon_light(frame: &Frame, shadow: &Shadow, moon_angle: f32) -> Vec3 {
     body(light_angle(frame, moon_angle), shadow.sun_path_rotation).normalize()
@@ -2914,6 +2933,32 @@ pub(super) mod initial_history_tests {
         f.sky.sun_angle = 180.0;
         let night = world_look(&f, Some((0.0, 90.0)));
         assert_eq!(night.light_direction, night.moon_direction);
+    }
+
+    #[test]
+    fn a_native_light_moves_in_steps_only_with_the_shadow_cache() {
+        let hud = HudBatch::scratch([1280, 720]);
+        let mut f = frame(&hud);
+        let shadow = Shadow::default();
+        let at = |f: &mut Frame<'_>, sun: f32| {
+            f.sky.sun_angle = sun;
+            f.sky.moon_angle = sun + 180.0;
+            native_light(f, &shadow, f.sky.moon_angle, true)
+        };
+        f.shadow_cache = true;
+        // within one step the light holds still, so the kept shadow map stays valid
+        assert_eq!(at(&mut f, 30.01), at(&mut f, 30.12));
+        assert_ne!(at(&mut f, 30.01), at(&mut f, 30.2));
+        // on a step it is the plain light
+        assert!((at(&mut f, 30.25) - shadow_light(&f, &shadow)).length() < 1e-6);
+        // a pack whose terrain is never kept gets the plain light
+        assert!(
+            (native_light(&f, &shadow, f.sky.moon_angle, false) - shadow_light(&f, &shadow))
+                .length()
+                < 1e-6
+        );
+        f.shadow_cache = false;
+        assert_ne!(at(&mut f, 30.01), at(&mut f, 30.12));
     }
 
     pub(in crate::gfx) fn frame(hud: &HudBatch) -> Frame<'_> {

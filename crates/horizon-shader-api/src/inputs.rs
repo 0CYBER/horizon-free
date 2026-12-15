@@ -189,12 +189,14 @@ uniform! {
         mods: [[f32; 4]; 8],
         /// Unit vector toward the body casting this frame's shadows: the sun by day, the moon
         /// by night, as `sun_direction` and `moon_direction` have them, also without a
-        /// `[shadow]` stage.
+        /// `[shadow]` stage. With the Shadow Cache option on, a pack with `[shadow]` and neither
+        /// `[vertex]` nor `[displacement]` sees it move in steps of 0.25° of the sky's angle.
         light_direction: [f32; 3],
         /// 1 while `shadow_map` holds this frame's shadow map, else 0.
         has_shadow: u32,
         /// Camera-relative world to the shadow camera's clip space, before the distortion
         /// (orthographic, looking along `-light_direction`; z 0 at the light, 1 away from it).
+        /// It steps with `light_direction` under the Shadow Cache.
         shadow_view_proj: [[f32; 4]; 4],
         /// Half the side of the square the shadow map covers, in blocks (the manifest's
         /// `[shadow] distance`); 0 without a shadow map.

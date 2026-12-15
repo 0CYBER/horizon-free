@@ -95,6 +95,10 @@ impl ExternalPipeline for NativePack {
         NativePack::draw_shadow(self, draws);
     }
 
+    fn forget_kept_shadow(&mut self) {
+        self.frame.shadow_map.forget();
+    }
+
     fn before_world(
         &mut self,
         device: &wgpu::Device,

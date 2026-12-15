@@ -89,6 +89,9 @@ solid_materials = [10]     # optional: [[materials]] ids drawn into the map whol
 option = "shadows"         # optional: drawn while this option is not 0 (else always); off, there is no shadow pass
 resolution_option = "shadow_resolution"   # optional: an int, or a choice of numbers, whose value replaces resolution
 distance_option = "shadow_distance"       # optional: the same for distance
+# With the Shadow Cache option on and neither [vertex] nor [displacement], the terrain's map is kept while the light,
+# the scene and the camera hold still, and only entities draw again; frame.light_direction and shadow_view_proj then
+# move in steps of 0.25 degrees of the sky's angle, so a running day keeps it for about 0.8 s at a time.
 
 [[post]]                   # full-screen passes, in the order they run (12 at most)
 file = "post/grade.wgsl"
@@ -330,6 +333,10 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   `frame.end_flash_direction` is a unit world-space vector toward the flash, for lighting surfaces that face it.
   Both are zero while no flash is visible. A pack that names either field gets both. Horizon's existing sky and
   lightmap effects still apply.
+- 2026-12-11: API 0.2 (change, experimental): with the Shadow Cache option on, a pack with `[shadow]` and neither
+  `[vertex]` nor `[displacement]` keeps its terrain's shadow map between frames while the light, the scene and the
+  camera hold still, and draws only entities again. Its `frame.light_direction` and `shadow_view_proj` then move in
+  steps of 0.25° of the sky's angle. With the option off (the default), or for other packs, nothing changes (#21374).
 - 2026-12-10: API 0.2 (addition, experimental): `[sky] scale`, 1, 0.5 or 0.25 (1 when absent): the pack's sky stage
   is drawn at that share of the world's size and stretched over the world, at the frame's own format, so a float
   frame keeps its values; Minecraft's sun, moon and stars stay sharp over it (#21385). A pack without the key is

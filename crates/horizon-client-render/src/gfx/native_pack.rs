@@ -718,6 +718,8 @@ impl NativePack {
         );
         labels.extend(weather_label);
         labels.extend(post.labels().into_iter().map(str::to_owned));
+        frame.shadow_keepable =
+            displacement.is_none() && shadow.as_ref().is_some_and(|s| !s.moving);
         let pack = Self {
             traces: report.manifest.ray_tracing.is_some(),
             looks: terrain.looks.is_some(),
