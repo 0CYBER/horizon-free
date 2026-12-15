@@ -8,6 +8,27 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
+/// A world the game has open is not read while it writes it, and the copy
+/// leaves the lock file out.
+#[test]
+fn a_world_open_in_the_game_is_not_copied() {
+    let dir = scratch("copy-open");
+    let from = dir.join("saves/Open");
+    fs::create_dir_all(&from).unwrap();
+    fs::write(from.join("level.dat"), b"level").unwrap();
+    let to = dir.join("server/world");
+    {
+        let _game = crate::worlds::lock_world(&from).unwrap();
+        let error = copy_world(&from, &to).unwrap_err();
+        assert!(error.contains("is open in the game"), "{error}");
+        assert!(!to.exists(), "nothing is written while the game holds it");
+    }
+    copy_world(&from, &to).unwrap();
+    assert_eq!(fs::read(to.join("level.dat")).unwrap(), b"level");
+    assert!(!to.join("session.lock").exists(), "the lock file stays out");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A version's staging folders keep the whole name: `with_extension` turned
 /// 26.3 into `26.copying`, so two versions shared one staging folder.
 #[test]

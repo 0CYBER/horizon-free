@@ -7,6 +7,7 @@
 
 /// The width, in logical pixels, the launcher is laid out for under gamescope: about the Steam
 /// Deck's panel, so Game Mode looks as the launcher does on its desktop.
+#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 const WIDTH: f32 = 1280.0;
 
 /// Under gamescope, tells GPUI the scale to use (`GPUI_X11_SCALE_FACTOR`), unless the player set
@@ -45,6 +46,7 @@ fn gamescope_width() -> Option<u16> {
 
 /// The scale that lays a screen `width` pixels wide out about [`WIDTH`] wide, in quarter steps
 /// and never below 1.
+#[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
 fn scale_for(width: u16) -> f32 {
     ((f32::from(width) / WIDTH * 4.0).round() / 4.0).max(1.0)
 }

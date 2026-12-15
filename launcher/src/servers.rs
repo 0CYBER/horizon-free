@@ -1236,8 +1236,14 @@ pub fn create(spec: &NewServer, tag: Option<&str>, log: &dyn Fn(String)) -> Resu
     Ok(entry)
 }
 
-/// A copy of a world folder, without the lock a running game holds.
-fn copy_world(from: &Path, to: &Path) -> std::io::Result<()> {
+/// A copy of a world folder, holding its `session.lock` so the game cannot
+/// write it while it is read; the lock file itself stays out of the copy.
+fn copy_world(from: &Path, to: &Path) -> Result<(), String> {
+    let _lock = crate::worlds::lock_world(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    copy_tree(from, to).map_err(|e| e.to_string())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;
@@ -1247,7 +1253,7 @@ fn copy_world(from: &Path, to: &Path) -> std::io::Result<()> {
         }
         let target = to.join(&name);
         if entry.file_type()?.is_dir() {
-            copy_world(&entry.path(), &target)?;
+            copy_tree(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), target)?;
         }

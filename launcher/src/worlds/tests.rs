@@ -213,6 +213,53 @@ fn a_dangling_symlink_is_not_a_free_backup_name() {
     fs::remove_dir_all(&home).unwrap();
 }
 
+/// Java's `FileChannel.tryLock` is a record lock, which `flock` alone does not
+/// see; on Linux the world lock takes both, so a Java instance's open world is
+/// refused in both directions.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_world_java_holds_a_record_lock_on_is_not_locked() {
+    use std::os::fd::AsRawFd;
+    let home = scratch("java-lock");
+    let path = home.join("saves/Java");
+    fs::create_dir_all(&path).unwrap();
+    let java = fs::File::options()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path.join(LOCK))
+        .unwrap();
+    let whole = libc::flock {
+        l_type: libc::F_WRLCK as libc::c_short,
+        l_whence: libc::SEEK_SET as libc::c_short,
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+    };
+    let take = |file: &fs::File, kind: libc::c_int| {
+        let lock = libc::flock {
+            l_type: kind as libc::c_short,
+            ..whole
+        };
+        // SAFETY: both handles are open for as long as the call.
+        unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &lock) }
+    };
+    assert_eq!(take(&java, libc::F_WRLCK), 0, "java's lock is taken");
+    let refused = lock_world(&path);
+    assert!(refused.is_err(), "java's open world is not locked");
+    assert_eq!(take(&java, libc::F_UNLCK), 0);
+    let held = lock_world(&path).unwrap();
+    let probe = fs::File::options()
+        .write(true)
+        .open(path.join(LOCK))
+        .unwrap();
+    assert_ne!(take(&probe, libc::F_WRLCK), 0, "java would be refused too");
+    drop(held);
+    drop(probe);
+    drop(java);
+    fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn a_copy_gets_the_next_free_name_in_its_folder_and_level_dat() {
     let home = scratch("copy");
