@@ -97,6 +97,9 @@ libc = "0.2"
 wgpu = { version = "=30.0.1", default-features = false, features = ["std", "vulkan", "gles"] }
 oo7 = { version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 futures-lite = "2"
+# Steam's Game Mode: gamescope's monitor and its width, read before GPUI starts (`gamescope`). The
+# x11rb GPUI itself uses.
+x11rb = { version = "0.13", default-features = false, features = ["randr"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3", features = ["apple-native"] }
 # Decode Keychain OSStatus errors without matching localized error strings (account.rs).
