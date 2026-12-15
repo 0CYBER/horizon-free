@@ -15,12 +15,14 @@ use super::{
         stronghold::RingSearch,
     },
 };
-use horizon_core::{density::Beardifier, geometry::Direction, position::ChunkPos};
+use horizon_core::{
+    density::Beardifier, fast_hash::FxHashMap, geometry::Direction, position::ChunkPos,
+};
 use serde_json::Value;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     sync::{
         Arc, Mutex, OnceLock, RwLock, TryLockError,
         atomic::{AtomicUsize, Ordering},
@@ -44,6 +46,9 @@ pub(super) struct StructureState {
     starts: StartCache,
     saved: OnceLock<Arc<super::generator::SavedStructureStarts>>,
     start_work: ChunkWork,
+    /// Builds another worker was already running when asked for: how much
+    /// queueing on chunk builds this generator has seen (see `references`).
+    contention: AtomicUsize,
     /// Concentric ring positions, computed on first use and shared with
     /// later generators of the same seed and dimension.
     rings: Arc<OnceLock<Rings>>,
@@ -196,8 +201,8 @@ struct StartCache {
 }
 #[derive(Default)]
 struct StartShard {
-    new: HashMap<(i32, i32), Starts>,
-    old: HashMap<(i32, i32), Starts>,
+    new: FxHashMap<(i32, i32), Starts>,
+    old: FxHashMap<(i32, i32), Starts>,
     /// The chunks in `new` that hold a start.
     new_held: usize,
 }
@@ -398,6 +403,7 @@ impl StructureState {
             starts: StartCache::new(),
             saved: OnceLock::new(),
             start_work: ChunkWork::new(),
+            contention: AtomicUsize::new(0),
             rings,
             ring_work: OnceLock::new(),
             ring_seed: None,
@@ -840,8 +846,14 @@ impl StructureState {
         let work = self.start_work.at((chunk.x, chunk.z));
         let _work = match work.try_lock() {
             Ok(guard) => guard,
-            Err(TryLockError::WouldBlock) if !wait => return None,
-            Err(_) => work.lock().unwrap(),
+            Err(TryLockError::WouldBlock) if !wait => {
+                self.contention.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+            Err(_) => {
+                self.contention.fetch_add(1, Ordering::Relaxed);
+                work.lock().unwrap()
+            }
         };
         if let Some(found) = self.starts.get((chunk.x, chunk.z)) {
             return Some(found);
@@ -1142,6 +1154,18 @@ impl StructureState {
             }
         }
         if busy_count > 0 {
+            // While another worker builds a chunk this window needs, build
+            // starts just outside the window instead of idling on its lock:
+            // neighbouring chunks ask for those next, and the cache keeps the
+            // first build whoever does it, so the work is spent once rather
+            // than waited out by every worker queueing on the same chunk
+            // (a large jigsaw start takes milliseconds to build). Helping
+            // pays only under real contention, so it stays off until this
+            // generator has seen repeated queueing, and one wait speculates
+            // at most 256 builds; the scan cursor only moves forward, and
+            // when the halo is exhausted the wait below is the old one.
+            let mut halo: Vec<ChunkPos> = Vec::new();
+            let mut halo_pos = 0usize;
             let mut bi = 0usize;
             let mut slot_idx = 0usize;
             for sx in chunk.x - 8..=chunk.x + 8 {
@@ -1149,6 +1173,41 @@ impl StructureState {
                     let at = ChunkPos::new(sx, sz);
                     if bi < busy_count && busy[bi] == at {
                         bi += 1;
+                        if halo.is_empty() {
+                            for r in 9i32..=24 {
+                                for dx in -r..=r {
+                                    for dz in -r..=r {
+                                        if i32::max(dx.abs(), dz.abs()) == r {
+                                            halo.push(ChunkPos::new(
+                                                chunk.x.wrapping_add(dx),
+                                                chunk.z.wrapping_add(dz),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let mut helped = 0usize;
+                        while helped < 256
+                            && self.contention.load(Ordering::Relaxed) >= 32
+                            && self.starts.get((at.x, at.z)).is_none()
+                        {
+                            let mut built = false;
+                            while halo_pos < halo.len() {
+                                let cand = halo[halo_pos];
+                                halo_pos += 1;
+                                if self.starts.get((cand.x, cand.z)).is_none()
+                                    && self.build_starts(context, cand, false).is_some()
+                                {
+                                    built = true;
+                                    break;
+                                }
+                            }
+                            if !built {
+                                break;
+                            }
+                            helped += 1;
+                        }
                         let starts = self.starts_at(context, at);
                         push_intersecting(&mut out, starts.as_slice());
                     } else if let Some(starts) = deferred[slot_idx].take() {
@@ -1517,6 +1576,7 @@ mod tests {
             starts: StartCache::new(),
             saved: OnceLock::new(),
             start_work: ChunkWork::new(),
+            contention: AtomicUsize::new(0),
             rings: Arc::new(OnceLock::new()),
             ring_work: OnceLock::new(),
             ring_seed: None,
@@ -1751,6 +1811,7 @@ mod tests {
             starts: StartCache::new(),
             saved: OnceLock::new(),
             start_work: ChunkWork::new(),
+            contention: AtomicUsize::new(0),
             rings: Arc::new(OnceLock::new()),
             ring_work: OnceLock::new(),
             ring_seed: None,
@@ -2613,6 +2674,7 @@ mod tests {
                 starts: StartCache::new(),
                 saved: OnceLock::new(),
                 start_work: ChunkWork::new(),
+                contention: AtomicUsize::new(0),
                 rings,
                 ring_work: OnceLock::new(),
                 ring_seed: None,
