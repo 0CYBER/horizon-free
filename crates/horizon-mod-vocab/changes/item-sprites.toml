@@ -1,0 +1,6 @@
+ids = [
+    "method:prelude::ClientRenderClientHost::item_sprites",
+    "type:ItemSprite",
+    "type:ItemSprites",
+]
+why = "A client mod such as a recipe viewer can list the sprites an item's default GUI model draws, each with its tint index, plus the particle sprite."

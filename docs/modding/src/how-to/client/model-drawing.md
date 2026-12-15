@@ -460,3 +460,21 @@ The game keeps the pixels compressed once the GPU has them, and each call uncomp
 the whole store once: ask for every sprite you need in one call, and again only when
 `block_sprites_version` changes. One call returns at most 256 MiB, the default texture
 budget, and returns `Err` without reading anything past that; ask in parts then.
+
+## Item sprites
+
+Ask `item_sprites(&items)` for the sprites each item's default GUI model draws (resource
+packs included), resolved for a default stack with no components at seed 0. It is a
+published asset read, available in Setup, Reloading and World alongside `block_sprites`.
+
+Each `ItemSprites` entry lists:
+
+- `layers`: every distinct sprite (its `texture` and `tint_index`) drawn by the resolved
+  layers' baked quads, in draw order. Generated items report `layer0`, `layer1`, and so on
+  with their layer number as `tint_index`; block items report their faces' textures and
+  `tintindex` (`-1` for untinted). Layers drawn by a special model renderer (such as a
+  shield) have no quads and add nothing.
+- `particle`: the first layer's particle sprite, if it has one.
+
+Unknown item keys return `None`. Ask again after a resource pack reload: the answer is
+resolved against the packs loaded at call time.

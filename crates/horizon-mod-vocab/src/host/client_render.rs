@@ -177,6 +177,16 @@ pub trait ClientRenderClientHost {
     fn block_sprites(&self, blocks: &[BlockState]) -> Vec<Option<BlockSprites>>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
+    /// For a client mod: the sprites each item's default GUI model draws (resource packs
+    /// included), resolved for a default stack with no components at seed 0.
+    /// `ItemSprites::layers` lists every distinct `(texture, tint_index)` pair drawn by the
+    /// resolved layers' baked quads in draw order; `ItemSprites::particle` is the first layer's
+    /// particle sprite. Layers drawn by a special model renderer have no quads and add nothing.
+    /// `None` for an unknown item.
+    #[access(PublishedResources)]
+    fn item_sprites(&self, items: &[ItemKey]) -> Vec<Option<ItemSprites>>;
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
     /// For a client mod: each texture's sprite by name (`minecraft:block/stone`, `block/stone`), none for one no
     /// model uses. API 380.
     #[access(PublishedResources)]
