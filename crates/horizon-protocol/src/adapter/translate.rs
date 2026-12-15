@@ -814,6 +814,16 @@ pub(super) fn spawn_info(r: &mut Reader, version: ServerVersion) -> Result<play:
     let debug = r.bool()?;
     let flat = r.bool()?;
     let last_death = <crate::buf::Opt<play::GlobalPos>>::read(r)?;
+    let portal_cooldown = r.varint()?;
+    let sea_level = if version.at_most(ServerVersion::V1_21_1) {
+        match dimension.as_str() {
+            "minecraft:the_nether" => 32,
+            "minecraft:the_end" => 0,
+            _ => 63,
+        }
+    } else {
+        r.varint()?
+    };
     Ok(play::SpawnInfo {
         dimension_type,
         dimension,
@@ -823,13 +833,8 @@ pub(super) fn spawn_info(r: &mut Reader, version: ServerVersion) -> Result<play:
         debug,
         flat,
         last_death,
-        portal_cooldown: r.varint()?,
-        // Before the field was synced, ClientLevel inherited Level.getSeaLevel() = 63.
-        sea_level: if version.at_most(ServerVersion::V1_21_1) {
-            63
-        } else {
-            r.varint()?
-        },
+        portal_cooldown,
+        sea_level,
     })
 }
 
@@ -2683,6 +2688,30 @@ pub(crate) mod client_layout_v1_21_1 {
             assert_eq!((info.portal_cooldown, info.sea_level), (5, SEA_LEVEL));
             assert!(r.bool().unwrap());
             assert_eq!(r.remaining(), 0);
+        }
+
+        #[test]
+        fn a_pre_1_21_2_login_synthesizes_its_dimensions_sea_level() {
+            for (dimension, sea_level) in [
+                ("minecraft:the_nether", 32),
+                ("minecraft:the_end", 0),
+                ("minecraft:overworld", 63),
+                ("custom:dim", 63),
+            ] {
+                let mut w = Writer::new();
+                w.varint(0);
+                w.string(dimension);
+                w.i64(42);
+                w.u8(0);
+                w.i8(-1);
+                w.bool(false);
+                w.bool(false);
+                w.bool(false);
+                w.varint(5);
+                let info = spawn_info(&mut Reader::new(&w.data), ServerVersion::V1_21_1).unwrap();
+                assert_eq!(info.sea_level, sea_level, "{dimension}");
+                assert_eq!(info.portal_cooldown, 5, "{dimension}");
+            }
         }
 
         #[test]
