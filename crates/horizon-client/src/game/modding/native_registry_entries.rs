@@ -137,6 +137,11 @@ impl Game<'_> {
 
     pub(super) fn registry_has_entry(&self, registry: &str, id: &str) -> bool {
         if let Some(remote) = &self.remote {
+            if super::native_holder_set_kinds::is_holder_set_types_registry(registry) {
+                return super::native_holder_set_kinds::registered_ids()
+                    .iter()
+                    .any(|entry| entry == id);
+            }
             if registry == "minecraft:game_rule" {
                 return self.ui.rules.registry().position(id).is_some();
             }
@@ -147,6 +152,11 @@ impl Game<'_> {
         }
         if !self.is_logical_server() || self.native_lifecycle.epoch().is_none() {
             return false;
+        }
+        if super::native_holder_set_kinds::is_holder_set_types_registry(registry) {
+            return super::native_holder_set_kinds::registered_ids()
+                .iter()
+                .any(|entry| entry == id);
         }
         if self
             .registry_datapacks(registry)
@@ -200,6 +210,10 @@ impl Game<'_> {
         }
         if self.remote.is_none() {
             self.native_lifecycle.epoch()?;
+        }
+        if super::native_holder_set_kinds::is_holder_set_types_registry(&registry) {
+            let ids = super::native_holder_set_kinds::registered_ids();
+            return identifiers(ids.iter().map(String::as_str));
         }
         if let Some(set) = self.registry_datapacks(&registry)
             && let Ok(entries) = set.entries(&registry)

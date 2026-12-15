@@ -629,6 +629,17 @@ impl horizon_world::holder_set::HolderLookup for Registry<'_> {
     fn what(&self) -> &str {
         self.what
     }
+    fn registry_key(&self) -> String {
+        match self.what {
+            "biome" => "minecraft:worldgen/biome",
+            "placed feature" => "minecraft:worldgen/placed_feature",
+            "entity type" => "minecraft:entity_type",
+            "carver" => "minecraft:worldgen/configured_carver",
+            "structure" => "minecraft:worldgen/structure",
+            other => return format!("minecraft:{other}"),
+        }
+        .to_owned()
+    }
     fn entry(&self, id: &str) -> std::result::Result<Vec<String>, String> {
         let id = full(id);
         match self.ids.contains(&id) {
@@ -643,6 +654,18 @@ impl horizon_world::holder_set::HolderLookup for Registry<'_> {
     }
     fn all(&self) -> std::result::Result<Vec<String>, String> {
         Ok(self.ids.iter().cloned().collect())
+    }
+    fn all_keys(&self) -> std::result::Result<Vec<String>, String> {
+        self.all()
+    }
+    fn tag_keys(&self, tag: &str) -> std::result::Result<Vec<String>, String> {
+        let key = full(tag);
+        if !self.tags.contains_key(&key) {
+            return Err(format!("Missing tag: '{key}' in '{}'", self.registry_key()));
+        }
+        let mut out = Vec::new();
+        self.expand(&key, &mut out, &mut BTreeSet::new())?;
+        Ok(out)
     }
 }
 
@@ -1272,6 +1295,25 @@ pub fn modified(root: &Path) -> BTreeSet<String> {
 #[cfg(test)]
 mod removal_cycles {
     use super::*;
+
+    #[test]
+    fn modifier_lookups_use_registry_ids_not_display_names() {
+        use horizon_world::holder_set::HolderLookup;
+        for (what, key) in [
+            ("placed feature", "minecraft:worldgen/placed_feature"),
+            ("carver", "minecraft:worldgen/configured_carver"),
+            ("biome", "minecraft:worldgen/biome"),
+            ("structure", "minecraft:worldgen/structure"),
+            ("entity type", "minecraft:entity_type"),
+        ] {
+            let registry = Registry {
+                what,
+                ids: &BTreeSet::new(),
+                tags: &BTreeMap::new(),
+            };
+            assert_eq!(registry.registry_key(), key);
+        }
+    }
 
     /// Two tags that remove each other resolve without an overflow, and the
     /// edge toward the later id is ignored, independently of the starting tag.

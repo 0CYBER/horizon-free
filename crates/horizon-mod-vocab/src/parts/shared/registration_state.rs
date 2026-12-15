@@ -52,6 +52,7 @@ pub(crate) struct Installed {
     pub(crate) biome_mapper_types: Vec<crate::world::biome_source::BiomeMapperTypeInfo>,
     pub(crate) density_function_types: Vec<crate::world::density_function::DensityFunctionTypeInfo>,
     pub(crate) feature_types: Vec<crate::world::feature_type::FeatureTypeInfo>,
+    pub(crate) holder_set_types: Vec<crate::world::holder_set_type::HolderSetTypeInfo>,
     /// Loading warnings, by owning mod id, in registration order.
     pub(crate) warnings: Vec<(String, crate::LoadingMessage)>,
     pub(crate) hook_bits: Vec<bool>,

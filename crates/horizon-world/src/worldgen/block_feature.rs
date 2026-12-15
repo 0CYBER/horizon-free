@@ -55,6 +55,13 @@ impl BoundTags {
             )
         }))
     }
+    /// The block identifiers in tag `name` in tag order.
+    pub fn keys<Q: Ord + ?Sized>(&self, name: &Q) -> Option<&[String]>
+    where
+        String: std::borrow::Borrow<Q>,
+    {
+        self.tags.get(name).map(|(blocks, _)| blocks.as_slice())
+    }
 }
 /// The registry-derived integer property classification used by feature block-state codecs.
 /// Shared by generator loading and bounded startup leaf validation.
@@ -409,6 +416,9 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
     fn what(&self) -> &str {
         "block"
     }
+    fn registry_key(&self) -> String {
+        "minecraft:block".to_owned()
+    }
     fn entry(&self, id: &str) -> Result<Vec<BlockStateId>, String> {
         let name = identifier(id).map_err(|e| e.to_string())?;
         self.bindings
@@ -432,6 +442,19 @@ impl crate::holder_set::HolderLookup for BlockSetLookup<'_, '_> {
             .values()
             .flat_map(|states| states.iter().copied())
             .collect())
+    }
+    fn all_keys(&self) -> Result<Vec<String>, String> {
+        let mut blocks: Vec<_> = self.bindings.blocks.iter().collect();
+        blocks.sort_unstable_by_key(|(_, states)| states.first());
+        Ok(blocks.into_iter().map(|(name, _)| name.clone()).collect())
+    }
+    fn tag_keys(&self, tag: &str) -> Result<Vec<String>, String> {
+        let name = super::tags::identifier(tag).map_err(|e| e.to_string())?;
+        match self.bindings.tags.keys(&name) {
+            Some(keys) => Ok(keys.to_vec()),
+            None if self.unknown_tags_empty => Ok(Vec::new()),
+            None => Err(format!("Missing tag: '{name}' in 'minecraft:block'")),
+        }
     }
 }
 #[derive(Clone, Debug)]
@@ -678,6 +701,21 @@ mod bound_tag_tests {
         assert_eq!(ids(bound.get("minecraft:base").unwrap()), [1, 2, 3, 4]);
         assert!(bound.get("minecraft:empty").unwrap().is_empty());
         assert!(bound.get("minecraft:leaves").is_none());
+        use crate::holder_set::HolderLookup;
+        let bindings =
+            FeatureBlockBindings::with_bound_tags(&registry, BTreeSet::new(), (blocks, bound))
+                .unwrap();
+        let mut lookup = BlockSetLookup {
+            bindings: &bindings,
+            unknown_tags_empty: false,
+        };
+        assert_eq!(
+            &lookup.all_keys().unwrap()[..3],
+            ["minecraft:air", "minecraft:stone", "minecraft:oak_log"]
+        );
+        assert!(lookup.tag_keys("leaves").is_err());
+        lookup.unknown_tags_empty = true;
+        assert!(lookup.tag_keys("leaves").unwrap().is_empty());
         let unknown = FeatureBlockBindings::bind_tags(
             &registry,
             &tags(&[("minecraft:logs", &["minecraft:birch_log"])]),

@@ -292,49 +292,9 @@ impl StartCache {
     }
 }
 
-/// A structure's biome holder set in any form `crate::holder_set` reads. An
-/// absent field, an unknown biome or tag names nothing, and a list may also
-/// hold tags, as this reader always allowed.
-fn biome_set(
-    lookup: &impl crate::holder_set::HolderLookup<Id = BiomeId>,
-    value: &Value,
-) -> Result<BTreeSet<BiomeId>, super::DecodeError> {
-    let resolve = |set: &Value| {
-        crate::holder_set::resolve(set, lookup)
-            .map(|ids| ids.into_iter().collect::<BTreeSet<_>>())
-            .map_err(super::DecodeError::Registry)
-    };
-    match value {
-        Value::Array(list) => list.iter().filter(|value| value.is_string()).try_fold(
-            BTreeSet::new(),
-            |mut out, set| {
-                out.extend(resolve(set)?);
-                Ok::<_, super::DecodeError>(out)
-            },
-        ),
-        set @ (Value::String(_) | Value::Object(_)) => resolve(set),
-        _ => Ok(BTreeSet::new()),
-    }
-}
-struct StructureBiomes<'a>(&'a GeneratorData);
-impl crate::holder_set::HolderLookup for StructureBiomes<'_> {
-    type Id = BiomeId;
-    fn what(&self) -> &str {
-        "biome"
-    }
-    fn entry(&self, id: &str) -> Result<Vec<BiomeId>, String> {
-        Ok(self.0.biome_id(id).into_iter().collect())
-    }
-    fn tag(&self, tag: &str) -> Result<Vec<BiomeId>, String> {
-        let members = self.0.biome_tags.get(tag).into_iter().flatten();
-        Ok(members.filter_map(|biome| self.0.biome_id(biome)).collect())
-    }
-    fn all(&self) -> Result<Vec<BiomeId>, String> {
-        Ok((0..self.0.biome_names().len() as u32)
-            .map(BiomeId)
-            .collect())
-    }
-}
+#[path = "generator_structures/biome_set.rs"]
+mod biome_set;
+use biome_set::{StructureBiomes, biome_set};
 impl GeneratorData {
     pub(super) fn structure_biome_set(
         &self,

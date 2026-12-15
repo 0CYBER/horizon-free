@@ -333,6 +333,9 @@ impl crate::holder_set::HolderLookup for BiomeSourceCatalog {
     fn what(&self) -> &str {
         "biome"
     }
+    fn registry_key(&self) -> String {
+        "minecraft:worldgen/biome".to_owned()
+    }
     fn entry(&self, id: &str) -> Result<Vec<String>, String> {
         let id = identifier(id).map_err(|e| e.to_string())?;
         if self.biomes.contains(&id) {
@@ -350,5 +353,15 @@ impl crate::holder_set::HolderLookup for BiomeSourceCatalog {
     }
     fn all(&self) -> Result<Vec<String>, String> {
         Ok(self.biomes.iter().cloned().collect())
+    }
+    fn all_keys(&self) -> Result<Vec<String>, String> {
+        self.all()
+    }
+    fn tag_keys(&self, tag: &str) -> Result<Vec<String>, String> {
+        let tag = identifier(tag).map_err(|e| e.to_string())?;
+        self.tags
+            .get(&tag)
+            .cloned()
+            .ok_or_else(|| format!("Missing tag: '{tag}' in 'minecraft:worldgen/biome'"))
     }
 }

@@ -9,6 +9,7 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct FluidPredicateBindings {
     table: Arc<FluidStateTable>,
     tags: BTreeMap<String, u8>,
+    tag_order: BTreeMap<String, Vec<String>>,
 }
 impl FluidPredicateBindings {
     pub fn new(registry: &BlockRegistry) -> Result<Self, DecodeError> {
@@ -17,6 +18,7 @@ impl FluidPredicateBindings {
                 FluidStateTable::new(registry).map_err(|e| DecodeError::Registry(e.to_string()))?,
             ),
             tags: BTreeMap::new(),
+            tag_order: BTreeMap::new(),
         })
     }
     pub fn with_resolved_tags(
@@ -24,19 +26,22 @@ impl FluidPredicateBindings {
         tags: &BTreeMap<String, Vec<String>>,
     ) -> Result<Self, DecodeError> {
         let mut resolved = BTreeMap::new();
+        let mut tag_order = BTreeMap::new();
         for (tag, names) in tags {
             let mut mask = 0;
+            let mut ordered = Vec::with_capacity(names.len());
             for name in names {
                 mask |= fluid(name)?.mask();
+                ordered.push(identifier(name)?);
             }
-            if resolved
-                .insert(super::tags::identifier(tag)?, mask)
-                .is_some()
-            {
+            let key = super::tags::identifier(tag)?;
+            if resolved.insert(key.clone(), mask).is_some() {
                 return Err(DecodeError::Field("duplicate fluid tag"));
             }
+            tag_order.insert(key, ordered);
         }
         self.tags = resolved;
+        self.tag_order = tag_order;
         Ok(self)
     }
     pub(crate) fn table(&self) -> &Arc<FluidStateTable> {
@@ -75,6 +80,9 @@ impl crate::holder_set::HolderLookup for FluidPredicateBindings {
     fn what(&self) -> &str {
         "fluid"
     }
+    fn registry_key(&self) -> String {
+        "minecraft:fluid".to_owned()
+    }
     fn entry(&self, id: &str) -> Result<Vec<u8>, String> {
         fluid(id)
             .map(|kind| bits(kind.mask()))
@@ -89,6 +97,23 @@ impl crate::holder_set::HolderLookup for FluidPredicateBindings {
     }
     fn all(&self) -> Result<Vec<u8>, String> {
         Ok(bits(u8::MAX))
+    }
+    fn all_keys(&self) -> Result<Vec<String>, String> {
+        let mods = crate::fluid::mod_fluids();
+        let mut keys = Vec::with_capacity(FluidKind::ALL.len() + 2 * mods.len());
+        keys.extend(FluidKind::ALL.map(|kind| kind.name().to_owned()));
+        for (_, fluid) in mods {
+            keys.push(fluid.id.clone());
+            keys.push(fluid.flowing_id.clone());
+        }
+        Ok(keys)
+    }
+    fn tag_keys(&self, tag: &str) -> Result<Vec<String>, String> {
+        let key = super::tags::identifier(tag).map_err(|e| e.to_string())?;
+        self.tag_order
+            .get(&key)
+            .cloned()
+            .ok_or_else(|| format!("Missing tag: '{key}' in 'minecraft:fluid'"))
     }
 }
 fn bits(mask: u8) -> Vec<u8> {
@@ -114,5 +139,68 @@ impl BoundFluidSet {
         self.table
             .get(state)
             .is_some_and(|value| value.kind().mask() & self.mask != 0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::holder_set::{
+        CustomHolderSetKind, CustomHolderSetKinds, CustomHolderSetLookup, HolderLookup,
+        with_custom_holder_set_kinds,
+    };
+
+    #[test]
+    fn fluid_lookup_uses_vanilla_registry_order_and_resolves_custom_kinds() {
+        struct CheckFluids;
+        impl CustomHolderSetKind for CheckFluids {
+            fn resolve(
+                &self,
+                _: &serde_json::Map<String, serde_json::Value>,
+                lookup: &dyn CustomHolderSetLookup,
+            ) -> Result<Vec<String>, String> {
+                assert_eq!(lookup.registry(), "minecraft:fluid");
+                assert_eq!(
+                    &lookup.all()?[..FluidKind::ALL.len()],
+                    [
+                        "minecraft:empty",
+                        "minecraft:flowing_water",
+                        "minecraft:water",
+                        "minecraft:flowing_lava",
+                        "minecraft:lava",
+                    ]
+                );
+                lookup.tag("minecraft:water")
+            }
+        }
+        let facts = br#"{"states":[
+            ["minecraft:air", true, false, "x", {"id": "minecraft:air"}],
+            ["minecraft:water", true, false, "x", {"id": "minecraft:water", "properties": {"level": "0"}}]
+        ], "defaults": {"minecraft:air": 0, "minecraft:water": 1}}"#;
+        let (registry, _) = BlockRegistry::from_facts_json_bytes(facts).unwrap();
+        let bindings = FluidPredicateBindings::new(&registry)
+            .unwrap()
+            .with_resolved_tags(&BTreeMap::from([(
+                "minecraft:water".into(),
+                vec!["minecraft:water".into(), "minecraft:flowing_water".into()],
+            )]))
+            .unwrap();
+        assert_eq!(
+            &bindings.all_keys().unwrap()[..FluidKind::ALL.len()],
+            [
+                "minecraft:empty",
+                "minecraft:flowing_water",
+                "minecraft:water",
+                "minecraft:flowing_lava",
+                "minecraft:lava",
+            ]
+        );
+        let mut kinds: CustomHolderSetKinds = BTreeMap::new();
+        kinds.insert("test:water_tag".into(), Arc::new(CheckFluids));
+        let set = with_custom_holder_set_kinds(kinds, || {
+            bindings.resolve(r#"{"type":"test:water_tag"}"#).unwrap()
+        });
+        assert!(set.contains(registry.default_state("minecraft:water").unwrap()));
+        assert!(!set.contains(registry.default_state("minecraft:air").unwrap()));
     }
 }
