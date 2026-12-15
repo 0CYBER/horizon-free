@@ -8,6 +8,7 @@ use horizon_client::{
     save::uuid_text,
 };
 use horizon_core::geometry::Vec3;
+use std::collections::HashMap;
 use mod_api::{BlockPos, CrosshairTarget, EntityRef};
 
 /// `Entity.canBePickedFromInside`, with `SulfurCube`'s override: a sulfur
@@ -21,12 +22,33 @@ pub(super) fn mob_can_be_picked_from_inside(m: &Mob) -> bool {
 /// (`ProjectileUtil.getEntityHitResult`), skipping `skipped` (the ridden
 /// vehicle and the camera entity) and zero-distance candidates whose
 /// `Entity.canBePickedFromInside` is false.
+/// The root vehicle of `id` under `parent_of` (`Entity.getRootVehicle()`):
+/// follow the vehicle chain to its end, however long it is. A cycle (which
+/// vanilla recursion would not survive) resolves to the smallest id in the
+/// cycle, so every chain entering it shares one representative.
+pub(super) fn root_with_parents(id: u32, parent_of: &dyn Fn(u32) -> Option<u32>) -> u32 {
+    let mut path: Vec<u32> = Vec::new();
+    let mut current = id;
+    loop {
+        if let Some(at) = path.iter().position(|&seen| seen == current) {
+            return *path[at..].iter().min().unwrap();
+        }
+        path.push(current);
+        match parent_of(current) {
+            Some(parent) if parent != current => current = parent,
+            _ => return current,
+        }
+    }
+}
+
 pub(super) fn pick_mob_within(
     mobs: &[Mob],
     eye: [f64; 3],
     dir: [f64; 3],
     reach: f64,
     skipped: [Option<u32>; 2],
+    camera_root: Option<u32>,
+    parent_of: &dyn Fn(u32) -> Option<u32>,
 ) -> Option<(usize, f64, [f64; 3])> {
     let mut best: Option<(usize, f64, [f64; 3])> = None;
     // Conservative rejection before computing pose/dims/bounds and ray-AABB intersection:
@@ -37,7 +59,11 @@ pub(super) fn pick_mob_within(
         // the root vehicle) and the camera entity the pick starts from. CAN_BE_PICKED
         // is isPickable, `!isRemoved` rather than alive (a health-0 fake player still
         // answers a click), and NO_SPECTATORS skips a player in spectator mode.
-        if m.removed || m.extra.spectator || skipped.contains(&Some(m.id)) {
+        if m.removed
+            || m.extra.spectator
+            || skipped.contains(&Some(m.id))
+            || camera_root.is_some_and(|root| root_with_parents(m.id, parent_of) == root)
+        {
             continue;
         }
         if m.extra.model_scale <= 1.0
@@ -88,6 +114,128 @@ fn nearest_entity(
 }
 
 impl Game<'_> {
+    fn pick_vehicle_parent(&self, id: u32) -> Option<u32> {
+        if let Some(r) = self.remote.as_ref() {
+            if r.entity_id > 0 && r.entity_id as u32 == id {
+                return self
+                    .riding
+                    .or_else(|| r.passenger_vehicles.get(&id).copied());
+            }
+            if let Some(&vehicle) = r.passenger_vehicles.get(&id) {
+                return Some(vehicle);
+            }
+        }
+        if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
+            return m.extra.mount;
+        }
+        if let Some(a) = self.armor_stands.iter().find(|a| a.id == id) {
+            return a.vehicle;
+        }
+        if let Some(i) = self.interactions.get(&(id as i32)) {
+            return i.vehicle;
+        }
+        if let Some(d) = self.text_displays.get(&(id as i32)) {
+            return d.vehicle;
+        }
+        None
+    }
+
+    fn pick_root_vehicle(&self, id: u32) -> u32 {
+        root_with_parents(id, &|id| self.pick_vehicle_parent(id))
+    }
+
+    /// The root vehicle of the entity the camera starts from (the spectated
+    /// entity, else the remote player, else the vehicle being ridden), when
+    /// the pick starts from one. Resolved once per pick by callers that test
+    /// many candidates against it.
+    pub(super) fn camera_root_vehicle(&self) -> Option<u32> {
+        if let Some(camera) = self.remote_camera_id() {
+            Some(self.pick_root_vehicle(camera))
+        } else if let Some(r) = self.remote.as_ref().filter(|r| r.entity_id > 0) {
+            Some(self.pick_root_vehicle(r.entity_id as u32))
+        } else {
+            self.riding.map(|v| self.pick_root_vehicle(v))
+        }
+    }
+
+    /// Every known passenger→vehicle link as one map, in the same priority
+    /// `pick_vehicle_parent` scans them, so a pick over many candidates pays
+    /// one build instead of a list scan per chain step.
+    pub(super) fn vehicle_parents(&self) -> HashMap<u32, u32> {
+        let mut parents: HashMap<u32, u32> = HashMap::new();
+        let link = |parents: &mut HashMap<u32, u32>, child: u32, parent: u32| {
+            if child != 0 && parent != 0 && child != parent {
+                parents.entry(child).or_insert(parent);
+            }
+        };
+        if let Some(r) = self.remote.as_ref() {
+            if r.entity_id > 0
+                && let Some(vehicle) = self.riding
+            {
+                link(&mut parents, r.entity_id as u32, vehicle);
+            }
+            for (&child, &vehicle) in &r.passenger_vehicles {
+                link(&mut parents, child, vehicle);
+            }
+        }
+        for m in &self.mobs {
+            if let Some(vehicle) = m.extra.mount {
+                link(&mut parents, m.id, vehicle);
+            }
+        }
+        for a in &self.armor_stands {
+            if let Some(vehicle) = a.vehicle {
+                link(&mut parents, a.id, vehicle);
+            }
+        }
+        for (&id, i) in &self.interactions {
+            if let Ok(id) = u32::try_from(id)
+                && let Some(vehicle) = i.vehicle
+            {
+                link(&mut parents, id, vehicle);
+            }
+        }
+        for (&id, d) in &self.text_displays {
+            if let Ok(id) = u32::try_from(id)
+                && let Some(vehicle) = d.vehicle
+            {
+                link(&mut parents, id, vehicle);
+            }
+        }
+        parents
+    }
+
+    /// Whether `id` is the camera entity or shares its root vehicle chain
+    /// (`Entity.isPassengerOfSameVehicle(cameraEntity)` in `GameRenderer.pick` /
+    /// `ProjectileUtil.getEntityHitResult`).
+    pub(super) fn same_camera_vehicle_chain(&self, id: u32) -> bool {
+        if id == 0 {
+            return false;
+        }
+        // The camera entity itself shares its own root, so the root
+        // comparison covers it.
+        self.camera_root_vehicle()
+            .is_some_and(|root| self.pick_root_vehicle(id) == root)
+    }
+
+    /// `LocalPlayer.pick`: a live, tracked falling block is pickable using its 0.98 cube.
+    pub(super) fn falling_block_hit(&self, reach: f64) -> Option<(&super::FallingBlock, f64)> {
+        let (eye, direction) = self.aim()?;
+        self.falling
+            .iter()
+            .filter(|f| f.id != 0 && !self.same_camera_vehicle_chain(f.id))
+            .filter_map(|f| {
+                let distance = ray_box(
+                    eye,
+                    direction,
+                    reach,
+                    horizon_client::falling_block::bounds(f.position),
+                )?;
+                (distance < reach).then_some((f, distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     fn crosshair_entity_hit(&self) -> Option<CrosshairEntityHit> {
         if let Some(entity) = self.targeting().entity {
             let (_, distance) = self.targeting_entity_hit(entity)?;
@@ -302,7 +450,25 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CrosshairEntityHit, nearest_entity};
+    use super::{CrosshairEntityHit, nearest_entity, root_with_parents};
+    use std::collections::HashMap;
+
+    #[test]
+    fn root_vehicle_follows_chains_past_any_depth_and_survives_cycles() {
+        // 1 <- 2 <- ... <- 66: each id rides the preceding one.
+        let parents: HashMap<u32, u32> = (2..=66).map(|id| (id, id - 1)).collect();
+        let parent_of = |id: u32| parents.get(&id).copied();
+        assert_eq!(root_with_parents(66, &parent_of), 1);
+        assert_eq!(root_with_parents(65, &parent_of), 1);
+        assert_eq!(root_with_parents(1, &parent_of), 1);
+
+        // A cycle resolves to one representative for every member.
+        let cyclic: HashMap<u32, u32> = HashMap::from([(3, 5), (5, 4), (4, 3), (9, 4)]);
+        let parent_of = |id: u32| cyclic.get(&id).copied();
+        assert_eq!(root_with_parents(3, &parent_of), 3);
+        assert_eq!(root_with_parents(5, &parent_of), 3);
+        assert_eq!(root_with_parents(9, &parent_of), 3);
+    }
 
     #[test]
     fn nearest_crosshair_entity_preserves_occlusion_ties_and_pick_metadata() {
@@ -572,15 +738,25 @@ mod frame_pick_tests {
                 inside_eye,
                 dir,
                 4.5,
-                [None, None]
+                [None, None],
+                None,
+                &|_| None
             ),
             None
         );
 
         // A mob behind the block-holding sulfur cube is still picked through it.
         let behind = Mob::new(2, cow_type, Vec3::new(0.0, 0.0, 2.5), 0.0);
-        let hit = pick_mob_within(&[cube.clone(), behind], inside_eye, dir, 4.5, [None, None])
-            .expect("mob behind block-holding sulfur cube should be picked");
+        let hit = pick_mob_within(
+            &[cube.clone(), behind],
+            inside_eye,
+            dir,
+            4.5,
+            [None, None],
+            None,
+            &|_| None,
+        )
+        .expect("mob behind block-holding sulfur cube should be picked");
         assert_eq!(hit.0, 1);
         assert!(hit.1 > 0.0);
 
@@ -592,6 +768,8 @@ mod frame_pick_tests {
             dir,
             4.5,
             [None, None],
+            None,
+            &|_| None,
         )
         .expect("block-holding sulfur cube should be picked from outside");
         assert_eq!(outside_hit.0, 0);
@@ -605,6 +783,8 @@ mod frame_pick_tests {
             dir,
             4.5,
             [None, None],
+            None,
+            &|_| None,
         )
         .expect("empty sulfur cube should be picked from inside");
         assert_eq!(empty_hit.0, 0);

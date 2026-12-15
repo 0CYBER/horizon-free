@@ -102,7 +102,10 @@ impl Game<'_> {
     }
     pub(super) fn targeting_entity_hit(&self, entity: EntityRef) -> Option<([f64; 3], f64)> {
         let remote = self.remote.as_ref().filter(|r| r.logged_in)?;
-        if !self.native_window() || remote.entity_id as u32 == entity.id() {
+        if !self.native_window()
+            || remote.entity_id as u32 == entity.id()
+            || self.same_camera_vehicle_chain(entity.id())
+        {
             return None;
         }
         let target = self.native_client_entity_target(entity)?;
@@ -115,6 +118,7 @@ impl Game<'_> {
             | Target::Cart(_)
             | Target::Crystal(_)
             | Target::Tnt(_)
+            | Target::Falling(_)
             | Target::DragonPart(_)
             | Target::Cushion(_) => true,
             Target::Other(id) => self.interactions.contains_key(&(id as i32)),

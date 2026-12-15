@@ -17,10 +17,9 @@ impl Game<'_> {
     /// `LocalPlayer.pick`: a live, tracked primed TNT is pickable using its own box.
     pub(super) fn primed_tnt_hit(&self, reach: f64) -> Option<(&PrimedTnt, f64)> {
         let (eye, direction) = self.aim()?;
-        let camera = self.remote_camera_id();
         self.tnts
             .iter()
-            .filter(|tnt| tnt.id != 0 && Some(tnt.id) != camera && Some(tnt.id) != self.riding)
+            .filter(|tnt| tnt.id != 0 && !self.same_camera_vehicle_chain(tnt.id))
             .filter_map(|tnt| {
                 let distance = ray_box(eye, direction, reach, tnt.bounds())?;
                 (distance < reach).then_some((tnt, distance))

@@ -283,6 +283,9 @@ impl Game<'_> {
         let reach: f64 = self.entity_reach;
         let mut best: Option<(usize, f64)> = None;
         for (i, p) in self.paintings.iter().enumerate() {
+            if self.same_camera_vehicle_chain(p.id) {
+                continue;
+            }
             let mut canceled = false;
             self.native_client_targeting("painting", p.id as i32, &mut canceled);
             if canceled {

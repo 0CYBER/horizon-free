@@ -2073,7 +2073,7 @@ impl Game<'_> {
         let reach: f64 = self.entity_reach;
         let mut best: Option<(usize, f64)> = None;
         for (i, c) in self.carts.iter().enumerate() {
-            if Some(c.id) == self.riding {
+            if self.same_camera_vehicle_chain(c.id) {
                 continue;
             }
             let bb = c.bounds();

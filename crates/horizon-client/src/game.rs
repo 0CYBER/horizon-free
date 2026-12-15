@@ -7041,12 +7041,18 @@ impl Game<'_> {
     /// (`ProjectileUtil.getHitResultOnViewVector` with another range).
     pub(super) fn mob_hit_within(&self, reach: f64) -> Option<(usize, f64, [f64; 3])> {
         let (eye, dir) = self.aim()?;
+        // ProjectileUtil.getEntityHitResult also skips whatever shares the
+        // camera entity's root vehicle chain: resolve that root and the
+        // passenger links once for the whole pick.
+        let parents = self.vehicle_parents();
         pick_entity::pick_mob_within(
             &self.mobs,
             eye,
             dir,
             reach,
             [self.riding, self.remote_camera_id()],
+            self.camera_root_vehicle(),
+            &|id| parents.get(&id).copied(),
         )
     }
     /// `Player.isSweepAttack` with the player's speed as it is, then

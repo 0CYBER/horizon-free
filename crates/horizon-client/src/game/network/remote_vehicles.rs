@@ -117,7 +117,11 @@ impl Game<'_> {
         } else {
             // EndCrystal and EnderDragonPart are pickable for a use too; their interact
             // passes (`Entity.interact`), so the item is used after it.
-            for c in self.crystals.iter().filter(|c| c.id != 0) {
+            for c in self
+                .crystals
+                .iter()
+                .filter(|c| c.id != 0 && !self.same_camera_vehicle_chain(c.id))
+            {
                 let p = c.position;
                 let bounds = Aabb::new(
                     Vec3::new(p.x - 1.0, p.y, p.z - 1.0),
@@ -162,24 +166,7 @@ impl Game<'_> {
                 kind: PickKind::Projectile(i),
             });
         }
-        // FallingBlockEntity is pickable (`!isRemoved`): a 0.98 cube. Primed TNT is among the
-        // objects `remote_object_hit` knows.
-        let cube = |p: Vec3| {
-            Aabb::new(
-                Vec3::new(p.x - 0.49, p.y, p.z - 0.49),
-                Vec3::new(p.x + 0.49, p.y + 0.98, p.z + 0.49),
-            )
-        };
-        for f in self.falling.iter().filter(|f| f.id != 0) {
-            if let Some(d) = ray_box(eye, dir, reach, cube(f.position)) {
-                offer(EntityPick {
-                    id: f.id as i32,
-                    distance: d,
-                    location: at(d, f.position),
-                    kind: PickKind::Other,
-                });
-            }
-        }
+        // FallingBlockEntity and PrimedTnt are both among the objects `remote_object_hit` knows.
         best.filter(|b| self.before_block(b.distance))
     }
 
@@ -191,6 +178,7 @@ impl Game<'_> {
         let (eye, dir) = self.aim()?;
         self.remote_knots
             .iter()
+            .filter(|&(&id, _)| !self.same_camera_vehicle_chain(id))
             .filter_map(|(&id, &block)| {
                 let knot = horizon_client::mobs::leash::knot_state(block);
                 let p = knot.position;
@@ -262,10 +250,17 @@ impl Game<'_> {
             let p = tnt.position;
             hits.push((tnt.id as i32, distance, [p.x, p.y, p.z]));
         }
+        if let Some((falling, distance)) = self.falling_block_hit(self.entity_reach) {
+            let p = falling.position;
+            hits.push((falling.id as i32, distance, [p.x, p.y, p.z]));
+        }
         // Interaction.isPickable: an invisible box the server clicks through
         // to its scripts, for both uses and attacks.
         let reach = self.entity_reach;
         for (&id, i) in &self.interactions {
+            if self.same_camera_vehicle_chain(id as u32) {
+                continue;
+            }
             if let Some(d) = ray_box(eye, dir, reach, i.bounds()) {
                 let p = i.position;
                 hits.push((id, d, [p.x, p.y, p.z]));
@@ -279,7 +274,11 @@ impl Game<'_> {
             // id, not special_targets' local projectile target id.
             // Entity.interact passes on a crystal, so right clicks use the item.
             let reach = self.entity_reach;
-            for c in self.crystals.iter().filter(|c| c.id != 0) {
+            for c in self
+                .crystals
+                .iter()
+                .filter(|c| c.id != 0 && !self.same_camera_vehicle_chain(c.id))
+            {
                 let p = c.position;
                 let bounds = Aabb::new(
                     Vec3::new(p.x - 1.0, p.y, p.z - 1.0),

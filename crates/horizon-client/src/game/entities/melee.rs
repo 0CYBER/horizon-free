@@ -192,6 +192,19 @@ impl Game<'_> {
             self.swing_arm();
             return true;
         }
+        // A falling block (`FallingBlockEntity.isPickable`) selected by the
+        // crosshair takes the click, as primed TNT does: a mob behind it is
+        // not attacked through it.
+        if !self.falling.is_empty()
+            && let Some((distance, Some(id))) = self.pick_entity_hit_at()
+            && self.falling.iter().any(|f| f.id as i32 == id)
+        {
+            if !self.held_range_allows(distance) {
+                return false;
+            }
+            self.swing_arm();
+            return true;
+        }
         // A painting nearer than the targeted block and mob breaks instead.
         if let Some((i, d)) = self.painting_hit()
             && self.mob_hit().is_none_or(|m| d < m.1)

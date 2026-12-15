@@ -418,16 +418,18 @@ impl Game<'_> {
         let reach: f64 = self.entity_reach;
         let mut best: Option<(usize, f64)> = None;
         for (i, f) in self.item_frames.iter().enumerate() {
-            let mut canceled = false;
-            self.native_client_targeting(
-                if f.glow {
-                    "glow_item_frame"
-                } else {
-                    "item_frame"
-                },
-                f.id as i32,
-                &mut canceled,
-            );
+            let mut canceled = self.same_camera_vehicle_chain(f.id);
+            if !canceled {
+                self.native_client_targeting(
+                    if f.glow {
+                        "glow_item_frame"
+                    } else {
+                        "item_frame"
+                    },
+                    f.id as i32,
+                    &mut canceled,
+                );
+            }
             if canceled {
                 continue;
             }

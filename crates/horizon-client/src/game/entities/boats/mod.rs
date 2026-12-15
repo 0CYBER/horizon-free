@@ -1376,7 +1376,7 @@ impl Game<'_> {
         let reach: f64 = self.entity_reach;
         let mut best: Option<(usize, f64)> = None;
         for (i, b) in self.boats.iter().enumerate() {
-            if Some(b.id) == self.riding {
+            if self.same_camera_vehicle_chain(b.id) {
                 continue;
             }
             let bb = b.bounds();

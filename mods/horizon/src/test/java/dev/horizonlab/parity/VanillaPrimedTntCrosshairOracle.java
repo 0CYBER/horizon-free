@@ -27,6 +27,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Marker;
 import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.animal.cow.Cow;
+import net.minecraft.world.entity.item.FallingBlockEntity;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.player.Abilities;
 import net.minecraft.world.entity.player.Inventory;
@@ -215,6 +216,84 @@ public final class VanillaPrimedTntCrosshairOracle {
                 writer.newLine();
             }
             useClicks(writer, level, camera, pick);
+            fallingAndChain(writer, level, camera, pick);
+        }
+    }
+
+    private static String pickedName(Object hit, Entity falling, Entity cow) {
+        if (hit instanceof EntityHitResult entityHit) {
+            if (entityHit.getEntity() == falling) {
+                return "falling";
+            }
+            if (cow != null && entityHit.getEntity() == cow) {
+                return "cow";
+            }
+        }
+        return "none";
+    }
+
+    /** LocalPlayer.pick over a FallingBlockEntity (with a cow before/behind it, a wall, out of reach),
+     *  then over falling blocks sharing the camera's root vehicle (Entity.isPassengerOfSameVehicle). */
+    private void fallingAndChain(BufferedWriter writer, FixtureLevel level, Entity camera, Method pick)
+            throws Exception {
+        for (String name : List.of("open", "nearer_cow", "farther_cow", "wall", "out_of_reach")) {
+            double z = name.equals("out_of_reach") ? 7.5 : 5.5;
+            var falling = entity(FallingBlockEntity.class, EntityTypes.FALLING_BLOCK, level,
+                new Vec3(0.5, 65, z));
+            Entity cow = null;
+            level.wall = name.equals("wall");
+            switch (name) {
+                case "nearer_cow" -> {
+                    cow = entity(Cow.class, EntityTypes.COW, level, new Vec3(0.5, 65, 4.5));
+                    level.entities = List.of(falling, cow);
+                }
+                case "farther_cow" -> {
+                    cow = entity(Cow.class, EntityTypes.COW, level, new Vec3(0.5, 65, 6.5));
+                    level.entities = List.of(falling, cow);
+                }
+                default -> level.entities = List.of(falling);
+            }
+            var hit = pick.invoke(null, camera, 4.5, 3.0, 1.0f);
+            writer.write("falling " + name + " " + pickedName(hit, falling, cow));
+            writer.newLine();
+        }
+        level.wall = false;
+        var rootA = entity(Cow.class, EntityTypes.COW, level, new Vec3(0.5, 65, 20));
+        var rootB = entity(Cow.class, EntityTypes.COW, level, new Vec3(0.5, 65, 21));
+        var intermediate = entity(Cow.class, EntityTypes.COW, level, new Vec3(0.5, 65, 22));
+        for (String name : List.of("copassenger", "root", "unrelated")) {
+            var falling = entity(FallingBlockEntity.class, EntityTypes.FALLING_BLOCK, level,
+                new Vec3(0.5, 65, 5.5));
+            Entity cow = null;
+            field(Entity.class, "vehicle").set(camera, null);
+            field(Entity.class, "vehicle").set(intermediate, null);
+            switch (name) {
+                case "copassenger" -> {
+                    // Camera and falling block ride (through an intermediate) the same root
+                    // vehicle; the cow behind rides nothing and is picked instead.
+                    field(Entity.class, "vehicle").set(intermediate, rootA);
+                    field(Entity.class, "vehicle").set(camera, intermediate);
+                    field(Entity.class, "vehicle").set(falling, intermediate);
+                    cow = entity(Cow.class, EntityTypes.COW, level, new Vec3(0.5, 65, 6.5));
+                    level.entities = List.of(falling, cow);
+                }
+                case "root" -> {
+                    // The falling block is the camera's vehicle (its root): excluded.
+                    field(Entity.class, "vehicle").set(camera, falling);
+                    level.entities = List.of(falling);
+                }
+                default -> {
+                    // Camera and falling block ride different root vehicles: picked.
+                    field(Entity.class, "vehicle").set(camera, rootA);
+                    field(Entity.class, "vehicle").set(falling, rootB);
+                    level.entities = List.of(falling);
+                }
+            }
+            var hit = pick.invoke(null, camera, 4.5, 3.0, 1.0f);
+            writer.write("chain " + name + " " + pickedName(hit, falling, cow));
+            writer.newLine();
+            field(Entity.class, "vehicle").set(camera, null);
+            field(Entity.class, "vehicle").set(falling, null);
         }
     }
 
