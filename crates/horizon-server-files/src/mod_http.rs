@@ -129,11 +129,10 @@ impl std::str::FromStr for HostEntry {
                 "" => None,
                 _ => Some(after.strip_prefix(':').ok_or("text after ]")?),
             };
-            let valid = !inside.is_empty() && inside.parse::<std::net::Ipv6Addr>().is_ok();
-            if !valid {
-                return Err("not an IPv6 address");
-            }
-            (format!("[{}]", inside.to_ascii_lowercase()), port)
+            let ip = inside
+                .parse::<Ipv6Addr>()
+                .map_err(|_| "not an IPv6 address")?;
+            (format!("[{ip}]"), port)
         } else {
             let (host, port) = match text.rsplit_once(':') {
                 Some((host, port)) => (host, Some(port)),
@@ -222,7 +221,16 @@ impl ModHttpRule {
                 .iter()
                 .filter_map(|entry| entry.parse::<HostEntry>().ok())
                 .any(|entry| {
-                    entry.host == name
+                    let host_matches = match &host {
+                        Target::Address(IpAddr::V6(url_ip)) => entry
+                            .host
+                            .strip_prefix('[')
+                            .and_then(|s| s.strip_suffix(']'))
+                            .and_then(|s| s.parse::<Ipv6Addr>().ok())
+                            .is_some_and(|entry_ip| entry_ip == *url_ip),
+                        _ => entry.host == name,
+                    };
+                    host_matches
                         && match entry.port {
                             // The URL's own port, which the url crate drops when it is the scheme's default.
                             None => url.port().is_none(),
@@ -551,5 +559,22 @@ mod tests {
         r.timeout_seconds = u32::MAX;
         assert_eq!(r.max_body_bytes(), 8 << 20);
         assert_eq!(r.timeout().as_secs(), 30);
+    }
+
+    #[test]
+    fn non_canonical_ipv6_entries_match_normalised_urls() {
+        let toml = "[my_mod]\nhosts = [\"[0:0:0:0:0:0:0:1]:8080\", \"[2606:4700:4700:0000:0000:0000:0000:1111]\", \"[::ffff:102:304]:8080\"]\n";
+        let table: ModHttp = toml::from_str(toml).unwrap();
+        assert!(table.check().is_ok());
+        let rule = table.rule("my_mod").unwrap();
+        assert!(rule.allow("http://[0:0:0:0:0:0:0:1]:8080/ping").is_ok());
+        assert!(rule.allow("http://[::1]:8080/ping").is_ok());
+        assert!(rule.allow("https://[2606:4700:4700::1111]/v1").is_ok());
+        assert!(rule.allow("http://[::ffff:102:304]:8080/mapped").is_ok());
+        assert!(rule.allow("http://[::ffff:1.2.3.4]:8080/mapped").is_ok());
+        assert_eq!(
+            rule.allow("http://[::1]:9090/ping").unwrap_err(),
+            UrlRefusal::HostNotAllowed
+        );
     }
 }
