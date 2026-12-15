@@ -1587,6 +1587,7 @@ impl Game<'_> {
             idle_states: Default::default(),
             ender_pearls: Vec::new(),
         });
+        self.sync_hub_clocks();
         self.audio.capture = Some(Vec::new());
         Ok(())
     }

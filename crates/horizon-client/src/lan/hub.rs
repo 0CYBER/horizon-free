@@ -511,6 +511,9 @@ pub struct Hub {
     pub overworld_partial: f32,
     /// The End clock instance's partial tick, told for the other clocks.
     pub end_partial: f32,
+    /// Every world clock's `(total_ticks, partial_tick, effective_rate)` by registry
+    /// name, filled by `sync_hub_clocks` for full-sync `SetTime` packets.
+    pub clocks: std::collections::BTreeMap<String, (i64, f32, f32)>,
     /// Bumped by every `/time` command mutation (`ServerClockManager.modifyClock`):
     /// the next publication for an audience tells that audience the full clock
     /// state at once, even when the change is inside `sync_world`'s jump threshold
@@ -1249,6 +1252,7 @@ impl Hub {
             level_clock: None,
             overworld_partial: 0.0,
             end_partial: 0.0,
+            clocks: Default::default(),
             clock_revision: 0,
             clock_revision_told: 0,
             ticking: (20.0, false),
@@ -3225,7 +3229,19 @@ impl Hub {
             .clock_ids
             .iter()
             .map(|&id| {
-                if id == overworld {
+                if let Some(&(total_ticks, partial_tick, clock_rate)) = self
+                    .sync
+                    .dynamic
+                    .name("minecraft:world_clock", id)
+                    .and_then(|name| self.clocks.get(name))
+                {
+                    play::ClockState {
+                        clock: id,
+                        total_ticks,
+                        partial_tick,
+                        rate: clock_rate,
+                    }
+                } else if id == overworld {
                     play::ClockState {
                         clock: id,
                         total_ticks: self.overworld_day.unwrap_or(world.day_time),
@@ -8249,17 +8265,11 @@ mod guest_lookup_and_sync_hidden_tests {
         )
     }
 
-    /// A hub whose sync knows three world clocks: overworld (0), the end (1)
-    /// and a test clock (2).
-    fn hub_with_clock_ids() -> Hub {
+    fn hub_with_named_clocks(names: &[&str]) -> Hub {
         let mut sync = data::SyncData::empty();
         sync.dynamic.registries.insert(
             "minecraft:world_clock".to_string(),
-            vec![
-                ("minecraft:overworld".to_string(), None),
-                ("minecraft:the_end".to_string(), None),
-                ("minecraft:test_clock".to_string(), None),
-            ],
+            names.iter().map(|&name| (name.to_string(), None)).collect(),
         );
         let sync = Arc::new(sync);
         let net = NetConfig {
@@ -8300,6 +8310,16 @@ mod guest_lookup_and_sync_hidden_tests {
         )
     }
 
+    /// A hub whose sync knows three world clocks: overworld (0), the end (1)
+    /// and a test clock (2).
+    fn hub_with_clock_ids() -> Hub {
+        hub_with_named_clocks(&[
+            "minecraft:overworld",
+            "minecraft:the_end",
+            "minecraft:test_clock",
+        ])
+    }
+
     /// `ServerClockInstance.packNetworkState`: the full sync packet carries each
     /// clock instance's partial tick (and rate), not a 0 partial.
     #[test]
@@ -8320,6 +8340,81 @@ mod guest_lookup_and_sync_hidden_tests {
         assert_eq!(by_id[&0], (0.37, 1.0), "the overworld clock");
         assert_eq!(by_id[&1], (0.61, 1.0), "the end clock");
         assert_eq!(by_id[&2], (0.53, 2.0), "the level clock");
+    }
+
+    /// `time_packet` / `time_packet_for` builds the LAN join full-sync `SetTime`
+    /// packet (sent in `send_level_info` and on clock mutations). Every registered
+    /// world clock must carry its own `(total_ticks, partial_tick, rate)` rather than
+    /// falling back to End values when neither Overworld nor the active level clock.
+    #[test]
+    fn lan_join_full_sync_time_packet_carries_every_clocks_total_partial_and_fractional_rate() {
+        let mut hub = hub_with_named_clocks(&[
+            "minecraft:overworld",
+            "minecraft:the_end",
+            "minecraft:test_clock",
+            "custom:lunar",
+        ]);
+        hub.overworld_day = Some(1000);
+        hub.overworld_partial = 0.37;
+        hub.end_partial = 0.61;
+        hub.level_clock = Some(("minecraft:test_clock".to_string(), 1.25, 0.25));
+        hub.clocks
+            .insert("minecraft:overworld".to_string(), (1000, 0.37, 1.0));
+        hub.clocks
+            .insert("minecraft:the_end".to_string(), (500, 0.61, 0.75));
+        hub.clocks
+            .insert("minecraft:test_clock".to_string(), (2400, 0.25, 1.25));
+        hub.clocks
+            .insert("custom:lunar".to_string(), (777, 0.53, 2.5));
+
+        let mut world = World::new(horizon_world::registry::BlockStateId(0), 0);
+        world.day_time = 2400;
+        world.end_clock = 500;
+        world.game_time = 9000;
+
+        let triples = |packet: C| -> std::collections::HashMap<i32, (i64, f32, f32)> {
+            let C::SetTime(set_time) = packet else {
+                panic!("a SetTime packet");
+            };
+            assert_eq!(set_time.game_time, 9000);
+            set_time
+                .clocks
+                .into_iter()
+                .map(|c| (c.clock, (c.total_ticks, c.partial_tick, c.rate)))
+                .collect()
+        };
+
+        let by_id = triples(hub.time_packet(&world, 1.0));
+        assert_eq!(by_id[&0], (1000, 0.37, 1.0), "overworld clock");
+        assert_eq!(
+            by_id[&1],
+            (500, 0.61, 0.75),
+            "end clock with fractional rate"
+        );
+        assert_eq!(by_id[&2], (2400, 0.25, 1.25), "active level clock");
+        assert_eq!(
+            by_id[&3],
+            (777, 0.53, 2.5),
+            "non-active custom clock keeps its own total, partial, and fractional rate"
+        );
+
+        // Per-player `time_override` still adjusts only the visible level clock.
+        let relative = triples(hub.time_packet_for(&world, 1.0, Some((100, true))));
+        assert_eq!(
+            relative[&2],
+            (2500, 0.25, 1.25),
+            "relative override on visible clock"
+        );
+        assert_eq!(relative[&3], (777, 0.53, 2.5), "custom clock untouched");
+
+        let fixed = triples(hub.time_packet_for(&world, 1.0, Some((6000, false))));
+        assert_eq!(
+            fixed[&2],
+            (6000, 0.25, 0.0),
+            "fixed override freezes visible clock"
+        );
+        assert_eq!(fixed[&1], (500, 0.61, 0.75), "end clock untouched");
+        assert_eq!(fixed[&3], (777, 0.53, 2.5), "custom clock untouched");
     }
 
     /// `modifyClock`: a partial reset whose total moved within the tick's

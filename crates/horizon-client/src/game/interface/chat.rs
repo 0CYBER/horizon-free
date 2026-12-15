@@ -2023,23 +2023,11 @@ impl Game<'_> {
             self.sync_hub_clocks();
             return;
         }
-        let mut names: Vec<String> = self.ui.command_clocks.keys().cloned().collect();
-        for name in self.ui.registries.ids("minecraft:world_clock").to_vec() {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        let active = self.active_clock().to_owned();
-        for name in [
-            OVERWORLD_CLOCK.to_owned(),
-            "minecraft:the_end".to_owned(),
-            active,
-        ] {
-            if !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        for name in names {
+        for name in world_clock_names(
+            self.ui.registries.ids("minecraft:world_clock"),
+            &self.ui.command_clocks,
+            self.active_clock(),
+        ) {
             let state = self.command_clock_state(&name);
             if state.paused {
                 continue;
@@ -2063,13 +2051,13 @@ impl Game<'_> {
     /// `ServerClockManager.getTotalTicks` of `clock`: the active one's is the world's day time,
     /// another's the table's (0 for a clock the world has not met).
     pub(in crate::game) fn command_clock_time(&self, clock: &str) -> i64 {
-        if clock == self.active_clock() {
-            self.world.day_time
-        } else if clock == "minecraft:the_end" {
-            self.world.end_clock
-        } else {
-            self.ui.command_clocks.get(clock).map_or(0, |c| c.0)
-        }
+        clock_total(
+            clock,
+            self.active_clock(),
+            self.world.day_time,
+            self.world.end_clock,
+            &self.ui.command_clocks,
+        )
     }
     /// The named clock's total the sky samples a timeline on: a remote
     /// client's `ClientClockManager` total, else the integrated server's.
@@ -2117,32 +2105,32 @@ impl Game<'_> {
             .unwrap_or_else(|| OVERWORLD_CLOCK.to_owned())
     }
     /// What the LAN hub's time packets need: the Overworld's total while `World.day_time` follows
-    /// another clock, and that clock with its rate; each instance's partial tick
+    /// another clock, that clock with its rate, and every known world clock's full-sync state
     /// (`ServerClockInstance.packNetworkState`).
     pub(in crate::game) fn sync_hub_clocks(&mut self) {
-        let active = self.active_clock().to_owned();
-        let overworld = self.command_clock_time(OVERWORLD_CLOCK);
+        if self.lan.is_none() {
+            return;
+        }
         let advancing = self
             .ui
             .rules
             .bool_at(horizon_client::gamerules::vanilla::ADVANCE_TIME);
-        let state = *self.command_clock_state(&active);
-        // A paused clock, or `advance_time` off, is a rate of 0 to the guests, as for the Overworld's.
-        let rate = if advancing && !state.paused {
-            state.rate
-        } else {
-            0.0
-        };
+        let synced = collect_hub_clocks(
+            self.active_clock(),
+            self.world.day_time,
+            self.world.end_clock,
+            self.ui.clock,
+            self.ui.end_clock,
+            &self.ui.command_clocks,
+            self.ui.registries.ids("minecraft:world_clock"),
+            advancing,
+        );
         if let Some(host) = self.lan.as_mut() {
-            host.hub.overworld_partial = self.ui.clock.partial;
-            host.hub.end_partial = self.ui.end_clock.partial;
-            if active == OVERWORLD_CLOCK {
-                host.hub.overworld_day = None;
-                host.hub.level_clock = None;
-            } else {
-                host.hub.overworld_day = Some(overworld);
-                host.hub.level_clock = Some((active, rate, state.partial));
-            }
+            host.hub.overworld_partial = synced.overworld_partial;
+            host.hub.end_partial = synced.end_partial;
+            host.hub.overworld_day = synced.overworld_day;
+            host.hub.level_clock = synced.level_clock;
+            host.hub.clocks = synced.clocks;
         }
     }
     /// A `/time` mutation of a clock instance (`ServerClockManager.modifyClock`):
@@ -2603,6 +2591,113 @@ fn owner_permission(allow_commands: bool) -> u8 {
 /// `ConfirmLinkScreen`'s buttons, left to right: yes, copy, no.
 const LINK_YES: usize = 0;
 const LINK_COPY: usize = 1;
+
+struct HubClockSync {
+    overworld_day: Option<i64>,
+    level_clock: Option<(String, f32, f32)>,
+    overworld_partial: f32,
+    end_partial: f32,
+    clocks: BTreeMap<String, (i64, f32, f32)>,
+}
+
+fn world_clock_names(
+    registered: &[String],
+    command_clocks: &BTreeMap<String, (i64, WorldClock)>,
+    active: &str,
+) -> Vec<String> {
+    let mut names: Vec<String> = command_clocks.keys().cloned().collect();
+    for name in registered {
+        if !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    for name in [OVERWORLD_CLOCK, "minecraft:the_end", active] {
+        if !names.iter().any(|existing| existing == name) {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+fn clock_total(
+    clock: &str,
+    active: &str,
+    day_time: i64,
+    end_clock: i64,
+    command_clocks: &BTreeMap<String, (i64, WorldClock)>,
+) -> i64 {
+    if clock == active {
+        day_time
+    } else if clock == "minecraft:the_end" {
+        end_clock
+    } else {
+        command_clocks.get(clock).map_or(0, |c| c.0)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_hub_clocks(
+    active: &str,
+    day_time: i64,
+    end_clock: i64,
+    overworld_state: WorldClock,
+    end_state: WorldClock,
+    command_clocks: &BTreeMap<String, (i64, WorldClock)>,
+    registered: &[String],
+    advancing: bool,
+) -> HubClockSync {
+    // A paused clock, or `advance_time` off, is a rate of 0 to the guests.
+    let effective_rate = |state: WorldClock| {
+        if advancing && !state.paused {
+            state.rate
+        } else {
+            0.0
+        }
+    };
+    let read_state = |name: &str| {
+        if name == OVERWORLD_CLOCK {
+            overworld_state
+        } else if name == "minecraft:the_end" {
+            end_state
+        } else {
+            command_clocks
+                .get(name)
+                .map_or_else(WorldClock::default, |c| c.1)
+        }
+    };
+
+    let mut clocks = BTreeMap::new();
+    for name in world_clock_names(registered, command_clocks, active) {
+        let state = read_state(&name);
+        let total = clock_total(&name, active, day_time, end_clock, command_clocks);
+        clocks.insert(name, (total, state.partial, effective_rate(state)));
+    }
+
+    let active_state = read_state(active);
+    let active_rate = effective_rate(active_state);
+    let (overworld_day, level_clock) = if active == OVERWORLD_CLOCK {
+        (None, None)
+    } else {
+        (
+            Some(clock_total(
+                OVERWORLD_CLOCK,
+                active,
+                day_time,
+                end_clock,
+                command_clocks,
+            )),
+            Some((active.to_owned(), active_rate, active_state.partial)),
+        )
+    };
+
+    HubClockSync {
+        overworld_day,
+        level_clock,
+        overworld_partial: overworld_state.partial,
+        end_partial: end_state.partial,
+        clocks,
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -3219,7 +3314,9 @@ mod tests {
 
 #[cfg(test)]
 mod enchantment_snapshot_tests {
+    use super::{OVERWORLD_CLOCK, WorldClock, collect_hub_clocks};
     use crate::game::{Audio, Game, Options, Progress, Settings, load_resources};
+    use std::collections::BTreeMap;
 
     #[test]
     #[ignore = "daily"]
@@ -3370,6 +3467,93 @@ mod enchantment_snapshot_tests {
             game.ui.registries.by_registry["minecraft:enchantment"].tags,
             tags
         );
+    }
+
+    #[test]
+    fn sync_hub_clocks_collects_every_clock_with_effective_rate() {
+        let overworld = WorldClock {
+            partial: 0.125,
+            rate: 1.5,
+            paused: false,
+        };
+        let end = WorldClock {
+            partial: 0.61,
+            rate: 0.75,
+            paused: true,
+        };
+        let mut command_clocks = BTreeMap::new();
+        command_clocks.insert(OVERWORLD_CLOCK.to_owned(), (1000, WorldClock::default()));
+        command_clocks.insert(
+            "custom:lunar".to_owned(),
+            (
+                777,
+                WorldClock {
+                    partial: 0.53,
+                    rate: 2.5,
+                    paused: false,
+                },
+            ),
+        );
+        command_clocks.insert(
+            "custom:active".to_owned(),
+            (
+                99,
+                WorldClock {
+                    partial: 0.25,
+                    rate: 1.25,
+                    paused: false,
+                },
+            ),
+        );
+        let registered = vec![
+            OVERWORLD_CLOCK.to_owned(),
+            "minecraft:the_end".to_owned(),
+            "custom:lunar".to_owned(),
+            "custom:active".to_owned(),
+            "custom:unmet".to_owned(),
+        ];
+
+        let synced = collect_hub_clocks(
+            "custom:active",
+            2400,
+            500,
+            overworld,
+            end,
+            &command_clocks,
+            &registered,
+            true,
+        );
+        assert_eq!(synced.overworld_day, Some(1000));
+        assert_eq!(
+            synced.level_clock,
+            Some(("custom:active".to_owned(), 1.25, 0.25))
+        );
+        assert_eq!(synced.overworld_partial, 0.125);
+        assert_eq!(synced.end_partial, 0.61);
+        assert_eq!(synced.clocks[OVERWORLD_CLOCK], (1000, 0.125, 1.5));
+        assert_eq!(synced.clocks["minecraft:the_end"], (500, 0.61, 0.0));
+        assert_eq!(synced.clocks["custom:lunar"], (777, 0.53, 2.5));
+        assert_eq!(synced.clocks["custom:active"], (2400, 0.25, 1.25));
+        assert_eq!(synced.clocks["custom:unmet"], (0, 0.0, 1.0));
+
+        // Turning off `advance_time` zeroes every effective rate while keeping totals and partials.
+        let frozen = collect_hub_clocks(
+            "minecraft:the_end",
+            888,
+            500,
+            overworld,
+            WorldClock {
+                paused: false,
+                ..end
+            },
+            &command_clocks,
+            &registered,
+            false,
+        );
+        assert_eq!(frozen.clocks[OVERWORLD_CLOCK], (1000, 0.125, 0.0));
+        assert_eq!(frozen.clocks["minecraft:the_end"], (888, 0.61, 0.0));
+        assert_eq!(frozen.clocks["custom:lunar"], (777, 0.53, 0.0));
+        assert_eq!(frozen.clocks["custom:active"], (99, 0.25, 0.0));
     }
 }
 

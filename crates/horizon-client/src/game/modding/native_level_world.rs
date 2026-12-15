@@ -372,6 +372,7 @@ impl Game<'_> {
         }
         self.set_command_clock_time(&clock, time);
         self.command_clock_state(&clock).partial = 0.0;
+        self.note_clock_mutation();
         true
     }
     /// Every game rule the world has (`GameRules`) with its current value, by `minecraft:` id
