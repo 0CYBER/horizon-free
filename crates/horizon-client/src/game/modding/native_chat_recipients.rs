@@ -3,7 +3,7 @@
 use super::Game;
 
 impl Game<'_> {
-    /// The placed players a mod keeps `sender`'s (`name`) public line `message` from: each is
+    /// The placed players (here and in the other regions) a mod keeps `sender`'s (`name`) public line `message` from: each is
     /// asked once (`native_chat_recipient`), in the hub's order. Empty, asking nobody, when no
     /// mod listens.
     pub(in crate::game) fn chat_hidden_from(
@@ -18,12 +18,14 @@ impl Game<'_> {
         let Some(host) = self.lan.as_ref() else {
             return Vec::new();
         };
+        // The players in the server's other regions get the line too (`RegionChat`), so the mods are asked of them.
         let receivers: Vec<u128> = host
             .hub
             .guests
             .iter()
             .filter(|g| g.placed)
             .map(|g| g.uuid)
+            .chain(host.hub.roster_other_uuids())
             .collect();
         receivers
             .into_iter()

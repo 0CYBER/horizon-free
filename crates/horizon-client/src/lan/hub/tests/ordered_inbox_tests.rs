@@ -130,6 +130,48 @@ fn say(text: &str) -> S {
     })
 }
 
+/// A line the mods let through (the SMP's case: `ChatSubmitted`, then `broadcast_chat`) reaches the players in other
+/// regions too, except the receivers a mod hid it from.
+#[test]
+fn a_line_broadcast_after_the_mods_in_a_region_reaches_the_other_regions() {
+    let (hub, _out) = hub_with_a_guest();
+    let hidden_uuid = hub.guests[0].uuid;
+    let mut region = hub.region_shell();
+    let message = chat::ChatMessage {
+        sender: 7,
+        index: 0,
+        signature: None,
+        content: "hello".to_owned(),
+        timestamp: 0,
+        salt: 0,
+        last_seen: Vec::new(),
+        unsigned_content: None,
+    };
+    let bound = horizon_protocol::packets::play::ChatTypeBound {
+        chat_type: horizon_protocol::packets::play::ChatTypeHolder::Registry(0),
+        name: crate::lan::data::component_nbt(&crate::text::Text::literal("a").component()),
+        target: None,
+    };
+    region.broadcast_chat(
+        &message,
+        &bound,
+        "<a> hello".to_owned(),
+        &[hidden_uuid],
+        &mut Vec::new(),
+    );
+    assert_eq!(region.region_chat_out.len(), 1);
+    let (mut other, other_out) = hub_with_a_guest();
+    other.deliver_chat(&region.region_chat_out[0]);
+    assert_eq!(
+        other.guests[0].chat_index, 0,
+        "the hidden receiver is sent nothing"
+    );
+    region.region_chat_out[0].hidden.clear();
+    other.deliver_chat(&region.region_chat_out[0]);
+    assert_eq!(other.guests[0].chat_index, 1);
+    drop(other_out);
+}
+
 /// A chat line of a player away in a region is handled by the region and is no reason to bring every region
 /// home; a command still is. The line is kept for the server's thread to carry to the other players.
 #[test]
