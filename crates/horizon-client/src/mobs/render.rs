@@ -26,6 +26,16 @@ pub type Atlas<'a> = &'a dyn Fn(&str) -> Option<[f32; 4]>;
 /// camera). It marks the `ARMOR_ENTITY_GLINT_TEXTURING` sample: entity.wgsl
 /// transforms the model UV and reads `enchanted_glint_armor`.
 pub const ARMOR_GLINT: u32 = 36;
+/// `EquipmentLayerRenderer.renderLayers`'s shader glint as the overlays of the
+/// first (base) armour layer and of the trim layer: `renderShaderGlint =
+/// hasFoil && !hasTrim` on the base, and the trim layer takes the glint
+/// whenever the stack has foil (it is drawn only with a trim).
+pub fn armor_glint_overlays(foil: bool, has_trim: bool) -> (u32, u32) {
+    (
+        if foil && !has_trim { ARMOR_GLINT } else { 0 },
+        if foil { ARMOR_GLINT } else { 0 },
+    )
+}
 
 /// `RenderTypes.breezeWind`: the texture of the breeze's wind layer scrolls
 /// by 0.02 of the texture per tick.
@@ -2986,6 +2996,8 @@ fn render_visible_with_packs(
     let mut layer_poses = Option::<anim::PooledPoses>::None;
     let body_keys = [&*model_key, cem_key];
     let shown = shown_equipment();
+    // The armour slot whose first base layer has drawn (the glint's layer).
+    let mut armor_base_seen = [false; 6];
     for (i, layer) in all_layers.iter().enumerate() {
         let (custom, part): (Option<&super::cem::CemLayer>, &std::sync::Arc<Part>) =
             if custom_body.is_none() && m.skin_3d.is_none() && layer.model == model_key {
@@ -3053,9 +3065,20 @@ fn render_visible_with_packs(
             light
         };
         // EquipmentLayerRenderer draws armour with OverlayTexture.NO_OVERLAY: never
-        // the hurt tint, the armour glint (`ARMOR_GLINT`) when enchanted.
+        // the hurt tint. The glint (`armor_glint_overlays`) goes on the first
+        // base layer when the piece has no trim, and on the trim layer.
         let overlay = match armor_slot(&layer.model) {
-            Some(slot) if super::gear::enchanted(m, slot) => ARMOR_GLINT,
+            Some(slot) if super::gear::enchanted(m, slot) => {
+                let (base, trim) = armor_glint_overlays(true, super::gear::trimmed(m, slot));
+                if layer.texture.starts_with("horizon/trim/") {
+                    trim
+                } else if armor_base_seen[slot] {
+                    0
+                } else {
+                    armor_base_seen[slot] = true;
+                    base
+                }
+            }
             Some(_) => 0,
             None => overlay,
         };
@@ -3928,6 +3951,121 @@ mod tests {
         assert_eq!(scoped(shown).len(), 3 * whole);
         assert_eq!(shown_equipment(), EquipmentRender::new());
         assert_eq!(colors(&draw(&mob)), colors(&worn));
+    }
+
+    /// `EquipmentLayerRenderer.renderLayers`: the glint of an enchanted piece
+    /// goes on its first layer only when it has no trim, and on the trim
+    /// layer of a trimmed one; an unenchanted piece glints nowhere. The trim
+    /// may live on the kept stack or only in the gear store (spawned
+    /// equipment): both resolve through the same effective stack. A baby's
+    /// `humanoid_baby` layers carry no trim, so its base layer glints.
+    #[test]
+    fn an_enchanted_trimmed_piece_glints_only_on_its_trim() {
+        use horizon_items::equipment::HEAD;
+        // Iron's one equipment layer, as the game resolves it.
+        let iron = [("entity/equipment/humanoid/iron".to_owned(), None)];
+        let atlas = |_: &str| Some([0.0, 0.0, 1.0, 1.0]);
+        let draw = |enchanted: bool, stack_trim: bool, store_trim: bool, baby: bool| {
+            let (mut mob, data) = humanoid_zombie();
+            if baby {
+                mob.extra.age = -1;
+            }
+            assert_eq!(mob.is_baby(), baby);
+            let mut kind = (*mob.kind).clone();
+            kind.layers
+                .insert("zombie#helmet".into(), kind.model.clone());
+            mob.kind = std::sync::Arc::new(kind);
+            let mut helmet = crate::items::ItemStack::new("minecraft:iron_helmet", 1);
+            if stack_trim {
+                helmet.data_mut().trim = Some(("minecraft:gold".into(), "minecraft:coast".into()));
+            }
+            mob.extra.equipment.set(HEAD, Some(helmet));
+            if enchanted {
+                let protection = vec![("minecraft:protection".into(), 1)];
+                crate::mobs::gear::set(&mut mob, crate::mobs::gear::HEAD, protection);
+            }
+            if store_trim {
+                crate::mobs::gear::set_trim(
+                    &mut mob,
+                    crate::mobs::gear::HEAD,
+                    Some(("minecraft:gold".into(), "minecraft:coast".into())),
+                );
+            }
+            // As `worn_equipment_layers` resolves it: a baby's piece has
+            // no trim layer, whatever the stack or store carries.
+            let trimmed = (stack_trim || store_trim) && !baby;
+            let worn = WornArmor {
+                armor: std::array::from_fn(|i| {
+                    (i == 0).then_some(WornPiece {
+                        layers: &iron[..],
+                        trim: trimmed.then(|| "horizon/trim/test".to_owned()),
+                    })
+                }),
+                body: None,
+            };
+            let mut out = Vec::new();
+            render_with_hidden(
+                &mob,
+                0.5,
+                glam::DVec3::ZERO,
+                &atlas,
+                0xf0f0,
+                &data,
+                &worn,
+                &[],
+                Default::default(),
+                None,
+                &mut out,
+            );
+            out
+        };
+        // The bare body: one draw of the helmet model per armour layer.
+        let (bare_mob, bare_data) = humanoid_zombie();
+        let mut bare = Vec::new();
+        render_with_hidden(
+            &bare_mob,
+            0.5,
+            glam::DVec3::ZERO,
+            &atlas,
+            0xf0f0,
+            &bare_data,
+            &Default::default(),
+            &[],
+            Default::default(),
+            None,
+            &mut bare,
+        );
+        let whole = bare.len();
+        assert!(whole > 0);
+        let glints = |v: &[Vertex]| v.iter().all(|v| v.layer == ARMOR_GLINT);
+        let unglinted = |v: &[Vertex]| v.iter().all(|v| v.layer == 0);
+        // Enchanted and trimmed, the trim on the stack or only in the gear
+        // store: the base layer is plain, the trim glints.
+        for (stack_trim, store_trim) in [(true, false), (false, true)] {
+            let trimmed = draw(true, stack_trim, store_trim, false);
+            assert_eq!(trimmed.len(), 3 * whole, "the body, the helmet, its trim");
+            assert!(unglinted(&trimmed[whole..2 * whole]));
+            assert!(glints(&trimmed[2 * whole..]));
+        }
+        // A baby in the same trimmed, enchanted gear: no trim layer is
+        // drawn, and the base layer glints (`hasTrim` is false for
+        // `humanoid_baby`).
+        for (stack_trim, store_trim) in [(true, false), (false, true)] {
+            let baby = draw(true, stack_trim, store_trim, true);
+            assert_eq!(baby.len(), 2 * whole, "the body and the helmet");
+            assert!(glints(&baby[whole..]));
+        }
+        // Enchanted and untrimmed: the base layer glints.
+        let plain = draw(true, false, false, false);
+        assert_eq!(plain.len(), 2 * whole, "the body and the helmet");
+        assert!(glints(&plain[whole..]));
+        // Unenchanted: neither layer glints, trimmed or not.
+        let dull_trimmed = draw(false, false, true, false);
+        assert_eq!(dull_trimmed.len(), 3 * whole);
+        assert!(unglinted(&dull_trimmed[whole..]));
+        let dull = draw(false, false, false, false);
+        assert_eq!(dull.len(), 2 * whole);
+        assert!(unglinted(&dull[whole..]));
     }
 
     #[test]
