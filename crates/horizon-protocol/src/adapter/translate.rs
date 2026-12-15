@@ -367,6 +367,9 @@ pub fn clientbound(
                     v1_21_1::boats::metadata(session, d);
                     v1_21_1::entity_data(session, d);
                 }
+                if session.version.at_most(ServerVersion::V1_21_3) {
+                    v1_21_3::entity_data(session, d);
+                }
                 if session.version.at_most(ServerVersion::V1_21_4) {
                     v1_21_4::entity_data(session, d);
                 }

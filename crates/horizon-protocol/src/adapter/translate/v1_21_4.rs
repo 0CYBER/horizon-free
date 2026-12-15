@@ -224,8 +224,15 @@ pub(super) fn entity_data(session: &Session, data: &mut play::SetEntityData) {
     };
     let mut saddle = None;
     let mut display_changed = false;
-    data.values.retain_mut(|(index, _ser, value)| {
+    data.values.retain_mut(|(index, ser, value)| {
         match (kind, *index) {
+            // A mooshroom's variant was its name until 1.21.5 made it an int.
+            (entity::MOOSHROOM, 17) => {
+                if let Value::String(name) = value {
+                    *ser = serializer::INT;
+                    *value = Value::Int(i32::from(name.as_str() == "brown"));
+                }
+            }
             (entity::PIG, 17) | (entity::STRIDER, 19) => {
                 if let Value::Bool(saddled) = value {
                     saddle = Some(*saddled);
@@ -651,6 +658,24 @@ mod tests {
             assert_eq!(
                 p.values,
                 [(11, serializer::OPTIONAL_BLOCK_STATE, Value::Id(expected))]
+            );
+        }
+    }
+
+    #[test]
+    fn a_mooshrooms_string_variant_becomes_its_int() {
+        let session = Session::new(ServerVersion::V1_21_4);
+        session.kinds.lock().unwrap().insert(42, entity::MOOSHROOM);
+        for (name, expected) in [("red", 0), ("brown", 1)] {
+            let mut p = play::SetEntityData {
+                id: 42,
+                values: vec![(17, serializer::STRING, Value::String(name.into()))],
+            };
+            entity_data(&session, &mut p);
+            assert_eq!(
+                p.values,
+                [(17, serializer::INT, Value::Int(expected))],
+                "{name}"
             );
         }
     }
