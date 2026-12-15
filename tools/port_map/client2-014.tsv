@@ -119,7 +119,7 @@ RecoverWorldDataScreen.buildInfo	port	crates/horizon-client/src/title.rs::recove
 RecoverWorldDataScreen.collectIssue	port	crates/horizon-client/src/title.rs::recover_issues	the level.dat and level.dat_old issues the screen and the restore both read (save::level_dat_issue)
 RecoverWorldDataScreen.repositionElements	port	crates/horizon-client/src/title.rs::recover_buttons_top	the column of title, message, issues, the restore row and Back, 8 apart, centred; the widgets themselves are built in Title::buttons
 RecoverWorldDataScreen.getNarrationMessage	port	crates/horizon-client/src/title.rs::Title::narration	Mode::Recover: recover_world.title then recover_world.message with the folder name
-Screen.extractRenderStateWithTooltipAndSubtitles	port	crates/horizon-client/src/game.rs::Game::hud_layers	draws the current screen's layer and tooltips; unsure about subtitles
+Screen.extractRenderStateWithTooltipAndSubtitles	port	crates/horizon-client/src/game/interface/hud.rs::Game::hud_layers	draws the current screen's layer and tooltips; unsure about subtitles
 Screen.setInitialFocus	skip:ui		keyboard focus starts on the first widget; Horizon draws its own focus
 Screen.isInputCaptured	port	crates/horizon-client/src/title.rs::Title::has_caret_field	gap: minor: only the title screen's text fields
 Screen.addWidget	skip:ui		widget list plumbing; Horizon draws each screen from its own state
