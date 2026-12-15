@@ -1,0 +1,3 @@
+ids = ["method:WorldgenHost::state_property"]
+why = "Worldgen hooks such as BlockPart::rotate can now read the spelled-out current value of a block state property via WorldgenHost::state_property (BlockState.getValue) instead of probing values with state_with_property."
+migrate = "Additive; WorldgenHost::state_property defaults to None for custom WorldgenHost implementations."

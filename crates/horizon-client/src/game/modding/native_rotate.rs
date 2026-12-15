@@ -136,25 +136,21 @@ mod tests {
         crate::game::native_hooks::with_property(registry, default, "facing", facing).unwrap()
     }
 
-    #[test]
-    #[ignore = "daily"]
-    fn a_part_turns_its_block_as_a_template_places_it() {
+    fn with_published_parts(
+        mods: Mods,
+        f: impl FnOnce(&mut crate::game::Game, &'static BlockRegistry, &Arc<Index>),
+    ) {
         let _publishing = native_worldgen_parts::PUBLISHING
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let mods: Mods = vec![ModEntry::new("turns", Box::new(Turns))].into();
         crate::game::api_values::install_parts(&mods).unwrap();
         mod_platform::testing::with_mods(mods, || {
             with_game(|game| {
                 let registry = game.pack.assets.registry;
-                let transforms = game.state_transforms().unwrap();
                 // A server resolves its parts against its tags and publishes them.
                 game.options.dedicated = Some(Vec::new());
                 game.resolve_parts().unwrap();
                 let index = native_worldgen_parts::index().unwrap();
-                *OTHER.lock().unwrap_or_else(PoisonError::into_inner) = index
-                    .to_api(registry.default_state("minecraft:stone").unwrap())
-                    .ok();
                 let root = std::env::temp_dir().join("horizon-rotate-no-settings");
                 let load = LoadContext::new(
                     DataLoadOrigin::ServerDataLoad,
@@ -164,39 +160,112 @@ mod tests {
                 horizon_world::native_worldgen_hooks::publish_context(Arc::new(
                     load.worldgen_context([]),
                 ));
-                // `/place template … clockwise_90 left_right`: LEFT_RIGHT turns north to south,
-                // then a clockwise quarter turn makes it west.
-                let place = |name: &str| {
-                    let mirrored =
-                        transforms.mirror(facing(registry, name, "north"), Mirror::LeftRight);
-                    let table = transforms.rotate(mirrored, Rotation::Clockwise90);
-                    (
-                        rotate(mirrored, [4, 64, 2], Rotation::Clockwise90, table),
-                        table,
-                    )
-                };
-                let (blast, table) = place("minecraft:blast_furnace");
-                assert_eq!(blast, facing(registry, "minecraft:blast_furnace", "west"));
-                assert_eq!(blast, table);
-                let (furnace, _) = place("minecraft:furnace");
-                assert_eq!(furnace, facing(registry, "minecraft:furnace", "north"));
-                let asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                let south = index
-                    .to_api(facing(registry, "minecraft:furnace", "south"))
-                    .unwrap();
-                assert_eq!(asked, [south]);
-                // A state of another block, and a panicking part, keep the game's state.
-                let (smoker, table) = place("minecraft:smoker");
-                assert_eq!(
-                    (smoker, table),
-                    (table, facing(registry, "minecraft:smoker", "west"))
-                );
-                let (lectern, table) = place("minecraft:lectern");
-                assert_eq!(
-                    (lectern, table),
-                    (table, facing(registry, "minecraft:lectern", "west"))
-                );
+                f(game, registry, &index);
             });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_part_turns_its_block_as_a_template_places_it() {
+        let mods: Mods = vec![ModEntry::new("turns", Box::new(Turns))].into();
+        with_published_parts(mods, |game, registry, index| {
+            let transforms = game.state_transforms().unwrap();
+            *OTHER.lock().unwrap_or_else(PoisonError::into_inner) = index
+                .to_api(registry.default_state("minecraft:stone").unwrap())
+                .ok();
+            // `/place template … clockwise_90 left_right`: LEFT_RIGHT turns north to south,
+            // then a clockwise quarter turn makes it west.
+            let place = |name: &str| {
+                let mirrored =
+                    transforms.mirror(facing(registry, name, "north"), Mirror::LeftRight);
+                let table = transforms.rotate(mirrored, Rotation::Clockwise90);
+                (
+                    rotate(mirrored, [4, 64, 2], Rotation::Clockwise90, table),
+                    table,
+                )
+            };
+            let (blast, table) = place("minecraft:blast_furnace");
+            assert_eq!(blast, facing(registry, "minecraft:blast_furnace", "west"));
+            assert_eq!(blast, table);
+            let (furnace, _) = place("minecraft:furnace");
+            assert_eq!(furnace, facing(registry, "minecraft:furnace", "north"));
+            let asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let south = index
+                .to_api(facing(registry, "minecraft:furnace", "south"))
+                .unwrap();
+            assert_eq!(asked, [south]);
+            // A state of another block, and a panicking part, keep the game's state.
+            let (smoker, table) = place("minecraft:smoker");
+            assert_eq!(
+                (smoker, table),
+                (table, facing(registry, "minecraft:smoker", "west"))
+            );
+            let (lectern, table) = place("minecraft:lectern");
+            assert_eq!(
+                (lectern, table),
+                (table, facing(registry, "minecraft:lectern", "west"))
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_part_reads_the_property_it_turns() {
+        static READ_FACING: Mutex<Option<String>> = Mutex::new(None);
+        static READ_MISSING: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+        struct TurnDispenser;
+        #[mod_api::horizon_part]
+        impl BlockPart for TurnDispenser {
+            fn rotate(&self, context: &dyn WorldgenHost, event: &mut RotateEvent<'_>) {
+                let current = context.state_property(event.state, "facing");
+                *READ_FACING.lock().unwrap_or_else(PoisonError::into_inner) = current.clone();
+                *READ_MISSING.lock().unwrap_or_else(PoisonError::into_inner) =
+                    Some(context.state_property(event.state, "not_a_property"));
+                let next = match (current.as_deref(), event.rotation) {
+                    (Some("north"), StructureRotation::Clockwise90) => "east",
+                    (Some("east"), StructureRotation::Clockwise90) => "south",
+                    (Some("south"), StructureRotation::Clockwise90) => "west",
+                    (Some("west"), StructureRotation::Clockwise90) => "north",
+                    _ => return,
+                };
+                *event.rotated = context
+                    .state_with_property(event.state, "facing", next)
+                    .unwrap();
+            }
+        }
+        struct DispenserMod;
+        #[mod_api::__subscriptions]
+        impl Hooks for DispenserMod {
+            fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+                let dispenser = r.block_key("minecraft:dispenser");
+                r.block_part(dispenser, TurnDispenser);
+            }
+        }
+
+        let mods: Mods = vec![ModEntry::new("turn_dispenser", Box::new(DispenserMod))].into();
+        with_published_parts(mods, |game, registry, _| {
+            let transforms = game.state_transforms().unwrap();
+            let mirrored = transforms.mirror(
+                facing(registry, "minecraft:dispenser", "north"),
+                Mirror::LeftRight,
+            );
+            let table = transforms.rotate(mirrored, Rotation::Clockwise90);
+            let placed = rotate(mirrored, [4, 64, 2], Rotation::Clockwise90, table);
+            assert_eq!(placed, facing(registry, "minecraft:dispenser", "west"));
+            assert_eq!(placed, table);
+            assert_eq!(
+                READ_FACING
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_deref(),
+                Some("south")
+            );
+            assert_eq!(
+                *READ_MISSING.lock().unwrap_or_else(PoisonError::into_inner),
+                Some(None)
+            );
         });
     }
 }

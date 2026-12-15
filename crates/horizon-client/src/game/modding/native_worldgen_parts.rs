@@ -43,8 +43,8 @@ fn published() -> Option<Published> {
 }
 
 /// Runs `f` with the server's worldgen context as a mod reads it: its registries, settings,
-/// `state_with_property` and `block_in_tag`, which answer None before the server published its
-/// index and tags. None before a server published its context.
+/// `state_with_property`, `state_property` and `block_in_tag`, which answer None before the
+/// server published its index and tags. None before a server published its context.
 pub(in crate::game) fn with_host<R>(
     f: impl FnOnce(&mod_api::OwningWorldgen<'_>) -> R,
 ) -> Option<R> {
@@ -58,12 +58,18 @@ pub(in crate::game) fn with_host<R>(
         let set = super::native_hooks::with_property(registry, engine, key, value)?;
         index.to_api(set).ok()
     };
+    let state_property = |state: mod_api::BlockState, key: &str| {
+        let (index, registry, _) = published.as_ref()?;
+        let engine = index.to_engine(state).ok()?;
+        super::native_hooks::state_property(registry, engine, key).map(str::to_owned)
+    };
     let block_in_tag = |block: BlockKey, tag: &str| block_in_tag(block, tag);
     Some(f(&mod_api::OwningWorldgen::new(
         &registries,
         &setting,
         &state_with_property,
     )
+    .with_state_property(&state_property)
     .with_block_in_tag(&block_in_tag)))
 }
 

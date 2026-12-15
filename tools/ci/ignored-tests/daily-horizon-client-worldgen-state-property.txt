@@ -1,0 +1,1 @@
+horizon-client game::native_rotate::tests::a_part_reads_the_property_it_turns lib daily resources
