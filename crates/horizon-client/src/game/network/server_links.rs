@@ -382,7 +382,9 @@ impl Game<'_> {
     pub(super) fn draw_confirm_link(&mut self, batch: &mut HudBatch) {
         let atlas = &self.gui.atlas;
         let (w, h) = (batch.width, batch.height);
-        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, true);
+        // In a world, the translucent in-world texture; over the title, the
+        // menu background the options screen behind this one draws.
+        ui::menu_background(batch, atlas, 0.0, 0.0, w, h, self.player.is_some());
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         let url = self.links_ui.confirm.clone().unwrap_or_default();
         let trusted = self.links_ui.trusted;

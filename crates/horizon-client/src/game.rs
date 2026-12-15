@@ -5346,10 +5346,11 @@ impl Game<'_> {
         self.regions.prof.add(region_profile::Step::Late, after_lan);
         Ok(())
     }
-    /// The title remains the no-level sentinel while debug options covers it.
+    /// The title remains the no-level sentinel while a screen of the game's own
+    /// covers it: debug options, or a link confirmation asked from the options.
     /// Only UI dispatch ignores it; world loading and simulation still see it.
     fn title_input_active(&self) -> bool {
-        self.title.is_some() && self.screen != Screen::DebugOptions
+        self.title.is_some() && !matches!(self.screen, Screen::DebugOptions | Screen::ConfirmLink)
     }
     fn gui_metrics(size: [u32; 2], inputs: horizon_client_render::hud::GuiScale) -> GuiMetrics {
         let gui =
@@ -5480,6 +5481,22 @@ impl Game<'_> {
             let drawn = self.draw_screen_with_pre_hook(batch);
             if drawn {
                 self.draw_debug_options(batch);
+            }
+            self.draw_screen_with_post_hook(batch);
+            self.draw_toasts(batch, false);
+            self.draw_tutorial_toasts(batch, false);
+            self.draw_pack_toasts(batch, false);
+            self.draw_music_toast(batch, false);
+            return;
+        }
+        // A link confirmation asked from Options over the title (the Mods
+        // screen's Homepage, Issues and License links, Accessibility Help and
+        // Browse Mods' Open project page) replaces the title for the frame,
+        // with its own render hooks and then the toasts as over the title (#23695).
+        if !dialog && self.screen == Screen::ConfirmLink && self.title.is_some() {
+            let drawn = self.draw_screen_with_pre_hook(batch);
+            if drawn {
+                self.draw_confirm_link(batch);
             }
             self.draw_screen_with_post_hook(batch);
             self.draw_toasts(batch, false);

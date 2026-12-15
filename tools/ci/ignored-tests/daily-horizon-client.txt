@@ -34,6 +34,9 @@ horizon-client game::commands::tp_motion::tp_motion_tests::a_teleport_wakes_a_sl
 horizon-client game::commands::tp_motion::tp_motion_tests::a_waking_teleport_tells_the_mods_where_it_put_the_player lib daily game-boot
 horizon-client game::commands::world_cmds::allay_owner_damage_tests::allay_owner_adapters_compare_the_actual_player_uuid lib daily game-boot
 horizon-client game::commands::world_cmds::swing_command_tests::a_second_swing_inside_a_mobs_first_half_is_refused lib daily resources
+horizon-client game::confirm_link_title_tests::a_title_confirmation_click_answers_it_and_returns_to_options lib daily resources
+horizon-client game::confirm_link_title_tests::escape_answers_the_title_confirmation_back_to_options lib daily resources
+horizon-client game::confirm_link_title_tests::the_title_confirmation_draws_its_buttons_instead_of_the_titles lib daily resources
 horizon-client game::container_loot::tests::commands_clone_and_structures lib daily child-process
 horizon-client game::container_loot::tests::player_and_world_triggers lib daily child-process
 horizon-client game::container_loot::tests::random_selection_streams lib daily resources
