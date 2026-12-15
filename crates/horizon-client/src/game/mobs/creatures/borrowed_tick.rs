@@ -231,7 +231,10 @@ impl Game<'_> {
                     Some(world_items!(self)),
                     Some(&self.pack.block_registries),
                     &self.damage_hooks,
-                );
+                )
+                .with_attributes(&self.motion.attributes)
+                .with_epoch(self.native_lifecycle.epoch())
+                .with_entity_attachments(&self.entity_attachments);
                 let path_changes = horizon_client::mobs::collision_changes(&base, &path_writes);
                 laps.lap("creature_prepare");
                 let mut cached_difficulty: Option<((i32, i32), spawning::LocalDifficulty)> = None;

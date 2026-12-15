@@ -1782,7 +1782,7 @@ fn apply_entity_write(
                     id,
                     duration,
                     amplifier: i32::from(amplifier),
-                    registry_index: None,
+                    registry_index: mod_api::__private::effect_index(effect),
                     show_icon: true,
                     pass_slot: None,
                 });

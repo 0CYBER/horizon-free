@@ -1109,7 +1109,14 @@ impl Dragon {
             position: [self.position.x, self.position.y, self.position.z],
             view: [view.x, view.y, view.z],
         };
-        if level.incoming_canceled(hurting, victim, &mut container) {
+        let max_health = level
+            .attributes()
+            .map_or(MAX_HEALTH, |catalog| self.max_health(catalog));
+        if level
+            .reborrow()
+            .with_victim(self.living_body(max_health))
+            .incoming_canceled(hurting, victim, &mut container)
+        {
             return Hurt::Landed { full: false };
         }
         damage = container.new_damage();
@@ -1154,7 +1161,10 @@ impl Dragon {
         // nothing reduces the hit before Pre.
         let hurting = horizon_client::health::Hurting::Dragon(self.id as i32, source);
         container.enter_pre(dealt);
-        level.damage_pre(hurting, &mut container);
+        level
+            .reborrow()
+            .with_victim(self.living_body(max_health))
+            .damage_pre(hurting, &mut container);
         dealt = container.capture_inflicted();
         self.health -= dealt;
         container.record_health_damage(dealt);
@@ -1189,7 +1199,10 @@ impl Dragon {
         // The last of `LivingEntity.hurtServer` (`reallyHurt`'s `super.hurtServer`):
         // `LivingDamageEvent.Post`, health taken or not.
         let hurting = horizon_client::health::Hurting::Dragon(self.id as i32, source);
-        level.damage_post(hurting, &container);
+        level
+            .reborrow()
+            .with_victim(self.living_body(max_health))
+            .damage_post(hurting, &container);
         if self.phase.sitting() {
             self.sitting_damage += before - self.health.max(0.0);
             if self.sitting_damage > 0.25 * MAX_HEALTH {
@@ -1202,6 +1215,17 @@ impl Dragon {
             }
         }
         Hurt::Landed { full }
+    }
+    fn living_body(&self, max_health: f32) -> horizon_client::health::LivingBody<'_> {
+        horizon_client::health::LivingBody::Dragon(horizon_client::health::SimpleBody {
+            entity_id: self.id as i32,
+            health: self.health,
+            max_health,
+            no_ai: self.no_ai,
+            live: &self.live,
+            equipment: &self.equipment,
+            attachments: None,
+        })
     }
     /// `EnderDragon.knockback`: `LivingEntity.knockback` only when the phase
     /// is not sitting. `(xd, zd)` points at the hit (`dealDefaultKnockback`:

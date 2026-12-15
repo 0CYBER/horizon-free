@@ -288,6 +288,9 @@ macro_rules! host_attachment_store {
             fn queue_sync(&mut self, holder: Holder, namespace: &str, name: &str) -> AttachmentResult<()> {
                 self.attachments().queue_sync(holder, namespace, name)
             }
+            fn read_only(&mut self, holder: Holder) -> bool {
+                self.attachments().read_only(holder)
+            }
         }
     )+ };
 }
@@ -296,7 +299,8 @@ host_attachment_store!(
     ServerHost,
     ClientHost,
     LevelRandomHost,
-    LevelWriteHost
+    LevelWriteHost,
+    HitHost
 );
 
 macro_rules! level_random_draws {
@@ -313,4 +317,4 @@ macro_rules! level_random_draws {
         }
     )+ };
 }
-level_random_draws!(LevelRandomHost, LevelWriteHost);
+level_random_draws!(LevelRandomHost, LevelWriteHost, HitHost);

@@ -1730,6 +1730,11 @@ impl SweptEntity {
 
 /// Access vanilla's `Level.random`, so draws come in vanilla's order.
 pub trait LevelRandomHost: LevelHost {
+    // hidden: native dispatch bridge for damage callbacks; mods use `level.hit()`.
+    #[doc(hidden)]
+    fn hit_host(&self) -> Option<&dyn HitHost> {
+        None
+    }
     /// Whether this is a client's prediction level. Only a server owns
     /// attachments and exposes the level random stream.
     fn is_client_side(&self) -> bool {
@@ -1754,6 +1759,166 @@ pub trait LevelRandomHost: LevelHost {
     /// False on a non-authoritative level.
     fn set_random(&mut self, _random: LegacyRandom) -> bool {
         unimplemented!("LevelRandomHost::set_random")
+    }
+}
+
+impl dyn LevelRandomHost + '_ {
+    /// Live hit views during native damage callbacks. Unavailable on guest hosts.
+    pub fn hit(&self) -> Option<&dyn HitHost> {
+        self.hit_host()
+    }
+}
+
+/// Which party of a hit a [`LivingView`] reads.
+// hidden: internal selector between `HitHost::victim` and `HitHost::causing`.
+// no wire: native-only internal selector behind LivingView.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// exhaustive: internal hidden two-party selector (victim or causing)
+pub enum LivingParty {
+    Victim,
+    Causing,
+}
+
+/// Read-only live reads behind [`LivingView`], implemented by the hit's level host.
+// hidden: native-only backing trait for `LivingView`; mods call `LivingView` methods directly.
+#[doc(hidden)]
+pub trait LivingReads {
+    fn living_view_entity(&self, party: LivingParty) -> crate::EntityRef;
+    fn living_view_id(&self, party: LivingParty) -> u32;
+    fn living_view_kind(&self, party: LivingParty) -> Option<crate::EntityTypeKey>;
+    fn living_view_holder(&self, party: LivingParty) -> crate::Holder;
+    fn living_view_health(&self, party: LivingParty) -> Option<f32>;
+    fn living_view_absorption(&self, party: LivingParty) -> Option<f32>;
+    fn living_view_max_health(&self, party: LivingParty) -> Option<f32>;
+    fn living_view_effect(
+        &self,
+        party: LivingParty,
+        effect: crate::EffectKey,
+    ) -> Option<crate::ActiveEffect>;
+    fn living_view_effects(&self, party: LivingParty) -> Option<Vec<crate::ActiveEffect>>;
+    fn living_view_potion_affected(&self, party: LivingParty, effect: crate::EffectKey) -> bool;
+    fn living_view_attribute_value(&self, party: LivingParty, id: &str) -> Option<f64>;
+    fn living_view_with_hand_item(
+        &self,
+        party: LivingParty,
+        hand: crate::Hand,
+        read: &mut dyn FnMut(Option<&crate::ItemStack>),
+    );
+    fn living_view_no_ai(&self, party: LivingParty) -> Option<bool>;
+}
+
+/// A read-only view over a live living entity lent by a damage hook ([`HitHost::victim`],
+/// [`HitHost::causing`]). Holds no copy: every read dereferences the entity's live storage, and
+/// `&self` everywhere guarantees nothing mutates it while the view exists.
+// no wire: native-only borrowed live view over a hit's entity storage.
+#[derive(Clone, Copy)]
+// exhaustive: its fields are private, so mods cannot build or destructure it
+pub struct LivingView<'a> {
+    reads: &'a dyn LivingReads,
+    party: LivingParty,
+}
+
+impl<'a> LivingView<'a> {
+    /// Construct a view for the game's hit host.
+    // hidden: a game-side helper, not part of the mod surface.
+    #[doc(hidden)]
+    pub fn new(reads: &'a dyn LivingReads, party: LivingParty) -> Self {
+        Self { reads, party }
+    }
+    /// The viewed entity's [`EntityRef`], mirroring [`LivingRef::entity`].
+    pub fn entity(&self) -> crate::EntityRef {
+        self.reads.living_view_entity(self.party)
+    }
+    /// The viewed entity's network id, mirroring [`LivingRef::id`] (`Entity.getId`).
+    pub fn id(&self) -> u32 {
+        self.reads.living_view_id(self.party)
+    }
+    /// The viewed entity's type key, mirroring [`EntityRef::kind`] (`Entity.getType`).
+    pub fn kind(&self) -> Option<crate::EntityTypeKey> {
+        self.reads.living_view_kind(self.party)
+    }
+    /// The attachment [`Holder`] for this entity (`Holder::Entity(id)` or `Holder::Player(uuid)`
+    /// for the acting player), readable read-only through the hit's host.
+    pub fn holder(&self) -> crate::Holder {
+        self.reads.living_view_holder(self.party)
+    }
+    /// The entity's current health, mirroring [`LivingRef::health`] (`LivingEntity.getHealth`).
+    pub fn health(&self) -> Option<f32> {
+        self.reads.living_view_health(self.party)
+    }
+    /// The entity's absorption amount, mirroring [`LivingRef::absorption`]
+    /// (`LivingEntity.getAbsorptionAmount`).
+    pub fn absorption(&self) -> Option<f32> {
+        self.reads.living_view_absorption(self.party)
+    }
+    /// The entity's maximum health, mirroring [`LivingRef::max_health`]
+    /// (`LivingEntity.getMaxHealth`).
+    pub fn max_health(&self) -> Option<f32> {
+        self.reads.living_view_max_health(self.party)
+    }
+    /// The entity's instance of `effect`, mirroring [`LivingRef::effect`]
+    /// (`LivingEntity.getEffect`).
+    pub fn effect(&self, effect: crate::EffectKey) -> Option<crate::ActiveEffect> {
+        self.reads.living_view_effect(self.party, effect)
+    }
+    /// The entity's active effects, mirroring [`LivingRef::effects`]
+    /// (`LivingEntity.getActiveEffects`).
+    pub fn effects(&self) -> Option<Vec<crate::ActiveEffect>> {
+        self.reads.living_view_effects(self.party)
+    }
+    /// Whether the entity has `effect`, mirroring [`LivingRef::potion_affected`]
+    /// (`LivingEntity.hasEffect`).
+    pub fn potion_affected(&self, effect: crate::EffectKey) -> bool {
+        self.reads.living_view_potion_affected(self.party, effect)
+    }
+    /// The effective value of attribute `id`, mirroring [`LivingRef::attribute_value`]
+    /// (`LivingEntity.getAttributeValue`).
+    pub fn attribute_value(&self, id: &str) -> Option<f64> {
+        self.reads.living_view_attribute_value(self.party, id)
+    }
+    /// Inspect the stack in `hand` without mutating it, mirroring [`LivingRef::hand_item`]
+    /// (`LivingEntity.getItemInHand`).
+    pub fn with_hand_item<R>(
+        &self,
+        hand: crate::Hand,
+        read: impl FnOnce(Option<&crate::ItemStack>) -> R,
+    ) -> R {
+        let mut read = Some(read);
+        let mut out = None;
+        self.reads
+            .living_view_with_hand_item(self.party, hand, &mut |stack| {
+                if let Some(f) = read.take() {
+                    out = Some(f(stack));
+                }
+            });
+        match out {
+            Some(value) => value,
+            None => (read.expect("living_view_with_hand_item called closure"))(None),
+        }
+    }
+    /// Whether a mob's AI is disabled, mirroring [`MobRef::no_ai`] (`Mob.isNoAi`).
+    /// `None` for non-mobs.
+    pub fn no_ai(&self) -> Option<bool> {
+        self.reads.living_view_no_ai(self.party)
+    }
+}
+
+/// The level a damage hit lands in, lending read-only live views of the victim and causing entity
+/// ([`HitHost::victim`], [`HitHost::causing`]) and read-only access to their attachments.
+pub trait HitHost: LevelRandomHost {
+    /// A read-only live view of the entity the hit lands on (`LivingIncomingDamageEvent.getEntity`).
+    ///
+    /// Not on wasm: borrows live entity storage directly for native damage listeners.
+    fn victim(&self) -> Option<LivingView<'_>> {
+        None
+    }
+    /// A read-only live view of the entity that caused the hit (`DamageSource.getEntity`),
+    /// when the source names a causing entity whose live body is lent to the hit.
+    ///
+    /// Not on wasm: borrows live entity storage directly for native damage listeners.
+    fn causing(&self) -> Option<LivingView<'_>> {
+        None
     }
 }
 

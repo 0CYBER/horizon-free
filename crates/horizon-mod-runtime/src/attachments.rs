@@ -117,6 +117,9 @@ pub enum AttachmentError {
     /// falling, rocket, trident, spawner, cloud, cushion, knot, player, hook,
     /// dragonpart.
     UnsupportedHolder(&'static str),
+    /// The holder is lent read-only (for example a hit's victim or causing entity);
+    /// reads succeed, while writes and default insertion are refused without running callbacks.
+    ReadOnlyHolder,
 }
 
 /// NBT key reserved for server-owned attachment maps.
@@ -164,6 +167,12 @@ pub trait AttachmentHost {
         holder: Holder,
         access: AttachmentAccess,
     ) -> Result<&mut Attachments, AttachmentError>;
+    /// A read-only borrow of `holder`'s map, for holders lent only for inspection (such as a
+    /// hit's victim or causing entity). Default `None`.
+    fn read_only_attachments(&self, holder: Holder) -> Option<&Attachments> {
+        let _ = holder;
+        None
+    }
 }
 
 /// A value of a mod's own type, as the holder keeps it: shared, so a copy of the holder's map
@@ -251,15 +260,27 @@ pub trait AttachmentStore {
         namespace: &str,
         name: &str,
     ) -> Result<(), AttachmentError>;
+    /// Whether `holder` is lent read-only: reads succeed without caching decoded values, while
+    /// writes refuse with [`AttachmentError::ReadOnlyHolder`].
+    fn read_only(&mut self, holder: Holder) -> bool {
+        let _ = holder;
+        false
+    }
 }
 
 impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
+    fn read_only(&mut self, holder: Holder) -> bool {
+        self.read_only_attachments(holder).is_some()
+    }
     fn holds(
         &mut self,
         holder: Holder,
         namespace: &str,
         name: &str,
     ) -> Result<bool, AttachmentError> {
+        if let Some(map) = self.read_only_attachments(holder) {
+            return Ok(Attachments::holds(map, namespace, name));
+        }
         Ok(Attachments::holds(
             self.attachments(holder, AttachmentAccess::Existing)?,
             namespace,
@@ -272,6 +293,9 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         namespace: &str,
         name: &str,
     ) -> Result<Option<AttachmentValue>, AttachmentError> {
+        if let Some(map) = self.read_only_attachments(holder) {
+            return Attachments::decoded(map, namespace, name);
+        }
         Attachments::decoded(
             self.attachments(holder, AttachmentAccess::Existing)?,
             namespace,
@@ -284,6 +308,9 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         namespace: &str,
         name: &str,
     ) -> Result<Option<Compound>, AttachmentError> {
+        if let Some(map) = self.read_only_attachments(holder) {
+            return Attachments::saved(map, namespace, name);
+        }
         Attachments::saved(
             self.attachments(holder, AttachmentAccess::Existing)?,
             namespace,
@@ -298,6 +325,9 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         value: AttachmentValue,
         form: AttachmentForm,
     ) -> Result<(), AttachmentError> {
+        if self.read_only_attachments(holder).is_some() {
+            return Err(AttachmentError::ReadOnlyHolder);
+        }
         let AttachmentForm {
             encoded,
             policy,
@@ -326,6 +356,9 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         name: &str,
         sync: bool,
     ) -> Result<(), AttachmentError> {
+        if self.read_only_attachments(holder).is_some() {
+            return Err(AttachmentError::ReadOnlyHolder);
+        }
         if matches!(holder, Holder::OriginalPlayer(_)) {
             return Err(AttachmentError::MissingHolder);
         }
@@ -343,6 +376,9 @@ impl<H: AttachmentHost + ?Sized> AttachmentStore for H {
         namespace: &str,
         name: &str,
     ) -> Result<(), AttachmentError> {
+        if self.read_only_attachments(holder).is_some() {
+            return Err(AttachmentError::ReadOnlyHolder);
+        }
         Attachments::queue_sync(
             self.attachments(holder, AttachmentAccess::Existing)?,
             namespace,
@@ -411,6 +447,9 @@ impl<T: Clone + Send + Sync + 'static> AttachmentType<T> {
         if let Some(value) = self.get_existing(store, holder)? {
             return Ok(value);
         }
+        if store.read_only(holder) {
+            return Err(AttachmentError::ReadOnlyHolder);
+        }
         let value = (self.default)();
         if !matches!(holder, Holder::OriginalPlayer(_)) {
             self.keep(store, holder, value.clone(), AttachmentWrite::Default)?;
@@ -443,7 +482,7 @@ impl<T: Clone + Send + Sync + 'static> AttachmentType<T> {
             return Ok(None);
         };
         let value = self.decode(&saved)?;
-        if !matches!(holder, Holder::OriginalPlayer(_)) {
+        if !matches!(holder, Holder::OriginalPlayer(_)) && !store.read_only(holder) {
             self.keep(store, holder, value.clone(), AttachmentWrite::Decoded)?;
         }
         Ok(Some(value))
@@ -469,6 +508,9 @@ impl<T: Clone + Send + Sync + 'static> AttachmentType<T> {
         holder: Holder,
         value: T,
     ) -> Result<(), AttachmentError> {
+        if store.read_only(holder) {
+            return Err(AttachmentError::ReadOnlyHolder);
+        }
         self.validate_policy()?;
         if let Some(old) = store.decoded(holder, self.namespace, self.name)?
             && !old.is::<T>()
@@ -487,6 +529,9 @@ impl<T: Clone + Send + Sync + 'static> AttachmentType<T> {
         if !self.has(store, holder)? {
             return Ok(None);
         }
+        if store.read_only(holder) {
+            return Err(AttachmentError::ReadOnlyHolder);
+        }
         let value = self.get_existing(store, holder);
         store.discard(holder, self.namespace, self.name, self.sync)?;
         value
@@ -499,6 +544,9 @@ impl<T: Clone + Send + Sync + 'static> AttachmentType<T> {
     ) -> Result<(), AttachmentError> {
         self.validate_policy()?;
         if self.sync {
+            if store.read_only(holder) {
+                return Err(AttachmentError::ReadOnlyHolder);
+            }
             store.queue_sync(holder, self.namespace, self.name)?;
         }
         Ok(())
@@ -1885,6 +1933,155 @@ mod tests {
         host.0.take_sync_changes();
         SYNCED.sync_data(&mut host, Holder::Level).unwrap();
         assert_eq!(host.0.take_sync_changes(), [change("synced", Some(4))]);
+    }
+
+    #[test]
+    fn read_only_holder_reads_without_caching_and_refuses_writes_before_callbacks() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static DEFAULTS: AtomicUsize = AtomicUsize::new(0);
+        static ENCODES: AtomicUsize = AtomicUsize::new(0);
+
+        fn count_default() -> i32 {
+            DEFAULTS.fetch_add(1, Ordering::Relaxed);
+            99
+        }
+        fn count_encode(v: &i32) -> Result<Compound, AttachmentError> {
+            ENCODES.fetch_add(1, Ordering::Relaxed);
+            let mut out = Compound::new();
+            out.insert("v".into(), Tag::Int(*v));
+            Ok(out)
+        }
+        fn decode_i32(c: &Compound) -> Result<i32, AttachmentError> {
+            match c.get(&JavaString::from("v")) {
+                Some(Tag::Int(v)) => Ok(*v),
+                _ => Err(AttachmentError::Decode),
+            }
+        }
+
+        const TRACKED: AttachmentType<i32> = AttachmentType {
+            namespace: "ro_test",
+            name: "tracked",
+            default: count_default,
+            codec: Some(AttachmentCodec {
+                encode: count_encode,
+                decode: decode_i32,
+            }),
+            copy_on_death: false,
+            sync: true,
+        };
+        const UNSYNCED: AttachmentType<i32> = AttachmentType {
+            namespace: "ro_test",
+            name: "unsynced",
+            default: count_default,
+            codec: None,
+            copy_on_death: false,
+            sync: false,
+        };
+        const SAVED_ONLY: AttachmentType<i32> = AttachmentType {
+            namespace: "ro_test",
+            name: "saved",
+            default: count_default,
+            codec: Some(AttachmentCodec {
+                encode: count_encode,
+                decode: decode_i32,
+            }),
+            copy_on_death: false,
+            sync: false,
+        };
+
+        struct RoHost {
+            level: Attachments,
+            victim: Attachments,
+            victim_holder: Holder,
+        }
+        impl AttachmentHost for RoHost {
+            fn attachments(
+                &mut self,
+                holder: Holder,
+                _: AttachmentAccess,
+            ) -> Result<&mut Attachments, AttachmentError> {
+                if holder == Holder::Level {
+                    Ok(&mut self.level)
+                } else {
+                    Err(AttachmentError::MissingHolder)
+                }
+            }
+            fn read_only_attachments(&self, holder: Holder) -> Option<&Attachments> {
+                (holder == self.victim_holder).then_some(&self.victim)
+            }
+        }
+
+        let victim_holder = Holder::Entity(77);
+        let mut victim = Attachments::default();
+        TRACKED.set(&mut victim, victim_holder, 42).unwrap();
+        // Save and reload SAVED_ONLY so it is present only in saved (not decoded) form.
+        let mut raw = Attachments::default();
+        SAVED_ONLY.set(&mut raw, victim_holder, 13).unwrap();
+        let saved_nbt = raw.to_nbt();
+        let saved_map = Attachments::from_nbt(saved_nbt);
+        // Merge saved_map's saved compound into victim via save/load round-trip on a separate map.
+        let mut host = RoHost {
+            level: Attachments::default(),
+            victim,
+            victim_holder,
+        };
+
+        DEFAULTS.store(0, Ordering::Relaxed);
+        ENCODES.store(0, Ordering::Relaxed);
+
+        // Reads on decoded value succeed.
+        assert_eq!(TRACKED.has(&mut host, victim_holder), Ok(true));
+        assert_eq!(TRACKED.get_existing(&mut host, victim_holder), Ok(Some(42)));
+        assert_eq!(TRACKED.get(&mut host, victim_holder), Ok(42));
+        assert_eq!(
+            TRACKED.with_decoded(&mut host, victim_holder, |v| v.copied()),
+            Ok(Some(42))
+        );
+
+        // Absent value: has=false, get_existing=None, remove=Ok(None), get=ReadOnlyHolder without default.
+        assert_eq!(UNSYNCED.has(&mut host, victim_holder), Ok(false));
+        assert_eq!(UNSYNCED.get_existing(&mut host, victim_holder), Ok(None));
+        assert_eq!(UNSYNCED.remove(&mut host, victim_holder), Ok(None));
+        assert_eq!(
+            UNSYNCED.get(&mut host, victim_holder),
+            Err(AttachmentError::ReadOnlyHolder)
+        );
+        assert_eq!(UNSYNCED.sync_data(&mut host, victim_holder), Ok(()));
+
+        // Writes on read-only holder refuse with ReadOnlyHolder without calling encode or mutating.
+        assert_eq!(
+            TRACKED.set(&mut host, victim_holder, 100),
+            Err(AttachmentError::ReadOnlyHolder)
+        );
+        assert_eq!(
+            TRACKED.remove(&mut host, victim_holder),
+            Err(AttachmentError::ReadOnlyHolder)
+        );
+        assert_eq!(
+            TRACKED.sync_data(&mut host, victim_holder),
+            Err(AttachmentError::ReadOnlyHolder)
+        );
+        assert_eq!(TRACKED.get_existing(&mut host, victim_holder), Ok(Some(42)));
+        assert_eq!(DEFAULTS.load(Ordering::Relaxed), 0);
+        assert_eq!(ENCODES.load(Ordering::Relaxed), 0);
+
+        // Saved-only value decodes without caching or calling encode.
+        host.victim = saved_map;
+        assert_eq!(SAVED_ONLY.has(&mut host, victim_holder), Ok(true));
+        assert_eq!(
+            SAVED_ONLY.get_existing(&mut host, victim_holder),
+            Ok(Some(13))
+        );
+        assert_eq!(
+            SAVED_ONLY.with_decoded(&mut host, victim_holder, |v| v.copied()),
+            Ok(None)
+        );
+        assert_eq!(ENCODES.load(Ordering::Relaxed), 0);
+
+        // Level holder stays writable.
+        assert_eq!(TRACKED.set(&mut host, Holder::Level, 7), Ok(()));
+        assert_eq!(TRACKED.get_existing(&mut host, Holder::Level), Ok(Some(7)));
     }
 }
 

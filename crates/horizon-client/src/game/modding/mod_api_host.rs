@@ -611,9 +611,124 @@ impl mod_api::AttachmentHost for super::native_hooks::HitLevel<'_> {
         let _ = access;
         self.0.attachments(holder)
     }
+    fn read_only_attachments(&self, holder: mod_api::Holder) -> Option<&mod_api::Attachments> {
+        static EMPTY: std::sync::OnceLock<mod_api::Attachments> = std::sync::OnceLock::new();
+        if self.0.client_side() {
+            return None;
+        }
+        for party in [mod_api::LivingParty::Victim, mod_api::LivingParty::Causing] {
+            if let Some(body) = self.living_party(party)
+                && body.holder() == holder
+            {
+                if let Some(map) = body.attachments() {
+                    return Some(map);
+                }
+                if let mod_api::Holder::Entity(id) = holder {
+                    return Some(
+                        self.0
+                            .entity_attachments()
+                            .and_then(|maps| maps.get(&id))
+                            .unwrap_or_else(|| EMPTY.get_or_init(mod_api::Attachments::default)),
+                    );
+                }
+            }
+        }
+        None
+    }
+}
+
+impl mod_api::LivingReads for super::native_hooks::HitLevel<'_> {
+    fn living_view_entity(&self, party: mod_api::LivingParty) -> mod_api::EntityRef {
+        let id = self.living_view_id(party);
+        let epoch = self.0.epoch().unwrap_or(mod_api::WorldEpoch::new(0));
+        mod_api::EntityRef::new(epoch, id)
+    }
+    fn living_view_id(&self, party: mod_api::LivingParty) -> u32 {
+        self.living_party(party)
+            .map_or(0, |body| body.entity_id() as u32)
+    }
+    fn living_view_kind(&self, party: mod_api::LivingParty) -> Option<mod_api::EntityTypeKey> {
+        let body = self.living_party(party)?;
+        mod_api::__private::resolved_entity_type_key(body.kind_name())
+    }
+    fn living_view_holder(&self, party: mod_api::LivingParty) -> mod_api::Holder {
+        self.living_party(party)
+            .map_or(mod_api::Holder::Entity(0), |body| body.holder())
+    }
+    fn living_view_health(&self, party: mod_api::LivingParty) -> Option<f32> {
+        super::native_living_body::body_health(self.living_party(party)?)
+    }
+    fn living_view_absorption(&self, party: mod_api::LivingParty) -> Option<f32> {
+        super::native_living_body::body_absorption(self.living_party(party)?)
+    }
+    fn living_view_max_health(&self, party: mod_api::LivingParty) -> Option<f32> {
+        super::native_living_body::body_max_health(self.living_party(party)?, self.0.attributes())
+    }
+    fn living_view_effect(
+        &self,
+        party: mod_api::LivingParty,
+        effect: mod_api::EffectKey,
+    ) -> Option<mod_api::ActiveEffect> {
+        super::native_living_body::body_effect(self.living_party(party)?, effect)
+    }
+    fn living_view_effects(
+        &self,
+        party: mod_api::LivingParty,
+    ) -> Option<Vec<mod_api::ActiveEffect>> {
+        super::native_living_body::body_effects(self.living_party(party)?)
+    }
+    fn living_view_potion_affected(
+        &self,
+        party: mod_api::LivingParty,
+        effect: mod_api::EffectKey,
+    ) -> bool {
+        self.living_party(party)
+            .is_some_and(|body| super::native_living_body::body_potion_affected(body, effect))
+    }
+    fn living_view_attribute_value(&self, party: mod_api::LivingParty, id: &str) -> Option<f64> {
+        super::native_living_body::body_attribute(
+            self.living_party(party)?,
+            self.0.attributes(),
+            id,
+            horizon_world::attribute_map::ValueKind::Computed,
+        )
+    }
+    fn living_view_with_hand_item(
+        &self,
+        party: mod_api::LivingParty,
+        hand: mod_api::Hand,
+        read: &mut dyn FnMut(Option<&mod_api::ItemStack>),
+    ) {
+        let stack = self
+            .living_party(party)
+            .and_then(|body| super::native_living_body::body_hand_item(body, hand))
+            .map(|stack| {
+                stack
+                    .try_into_api()
+                    .expect("live hand item converts to API")
+            });
+        read(stack.as_ref());
+    }
+    fn living_view_no_ai(&self, party: mod_api::LivingParty) -> Option<bool> {
+        super::native_living_body::body_no_ai(self.living_party(party)?)
+    }
+}
+
+impl mod_api::HitHost for super::native_hooks::HitLevel<'_> {
+    fn victim(&self) -> Option<mod_api::LivingView<'_>> {
+        self.living_party(mod_api::LivingParty::Victim)
+            .map(|_| mod_api::LivingView::new(self, mod_api::LivingParty::Victim))
+    }
+    fn causing(&self) -> Option<mod_api::LivingView<'_>> {
+        self.living_party(mod_api::LivingParty::Causing)
+            .map(|_| mod_api::LivingView::new(self, mod_api::LivingParty::Causing))
+    }
 }
 
 impl mod_api::LevelRandomHost for super::native_hooks::HitLevel<'_> {
+    fn hit_host(&self) -> Option<&dyn mod_api::HitHost> {
+        Some(self)
+    }
     fn is_client_side(&self) -> bool {
         self.0.client_side()
     }

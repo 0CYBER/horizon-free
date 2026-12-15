@@ -67,6 +67,16 @@ pub trait ServerDamageEnvironment<A: HealthAttributes = EntityAttributes>:
     fn damage_pre(&mut self, _container: &mut DamageContainer) -> Result<(), EnvError<Self>> {
         Ok(())
     }
+    /// `DamageWorld::damage_pre` with live read-only player attributes, health and absorption.
+    fn damage_pre_with_body(
+        &mut self,
+        _attributes: &A,
+        _health: f32,
+        _absorption: f32,
+        container: &mut DamageContainer,
+    ) -> Result<(), EnvError<Self>> {
+        self.damage_pre(container)
+    }
 }
 pub struct ServerPlayerDamage<'a, E, A: HealthAttributes = EntityAttributes> {
     attributes: &'a mut A,
@@ -319,8 +329,16 @@ impl<A: HealthAttributes, E: ServerDamageEnvironment<A>> DamageWorld
             .map_err(ServerDamageError::Environment)
     }
     fn damage_pre(&mut self, container: &mut DamageContainer) -> Result<(), Self::Error> {
+        let health = self
+            .data
+            .get(self.ids.health)
+            .map_err(|id| ServerDamageError::Data(DataError::UnknownId(id)))?;
+        let absorption = self
+            .data
+            .get(self.ids.absorption)
+            .map_err(|id| ServerDamageError::Data(DataError::UnknownId(id)))?;
         self.environment
-            .damage_pre(container)
+            .damage_pre_with_body(self.attributes, health, absorption, container)
             .map_err(ServerDamageError::Environment)
     }
 }

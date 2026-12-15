@@ -1543,11 +1543,43 @@ pub(super) fn death_protection(
 pub(super) struct HitLevel<'a>(
     pub(super) DamageLevel<'a>,
     pub(super) Option<&'a mod_api::SweptEntity>,
+    pub(super) Option<horizon_client::health::LivingBody<'a>>,
+    pub(super) Option<horizon_client::health::LivingBody<'a>>,
 );
 
 impl<'a> HitLevel<'a> {
     pub(in crate::game) fn new(level: DamageLevel<'a>) -> Self {
-        Self(level, None)
+        Self(level, None, None, None)
+    }
+    pub(super) fn for_hit(
+        level: DamageLevel<'a>,
+        mob: Option<&'a horizon_client::mobs::Mob>,
+        causing_id: i32,
+    ) -> Self {
+        let victim = mob
+            .map(horizon_client::health::LivingBody::Mob)
+            .or_else(|| level.victim_body());
+        let causing = if causing_id != 0 {
+            victim
+                .filter(|body| body.entity_id() == causing_id)
+                .or_else(|| {
+                    level
+                        .causing_body()
+                        .filter(|body| body.entity_id() == causing_id)
+                })
+        } else {
+            None
+        };
+        Self(level, None, victim, causing)
+    }
+    pub(in crate::game) fn living_party(
+        &self,
+        party: mod_api::LivingParty,
+    ) -> Option<horizon_client::health::LivingBody<'a>> {
+        match party {
+            mod_api::LivingParty::Victim => self.2,
+            mod_api::LivingParty::Causing => self.3,
+        }
     }
 }
 
@@ -1575,7 +1607,7 @@ pub(super) fn invulnerability_check(
 /// `native_living_incoming_damage` for the damage code: whether it
 /// canceled the hit.
 pub(super) fn incoming_damage(
-    level: DamageLevel<'_>,
+    mut level: DamageLevel<'_>,
     hurting: Hurting<'_>,
     victim: Victim,
     container: &mut DamageContainer,
@@ -1583,6 +1615,10 @@ pub(super) fn incoming_damage(
     if !mod_api::__private::listened(mod_api::HookId::LivingIncomingDamage) {
         return false;
     }
+    let mob = match hurting {
+        Hurting::Mob(mob, _) => Some(mob),
+        _ => None,
+    };
     let (entity, kind, source) = hurt_server_args(hurting, level.attack());
     let mut canceled = false;
     let attack = level.attack();
@@ -1590,7 +1626,7 @@ pub(super) fn incoming_damage(
         return false;
     };
     let mut snapshot = (*container).try_into_api().expect("scalar damage snapshot");
-    HitLevel::new(level).native_living_incoming_damage(
+    HitLevel::for_hit(level.reborrow(), mob, source.causing).native_living_incoming_damage(
         mod_api::__private::LivingIncomingDamageCall {
             entity,
             kind,
@@ -1609,16 +1645,25 @@ pub(super) fn incoming_damage(
 
 /// `native_living_damage_pre` for the damage code.
 pub(super) fn damage_pre(
-    level: DamageLevel<'_>,
+    mut level: DamageLevel<'_>,
     hurting: Hurting<'_>,
     container: &mut DamageContainer,
 ) {
     if !mod_api::__private::listened(mod_api::HookId::LivingDamagePre) {
         return;
     }
+    let mob = match hurting {
+        Hurting::Mob(mob, _) => Some(mob),
+        _ => None,
+    };
     let (entity, kind, source) = hurt_server_args(hurting, level.attack());
     let mut snapshot = (*container).try_into_api().expect("scalar damage snapshot");
-    HitLevel::new(level).native_living_damage_pre(entity, kind, &source, &mut snapshot);
+    HitLevel::for_hit(level.reborrow(), mob, source.causing).native_living_damage_pre(
+        entity,
+        kind,
+        &source,
+        &mut snapshot,
+    );
     *container = snapshot
         .try_into_engine(&())
         .expect("scalar damage snapshot");
@@ -1626,16 +1671,21 @@ pub(super) fn damage_pre(
 
 /// `native_living_damage_post` for the damage code.
 pub(super) fn damage_post(
-    level: DamageLevel<'_>,
+    mut level: DamageLevel<'_>,
     hurting: Hurting<'_>,
     container: &DamageContainer,
 ) {
     if !mod_api::__private::listened(mod_api::HookId::LivingDamagePost) {
         return;
     }
+    let mob = match hurting {
+        Hurting::Mob(mob, _) => Some(mob),
+        _ => None,
+    };
     let (entity, kind, source) = hurt_server_args(hurting, level.attack());
     let snapshot = (*container).try_into_api().expect("scalar damage snapshot");
-    HitLevel::new(level).native_living_damage_post(entity, kind, &source, &snapshot);
+    HitLevel::for_hit(level.reborrow(), mob, source.causing)
+        .native_living_damage_post(entity, kind, &source, &snapshot);
 }
 
 /// `native_living_shield_block` for the damage code. Its one
@@ -1818,7 +1868,7 @@ pub(super) const BLOCK_CONTACT_HOOKS: horizon_client::block_contact::Hooks =
             // keeps the caller's collector and write list as they were (arismoko/horizon#2247's
             // rule: a mod's panic never breaks the model).
             let fired = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                HitLevel(level.reborrow(), Some(swept)).native_entity_inside(
+                HitLevel(level.reborrow(), Some(swept), None, None).native_entity_inside(
                     crate::game::native_hooks::fire::EntityInsideCall {
                         dimension,
                         entity: contact.entity,

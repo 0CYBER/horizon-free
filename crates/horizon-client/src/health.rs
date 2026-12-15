@@ -30,8 +30,10 @@ pub use crate::world::HealthRules;
 mod accepted_hit;
 mod attack;
 mod hit_attempt;
+mod living_body;
 pub use accepted_hit::AcceptedHit;
 pub use attack::{damage_type, melee, mob_source, source_damage_type};
+pub use living_body::{LivingBody, PlayerBody, PlayerHitExtra, SimpleBody};
 /// What `LivingEntity.hurtServer` is about to hurt, for [`DamageHooks::incoming`], or
 /// `LivingEntity.knockback` to push, for [`DamageHooks::knockback`]: the entity and the
 /// hit's source.
@@ -132,6 +134,19 @@ pub struct DamageLevel<'a> {
     /// Which entry of `LivingEntity.knockback` a push in progress came through, for
     /// `living_knockback` ([`Self::through_short_knockback`]).
     knock_entry: mod_api::KnockbackEntry,
+    /// The attribute catalog for computing live entity attributes in `LivingView`.
+    attributes: Option<&'a std::sync::Arc<horizon_world::attributes::entity::Catalog>>,
+    /// The world epoch for constructing `EntityRef` in `LivingView`.
+    epoch: Option<mod_api::WorldEpoch>,
+    /// Read-only borrow of the game's entity attachment maps, for victim/causing attachment reads.
+    entity_attachments:
+        Option<&'a crate::fast_hash::FxHashMap<u32, horizon_mod_runtime::attachments::Attachments>>,
+    /// The victim's live body (for players and the dragon; mobs carry `&Mob` in `Hurting::Mob`).
+    victim_body: Option<LivingBody<'a>>,
+    /// The causing entity's live body, when lent by the attack site.
+    causing_body: Option<LivingBody<'a>>,
+    /// Extra player fields (effects, hands, UUID, attachments) lent during a player hit.
+    player_extra: Option<PlayerHitExtra<'a>>,
 }
 impl<'a> DamageLevel<'a> {
     /// The level of `world`, whose blocks `registry` names.
@@ -165,6 +180,12 @@ impl<'a> DamageLevel<'a> {
             attack: &NO_ATTACK,
             client_side: false,
             knock_entry: mod_api::KnockbackEntry::Full,
+            attributes: None,
+            epoch: None,
+            entity_attachments: None,
+            victim_body: None,
+            causing_body: None,
+            player_extra: None,
         }
     }
     /// The level of `world`, with the random and attachments `lent` took out of it.
@@ -190,6 +211,12 @@ impl<'a> DamageLevel<'a> {
             attack: &NO_ATTACK,
             client_side: false,
             knock_entry: mod_api::KnockbackEntry::Full,
+            attributes: None,
+            epoch: None,
+            entity_attachments: None,
+            victim_body: None,
+            causing_body: None,
+            player_extra: None,
         }
     }
     /// A hookless level over `world` using `random`, for parallel mob lanes that run only while
@@ -218,6 +245,12 @@ impl<'a> DamageLevel<'a> {
             attack: &NO_ATTACK,
             client_side: false,
             knock_entry: mod_api::KnockbackEntry::Full,
+            attributes: None,
+            epoch: None,
+            entity_attachments: None,
+            victim_body: None,
+            causing_body: None,
+            player_extra: None,
         }
     }
     /// The same level, for a shorter borrow.
@@ -236,6 +269,12 @@ impl<'a> DamageLevel<'a> {
             attack: self.attack,
             client_side: self.client_side,
             knock_entry: self.knock_entry,
+            attributes: self.attributes,
+            epoch: self.epoch,
+            entity_attachments: self.entity_attachments,
+            victim_body: self.victim_body,
+            causing_body: self.causing_body,
+            player_extra: self.player_extra,
         }
     }
     /// The same level with a task-local random, retaining its typed hook and attachment context.
@@ -257,6 +296,12 @@ impl<'a> DamageLevel<'a> {
             attack: self.attack,
             client_side: self.client_side,
             knock_entry: self.knock_entry,
+            attributes: self.attributes,
+            epoch: self.epoch,
+            entity_attachments: self.entity_attachments,
+            victim_body: self.victim_body,
+            causing_body: self.causing_body,
+            player_extra: self.player_extra,
         }
     }
     /// Runs `push` as the short entry of `LivingEntity.knockback` (power and direction), which
@@ -288,6 +333,74 @@ impl<'a> DamageLevel<'a> {
     /// The same level for the hit `attack` describes.
     pub fn attacked_by(self, attack: &'a Attack) -> Self {
         Self { attack, ..self }
+    }
+    /// Attach the attribute catalog so `LivingView::attribute_value` can compute live attributes.
+    pub fn with_attributes(
+        mut self,
+        attributes: &'a std::sync::Arc<horizon_world::attributes::entity::Catalog>,
+    ) -> Self {
+        self.attributes = Some(attributes);
+        self
+    }
+    /// Attach the world epoch so `LivingView::entity` carries the live world epoch.
+    pub fn with_epoch(mut self, epoch: Option<mod_api::WorldEpoch>) -> Self {
+        self.epoch = epoch;
+        self
+    }
+    /// Attach the game's entity attachment maps for read-only victim/causing attachment reads.
+    pub fn with_entity_attachments(
+        mut self,
+        entity_attachments: &'a crate::fast_hash::FxHashMap<
+            u32,
+            horizon_mod_runtime::attachments::Attachments,
+        >,
+    ) -> Self {
+        self.entity_attachments = Some(entity_attachments);
+        self
+    }
+    /// Lend the victim's live body for `HitHost::victim`.
+    pub fn with_victim(mut self, body: LivingBody<'a>) -> Self {
+        self.victim_body = Some(body);
+        self
+    }
+    /// Lend the causing entity's live body for `HitHost::causing`.
+    pub fn with_causing(mut self, body: Option<LivingBody<'a>>) -> Self {
+        self.causing_body = body;
+        self
+    }
+    /// Lend extra player fields (effects, hands, UUID, attachments) for a player hit.
+    pub fn with_player_extra(mut self, extra: PlayerHitExtra<'a>) -> Self {
+        self.player_extra = Some(extra);
+        self
+    }
+    /// Attribute catalog for live attribute evaluation, if available.
+    pub fn attributes(
+        &self,
+    ) -> Option<&'a std::sync::Arc<horizon_world::attributes::entity::Catalog>> {
+        self.attributes
+    }
+    /// World epoch for `EntityRef` construction, if available.
+    pub fn epoch(&self) -> Option<mod_api::WorldEpoch> {
+        self.epoch
+    }
+    /// Read-only entity attachment maps, if lent.
+    pub fn entity_attachments(
+        &self,
+    ) -> Option<&'a crate::fast_hash::FxHashMap<u32, horizon_mod_runtime::attachments::Attachments>>
+    {
+        self.entity_attachments
+    }
+    /// The victim's lent live body, if supplied explicitly.
+    pub fn victim_body(&self) -> Option<LivingBody<'a>> {
+        self.victim_body
+    }
+    /// The causing entity's lent live body, if supplied.
+    pub fn causing_body(&self) -> Option<LivingBody<'a>> {
+        self.causing_body
+    }
+    /// Extra player fields lent during a player hit, if any.
+    pub fn player_extra(&self) -> Option<PlayerHitExtra<'a>> {
+        self.player_extra
     }
     /// Who attacks in this hit and what they hold, for the damage hooks.
     pub fn attack(&self) -> &'a Attack {
@@ -1746,10 +1859,104 @@ impl ServerDamageEnvironment<Attributes> for Environment<'_> {
             .damage_pre(Hurting::Player(self.entity, source), container);
         Ok(())
     }
+    fn damage_pre_with_body(
+        &mut self,
+        attributes: &Attributes,
+        health: f32,
+        absorption: f32,
+        container: &mut DamageContainer,
+    ) -> io::Result<()> {
+        container.record_shield_damage(self.shield_damage as f32);
+        let source = self
+            .level
+            .attack()
+            .player_source(&self.source.definition().name, self.causing);
+        let body = LivingBody::Player(PlayerBody {
+            entity_id: self.entity,
+            uuid: self.level.player_extra().and_then(|e| e.uuid),
+            health,
+            absorption,
+            attributes: Some(attributes),
+            effects: self.level.player_extra().and_then(|e| e.effects),
+            main_hand: self.level.player_extra().and_then(|e| e.main_hand),
+            off_hand: self.level.player_extra().and_then(|e| e.off_hand),
+            attachments: self.level.player_extra().and_then(|e| e.attachments),
+        });
+        self.level
+            .reborrow()
+            .with_victim(body)
+            .damage_pre(Hurting::Player(self.entity, source), container);
+        Ok(())
+    }
 }
 impl CombatEnvironment<Attributes> for Environment<'_> {
     fn dead_flag(&self) -> bool {
         *self.dead
+    }
+    fn hurt_start_with_body(
+        &mut self,
+        _: &mut State,
+        attributes: &Attributes,
+        health: f32,
+        absorption: f32,
+        container: &mut DamageContainer,
+    ) -> io::Result<bool> {
+        let source = self
+            .level
+            .attack()
+            .player_source(&self.source.definition().name, self.causing);
+        let body = LivingBody::Player(PlayerBody {
+            entity_id: self.entity,
+            uuid: self.level.player_extra().and_then(|e| e.uuid),
+            health,
+            absorption,
+            attributes: Some(attributes),
+            effects: self.level.player_extra().and_then(|e| e.effects),
+            main_hand: self.level.player_extra().and_then(|e| e.main_hand),
+            off_hand: self.level.player_extra().and_then(|e| e.off_hand),
+            attachments: self.level.player_extra().and_then(|e| e.attachments),
+        });
+        let canceled = self.level.reborrow().with_victim(body).incoming_canceled(
+            Hurting::Player(self.entity, source),
+            self.victim,
+            container,
+        );
+        self.canceled |= canceled;
+        Ok(canceled)
+    }
+    fn damage_post_with_body(
+        &mut self,
+        _: &mut State,
+        attributes: &Attributes,
+        health: f32,
+        absorption: f32,
+        container: &DamageContainer,
+    ) -> io::Result<()> {
+        let source = HurtSource {
+            damage_type: &self.source.definition().name,
+            causing: self.causing,
+            direct: self
+                .level
+                .attack()
+                .projectile_direct(&self.source.definition().name),
+            position: None,
+        };
+        let body = LivingBody::Player(PlayerBody {
+            entity_id: self.entity,
+            uuid: self.level.player_extra().and_then(|e| e.uuid),
+            health,
+            absorption,
+            attributes: Some(attributes),
+            effects: self.level.player_extra().and_then(|e| e.effects),
+            main_hand: self.level.player_extra().and_then(|e| e.main_hand),
+            off_hand: self.level.player_extra().and_then(|e| e.off_hand),
+            attachments: self.level.player_extra().and_then(|e| e.attachments),
+        });
+        self.level
+            .reborrow()
+            .with_victim(body)
+            .damage_post(Hurting::Player(self.entity, source), container);
+        Ok(())
     }
 }
 impl ImmunityWorld for Environment<'_> {
