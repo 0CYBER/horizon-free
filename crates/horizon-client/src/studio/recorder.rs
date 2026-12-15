@@ -349,6 +349,8 @@ impl PacketRecorder for StudioRecorder {
 /// Unknown packets fail closed so a newly added protocol packet cannot bypass
 /// the privacy policy. `AddEntity` retains its entity id and state, but gets a
 /// fresh UUID so the recording cannot link that entity to an account UUID.
+/// `horizon:attachment_sync` is kept for the recording player under [`RECORDER_UUID`];
+/// a sync for another player is dropped, and other custom payloads are not persisted.
 fn recordable<'a>(
     packet: &play::Clientbound,
     packet_id: i32,
@@ -370,6 +372,27 @@ fn recordable<'a>(
         P::PlayerInfoUpdate(update) => {
             let kept = own_entry_update(update, own_player?)?;
             let encoded = kept.encode();
+            let mut reader = Reader::new(&encoded);
+            let id = reader.varint().ok()?;
+            Some((id, Cow::Owned(reader.rest().to_vec())))
+        }
+        P::CustomPayload(custom)
+            if custom.channel == horizon_protocol::attachment_sync::CHANNEL =>
+        {
+            let mut message = horizon_protocol::attachment_sync::decode(&custom.data).ok()?;
+            if let horizon_mod_runtime::attachments::Holder::Player(uuid) = message.holder {
+                if Some(uuid) != own_player {
+                    return None;
+                }
+                message.holder = horizon_mod_runtime::attachments::Holder::Player(RECORDER_UUID);
+            }
+            let data = horizon_protocol::attachment_sync::encode(&message).ok()?;
+            let encoded =
+                P::CustomPayload(horizon_protocol::packets::configuration::CustomPayload {
+                    channel: custom.channel.clone(),
+                    data,
+                })
+                .encode();
             let mut reader = Reader::new(&encoded);
             let id = reader.varint().ok()?;
             Some((id, Cow::Owned(reader.rest().to_vec())))
@@ -578,6 +601,63 @@ mod tests {
                 packet.name()
             );
         }
+    }
+
+    #[test]
+    fn studio_recording_keeps_attachment_sync_without_other_player_identities() {
+        use horizon_mod_runtime::attachments::{AttachmentSync, Holder};
+        use horizon_protocol::attachment_sync::{CHANNEL, Message, decode, encode};
+
+        let change = AttachmentSync {
+            namespace: "mana".into(),
+            name: "pool".into(),
+            value: Some([("value".into(), Tag::Int(12))].into()),
+        };
+        let packet_for = |holder| {
+            let message = Message {
+                holder,
+                replace: true,
+                changes: vec![change.clone()],
+            };
+            play::Clientbound::CustomPayload(cfg::CustomPayload {
+                channel: CHANNEL.into(),
+                data: encode(&message).unwrap(),
+            })
+        };
+
+        let level = packet_for(Holder::Level);
+        let (id, payload) = recordable(&level, level.id(), b"unused", None).unwrap();
+        let play::Clientbound::CustomPayload(recorded) =
+            play::Clientbound::decode(id, &payload).unwrap()
+        else {
+            panic!("recorded attachment sync changed type")
+        };
+        assert_eq!(recorded.channel, CHANNEL);
+        let message = decode(&recorded.data).unwrap();
+        assert_eq!(message.holder, Holder::Level);
+        assert_eq!(message.changes, vec![change.clone()]);
+
+        let own = 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10;
+        let own_packet = packet_for(Holder::Player(own));
+        let (id, payload) = recordable(&own_packet, own_packet.id(), b"unused", Some(own)).unwrap();
+        let play::Clientbound::CustomPayload(recorded) =
+            play::Clientbound::decode(id, &payload).unwrap()
+        else {
+            panic!("recorded own attachment sync changed type")
+        };
+        let message = decode(&recorded.data).unwrap();
+        assert_eq!(message.holder, Holder::Player(RECORDER_UUID));
+        assert_eq!(message.changes, vec![change.clone()]);
+        assert!(
+            !recorded
+                .data
+                .windows(16)
+                .any(|window| window == own.to_be_bytes().as_slice())
+        );
+
+        let other = packet_for(Holder::Player(own.wrapping_add(1)));
+        assert!(recordable(&other, other.id(), b"unused", Some(own)).is_none());
+        assert!(recordable(&own_packet, own_packet.id(), b"unused", None).is_none());
     }
 
     /// A signed `textures` property as a server sends it: it names the account (`profileId`,
