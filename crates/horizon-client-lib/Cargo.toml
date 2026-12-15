@@ -265,6 +265,10 @@ name = "load_defaults"
 path = "../horizon-client/tests/load_defaults.rs"
 
 [[test]]
+name = "custom_bundle_wire"
+path = "../horizon-client/tests/custom_bundle_wire.rs"
+
+[[test]]
 name = "custom_component_api"
 path = "../horizon-client/tests/custom_component_api.rs"
 

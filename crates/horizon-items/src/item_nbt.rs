@@ -158,6 +158,127 @@ pub fn item_from_nbt_in(
     decode_item(tag, |id| prototypes.get(id), in_disk_codec())
 }
 
+/// Strict `ItemStack.CODEC` persistent NBT decoder: requires a compound with a valid non-air `id`,
+/// an optional numeric `count` read through Java's `Number.intValue` and kept in `1..=99`,
+/// an optional compound `components` (refusing non-compound `components` and invalid consume
+/// effects), and ignores extra entry keys.
+pub fn item_from_persistent_nbt(tag: &Tag) -> Option<crate::items::ItemStack> {
+    decode_persistent_item(tag, |_| None, in_disk_codec())
+}
+
+/// [`item_from_persistent_nbt`] canonicalized against the owning game's item prototypes.
+pub fn item_from_persistent_nbt_in(
+    tag: &Tag,
+    prototypes: &std::collections::HashMap<String, horizon_core::nbt::Compound>,
+) -> Option<crate::items::ItemStack> {
+    decode_persistent_item(tag, |id| prototypes.get(id), in_disk_codec())
+}
+
+fn persistent_int_value(tag: &Tag) -> Option<i32> {
+    Some(match tag {
+        Tag::Byte(v) => i32::from(*v),
+        Tag::Short(v) => i32::from(*v),
+        Tag::Int(v) => *v,
+        Tag::Long(v) => *v as i32,
+        Tag::Float(b) => f32::from_bits(*b) as i32,
+        Tag::Double(b) => f64::from_bits(*b) as i32,
+        _ => return None,
+    })
+}
+
+fn valid_consume_effects(component: &Tag, field: &str) -> bool {
+    if !matches!(component, Tag::Compound(_)) {
+        return false;
+    }
+    let Some(effects) = component.get(field) else {
+        return true;
+    };
+    let Tag::List(entries) = effects else {
+        return false;
+    };
+    entries.iter().all(|entry| {
+        if !matches!(entry, Tag::Compound(_)) {
+            return false;
+        }
+        let json = horizon_client_core::scoreboard::tag_to_json(entry);
+        let Some(kind) = json.get("type").and_then(serde_json::Value::as_str) else {
+            return false;
+        };
+        if kind.contains(':') && !kind.starts_with("minecraft:") && !kind.starts_with(':') {
+            horizon_core::json_nbt::json_to_tag(&json).is_ok()
+        } else {
+            crate::items::parse_consume_effect(&json).is_some()
+        }
+    })
+}
+
+fn decode_persistent_item<'a>(
+    tag: &Tag,
+    prototype: impl Fn(&str) -> Option<&'a horizon_core::nbt::Compound>,
+    disk: bool,
+) -> Option<crate::items::ItemStack> {
+    if !matches!(tag, Tag::Compound(_)) {
+        return None;
+    }
+    let (namespace, path) = horizon_world::datafix::identifier(&text(tag.get("id"))?)?;
+    let id = format!("{namespace}:{path}");
+    if id == "minecraft:air" {
+        return None;
+    }
+    let count = match tag.get("count") {
+        None => 1,
+        Some(raw) => {
+            let value = persistent_int_value(raw)?;
+            if !(1..=99).contains(&value) {
+                return None;
+            }
+            value as u32
+        }
+    };
+    let saved = match tag.get("components") {
+        None => None,
+        Some(tag @ Tag::Compound(_)) => {
+            if let Some(raw) = tag.get("minecraft:damage") {
+                persistent_int_value(raw)?;
+            }
+            if let Some(raw) = tag.get("minecraft:consumable") {
+                if !valid_consume_effects(raw, "on_consume_effects") {
+                    return None;
+                }
+                crate::items::parse_consumable(&horizon_client_core::scoreboard::tag_to_json(raw))
+                    .ok()?;
+            }
+            if let Some(raw) = tag.get("minecraft:death_protection") {
+                if !valid_consume_effects(raw, "death_effects") {
+                    return None;
+                }
+                crate::items::parse_death_effects(&horizon_client_core::scoreboard::tag_to_json(
+                    raw,
+                ))
+                .ok()?;
+            }
+            Some(tag)
+        }
+        Some(_) => return None,
+    };
+    let canonical = match (saved, prototype(&id)) {
+        (Some(Tag::Compound(patch)), Some(prototype)) => {
+            let mut patch = patch.clone();
+            crate::item_data::prototype_patch(&mut patch, prototype).then_some(Tag::Compound(patch))
+        }
+        _ => None,
+    };
+    let (damage, extra) =
+        crate::item_data::decode_stack_components(&id, canonical.as_ref().or(saved), disk);
+    Some(crate::items::ItemStack {
+        item: Arc::from(id.as_str()),
+        count,
+        damage,
+        extra,
+        stack_id: decode_stack_id(tag, disk),
+    })
+}
+
 pub(crate) fn decode_item<'a>(
     tag: &Tag,
     prototype: impl Fn(&str) -> Option<&'a horizon_core::nbt::Compound>,
@@ -264,6 +385,19 @@ mod tests {
     use horizon_core::nbt::{Limits, NamedTag, read_named, write_named};
     use horizon_core::provenance::with_disk_codec;
     use std::hash::{DefaultHasher, Hash, Hasher};
+
+    #[test]
+    fn persistent_nbt_refuses_bad_damage_and_partial_effect_lists() {
+        for patch in [
+            r#"{"minecraft:damage":"bad"}"#,
+            r#"{"minecraft:consumable":{on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed"},{}]}]}}"#,
+        ] {
+            let input = format!(r#"{{id:"minecraft:stick",components:{patch}}}"#);
+            let (tag, _) = horizon_core::nbt::parse_snbt(&input).unwrap();
+            assert!(item_from_persistent_nbt(&tag).is_none(), "{input}");
+            assert!(item_from_nbt(&tag).is_some());
+        }
+    }
 
     #[test]
     fn stack_provenance_does_not_change_value_semantics() {
@@ -1038,5 +1172,57 @@ mod h285_saved_adventure_tests {
                 entry("minecraft:armor", "mod:x"),
             ]))
         );
+    }
+
+    #[test]
+    fn persistent_nbt_refuses_non_compound_components_bad_counts_and_bad_consume_effects() {
+        // Non-compound components are refused.
+        let bad_components = Tag::compound([
+            ("id", string("minecraft:stone")),
+            ("components", Tag::List(vec![])),
+        ]);
+        assert!(item_from_persistent_nbt(&bad_components).is_none());
+        let int_components = Tag::compound([
+            ("id", string("minecraft:stone")),
+            ("components", Tag::Int(3)),
+        ]);
+        assert!(item_from_persistent_nbt(&int_components).is_none());
+
+        // Float count truncates via Number.intValue; out-of-range or non-numeric counts fail.
+        let float_count = Tag::compound([
+            ("id", string("minecraft:stone")),
+            ("count", Tag::Float(3.9_f32.to_bits())),
+            ("extra_key", Tag::Int(7)),
+        ]);
+        let decoded = item_from_persistent_nbt(&float_count).unwrap();
+        assert_eq!(decoded.count, 3);
+        assert!(item_to_nbt(&decoded).get("extra_key").is_none());
+
+        for bad_count in [
+            Tag::Int(0),
+            Tag::Int(100),
+            Tag::Int(-1),
+            Tag::Float(0.5_f32.to_bits()),
+            string("2"),
+        ] {
+            let tag = Tag::compound([("id", string("minecraft:stone")), ("count", bad_count)]);
+            assert!(item_from_persistent_nbt(&tag).is_none());
+        }
+
+        // Refused consume effect in minecraft:consumable fails decoding.
+        let bad_consumable = Tag::compound([
+            ("id", string("minecraft:apple")),
+            (
+                "components",
+                Tag::compound([(
+                    "minecraft:consumable",
+                    Tag::compound([(
+                        "on_consume_effects",
+                        Tag::List(vec![Tag::compound([("type", Tag::Int(1))])]),
+                    )]),
+                )]),
+            ),
+        ]);
+        assert!(item_from_persistent_nbt(&bad_consumable).is_none());
     }
 }

@@ -29,7 +29,7 @@ BlocksAttacks.onBlocked	port	crates/horizon-client/src/game/items/shield.rs::Gam
 BlocksAttacks.hurtBlockingItem	port	crates/horizon-client/src/game/items/shield.rs::Game::after_block	item damage by the damage function (the shield breaks at max damage), and the hit counts the blocking item as used on the server before the blocked-damage check
 BlocksAttacks.disableBlockingForTicks	port	crates/horizon-client/src/game/items/shield.rs::Game::blocked_by_attacker	disable seconds times disable scale, rounded to ticks, sets the item cooldown
 BlocksAttacks.resolveBlockedDamage	port	crates/horizon-world/src/blocking_rules.rs::BlockingRules::resolve	damage reductions by angle and damage type
-BundleContents.computeContentWeight	port	crates/horizon-items/src/bundle.rs::contents_weight	sum of item weights times counts; nested bundles add 1/16
+BundleContents.computeContentWeight	port	crates/horizon-items/src/bundle.rs::contents_weight_for	sum of item weights times counts; nested bundles add 1/16
 BundleContents.getNumberOfItemsToShow	port	crates/horizon-items/src/bundle.rs::Contents::shown_count	grid rule with 11 or 12 cells and the last-row gap
 BundleContents.getSelectedItem	port	crates/horizon-items/src/bundle.rs::Contents::selected	returns the selected index; the stack is items() at that index
 BundleContents.copyWithContents	skip:other		no callers in the vanilla source
@@ -42,7 +42,7 @@ BundleContents.Mutable.tryInsert	port	crates/horizon-items/src/bundle.rs::Conten
 BundleContents.Mutable.tryTransfer	port	crates/horizon-client/src/menu/bundle.rs::Menu::carried_bundle_click	the slot's stack moves in as far as it fits; the slot's own take rules apply
 BundleContents.Mutable.toggleSelectedItem	port	crates/horizon-items/src/bundle.rs::toggle_selected	selects the index, or clears the selection when it is selected already or out of range
 BundleContents.Mutable.indexIsOutsideAllowedBounds	inline	crates/horizon-items/src/bundle.rs::toggle_selected	the bounds test is the inside check
-BundleContents.Mutable.getStackedWeight	port	crates/horizon-items/src/bundle.rs::Weight::times	weight times a count
+BundleContents.Mutable.getStackedWeight	inline	crates/horizon-items/src/bundle.rs::contents_weight_for	checked multiplication by each leaf or nested stack count
 BundleContents.Mutable.setItem	missing		minor: a slot write into a bundle (container setItem, reached by /item replace) skips the weight limit and merge; Horizon's /item command has no bundle handling
 BundleContents.Mutable.addSlotWithItem	inline	crates/horizon-items/src/bundle.rs::try_insert	the append with its weight check and merge lives in try_insert; the /item command's container write still does not go through it
 BundleContents.Mutable.getWeightWithAddedItems	inline	crates/horizon-items/src/bundle.rs::Contents::try_insert	the weight after adding must stay at or below one, computed from room_for

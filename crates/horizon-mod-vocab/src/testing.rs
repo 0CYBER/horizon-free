@@ -593,11 +593,18 @@ impl crate::prelude::ItemsBackend for FakeHost {
         None
     }
     fn item_bundle_slots(&self, _: &ItemStack) -> Option<Vec<Option<ItemStack>>> {
-        // The fake registry models declared containers, not game bundle components.
         None
     }
     fn item_has_enchantment_effect(&self, stack: &ItemStack, effect: &str) -> bool {
         self.registries.has_enchantment_effect(stack, effect)
+    }
+    fn item_bundle_slots_configured(
+        &self,
+        _: &ItemStack,
+        _: &crate::BundleConfig,
+    ) -> Result<Option<Vec<Option<ItemStack>>>, crate::BundleReadError> {
+        // The fake registry models declared containers, not game bundle components.
+        Ok(None)
     }
     fn item_container_slots(&self, stack: &ItemStack) -> Option<Vec<Option<ItemStack>>> {
         self.registries.container_slots(stack)

@@ -145,10 +145,12 @@ pub fn parse_consume_effect(effect: &serde_json::Value) -> Option<ConsumeEffect>
                 .get("probability")
                 .and_then(|p| p.as_f64())
                 .map_or(1.0, |p| p as f32);
-            let mut specs = Vec::new();
-            if let Some(list) = effect.get("effects").and_then(|l| l.as_array()) {
-                specs.extend(list.iter().filter_map(consume_effect_spec));
-            }
+            let specs = effect
+                .get("effects")?
+                .as_array()?
+                .iter()
+                .map(consume_effect_spec)
+                .collect::<Option<Vec<_>>>()?;
             Some(ConsumeEffect::ApplyEffects {
                 effects: specs,
                 probability,

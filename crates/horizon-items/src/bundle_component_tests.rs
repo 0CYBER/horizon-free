@@ -88,13 +88,13 @@ fn a_bundle_without_the_component_weighs_as_a_plain_item() {
         return;
     };
     // getWeight: no component, no bees, so 1 / getMaxStackSize (1): full.
-    let inside = Contents::from_items(&items, vec![removed("minecraft:bundle")]);
+    let inside = Contents::from_items(&items, vec![removed("minecraft:bundle")]).unwrap();
     assert_eq!(inside.weight_fraction(), 1.0);
     // An empty bundle still weighs 1/16, and the component on another item
     // weighs what it holds plus 1/16: 32 stone (1/64 each) is 1/2.
-    let inside = Contents::from_items(&items, vec![ItemStack::new("minecraft:bundle", 1)]);
+    let inside = Contents::from_items(&items, vec![ItemStack::new("minecraft:bundle", 1)]).unwrap();
     assert_eq!(inside.weight_fraction(), 1.0 / 16.0);
     let chest = holding("minecraft:chest", &[("minecraft:stone", 32)]);
-    let inside = Contents::from_items(&items, vec![chest]);
+    let inside = Contents::from_items(&items, vec![chest]).unwrap();
     assert_eq!(inside.weight_fraction(), 0.5 + 1.0 / 16.0);
 }

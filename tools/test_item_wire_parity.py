@@ -25,6 +25,17 @@ except ImportError:
 
 COMPONENT_TYPES = 122
 
+# Probe ItemStack.CODEC before wire encoding, including inputs it must reject.
+PERSISTENT = [
+    '{id:"minecraft:stone"}',
+    *['{id:"minecraft:stone",count:' + count + '}'
+      for count in ('0', '1', '99', '100', '2.75f', '4294967297L', '"2"')],
+    '{id:"minecraft:diamond_sword",components:{"minecraft:damage":5}}',
+    '{id:"minecraft:diamond_sword",components:{"minecraft:damage":"bad"}}',
+    '{id:"minecraft:stick",components:{"minecraft:consumable":{on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed"}]}]}}}',
+    '{id:"minecraft:stick",components:{"minecraft:consumable":{on_consume_effects:[{type:"minecraft:apply_effects",effects:[{id:"minecraft:speed"},{}]}]}}}',
+]
+
 FIXTURES = [
     ('custom_data', '{custom_data:{a:1,b:"x",c:[1,2]}}'),
     ('unbreakable', '{unbreakable:{}}'),
@@ -166,8 +177,18 @@ def main():
     fixtures.write_text(''.join(f'{label}\t{{id:"minecraft:{ITEMS.get(label, "stick")}",count:1,components:{snbt}}}\n'
                                 for label, snbt in FIXTURES), encoding='utf-8')
     vanilla_path, rust_path = build / 'vanilla.jsonl', build / 'rust.jsonl'
+    persistent = build / 'persistent.snbt'
+    persistent.write_text('\n'.join(PERSISTENT) + '\n', encoding='utf-8')
+    counts = build / 'persistent-vanilla.txt'
     run(['java', '-Xmx1G', '-cp', os.pathsep.join([str(classes), str(jars['server']), dependency_path]),
-         'dev.horizonlab.parity.VanillaItemWireOracle', fixtures, vanilla_path], 'oracle')
+         'dev.horizonlab.parity.VanillaItemWireOracle', fixtures, vanilla_path, persistent, counts], 'oracle')
+    run(['cargo', 'run', '--quiet', '--profile', 'fast', '-p', 'horizon-items', '--example',
+         'persistent_item_probe', '--', persistent], 'persistent-rust')
+    expected = counts.read_text(encoding='utf-8').splitlines()
+    actual = (build / 'persistent-rust.log').read_text(encoding='utf-8').splitlines()
+    for snbt, java, rust in zip(PERSISTENT, expected, actual, strict=True):
+        if java != rust:
+            raise SystemExit(f'ItemStack.CODEC mismatch: {snbt}: vanilla {java}, Rust {rust}')
     run(['cargo', 'build', '--profile', 'fast', '-p', 'horizon-protocol', '--example', 'item_wire_probe'], 'compile-rust')
     binary = lab.cargo_target() / 'fast/examples' / ('item_wire_probe.exe' if os.name == 'nt' else 'item_wire_probe')
     run([binary, vanilla_path, rust_path], 'rust')

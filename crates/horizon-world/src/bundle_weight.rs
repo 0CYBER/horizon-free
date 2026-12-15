@@ -45,9 +45,19 @@ impl Fraction {
             denominator,
         })
     }
-    pub fn checked_add(self, other: Self) -> Result<Self, ExcessiveWeight> {
+    pub fn checked_negate(self) -> Result<Self, ExcessiveWeight> {
+        Ok(Self {
+            numerator: self.numerator.checked_neg().ok_or(ExcessiveWeight)?,
+            denominator: self.denominator,
+        })
+    }
+    fn add_sub(self, other: Self, is_add: bool) -> Result<Self, ExcessiveWeight> {
         if self.numerator == 0 {
-            return Ok(other);
+            return if is_add {
+                Ok(other)
+            } else {
+                other.checked_negate()
+            };
         }
         if other.numerator == 0 {
             return Ok(self);
@@ -62,18 +72,25 @@ impl Fraction {
                 .numerator
                 .checked_mul(self.denominator)
                 .ok_or(ExcessiveWeight)?;
+            let numerator = if is_add {
+                a.checked_add(b)
+            } else {
+                a.checked_sub(b)
+            }
+            .ok_or(ExcessiveWeight)?;
             Ok(Self {
-                numerator: a.checked_add(b).ok_or(ExcessiveWeight)?,
+                numerator,
                 denominator: self
                     .denominator
                     .checked_mul(other.denominator)
                     .ok_or(ExcessiveWeight)?,
             })
         } else {
-            // Native uses BigInteger here. Products and their sum fit i64 for
+            // Native uses BigInteger here. Products and their sum/difference fit i64 for
             // i32 numerators and positive i32 denominators.
-            let t = i64::from(self.numerator) * i64::from(other.denominator / d1)
-                + i64::from(other.numerator) * i64::from(self.denominator / d1);
+            let u = i64::from(self.numerator) * i64::from(other.denominator / d1);
+            let v = i64::from(other.numerator) * i64::from(self.denominator / d1);
+            let t = if is_add { u + v } else { u - v };
             let residue = t.rem_euclid(i64::from(d1)) as i32;
             let d2 = if residue == 0 { d1 } else { gcd(residue, d1) };
             Ok(Self {
@@ -81,6 +98,28 @@ impl Fraction {
                 denominator: (self.denominator / d1)
                     .checked_mul(other.denominator / d2)
                     .ok_or(ExcessiveWeight)?,
+            })
+        }
+    }
+    pub fn checked_add(self, other: Self) -> Result<Self, ExcessiveWeight> {
+        self.add_sub(other, true)
+    }
+    pub fn checked_subtract(self, other: Self) -> Result<Self, ExcessiveWeight> {
+        self.add_sub(other, false)
+    }
+    pub fn checked_invert(self) -> Result<Self, ExcessiveWeight> {
+        if self.numerator == 0 || self.numerator == i32::MIN {
+            return Err(ExcessiveWeight);
+        }
+        if self.numerator < 0 {
+            Ok(Self {
+                numerator: -self.denominator,
+                denominator: -self.numerator,
+            })
+        } else {
+            Ok(Self {
+                numerator: self.denominator,
+                denominator: self.numerator,
             })
         }
     }
@@ -101,6 +140,26 @@ impl Fraction {
             numerator: numerator / d,
             denominator: denominator / d,
         })
+    }
+    pub fn checked_divide_by(self, other: Self) -> Result<Self, ExcessiveWeight> {
+        if other.numerator == 0 {
+            return Err(ExcessiveWeight);
+        }
+        self.checked_multiply(other.checked_invert()?)
+    }
+    pub fn int_value(self) -> i32 {
+        self.numerator.wrapping_div(self.denominator)
+    }
+    pub fn float_value(self) -> f32 {
+        self.numerator as f32 / self.denominator as f32
+    }
+    pub fn compare_to(self, other: Self) -> std::cmp::Ordering {
+        if self.numerator == other.numerator && self.denominator == other.denominator {
+            return std::cmp::Ordering::Equal;
+        }
+        let first = i64::from(self.numerator) * i64::from(other.denominator);
+        let second = i64::from(other.numerator) * i64::from(self.denominator);
+        first.cmp(&second)
     }
 }
 #[derive(Debug)]
@@ -188,4 +247,103 @@ pub fn validate_contents<T>(
         validate_sizes(items, view)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExcessiveWeight, Fraction};
+    use std::cmp::Ordering;
+
+    #[test]
+    fn fraction_subtract_and_overflows() {
+        let half = Fraction::new(1, 2).unwrap();
+        let third = Fraction::new(1, 3).unwrap();
+        assert_eq!(
+            half.checked_subtract(third),
+            Ok(Fraction::new(1, 6).unwrap())
+        );
+        assert_eq!(
+            Fraction::ZERO.checked_subtract(third),
+            Ok(Fraction::new(-1, 3).unwrap())
+        );
+        // Common denominator path reduces through d2.
+        let five_sixths = Fraction::new(5, 6).unwrap();
+        let one_sixth = Fraction::new(1, 6).unwrap();
+        assert_eq!(
+            five_sixths.checked_subtract(one_sixth),
+            Ok(Fraction::new(2, 3).unwrap())
+        );
+        // Overflow on 0 - i32::MIN and coprime denominator overflow.
+        let min_int = Fraction::new(i32::MIN, 1).unwrap();
+        assert_eq!(
+            Fraction::ZERO.checked_subtract(min_int),
+            Err(ExcessiveWeight)
+        );
+        assert_eq!(
+            Fraction::new(-1, 1).unwrap().checked_subtract(min_int),
+            Ok(Fraction::new(i32::MAX, 1).unwrap())
+        );
+        let big_den_a = Fraction::new(1, 50_000).unwrap();
+        let big_den_b = Fraction::new(1, 50_001).unwrap();
+        assert_eq!(big_den_a.checked_subtract(big_den_b), Err(ExcessiveWeight));
+    }
+
+    #[test]
+    fn fraction_divide_and_overflows() {
+        let three_quarters = Fraction::new(3, 4).unwrap();
+        let one_sixteenth = Fraction::new(1, 16).unwrap();
+        assert_eq!(
+            three_quarters.checked_divide_by(one_sixteenth),
+            Ok(Fraction::new(12, 1).unwrap())
+        );
+        assert_eq!(
+            three_quarters.checked_divide_by(Fraction::new(-1, 4).unwrap()),
+            Ok(Fraction::new(-3, 1).unwrap())
+        );
+        // Division by zero and inverting i32::MIN overflow.
+        assert_eq!(
+            three_quarters.checked_divide_by(Fraction::ZERO),
+            Err(ExcessiveWeight)
+        );
+        assert_eq!(
+            Fraction::ONE.checked_divide_by(Fraction::new(i32::MIN, 1).unwrap()),
+            Err(ExcessiveWeight)
+        );
+        assert_eq!(
+            Fraction::new(i32::MAX, 1)
+                .unwrap()
+                .checked_divide_by(Fraction::new(1, 2).unwrap()),
+            Err(ExcessiveWeight)
+        );
+    }
+
+    #[test]
+    fn fraction_int_float_and_compare() {
+        let seven_thirds = Fraction::new(7, 3).unwrap();
+        let neg_seven_thirds = Fraction::new(-7, 3).unwrap();
+        assert_eq!(seven_thirds.int_value(), 2);
+        assert_eq!(neg_seven_thirds.int_value(), -2);
+        assert_eq!(
+            Fraction::new(3, 4).unwrap().float_value().to_bits(),
+            0.75_f32.to_bits()
+        );
+        assert_eq!(
+            Fraction::new(2, 4)
+                .unwrap()
+                .compare_to(Fraction::new(1, 2).unwrap()),
+            Ordering::Equal
+        );
+        assert_eq!(
+            Fraction::new(1, 3)
+                .unwrap()
+                .compare_to(Fraction::new(1, 2).unwrap()),
+            Ordering::Less
+        );
+        assert_eq!(
+            Fraction::new(i32::MAX, 1)
+                .unwrap()
+                .compare_to(Fraction::new(i32::MAX - 1, 1).unwrap()),
+            Ordering::Greater
+        );
+    }
 }

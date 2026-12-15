@@ -2,102 +2,202 @@
 use super::Game;
 use horizon_client::items::ItemStack;
 use horizon_client::menu::container_items::{can_be_in_bundle, fits_inside_container_items};
-use horizon_items::bundle::Contents as Bundle;
+use horizon_items::bundle::{BundleSpec, CustomBundleContents, CustomBundleError};
+
+fn map_bundle_error(error: CustomBundleError) -> mod_api::BundleReadError {
+    match error {
+        CustomBundleError::Missing => mod_api::BundleReadError::Unavailable,
+        CustomBundleError::UnsupportedFormat => mod_api::BundleReadError::UnsupportedFormat,
+        CustomBundleError::Weight => mod_api::BundleReadError::ExcessiveWeight,
+    }
+}
+
+fn bundle_spec(config: &mod_api::BundleConfig) -> BundleSpec<'_> {
+    BundleSpec::new(config.component().as_str(), config.capacity_multiplier())
+}
+
+fn component_registered(component: &str) -> bool {
+    component == BundleSpec::VANILLA.component
+        || horizon_protocol::item::custom::id(component).is_some()
+}
 
 impl Game<'_> {
+    fn open_bundle_contents(
+        &self,
+        stack: &ItemStack,
+        config: &mod_api::BundleConfig,
+    ) -> Result<Option<CustomBundleContents>, mod_api::BundleReadError> {
+        let spec = bundle_spec(config);
+        spec.capacity()
+            .map_err(|_| mod_api::BundleReadError::ExcessiveWeight)?;
+        if stack.count == 0 || !component_registered(spec.component) {
+            return Ok(None);
+        }
+        match CustomBundleContents::of(self.res.items(), stack, spec) {
+            Ok(contents) => Ok(Some(contents)),
+            Err(CustomBundleError::Missing) => Ok(None),
+            Err(error) => Err(map_bundle_error(error)),
+        }
+    }
+
+    fn bundle_allows_tag(&self, config: &mod_api::BundleConfig, item: &ItemStack) -> bool {
+        config
+            .allowed_tag()
+            .is_none_or(|tag| self.res.items().item_in_tag(&tag.to_string(), &item.item))
+    }
+
     pub(in crate::game) fn item_bundle_slots(
         &self,
         stack: &ItemStack,
     ) -> Option<Vec<Option<ItemStack>>> {
-        if stack.count == 0 {
-            return None;
-        }
-        if !stack.carries_component(
-            self.res.items().get(&stack.item),
-            "minecraft:bundle_contents",
-        ) {
-            return None;
-        }
-        Some(
-            stack
-                .data()
-                .map_or(&[][..], |data| &data.bundle_contents[..])
-                .iter()
-                .cloned()
-                .map(Some)
-                .collect(),
-        )
+        self.item_bundle_slots_configured(stack, &mod_api::BundleConfig::vanilla())
+            .ok()
+            .flatten()
     }
+
     pub(in crate::game) fn item_bundle_capacity(
         &self,
         stack: &ItemStack,
         slot: usize,
         item: &ItemStack,
     ) -> u32 {
-        if slot != 0 || !can_be_in_bundle(&self.loop_context, item) {
-            return 0;
-        }
-        Bundle::room_in_stack(self.res.items(), stack, item).unwrap_or(0)
+        self.item_bundle_capacity_configured(stack, &mod_api::BundleConfig::vanilla(), slot, item)
+            .unwrap_or(0)
     }
+
     pub(in crate::game) fn item_bundle_insert_slot(
         &self,
         stack: &ItemStack,
         slot: usize,
         item: &ItemStack,
     ) -> Option<(u32, ItemStack)> {
-        let mut bundle = Bundle::of(self.res.items(), stack)?;
-        if stack.count == 0 {
-            return None;
-        }
-        if slot != 0 {
-            return Some((0, stack.clone()));
-        }
-        let fits = fits_inside_container_items(&self.loop_context, item);
-        let moved = bundle.try_insert(self.res.items(), &mut item.clone(), fits);
-        let mut changed = stack.clone();
-        changed.count = 1;
-        bundle.store(&mut changed);
-        changed.data_mut().wire = Default::default();
-        changed.tidy();
-        Some((moved, changed))
+        self.item_bundle_insert_slot_configured(
+            stack,
+            &mod_api::BundleConfig::vanilla(),
+            slot,
+            item,
+        )
+        .ok()
+        .flatten()
     }
+
     pub(in crate::game) fn item_bundle_extract(
         &self,
         stack: &ItemStack,
         slot: usize,
         max: u32,
     ) -> Option<(Option<ItemStack>, ItemStack)> {
-        if !stack.carries_component(
-            self.res.items().get(&stack.item),
-            "minecraft:bundle_contents",
-        ) {
-            return None;
+        self.item_bundle_extract_configured(stack, &mod_api::BundleConfig::vanilla(), slot, max)
+            .ok()
+            .flatten()
+    }
+
+    pub(in crate::game) fn item_bundle_slots_configured(
+        &self,
+        stack: &ItemStack,
+        config: &mod_api::BundleConfig,
+    ) -> Result<Option<Vec<Option<ItemStack>>>, mod_api::BundleReadError> {
+        let Some(contents) = self.open_bundle_contents(stack, config)? else {
+            return Ok(None);
+        };
+        Ok(Some(contents.items().iter().cloned().map(Some).collect()))
+    }
+
+    pub(in crate::game) fn item_bundle_capacity_configured(
+        &self,
+        stack: &ItemStack,
+        config: &mod_api::BundleConfig,
+        slot: usize,
+        item: &ItemStack,
+    ) -> Result<u32, mod_api::BundleReadError> {
+        let Some(contents) = self.open_bundle_contents(stack, config)? else {
+            return Ok(0);
+        };
+        if slot != 0
+            || !can_be_in_bundle(&self.loop_context, item)
+            || !self.bundle_allows_tag(config, item)
+        {
+            return Ok(0);
         }
-        if stack.count == 0 {
-            return None;
+        contents
+            .room_for(self.res.items(), item)
+            .map_err(map_bundle_error)
+    }
+
+    pub(in crate::game) fn item_bundle_insert_slot_configured(
+        &self,
+        stack: &ItemStack,
+        config: &mod_api::BundleConfig,
+        slot: usize,
+        item: &ItemStack,
+    ) -> Result<Option<(u32, ItemStack)>, mod_api::BundleReadError> {
+        let Some(mut contents) = self.open_bundle_contents(stack, config)? else {
+            return Ok(None);
+        };
+        if slot != 0 {
+            return Ok(Some((0, stack.clone())));
         }
-        if slot != 0 || max == 0 {
-            return Some((None, stack.clone()));
+        let fits = self.bundle_allows_tag(config, item)
+            && fits_inside_container_items(&self.loop_context, item);
+        let moved = contents
+            .try_insert(self.res.items(), &mut item.clone(), fits)
+            .map_err(map_bundle_error)?;
+        if moved == 0 {
+            return Ok(Some((0, stack.clone())));
         }
-        // Selection belongs to the UI. Automation always takes from the front.
         let mut changed = stack.clone();
         changed.count = 1;
-        changed.data_mut().bundle_selected = horizon_items::item_data::BundleSelected(-1);
-        let mut bundle = Bundle::of(self.res.items(), &changed)?;
-        let Some(mut out) = bundle.remove_one(self.res.items()) else {
-            return Some((None, changed));
-        };
-        let take = out.count.min(max);
-        bundle.store(&mut changed);
-        if take < out.count {
-            let mut rest = out.clone();
-            rest.count -= take;
-            // Preserve the remainder even for command-created overfull contents.
-            changed.data_mut().bundle_contents.insert(0, rest);
-        }
-        out.count = take;
+        contents
+            .store(self.res.items(), &mut changed)
+            .map_err(map_bundle_error)?;
         changed.data_mut().wire = Default::default();
         changed.tidy();
-        Some((Some(out), changed))
+        Ok(Some((moved, changed)))
+    }
+
+    pub(in crate::game) fn item_bundle_extract_configured(
+        &self,
+        stack: &ItemStack,
+        config: &mod_api::BundleConfig,
+        slot: usize,
+        max: u32,
+    ) -> Result<Option<(Option<ItemStack>, ItemStack)>, mod_api::BundleReadError> {
+        let Some(mut contents) = self.open_bundle_contents(stack, config)? else {
+            return Ok(None);
+        };
+        if slot != 0 || max == 0 {
+            return Ok(Some((None, stack.clone())));
+        }
+        let Some(out) = contents
+            .extract_front(self.res.items(), max)
+            .map_err(map_bundle_error)?
+        else {
+            return Ok(Some((None, stack.clone())));
+        };
+        let mut changed = stack.clone();
+        changed.count = 1;
+        contents
+            .store(self.res.items(), &mut changed)
+            .map_err(map_bundle_error)?;
+        changed.data_mut().wire = Default::default();
+        changed.tidy();
+        Ok(Some((Some(out), changed)))
+    }
+
+    pub(in crate::game) fn item_bundle_metrics(
+        &self,
+        stack: &ItemStack,
+        config: &mod_api::BundleConfig,
+    ) -> Result<Option<mod_api::BundleMetrics>, mod_api::BundleReadError> {
+        let Some(contents) = self.open_bundle_contents(stack, config)? else {
+            return Ok(None);
+        };
+        Ok(Some(mod_api::BundleMetrics::new(
+            contents.fullness_display(),
+            contents.is_full(),
+            contents
+                .bar()
+                .map(|(width, color)| mod_api::ItemBar { width, color }),
+        )))
     }
 }

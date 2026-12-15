@@ -2954,7 +2954,7 @@ mod tests {
                 .iter()
                 .all(|pearl| &*pearl.item == "minecraft:ender_pearl")
         );
-        let contents = crate::bundle::Contents::from_items(&items, pearls.clone());
+        let contents = crate::bundle::Contents::from_items(&items, pearls.clone()).unwrap();
         assert_eq!(contents.weight_fraction(), 0.25);
 
         apply_components_and_validate(

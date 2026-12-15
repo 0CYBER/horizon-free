@@ -1,0 +1,5 @@
+ids = [
+    "type:BundleItems",
+]
+why = "Generalize bundle-like item storage to registered custom data components parameterized by component id, capacity multiplier, and optional allowed item tag (horizon-rust/horizon#22877). New ItemsBackend bundle calls accept a BundleConfig and return Result<..., BundleReadError> alongside the original vanilla-only calls, and BundleItems now carries a private BundleConfig alongside its ItemPlace."
+migrate = "Mods using BundleItems::new keep working unchanged. To use a custom bundle component, construct a BundleConfig and pass it to BundleItems::with_config or call BundleConfig's slots/capacity/insert_slot/extract/metrics helpers directly."

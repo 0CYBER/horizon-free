@@ -47,6 +47,15 @@ public final class VanillaItemWireOracle {
 
     public static void main(String[] args) throws Exception {
         ParityData.init();
+        if (args.length == 4) {
+            try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[3])))) {
+                for (String snbt : Files.readAllLines(Path.of(args[2]))) {
+                    var tag = net.minecraft.nbt.TagParser.parseCompoundFully(snbt);
+                    out.println(ItemStack.CODEC.parse(ParityData.ops, tag).result()
+                        .map(stack -> Integer.toString(stack.getCount())).orElse("rejected"));
+                }
+            }
+        }
         List<String[]> fixtures = new ArrayList<>();
         for (String line : Files.readAllLines(Path.of(args[0]))) {
             if (line.isBlank() || line.startsWith("#")) continue;
