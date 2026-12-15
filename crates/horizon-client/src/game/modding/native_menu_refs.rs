@@ -325,9 +325,24 @@ impl Game<'_> {
         Some(guest.menu.as_ref().map_or(guest.menu_state, |m| m.state))
     }
 
-    /// Registry menu type; the inventory menu has no MenuType in vanilla.
+    /// Registry menu type; the inventory and mount menus have no MenuType in vanilla.
     /// The outer None means an unavailable menu.
     pub(super) fn menu_kind(&self, menu: MenuRef) -> Option<Option<String>> {
+        if self.remote.is_some() {
+            let name = self.native_client_menu_name(menu)?;
+            // Mount inventories name no MenuType either: `horizon:mount<columns>`
+            // is the client's layout key for them, not a registry menu id.
+            let is_mount_layout = name.strip_prefix("horizon:mount").is_some_and(|columns| {
+                !columns.is_empty() && columns.bytes().all(|byte| byte.is_ascii_digit())
+            });
+            if name == "inventory" || is_mount_layout {
+                return Some(None);
+            }
+            return self
+                .remote_menu_type()
+                .filter(|kind| !kind.is_empty())
+                .map(|kind| Some(kind.to_owned()));
+        }
         let guest = self.native_menu_guest(menu)?;
         match &guest.menu {
             Some(m) => Some(Some(
@@ -986,6 +1001,71 @@ mod tests {
             assert_eq!(game.menu_slot_holds(chest, 0, &stone), Some(16));
             assert_eq!(game.inventory_menu_hovered_slot(inventory, &wide), None);
             assert_eq!(game.menu_slot_holds(inventory, 0, &stone), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn client_menu_kind_reads_inventory_container_and_rejects_stale() {
+        use super::super::{Screen, native_entity_refs::tests::with_client_game};
+        use horizon_client::motion::PlayerMotion;
+        use horizon_core::{geometry::Vec3, nbt::Tag};
+        use horizon_protocol::packets::play::{self, Clientbound};
+
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "ClientMenuKindTest").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = 7;
+            remote.profile = 42;
+            let chest_id = remote
+                .builtin
+                .get("minecraft:menu")
+                .unwrap()
+                .id("minecraft:generic_9x3")
+                .unwrap();
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.screen = Screen::Inventory;
+
+            let inventory = game.screen_menu().unwrap();
+            assert_eq!(inventory.kind(game), Some(None));
+
+            game.handle_packet(Clientbound::OpenScreen(play::OpenScreen {
+                container: 7,
+                menu: chest_id,
+                title: Tag::String("Chest".into()),
+            }))
+            .unwrap();
+            let chest = game.screen_menu().unwrap();
+            assert_eq!(chest.kind(game), Some(Some("minecraft:generic_9x3".into())));
+            assert_eq!(inventory.kind(game), None);
+
+            // A mount inventory names no MenuType: its client layout key
+            // (`horizon:mount<columns>`) is not a registry menu id.
+            game.remote
+                .as_mut()
+                .unwrap()
+                .menu
+                .set(Some((9, "horizon:mount3".to_owned())));
+            let mount = game.screen_menu().unwrap();
+            assert_eq!(mount.kind(game), Some(None));
+            assert_eq!(chest.kind(game), None);
+
+            // An empty menu type name has no registry id yet.
+            game.remote
+                .as_mut()
+                .unwrap()
+                .menu
+                .set(Some((8, String::new())));
+            let player = game.local_player().unwrap();
+            let unnamed = mod_api::__private::game::menu_ref(
+                player,
+                8,
+                game.remote.as_ref().unwrap().menu.generation,
+            );
+            assert_eq!(unnamed.kind(game), None);
+            assert_eq!(chest.kind(game), None);
         });
     }
 

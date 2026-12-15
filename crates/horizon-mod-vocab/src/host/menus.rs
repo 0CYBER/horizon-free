@@ -89,8 +89,8 @@ pub trait MenusBackend {
     /// window 0. None for a stale, foreign or closed menu handle.
     #[access(WorldOnly)]
     fn menu_state_id(&self, menu: MenuRef) -> Option<i32>;
-    /// Side: server.
-    /// Registry menu type; the inventory menu has no MenuType in vanilla.
+    /// Side: both.
+    /// Registry menu type; the inventory and mount menus have no MenuType in vanilla.
     /// The outer None means an unavailable menu.
     #[access(WorldOnly)]
     fn menu_kind(&self, menu: MenuRef) -> Option<Option<String>>;
