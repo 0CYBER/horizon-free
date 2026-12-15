@@ -80,6 +80,8 @@ pub mod panda;
 pub mod parrot;
 pub mod part_goals;
 pub mod path;
+#[cfg(test)]
+mod path_bench_tests;
 pub mod phantom;
 pub mod piglin;
 pub mod player_selection;

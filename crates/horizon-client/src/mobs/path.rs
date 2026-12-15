@@ -235,7 +235,10 @@ impl MobWorld<'_> {
                         if let Some(adjacent) = default {
                             return adjacent;
                         }
-                        self.path_type_from_loaded_state(pos, state, resolved)
+                        // No hooks: the type is the state's own, which the world's
+                        // per-position cache only holds because it computed it from the same
+                        // state (and drops it when the block changes).
+                        self.classify_state_resolved(state, pos, resolved)
                     };
                     // A declined block answer keeps this neighbour's fluid
                     // contribution before the vanilla type mappings.
@@ -532,6 +535,9 @@ pub struct Finder<'a, 'w> {
     resolved: &'w [ResolvedState],
     fire_tag: FireTag<'w>,
     last_chunk: Cell<Option<CachedChunk<'w>>>,
+    /// The last section `check_neighbours` asked about: its chunk, its number, and whether none of
+    /// its block states can give a neighbour a type.
+    inert_section: Cell<Option<((i32, i32), usize, bool)>>,
     mob_on_rail: Cell<Option<bool>>,
     /// `PathFinder.distance` costs a step by its horizontal distance only:
     /// the warden's path finder (`Warden.createNavigation`).
@@ -671,6 +677,7 @@ impl<'a, 'w> Finder<'a, 'w> {
             resolved: w.data.resolved_states(w.facts),
             fire_tag: FireTag::of(w.block_tags),
             last_chunk: Cell::new(None),
+            inert_section: Cell::new(None),
             mob_on_rail: Cell::new(None),
             horizontal_step_cost: false,
             random: None,
@@ -711,9 +718,9 @@ impl<'a, 'w> Finder<'a, 'w> {
     }
     // --- world access -------------------------------------------------
     #[inline(always)]
-    fn block(&self, x: i32, y: i32, z: i32) -> BlockStateId {
+    fn chunk_at(&self, x: i32, z: i32) -> Option<&'w Chunk> {
         let key = (x >> 4, z >> 4);
-        let chunk = match self.last_chunk.get() {
+        match self.last_chunk.get() {
             Some(cached) if cached.key == key => cached.chunk,
             _ => {
                 let fetched = self.w.world.chunks.get_chunk(key.0, key.1);
@@ -723,8 +730,11 @@ impl<'a, 'w> Finder<'a, 'w> {
                 }));
                 fetched
             }
-        };
-        match chunk {
+        }
+    }
+    #[inline(always)]
+    fn block(&self, x: i32, y: i32, z: i32) -> BlockStateId {
+        match self.chunk_at(x, z) {
             Some(chunk) => chunk.block(x & 15, y, z & 15),
             None => self.w.world.air,
         }
@@ -862,10 +872,61 @@ impl<'a, 'w> Finder<'a, 'w> {
         }
     }
     fn check_neighbours(&self, x: i32, y: i32, z: i32, t: PathType) -> PathType {
+        if self.neighbourhood_is_inert(x, y, z) {
+            return t;
+        }
         self.w
             .check_neighbours_with([x, y, z], t, self.resolved, &self.fire_tag, |bx, by, bz| {
                 self.block(bx, by, bz)
             })
+    }
+    /// Whether the 26 neighbours of a position are all in one section none of whose block states
+    /// can give a node a neighbour type (a hazard, a fire, water, lava): `check_neighbours_with`
+    /// then reads all of them and answers `t`, so none need be read. The section's palette is
+    /// asked once; a palette holds every state the section has, and more for states long gone.
+    /// Only without mod hooks and a custom fire tag, where a state alone decides.
+    fn neighbourhood_is_inert(&self, x: i32, y: i32, z: i32) -> bool {
+        if self.w.mob_hooks.is_some() || matches!(self.fire_tag, FireTag::Custom { .. }) {
+            return false;
+        }
+        // The column of the neighbours stays in the chunk, and the three levels in one section.
+        if !(1..15).contains(&(x & 15)) || !(1..15).contains(&(z & 15)) {
+            return false;
+        }
+        let Some(chunk) = self.chunk_at(x, z) else {
+            return false;
+        };
+        let (Some((below, _)), Some((above, blocks))) = (
+            chunk.section_blocks(y.saturating_sub(1)),
+            chunk.section_blocks(y.saturating_add(1)),
+        ) else {
+            return false;
+        };
+        let key = (x >> 4, z >> 4);
+        if let Some((k, s, inert)) = self.inert_section.get()
+            && k == key
+            && s == above
+        {
+            return below == above && inert;
+        }
+        // A global palette lists every state there is; leave such a section to the reads.
+        let inert = blocks.bits() <= 8
+            && !blocks.maybe_has(|v| {
+                let state = BlockStateId(v);
+                let flags = self.resolved.get(v as usize).map_or_else(
+                    || data::adjacent_flags_for_facts(self.w.facts.get(state)),
+                    ResolvedState::adjacent_flags,
+                );
+                flags != 0
+                    || data::vanilla_adjacent(self.w.classify_state_resolved(
+                        state,
+                        [x, y, z],
+                        self.resolved,
+                    ))
+                    .is_some()
+            });
+        self.inert_section.set(Some((key, above, inert)));
+        below == above && inert
     }
     fn fly_path_type(&self, x: i32, y: i32, z: i32) -> PathType {
         let mut t = self.type_from_state(x, y, z);
@@ -2725,6 +2786,111 @@ mod tests {
                     2,
                     "at sea level 63 the frog rises into the shallow water and only its start and target stay deep: {path:?}"
                 );
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla resources are needed for this daily test"
+        );
+    }
+
+    /// `Finder::check_neighbours` reads no block of a section whose palette holds no state that
+    /// types a neighbour; the water one level above the section's top is in another section and
+    /// must still give the cells under it their border.
+    #[test]
+    #[ignore = "daily"]
+    fn a_section_without_hazards_still_sees_a_hazard_in_the_next_section() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                world.enable_path_type_cache();
+                world
+                    .chunks
+                    .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let water = registry.default_state("minecraft:water").unwrap();
+                // Sections cover y 64..=79 and 80..=95: a floor in each, and water in the upper.
+                for x in 0..16 {
+                    for z in 0..16 {
+                        world.set(x, 64, z, stone).unwrap();
+                        world.set(x, 78, z, stone).unwrap();
+                    }
+                }
+                world.set(8, 80, 8, water).unwrap();
+            },
+            |w, _| {
+                let mob = test_path_mob(Vec3::new(0.5, 65.0, 0.5), 0.6, 1.8);
+                let finder = Finder::new(w, &mob, Evaluator::Walk);
+                for y in [65, 79] {
+                    for x in 1..15 {
+                        for z in 1..15 {
+                            assert_eq!(
+                                finder.walk_path_type(x, y, z),
+                                w.path_type_static(x, y, z),
+                                "({x}, {y}, {z})"
+                            );
+                        }
+                    }
+                }
+                // Independent of both paths: nothing touches the lower floor's neighbours, and the
+                // water is the next section's, beside the cell above the upper floor.
+                assert_eq!(finder.walk_path_type(3, 65, 3), PathType::Walkable);
+                assert_eq!(finder.walk_path_type(7, 79, 7), PathType::WaterBorder);
+                assert_eq!(finder.walk_path_type(5, 79, 5), PathType::Walkable);
+            },
+        );
+        assert!(
+            ran,
+            "prepared vanilla resources are needed for this daily test"
+        );
+    }
+
+    /// The world's path-type cache keeps an entry across a write that does not tell it
+    /// (`path_type_cache.rs`: raw writes do not clear it). Without hooks, a neighbour's type
+    /// comes from its state now, as vanilla reads it (it has no cache), so a retained
+    /// `Water` where the block is air no longer gives the cell a water border.
+    #[test]
+    #[ignore = "daily"]
+    fn a_retained_cache_entry_no_longer_outvotes_the_block_beside_a_cell() {
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                world.enable_path_type_cache();
+                world
+                    .chunks
+                    .insert((0, 0), std::sync::Arc::new(Chunk::empty(0, 0)));
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let water = registry.default_state("minecraft:water").unwrap();
+                let air = registry.default_state("minecraft:air").unwrap();
+                for x in 0..16 {
+                    for z in 0..16 {
+                        world.set(x, 64, z, stone).unwrap();
+                    }
+                }
+                // Water at (7, 64, 7) answered once, then a write that tells nothing makes it air.
+                world.set(7, 64, 7, water).unwrap();
+                let at = BlockPos::new(7, 64, 7);
+                assert_eq!(
+                    world.cached_path_type(at, || PathType::Water),
+                    PathType::Water
+                );
+                world.set(7, 64, 7, air).unwrap();
+            },
+            |w, _| {
+                assert_eq!(
+                    w.world
+                        .cached_path_type(BlockPos::new(7, 64, 7), || PathType::Open),
+                    PathType::Water,
+                    "the entry is still there"
+                );
+                // (8, 65, 8) has (7, 64, 7) among its neighbours and nothing else of note.
+                assert_eq!(
+                    w.check_neighbours(8, 65, 8, PathType::Walkable),
+                    PathType::Walkable
+                );
+                let mob = test_path_mob(Vec3::new(8.5, 65.0, 8.5), 0.6, 1.8);
+                let finder = Finder::new(w, &mob, Evaluator::Walk);
+                assert_eq!(finder.walk_path_type(8, 65, 8), PathType::Walkable);
             },
         );
         assert!(

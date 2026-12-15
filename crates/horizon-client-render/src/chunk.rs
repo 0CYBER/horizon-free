@@ -1155,6 +1155,12 @@ impl Chunk {
             None => 0,
         }
     }
+    /// The block storage of the section holding `y`, with its section number.
+    #[inline]
+    pub fn section_blocks(&self, y: i32) -> Option<(usize, &PalettedContainer)> {
+        let s = (y.wrapping_sub(self.min_y) as u32 >> 4) as usize;
+        self.sections.get(s).map(|section| (s, &section.blocks))
+    }
     #[inline(always)]
     pub fn block(&self, x: i32, y: i32, z: i32) -> BlockStateId {
         BlockStateId(self.get(x, y, z))

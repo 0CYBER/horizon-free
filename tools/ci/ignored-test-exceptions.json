@@ -1326,5 +1326,13 @@
     "path": "crates/horizon-client/src/lan/hub/tests/provenance_tests.rs",
     "reason": "runs 56000 clean clicks and repeated durable census cycles",
     "rationale": "Existing explicit manual runner by-hand in tools/ci/ignored-tests/manual-horizon-client-lib-antidupe.txt: runs 56000 clean clicks and repeated durable census cycles. Not selected by daily shards."
+  },
+  {
+    "package": "horizon-client-lib",
+    "target": "lib",
+    "test": "mobs::path_bench_tests::finder_bench",
+    "path": "crates/horizon-client/src/mobs/path_bench_tests.rs",
+    "reason": "times 60 path searches per scene and prints a digest of the paths",
+    "rationale": "Existing explicit manual runner by-hand in tools/ci/ignored-tests/manual-horizon-client-lib-path-finder.txt: times 60 path searches per scene and prints a digest of the paths. Not selected by daily shards."
   }
 ]

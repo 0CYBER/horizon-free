@@ -1,0 +1,2 @@
+# horizon-client-lib's path finder measurement, which never runs in the daily shards (README.md: `manual`).
+horizon-client-lib mobs::path_bench_tests::finder_bench by-hand manual # times 60 path searches per scene and prints a digest of the paths; needs HORIZON_TEST_RESOURCES; run in release with --ignored --nocapture

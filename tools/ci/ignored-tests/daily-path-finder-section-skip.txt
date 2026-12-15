@@ -1,0 +1,3 @@
+# The path finder's neighbour scan leaves a section without hazards unread and still sees a hazard in the next one, and reads a neighbour's state, not a retained cache entry.
+horizon-client-lib mobs::path::tests::a_section_without_hazards_still_sees_a_hazard_in_the_next_section lib daily resources
+horizon-client-lib mobs::path::tests::a_retained_cache_entry_no_longer_outvotes_the_block_beside_a_cell lib daily resources
