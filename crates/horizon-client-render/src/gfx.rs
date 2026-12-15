@@ -10435,6 +10435,26 @@ impl Renderer {
         let mut visible = std::mem::take(&mut self.visible);
         visible.clear();
         crate::spans::time("visibility", || {
+            // The ordinary CPU walk can carry its candidates between frames. A mirror,
+            // world warp, far terrain or a marked-only GPU walk needs its own tests.
+            if !gpu_frame
+                && !frame.title
+                && mirror.is_none()
+                && view.warp.is_none()
+                && cutout.is_empty()
+                && leaving.is_empty()
+            {
+                let generation = reachable.reach().filter(|_| culling).map(|g| g.generation);
+                self.sections.walk_camera(
+                    camera,
+                    radius,
+                    &view,
+                    generation,
+                    |k| !culling || reachable.contains(k),
+                    &mut visible,
+                );
+                return;
+            }
             // GPU culling draws the solid quads of the near whole sections it has records of:
             // within the render distance the walk lists only those with translucent quads,
             // without a record or fading (`SectionGpu::listed`).
