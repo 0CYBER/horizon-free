@@ -105,6 +105,12 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn local_attack_strength_delay(&self) -> Option<f32>;
     /// Side: client.
+    /// How far the local player has charged its mount's jump (`LocalPlayer.getJumpRidingScale`),
+    /// in `0.0..=1.0`, matching the built-in jump bar. Returns `0.0` when not controlling a
+    /// jumpable mount or outside a client world.
+    #[access(ClientSetup)]
+    fn jump_riding_scale(&self) -> f32;
+    /// Side: client.
     /// The local player's sleep timer (`Player.getSleepTimer`): 0 when awake, up to 100
     /// while sleeping, and 100 through 109 during the wake fade. None without a logged-in
     /// local player.

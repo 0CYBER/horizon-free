@@ -223,6 +223,9 @@ These read the local player as the client sees it. None of them sends packets.
   `0.0..=1.0`, using the same ticker as the HUD. `local_attack_strength_delay()` gives the
   current full recharge in ticks, including attribute modifiers. A nonfinite `partial` or no
   local player gives `None` for the scale.
+- `ClientHost::jump_riding_scale()` is the local player's mount jump charge in `0.0..=1.0`,
+  matching the built-in jump bar (`LocalPlayer.getJumpRidingScale`). It returns `0.0` when not
+  controlling a jumpable mount or outside a client world.
 - `ClientHost::local_sleep_timer()` gives the timer that drives the bed overlay: awake is
   zero, sleep rises to 100, and the wake fade uses 100–109 before going back to zero.
   For current mining, use `host.local_player()?.block_breaking(host)`: it reads predicted

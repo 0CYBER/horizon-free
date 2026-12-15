@@ -1,0 +1,1 @@
+horizon-client game::native_client_session::tests::the_jump_riding_scale_follows_the_charge_on_a_jumpable_mount lib daily resources

@@ -1,0 +1,2 @@
+ids = ["method:prelude::ClientViewClientHost::jump_riding_scale"]
+why = "Expose the local player's mount jump charge (0.0..=1.0, 0.0 when not controlling a jumpable mount or outside a client world) to client mods via ClientHost::jump_riding_scale."
