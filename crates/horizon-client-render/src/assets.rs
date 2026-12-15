@@ -92,6 +92,9 @@ pub struct RenderAssets {
     pub model_gallery: Vec<Value>,
     pub animations: Vec<crate::sprites::SpriteAnimation>,
     pub sprite_layers: std::collections::BTreeMap<String, u32>,
+    /// Sprite names whose `sprite_layers` entry is the missing texture (a failed load or a
+    /// capacity drop): a fluid look naming one has no loaded sprite to draw.
+    pub missing_sprites: std::collections::HashSet<String>,
     /// OptiFine's emissive block overlays: base sprite and overlay sprite names.
     pub emissive: Vec<(String, String)>,
     pub translucent_layers: Vec<bool>,
@@ -428,6 +431,14 @@ impl RenderAssets {
                 sprites.insert(name)?;
             }
         }
+        // The flat layer first: the optional look sprites below must not take the last
+        // layer it needs and leave a sprite-less fluid with the missing texture.
+        if crate::fluid_models::has_flat_look() {
+            sprites.insert_flat(crate::fluid_render::FLAT_SPRITE)?;
+        }
+        for name in crate::fluid_models::look_sprites() {
+            let _ = sprites.try_insert(&name);
+        }
         for stage in 0..10 {
             sprites.insert(&format!("minecraft:block/destroy_stage_{stage}"))?;
             sprites.insert(&format!("minecraft:block/destroy_oit_stage_{stage}"))?;
@@ -499,6 +510,7 @@ impl RenderAssets {
         }
         // `finish` grows the buffer by doubling: keep only the bytes in use.
         sprites.pixels.shrink_to_fit();
+        let missing_sprites = sprites.missing_sprites();
         let generation = GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         Ok(Self {
             sprite_size: sprites.size,
@@ -512,6 +524,7 @@ impl RenderAssets {
             model_gallery: models.states,
             animations: sprites.animations,
             sprite_layers: sprites.layers,
+            missing_sprites,
             emissive,
             translucent_layers: sprites.translucent,
             sprite_mips: sprites.mips,

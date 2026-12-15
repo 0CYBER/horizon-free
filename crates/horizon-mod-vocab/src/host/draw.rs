@@ -697,15 +697,20 @@ pub trait BlockEntityDrawContext {
         unimplemented!("BlockEntityDrawContext::draw_kept_model")
     }
     /// Draws `stack` as a still fluid filling `bounds` (`[x0, y0, z0, x1, y1, z1]` in blocks
-    /// under `draw`'s pose), as a tank's contents: `minecraft:water` or `minecraft:lava` with no
-    /// components. Each face tiles the fluid's animated still sprite (`block/water_still`), one
-    /// tile per block, cut at whole-block lines and keeping each part's place in its tile, with
-    /// no inset of the box. The tint is the stack's, not the biome's water colour, unless
-    /// `options.argb` replaces it. Sky light stays as `draw.light`; block light rises to the
-    /// fluid's own (15 for lava). No face is shaded by direction. Faces are sorted far to
-    /// near, alpha blended, culled from behind and write depth, drawn with the block entities
-    /// before the level's translucent terrain. A stack of 0 draws nothing and is `Ok` without
-    /// checking `bounds`; a refusal draws nothing.
+    /// under `draw`'s pose), as a tank's contents: `minecraft:water`, `minecraft:lava`, or any
+    /// fluid with a declared look (`data/<mod>/horizon/fluid/<name>.json`). Components on `stack`
+    /// are ignored. Each face tiles the fluid's animated still sprite (`block/water_still`) — or a
+    /// flat colour when the look names no sprite — one tile per block, cut at whole-block lines and
+    /// keeping each part's place in its tile, with no inset of the box. The tint is the fluid's own
+    /// (plain water `0xFF3F76E4`, lava white, or the look's tint defaulting to `0xFF9A9A9A`), never
+    /// the biome's water colour, unless `options.argb` replaces it. Sky light stays as `draw.light`;
+    /// block light rises to the fluid type's `light_level` (15 for lava). No face is shaded by
+    /// direction. Faces are sorted far to near, alpha blended, culled from behind and write depth,
+    /// drawn with the block entities before the level's translucent terrain. Returns
+    /// [`FluidBoxError::UnsupportedFluid`] for `minecraft:empty` or an unresolved fluid, and
+    /// [`FluidBoxError::MissingSprite`] for a fluid with no look or a sprite the loaded resources
+    /// lack. A stack of 0 draws nothing and is `Ok` without checking `bounds`; a refusal draws
+    /// nothing.
     fn fluid_box(
         &mut self,
         stack: &FluidStack,

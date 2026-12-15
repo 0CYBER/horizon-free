@@ -504,6 +504,11 @@ pub fn fluid_id(key: FluidKey) -> Option<&'static str> {
     crate::parts::resolved_fluids().get()?.id(key.0)
 }
 
+/// The load-owned slot index of a fluid key.
+pub fn fluid_slot(key: FluidKey) -> u32 {
+    key.0
+}
+
 /// Resolve all block entity types after registration and content loading.
 pub fn resolve_block_entity_types<'a, T>(
     ids: impl IntoIterator<Item = &'a str>,

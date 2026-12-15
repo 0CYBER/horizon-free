@@ -42,6 +42,10 @@ pub(super) struct StandaloneGeometry {
     /// store a later reload is staging into.
     published_fluid_looks:
         std::collections::BTreeMap<String, horizon_mod_package::content::FluidLook>,
+    /// Fluid box visuals resolved on first draw in this resource generation, indexed by fluid slot.
+    fluid_box_visuals: std::cell::RefCell<
+        Vec<Option<Result<super::native_fluid_render::FluidBoxVisual, mod_api::FluidBoxError>>>,
+    >,
 }
 
 /// Whether a resolved slot can take instances, and the local box used to cull copies.
@@ -107,7 +111,31 @@ impl StandaloneGeometry {
             bounds,
             fluid_looks: std::cell::RefCell::new(FxHashMap::default()),
             published_fluid_looks: horizon_client::mod_content::fluid_looks_snapshot(),
+            fluid_box_visuals: std::cell::RefCell::new(Vec::new()),
         }
+    }
+
+    /// Cached still-fluid box visual for `slot` in this resource generation, resolving on first
+    /// draw so a resource reload resolves each look anew.
+    pub(super) fn fluid_box_visual(
+        &self,
+        slot: u32,
+        resolve: impl FnOnce() -> Result<
+            super::native_fluid_render::FluidBoxVisual,
+            mod_api::FluidBoxError,
+        >,
+    ) -> Result<super::native_fluid_render::FluidBoxVisual, mod_api::FluidBoxError> {
+        let index = slot as usize;
+        if let Some(Some(cached)) = self.fluid_box_visuals.borrow().get(index).copied() {
+            return cached;
+        }
+        let resolved = resolve();
+        let mut table = self.fluid_box_visuals.borrow_mut();
+        if table.len() <= index {
+            table.resize(index + 1, None);
+        }
+        table[index] = Some(resolved);
+        resolved
     }
 
     /// How the fluid `id` looks in this geometry's published generation, when a mod

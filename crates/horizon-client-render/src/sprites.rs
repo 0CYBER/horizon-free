@@ -353,6 +353,12 @@ pub struct Sprites {
     dropped: std::collections::HashSet<String>,
     /// The one missing texture layer those share.
     overflow_layer: Option<u32>,
+    /// Names whose load failed, so their layer is the missing texture's: they are not loaded
+    /// sprites, whatever [`Sprites::layers`] holds for them.
+    failed: std::collections::HashSet<String>,
+    /// Layers [`Sprites::insert_flat`] made itself, by name: a resource texture under the same
+    /// name never stands in for the synthetic flat layer.
+    flat_layers: std::collections::HashMap<String, u32>,
 }
 /// The most block sprite layers the renderer draws from: the arrays the opened adapter binds
 /// (`gfx::adapter_sprite_arrays`, eight until one is open) of the layers known before the GPU
@@ -843,10 +849,21 @@ impl Sprites {
     /// [`Sprites::insert`] without the missing-texture fallback: a file that doesn't load is an
     /// error, and nothing is added.
     pub fn try_insert(&mut self, name: &str) -> Result<u32> {
+        // A name an earlier `insert` recorded the missing texture for did not load, even
+        // though `layers` now holds a layer for it.
+        if self.failed.contains(name) || self.dropped.contains(name) {
+            return Err(format!("{name} did not load").into());
+        }
         match self.layers.get(name) {
             Some(layer) => Ok(*layer),
             None => self.load(name, None),
         }
+    }
+    /// The names whose layer is the missing texture's, failed loads and capacity drops alike:
+    /// callers that must refuse an unloaded sprite (a fluid look's) read this instead of
+    /// trusting [`Sprites::layers`] alone.
+    pub fn missing_sprites(&self) -> std::collections::HashSet<String> {
+        self.failed.union(&self.dropped).cloned().collect()
     }
     /// Load a sprite id or resource file only when its PNG fits the byte limit,
     /// including cached layers. The checked bytes are reused when decoding.
@@ -894,6 +911,7 @@ impl Sprites {
         match loaded {
             Ok(layer) => Ok(layer),
             Err(e) => {
+                self.failed.insert(name.to_owned());
                 // `MissingTextureAtlasSprite.getLocation()`: vanilla models name the
                 // missing texture on purpose (block/air.json's particle), #853.
                 if name != "minecraft:missingno" {
@@ -930,6 +948,32 @@ impl Sprites {
         self.mips.push(crate::mipmap::Settings::default());
         self.native.push((SPRITE_SIZE, Arc::new(vec![frame]), 0));
         self.native_charges.push(0);
+        Ok(layer)
+    }
+    /// A solid `SPRITE_SIZE` x `SPRITE_SIZE` opaque white layer registered under `name`, added on
+    /// first use. Used when a fluid look has no sprite and needs a flat tinted block-array layer.
+    pub fn insert_flat(&mut self, name: &str) -> Result<u32> {
+        // Only a layer this made is the flat layer: a resource texture under the same name
+        // keeps its own layer and must not supply the synthetic white frame.
+        if let Some(&layer) = self.flat_layers.get(name) {
+            return Ok(layer);
+        }
+        let layer = if self.full() {
+            self.failed.insert(name.to_owned());
+            self.overflow_layer()
+        } else {
+            let frame = vec![255u8; (SPRITE_SIZE * SPRITE_SIZE * 4) as usize];
+            let layer = u32::try_from(self.native.len())?;
+            self.opaque.push(true);
+            self.pbr.push([None, None]);
+            self.translucent.push(false);
+            self.mips.push(crate::mipmap::Settings::default());
+            self.native.push((SPRITE_SIZE, Arc::new(vec![frame]), 0));
+            self.native_charges.push(0);
+            self.flat_layers.insert(name.to_owned(), layer);
+            layer
+        };
+        self.layers.insert(name.to_owned(), layer);
         Ok(layer)
     }
     /// Whether one more layer would pass [`max_layers`] (keeping room for the shared missing
@@ -3258,6 +3302,63 @@ mod png_size_tests {
             error.to_string().contains("16385x16384 PNG is larger"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn insert_flat_registers_an_opaque_white_layer_once() {
+        let mut sprites = super::Sprites::default();
+        let first = sprites
+            .insert_flat(crate::fluid_render::FLAT_SPRITE)
+            .unwrap();
+        let second = sprites
+            .insert_flat(crate::fluid_render::FLAT_SPRITE)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(
+            sprites.layers.get(crate::fluid_render::FLAT_SPRITE),
+            Some(&first)
+        );
+        assert_eq!(sprites.native.len(), 1);
+        assert_eq!(sprites.native[0].0, super::SPRITE_SIZE);
+        assert!(sprites.opaque[0]);
+        assert!(!sprites.translucent[0]);
+        assert!(sprites.native[0].1[0].iter().all(|&b| b == 255));
+    }
+
+    /// `insert` stands in the missing texture for a name that does not load, and that layer
+    /// must not pass as a loaded sprite afterwards: `try_insert` refuses it and the name is
+    /// among the missing sprites.
+    #[test]
+    fn a_failed_load_is_not_a_loaded_sprite_for_try_insert() {
+        let mut sprites = super::Sprites::default();
+        let layer = sprites.insert("demo:block/oil").unwrap();
+        assert_eq!(sprites.layers["demo:block/oil"], layer);
+        assert!(sprites.try_insert("demo:block/oil").is_err());
+        assert!(sprites.missing_sprites().contains("demo:block/oil"));
+    }
+
+    /// A resource texture shipped under the flat name keeps its own layer: `insert_flat`
+    /// registers its synthetic white layer instead of reusing those pixels.
+    #[test]
+    fn insert_flat_never_reuses_a_resource_texture_under_its_name() {
+        use horizon_assets::resource_source::Resource;
+        let name = crate::fluid_render::FLAT_SPRITE;
+        let path = crate::atlas_sources::texture_resource(name, "textures");
+        let mut sprites = super::Sprites::new(super::ResourceSource::indexed(
+            [(
+                path,
+                Resource::bytes(png_of(16, 16, &vec![9u8; 16 * 16 * 4])),
+            )]
+            .into_iter()
+            .collect(),
+        ));
+        let resource = sprites.try_insert(name).unwrap();
+        assert_eq!(sprites.native[resource as usize].1[0][0], 9);
+        let flat = sprites.insert_flat(name).unwrap();
+        assert_ne!(flat, resource);
+        assert_eq!(sprites.layers[name], flat);
+        assert!(sprites.native[flat as usize].1[0].iter().all(|&b| b == 255));
+        assert_eq!(sprites.insert_flat(name).unwrap(), flat);
     }
 
     #[test]

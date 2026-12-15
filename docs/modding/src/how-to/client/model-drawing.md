@@ -173,22 +173,24 @@ let options = FluidBoxOptions::new(false, 4.0 / 1024.0);
 draw.fluid_box(&tank.stack, [0.125, 0.0625, 0.125, 0.875, level, 0.875], options)?;
 ```
 
-- The stack is `minecraft:water` or `minecraft:lava` with no components. Any other fluid
-  (the flowing forms included), an unresolved one or a component patch is
-  `FluidBoxError::UnsupportedFluid`.
-- Each face tiles the fluid's animated still sprite once per block, cut at whole-block lines.
-  Each tile keeps its place in the sprite. The box is not inset. `uv_shrink_ratio` is the
-  sprite's `TextureAtlasSprite.uvShrinkRatio` (`0.0..=1.0`), and `render_bottom` adds the bottom face.
-- The colour is the stack's tint (plain water `0xFF3F76E4`, lava white), never the biome's
-  water colour. `with_argb` replaces it, alpha included. Faces have no directional shading.
-  Sky light is the draw's own, and block light rises to the fluid's (lava 15).
+- The stack can be `minecraft:water`, `minecraft:lava`, or any fluid with a declared look
+  (`data/<mod>/horizon/fluid/<name>.json`). Data components on the stack are ignored.
+  `minecraft:empty` and unresolved fluids return `FluidBoxError::UnsupportedFluid`.
+- Each face tiles the fluid's animated still sprite once per block, cut at whole-block lines; a
+  look with no sprite draws its tint flat. Each tile keeps its place in the sprite. The box is not
+  inset. `uv_shrink_ratio` is the sprite's `TextureAtlasSprite.uvShrinkRatio` (`0.0..=1.0`), and
+  `render_bottom` adds the bottom face.
+- The colour is the fluid's own tint (plain water `0xFF3F76E4`, lava white, or the look's tint
+  defaulting to grey `0xFF9A9A9A`), never the biome's water colour. `with_argb` replaces it, alpha
+  included. Faces have no directional shading. Sky light is the draw's own, and block light rises
+  to the fluid type's `light_level` (lava 15).
 - The faces use a material of their own: sorted far to near, alpha blended, culled from behind,
   and depth-writing. They draw with the block entities, before the level's translucent terrain,
   under shader packs too.
 - A stack of 0 draws nothing and returns `Ok` without checking `bounds`. Non-finite or reversed
   bounds, bounds beyond 1,048,576 blocks, a box of more than 65,536 tiled quads and a ratio out of range are
-  `FluidBoxError::InvalidBox`. Missing fluid sprites return
-  `FluidBoxError::MissingSprite`. A refusal draws nothing.
+  `FluidBoxError::InvalidBox`. Fluids with no declared look or whose sprite is missing from the
+  loaded resources return `FluidBoxError::MissingSprite`. A refusal draws nothing.
 
 To reuse the engine's resolved still sprite, tint, and block light level in custom blocks-atlas
 fluid geometry (or to scale the fluid's tint alpha for `FluidBoxOptions::with_argb`), query

@@ -160,6 +160,27 @@ pub fn resolved() -> Vec<ResolvedFluidModel> {
     resolve(&data.looks, &data.registered)
 }
 
+/// Valid sprite ids named by declared fluid looks (world and tank-only), for optional block-atlas
+/// loading so still-fluid boxes can sample them.
+pub fn look_sprites() -> Vec<String> {
+    let data = data();
+    data.looks
+        .iter()
+        .chain(&data.tank_looks)
+        .filter_map(|look| look.sprite.as_ref())
+        .filter(|sprite| namespaced_id(sprite))
+        .cloned()
+        .collect()
+}
+
+/// Whether any declared non-vanilla fluid look omits its sprite and needs the flat white layer.
+pub fn has_flat_look() -> bool {
+    let data = data();
+    data.looks.iter().chain(&data.tank_looks).any(|look| {
+        look.sprite.is_none() && !matches!(look.id.as_str(), "minecraft:water" | "minecraft:lava")
+    })
+}
+
 fn resolve(looks: &[FluidLook], registered: &[FluidModel]) -> Vec<ResolvedFluidModel> {
     let known: HashSet<&str> = looks.iter().map(|look| look.id.as_str()).collect();
     for model in registered {
