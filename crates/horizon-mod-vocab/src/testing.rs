@@ -398,6 +398,19 @@ impl crate::prelude::LevelsHost for FakeHost {
         self.registries.is_loaded(id)
     }
 }
+impl crate::prelude::LivingHost for FakeHost {
+    fn living(&self, entity: EntityRef) -> Option<crate::LivingRef> {
+        if entity.epoch() != WorldEpoch::new(FAKE_EPOCH) {
+            return None;
+        }
+        let is_living = self.players.by_entity(entity.id()).is_some()
+            || self
+                .level
+                .entity_at(entity.id())
+                .is_some_and(|entity| entity.living);
+        is_living.then(|| crate::LivingRef::new(entity))
+    }
+}
 crate::impl_host_areas!(
     FakeHost,
     except(
@@ -406,6 +419,7 @@ crate::impl_host_areas!(
         entities,
         items,
         levels,
+        living,
         mod_state,
         players,
         tags

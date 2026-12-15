@@ -190,16 +190,86 @@ impl EntitiesRegistrar for PartRegistrar {
         before_game: bool,
         provider: EntityProviderOf,
     ) {
-        self.capability(
-            |p| &mut p.entity_capabilities,
-            None,
-            name,
-            ProviderTarget::Id(kind),
-            before_game,
-            {
-                let handler =
-                    mod_vocab::__private::parts_installation::entity_provider_handler(&provider);
-                (provider, handler)
+        let me = self.mod_id;
+        if !namespaced(name) {
+            self.refused.push(format!(
+                "{me} answered capability {name:?}, which is not a namespaced name"
+            ));
+            return;
+        }
+        let family = crate::EntityCapabilityFamily::from_id(kind);
+        if family.is_none() && !namespaced(kind) {
+            self.refused.push(format!(
+                "{me} answered {name} for {kind:?}, which is not a namespaced id"
+            ));
+            return;
+        }
+        let handler = mod_vocab::__private::parts_installation::entity_provider_handler(&provider);
+        let existing_mismatch = |parts: Option<&CapabilityPart<EntityProviderOf>>| {
+            let other = parts?;
+            (other.type_name != handler).then(|| format!("{} by {}", other.type_name, other.mod_id))
+        };
+        let other = existing_mismatch(
+            self.parts
+                .entity_capabilities
+                .get(name)
+                .and_then(|by_kind| by_kind.values().flatten().next()),
+        )
+        .or_else(|| {
+            existing_mismatch(
+                self.parts
+                    .entity_living_capabilities
+                    .get(name)
+                    .and_then(|list| list.first()),
+            )
+        })
+        .or_else(|| {
+            existing_mismatch(
+                self.parts
+                    .entity_all_capabilities
+                    .get(name)
+                    .and_then(|list| list.first()),
+            )
+        });
+        if let Some(other) = other {
+            self.refused.push(format!(
+                "capability {name} is answered with two handler types, {other} and {handler} by {me}",
+            ));
+            return;
+        }
+        let providers = match family {
+            Some(crate::EntityCapabilityFamily::Living) => self
+                .parts
+                .entity_living_capabilities
+                .entry(name)
+                .or_default(),
+            Some(crate::EntityCapabilityFamily::All) => {
+                self.parts.entity_all_capabilities.entry(name).or_default()
+            }
+            None => self
+                .parts
+                .entity_capabilities
+                .entry(name)
+                .or_default()
+                .entry(kind.into())
+                .or_default(),
+        };
+        self.registered += 1;
+        let order = self.registered;
+        let at = if before_game {
+            providers.partition_point(|part| part.before_game)
+        } else {
+            providers.len()
+        };
+        providers.insert(
+            at,
+            CapabilityPart {
+                mod_id: me,
+                mod_index: self.mod_index,
+                type_name: handler,
+                before_game,
+                order,
+                provider,
             },
         );
     }

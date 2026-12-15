@@ -104,6 +104,14 @@ pub struct Parts {
     /// Entity capability providers by capability name, then by entity type, in registration
     /// order.
     pub(crate) entity_capabilities: Capabilities<EntityProviderOf>,
+    /// Entity capability providers covering all living entity types (`LIVING_ENTITY_FAMILY`),
+    /// by capability name, in registration order.
+    pub(crate) entity_living_capabilities:
+        HashMap<&'static str, Vec<CapabilityPart<EntityProviderOf>>>,
+    /// Entity capability providers covering all entity types (`ALL_ENTITY_FAMILY`),
+    /// by capability name, in registration order.
+    pub(crate) entity_all_capabilities:
+        HashMap<&'static str, Vec<CapabilityPart<EntityProviderOf>>>,
     /// The mods' own item places (`ItemPlace::Mod`), by provider name.
     pub(crate) place_providers: HashMap<&'static str, PlaceProviderPart>,
     /// The tooltip appenders, in registration order.

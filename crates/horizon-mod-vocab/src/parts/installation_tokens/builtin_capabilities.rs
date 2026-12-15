@@ -28,3 +28,8 @@ pub fn block_entity_covers(kind: &str, block: &str) -> bool {
 pub fn builtin_player_inventory_type(kind: &str) -> bool {
     crate::entity::entity_capability::builtin_player_inventory_type(kind)
 }
+
+/// Whether the game knows `id` as a living entity type during registration.
+pub fn game_entity_type_is_living(id: &str) -> bool {
+    crate::world::phase::game_entity_type_is_living(id)
+}

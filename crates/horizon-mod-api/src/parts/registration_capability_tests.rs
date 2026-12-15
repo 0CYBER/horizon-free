@@ -229,4 +229,32 @@ mod tests {
             256
         );
     }
+
+    #[test]
+    fn entity_capability_registered_reports_all_and_living_family_coverage() {
+        const LIVING_CAP: crate::EntityCapabilityKey<dyn crate::EnergyHandler> =
+            crate::EntityCapabilityKey::new("test:reg_living_cap");
+        const ALL_CAP: crate::EntityCapabilityKey<dyn crate::EnergyHandler> =
+            crate::EntityCapabilityKey::new("test:reg_all_cap");
+
+        let mut registrar = super::super::PartRegistrar::new("family_reg");
+        let r = &mut registrar as &mut dyn Registrar;
+        let golem = r.entity_type_key("family_reg:golem");
+        let boat = r.entity_type_key("minecraft:oak_boat");
+        r.declare_entity_attributes("golem", "minecraft:zombie", vec![])
+            .unwrap();
+
+        assert!(!r.is_entity_capability_registered(&LIVING_CAP, &golem));
+        assert!(!r.is_entity_capability_registered(&LIVING_CAP, &boat));
+        assert!(!r.is_entity_capability_registered(&ALL_CAP, &golem));
+        assert!(!r.is_entity_capability_registered(&ALL_CAP, &boat));
+
+        r.entity_capability(&LIVING_CAP, crate::LIVING_ENTITY_FAMILY, |_, _, ()| None);
+        assert!(r.is_entity_capability_registered(&LIVING_CAP, &golem));
+        assert!(!r.is_entity_capability_registered(&LIVING_CAP, &boat));
+
+        r.entity_capability_all(&ALL_CAP, |_, _, ()| None);
+        assert!(r.is_entity_capability_registered(&ALL_CAP, &golem));
+        assert!(r.is_entity_capability_registered(&ALL_CAP, &boat));
+    }
 }

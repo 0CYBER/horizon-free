@@ -74,6 +74,19 @@ fn automation_container(kind: &str) -> bool {
         || boats::any_boat_wood(kind).is_some_and(|(_, chest)| chest)
 }
 
+/// Whether `kind` is a built-in living entity type (player, armor stand, ender dragon, or any
+/// mob in the species catalog).
+pub(super) fn entity_type_is_living(kind: &str) -> bool {
+    mod_api::__private::parts_installation::builtin_player_inventory_type(kind)
+        || kind == armor_stands::TYPE_ID
+        || kind == "minecraft:ender_dragon"
+        || kind.strip_prefix("minecraft:").is_some_and(|name| {
+            species::ALL
+                .iter()
+                .any(|definition| definition.name == name)
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -277,5 +290,21 @@ mod tests {
             "test:capability",
             "minecraft:player"
         ));
+        for kind in [
+            "minecraft:oak_boat",
+            "minecraft:arrow",
+            "minecraft:item",
+            "test:robot",
+        ] {
+            assert!(!entity_type_is_living(kind), "{kind}");
+        }
+        for kind in [
+            "minecraft:player",
+            "minecraft:armor_stand",
+            "minecraft:ender_dragon",
+            "minecraft:zombie",
+        ] {
+            assert!(entity_type_is_living(kind), "{kind}");
+        }
     }
 }

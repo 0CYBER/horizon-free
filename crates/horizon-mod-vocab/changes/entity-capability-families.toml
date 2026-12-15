@@ -1,0 +1,3 @@
+ids = ["handle:Registrar::entity_capability_all"]
+why = "Entity capability registration can cover whole entity families via reserved ids LIVING_ENTITY_FAMILY (minecraft:living_entity) and ALL_ENTITY_FAMILY (minecraft:entity) on Registrar::entity_capability / entity_capability_before_game, plus the convenience method Registrar::entity_capability_all (#22541). Lookup falls back from exact entity type to living family (for living entities) to all-entities family within each phase."
+migrate = "Additive. Existing per-type entity capability registrations behave identically and take precedence over family providers."

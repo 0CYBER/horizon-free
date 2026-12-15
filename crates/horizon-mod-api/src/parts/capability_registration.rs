@@ -126,6 +126,18 @@ impl CapabilityRegistrationRegistrar for PartRegistrar {
             .get(name)
             .and_then(|types| types.get(id))
             .is_some_and(|providers| !providers.is_empty())
+            || self
+                .parts
+                .entity_all_capabilities
+                .get(name)
+                .is_some_and(|providers| !providers.is_empty())
+            || (self
+                .parts
+                .entity_living_capabilities
+                .get(name)
+                .is_some_and(|providers| !providers.is_empty())
+                && (mod_vocab::__private::parts_installation::game_entity_type_is_living(id)
+                    || self.entity_attributes.iter().any(|decl| decl.id == id)))
             || mod_vocab::__private::parts_installation::game_capability_registered(
                 ProvidedBy::Entity,
                 name,

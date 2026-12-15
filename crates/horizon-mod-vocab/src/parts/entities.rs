@@ -70,33 +70,93 @@ impl HookParts {
     }
 }
 
-/// Whether any mod registered a provider of entity capability `key`, for any entity type: one
-/// table lookup, no allocation, so the game's own lookups skip all their work where none did.
+/// Entity families that one entity capability registration can cover.
+// hidden: a lookup's view of the registrar's family tables, not part of the mod surface
+// exhaustive: the closed set of entity capability families
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+pub enum EntityCapabilityFamily {
+    Living,
+    All,
+}
+
+impl EntityCapabilityFamily {
+    /// Families in fallback precedence order (most specific first).
+    pub const ALL: [Self; 2] = [Self::Living, Self::All];
+
+    /// Resolve a reserved family id ([`LIVING_ENTITY_FAMILY`](crate::LIVING_ENTITY_FAMILY) or
+    /// [`ALL_ENTITY_FAMILY`](crate::ALL_ENTITY_FAMILY)), or `None` for a concrete entity type id.
+    pub fn from_id(id: &str) -> Option<Self> {
+        match id {
+            crate::LIVING_ENTITY_FAMILY => Some(Self::Living),
+            crate::ALL_ENTITY_FAMILY => Some(Self::All),
+            _ => None,
+        }
+    }
+}
+
+/// Whether any mod registered a provider of entity capability `key`, for any entity type or
+/// entity family: three table lookups, no allocation, so the game's own lookups skip all their
+/// work where none did.
 pub fn has_entity_providers<T: ?Sized + 'static, C: 'static>(
     key: &EntityCapabilityKey<T, C>,
 ) -> bool {
-    installed()
-        .and_then(|installed| installed.keys.entity_capabilities.get(key.name))
-        .is_some_and(|by_kind| !by_kind.is_empty())
+    installed().is_some_and(|installed| {
+        let keys = &installed.keys;
+        keys.entity_capabilities
+            .get(key.name)
+            .is_some_and(|by_kind| !by_kind.is_empty())
+            || keys
+                .entity_living_capabilities
+                .get(key.name)
+                .is_some_and(|providers| !providers.is_empty())
+            || keys
+                .entity_all_capabilities
+                .get(key.name)
+                .is_some_and(|providers| !providers.is_empty())
+    })
 }
 
-/// The providers mods registered for `key` and the type of `entity`, for the game's own
-/// lookups (a hopper's): none where no mod registered one, so a vanilla container entity's
-/// lookup costs one table check and allocates nothing, and the game needn't work out its own
-/// answer. [`EntityProviders::ask`] then asks them, as the game's lookups for block entities do.
+/// The providers mods registered for `key` and `entity` (exact type, living family if living,
+/// and all-entities family), for the game's own lookups (a hopper's): none where no mod
+/// registered one, so a vanilla container entity's lookup costs three table checks and allocates
+/// nothing, and the game needn't work out its own answer. [`EntityProviders::ask`] then asks
+/// them, as the game's lookups for block entities do.
 pub fn entity_providers<T: ?Sized + 'static, C: Copy + 'static>(
     key: &EntityCapabilityKey<T, C>,
     host: &dyn Host,
     entity: EntityRef,
     context: C,
 ) -> Option<EntityProviders<T, C>> {
-    let parts = installed()?
-        .keys
-        .entity_capabilities
-        .get(key.name)?
-        .get(entity.kind(host)?.id(host).as_str())?;
+    let keys = &installed()?.keys;
+    let exact_by_kind = keys.entity_capabilities.get(key.name);
+    let living_all = keys
+        .entity_living_capabilities
+        .get(key.name)
+        .map_or(&[][..], Vec::as_slice);
+    let all = keys
+        .entity_all_capabilities
+        .get(key.name)
+        .map_or(&[][..], Vec::as_slice);
+    if exact_by_kind.is_none() && living_all.is_empty() && all.is_empty() {
+        return None;
+    }
+    let kind = entity.kind(host)?;
+    let exact = exact_by_kind
+        .and_then(|by_kind| by_kind.get(kind.id(host).as_str()))
+        .map_or(&[][..], Vec::as_slice);
+    let living = if !living_all.is_empty() && host.living(entity).is_some() {
+        living_all
+    } else {
+        &[]
+    };
+    if exact.is_empty() && living.is_empty() && all.is_empty() {
+        return None;
+    }
     Some(EntityProviders {
-        parts,
+        exact,
+        living,
+        all,
         entity,
         context,
         handler: PhantomData,
@@ -107,27 +167,72 @@ pub fn entity_providers<T: ?Sized + 'static, C: Copy + 'static>(
 /// An entity's providers of one capability ([`entity_providers`]).
 // exhaustive: its fields are private, so mods cannot build or destructure it
 pub struct EntityProviders<T: ?Sized + 'static, C: 'static> {
-    pub(crate) parts: &'static [CapabilityPart<EntityProviderOf>],
+    pub(crate) exact: &'static [CapabilityPart<EntityProviderOf>],
+    pub(crate) living: &'static [CapabilityPart<EntityProviderOf>],
+    pub(crate) all: &'static [CapabilityPart<EntityProviderOf>],
     pub(crate) entity: EntityRef,
     pub(crate) context: C,
     pub(crate) handler: PhantomData<fn() -> Box<T>>,
 }
 
+fn ask_entity_tier<T: ?Sized + 'static, C: Copy + 'static>(
+    parts: &[CapabilityPart<EntityProviderOf>],
+    before_game: bool,
+    host: &mut dyn ServerHost,
+    entity: EntityRef,
+    context: C,
+) -> Option<Capability<T>> {
+    let start = if before_game {
+        0
+    } else {
+        parts.partition_point(|part| part.before_game)
+    };
+    for part in &parts[start..] {
+        if part.before_game != before_game {
+            break;
+        }
+        if !crate::mod_index_on(part.mod_index) {
+            continue;
+        }
+        if let Some(handler) = EntityProviderOf::get::<T, C>(&part.provider)
+            .and_then(|provider| provider.provide(host, entity, context))
+        {
+            return Some(Capability {
+                handler,
+                owner: Some(part.mod_id),
+            });
+        }
+    }
+    None
+}
+
 impl<T: ?Sized + 'static, C: Copy + 'static> EntityProviders<T, C> {
     /// A mod's handler where the game would answer with its own unless a mod comes first: one
     /// registered `before_game`, else, where the game has no answer (`game`), the first mod's.
+    /// Within each phase, exact-type providers run first, then `LIVING_ENTITY_FAMILY`, then
+    /// `ALL_ENTITY_FAMILY`, in registration order within each tier.
     pub fn ask(self, host: &mut dyn ServerHost, game: bool) -> Option<Capability<T>> {
         let (entity, context) = (self.entity, self.context);
-        match ask_providers(
-            host,
-            |index| next_provider(self.parts, index),
-            EntityProviderOf::get::<T, C>,
-            |provider, host| provider.provide(host, entity, context),
-            |_| game,
-        ) {
-            Answer::Mod(found) => Some(found),
-            Answer::Game | Answer::Nobody => None,
+        let family_parts = |family: EntityCapabilityFamily| match family {
+            EntityCapabilityFamily::Living => self.living,
+            EntityCapabilityFamily::All => self.all,
+        };
+        for before_game in [true, false] {
+            if !before_game && game {
+                return None;
+            }
+            if let Some(found) = ask_entity_tier(self.exact, before_game, host, entity, context) {
+                return Some(found);
+            }
+            for family in EntityCapabilityFamily::ALL {
+                if let Some(found) =
+                    ask_entity_tier(family_parts(family), before_game, host, entity, context)
+                {
+                    return Some(found);
+                }
+            }
         }
+        None
     }
 }
 
@@ -163,9 +268,12 @@ impl dyn Registrar + '_ {
         Ok(())
     }
     /// Answer entity capability `key` for entity type `kind` (`mymod:robot`,
-    /// `minecraft:player`) with `provider`, which gives a handler for one entity, or none:
+    /// `minecraft:player`), or a whole entity family ([`LIVING_ENTITY_FAMILY`](crate::LIVING_ENTITY_FAMILY)
+    /// for all living entity types, [`ALL_ENTITY_FAMILY`](crate::ALL_ENTITY_FAMILY) for all entity
+    /// types), with `provider`, which gives a handler for one entity, or none:
     /// `r.entity_capability(&ENTITY_ITEMS, "mymod:robot", |_, robot, ()| Some(Box::new(Cargo(robot))))`.
-    /// Asked as `block_entity_capability`'s are.
+    /// Exact-type providers run ahead of family providers (`LIVING_ENTITY_FAMILY`, then
+    /// `ALL_ENTITY_FAMILY`). Asked as `block_entity_capability`'s are.
     pub fn entity_capability<T: ?Sized + 'static, C: 'static>(
         &mut self,
         key: &EntityCapabilityKey<T, C>,
@@ -179,8 +287,20 @@ impl dyn Registrar + '_ {
             EntityProviderOf::of(Arc::new(provider)),
         );
     }
+    /// Answer entity capability `key` for every entity type (living or not, vanilla and
+    /// mod-added) with `provider`, equivalent to
+    /// `entity_capability(key, ALL_ENTITY_FAMILY, provider)`.
+    pub fn entity_capability_all<T: ?Sized + 'static, C: 'static>(
+        &mut self,
+        key: &EntityCapabilityKey<T, C>,
+        provider: impl Fn(&mut dyn ServerHost, EntityRef, C) -> Option<Box<T>> + Send + Sync + 'static,
+    ) {
+        self.entity_capability(key, crate::ALL_ENTITY_FAMILY, provider);
+    }
     /// `entity_capability`, asked ahead of the game's own provider,
-    /// as a mod that replaces how a player's inventory is reached.
+    /// as a mod that replaces how a player's inventory is reached. Accepts a concrete entity type
+    /// id or a reserved family id ([`LIVING_ENTITY_FAMILY`](crate::LIVING_ENTITY_FAMILY),
+    /// [`ALL_ENTITY_FAMILY`](crate::ALL_ENTITY_FAMILY)).
     pub fn entity_capability_before_game<T: ?Sized + 'static, C: 'static>(
         &mut self,
         key: &EntityCapabilityKey<T, C>,
@@ -298,6 +418,17 @@ pub trait EntitiesCapabilityProviders {
         kind: &str,
         index: &mut u32,
     ) -> Option<(EntityProviderOf, &'static str, bool)>;
+
+    /// The next enabled provider of entity capability `name` for entity family `family`, advancing `index`.
+    fn entity_family_provider(
+        &self,
+        name: &str,
+        family: EntityCapabilityFamily,
+        index: &mut u32,
+    ) -> Option<(EntityProviderOf, &'static str, bool)> {
+        let _ = (name, family, index);
+        None
+    }
 }
 
 impl EntitiesCapabilityProviders for InstalledProviders {
@@ -308,5 +439,19 @@ impl EntitiesCapabilityProviders for InstalledProviders {
         index: &mut u32,
     ) -> Option<(EntityProviderOf, &'static str, bool)> {
         next(&installed()?.keys.entity_capabilities, name, kind, index)
+    }
+
+    fn entity_family_provider(
+        &self,
+        name: &str,
+        family: EntityCapabilityFamily,
+        index: &mut u32,
+    ) -> Option<(EntityProviderOf, &'static str, bool)> {
+        let keys = &installed()?.keys;
+        let parts = match family {
+            EntityCapabilityFamily::Living => keys.entity_living_capabilities.get(name)?,
+            EntityCapabilityFamily::All => keys.entity_all_capabilities.get(name)?,
+        };
+        next_provider(parts, index)
     }
 }

@@ -178,7 +178,11 @@ impl CapabilitiesCapabilityProviders for InstalledProviders {
             ProvidedBy::BlockEntity => installed.keys.capabilities.contains_key(name),
             ProvidedBy::Block => installed.keys.block_capabilities.contains_key(name),
             ProvidedBy::Item => installed.keys.item_capabilities.contains_key(name),
-            ProvidedBy::Entity => installed.keys.entity_capabilities.contains_key(name),
+            ProvidedBy::Entity => {
+                installed.keys.entity_capabilities.contains_key(name)
+                    || installed.keys.entity_living_capabilities.contains_key(name)
+                    || installed.keys.entity_all_capabilities.contains_key(name)
+            }
         })
     }
     fn block_capability_names(&self) -> Vec<String> {
