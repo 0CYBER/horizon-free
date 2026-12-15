@@ -1370,6 +1370,15 @@ fn create_checked_in(
     meta.name = (name != slug).then(|| name.to_string());
     meta.icon = from.and_then(|f| f.icon.clone());
     meta.group = from.and_then(|f| f.group.clone());
+    // The copy is the same instance for its worlds: the build it plays, the
+    // profile, and what runs around it come along, or it would open them in
+    // another build.
+    meta.version = from.and_then(|f| f.version.clone());
+    meta.channel = from.map(|f| f.channel);
+    meta.native_profile = from.map(|f| f.native_profile);
+    if let Some(f) = from {
+        meta.launch = f.launch.clone();
+    }
     meta.java = from.and_then(|f| f.java.clone()).or_else(|| {
         minecraft.map(|v| JavaGame {
             minecraft: v.to_string(),

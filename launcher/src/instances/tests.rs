@@ -320,6 +320,42 @@ fn icons_are_a_texture_name_or_a_colour() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// A duplicate plays the same build as its source: the pin, the channel, the
+/// native profile and the launch settings come along — otherwise the copy
+/// defaults to Nightly and opens the just-copied worlds in another build.
+#[test]
+fn a_duplicate_keeps_the_build_pin_channel_and_launch_settings() {
+    let root = scratch("duplicate-pin");
+    let (home, data) = (root.join("home"), root.join("data"));
+    player_home(&home);
+    let source = create_in(&home, &data, "Source", None, None).unwrap();
+    edit_in(&home, &data, "Source", |m| {
+        m.version = Some("v0.3.0".into());
+        m.channel = Some(Channel::Stable);
+        m.native_profile = Some(crate::native_mods::Profile::Optimized);
+        m.launch.pre_launch = "echo hi".into();
+        m.launch.env.insert("KEY".into(), "value".into());
+    })
+    .unwrap();
+    let source = find_in(&list_in(&home, &data), &source.id).unwrap();
+    let copy = create_in(&home, &data, "Copy", Some(&source), None).unwrap();
+    assert_eq!(copy.version.as_deref(), Some("v0.3.0"));
+    assert_eq!(copy.channel, Channel::Stable);
+
+    assert_eq!(copy.launch.pre_launch, "echo hi");
+    assert_eq!(
+        copy.launch.env.get("KEY").map(String::as_str),
+        Some("value")
+    );
+    let saved = Store::load(&data).unwrap();
+    assert_eq!(
+        saved.instances[&copy.id].native_profile,
+        Some(crate::native_mods::Profile::Optimized),
+        "the saved native profile is the source's, not the default"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// A failure after the folder was made (here: the store cannot be saved into
 /// a read-only data folder) removes it again, instead of leaving an instance
 /// the listing picks up as real.
