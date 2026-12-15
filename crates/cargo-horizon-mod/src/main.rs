@@ -177,23 +177,70 @@ fn flag<'a>(args: &'a [String], flag: &str) -> Result<Option<&'a str>, String> {
     }
 }
 
-/// Rejects unknown flags or unexpected extra arguments passed to `cargo horizon-mod new`.
-fn validate_new_args(args: &[String]) -> Result<(), String> {
+#[derive(Clone, Copy)]
+enum NewTemplate {
+    Content,
+    Native,
+    Wasm,
+}
+
+struct NewOptions<'a> {
+    name: Option<&'a str>,
+    template: NewTemplate,
+    horizon: Option<&'a str>,
+}
+
+/// Parses and validates options passed to `cargo horizon-mod new`, rejecting unknown options,
+/// missing values, repeated single-value options, and `--horizon` for content templates.
+fn parse_new_args(args: &[String]) -> Result<NewOptions<'_>, String> {
+    let mut name = None;
+    let mut template = None;
+    let mut horizon = None;
     let mut i = 1;
     while i < args.len() {
-        match args[i].as_str() {
-            "--name" | "--template" | "--horizon" => match args.get(i + 1) {
-                Some(value) if !value.starts_with("--") => i += 2,
-                _ => return Err(format!("{} needs a value", args[i])),
-            },
+        let flag_name = args[i].as_str();
+        let slot = match flag_name {
+            "--name" => &mut name,
+            "--template" => &mut template,
+            "--horizon" => &mut horizon,
             other => {
                 return Err(format!(
                     "unknown option `{other}` for `cargo horizon-mod new` (expected --name, --template, or --horizon)"
                 ));
             }
+        };
+        if slot.is_some() {
+            return Err(format!(
+                "`{flag_name}` may only be passed once to `cargo horizon-mod new`"
+            ));
+        }
+        match args.get(i + 1) {
+            Some(value) if !value.starts_with("--") => {
+                *slot = Some(value.as_str());
+                i += 2;
+            }
+            _ => return Err(format!("{flag_name} needs a value")),
         }
     }
-    Ok(())
+    let template = match template {
+        None | Some("content") => {
+            if horizon.is_some() {
+                return Err(
+                    "`--horizon` is only supported with `--template native` or `--template wasm`"
+                        .into(),
+                );
+            }
+            NewTemplate::Content
+        }
+        Some("native") => NewTemplate::Native,
+        Some("wasm") => NewTemplate::Wasm,
+        Some(_) => return Err("--template is content, native or wasm".into()),
+    };
+    Ok(NewOptions {
+        name,
+        template,
+        horizon,
+    })
 }
 
 /// Makes the mod `args` asks for; a code mod's folder is returned, for its SDK to be fetched.
@@ -202,7 +249,7 @@ fn new(args: &[String]) -> Result<Option<PathBuf>, String> {
         .first()
         .filter(|a| !a.starts_with("--"))
         .ok_or("cargo horizon-mod new <path>")?;
-    validate_new_args(args)?;
+    let options = parse_new_args(args)?;
     let dir = Path::new(path);
     if dir.exists() {
         return Err(format!("{} already exists", dir.display()));
@@ -221,17 +268,23 @@ fn new(args: &[String]) -> Result<Option<PathBuf>, String> {
             }
         })
         .collect();
-    let name = flag(args, "--name")?.map_or_else(|| base.replace(['-', '_'], " "), str::to_string);
+    let name = options
+        .name
+        .map_or_else(|| base.replace(['-', '_'], " "), str::to_string);
     // The name lands inside a TOML basic string, so it is escaped there; the id is [a-z0-9_] already.
     let name = toml_escape(&name);
     let fill = |t: &str| t.replace("{id}", &id).replace("{name}", &name);
-    let (files, folders) = match flag(args, "--template")? {
-        None | Some("content") => (content_files(&fill), Vec::new()),
-        Some(template @ ("native" | "wasm")) => (
-            new_code(&id, template == "native", flag(args, "--horizon")?, &fill)?,
+    let (files, folders) = match options.template {
+        NewTemplate::Content => (content_files(&fill), Vec::new()),
+        NewTemplate::Native | NewTemplate::Wasm => (
+            new_code(
+                &id,
+                matches!(options.template, NewTemplate::Native),
+                options.horizon,
+                &fill,
+            )?,
             vec!["assets", "data"],
         ),
-        Some(_) => return Err("--template is content, native or wasm".into()),
     };
     let code = !folders.is_empty();
     let manifest = files
@@ -1045,16 +1098,17 @@ mod tests {
         let name = "My \"Mod\" \\ back";
         for template in ["content", "native", "wasm"] {
             let path = dir.path().join(format!("quoted-{template}"));
-            new(&[
+            let mut args = vec![
                 path.display().to_string(),
                 "--name".into(),
                 name.into(),
                 "--template".into(),
                 template.into(),
-                "--horizon".into(),
-                commit.into(),
-            ])
-            .unwrap();
+            ];
+            if template != "content" {
+                args.extend(["--horizon".into(), commit.into()]);
+            }
+            new(&args).unwrap();
             let manifest =
                 Manifest::parse(&std::fs::read_to_string(path.join(MANIFEST)).unwrap()).unwrap();
             assert_eq!(manifest.name, name, "{template}");
@@ -1085,14 +1139,15 @@ mod tests {
         let long = "a".repeat(65);
         for template in ["content", "native", "wasm"] {
             let path = dir.path().join(format!("{long}{template}"));
-            let error = new(&[
+            let mut args = vec![
                 path.display().to_string(),
                 "--template".into(),
                 template.into(),
-                "--horizon".into(),
-                commit.into(),
-            ])
-            .unwrap_err();
+            ];
+            if template != "content" {
+                args.extend(["--horizon".into(), commit.into()]);
+            }
+            let error = new(&args).unwrap_err();
             assert!(error.contains("id"), "{template}: {error}");
             assert!(!path.exists(), "{template}");
         }
@@ -1379,6 +1434,66 @@ mod tests {
         // The SDK the editor reads is never part of the mod or its repository.
         let ignored = std::fs::read_to_string(path.join(".gitignore")).unwrap();
         assert!(ignored.lines().any(|line| line == "/.horizon"), "{ignored}");
+    }
+
+    #[test]
+    fn repeated_single_value_options_are_refused_before_creating_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        let cases: &[(&str, &[&str])] = &[
+            ("--name", &["--name", "First", "--name", "Second"]),
+            (
+                "--template",
+                &["--template", "content", "--template", "native"],
+            ),
+            (
+                "--horizon",
+                &[
+                    "--template",
+                    "native",
+                    "--horizon",
+                    commit,
+                    "--horizon",
+                    commit,
+                ],
+            ),
+        ];
+        for (index, (flag_name, extra)) in cases.iter().enumerate() {
+            let path = dir.path().join(format!("dup-{index}"));
+            let mut args = vec![path.display().to_string()];
+            args.extend(extra.iter().map(|s| (*s).to_owned()));
+            let error = new(&args).unwrap_err();
+            assert!(error.contains(flag_name), "{flag_name}: {error}");
+            assert!(!path.exists(), "{flag_name}");
+        }
+        // A single leading dash in a value is still accepted.
+        let dash = dir.path().join("dash-name");
+        new(&[dash.display().to_string(), "--name".into(), "-dash".into()]).unwrap();
+        let manifest =
+            Manifest::parse(&std::fs::read_to_string(dash.join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(manifest.name, "-dash");
+    }
+
+    #[test]
+    fn content_templates_refuse_horizon_build_pin_before_writing_or_resolving() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases: &[(&str, &[&str])] = &[
+            ("default", &["--horizon", "not-a-build"]),
+            (
+                "explicit",
+                &["--template", "content", "--horizon", "not-a-build"],
+            ),
+        ];
+        for (label, extra) in cases {
+            let path = dir.path().join(format!("content-pin-{label}"));
+            let mut args = vec![path.display().to_string()];
+            args.extend(extra.iter().map(|s| (*s).to_owned()));
+            let error = new(&args).unwrap_err();
+            assert!(error.contains("--horizon"), "{label}: {error}");
+            assert!(!path.exists(), "{label}");
+        }
+        let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
     }
 
     #[test]
