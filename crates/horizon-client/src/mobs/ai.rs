@@ -968,7 +968,8 @@ fn generic(m: &mut Mob) {
             g.add(4, FollowParent::new(1.25));
             g.add(5, Stroll::avoiding_water(1.0));
             g.add(6, LookAtPlayer::new(6.0));
-            g.add(7, RandomLookAround::default());
+            // No RandomLookAround: GoatAi's idle list has none (its only
+            // look is the sometimes-look at a player, above).
             return;
         }
         g.add(0, Float);

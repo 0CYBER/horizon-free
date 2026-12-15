@@ -742,6 +742,16 @@ mod long_jump_save_tests {
         Mob::new(7, kind, Vec3::new(0.5, 0.0, 0.5), 0.0)
     }
 
+    /// `GoatAi`'s activities register no `RandomLookAround`: the goat's only
+    /// look behaviour is the sometimes-look at a player.
+    #[test]
+    fn a_goat_registers_no_random_look_around() {
+        let mut m = goat();
+        crate::mobs::ai::register(&mut m);
+        assert!(m.ai.goals.has("LookAtPlayer"));
+        assert!(!m.ai.goals.has("RandomLookAround"));
+    }
+
     /// `GoatAi`'s `LONG_JUMP_COOLDOWN_TICKS` is a brain memory, and
     /// `Brain.Packed` saves every memory: `mob_to_nbt`/`mob_from_nbt` are the
     /// pair `Game::mob_tree_nbt` and `Game::load_mob` go through. Horizon
