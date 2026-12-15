@@ -291,3 +291,7 @@ path = "../horizon-client/tests/wide_states.rs"
 [[example]]
 name = "chunk_encoding_bench"
 path = "../horizon-client/examples/chunk_encoding_bench.rs"
+
+[[example]]
+name = "chunk_send_bench"
+path = "../horizon-client/examples/chunk_send_bench.rs"
