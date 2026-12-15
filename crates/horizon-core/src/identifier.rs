@@ -1,13 +1,13 @@
 //! Validated resource identifiers, with Java hashing and path-first ordering.
 use crate::java_hash_map::JavaKey;
 use std::{cmp::Ordering, fmt, sync::Arc};
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 struct Data {
     namespace: Box<str>,
     path: Box<str>,
     hash: i32,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Identifier(Arc<Data>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IdentifierError {
@@ -71,6 +71,11 @@ impl Identifier {
     }
     pub fn hash_code(&self) -> i32 {
         self.0.hash
+    }
+    /// Retained storage, charging the shared allocation in full for each owner.
+    pub fn heap_bytes(&self) -> usize {
+        // Arc's strong and weak counts, its payload and the two boxed strings.
+        2 * size_of::<usize>() + size_of::<Data>() + self.namespace().len() + self.path().len()
     }
 }
 /// `Identifier.parse` on an id read from a file: one written without a

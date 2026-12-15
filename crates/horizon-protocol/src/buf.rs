@@ -2,7 +2,7 @@
 //! VarLong, ByteBufCodecs) and the `Codec` building blocks packets are
 //! composed from, mirroring `StreamCodec.composite`.
 use crate::{Error, Result};
-use horizon_core::{nbt, nbt::Tag};
+use horizon_core::{identifier::Identifier, nbt, nbt::Tag};
 use std::marker::PhantomData;
 
 /// Vanilla's default NBT quota for network tags (NbtAccounter.defaultQuota), in accounted
@@ -565,6 +565,28 @@ impl Codec<String> for Ident {
     }
     fn write(v: &String, w: &mut Writer) {
         w.string(v)
+    }
+}
+/// `Identifier.STREAM_CODEC` for packets that keep the parsed resource key.
+impl Codec<Identifier> for Identifier {
+    fn read(r: &mut Reader) -> Result<Self> {
+        // Valid identifiers are ASCII: one byte per UTF-16 unit. Borrow the
+        // packet text so only the retained identifier is allocated and charged.
+        let len = r.count(32767)?;
+        let id = std::str::from_utf8(r.bytes(len)?)
+            .ok()
+            .and_then(|text| Self::parse(text).ok())
+            .ok_or_else(|| Error::new("invalid resource identifier"))?;
+        r.charge(id.heap_bytes())?;
+        Ok(id)
+    }
+    fn write(v: &Self, w: &mut Writer) {
+        let ns = v.namespace();
+        let path = v.path();
+        w.varint((ns.len() + 1 + path.len()) as i32);
+        w.bytes(ns.as_bytes());
+        w.u8(b':');
+        w.bytes(path.as_bytes());
     }
 }
 /// VarInt-prefixed bytes.

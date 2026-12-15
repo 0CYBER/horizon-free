@@ -10,7 +10,8 @@ records every ClientboundTrackedWaypointPacket each of them receives. Bob then:
 
 - teleports one block, three blocks, out of Alice's view, one chunk on, really far (an azimuth) and turns
   around her, and back;
-- turns invisible and visible, joins a red team (by the console), has it turned blue, leaves it;
+- turns invisible and visible, sets and resets a custom waypoint style, joins a red team (by the console),
+  has it turned blue, leaves it;
 - crouches and stands up, wears a carved pumpkin and takes it off;
 - turns spectator and moves, then creative again;
 
@@ -68,6 +69,8 @@ SCRIPT = [
     ('invisible', [], ['cmd Bob effect give @s minecraft:invisibility infinite 0 true']),
     ('visible', [], ['cmd Bob effect clear @s']),
     ('back-near', [], ['cmd Bob tp @s 3.5 100 0.5']),
+    ('custom-style', [], ['cmd Bob waypoint modify @s style set example:nested/flag']),
+    ('default-style', [], ['cmd Bob waypoint modify @s style reset']),
     ('red-team', ['team add red', 'team modify red color red', 'team join red Bob'], []),
     ('blue-team', ['team modify red color blue'], []),
     ('no-team', ['team leave Bob'], []),

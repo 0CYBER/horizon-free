@@ -557,7 +557,7 @@ mod tests {
             P::TrackedWaypoint(TrackedWaypoint {
                 operation: play::waypoint_operation::TRACK,
                 id: WaypointId::Uuid(7),
-                style: "minecraft:default".into(),
+                style: horizon_core::identifier::Identifier::parse("minecraft:default").unwrap(),
                 color: None,
                 target: WaypointTarget::Empty,
             }),

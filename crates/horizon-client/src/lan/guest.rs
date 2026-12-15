@@ -617,6 +617,8 @@ pub struct Guest {
     /// without the attribute), as read when its attributes had the revision given
     /// (`lan_waypoints::guest_waypoint_attributes`).
     pub waypoint_ranges: std::cell::Cell<Option<(u64, [Option<f64>; 2])>>,
+    /// `LivingEntity.locatorBarIcon`: travels with this player between region owners.
+    pub waypoint_icon: super::waypoints::Icon,
     pub sent_selected: usize,
     /// Packets waiting for the player's next turn, and their bytes on the wire.
     pub inbox: VecDeque<InboxItem>,
@@ -1073,6 +1075,7 @@ impl Guest {
             last_death: None,
             ack_up_to: std::cell::Cell::new(-1),
             waypoint_ranges: std::cell::Cell::new(None),
+            waypoint_icon: Default::default(),
             sent_selected: 0,
             inbox: VecDeque::new(),
             joined_tick: 0,

@@ -376,6 +376,7 @@ struct Kept {
     body: Option<SavedBody>,
     other: Option<(
         Option<Tag>,
+        super::waypoints::Icon,
         Option<(String, [i32; 3])>,
         bool,
         Vec<String>,
@@ -433,6 +434,7 @@ impl Kept {
             other: (!all).then(|| {
                 (
                     g.saved.clone(),
+                    g.waypoint_icon.clone(),
                     g.last_death.clone(),
                     g.seen_credits,
                     g.post_effects.clone(),
@@ -506,7 +508,8 @@ impl Kept {
             (Some(mine), None) => g.loaded_body = Some(mine),
             (None, _) => {}
         }
-        if let Some((saved, death, credits, post, attachments)) = self.other {
+        if let Some((saved, icon, death, credits, post, attachments)) = self.other {
+            g.waypoint_icon = icon;
             (g.saved, g.last_death, g.seen_credits, g.post_effects) = (saved, death, credits, post);
             g.attachments.replace_contents(attachments);
         }

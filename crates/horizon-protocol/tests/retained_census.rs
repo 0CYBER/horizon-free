@@ -56,6 +56,9 @@ fn assert_covers_charge<T>(
 
 #[test]
 fn opaque_map_charges_cover_independently_observed_live_layouts() {
+    assert_covers_live_layout("identifier", || {
+        horizon_core::identifier::Identifier::parse("example:nested/waypoint_style").unwrap()
+    });
     assert_covers_live_layout("populated NBT compound", || {
         (0..4096)
             .map(|i| (JavaString::from(i.to_string().as_str()), Tag::Int(i)))

@@ -7,7 +7,7 @@
 use crate::hud_layout::{Blend, GuiDraw};
 use horizon_assets::animation::{AnimationClip, AnimationMetadata};
 use horizon_assets::resource_source::ResourceSource;
-use horizon_core::geometry::trig;
+use horizon_core::{geometry::trig, identifier::Identifier};
 use horizon_protocol::packets::play::{
     TrackedWaypoint, WaypointId, WaypointTarget, waypoint_operation,
 };
@@ -133,10 +133,11 @@ impl SpriteFrames {
 /// plus the animations of the bar's own sprites (the arrows blink).
 #[derive(Clone, Debug, Default)]
 pub struct WaypointStyles(
-    HashMap<String, WaypointStyle>,
+    HashMap<Identifier, WaypointStyle>,
     HashMap<String, SpriteFrames>,
 );
 impl WaypointStyles {
+    /// `WaypointStyleManager.apply`: index the loaded styles by resource key.
     pub fn load(root: &ResourceSource) -> Self {
         let mut frames = HashMap::new();
         let mc_base = "assets/minecraft/textures/gui/sprites/";
@@ -175,12 +176,16 @@ impl WaypointStyles {
                 else {
                     continue;
                 };
+                let Ok(id) = Identifier::from_parts(&namespace, name) else {
+                    log::warn!("Horizon: invalid waypoint style id {namespace}:{name}");
+                    continue;
+                };
                 if let Some(style) = root
                     .read_to_string(&path)
                     .ok()
                     .and_then(|text| WaypointStyle::parse(&text))
                 {
-                    out.insert(format!("{namespace}:{name}"), style);
+                    out.insert(id, style);
                 } else {
                     log::warn!("Horizon: invalid waypoint style {path}");
                 }
@@ -196,16 +201,11 @@ impl WaypointStyles {
         }
         d
     }
-    /// `get`: the style, or the missing one.
-    pub fn get(&self, id: &str) -> Cow<'_, WaypointStyle> {
-        let id = if id.contains(':') {
-            Cow::Borrowed(id)
-        } else {
-            Cow::Owned(format!("minecraft:{id}"))
-        };
-        self.0
-            .get(&*id)
-            .map_or_else(|| Cow::Owned(WaypointStyle::missing()), Cow::Borrowed)
+    /// `WaypointStyleManager.get`: the style, or the missing one.
+    pub fn get(&self, id: &Identifier) -> &WaypointStyle {
+        static MISSING: std::sync::LazyLock<WaypointStyle> =
+            std::sync::LazyLock::new(WaypointStyle::missing);
+        self.0.get(id).unwrap_or_else(|| &MISSING)
     }
 }
 
@@ -577,7 +577,7 @@ mod tests {
         TrackedWaypoint {
             operation,
             id: WaypointId::Uuid(id),
-            style: "minecraft:default".into(),
+            style: Identifier::parse("minecraft:default").unwrap(),
             color: None,
             target,
         }
@@ -613,7 +613,9 @@ mod tests {
         ]));
         let styles = WaypointStyles::load(&source);
         assert_eq!(
-            styles.get("example:nested/custom").sprite(0.0),
+            styles
+                .get(&Identifier::parse("example:nested/custom").unwrap())
+                .sprite(0.0),
             "hud/locator_bar_dot/a"
         );
         assert_eq!(styles.1["hud/locator_bar_dot/a"].region(1), [1, 2, 0, 1]);
@@ -660,7 +662,9 @@ mod tests {
         assert!(WaypointStyle::parse(r#"{"sprites":[":empty_ns"]}"#).is_none());
         assert!(WaypointStyle::parse(r#"{"sprites":["ns:"]}"#).is_none());
         assert_eq!(
-            WaypointStyles::default().get("minecraft:none").sprite(5.0),
+            WaypointStyles::default()
+                .get(&Identifier::parse("minecraft:none").unwrap())
+                .sprite(5.0),
             "hud/locator_bar_dot/missingno"
         );
     }
@@ -724,7 +728,7 @@ mod tests {
     fn dots_sit_on_the_bar_by_angle() {
         let styles = WaypointStyles(
             [(
-                "minecraft:default".to_owned(),
+                Identifier::parse("minecraft:default").unwrap(),
                 WaypointStyle {
                     near_distance: 128,
                     far_distance: 332,
@@ -796,7 +800,7 @@ mod tests {
     fn a_spectated_camera_measures_from_its_entity() {
         let styles = WaypointStyles(
             [(
-                "minecraft:default".to_owned(),
+                Identifier::parse("minecraft:default").unwrap(),
                 WaypointStyle {
                     near_distance: 128,
                     far_distance: 332,

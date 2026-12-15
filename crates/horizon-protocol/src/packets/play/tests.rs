@@ -421,11 +421,12 @@ fn spawn() -> SpawnInfo {
 
 #[test]
 fn tracked_waypoint_bytes() {
+    use horizon_core::identifier::Identifier;
     // TRACK, a UUID, the default style, red (#FF5555), a block position.
     let track = Clientbound::TrackedWaypoint(TrackedWaypoint {
         operation: waypoint_operation::TRACK,
         id: WaypointId::Uuid(0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10),
-        style: "minecraft:default".into(),
+        style: Identifier::parse("minecraft:default").unwrap(),
         color: Some(0xFFFF_5555_u32 as i32),
         target: WaypointTarget::Block([1, -2, 300]),
     });
@@ -446,12 +447,35 @@ fn tracked_waypoint_bytes() {
         let packet = Clientbound::TrackedWaypoint(TrackedWaypoint {
             operation: waypoint_operation::UPDATE,
             id: WaypointId::Name("spawn".into()),
-            style: "minecraft:bowtie".into(),
+            style: Identifier::parse("example:nested/bowtie").unwrap(),
             color: None,
             target,
         });
         let bytes = packet.encode();
         assert_eq!(Clientbound::decode(141, &bytes[2..]).unwrap(), packet);
+    }
+}
+
+#[test]
+fn tracked_waypoint_style_uses_identifier_rules() {
+    let decode = |style: &str| {
+        let mut w = Writer::new();
+        w.varint(waypoint_operation::TRACK);
+        w.bool(false);
+        w.string("home");
+        w.string(style);
+        w.bool(false);
+        w.varint(0);
+        Clientbound::decode(141, &w.data)
+    };
+    for style in ["bowtie", ":bowtie"] {
+        let Clientbound::TrackedWaypoint(packet) = decode(style).unwrap() else {
+            panic!("expected TrackedWaypoint");
+        };
+        assert_eq!(packet.style.to_string(), "minecraft:bowtie");
+    }
+    for style in ["minecraft:UPPER", "..:default", "a:b:c", "bad style"] {
+        assert!(decode(style).is_err(), "accepted invalid style {style:?}");
     }
 }
 

@@ -365,16 +365,10 @@ fn waypoints(waypoints: &horizon_client::locator_bar::ClientWaypoints) -> mod_ap
                 WaypointTarget::Chunk([x, z]) => mod_api::ClientWaypointTarget::Chunk([x, z]),
                 WaypointTarget::Azimuth(angle) => mod_api::ClientWaypointTarget::Azimuth(angle),
             };
-            // `Ident::read` validates the style on the wire, so a server-sent style always
-            // parses; keep the entry on the default style rather than dropping it.
-            let style = mod_api::Identifier::parse(&w.style).unwrap_or_else(|_| {
-                mod_api::Identifier::parse("minecraft:default")
-                    .expect("the default waypoint style is a valid identifier")
-            });
             mod_api::ClientWaypointEntry::new(
                 id,
                 target,
-                style,
+                w.style.clone(),
                 // The packet stores the colour as ARGB; the API takes RGB, as
                 // `living_set_waypoint_color` does.
                 w.color.map(|c| (c as u32) & 0x00FF_FFFF),
@@ -478,7 +472,7 @@ pub(super) mod tests {
         let tracked = |id, style: &str, color, target| TrackedWaypoint {
             operation: waypoint_operation::TRACK,
             id,
-            style: style.into(),
+            style: mod_api::Identifier::parse(style).unwrap(),
             color,
             target,
         };
@@ -491,7 +485,7 @@ pub(super) mod tests {
         ));
         table.apply(&tracked(
             WaypointId::Name("home".into()),
-            "minecraft:default",
+            "example:nested/flag",
             None,
             WaypointTarget::Azimuth(0.5),
         ));
@@ -527,6 +521,7 @@ pub(super) mod tests {
             list.entries[1].target,
             mod_api::ClientWaypointTarget::Azimuth(0.5)
         );
+        assert_eq!(list.entries[1].style.to_string(), "example:nested/flag");
         assert_eq!(list.entries[1].color, None, "no colour sent stays none");
         assert_eq!(
             list.entries[2].target,
@@ -536,7 +531,7 @@ pub(super) mod tests {
         table.apply(&TrackedWaypoint {
             operation: waypoint_operation::UNTRACK,
             id: WaypointId::Uuid(9),
-            style: "minecraft:default".into(),
+            style: mod_api::Identifier::parse("minecraft:default").unwrap(),
             color: None,
             target: WaypointTarget::Empty,
         });

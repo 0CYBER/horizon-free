@@ -1,8 +1,9 @@
 //! The locator bar's waypoints: `ClientboundTrackedWaypointPacket`.
 use crate::{
     Error, Result,
-    buf::{Codec, Ident, Reader, Writer},
+    buf::{Codec, Reader, Writer},
 };
+use horizon_core::identifier::Identifier;
 
 /// ClientboundTrackedWaypointPacket.Operation, by ordinal.
 pub mod waypoint_operation {
@@ -38,12 +39,13 @@ pub struct TrackedWaypoint {
     pub operation: i32,
     pub id: WaypointId,
     /// Waypoint.Icon: the style (a `waypoint_style_asset` key) and an RGB colour.
-    pub style: String,
+    pub style: Identifier,
     pub color: Option<i32>,
     pub target: WaypointTarget,
 }
 
 impl Codec<TrackedWaypoint> for TrackedWaypoint {
+    /// `TrackedWaypoint.read`: the id and icon precede the target's type and contents.
     fn read(r: &mut Reader) -> Result<TrackedWaypoint> {
         let operation = r.varint()?;
         if !(0..=2).contains(&operation) {
@@ -54,7 +56,7 @@ impl Codec<TrackedWaypoint> for TrackedWaypoint {
         } else {
             WaypointId::Name(r.string(32767)?)
         };
-        let style = Ident::read(r)?;
+        let style = Identifier::read(r)?;
         // ByteBufCodecs.RGB_COLOR: three bytes, read back as an opaque ARGB colour.
         let color = if r.bool()? {
             let [red, green, blue] = [r.u8()?, r.u8()?, r.u8()?].map(i32::from);
@@ -77,6 +79,7 @@ impl Codec<TrackedWaypoint> for TrackedWaypoint {
             target,
         })
     }
+    /// `TrackedWaypoint.write`: the style key is a namespaced identifier on the wire.
     fn write(v: &TrackedWaypoint, w: &mut Writer) {
         w.varint(v.operation);
         match &v.id {
@@ -89,7 +92,7 @@ impl Codec<TrackedWaypoint> for TrackedWaypoint {
                 w.string(name);
             }
         }
-        w.string(&v.style);
+        Identifier::write(&v.style, w);
         w.bool(v.color.is_some());
         if let Some(color) = v.color {
             for shift in [16, 8, 0] {
