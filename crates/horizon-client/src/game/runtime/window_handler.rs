@@ -745,6 +745,10 @@ impl ApplicationHandler for Game<'_> {
             && self.screen == Screen::Playing
             && let DeviceEvent::MouseMotion { delta: (x, y) } = event
         {
+            // winit's X11 confined grab reports every device event twice: the
+            // motion is half of what it says (`device_motion_scale`).
+            let scale = self.device_motion_scale();
+            let (x, y) = (x * scale, y * scale);
             if self.pad_radial_captures() {
                 return;
             }

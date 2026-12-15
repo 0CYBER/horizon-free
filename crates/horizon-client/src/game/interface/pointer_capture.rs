@@ -151,6 +151,21 @@ impl Game<'_> {
             }
         }
     }
+    /// How much of winit's `DeviceEvent::MouseMotion` is the person's motion:
+    /// on X11 a confined pointer grab delivers every raw device event twice,
+    /// once as the grab owner and once as the root-window selection
+    /// (rust-windowing/winit#2846, #3773), so half of the doubled stream is
+    /// the motion. One with no grab, a locked one, or off X11.
+    pub(super) fn device_motion_scale(&self) -> f64 {
+        #[cfg(target_os = "linux")]
+        let x11 = self
+            .window
+            .as_ref()
+            .is_some_and(|window| window.xdg_toplevel().is_none());
+        #[cfg(not(target_os = "linux"))]
+        let x11 = false;
+        confined_grab_motion_scale(self.capture_mode, x11)
+    }
     /// `MouseHandler.grabMouse` / `releaseMouse`. Both put the pointer at
     /// the window's centre, so a screen opened from gameplay (inventory,
     /// chest, pause, chat, sign, book, death) starts with the cursor in the
@@ -617,11 +632,22 @@ fn grab_hook_fires(capture: bool, was_grabbed: bool, keyboard_mouse: bool, in_ho
     capture && !was_grabbed && keyboard_mouse && !in_hook
 }
 
+/// The factor from winit's device motion to the person's motion for a grab
+/// `mode`: X11's confined grab is the only one that reports every device event
+/// twice (rust-windowing/winit#2846, #3773).
+fn confined_grab_motion_scale(mode: Option<CursorGrabMode>, x11: bool) -> f64 {
+    if x11 && matches!(mode, Some(CursorGrabMode::Confined)) {
+        0.5
+    } else {
+        1.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        Grab, grab_hook_fires, grab_refused, grab_sets_miss_time, studio_suppresses_focus_pause,
-        top_screen_pauses,
+        Grab, confined_grab_motion_scale, grab_hook_fires, grab_refused, grab_sets_miss_time,
+        studio_suppresses_focus_pause, top_screen_pauses,
     };
 
     fn grab(
@@ -708,6 +734,28 @@ mod tests {
             true,
             false
         ));
+    }
+
+    /// winit's X11 confined grab doubles every device event
+    /// (rust-windowing/winit#2846, #3773): half of that stream is the person's
+    /// motion, and no other grab is halved.
+    #[test]
+    fn only_x11s_confined_grab_halves_device_motion() {
+        use winit::window::CursorGrabMode;
+        assert_eq!(
+            confined_grab_motion_scale(Some(CursorGrabMode::Confined), true),
+            0.5
+        );
+        for (mode, x11) in [
+            (Some(CursorGrabMode::Confined), false),
+            (Some(CursorGrabMode::Locked), true),
+            (Some(CursorGrabMode::Locked), false),
+            (Some(CursorGrabMode::None), true),
+            (None, true),
+            (None, false),
+        ] {
+            assert_eq!(confined_grab_motion_scale(mode, x11), 1.0, "{mode:?} {x11}");
+        }
     }
 
     #[test]

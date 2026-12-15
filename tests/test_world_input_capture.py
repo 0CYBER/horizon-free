@@ -741,6 +741,8 @@ impl Game {
     fn pad_yield_input(&mut self, _: &ActiveEventLoop) {}
     // `game/pad/capture.rs`: the radial menu owns the pad while it is open.
     fn pad_radial_captures(&self) -> bool { self.pad.radial.is_open() }
+    // The device-event scale: one without an X11 confined grab, which this stub has none of.
+    fn device_motion_scale(&self) -> f64 { 1.0 }
 METHOD
 }
 fn main() {
