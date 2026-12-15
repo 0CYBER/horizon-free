@@ -17,6 +17,8 @@ fn station(kind: Kind, station: StationKind) -> GuestStation {
         kind: station,
         pos: [0, 64, 0],
         menu: Box::new(Menu::new(kind)),
+        sent: Vec::new(),
+        sent_carried: None,
         sent_data: Vec::new(),
         last_sound: u64::MAX,
     }

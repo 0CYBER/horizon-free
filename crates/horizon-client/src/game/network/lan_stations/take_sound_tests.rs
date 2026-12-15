@@ -34,6 +34,8 @@ fn station_take_sounds_play_on_the_blocks_source() {
                 kind: station,
                 pos: [3, 64, -2],
                 menu,
+                sent: Vec::new(),
+                sent_carried: None,
                 sent_data: Vec::new(),
                 last_sound: u64::MAX,
             };

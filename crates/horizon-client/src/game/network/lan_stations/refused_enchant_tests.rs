@@ -43,6 +43,8 @@ fn a_refused_guest_turn_rolls_back_the_whole_enchant() {
             kind: StationKind::Enchanting,
             pos: [0, 64, 0],
             menu,
+            sent: Vec::new(),
+            sent_carried: None,
             sent_data: Vec::new(),
             last_sound: u64::MAX,
         };

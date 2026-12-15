@@ -1,8 +1,8 @@
 //! Workstation menus for LAN guests: the screen a guest's use opens runs on
 //! the host's menu engine (`horizon_client::menu`), the one single player
 //! uses, with vanilla's packets: OpenScreen with the station's `MenuType`,
-//! container clicks, `ServerboundContainerButtonClickPacket`, the content and
-//! data slot sync after each (`broadcastChanges`), and the inputs back into
+//! container clicks, `ServerboundContainerButtonClickPacket`, the changed slots
+//! and data slots after each (`broadcastChanges`), and the inputs back into
 //! the inventory when the menu closes (`AbstractContainerMenu.clearContainer`).
 use super::{
     Game,
@@ -26,11 +26,38 @@ pub(super) struct GuestStation {
     pub(super) kind: StationKind,
     pub(super) pos: [i32; 3],
     pub(super) menu: Box<Menu>,
+    /// The menu's own slots as the client was last sent them (`remoteSlots`). The player's
+    /// inventory below them is the guest's `menu_sent`.
+    sent: Vec<Option<ItemStack>>,
+    /// The stack on the client's cursor as it was last sent or claimed (`remoteCarried`).
+    sent_carried: Option<ItemStack>,
     /// The data slots the client was last sent. `None` is not sent yet,
     /// which is not a cost: an anvil's signed cost may be `i32::MIN`.
     sent_data: Vec<Option<i32>>,
     /// The game time of the menu's last sound (`lastSoundTime`).
     last_sound: u64,
+}
+
+/// How a station op's outcome reaches the client.
+#[derive(Clone, Copy)]
+enum Answer<'a> {
+    /// The whole menu and the data slots that changed.
+    Whole,
+    /// The whole menu and every data slot (`sendAllDataToRemote`, `broadcastFullState`).
+    Resync,
+    /// `broadcastChanges` after `handleContainerButtonClick`: the slots that differ from what
+    /// the client holds.
+    Changes,
+    /// `broadcastChanges` after `handleContainerClick`: what the client holds in the slots the
+    /// click's packet lists (`changedSlots`) and on its cursor is what it predicted, so a right
+    /// prediction is not sent back. A click made on an older state than the menu's is answered
+    /// by a `Resync` (`fullResyncNeeded`).
+    Click(&'a play::ContainerClick),
+}
+
+/// `AbstractContainerMenu.incrementStateId`.
+fn next_state(state: i32) -> i32 {
+    (state + 1) & 0x7FFF
 }
 
 impl GuestStation {
@@ -64,6 +91,8 @@ impl GuestStation {
             kind: StationKind::Loom,
             pos: [0, 64, 0],
             menu: Box::new(Menu::new(Kind::Loom)),
+            sent: Vec::new(),
+            sent_carried: None,
             sent_data: Vec::new(),
             last_sound: 0,
         }
@@ -183,11 +212,13 @@ impl Game<'_> {
                 kind: station_kind,
                 pos,
                 menu,
+                sent: Vec::new(),
+                sent_carried: None,
                 sent_data: Vec::new(),
                 last_sound: 0,
             });
         }
-        self.lan_send_station(conn);
+        self.lan_send_station_as(conn, Answer::Whole);
         self.player_menu_opening(conn);
         Some(Some(window))
     }
@@ -249,7 +280,7 @@ impl Game<'_> {
     }
 
     /// Runs `op` on the guest's open station (window `window`, any when
-    /// None) with their inventory in it, then sends what changed. False when
+    /// None) with their inventory in it, then sends its outcome as `answer` says. False when
     /// no such window is open. The station is out of the guest's menus while the mods are asked
     /// (`anvil_update`, `anvil_craft_pre`...), so it is busy: a hook can't open another in its
     /// place.
@@ -257,15 +288,19 @@ impl Game<'_> {
         &mut self,
         conn: u32,
         window: Option<i32>,
+        answer: Answer<'_>,
         op: impl FnOnce(&mut Menu, &horizon_client::menu::Env),
     ) -> bool {
-        self.with_station_busy(conn, |game| game.lan_station_op_busy(conn, window, op))
+        self.with_station_busy(conn, |game| {
+            game.lan_station_op_busy(conn, window, answer, op)
+        })
     }
 
     fn lan_station_op_busy(
         &mut self,
         conn: u32,
         window: Option<i32>,
+        answer: Answer<'_>,
         op: impl FnOnce(&mut Menu, &horizon_client::menu::Env),
     ) -> bool {
         let Some(mut gs) = self
@@ -396,7 +431,13 @@ impl Game<'_> {
         if let Some(host) = self.lan.as_mut() {
             *host.menus.entry(conn).or_default().station = Some(gs);
         }
-        self.lan_send_station(conn);
+        // A spectator's click changes nothing: `sendAllDataToRemote`.
+        let answer = if guest.is_some() {
+            answer
+        } else {
+            Answer::Resync
+        };
+        self.lan_send_station_as(conn, answer);
         true
     }
 
@@ -806,7 +847,7 @@ impl Game<'_> {
             .and_then(|p| p.station.as_ref())
             .is_some_and(|s| s.kind == StationKind::Anvil);
         if anvil {
-            self.lan_station_op(conn, None, |menu, env| {
+            self.lan_station_op(conn, None, Answer::Whole, |menu, env| {
                 menu.rename(env, name);
             });
         }
@@ -880,7 +921,7 @@ impl Game<'_> {
             .is_some_and(|station| {
                 !matches!(station.kind, StationKind::Enchanting | StationKind::Beacon)
             });
-        let handled = self.lan_station_op(conn, Some(p.container), |menu, env| {
+        let handled = self.lan_station_op(conn, Some(p.container), Answer::Click(p), |menu, env| {
             let result = observation.is_some()
                 && transforms
                 && p.slot as usize == input_count
@@ -1046,7 +1087,7 @@ impl Game<'_> {
             self.lan_send_station(conn);
             return;
         }
-        self.lan_station_op(conn, Some(window), |menu, env| {
+        self.lan_station_op(conn, Some(window), Answer::Changes, |menu, env| {
             selected = menu.button(env, id);
         });
         if selected && let Some((player, name)) = identity {
@@ -1062,9 +1103,17 @@ impl Game<'_> {
         }
     }
 
-    /// The whole station menu and its changed data slots for the client
-    /// (`sendAllDataToRemote` / `broadcastChanges`).
+    /// The whole station menu and its changed data slots for the client (`sendAllDataToRemote`).
     pub(super) fn lan_send_station(&mut self, conn: u32) {
+        self.lan_send_station_as(conn, Answer::Whole);
+    }
+
+    /// The station menu's slots for the client, the whole menu (`sendAllDataToRemote`) or what
+    /// `answer` leaves of it (`broadcastChanges`), then its changed data slots. A slot the
+    /// client already holds is not sent again after a click or a button: the client's
+    /// `Slot.set` runs its screen's listener, and `StonecutterScreen.containerChanged` puts the
+    /// recipe list back at the top whenever the input slot is set.
+    fn lan_send_station_as(&mut self, conn: u32, answer: Answer<'_>) {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -1074,22 +1123,104 @@ impl Game<'_> {
         let Some(gs) = host.menus.get_mut(&conn).and_then(|p| p.station.as_mut()) else {
             return;
         };
-        gs.state = (gs.state + 1) & 0x7FFF;
         let own = gs.menu.slot_count() - 36;
         let mut items: Vec<Option<ItemStack>> =
             (0..own).map(|s| gs.menu.slot(s).cloned()).collect();
         let g = &host.hub.guests[gi];
         items.extend((9..36).chain(0..9).map(|i| g.inventory[i].clone()));
         let carried = g.carried.clone();
-        let packet = C::ContainerSetContent(play::ContainerSetContent {
-            container: gs.window,
-            state: gs.state,
-            items: items.iter().map(|s| host.hub.stack(s)).collect(),
-            carried: host.hub.stack(&carried),
-        });
+        let answer = match answer {
+            Answer::Click(p) if p.state != gs.state => Answer::Resync,
+            answer => answer,
+        };
+        // `synchronizeSlotToRemote`: the slots that differ from what the client holds, the
+        // inventory's by the inventory menu's numbers (its main rows start at 9).
+        let mut resend: Option<Vec<usize>> = match answer {
+            Answer::Whole | Answer::Resync => None,
+            Answer::Changes | Answer::Click(_) => Some(
+                (0..items.len())
+                    .filter(|&slot| {
+                        let held = if slot < own {
+                            gs.sent.get(slot)
+                        } else {
+                            g.menu_sent.get(slot - own + 9)
+                        };
+                        held != Some(&items[slot])
+                    })
+                    .collect(),
+            ),
+        };
+        // `setRemoteSlotUnsafe`: a slot the click lists holds what the client predicted there.
+        if let (Some(slots), Answer::Click(p)) = (resend.as_mut(), answer) {
+            for (slot, claimed) in &p.changed {
+                let Some((slot, item)) = usize::try_from(*slot)
+                    .ok()
+                    .and_then(|slot| Some((slot, items.get(slot)?)))
+                else {
+                    continue;
+                };
+                slots.retain(|&s| s != slot);
+                if !host.hub.claim_matches(claimed, item) {
+                    slots.push(slot);
+                }
+            }
+            slots.sort_unstable();
+        }
+        // The client works a result out of an input it is sent (`slotsChanged`), and that may
+        // not be the server's (a mod's hook decided it): the result follows its inputs.
+        if let Some(slots) = resend.as_mut()
+            && let Some((_, _, inputs)) = menu_of(gs.kind)
+            && inputs.end < own
+            && slots.iter().any(|slot| inputs.contains(slot))
+            && !slots.contains(&inputs.end)
+        {
+            let after_inputs = slots.partition_point(|&slot| slot < inputs.end);
+            slots.insert(after_inputs, inputs.end);
+        }
+        let mut packets = Vec::new();
+        match resend {
+            None => {
+                gs.state = next_state(gs.state);
+                packets.push(C::ContainerSetContent(play::ContainerSetContent {
+                    container: gs.window,
+                    state: gs.state,
+                    items: items.iter().map(|s| host.hub.stack(s)).collect(),
+                    carried: host.hub.stack(&carried),
+                }));
+            }
+            Some(slots) => {
+                for slot in slots {
+                    gs.state = next_state(gs.state);
+                    packets.push(C::ContainerSetSlot(play::ContainerSetSlot {
+                        container: gs.window,
+                        state: gs.state,
+                        slot: slot as i16,
+                        item: host.hub.stack(&items[slot]),
+                    }));
+                }
+                // `synchronizeCarriedToRemote`: a click's claim is what the client holds; a
+                // button's answer goes by what it was last sent (an enchant listener may have
+                // changed the cursor).
+                let held = match answer {
+                    Answer::Click(p) => host.hub.claim_matches(&p.carried, &carried),
+                    _ => gs.sent_carried == carried,
+                };
+                if !held {
+                    packets.push(C::SetCursorItem(play::SetCursorItem {
+                        item: host.hub.stack(&carried),
+                    }));
+                }
+            }
+        }
+        items.truncate(own);
+        gs.sent = items;
+        gs.sent_carried = carried;
         // ContainerSetData's value is a short. An anvil cost outside it
         // would change sign (`-65535` as `+1`), so the signed cost follows
         // on `horizon:anvil_cost` after that short.
+        if matches!(answer, Answer::Resync) {
+            gs.sent_data.clear();
+        }
         gs.sent_data.resize(gs.menu.data.len(), None);
         let mut data = Vec::new();
         let mut wide_cost = None;
@@ -1112,7 +1243,9 @@ impl Game<'_> {
                 value,
             }));
         }
-        host.hub.send_to(conn, &packet);
+        for packet in packets {
+            host.hub.send_to(conn, &packet);
+        }
         host.hub.guests.update(gi, |g| g.inventory_told());
         for packet in data {
             host.hub.send_to(conn, &packet);
@@ -1288,7 +1421,7 @@ impl Game<'_> {
         }
         let data = self.beacon_data(pos);
         let mut updated = None;
-        self.lan_station_op(conn, None, |menu, env| {
+        self.lan_station_op(conn, None, Answer::Whole, |menu, env| {
             menu.data.copy_from_slice(&data);
             let power = |k: usize| powers[k].as_ref().map(|(id, n)| (*id, n.as_str()));
             updated = Some(menu.beacon_update(env, power(0), power(1)));
@@ -1393,7 +1526,7 @@ impl Game<'_> {
                     && gs.menu.data[..] != data[..]
                 {
                     gs.menu.data.copy_from_slice(&data);
-                    self.lan_send_station(conn);
+                    self.lan_send_station_as(conn, Answer::Whole);
                 }
             }
         }
@@ -1471,6 +1604,9 @@ pub(super) fn station_inputs(gs: &GuestStation) -> Vec<Option<ItemStack>> {
         .unwrap_or_default()
 }
 
+#[cfg(test)]
+#[path = "lan_stations/answer_tests.rs"]
+mod answer_tests;
 #[cfg(test)]
 mod quarantine_tests {
     use super::*;
