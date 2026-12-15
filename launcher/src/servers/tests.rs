@@ -33,6 +33,12 @@ fn folder_names_are_plain() {
     assert_eq!(slug("Ludo's Survival!"), "ludo-s-survival");
     assert_eq!(slug("  "), "server");
     assert_eq!(slug("Été 2026"), "t-2026");
+    // Windows device names are not folder names.
+    assert_eq!(slug("CON"), "con-1");
+    assert_eq!(slug("nul"), "nul-1");
+    assert_eq!(slug("LPT9"), "lpt9-1");
+    assert_eq!(slug("console"), "console");
+    assert_eq!(slug("com10"), "com10");
     assert_eq!(service_suffix(Path::new("/x/My World")), "my-world");
 }
 

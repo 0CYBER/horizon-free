@@ -203,11 +203,30 @@ pub fn slug(name: &str) -> String {
         }
     }
     let out = out.trim_matches('-').to_string();
-    if out.is_empty() {
-        "server".into()
+    let out = if out.is_empty() {
+        "server".to_string()
+    } else {
+        out
+    };
+    if device_slug(&out) {
+        format!("{out}-1")
     } else {
         out
     }
+}
+
+/// Whether a finished slug is a Windows device name (`CON`, `NUL`, `COM1`, …):
+/// Windows opens a device for those whatever the folder, so a slug must not be
+/// one (see `browser::safe_name` for file names). Slugs are lowercase ASCII
+/// with `-` separators and no dots, so the whole slug is the device stem.
+pub(crate) fn device_slug(slug: &str) -> bool {
+    let upper = slug.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || ["COM", "LPT"].iter().any(|port| {
+            upper
+                .strip_prefix(port)
+                .is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()))
+        })
 }
 
 /// A new folder for a server called `name`, under `servers/` in the data folder.
