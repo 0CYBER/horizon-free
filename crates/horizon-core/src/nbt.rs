@@ -1260,6 +1260,80 @@ pub fn write_network_into(tag: &Tag, limits: Limits, out: &mut Vec<u8>) -> Resul
     write_into(None, tag, limits, out)
 }
 
+/// A string's lower-bound encoded size (length prefix plus one byte per unit, capped):
+/// every UTF-16 unit takes at least one modified-UTF-8 byte.
+fn string_size_estimate(string: &JavaString) -> usize {
+    2 + string.0.len().min(65535)
+}
+
+fn size_take(budget: &mut usize, n: usize) -> usize {
+    let n = n.min(*budget);
+    *budget -= n;
+    n
+}
+
+/// A lower bound on `tag`'s encoded payload size, saturating at `budget`: exact except
+/// strings (see [`string_size_estimate`]), so reserving it makes the common ASCII write
+/// allocate the output buffer once instead of doubling to it. Descending stops at the
+/// depth the writer refuses anyway, and once the budget is spent, so a tag the writer
+/// will reject neither walks nor reserves in full.
+fn size_estimate(tag: &Tag, depth: usize, max_depth: usize, budget: &mut usize) -> usize {
+    match tag {
+        Tag::End => 0,
+        Tag::Byte(_) => size_take(budget, 1),
+        Tag::Short(_) => size_take(budget, 2),
+        Tag::Int(_) | Tag::Float(_) => size_take(budget, 4),
+        Tag::Long(_) | Tag::Double(_) => size_take(budget, 8),
+        Tag::ByteArray(v) => size_take(budget, 4).saturating_add(size_take(budget, v.len())),
+        Tag::String(v) => size_take(budget, string_size_estimate(v)),
+        Tag::IntArray(v) => {
+            size_take(budget, 4).saturating_add(size_take(budget, v.len().saturating_mul(4)))
+        }
+        Tag::LongArray(v) => {
+            size_take(budget, 4).saturating_add(size_take(budget, v.len().saturating_mul(8)))
+        }
+        Tag::List(values) => {
+            let mut size = size_take(budget, 5);
+            if depth <= max_depth {
+                let first = values.first().map_or(0, Tag::id);
+                let id = if values.iter().any(|v| v.id() != first) {
+                    10
+                } else {
+                    first
+                };
+                for value in values {
+                    if *budget == 0 {
+                        break;
+                    }
+                    let wrapper = matches!(value, Tag::Compound(c) if c.len() == 1 && c.contains_key(&JavaString::default()));
+                    size += if id == 10 && (value.id() != 10 || wrapper) {
+                        // The synthetic compound layer the writer emits.
+                        size_take(budget, 3)
+                            + size_estimate(value, depth + 2, max_depth, budget)
+                            + size_take(budget, 1)
+                    } else {
+                        size_estimate(value, depth + 1, max_depth, budget)
+                    };
+                }
+            }
+            size
+        }
+        Tag::Compound(values) => {
+            let mut size = size_take(budget, 1);
+            if depth <= max_depth {
+                for (name, value) in values {
+                    if *budget == 0 {
+                        break;
+                    }
+                    size += size_take(budget, 1 + string_size_estimate(name));
+                    size += size_estimate(value, depth + 1, max_depth, budget);
+                }
+            }
+            size
+        }
+    }
+}
+
 fn write_into(
     name: Option<&JavaString>,
     tag: &Tag,
@@ -1267,6 +1341,20 @@ fn write_into(
     out: &mut Vec<u8>,
 ) -> Result<(), Error> {
     let start = out.len();
+    // Reserve the encoded size up front (bounded by the byte limit) so a fresh or
+    // freshly-grown buffer reaches its final capacity in one allocation instead of
+    // doubling to it; on error below the length is truncated as before.
+    let mut budget = limits.max_bytes;
+    let mut estimate = size_take(&mut budget, 1);
+    if tag.id() != 0
+        && let Some(name) = name
+    {
+        estimate += size_take(&mut budget, string_size_estimate(name));
+    }
+    estimate += size_estimate(tag, 0, limits.max_depth, &mut budget);
+    if estimate > 0 {
+        out.reserve(estimate);
+    }
     let result = Writer {
         bytes: out,
         start,
