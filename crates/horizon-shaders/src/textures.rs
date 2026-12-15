@@ -202,6 +202,19 @@ fn mcmeta(text: Option<&str>) -> (Option<bool>, Option<bool>) {
     (flag("blur"), flag("clamp"))
 }
 
+/// Maximum side length and pixel count for shader-pack PNGs before decoding
+/// (16M pixels = 4096x4096 = 64 MiB RGBA8 / 256 MiB float expansion).
+const MAX_PNG_SIDE: u32 = 8192;
+const MAX_PNG_PIXELS: u64 = 16 * 1024 * 1024;
+
+fn png_dimensions_allowed(width: u32, height: u32) -> bool {
+    width > 0
+        && height > 0
+        && width <= MAX_PNG_SIDE
+        && height <= MAX_PNG_SIDE
+        && u64::from(width).saturating_mul(u64::from(height)) <= MAX_PNG_PIXELS
+}
+
 /// Whether a PNG of `file` bytes could hold the `width` x `height` pixels of `bits` each its
 /// header claims. The pixel buffer is sized from the header alone, so a pack file of a few dozen
 /// bytes claiming 60000x60000 would ask for gigabytes; deflate stores at most 1032 bytes in each
@@ -212,8 +225,8 @@ fn could_hold(width: u32, height: u32, bits: u64, file: usize) -> bool {
 }
 
 /// A decoder for `bytes` with its header read, or `None` when the header claims more pixels than
-/// the file could hold ([`could_hold`]). Checked before `read_info`, whose own row-size
-/// arithmetic trusts the header too.
+/// the file could hold ([`could_hold`]) or exceeds [`MAX_PNG_SIDE`] / [`MAX_PNG_PIXELS`].
+/// Checked before `read_info`, whose own row-size arithmetic trusts the header too.
 fn checked_decoder(bytes: &[u8]) -> Option<png::Decoder<std::io::Cursor<&[u8]>>> {
     let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     // Packs ship PNGs with wrong chunk checksums (a server's obfuscated pack);
@@ -223,7 +236,8 @@ fn checked_decoder(bytes: &[u8]) -> Option<png::Decoder<std::io::Cursor<&[u8]>>>
     let info = decoder.read_header_info().ok()?;
     let bits = info.color_type.samples() as u64 * info.bit_depth as u64;
     let (width, height) = (info.width, info.height);
-    could_hold(width, height, bits, bytes.len()).then_some(decoder)
+    (png_dimensions_allowed(width, height) && could_hold(width, height, bits, bytes.len()))
+        .then_some(decoder)
 }
 
 /// A PNG as 8-bit RGBA, rows top first.
@@ -811,5 +825,16 @@ mod tests {
         assert!(
             matches!(&textures[2].source, TextureSource::Resource(r) if r == "minecraft:dynamic/lightmap_1")
         );
+    }
+
+    #[test]
+    fn png_dimension_bounds_reject_oversized_and_zero_textures() {
+        assert!(png_dimensions_allowed(4096, 4096));
+        assert!(png_dimensions_allowed(8192, 2048));
+        assert!(!png_dimensions_allowed(0, 64));
+        assert!(!png_dimensions_allowed(64, 0));
+        assert!(!png_dimensions_allowed(8193, 1));
+        assert!(!png_dimensions_allowed(16384, 16384));
+        assert!(!png_dimensions_allowed(8192, 8192));
     }
 }

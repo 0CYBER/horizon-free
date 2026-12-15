@@ -235,8 +235,6 @@ fn create(
     texture: &Texture,
     features: wgpu::Features,
 ) -> Result<(wgpu::TextureView, wgpu::TextureSampleType), String> {
-    let format = format(texture);
-    let bytes = bytes(texture, format);
     let [width, height, depth] = texture.size;
     let limits = device.limits();
     let largest = match texture.dim {
@@ -249,6 +247,8 @@ fn create(
             "{width}x{height}x{depth} is larger than this device's {largest}"
         ));
     }
+    let format = format(texture);
+    let bytes = bytes(texture, format);
     let row = width * format.block_copy_size(None).unwrap_or(4);
     if bytes.len() as u64 != u64::from(row) * u64::from(height) * u64::from(depth) {
         return Err(format!(
