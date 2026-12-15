@@ -7853,14 +7853,20 @@ fn solid_entity_supports_feet(e: &EntityState, at: [f64; 3], player_width: f32) 
     let (half, top_lo, top_hi) = match e.kind.as_str() {
         "minecraft:happy_ghast" => {
             // `HappyGhast.canBeCollidedWith`: a baby happy ghast (a ghastling)
-            // is never collidable, so lenient floating's wider reach must not
-            // spare a player standing where an adult's top would be.
-            if entity_is_baby(e) {
+            // or a dead one is never collidable, so lenient floating's wider
+            // reach must not spare a player standing where an adult's top
+            // would be.
+            if entity_is_baby(e) || !living_entity_alive(e) {
                 return false;
             }
             (2.0, 4.0, 4.0)
         }
         "minecraft:shulker" => {
+            // `Shulker.canBeCollidedWith` is `isAlive()`: a dead shulker is
+            // never collidable, even under lenient floating's wider reach.
+            if !living_entity_alive(e) {
+                return false;
+            }
             // A peeking shulker extends up to +0.5 blocks.
             (0.5, 1.0, 1.5)
         }
@@ -8008,10 +8014,35 @@ mod solid_entity_floating_tests {
             vec![(16, 0, Value::Bool(true))],
         );
         assert!(!solid_entity_supports_feet(&baby, [10.0, 104.0, 20.0], 0.6));
+        // A dead happy ghast is never collidable either
+        // (`HappyGhast.canBeCollidedWith`: `!isBaby() && isAlive()`), even at
+        // the adult's top under lenient floating's reach.
+        let dead_ghast = state(
+            "minecraft:happy_ghast",
+            [10.0, 100.0, 20.0],
+            vec![(9, 0, Value::Float(0.0))],
+        );
+        assert!(!solid_entity_supports_feet(
+            &dead_ghast,
+            [10.0, 104.0, 20.0],
+            0.6
+        ));
 
         let shulker = state("minecraft:shulker", [0.0, 80.0, 0.0], vec![]);
         assert!(solid_entity_supports_feet(&shulker, [0.0, 81.0, 0.0], 0.6));
         assert!(solid_entity_supports_feet(&shulker, [0.0, 81.5, 0.0], 0.6));
+        // A dead shulker is never collidable (`Shulker.canBeCollidedWith`
+        // is `isAlive()`), even at its top under lenient floating's reach.
+        let dead_shulker = state(
+            "minecraft:shulker",
+            [0.0, 80.0, 0.0],
+            vec![(9, 0, Value::Float(0.0))],
+        );
+        assert!(!solid_entity_supports_feet(
+            &dead_shulker,
+            [0.0, 81.0, 0.0],
+            0.6
+        ));
         assert!(!solid_entity_supports_feet(&shulker, [0.0, 83.0, 0.0], 0.6));
 
         let boat = state("minecraft:oak_boat", [5.0, 70.0, 5.0], vec![]);
