@@ -1,0 +1,4 @@
+# Mod API tests for sleepers_needed and sleep_status_announce (#22633): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::sleep::sleep_hooks_tests::sleep_status_announce_can_suppress_or_replace_overlay lib daily resources
+horizon-client game::lan_actions::sleep::sleep_hooks_tests::sleepers_needed_lowers_threshold_and_preserves_bounds lib daily resources

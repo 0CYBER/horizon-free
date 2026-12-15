@@ -228,13 +228,17 @@ impl Game<'_> {
 
     /// `SleepStatus.sleepersNeeded`.
     pub(super) fn sleepers_needed(&self, active: i64) -> i64 {
-        let percent = i64::from(
-            self.ui
-                .rules
-                .int_at(horizon_client::gamerules::vanilla::PLAYERS_SLEEPING_PERCENTAGE)
-                .max(0),
-        );
-        ((active * percent + 99) / 100).max(1)
+        let raw_percent = self
+            .ui
+            .rules
+            .int_at(horizon_client::gamerules::vanilla::PLAYERS_SLEEPING_PERCENTAGE);
+        let percent = i64::from(raw_percent.max(0));
+        let mut needed = ((active * percent + 99) / 100).max(1);
+        if raw_percent <= 100 && mod_api::__private::listened(mod_api::HookId::SleepersNeeded) {
+            self.native_sleepers_needed(self.dim.id(), raw_percent, active, &mut needed);
+            needed = needed.clamp(1, active.max(1));
+        }
+        needed
     }
 
     /// `SleepStatus.areEnoughSleeping` and `areEnoughDeepSleeping` over the
@@ -275,16 +279,16 @@ impl Game<'_> {
             return;
         }
         // ServerLevel.canSleepThroughNights.
-        if self
+        let percentage = self
             .ui
             .rules
-            .int_at(horizon_client::gamerules::vanilla::PLAYERS_SLEEPING_PERCENTAGE)
-            > 100
-        {
+            .int_at(horizon_client::gamerules::vanilla::PLAYERS_SLEEPING_PERCENTAGE);
+        if percentage > 100 {
             return;
         }
         let needed = self.sleepers_needed(active);
-        let text = if sleeping >= needed {
+        let skipping = sleeping >= needed;
+        let mut text = if skipping {
             horizon_client::text::Text::translate("sleep.skipping_night", &[])
         } else {
             horizon_client::text::Text::translate(
@@ -295,6 +299,28 @@ impl Game<'_> {
                 ],
             )
         };
+        if mod_api::__private::listened(mod_api::HookId::SleepStatusAnnounce)
+            && let Ok(mut line) = horizon_client_lib::api_text::to_api(&text)
+        {
+            let mut canceled = false;
+            let dimension = self.dim.id();
+            self.native_sleep_status_announce(mod_api::__private::SleepStatusAnnounceCall {
+                dimension,
+                sleeping,
+                active,
+                percentage,
+                needed,
+                skipping,
+                line: &mut line,
+                canceled: &mut canceled,
+            });
+            if canceled {
+                return;
+            }
+            if let Ok(replaced) = horizon_client_lib::api_text::to_engine(&line) {
+                text = replaced;
+            }
+        }
         if let Some(host) = self.lan.as_ref() {
             host.hub
                 .overlay_message_here(horizon_client::lan::data::component_nbt(&text.component()));
@@ -354,6 +380,9 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+#[path = "tests/sleep_hooks_tests.rs"]
+mod sleep_hooks_tests;
 #[cfg(test)]
 #[path = "tests/sleep_level_tests.rs"]
 mod sleep_level_tests;

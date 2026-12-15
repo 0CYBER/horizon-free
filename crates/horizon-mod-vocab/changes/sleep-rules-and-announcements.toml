@@ -1,0 +1,7 @@
+ids = [
+    "hook:sleepers_needed",
+    "hook:sleep_status_announce",
+    "type:SleepersNeededEvent",
+    "type:SleepStatusAnnounceEvent",
+]
+why = "Server mods can adjust how many sleepers skipping night requires and suppress or replace the sleeping-status action-bar announcement (#22633). Existing sleep behavior is unchanged without listeners."
