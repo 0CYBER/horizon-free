@@ -156,6 +156,10 @@ impl PlayerMotion {
             hurt_animation_time: &mut h.hurt_animation_time,
             dead: &mut h.dead,
             sync_velocity: &mut h.sync_velocity,
+            totem_ready: &mut h.totem_ready,
+            totem_off_hand: h.totem_off_hand,
+            totem_used: &mut h.totem_used,
+            totem_item: &mut h.totem_item,
             game_time: h.game_time,
             events: &mut self.events,
             status: &self.status,
@@ -180,6 +184,15 @@ struct TickWorld<'a> {
     hurt_animation_time: &'a mut i32,
     dead: &'a mut bool,
     sync_velocity: &'a mut bool,
+    /// Hand death-protection state for the starvation hurt, as ordinary hits
+    /// read it (`PlayerHealth.totem_ready`/`totem_off_hand`): a hand-held
+    /// protector fires `living_use_totem`, and only empty hands reach the
+    /// `living_death_protection` fallback.
+    totem_ready: &'a mut bool,
+    totem_off_hand: bool,
+    /// Where a fired protector is handed back, as ordinary hits do.
+    totem_used: &'a mut bool,
+    totem_item: &'a mut Option<crate::items::ItemStack>,
     game_time: i64,
     events: &'a mut Vec<MotionEvent>,
     /// Resistance, fire resistance and armor protection (effects.rs): the
@@ -284,9 +297,10 @@ impl FoodWorld for TickWorld<'_> {
             fully_blocked: false,
             block_sound: false,
             knocked: false,
-            totem: false,
-            totem_off_hand: false,
+            totem: *self.totem_ready,
+            totem_off_hand: self.totem_off_hand,
             totem_fired: false,
+            totem_item: None,
             canceled: false,
             dealt: 0.0,
         };
@@ -297,6 +311,11 @@ impl FoodWorld for TickWorld<'_> {
                 .events
                 .push(MotionEvent::Health(HealthEvent::StarvationDamage(amount)));
             *self.hurt_animation_time = self.hurt.hurt_time;
+        }
+        if environment.totem_fired {
+            *self.totem_used = true;
+            *self.totem_item = environment.totem_item.take();
+            *self.totem_ready = false;
         }
         Ok(())
     }

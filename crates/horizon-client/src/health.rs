@@ -74,6 +74,11 @@ pub struct DamageHooks {
     /// is about to save the entity from a killing blow (`LivingUseTotemEvent`). True cancels
     /// it: the entity dies.
     pub totem: Option<fn(DamageLevel<'_>, Hurting<'_>, bool) -> bool>,
+    /// `native_living_death_protection`: neither hand carries a `death_protection` item on a
+    /// killing blow that does not bypass invulnerability. Returning `Some(stack)` supplies a
+    /// non-hand protective item (the hook owns consuming its slot); `None` lets the entity die.
+    pub death_protection:
+        Option<fn(DamageLevel<'_>, Hurting<'_>) -> Option<crate::items::ItemStack>>,
     /// `native_living_shield_block`: `LivingEntity.applyItemBlocking` of a hit with damage,
     /// for what it hurts, the damage and whether vanilla blocks. It may change the
     /// [`ShieldBlock`].
@@ -90,6 +95,7 @@ impl DamageHooks {
         post: None,
         knockback: None,
         totem: None,
+        death_protection: None,
         shield: None,
         accepted: None,
     };
@@ -516,12 +522,25 @@ impl DamageLevel<'_> {
         };
         Some(block)
     }
+    /// Item definitions carried on the hit's level, if any.
+    pub fn items(&self) -> Option<&crate::items::Items> {
+        self.tags
+    }
     /// Whether [`DamageHooks::totem`] canceled the totem of `hurting` (never without it).
     pub fn totem_canceled(&mut self, hurting: Hurting<'_>, off_hand: bool) -> bool {
         let Some(hook) = self.hooks.totem else {
             return false;
         };
         hook(self.reborrow(), hurting, off_hand)
+    }
+    /// A non-hand death-protection stack supplied by [`DamageHooks::death_protection`] for
+    /// `hurting` after both hands missed (never without the hook).
+    pub fn death_protection_item(
+        &mut self,
+        hurting: Hurting<'_>,
+    ) -> Option<crate::items::ItemStack> {
+        let hook = self.hooks.death_protection?;
+        hook(self.reborrow(), hurting)
     }
 }
 /// The block an entity with no raised item is asked about: none, and one a mod forces
@@ -820,6 +839,9 @@ pub struct PlayerHealth {
     pub totem_used: bool,
     /// The totem that would save the player is in the off hand.
     pub totem_off_hand: bool,
+    /// A non-hand death-protection stack supplied by `living_death_protection` when neither hand
+    /// held one; carried into `apply_totem` instead of consuming a hand slot.
+    pub totem_item: Option<crate::items::ItemStack>,
 }
 impl PlayerHealth {
     pub fn new(resources: &HealthResources, attributes: &mut Attributes) -> Result<Self> {
@@ -874,6 +896,7 @@ impl PlayerHealth {
             totem_ready: false,
             totem_used: false,
             totem_off_hand: false,
+            totem_item: None,
         })
     }
     pub fn health(&self) -> f32 {
@@ -1089,6 +1112,7 @@ impl PlayerMotion {
             block_sound: false,
             knocked: false,
             totem_fired: false,
+            totem_item: None,
             canceled: false,
             dealt: 0.0,
         };
@@ -1174,6 +1198,7 @@ impl PlayerMotion {
         };
         if hit.totem_fired {
             h.totem_used = true;
+            h.totem_item = hit.totem_item.take();
             h.totem_ready = false;
         }
         if outcome.hurt {
@@ -1291,6 +1316,7 @@ impl PlayerMotion {
             totem: h.totem_ready,
             totem_off_hand: h.totem_off_hand,
             totem_fired: hit.totem_fired,
+            totem_item: hit.totem_item.take(),
             canceled: hit.canceled,
             dealt: hit.dealt,
         };
@@ -1313,6 +1339,7 @@ impl PlayerMotion {
         hit.block_sound = environment.block_sound;
         hit.knocked = environment.knocked;
         hit.totem_fired = environment.totem_fired;
+        hit.totem_item = environment.totem_item;
         hit.canceled = environment.canceled;
         hit.dealt = environment.dealt;
         Ok(result)
@@ -1420,6 +1447,7 @@ pub(crate) struct Environment<'a> {
     /// The totem is in the off hand.
     pub(crate) totem_off_hand: bool,
     pub(crate) totem_fired: bool,
+    pub(crate) totem_item: Option<crate::items::ItemStack>,
     /// A native mod canceled the hit (`living_incoming_damage`).
     pub(crate) canceled: bool,
     /// The damage `ENTITY_HURT_PLAYER` is told of.
@@ -1463,6 +1491,7 @@ pub struct PausedHurt {
     block_sound: bool,
     knocked: bool,
     totem_fired: bool,
+    totem_item: Option<crate::items::ItemStack>,
     canceled: bool,
     dealt: f32,
 }
@@ -1921,10 +1950,9 @@ impl HurtWorld for Environment<'_> {
         Ok(())
     }
     fn death_protection(&mut self, _: &mut State) -> io::Result<bool> {
-        if !self.totem
-            || self
-                .source
-                .immunity_tag(ImmunityTag::BypassesInvulnerability)
+        if self
+            .source
+            .immunity_tag(ImmunityTag::BypassesInvulnerability)
         {
             return Ok(false);
         }
@@ -1932,15 +1960,26 @@ impl HurtWorld for Environment<'_> {
             .level
             .attack()
             .player_source(&self.source.definition().name, self.causing);
-        // A native mod may cancel the totem: the player dies.
-        if self
-            .level
-            .totem_canceled(Hurting::Player(self.entity, source), self.totem_off_hand)
-        {
-            return Ok(false);
+        if self.totem {
+            // A native mod may cancel the totem: the player dies.
+            if self
+                .level
+                .totem_canceled(Hurting::Player(self.entity, source), self.totem_off_hand)
+            {
+                return Ok(false);
+            }
+            self.totem_fired = true;
+            return Ok(true);
         }
-        self.totem_fired = true;
-        Ok(true)
+        if let Some(stack) = self
+            .level
+            .death_protection_item(Hurting::Player(self.entity, source))
+        {
+            self.totem_item = Some(stack);
+            self.totem_fired = true;
+            return Ok(true);
+        }
+        Ok(false)
     }
     fn death_sound(&mut self, _: &mut State) -> io::Result<()> {
         Ok(())

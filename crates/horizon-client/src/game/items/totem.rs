@@ -84,44 +84,54 @@ impl Game<'_> {
         }
         let p = self.player.as_mut()?;
         p.health.totem_used = false;
+        let supplied = p.health.totem_item.take();
         let _ = p.set_health(1.0, false);
         let body = Body {
             bounds: player_tracking_body(p),
             protector: None,
         };
-        // `checkTotemDeathProtection`: the selected slot first, then the
-        // offhand. The copy of that stack is the protector (`protectionItem`)
-        // the use is counted and the activation animation shown with, taken
-        // before the use takes one off the stack.
-        let main = self.held().is_some_and(|s| self.has_death_protection(s));
-        let cell = if main {
-            &mut self.inventory[self.selected]
+        let protector = if let Some(protector) = supplied {
+            // The hook that supplied a non-hand stack owns consuming its slot.
+            protector
         } else {
-            &mut self.offhand
-        };
-        let protector = cell
-            .as_ref()
-            .cloned()
-            .unwrap_or_else(|| ItemStack::new(TOTEM, 1));
-        let exhausted = if let Some(s) = cell.as_mut() {
-            s.count -= 1;
-            if s.count == 0 {
-                *cell = None;
-                true
+            // `checkTotemDeathProtection`: the selected slot first, then the
+            // offhand. The copy of that stack is the protector (`protectionItem`)
+            // the use is counted and the activation animation shown with, taken
+            // before the use takes one off the stack.
+            let main = self.held().is_some_and(|s| self.has_death_protection(s));
+            let cell = if main {
+                &mut self.inventory[self.selected]
+            } else {
+                &mut self.offhand
+            };
+            let protector = cell
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|| ItemStack::new(TOTEM, 1));
+            let exhausted = if let Some(s) = cell.as_mut() {
+                s.count -= 1;
+                if s.count == 0 {
+                    *cell = None;
+                    true
+                } else {
+                    false
+                }
             } else {
                 false
+            };
+            if exhausted
+                && protector.stack_id.is_tracked()
+                && self.provenance_player_destruction_on()
+            {
+                let slot = if main { self.selected as u16 } else { 150 };
+                self.provenance_record_gone(
+                    slot,
+                    protector.clone(),
+                    horizon_core::provenance::Destroy::Used,
+                );
             }
-        } else {
-            false
+            protector
         };
-        if exhausted && protector.stack_id.is_tracked() && self.provenance_player_destruction_on() {
-            let slot = if main { self.selected as u16 } else { 150 };
-            self.provenance_record_gone(
-                slot,
-                protector.clone(),
-                horizon_core::provenance::Destroy::Used,
-            );
-        }
         self.award_stat("used", &protector.item, 1);
         self.trigger_item("minecraft:used_totem", &protector);
         // ItemStack.causeUseVibration: the totem's use effects make one.
@@ -565,7 +575,7 @@ mod death_protection_tests {
 #[derive(Clone)]
 pub(super) struct Body {
     pub bounds: TrackingBody,
-    protector: Option<ItemStack>,
+    pub(super) protector: Option<ItemStack>,
 }
 
 #[cfg(test)]

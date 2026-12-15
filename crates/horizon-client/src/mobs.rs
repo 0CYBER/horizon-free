@@ -5231,25 +5231,43 @@ impl Mob {
                 )
             }
         };
-        let (slot, effects) = if let Some(effects) = main {
-            (horizon_items::equipment::MAINHAND, effects)
-        } else if let Some(effects) = off {
-            (horizon_items::equipment::OFFHAND, effects)
+        let effects = if let Some((slot, effects)) = main
+            .map(|e| (horizon_items::equipment::MAINHAND, e))
+            .or_else(|| off.map(|e| (horizon_items::equipment::OFFHAND, e)))
+        {
+            if level.totem_canceled(
+                crate::health::Hurting::Mob(self, source),
+                slot == horizon_items::equipment::OFFHAND,
+            ) {
+                return false;
+            }
+            let remaining = self.extra.slot_stack(slot).cloned().and_then(|mut s| {
+                s.count -= 1;
+                (s.count > 0).then_some(s)
+            });
+            self.extra.set_slot_stack(slot, remaining);
+            self.extra.hand_protection = None;
+            effects
+        } else if let Some(stack) =
+            level.death_protection_item(crate::health::Hurting::Mob(self, source))
+        {
+            // The hook that supplied a non-hand stack owns consuming its slot.
+            let info = level.items().and_then(|items| items.get(&stack.item));
+            match stack.death_protection(info) {
+                Some(effects) => effects.to_vec(),
+                None if info.is_none()
+                    && stack.item.as_ref() == TOTEM
+                    && stack
+                        .data()
+                        .is_none_or(|d| d.other("!minecraft:death_protection").is_none()) =>
+                {
+                    living::totem_death_effects()
+                }
+                None => Vec::new(),
+            }
         } else {
             return false;
         };
-        if level.totem_canceled(
-            crate::health::Hurting::Mob(self, source),
-            slot == horizon_items::equipment::OFFHAND,
-        ) {
-            return false;
-        }
-        let remaining = self.extra.slot_stack(slot).cloned().and_then(|mut s| {
-            s.count -= 1;
-            (s.count > 0).then_some(s)
-        });
-        self.extra.set_slot_stack(slot, remaining);
-        self.extra.hand_protection = None;
         self.health = 1.0;
         for effect in &effects {
             self.apply_consume_effect(level, effect);
@@ -7101,6 +7119,115 @@ mod totem_tests {
             Some("minecraft:totem_of_undying"),
             "the totem is still in the mouth"
         );
+    }
+
+    #[test]
+    fn non_hand_death_protection_fallback_saves_mob_when_supplied_and_respects_guards() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn supply(
+            _: crate::health::DamageLevel<'_>,
+            _: crate::health::Hurting<'_>,
+        ) -> Option<crate::items::ItemStack> {
+            CALLS.fetch_add(1, Ordering::Relaxed);
+            Some(crate::items::ItemStack::new(
+                "minecraft:totem_of_undying",
+                1,
+            ))
+        }
+        fn decline(
+            _: crate::health::DamageLevel<'_>,
+            _: crate::health::Hurting<'_>,
+        ) -> Option<crate::items::ItemStack> {
+            None
+        }
+        fn cancel_hand(
+            _: crate::health::DamageLevel<'_>,
+            _: crate::health::Hurting<'_>,
+            _: bool,
+        ) -> bool {
+            true
+        }
+
+        // Empty hands + supplied stack -> mob survives at 1 health with totem effects.
+        CALLS.store(0, Ordering::Relaxed);
+        let mut test_level = crate::health::TestLevel::with_hooks(
+            0,
+            crate::health::DamageHooks {
+                death_protection: Some(supply),
+                ..crate::health::DamageHooks::NONE
+            },
+        );
+        let mut m = fox();
+        assert!(m.damage(
+            &mut test_level.level(),
+            1000.0,
+            Damage::of(DamageKind::Generic)
+        ));
+        assert!(m.alive());
+        assert_eq!(m.health, 1.0);
+        assert_eq!(CALLS.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            m.extra.effects,
+            vec![
+                crate::mobs::StoredEffect::new("minecraft:regeneration", 900, 1),
+                crate::mobs::StoredEffect::new("minecraft:absorption", 100, 1),
+                crate::mobs::StoredEffect::new("minecraft:fire_resistance", 800, 0),
+            ]
+        );
+        assert!(
+            m.outbox
+                .iter()
+                .any(|e| matches!(e, MobEvent::EntityEvent { event: 35, .. }))
+        );
+
+        // Empty hands + None answer -> mob dies.
+        let mut decline_level = crate::health::TestLevel::with_hooks(
+            0,
+            crate::health::DamageHooks {
+                death_protection: Some(decline),
+                ..crate::health::DamageHooks::NONE
+            },
+        );
+        let mut m2 = fox();
+        assert!(m2.damage(
+            &mut decline_level.level(),
+            1000.0,
+            Damage::of(DamageKind::Generic)
+        ));
+        assert!(!m2.alive());
+
+        // Bypasses invulnerability -> fallback is never called and mob dies.
+        CALLS.store(0, Ordering::Relaxed);
+        let mut m3 = fox();
+        assert!(m3.damage(
+            &mut test_level.level(),
+            1000.0,
+            Damage::of(DamageKind::GenericKill)
+        ));
+        assert!(!m3.alive());
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
+
+        // Hand totem canceled by living_use_totem -> fallback is NOT called.
+        CALLS.store(0, Ordering::Relaxed);
+        let mut cancel_level = crate::health::TestLevel::with_hooks(
+            0,
+            crate::health::DamageHooks {
+                totem: Some(cancel_hand),
+                death_protection: Some(supply),
+                ..crate::health::DamageHooks::NONE
+            },
+        );
+        let mut m4 = fox();
+        m4.extra
+            .set_main_hand(Some("minecraft:totem_of_undying".into()));
+        assert!(m4.damage(
+            &mut cancel_level.level(),
+            1000.0,
+            Damage::of(DamageKind::Generic)
+        ));
+        assert!(!m4.alive());
+        assert_eq!(CALLS.load(Ordering::Relaxed), 0);
     }
 }
 #[cfg(test)]

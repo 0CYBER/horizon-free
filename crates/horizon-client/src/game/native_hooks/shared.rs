@@ -1510,6 +1510,32 @@ pub(super) fn use_totem(level: DamageLevel<'_>, hurting: Hurting<'_>, off_hand: 
     cancel
 }
 
+/// `native_living_death_protection` for the damage code: a non-hand protective item stack
+/// supplied after neither hand carried one, or `None` when no listener supplies a non-empty stack
+/// or any listener cancels.
+pub(super) fn death_protection(
+    level: DamageLevel<'_>,
+    hurting: Hurting<'_>,
+) -> Option<ItemStack> {
+    if !mod_api::__private::listened(mod_api::HookId::LivingDeathProtection) {
+        return None;
+    }
+    let (entity, kind, source) = hurt_server_args(hurting, level.attack());
+    let mut stack = None;
+    let mut cancel = false;
+    HitLevel::new(level).native_living_death_protection(
+        entity,
+        kind,
+        &source,
+        &mut stack,
+        &mut cancel,
+    );
+    if cancel {
+        return None;
+    }
+    stack.filter(|s| s.count > 0 && !s.item.is_empty())
+}
+
 /// The level a hit or a landing happens in, as its hooks' level host: its blocks, its random and its
 /// own attachments. Not `GameLevel`, which a hit can't build: a mob's hit lands in the mob
 /// tick, where the world is read by every mob and its random is lent out, and building one
@@ -1751,6 +1777,7 @@ pub(super) const DAMAGE_HOOKS: DamageHooks = DamageHooks {
     post: Some(damage_post),
     knockback: Some(knockback),
     totem: Some(use_totem),
+    death_protection: Some(death_protection),
     shield: Some(shield_block),
     accepted: Some(living_death::capture_hit),
 };
