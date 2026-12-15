@@ -591,14 +591,7 @@ impl Game<'_> {
         if !unloaded.is_empty() {
             let _span = horizon_client::spans::guard("unload_block_entities");
             let gone_chunks: Vec<(i32, i32)> = unloaded.iter().map(|c| (c.x, c.z)).collect();
-            self.world.block_entities.unload_chunks(&gone_chunks);
-            if !self.world.block_names.is_empty() {
-                let gone: horizon_client::fast_hash::FxHashSet<(i32, i32)> =
-                    gone_chunks.iter().copied().collect();
-                self.world
-                    .block_names
-                    .retain(|p, _| !gone.contains(&(p.0 >> 4, p.2 >> 4)));
-            }
+            self.world.unload_chunk_contents(&gone_chunks);
         }
         if self.remote.is_none() {
             horizon_client::spans::time("sync_tick_chunks", || self.sync_tick_chunks());
@@ -724,6 +717,7 @@ impl Game<'_> {
                 self.release_when_settled = false;
                 self.release_last_unload = None;
                 self.streaming.shrink_to_fit();
+                self.world.inhabited.shrink_to_fit();
                 self.pending_uploads.shrink_to_fit();
                 horizon_threads::release_everywhere();
                 log::info!("{}", horizon_threads::release_summary());
@@ -779,6 +773,7 @@ impl Game<'_> {
             self.release_when_settled = false;
             self.release_last_unload = None;
             self.streaming.shrink_to_fit();
+            self.world.inhabited.shrink_to_fit();
             horizon_threads::release_everywhere();
             log::info!("{}", horizon_threads::release_summary());
         }
@@ -912,5 +907,87 @@ mod view_center_tests {
             view_center((-1, 0), (i32::MAX, i32::MIN)),
             (i32::MAX, i32::MIN)
         );
+    }
+}
+
+#[cfg(test)]
+mod inhabited_unload_tests {
+    use super::super::persist::{read_inhabited_time, write_inhabited_time};
+    use horizon_client::{
+        biome::Biomes,
+        chunk::Chunk,
+        save::{self, ChunkExtras},
+        tick_chunk_membership::TickChunkMembership,
+        world::World,
+    };
+    use horizon_world::registry::{BlockRegistry, BlockStateId};
+    use std::sync::Arc;
+
+    fn test_registry_and_biomes() -> (BlockRegistry, Biomes) {
+        let facts: &[u8] = br#"{
+            "defaults": {"minecraft:air": 0},
+            "states": [["minecraft:air", true, false, "air", "minecraft:air"]]
+        }"#;
+        let registry = BlockRegistry::from_facts_json(facts).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("data/minecraft/worldgen/biome");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plains.json"), br#"{"effects":{"water_color":0}}"#).unwrap();
+        let resources =
+            horizon_assets::resource_source::ResourceRoot::directory(root.path().to_path_buf());
+        let biomes = Biomes::load_for_server(&resources).unwrap();
+        (registry, biomes)
+    }
+
+    #[test]
+    fn unloading_a_chunk_prunes_inhabited_and_preserves_saved_round_trip() {
+        let (registry, biomes) = test_registry_and_biomes();
+        let mut world = World::new(BlockStateId(0), 0);
+        let mut tick_chunks = TickChunkMembership::default();
+        tick_chunks.synchronize(&world.chunks);
+
+        let key = (3, -2);
+        let other = (4, -2);
+        world
+            .chunks
+            .insert(key, Arc::new(Chunk::empty(key.0, key.1)));
+        world
+            .chunks
+            .insert(other, Arc::new(Chunk::empty(other.0, other.1)));
+        world.inhabited.insert(key, 4321);
+        world.inhabited.insert(other, 77);
+
+        // Save runs synchronously before unload drops per-chunk world state.
+        let mut saved_chunk = (*world.chunks[&key]).clone();
+        let mut extras = ChunkExtras::default();
+        write_inhabited_time(&world.inhabited, key, &mut extras);
+        saved_chunk.saved = Some(Arc::new(extras));
+        let encoded = save::encode(&saved_chunk, &registry, &biomes);
+
+        // Unload before `tick_chunks` observes the addition: `TickChunkMembership`
+        // cancels Added+Removed, yet `unload_chunk_contents` still prunes `inhabited`.
+        assert!(world.unload_chunk(key).is_some());
+        world.unload_chunk_contents(&[key]);
+        tick_chunks.synchronize(&world.chunks);
+        assert!(tick_chunks.removed().is_empty());
+        assert!(!world.inhabited.contains_key(&key));
+        assert_eq!(world.inhabited.get(&other), Some(&77));
+
+        // Reloading the encoded chunk restores `InhabitedTime`.
+        let reloaded = save::decode(&encoded, &registry, &biomes).unwrap();
+        read_inhabited_time(&mut world.inhabited, key, reloaded.saved.as_deref());
+        world.chunks.insert(key, Arc::new(reloaded));
+        assert_eq!(world.inhabited.get(&key), Some(&4321));
+
+        // Unsaved increments on an unmodified chunk drop on unload and are not kept on reload.
+        *world.inhabited.entry(key).or_insert(0) += 679;
+        assert_eq!(world.inhabited.get(&key), Some(&5000));
+        assert!(world.unload_chunk(key).is_some());
+        world.unload_chunk_contents(&[key]);
+        assert!(!world.inhabited.contains_key(&key));
+
+        let reloaded_again = save::decode(&encoded, &registry, &biomes).unwrap();
+        read_inhabited_time(&mut world.inhabited, key, reloaded_again.saved.as_deref());
+        assert_eq!(world.inhabited.get(&key), Some(&4321));
     }
 }

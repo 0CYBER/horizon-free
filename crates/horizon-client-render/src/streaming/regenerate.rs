@@ -13,29 +13,56 @@ impl Streaming {
         self.lit.remove(&key);
         self.lighting.remove(&key);
         self.light_snapshots.remove(&key);
-        world.install_chunk_block_entities(&mut chunk);
-        world
-            .block_names
-            .extend(std::mem::take(&mut chunk.block_names));
-        // The entities of the old column are alive in the world; the new column's own (a structure's mobs) would
-        // be a second set.
-        chunk.entities.clear();
         chunk.dynamic_pending = self.light_tables.holds_dynamic(&chunk);
-        world.chunks.insert(key, Arc::new(chunk));
-        world.mark_dirty(key);
-        for dz in -1..=1 {
-            for dx in -1..=1 {
-                let n = (key.0 + dx, key.1 + dz);
-                if world.chunks.contains_key(&n) {
-                    world.dirty_light.insert(n);
-                }
+        replace_regenerated_in_world(world, chunk);
+    }
+}
+
+fn replace_regenerated_in_world(world: &mut World, mut chunk: Chunk) {
+    let key = (chunk.x, chunk.z);
+    world.inhabited.remove(&key);
+    world.install_chunk_block_entities(&mut chunk);
+    world
+        .block_names
+        .extend(std::mem::take(&mut chunk.block_names));
+    // The entities of the old column are alive in the world; the new column's own (a structure's mobs) would
+    // be a second set.
+    chunk.entities.clear();
+    world.chunks.insert(key, Arc::new(chunk));
+    world.mark_dirty(key);
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let n = (key.0 + dx, key.1 + dz);
+            if world.chunks.contains_key(&n) {
+                world.dirty_light.insert(n);
             }
         }
-        for sy in 0..world.layout().sections() as i32 {
-            world.dirty_sections.insert((key.0, sy, key.1));
-        }
-        if world.block_log.is_some() {
-            world.bulk_log.insert(key);
-        }
+    }
+    for sy in 0..world.layout().sections() as i32 {
+        world.dirty_sections.insert((key.0, sy, key.1));
+    }
+    if world.block_log.is_some() {
+        world.bulk_log.insert(key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_world::registry::BlockStateId;
+
+    #[test]
+    fn regenerating_a_chunk_clears_its_inhabited_time() {
+        let mut world = World::new(BlockStateId(0), 0);
+        world.chunks.insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        world.chunks.insert((1, 0), Arc::new(Chunk::empty(1, 0)));
+        world.inhabited.insert((0, 0), 2400);
+        world.inhabited.insert((1, 0), 900);
+
+        replace_regenerated_in_world(&mut world, Chunk::empty(0, 0));
+
+        assert!(!world.inhabited.contains_key(&(0, 0)));
+        assert_eq!(world.inhabited.get(&(1, 0)), Some(&900));
+        assert!(world.modified.contains(&(0, 0)));
     }
 }

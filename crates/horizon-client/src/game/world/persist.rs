@@ -624,6 +624,28 @@ fn transformation_tag(
     Tag::Compound(t)
 }
 
+pub(super) fn write_inhabited_time(
+    inhabited: &horizon_client::fast_hash::FxHashMap<(i32, i32), i64>,
+    key: (i32, i32),
+    extras: &mut ChunkExtras,
+) {
+    if let Some(&t) = inhabited.get(&key) {
+        extras
+            .root
+            .insert("InhabitedTime".into(), horizon_core::nbt::Tag::Long(t));
+    }
+}
+
+pub(super) fn read_inhabited_time(
+    inhabited: &mut horizon_client::fast_hash::FxHashMap<(i32, i32), i64>,
+    key: (i32, i32),
+    saved: Option<&ChunkExtras>,
+) {
+    if let Some(Tag::Long(t)) = saved.and_then(|s| s.root.get(&"InhabitedTime".into())) {
+        inhabited.insert(key, *t);
+    }
+}
+
 impl Game<'_> {
     /// Saved ticks and the save time for a chunk about to be written.
     pub(super) fn attach_save_data(&self, chunk: &mut Chunk) {
@@ -754,11 +776,7 @@ impl Game<'_> {
                 *age = horizon_core::nbt::Tag::Long(g.age);
             }
         }
-        if let Some(t) = self.world.inhabited.get(&(chunk.x, chunk.z)) {
-            extras
-                .root
-                .insert("InhabitedTime".into(), horizon_core::nbt::Tag::Long(*t));
-        }
+        write_inhabited_time(&self.world.inhabited, (chunk.x, chunk.z), &mut extras);
         chunk.saved = Some(Arc::new(extras));
     }
     /// Register a newly resident chunk with the tick scheduler, with the
@@ -795,12 +813,7 @@ impl Game<'_> {
             }
         }
         // ChunkAccess.inhabitedTime as saved.
-        if let Some(Tag::Long(t)) = saved
-            .as_deref()
-            .and_then(|s| s.root.get(&"InhabitedTime".into()))
-        {
-            self.world.inhabited.insert(key, *t);
-        }
+        read_inhabited_time(&mut self.world.inhabited, key, saved.as_deref());
         let (blocks, fluids) = saved.as_deref().map_or((Vec::new(), Vec::new()), |s| {
             (s.block_ticks.clone(), s.fluid_ticks.clone())
         });

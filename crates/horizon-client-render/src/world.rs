@@ -375,6 +375,19 @@ impl World {
             }
         }
     }
+    /// Drop per-column world state (`block_entities`, `block_names`, `inhabited`) for columns
+    /// that have already been unloaded and persisted.
+    pub fn unload_chunk_contents(&mut self, gone_chunks: &[(i32, i32)]) {
+        self.block_entities.unload_chunks(gone_chunks);
+        if !self.block_names.is_empty() {
+            let gone: FxHashSet<(i32, i32)> = gone_chunks.iter().copied().collect();
+            self.block_names
+                .retain(|p, _| !gone.contains(&(p.0 >> 4, p.2 >> 4)));
+        }
+        for key in gone_chunks {
+            self.inhabited.remove(key);
+        }
+    }
     /// Queue ordinary NBT; transient transfer state is never decoded from it.
     pub fn queue_entity_nbt(&mut self, key: (i32, i32), tags: Vec<horizon_core::nbt::Tag>) {
         self.loaded_entities
