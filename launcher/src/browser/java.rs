@@ -142,10 +142,18 @@ pub fn check_project(
 
 /// Whether mod `id` is on in `horizon-mods.txt`.
 pub fn is_enabled(home: &Path, id: &str) -> bool {
+    is_enabled_in(&mods_list(home), id)
+}
+
+/// The text of `home`'s `horizon-mods.txt`, empty when there is none.
+pub fn mods_list(home: &Path) -> String {
+    fs::read_to_string(home.join(MODS_LIST)).unwrap_or_default()
+}
+
+/// Whether mod `id` is on in `list`, the text of a `horizon-mods.txt` ([`mods_list`]).
+pub fn is_enabled_in(list: &str, id: &str) -> bool {
     let key = format!("mod.{id}");
-    fs::read_to_string(home.join(MODS_LIST))
-        .unwrap_or_default()
-        .lines()
+    list.lines()
         .filter_map(|l| l.split_once(':'))
         .any(|(k, v)| k.trim() == key && v.trim() == "true")
 }
