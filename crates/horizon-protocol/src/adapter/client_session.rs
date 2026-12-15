@@ -1500,16 +1500,21 @@ fn update_recipes(ids: &'static Ids, payload: &[u8]) -> Result<Vec<u8>> {
     for _ in 0..n {
         let mut input = HolderSet::read(&mut r)?;
         let result = SlotDisplay::read(&mut r)?;
-        let mut input_gone = false;
         if let HolderSet::Items(items) = &mut input {
             items.retain(|&id| ids.item.down(id).is_some());
-            input_gone = items.is_empty();
+            // Not sent: the client refuses an ingredient with no item (`Ingredients can't be empty`) and drops
+            // the connection. The positions stay aligned: the menu's button index counts the entries that
+            // accept the stack in the slot (`StonecutterMenu.recipesForInput`, `SingleInputSet.selectByInput`),
+            // and an entry none of whose input items the client has accepts no stack it can hold.
+            if items.is_empty() {
+                continue;
+            }
         }
-        // The entry keeps its place (the server picks by position); a recipe whose input
+        // The entry keeps its place (the server picks by position); a recipe whose result
         // the client has nothing to show for stays, with an empty result.
         let has = |id| down_or_substitute(ids.item, ids.substitutes.item, id).is_some();
         let mut result = result;
-        if input_gone || result.lacks_item(&has) {
+        if result.lacks_item(&has) {
             result = SlotDisplay::Empty;
         } else {
             result.retain_available(&has);
@@ -1965,14 +1970,13 @@ mod tests {
         let mut expected = vec![1, 23];
         expected.extend(b"minecraft:furnace_input");
         expected.extend([1, 0xc4, 0x06]);
-        expected.push(4); // stonecutter recipes (the input-less one kept in place)
+        expected.push(3); // stonecutter recipes (the input-less one is not sent)
         expected.extend([2, 0xc4, 0x06]); // input: the diamond
         expected.extend([3, 2, 0xc4, 0x06, 0, 0]); // item_stack display (1.21.4's type 3): two diamonds
         expected.push(0);
         expected.push(16);
         expected.extend(b"minecraft:planks");
         expected.extend([2, 38]); // item display (1.21.4's type 2): pinned 72's stand-in
-        expected.extend([1, 0]); // input: nothing left, kept in place with an empty result
         expected.extend([2, 0xc4, 0x06]); // input: the diamond again
         expected.push(0); // empty display: its result has no item here
         assert_eq!(r.rest(), &expected[..]);
