@@ -3287,14 +3287,33 @@ mod tests {
         // A damaged sword never joins another stack: the first free slot.
         let mut sword = stack("minecraft:iron_sword", 1).unwrap();
         sword.damage = 40;
-        assert!(!inventory_add(&mut inv, &mut off, 5, 1, &mut sword));
+        let mut hotbar_pop = [0; 10];
+        assert!(!inventory_add(
+            &mut inv,
+            &mut off,
+            5,
+            1,
+            false,
+            true,
+            &mut hotbar_pop,
+            &mut sword
+        ));
         assert_eq!(inv[7].as_ref().unwrap().damage, 40, "its damage is kept");
         assert_eq!(inv[2].as_ref().unwrap().damage, 5);
 
         // Arrows: the selected slot, then the off hand, then a free slot,
         // and what is left over comes back.
         let mut arrows = stack("minecraft:arrow", 80).unwrap();
-        assert!(inventory_add(&mut inv, &mut off, 5, 64, &mut arrows));
+        assert!(inventory_add(
+            &mut inv,
+            &mut off,
+            5,
+            64,
+            false,
+            false,
+            &mut hotbar_pop,
+            &mut arrows
+        ));
         assert_eq!(inv[5].as_ref().unwrap().count, 64);
         assert_eq!(off.as_ref().unwrap().count, 64);
         assert_eq!(inv[20].as_ref().unwrap().count, 64);
@@ -3303,7 +3322,16 @@ mod tests {
         // A full inventory with an empty off hand takes nothing.
         let mut off = None;
         let mut apple = stack("minecraft:apple", 3).unwrap();
-        assert!(inventory_add(&mut inv, &mut off, 0, 64, &mut apple));
+        assert!(inventory_add(
+            &mut inv,
+            &mut off,
+            0,
+            64,
+            false,
+            false,
+            &mut hotbar_pop,
+            &mut apple
+        ));
         assert!(off.is_none(), "never into an empty off hand (getFreeSlot)");
         assert_eq!(apple.count, 3);
     }

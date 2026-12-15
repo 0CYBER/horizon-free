@@ -2332,15 +2332,37 @@ fn place_whole_in_empty(inventory: &mut [Option<ItemStack>], max: u32, stack: &I
 /// (`getSlotWithRemainingSpace`: the selected slot, the off hand, then the
 /// hotbar and the main inventory), then into empty slots of the inventory
 /// (`getFreeSlot`, never the off hand). What does not fit stays in `stack`;
-/// true when some of it is left.
+/// true when some of it is left. A damaged stack (`damaged`:
+/// `ItemStack.isDamaged`) never merges or splits by `max`: the whole of it
+/// goes into the first free slot at pop time 5, as the menu path; with no
+/// free slot a player with infinite materials (`instabuild`:
+/// `hasInfiniteMaterials`) loses it, anyone else keeps it all.
 fn inventory_add(
     inventory: &mut [Option<ItemStack>],
     offhand: &mut Option<ItemStack>,
     selected: usize,
     max: u32,
+    instabuild: bool,
+    damaged: bool,
+    hotbar_pop: &mut [u8; 10],
     stack: &mut ItemStack,
 ) -> bool {
     if stack.count == 0 || &*stack.item == "minecraft:air" {
+        return false;
+    }
+    if damaged {
+        let Some(slot) = inventory.iter().take(36).position(Option::is_none) else {
+            if instabuild {
+                stack.count = 0;
+                return false;
+            }
+            return true;
+        };
+        if slot < 9 {
+            hotbar_pop[slot] = 5;
+        }
+        inventory[slot] = Some(stack.clone());
+        stack.count = 0;
         return false;
     }
     if stack.has_provenance() {
@@ -2397,6 +2419,7 @@ mod inventory_add_tests {
 
         let mut inventory = [const { None }; 36];
         let mut offhand = None;
+        let mut hotbar_pop = [0; 10];
         let mut source = ItemStack::new("minecraft:diamond", 65);
         source.stack_id = StackId::from_raw(1);
         inventory[0] = Some(ItemStack::new("minecraft:diamond", 60));
@@ -2405,6 +2428,9 @@ mod inventory_add_tests {
             &mut offhand,
             0,
             64,
+            false,
+            false,
+            &mut hotbar_pop,
             &mut source
         ));
         assert_eq!(source.count, 65);
@@ -2418,6 +2444,9 @@ mod inventory_add_tests {
             &mut offhand,
             0,
             64,
+            false,
+            false,
+            &mut hotbar_pop,
             &mut source
         ));
         assert_eq!(source.count, 4);
@@ -2430,6 +2459,9 @@ mod inventory_add_tests {
             &mut offhand,
             0,
             64,
+            false,
+            false,
+            &mut hotbar_pop,
             &mut source
         ));
         assert_eq!(inventory[0].as_ref().unwrap().count, 60);
@@ -2445,17 +2477,98 @@ mod inventory_add_tests {
         ] {
             let mut inventory = [const { None }; 36];
             let mut offhand = None;
+            let mut hotbar_pop = [0; 10];
             let count = stack.count;
             assert!(!inventory_add(
                 &mut inventory,
                 &mut offhand,
                 0,
                 64,
+                false,
+                false,
+                &mut hotbar_pop,
                 &mut stack
             ));
             assert!(inventory.iter().all(Option::is_none));
             assert!(offhand.is_none());
             assert_eq!(stack.count, count);
+        }
+    }
+
+    #[test]
+    fn damaged_stack_is_placed_whole_in_the_first_free_slot() {
+        let sword = |count| {
+            let mut stack = ItemStack::new("minecraft:iron_sword", count);
+            stack.damage = 40;
+            stack
+        };
+        let mut inventory = [const { None }; 36];
+        let mut offhand = None;
+        let mut hotbar_pop = [0; 10];
+        // The selected slot holds an equally damaged sword with room to
+        // spare (`max` 64, as a stack-size patch would allow): a damaged
+        // stack still never merges onto it, and never splits by `max`.
+        inventory[0] = Some(sword(10));
+        inventory[1] = Some(ItemStack::new("minecraft:stone", 64));
+        let mut incoming = sword(5);
+        assert!(!inventory_add(
+            &mut inventory,
+            &mut offhand,
+            0,
+            64,
+            false,
+            true,
+            &mut hotbar_pop,
+            &mut incoming
+        ));
+        assert_eq!(incoming.count, 0);
+        assert_eq!(inventory[0].as_ref().unwrap().count, 10);
+        let placed = inventory[2].as_ref().unwrap();
+        assert_eq!((placed.count, placed.damage), (5, 40));
+        assert!(inventory[3..].iter().all(Option::is_none));
+        assert!(offhand.is_none());
+        assert_eq!(hotbar_pop[2], 5, "the placed hotbar stack pops");
+
+        // Count one is placed the same way, not merged onto the equal stack.
+        let mut incoming = sword(1);
+        assert!(!inventory_add(
+            &mut inventory,
+            &mut offhand,
+            0,
+            64,
+            false,
+            true,
+            &mut hotbar_pop,
+            &mut incoming
+        ));
+        assert_eq!(inventory[0].as_ref().unwrap().count, 10);
+        assert_eq!(inventory[3].as_ref().unwrap().count, 1);
+    }
+
+    #[test]
+    fn damaged_stack_with_no_free_slot_is_lost_in_creative_and_kept_in_survival() {
+        let mut sword = ItemStack::new("minecraft:iron_sword", 5);
+        sword.damage = 40;
+        for instabuild in [false, true] {
+            let mut inventory = [const { None }; 36];
+            inventory.fill(Some(ItemStack::new("minecraft:stone", 64)));
+            let mut offhand = None;
+            let mut hotbar_pop = [0; 10];
+            let mut incoming = sword.clone();
+            let left = inventory_add(
+                &mut inventory,
+                &mut offhand,
+                0,
+                1,
+                instabuild,
+                true,
+                &mut hotbar_pop,
+                &mut incoming,
+            );
+            assert_eq!(left, !instabuild);
+            assert_eq!(incoming.count, if instabuild { 0 } else { 5 });
+            assert!(offhand.is_none(), "never into an empty off hand");
+            assert_eq!(hotbar_pop, [0; 10]);
         }
     }
 }

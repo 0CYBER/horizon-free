@@ -115,12 +115,20 @@ impl Game<'_> {
         .then(|| stack.clone());
         // `Inventory.add` stacks by `ItemStack.getMaxStackSize`.
         let max = self.stack_max_size(&stack);
+        // `ItemStack.isDamaged`: damageable from the stack's own
+        // components, with wear on it.
+        let damaged = stack.damage > 0 && crate::stations::is_damageable(self.res.items(), &stack);
+        // `Player.hasInfiniteMaterials()`, not the game-mode flag.
+        let instabuild = self.instabuild();
         let before = stack.count;
         let left = inventory_add(
             &mut self.inventory,
             &mut self.offhand,
             self.selected,
             max,
+            instabuild,
+            damaged,
+            &mut self.hotbar_pop,
             &mut stack,
         );
         if stack.count < before {
