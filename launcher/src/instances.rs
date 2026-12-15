@@ -1440,9 +1440,51 @@ fn copy_home(from: &Path, to: &Path) -> std::io::Result<()> {
         }
         let path = entry.path();
         if entry.file_type()?.is_dir() {
-            copy_dir(&path, &to.join(&name))?;
+            if name == "saves" {
+                copy_saves(&path, &to.join(&name))?;
+            } else {
+                copy_dir(&path, &to.join(&name))?;
+            }
         } else {
             fs::copy(&path, to.join(&name))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies each world, holding its `session.lock` while it is read: a game
+/// playing this instance writes the world it has open, so the copy would
+/// otherwise catch a half-written `level.dat` or region. The lock file itself
+/// stays out of the copy.
+fn copy_saves(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if !entry.file_type()?.is_dir() {
+            fs::copy(entry.path(), target)?;
+            continue;
+        }
+        let path = entry.path();
+        let _lock = crate::worlds::lock_world(&path)
+            .map_err(|e| std::io::Error::other(format!("{}: {e}", path.display())))?;
+        copy_dir_without_lock(&path, &target)?;
+    }
+    Ok(())
+}
+
+fn copy_dir_without_lock(from: &Path, to: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        if entry.file_name() == "session.lock" {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
         }
     }
     Ok(())
