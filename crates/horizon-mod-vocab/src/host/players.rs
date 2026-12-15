@@ -16,6 +16,14 @@ pub trait PlayersHost {
     /// outer players whose records are displaced return None.
     #[access(WorldOnly)]
     fn player(&self, uuid: u128) -> Option<PlayerRef>;
+    /// Side: both.
+    /// The player whose action a hook hears, as their state is swapped in
+    /// (`run_mod_command`, a guest packet turn, `PlayerRef::clone_item_stack`):
+    /// None outside such a hook. A read-only hook such as `clone_item_stack`
+    /// names the requesting player this way.
+    #[access(WorldOnly)]
+    #[game_method(native_acting_player)]
+    fn acting_player(&self) -> Option<PlayerRef>;
 }
 /// The server host's methods of the `players` area, implemented by the game and reached through [`ServerHost`].
 #[horizon_mod_api_macros::host_area]

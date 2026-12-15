@@ -1,0 +1,3 @@
+ids = ["method:prelude::PlayersHost::acting_player"]
+why = "Adds PlayersHost::acting_player to the read-only Host so a read hook (such as BlockPart::clone_item_stack, asked by handlePickItemFromBlock) can name the requesting player whose state is swapped in, without changing any existing hook signature. None outside a player's turn."
+migrate = "Additive. In a read-only hook, call host.acting_player() for the requesting player; a ServerHost hook may equally use host.players().acting_player()."

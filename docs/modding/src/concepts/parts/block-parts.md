@@ -1,8 +1,10 @@
 # Block parts
 
 `BlockPart::clone_item_stack` answers on the server when a player picks the block. It receives the
-level, position, block state and `include_data`, true when a creative player picks with Ctrl. Return
-`None` to keep the game's item.
+level, position, block state and `include_data`, true when a creative player picks with Ctrl. The
+requesting player runs as the acting player, so `host.acting_player()` names them through
+the read-only host; when no requesting player can be resolved the part is not asked and the game's
+item is kept. Return `None` to keep the game's item.
 
 To ask for that same stack from a server mod without giving it to the player or checking reach, call
 `PlayerRef::clone_item_stack(host, level, pos, include_data)`. It returns the block's own clone item
