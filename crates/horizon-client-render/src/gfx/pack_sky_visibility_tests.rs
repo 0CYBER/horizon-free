@@ -307,7 +307,7 @@ fn frame<'a>(
         outline: Default::default(),
         outline_after_terrain: Default::default(),
         outline_high_contrast: Default::default(),
-        pvp: Default::default(),
+        look: Default::default(),
         debug_lines: Default::default(),
         debug_lines_on_top: Default::default(),
         debug_crosshair: Default::default(),

@@ -9,7 +9,8 @@ mod suggestion_completion_tests;
 use super::{Game, Screen};
 use horizon_client::{
     chat::{
-        Chat, ChatAbilities, ChatAction, ChatScreen, ChatSource, ChatVisibility, Commands,
+        Chat, ChatAbilities, ChatAction, ChatQol, ChatScreen, ChatSource, ChatVisibility,
+        Commands,
         QUEUE_EXPAND_ID, SYSTEM_INDICATOR, normalize_chat_message,
     },
     command::{
@@ -1824,7 +1825,14 @@ impl Game<'_> {
     pub(super) fn draw_chat(&mut self, batch: &mut HudBatch) {
         let focused = self.screen == Screen::Chat;
         let options = self.pvp_chat();
-        self.ui.chat.set_qol(&self.gui.atlas, options.qol());
+        // Through `pvp_chat()` (a mod point), so a replacement's timestamps/compact apply too.
+        self.ui.chat.set_qol(
+            &self.gui.atlas,
+            ChatQol {
+                timestamps: options.timestamps,
+                compact: options.compact,
+            },
+        );
         // A search ends with its option; a chat closed some other way ends it in keep_chat_draft.
         if self.pvp.chat_search && self.ui.chat_screen.is_none() {
             // The chat went without closing (leaving the world): nothing to give back.

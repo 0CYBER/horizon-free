@@ -205,6 +205,8 @@ horizon_client::game::prediction::close  #21543
 horizon_client::game::prediction::entity_near  #21543
 horizon_client::game::prediction::excused  #21543
 horizon_client::game::prediction::player_near  #21543
+horizon_client_render::gfx::Frame<'_>::pvp  kind=field  #15379
+horizon_client_render::pvp::Frame  kind=struct  #15379
 horizon_client::game::load_conditions::Game<'_>::condition_root_needs_reload  #19801
 horizon_client::game::mods::Game<'_>::stage_enabled_inventory  #19801
 horizon_client_lib::save::SessionLock  #19801

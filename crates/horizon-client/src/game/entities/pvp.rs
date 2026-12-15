@@ -179,10 +179,12 @@ impl Game<'_> {
             }
         }
     }
-    /// Once per frame: the options that live outside the game's state.
+    /// Once per frame: the options that live outside the game's state, and the look the engine
+    /// draws with (`game/interface/look.rs`), the only way it reads them.
     pub(in crate::game) fn pvp_frame(&mut self) {
         let tweaks = self.settings.extras.pvp.tweaks;
         horizon_client::enchant::set_numeric_levels(tweaks.numeric_enchants);
+        self.set_look(|look| self.settings.extras.pvp.apply(look));
     }
     /// Whether this window may draw PvP & HUD's own time and weather: only a client of a server
     /// (single player's included) draws them, never the server that ticks the world.
@@ -190,28 +192,30 @@ impl Game<'_> {
         self.remote.is_some() && self.dim == Dim::Overworld
     }
     /// The day time the frame draws (sky, sun, moon, the sky's light): a client mod's
-    /// (`sky_environment`), else PvP & HUD's time of day, else the world's. The world's own
+    /// (`sky_environment`), else the look's time of day, else the world's. The world's own
     /// `day_time` and everything that plays by it stay.
     pub(in crate::game) fn view_day_time(&self) -> i64 {
         self.view_sky(self.clock.fraction() as f32).0
     }
     /// The rain and thunder levels the frame draws (rain, the sky's colour and light, fog): a
-    /// client mod's (`sky_environment`), else PvP & HUD's weather, else the world's. Gameplay
+    /// client mod's (`sky_environment`), else the look's weather, else the world's. Gameplay
     /// (riptide, mobs, crops) keeps the world's.
     pub(in crate::game) fn view_weather(&self, partial: f32) -> (f32, f32) {
         let (_, rain, thunder) = self.view_sky(partial);
         (rain, thunder)
     }
     /// The day time and the rain and thunder levels the frame draws, `partial` ticks past the last
-    /// tick: PvP & HUD's or the world's, then what a client mod asks for (`sky_environment`).
+    /// tick: the look's (`game/interface/look.rs`) or the world's, then what a client mod asks
+    /// for (`sky_environment`).
     fn view_sky(&self, partial: f32) -> (i64, f32, f32) {
-        let tweaks = self.settings.extras.pvp.tweaks;
-        let day_time = horizon_client::pvp::view_day_time(
-            self.world.day_time,
-            tweaks.time.filter(|_| self.own_view()),
-        );
-        let weather = match tweaks.weather {
-            Some(w) if self.own_view() && self.can_have_weather() => w.levels(),
+        let own = self.own_view();
+        let day_time = if own {
+            self.look_day_time(self.world.day_time)
+        } else {
+            self.world.day_time
+        };
+        let weather = match self.look_weather() {
+            Some(levels) if own && self.can_have_weather() => levels,
             _ => self.weather_levels(partial),
         };
         if self.remote.is_none() {
@@ -222,18 +226,18 @@ impl Game<'_> {
         let (rain, thunder) = asked_weather(weather, (rain, thunder), self.can_have_weather());
         (asked_time, rain, thunder)
     }
-    // What the engine reads from PvP & HUD. Every engine use goes through these, so each becomes
-    // one engine knob or hook (vanilla's value when nothing is registered) when PvP & HUD leaves
-    // the engine (docs/layers.md, plan M5). The HUD editor (`hud_editor.rs`) reads the widgets.
+    // What the engine reads of PvP & HUD, under the names mods know (each `Game` method is a mod
+    // point). Each reads the look (`game/interface/look.rs`), never the options, so the engine
+    // keeps working when PvP & HUD leaves it (docs/layers.md, plan M5). The HUD editor
+    // (`hud_editor.rs`) reads the widgets.
 
     /// Combat feel Legacy's pictures: 1.8.9's sword block, flat item pose and hand swing.
     pub(in crate::game) fn pvp_legacy_look(&self) -> bool {
-        self.settings.extras.pvp.combat.legacy
+        self.legacy_pose()
     }
     /// Combat feel Legacy hides the attack indicator unless the player keeps it.
     pub(in crate::game) fn pvp_hides_attack_indicator(&self) -> bool {
-        let combat = self.settings.extras.pvp.combat;
-        combat.legacy && !combat.indicator
+        self.attack_indicator_hidden()
     }
     /// Legacy rules: the hits a server resolves follow 1.8.9 (`legacy_rules.rs`).
     pub(in crate::game) fn pvp_legacy_rules(&self) -> bool {
@@ -245,40 +249,45 @@ impl Game<'_> {
     }
     /// A sound Combat feel Legacy keeps quiet.
     pub(in crate::game) fn pvp_mutes_sound(&self, name: &str) -> bool {
-        self.settings.extras.pvp.combat.mutes_sound(name)
+        self.sound_muted(name)
     }
     /// A particle Combat feel Legacy doesn't draw (sweeps, damage hearts).
     pub(in crate::game) fn pvp_hides_particle(&self, ty: ParticleType) -> bool {
-        self.settings.extras.pvp.combat.hides_particle(ty)
+        self.particle_hidden(ty)
     }
     /// The block outline, hurt overlay and glint colours the renderer draws with.
     pub(in crate::game) fn pvp_render_frame(&self) -> Frame {
-        self.settings.extras.pvp.frame()
+        self.look_frame()
     }
     /// The enchantment glint's colour texel, 0 for vanilla's.
     pub(in crate::game) fn pvp_glint_texel(&self) -> u32 {
-        self.settings.extras.pvp.tweaks.glint_texel()
+        self.glint_texel()
     }
     /// The held shield's size in percent (100 is vanilla's).
     pub(in crate::game) fn pvp_shield_size(&self) -> u8 {
-        self.settings.extras.pvp.tweaks.shield_size
+        self.shield_size()
     }
     /// The totem animation's scale (1 is vanilla's).
     pub(in crate::game) fn pvp_totem_scale(&self) -> f32 {
-        f32::from(self.settings.extras.pvp.tweaks.totem_size) / 100.0
+        self.totem_scale()
     }
     /// How far the first-person fire overlay is lowered, as a fraction (0 is vanilla's).
     pub(in crate::game) fn pvp_fire_lower(&self) -> f32 {
-        f32::from(self.settings.extras.pvp.tweaks.fire_lower) / 100.0
+        self.fire_lower()
     }
     /// Lava's fog as with fire resistance, and water's as fully adapted.
     pub(in crate::game) fn pvp_clear_fluids(&self) -> (bool, bool) {
-        let tweaks = self.settings.extras.pvp.tweaks;
-        (tweaks.clear_lava, tweaks.clear_water)
+        self.clear_fluids()
     }
-    /// The chat's options: Ctrl+F search, copy on click, and the rest (`ChatOptions::qol`).
+    /// The chat's options: Ctrl+F search, copy on click, timestamps, repeats counted.
     pub(in crate::game) fn pvp_chat(&self) -> ChatOptions {
-        self.settings.extras.pvp.chat
+        let chat = self.chat_look();
+        ChatOptions {
+            timestamps: chat.timestamps,
+            compact: chat.compact,
+            copy: chat.copy,
+            search: chat.search,
+        }
     }
     /// This player attacked entity `id`, `distance` from the eyes to where the crosshair's
     /// ray met its box (the combo counter waits for the server's report; the reach widget
@@ -322,7 +331,7 @@ impl Game<'_> {
     }
     /// Whether the effects widget replaces vanilla's effect icons (`Hud.extractEffects`).
     pub(in crate::game) fn pvp_effects_shown(&self) -> bool {
-        self.settings.extras.pvp.hud.effects
+        self.effect_icons_hidden()
     }
     /// The HUD widgets that are on, after the minimap and before mods' boxes. Each rebuilds its
     /// lines only when what it shows changed.

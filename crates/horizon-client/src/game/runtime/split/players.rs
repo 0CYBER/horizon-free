@@ -629,6 +629,8 @@ impl Split<'_> {
             self.turn(0);
         }
         let guest = self.guests.remove(k);
+        // Its seat's look goes back to vanilla's, so the next player on the seat starts clean.
+        horizon_hooks::look::engine::reset(guest.seat - 1);
         // Gone before it got into the world: a pad P1 gave up goes back to P1.
         if !guest.entered
             && let Some(id) = guest.pad
