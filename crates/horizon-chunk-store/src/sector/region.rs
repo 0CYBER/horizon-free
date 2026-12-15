@@ -298,8 +298,15 @@ impl Region {
         }
         let mut slots: Vec<Option<Arc<KindTable>>> = Vec::new();
         for (kind, entries) in tables {
-            let table = Arc::new(KindTable::new());
-            for (slot, &(w0, w1)) in entries.iter().enumerate() {
+            // Fill the table's snapshots directly instead of storing entry by
+            // entry: the table is not published yet, so no lock is needed. A
+            // populated slot starts at generation 1, exactly what one `store`
+            // into a fresh table leaves behind; empty slots stay at 0.
+            let mut snapshots: Vec<EntrySnapshot> = Vec::with_capacity(entries.len());
+            for &(w0, w1) in &entries {
+                // An empty slot is `(0, 0)` however large its decoded `w1` was:
+                // only populated slots were ever stored into the fresh table.
+                snapshots.push(if w0 != 0 { ((w0, w1), 1) } else { ((0, 0), 0) });
                 if w0 != 0 {
                     let (unit, len) = unpack(w0);
                     let extent = (unit, units_for(len as usize, shift));
@@ -308,9 +315,11 @@ impl Region {
                     } else {
                         suspect = true;
                     }
-                    table.store(slot, (w0, w1));
                 }
             }
+            snapshots.truncate(SLOTS);
+            snapshots.resize(SLOTS, ((0, 0), 0));
+            let table = Arc::new(KindTable(RwLock::new(snapshots.into_boxed_slice())));
             let at = kind as usize;
             if slots.len() <= at {
                 slots.resize_with(at + 1, || None);
