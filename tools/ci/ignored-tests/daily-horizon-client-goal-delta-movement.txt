@@ -1,0 +1,2 @@
+# Daily test for GoalContext::delta_movement, set_delta_movement, and add_delta_movement.
+horizon-client game::native_goal_ticks::tests::goal_delta_movement_reads_sets_adds_moves_and_refuses_non_finite lib daily resources

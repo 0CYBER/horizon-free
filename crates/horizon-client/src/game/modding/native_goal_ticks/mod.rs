@@ -14,7 +14,7 @@ use crate::mobs::{
     self, Mob, MobWorld, Seen, TargetInfo, Who,
     part_goals::{BehaviorOp, GoalOp},
 };
-use horizon_core::geometry::Axis;
+use horizon_core::geometry::{Axis, Vec3};
 use mod_api::{
     BehaviorCxBackend, EntityRef, GoalCxBackend, Host, LegacyRandom, LivingRef, MobRef, PlayerRef,
     content::crash::{ModCall, enter_native_mod},
@@ -488,6 +488,34 @@ impl GoalCxBackend for GoalCx<'_, '_> {
         // own tick (it assigns `jumping` from `jump` there), as the mob jump
         // handle writes it.
         self.m.ai.jump = true;
+    }
+
+    fn delta_movement(&self) -> [f64; 3] {
+        [self.m.velocity.x, self.m.velocity.y, self.m.velocity.z]
+    }
+
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
+        if !velocity.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        self.m.velocity = Vec3::new(velocity[0], velocity[1], velocity[2]);
+        true
+    }
+
+    fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool {
+        if !delta.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let next = [
+            self.m.velocity.x + delta[0],
+            self.m.velocity.y + delta[1],
+            self.m.velocity.z + delta[2],
+        ];
+        if !next.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        self.m.velocity = Vec3::new(next[0], next[1], next[2]);
+        true
     }
 }
 

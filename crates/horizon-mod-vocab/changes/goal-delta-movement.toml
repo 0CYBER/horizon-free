@@ -1,0 +1,6 @@
+ids = [
+    "handle:GoalContext::delta_movement",
+    "handle:GoalContext::set_delta_movement",
+    "handle:GoalContext::add_delta_movement",
+]
+why = "Let a mod goal read, replace, and add to its own mob's velocity (`Entity.getDeltaMovement`, `setDeltaMovement`, `addDeltaMovement`) during a goal tick so leap-style goals can move their mob directly."

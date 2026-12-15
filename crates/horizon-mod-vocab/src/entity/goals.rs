@@ -273,6 +273,25 @@ impl<'a> GoalContext<'a> {
     pub fn jump(&mut self) {
         self.inner.jump()
     }
+    /// `Entity.getDeltaMovement`: the mob's current velocity in blocks per
+    /// tick, including any write this goal made earlier in the same call.
+    pub fn delta_movement(&self) -> [f64; 3] {
+        self.inner.delta_movement()
+    }
+    /// `Entity.setDeltaMovement`: replace the mob's velocity in blocks per
+    /// tick. Returns `false` and leaves the velocity unchanged when any
+    /// component is non-finite (`NaN` or infinite). Does not force an
+    /// immediate client sync (`needs_sync` is unchanged), matching vanilla's
+    /// `setDeltaMovement`.
+    pub fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool {
+        self.inner.set_delta_movement(velocity)
+    }
+    /// `Entity.addDeltaMovement`: add `delta` to the mob's velocity in blocks
+    /// per tick. Returns `false` and leaves the velocity unchanged when any
+    /// component of `delta` is non-finite or the resulting sum is non-finite.
+    pub fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool {
+        self.inner.add_delta_movement(delta)
+    }
 }
 
 // hidden: a game-side helper, not part of the mod surface
@@ -296,6 +315,12 @@ pub trait GoalCxBackend {
     fn set_target(&mut self, target: Option<LivingRef>) -> bool;
     /// `GoalContext::jump`.
     fn jump(&mut self);
+    /// `GoalContext::delta_movement`.
+    fn delta_movement(&self) -> [f64; 3];
+    /// `GoalContext::set_delta_movement`.
+    fn set_delta_movement(&mut self, velocity: [f64; 3]) -> bool;
+    /// `GoalContext::add_delta_movement`.
+    fn add_delta_movement(&mut self, delta: [f64; 3]) -> bool;
 }
 
 #[cfg(test)]

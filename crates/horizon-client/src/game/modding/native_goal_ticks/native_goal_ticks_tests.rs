@@ -1089,3 +1089,120 @@ fn a_finalize_spawn_listener_keeps_the_mod_goals() {
         );
     });
 }
+
+/// A mod goal can read its mob's velocity (`delta_movement`), replace it
+/// (`set_delta_movement`), add to it (`add_delta_movement`), move the mob on
+/// the same tick, and non-finite inputs or sums refuse unchanged without
+/// forcing `needs_sync`.
+#[test]
+#[ignore = "daily"]
+fn goal_delta_movement_reads_sets_adds_moves_and_refuses_non_finite() {
+    #[derive(Default)]
+    struct LeapCheck {
+        leaped: bool,
+    }
+    impl Goal for LeapCheck {
+        fn flags(&self) -> GoalFlags {
+            GoalFlags::JUMP.union(GoalFlags::MOVE)
+        }
+        fn name(&self) -> &'static str {
+            "LeapCheck"
+        }
+        fn can_use(&mut self, _cx: &mut GoalContext<'_>) -> bool {
+            !self.leaped
+        }
+        fn can_continue(&mut self, _cx: &mut GoalContext<'_>) -> bool {
+            false
+        }
+        fn start(&mut self, cx: &mut GoalContext<'_>) {
+            self.leaped = true;
+            assert_eq!(cx.delta_movement(), [0.0, 0.0, 0.0]);
+
+            // Non-finite set calls refuse and leave velocity unchanged.
+            assert!(!cx.set_delta_movement([f64::NAN, 0.0, 0.0]));
+            assert!(!cx.set_delta_movement([0.0, f64::INFINITY, 0.0]));
+            assert!(!cx.set_delta_movement([0.0, 0.0, f64::NEG_INFINITY]));
+            assert_eq!(cx.delta_movement(), [0.0, 0.0, 0.0]);
+
+            // Non-finite add calls refuse and leave velocity unchanged.
+            assert!(!cx.add_delta_movement([f64::NAN, 0.0, 0.0]));
+            assert!(!cx.add_delta_movement([0.0, f64::INFINITY, 0.0]));
+            assert!(!cx.add_delta_movement([0.0, 0.0, f64::NEG_INFINITY]));
+            assert_eq!(cx.delta_movement(), [0.0, 0.0, 0.0]);
+
+            // Finite delta whose resulting sum overflows to infinity refuses unchanged.
+            assert!(cx.set_delta_movement([f64::MAX, 0.0, 0.0]));
+            assert_eq!(cx.delta_movement(), [f64::MAX, 0.0, 0.0]);
+            assert!(!cx.add_delta_movement([f64::MAX, 0.0, 0.0]));
+            assert_eq!(cx.delta_movement(), [f64::MAX, 0.0, 0.0]);
+
+            // Leap velocity set + add are immediately visible via delta_movement.
+            assert!(cx.set_delta_movement([0.4, 0.4, 0.0]));
+            assert_eq!(cx.delta_movement(), [0.4, 0.4, 0.0]);
+            assert!(cx.add_delta_movement([0.1, 0.0, 0.0]));
+            assert_eq!(cx.delta_movement(), [0.5, 0.4, 0.0]);
+        }
+    }
+    struct Leapers;
+    #[mod_api::horizon_part]
+    impl EntityPart for Leapers {
+        fn register_goals(&self, goals: &mut GoalRegistrar<'_>) {
+            goals.add_goal(4, LeapCheck::default());
+        }
+    }
+    struct LeapMod;
+    #[mod_api::__subscriptions]
+    impl Hooks for LeapMod {
+        fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
+            r.entity_part("minecraft:zombie", Leapers);
+        }
+    }
+
+    mod_platform::__private::install(vec![ModEntry::new("leapers", Box::new(LeapMod))].into());
+    crate::game::api_values::install_parts(&[ModEntry::new("leapers", Box::new(LeapMod))]).unwrap();
+    with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        for (x, z) in (-1..=1).flat_map(|x| (-1..=1).map(move |z| (x, z))) {
+            let mut chunk = crate::chunk::Chunk::empty(x, z);
+            chunk.lit = true;
+            game.world.chunks.insert((x, z), std::sync::Arc::new(chunk));
+        }
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        for x in 0..16 {
+            for z in 0..16 {
+                game.world.set(x, 64, z, stone).unwrap();
+            }
+        }
+        zombie(game, 85, [3.5, 65.0, 3.5]);
+        game.mobs[0].ai.goals.clear();
+        mobs::part_goals::attach(&mut game.mobs[0]);
+        game.mobs[0].needs_sync = false;
+
+        // Running the goal alone writes velocity immediately without forcing needs_sync.
+        tick_goals(game, 0);
+        assert_eq!(game.mobs[0].velocity, Vec3::new(0.5, 0.4, 0.0));
+        assert!(
+            !game.mobs[0].needs_sync,
+            "GoalContext velocity writes do not force needs_sync"
+        );
+
+        // Ticking the mob moves it forward and upward from the leap velocity.
+        game.world.game_time += 1;
+        game.tick_mobs().unwrap();
+        assert!(
+            game.mobs[0].position.x > 3.5,
+            "mob moved forward along +x after leap: {:?}",
+            game.mobs[0].position
+        );
+        assert!(
+            game.mobs[0].position.y > 65.0,
+            "mob rose above the floor after leap: {:?}",
+            game.mobs[0].position
+        );
+    });
+}
