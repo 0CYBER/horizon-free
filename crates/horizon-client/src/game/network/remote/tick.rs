@@ -403,6 +403,8 @@ impl Game<'_> {
         // server (ServerboundPlayerCommandPacket START_FALL_FLYING).
         let started_gliding = player.fall_flying && !was_gliding;
         let events = std::mem::take(&mut player.events);
+        let sneaking = player.pose == horizon_client::pose::Pose::Crouching;
+        let swimming = player.swimming;
         self.previous_eye = self.eye;
         self.eye += (player.dimensions.eye_height - self.eye) * 0.5;
         for event in events {
@@ -420,7 +422,26 @@ impl Game<'_> {
                     } else {
                         (sounds.volume * 0.15, sounds.pitch)
                     };
-                    self.play_client_player_sound(&sounds.step, volume, pitch);
+                    // `entity_footstep`: a mod may take the step over.
+                    let mut canceled = false;
+                    if mod_api::__private::listened(mod_api::HookId::EntityFootstep) {
+                        self.native_entity_footstep(mod_api::__private::EntityFootstepCall {
+                            entity: self.own_entity_id() as u32,
+                            kind: "minecraft:player",
+                            pos: position,
+                            state: mod_api::BlockStateId(state.0),
+                            sound: &sounds.step,
+                            volume,
+                            pitch,
+                            muffled,
+                            sneaking,
+                            swimming,
+                            canceled: &mut canceled,
+                        });
+                    }
+                    if !canceled {
+                        self.play_client_player_sound(&sounds.step, volume, pitch);
+                    }
                 }
                 horizon_client::motion::MotionEvent::Swim { volume, pitch } => {
                     self.play_client_player_sound("minecraft:entity.player.swim", volume, pitch);

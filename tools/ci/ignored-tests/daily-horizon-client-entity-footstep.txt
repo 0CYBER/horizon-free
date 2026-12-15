@@ -1,0 +1,2 @@
+# The entity_footstep hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::entity_footstep::tests::a_mod_cancels_a_footstep lib daily resources
