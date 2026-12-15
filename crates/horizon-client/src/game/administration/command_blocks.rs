@@ -290,9 +290,9 @@ pub(super) fn analog_signal(world: &World, pos: Pos) -> Option<i32> {
 }
 
 impl Game<'_> {
-    /// `Player.canUseGameMasterBlocks`: creative with game master commands.
+    /// `Player.canUseGameMasterBlocks`: `abilities.instabuild` with game master commands.
     pub(super) fn can_use_game_master_blocks(&self) -> bool {
-        self.creative && self.ui.registries.permission >= 2
+        self.instabuild() && self.ui.registries.permission >= 2
     }
     /// `CommandBlock.useWithoutItem` on a server's client, which opens the
     /// screen itself (`Player.openCommandBlock`) while the server only
@@ -1070,7 +1070,7 @@ impl Game<'_> {
         let Some(g) = self.lan.as_ref().and_then(|host| host.hub.guest(conn)) else {
             return;
         };
-        let allowed = g.creative() && g.permission >= 2;
+        let allowed = g.abilities.instabuild && g.permission >= 2;
         let edit = CommandBlockEdit {
             pos: (p.pos[0], p.pos[1], p.pos[2]),
             command: p.command,
@@ -1098,7 +1098,7 @@ impl Game<'_> {
         if !host
             .hub
             .guest(conn)
-            .is_some_and(|g| g.creative() && g.permission >= 2)
+            .is_some_and(|g| g.abilities.instabuild && g.permission >= 2)
         {
             return;
         }

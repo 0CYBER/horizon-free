@@ -11,6 +11,14 @@ use horizon_core::position::BlockPos;
 use mod_api::{BlockFace, GameMode, GameProfile, PlayerRef, ProfileProperty};
 
 impl Game<'_> {
+    fn permission_for_read(&self, read: &PlayerRead<'_>) -> u8 {
+        match read {
+            PlayerRead::Guest(g) => g.permission,
+            PlayerRead::Acting { .. } if self.lan_acting.is_some() => self.ui.registries.permission,
+            PlayerRead::Acting { .. } if self.allow_commands() => 4,
+            PlayerRead::Acting { .. } => 0,
+        }
+    }
     /// `IntegratedServer.getSingleplayerProfile`: the profile the integrated
     /// server launched with (name, UUID, and account properties once fetched).
     /// Available before the owner joins and after they leave; `None` on a
@@ -62,23 +70,18 @@ impl Game<'_> {
         else {
             return Some(self.far_of(player)?.permission);
         };
-        Some(match read {
-            PlayerRead::Guest(g) => g.permission,
-            PlayerRead::Acting { .. } if self.lan_acting.is_some() => self.ui.registries.permission,
-            PlayerRead::Acting { .. } if self.allow_commands() => 4,
-            PlayerRead::Acting { .. } => 0,
-        })
+        Some(self.permission_for_read(&read))
     }
-    /// `Player.hasInfiniteMaterials`: the `instabuild` ability, which
-    /// creative mode gives.
+    /// `Player.hasInfiniteMaterials`: the `abilities.instabuild` ability.
     pub(super) fn player_has_infinite_materials(&self, player: PlayerRef) -> Option<bool> {
-        self.player_is_creative(player)
+        Some(self.player_handle_read(player)?.instabuild())
     }
-    /// `Player.canUseGameMasterBlocks`: creative and a permission level of
-    /// at least 2, as command blocks, structure blocks and jigsaws ask.
+    /// `Player.canUseGameMasterBlocks`: `abilities.instabuild` and a
+    /// permission level of at least 2, as command blocks, structure blocks
+    /// and jigsaws ask.
     pub(super) fn player_can_use_game_master_blocks(&self, player: PlayerRef) -> Option<bool> {
-        let creative = self.player_is_creative(player)?;
-        Some(creative && self.player_permission_level(player)? >= 2)
+        let read = self.player_handle_read(player)?;
+        Some(read.instabuild() && self.permission_for_read(&read) >= 2)
     }
     /// `ServerPlayerGameMode.getPreviousGameModeForPlayer`: the mode the
     /// player last left (`previousPlayerGameType`, saved with the player), or
@@ -335,6 +338,136 @@ mod tests {
             );
             assert_eq!(stale.can_harm(&*game, b), None);
             assert_eq!(a.can_harm(&*game, stale), None);
+        });
+    }
+
+    /// `Player.hasInfiniteMaterials` and `Player.canUseGameMasterBlocks` read
+    /// `abilities.instabuild`, not creative game mode: a survival operator
+    /// granted `instabuild` passes and a creative operator without `instabuild`
+    /// is refused.
+    #[test]
+    #[ignore = "daily"]
+    fn survival_with_instabuild_and_creative_without_instabuild_follow_instabuild() {
+        use crate::game::BlockEntity;
+        use horizon_protocol::packets::play;
+
+        with_guests(|game| {
+            let hub = &mut game.lan.as_mut().unwrap().hub;
+            // Survival operator with instabuild granted.
+            hub.update_guest(12, |g| {
+                g.game_mode = 0;
+                g.abilities.update_for_mode(0);
+                g.abilities.instabuild = true;
+                g.permission = 2;
+            })
+            .unwrap();
+            // Creative operator with instabuild revoked.
+            hub.update_guest(13, |g| {
+                g.game_mode = 1;
+                g.abilities.update_for_mode(1);
+                g.abilities.instabuild = false;
+                g.permission = 4;
+            })
+            .unwrap();
+
+            let survival_builder = game.player(12).unwrap();
+            let creative_restricted = game.player(13).unwrap();
+
+            // Parked reads follow instabuild, not game mode.
+            assert_eq!(survival_builder.has_infinite_materials(&*game), Some(true));
+            assert_eq!(
+                survival_builder.can_use_game_master_blocks(&*game),
+                Some(true)
+            );
+            assert_eq!(
+                creative_restricted.has_infinite_materials(&*game),
+                Some(false)
+            );
+            assert_eq!(
+                creative_restricted.can_use_game_master_blocks(&*game),
+                Some(false)
+            );
+
+            // Acting reads and Game::can_use_game_master_blocks follow instabuild too.
+            game.as_guest(12, |game| {
+                assert!(!game.creative);
+                assert!(game.can_use_game_master_blocks());
+                assert_eq!(survival_builder.has_infinite_materials(&*game), Some(true));
+                assert_eq!(
+                    survival_builder.can_use_game_master_blocks(&*game),
+                    Some(true)
+                );
+                // Permission below 2 still denies game-master blocks while keeping infinite materials.
+                game.ui.registries.permission = 1;
+                assert!(!game.can_use_game_master_blocks());
+                assert_eq!(survival_builder.has_infinite_materials(&*game), Some(true));
+                assert_eq!(
+                    survival_builder.can_use_game_master_blocks(&*game),
+                    Some(false)
+                );
+                game.ui.registries.permission = 2;
+            })
+            .unwrap();
+            game.as_guest(13, |game| {
+                assert!(game.creative);
+                assert!(!game.can_use_game_master_blocks());
+                assert_eq!(
+                    creative_restricted.has_infinite_materials(&*game),
+                    Some(false)
+                );
+                assert_eq!(
+                    creative_restricted.can_use_game_master_blocks(&*game),
+                    Some(false)
+                );
+            })
+            .unwrap();
+
+            // LAN guest game-master packet checks follow instabuild.
+            let pos = (0, 64, 0);
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            let cmd_state = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:command_block")
+                .unwrap();
+            game.world.set(pos.0, pos.1, pos.2, cmd_state).unwrap();
+            game.world
+                .block_entities
+                .insert(pos, BlockEntity::CommandBlock(Box::default()));
+
+            // Creative guest without instabuild is refused.
+            game.lan_set_command_block(
+                13,
+                play::SetCommandBlock {
+                    pos: [pos.0, pos.1, pos.2],
+                    command: "say blocked".into(),
+                    mode: 2,
+                    flags: 0,
+                },
+            );
+            let BlockEntity::CommandBlock(cb) = game.world.block_entities.get(&pos).unwrap() else {
+                panic!("expected command block");
+            };
+            assert_eq!(cb.command, "");
+
+            // Survival guest with instabuild is allowed.
+            game.lan_set_command_block(
+                12,
+                play::SetCommandBlock {
+                    pos: [pos.0, pos.1, pos.2],
+                    command: "say allowed".into(),
+                    mode: 2,
+                    flags: 0,
+                },
+            );
+            let BlockEntity::CommandBlock(cb) = game.world.block_entities.get(&pos).unwrap() else {
+                panic!("expected command block");
+            };
+            assert_eq!(cb.command, "say allowed");
         });
     }
 }

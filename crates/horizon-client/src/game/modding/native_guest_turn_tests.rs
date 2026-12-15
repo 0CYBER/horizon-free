@@ -820,6 +820,7 @@ fn server_services_preserve_identity_and_message_delivery() {
         guests.update(0, |g| {
             g.permission = 3;
             g.game_mode = 1;
+            g.abilities.update_for_mode(1);
             g.address = "192.0.2.12:25565".parse().unwrap();
         });
         guests.update(1, |g| {

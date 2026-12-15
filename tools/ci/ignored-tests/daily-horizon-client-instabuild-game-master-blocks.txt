@@ -1,0 +1,1 @@
+horizon-client game::native_player_modes::tests::survival_with_instabuild_and_creative_without_instabuild_follow_instabuild lib daily resources
