@@ -243,6 +243,10 @@ impl Game<'_> {
             .iter()
             .for_each(|e| offer(e.join, Pending::Falling));
         pending.sort_unstable_by_key(|&(j, _, _)| j);
+        let has_tnt_or_falling = pending
+            .iter()
+            .any(|&(_, kind, _)| matches!(kind, Pending::Tnt | Pending::Falling));
+        let mut round = has_tnt_or_falling.then(|| self.native_tick_round());
         // EntityGetter.getEntityCollisions: the boxes that stop these moves (a
         // boat, a shulker, a happy ghast held still), gathered once for the
         // run and again after an explosion, which can move or remove them.
@@ -260,6 +264,24 @@ impl Game<'_> {
                     };
                     let at = self.tnts[i].position;
                     if entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+                        let id = self.tnts[i].id;
+                        let ticks = match round.as_mut() {
+                            Some(r) => {
+                                let listening = r.listening();
+                                let ok = self.native_tick_pre_one(r, id, "minecraft:tnt");
+                                if listening {
+                                    obstacles = None;
+                                }
+                                ok
+                            }
+                            None => true,
+                        };
+                        if !ticks || self.target_removed(&super::commands::Target::Tnt(id)) {
+                            continue;
+                        }
+                        let Some(i) = self.tnts.locate(join) else {
+                            continue;
+                        };
                         let t = &self.tnts[i];
                         let area = t.bounds().expand_towards(t.velocity);
                         obstacles
@@ -276,6 +298,12 @@ impl Game<'_> {
                         if self.tnts.len() < count {
                             obstacles = None;
                         }
+                        if let Some(r) = round.as_ref() {
+                            self.native_tick_post_one(r, id, "minecraft:tnt");
+                            if r.listening() {
+                                obstacles = None;
+                            }
+                        }
                     } else {
                         self.went_idle(join);
                     }
@@ -286,6 +314,24 @@ impl Game<'_> {
                     };
                     let at = self.falling[i].position;
                     if entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+                        let id = self.falling[i].id;
+                        let ticks = match round.as_mut() {
+                            Some(r) => {
+                                let listening = r.listening();
+                                let ok = self.native_tick_pre_one(r, id, "minecraft:falling_block");
+                                if listening {
+                                    obstacles = None;
+                                }
+                                ok
+                            }
+                            None => true,
+                        };
+                        if !ticks || self.target_removed(&super::commands::Target::Falling(id)) {
+                            continue;
+                        }
+                        let Some(i) = self.falling.locate(join) else {
+                            continue;
+                        };
                         events = true;
                         let f = &self.falling[i];
                         let area = horizon_client::falling_block::bounds(f.position)
@@ -299,6 +345,12 @@ impl Game<'_> {
                             .near(area.inflate(Vec3::new(1.0, 1.0, 1.0)), &mut nearby);
                         if let Err(e) = self.tick_one_falling(i, &nearby) {
                             first_error.get_or_insert(e);
+                        }
+                        if let Some(r) = round.as_ref() {
+                            self.native_tick_post_one(r, id, "minecraft:falling_block");
+                            if r.listening() {
+                                obstacles = None;
+                            }
                         }
                     } else {
                         self.went_idle(join);
@@ -419,6 +471,9 @@ impl Game<'_> {
                 }
             }
         }
+        if let Some(r) = round {
+            self.native_tick_post_batch(r);
+        }
         self.ordered.pending_buf = pending;
         self.deliver_falling_ticks();
         if events && let Err(e) = self.process_level_events() {
@@ -534,5 +589,136 @@ mod tests {
         let first = list[0].join_seq();
         list.swap(0, 2);
         assert_eq!(first_join(&list), Some(first));
+    }
+
+    #[test]
+    fn tnt_and_falling_block_fire_entity_tick_pre_and_post_and_honor_cancel() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        use mod_api::{
+            EntityTickListenedEvent, EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks,
+            ModEntry, Mods, ServerHost,
+        };
+        use std::sync::Mutex;
+
+        struct TickLog {
+            cancel_ids: Vec<u32>,
+            events: Arc<Mutex<Vec<(u32, String, &'static str)>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for TickLog {
+            fn entity_tick_listened(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickListenedEvent,
+            ) {
+                event.listened = true;
+            }
+            fn entity_tick_pre(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPreEvent<'_>,
+            ) -> Flow {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.to_owned(), "pre"));
+                if self.cancel_ids.contains(&event.entity) {
+                    event.cancelled = true;
+                }
+                Flow::Continue
+            }
+            fn entity_tick_post(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPostEvent<'_>,
+            ) {
+                self.events
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.to_owned(), "post"));
+            }
+        }
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let mut resources = None;
+        let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+        game.options.dedicated = Some(Vec::new());
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        game.block_ticks
+            .add_empty_chunk(ChunkPos::new(0, 0))
+            .unwrap();
+        let sand = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:sand")
+            .unwrap();
+        game.add_primed_tnt(
+            horizon_core::position::BlockPos::new(4, 70, 4),
+            0.0,
+            80,
+            None,
+            None,
+        );
+        let tnt_ok = game.tnts[0].id;
+        game.add_primed_tnt(
+            horizon_core::position::BlockPos::new(8, 70, 4),
+            0.0,
+            80,
+            None,
+            None,
+        );
+        let tnt_cancel = game.tnts[1].id;
+        assert!(game.spawn_falling_block(
+            game.dim.id(),
+            sand,
+            [4.5, 70.0, 8.5],
+            [0.0; 3],
+            mod_api::Falling::default(),
+        ));
+        let fall_ok = game.falling[0].id;
+        assert!(game.spawn_falling_block(
+            game.dim.id(),
+            sand,
+            [8.5, 70.0, 8.5],
+            [0.0; 3],
+            mod_api::Falling::default(),
+        ));
+        let fall_cancel = game.falling[1].id;
+        game.ordered.announced = JoinSeq::MAX;
+        game.tickets.update(None);
+
+        let mods: Mods = vec![ModEntry::new(
+            "tnt_falling_tick_test",
+            Box::new(TickLog {
+                cancel_ids: vec![tnt_cancel, fall_cancel],
+                events: events.clone(),
+            }),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            game.begin_ordered_ticks();
+            game.run_ordered_ticks(JoinSeq::MAX, false).unwrap();
+        });
+
+        assert_eq!(game.tnts[0].fuse, 79);
+        assert_eq!(game.tnts[1].fuse, 80);
+        assert_eq!(game.falling[0].age, 1);
+        assert_eq!(game.falling[1].age, 0);
+        assert_eq!(
+            *events.lock().unwrap(),
+            vec![
+                (tnt_ok, "minecraft:tnt".to_owned(), "pre"),
+                (tnt_ok, "minecraft:tnt".to_owned(), "post"),
+                (tnt_cancel, "minecraft:tnt".to_owned(), "pre"),
+                (fall_ok, "minecraft:falling_block".to_owned(), "pre"),
+                (fall_ok, "minecraft:falling_block".to_owned(), "post"),
+                (fall_cancel, "minecraft:falling_block".to_owned(), "pre"),
+            ]
+        );
     }
 }
