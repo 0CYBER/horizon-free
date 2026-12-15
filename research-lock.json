@@ -13,7 +13,8 @@
       "ead839cbccf0ddf013c3f935f2840080b5cb0d26",
       "5f217ef4e6d440e2049d5d91ffcb09ade0da79c0",
       "a49f7d618fe9028d0a983d6dc24c8194b0e5dfb7",
-      "cf8ca75bcb68deb12823f203e90ee41e59c174ce"
+      "cf8ca75bcb68deb12823f203e90ee41e59c174ce",
+      "cf69ce90f2bff8d61728962f54cb96bd9fadb698"
     ],
     "accepted_manifest_note": "Other 26.3 version JSONs Mojang republished: only assetIndex differs (non-English translations) and, in a49f7d61, the lwjgl-freetype library (3.4.3 to 3.4.3-mojang-2.15.0); the jars are identical. A launcher may still hold any of them.",
     "accepted_asset_index_sha1": [
@@ -27,7 +28,8 @@
       "f3df28b441565ca4e5deb9cda856d90df62e1433",
       "afea8bb2aeb664d53f219ae248248a264afa27c8",
       "4ae5e74d691076cb661cb15ddcc3f6a29cc231c1",
-      "0e12c746b66ffa00caa857e5fefe7687857f1fde"
+      "0e12c746b66ffa00caa857e5fefe7687857f1fde",
+      "fb0c7045615de4da363d1206102a4f5b8483656d"
     ],
     "accepted_asset_index_note": "The asset indexes (id 34) of those republished version JSONs: a launcher keeps one 34.json, the last it downloaded, whichever version JSON it reads.",
     "client_sha1": "e877b6a07acd633fb3bb475002175cec036e7b87",
