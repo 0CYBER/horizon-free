@@ -217,6 +217,13 @@ pub(crate) fn read_json(path: &Path) -> Result<Value, String> {
     pyjson::loads(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
+/// The earlier manifest, or an empty document when it is absent or was left
+/// half-written (the manifest is written last and in place, so an interrupted
+/// prepare would otherwise block every later one at the read).
+fn previous_manifest(path: &Path) -> Value {
+    read_json(path).unwrap_or_else(|_| Value::Object(Vec::new()))
+}
+
 /// Whether an exporter's earlier output is still one: a killed JVM can leave
 /// an empty or half-written file, which an `exists` check alone would trust.
 fn reusable_export(path: &Path) -> bool {
@@ -689,11 +696,7 @@ fn prepare_impl(
             Value::Str(digest(&oracle, "sha256")?),
         ),
     ]);
-    let previous = if manifest_path.exists() {
-        read_json(&manifest_path)?
-    } else {
-        Value::Object(Vec::new())
-    };
+    let previous = previous_manifest(&manifest_path);
     log(&format!("Checked the game files{}", took(started)));
     // The steps run on lanes of their own; their progress lines and stages come back here,
     // to `log` and `progress`.
@@ -1740,6 +1743,27 @@ mod tests {
         assert!(!reusable_export(&dir.join("cut.json")));
         write(&dir.join("whole.json"), br#"{"states": []}"#).unwrap();
         assert!(reusable_export(&dir.join("whole.json")));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_half_written_manifest_resumes_as_an_empty_one() {
+        let dir =
+            std::env::temp_dir().join(format!("horizon-prepare-manifest-{}", std::process::id()));
+        mkdir(&dir).unwrap();
+        let path = dir.join("horizon-resources.json");
+        // Absent, empty, or cut: the next prepare starts every step again
+        // instead of failing at the read for good.
+        assert_eq!(previous_manifest(&path), Value::Object(Vec::new()));
+        write(&path, b"").unwrap();
+        assert_eq!(previous_manifest(&path), Value::Object(Vec::new()));
+        write(&path, br#"{"schema": "#).unwrap();
+        assert_eq!(previous_manifest(&path), Value::Object(Vec::new()));
+        write(&path, br#"{"schema": 2}"#).unwrap();
+        assert_eq!(
+            previous_manifest(&path),
+            Value::Object(vec![("schema".into(), Value::Int("2".into()))])
+        );
         fs::remove_dir_all(dir).unwrap();
     }
 
