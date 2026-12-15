@@ -4,15 +4,24 @@
 launcher installation command, not a native mod build route. It runs the checkout's packaging
 code with your rights and requires `--trust-unsigned`.
 
-Commit tracked changes, build the game and companion programs, generate the wasm standard library
-beside the game, and prepare compatible exporters from your own Minecraft installation before
-installing. The packager copies `horizon-wasm-std.wasm` from the game's folder for every developer
-base, whether the mods you build are native or wasm; the command names it if it is missing:
+Commit tracked changes and run the Cargo commands from the checkout root (`CHECKOUT`).
+Build the game and companion programs, then generate the wasm standard library beside the game.
+The packager needs it even if you only build native mods:
 
 ```sh
-cargo build -p horizon-game
+cargo build -p horizon-game -p horizon-prepare -p horizon-server
+cargo build -p horizon-client-lib --bin horizon-ctl
 cargo run --locked -p cargo-horizon-mod -- wasm-std CHECKOUT/target/debug/horizon-wasm-std.wasm
-horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned
+```
+
+For the `exporters/manifest.json` row below, install a **JDK** (not just a runtime) matching
+`minecraft.java_major` in the checkout's `research-lock.json`. Set `JAVA_HOME` to that JDK.
+Before `compile-exporters`, import the pinned jars into the same checkout with `--prepare`.
+Use your own Minecraft installation and the matching server jar:
+
+```sh
+CHECKOUT/target/debug/horizon-prepare --prepare --root CHECKOUT --minecraft-dir GAME_DIR --server-jar SERVER_JAR
+CHECKOUT/target/debug/horizon-prepare compile-exporters --root CHECKOUT
 ```
 
 The install needs these files. The checkout's packager (`cargo run -p xtask -- package`, and
@@ -32,6 +41,16 @@ programs end in `.exe`:
 | `horizon-wasm-std.wasm` | beside the game program | `package`, `package-server` | cargo run --locked -p cargo-horizon-mod -- wasm-std PROGRAM_FOLDER/horizon-wasm-std.wasm |
 | `exporters/manifest.json` | in the checkout | `package`, `package-server` | horizon-prepare compile-exporters --root CHECKOUT, then copy its server, client and manifest.json into CHECKOUT/exporters/ |
 <!-- end of required inputs -->
+
+If `compile-exporters` prints `CHECKOUT/exporters/`, the bundle is already in place. Otherwise
+copy `server`, `client` and `manifest.json` from the printed folder into `CHECKOUT/exporters/`.
+Replace the old directories rather than merging them: leftover classes won't match the manifest.
+
+Then install:
+
+```sh
+horizon-launcher developer-install CHECKOUT --program CHECKOUT/target/debug/horizon-client --trust-unsigned
+```
 
 The command returns a `developer-…` tag. Select that exact tag, prepare its resources, and pin an
 instance to it. Automatic updates do not replace a local unsigned base. Remove it with
