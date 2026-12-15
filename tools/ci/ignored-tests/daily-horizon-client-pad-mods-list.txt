@@ -1,0 +1,2 @@
+# The keyboard's focus over the Mods list selects the row it lands on; needs prepared resources.
+horizon-client game::pad_menu::mods_list_keyboard_tests::the_keyboard_selects_the_mods_row_it_lands_on lib daily resources

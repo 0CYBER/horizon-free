@@ -143,6 +143,9 @@ thread_local! {
     /// The targets whose value left and right step ([`steps_value`]) since `end_frame`, and the
     /// last frame's.
     static STEPPERS: RefCell<(Vec<[f32; 4]>, Vec<[f32; 4]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// The targets whose focus outline is drawn around a rectangle of its own ([`outlined_by`]),
+    /// as (target, outline), since `end_frame`, and the last frame's.
+    static OUTLINES: RefCell<(Vec<[[f32; 4]; 2]>, Vec<[[f32; 4]; 2]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
 /// Splitscreen: one player's buttons and focus targets, kept aside while another player's game
@@ -157,6 +160,7 @@ pub struct Saved(
     (Vec<ScrollArea>, Vec<ScrollArea>),
     (Vec<FocusLink>, Vec<FocusLink>),
     (Vec<[f32; 4]>, Vec<[f32; 4]>),
+    (Vec<[[f32; 4]; 2]>, Vec<[[f32; 4]; 2]>),
 );
 
 /// This thread's buttons and targets, leaving none.
@@ -170,6 +174,7 @@ pub fn take() -> Saved {
         SCROLL_AREAS.take(),
         FOCUS_LINKS.take(),
         STEPPERS.take(),
+        OUTLINES.take(),
     )
 }
 
@@ -180,6 +185,7 @@ pub fn put(saved: Saved) {
     SCROLL_AREAS.set(saved.5);
     FOCUS_LINKS.set(saved.6);
     STEPPERS.set(saved.7);
+    OUTLINES.set(saved.8);
     ACTIONS.set(saved.2);
     ACTION_GLYPHS.set(saved.3);
     ACTION_SCREENS.set(saved.4);
@@ -329,6 +335,7 @@ pub fn cover_frame() {
     SCROLL_AREAS.with_borrow_mut(|(current, _)| current.clear());
     FOCUS_LINKS.with_borrow_mut(|(current, _)| current.clear());
     STEPPERS.with_borrow_mut(|(current, _)| current.clear());
+    OUTLINES.with_borrow_mut(|(current, _)| current.clear());
 }
 
 /// This frame drew a list with something to scroll, in `rect`, scrolled `amount`
@@ -404,6 +411,24 @@ pub fn steps_value(rect: [f32; 4]) {
 pub fn last_steps_value(focus: [f32; 4]) -> bool {
     let same = |rect: &[f32; 4]| rect.iter().zip(focus).all(|(a, b)| (a - b).abs() < 0.5);
     STEPPERS.with_borrow(|(_, last)| last.iter().any(same))
+}
+
+/// The focus outline of the target at `rect` goes around `outline`, not on `rect`'s own edge: a
+/// run of chat text, whose outline keeps a pixel clear of the text while the run's rectangle only
+/// touches its neighbours' (focus steps over rectangles that overlap no one).
+pub fn outlined_by(rect: [f32; 4], outline: [f32; 4]) {
+    OUTLINES.with_borrow_mut(|(current, _)| current.push([rect, outline]));
+}
+
+/// Where the last drawn frame outlines the target at `focus`: its own rectangle unless
+/// [`outlined_by`] said otherwise.
+pub fn last_outline(focus: [f32; 4]) -> [f32; 4] {
+    let same = |rect: &[f32; 4]| rect.iter().zip(focus).all(|(a, b)| (a - b).abs() < 0.5);
+    OUTLINES.with_borrow(|(_, last)| {
+        last.iter()
+            .find(|[rect, _]| same(rect))
+            .map_or(focus, |[_, outline]| *outline)
+    })
 }
 
 /// The focus targets of the last drawn frame.
@@ -522,6 +547,9 @@ pub fn end_frame(frames: u64) {
                 *last = std::mem::take(current);
             });
             STEPPERS.with_borrow_mut(|(current, last)| {
+                *last = std::mem::take(current);
+            });
+            OUTLINES.with_borrow_mut(|(current, last)| {
                 *last = std::mem::take(current);
             });
             NARRATION.with_borrow_mut(|(current, last)| {

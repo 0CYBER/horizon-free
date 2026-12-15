@@ -71,6 +71,16 @@ Cases:
 - osk_sign_done: on a sign Done (Menu) closes the sign with what was typed, as its Done button.
 - osk_chat_suggestions: over chat with the keyboard open, RT fills in the selected command suggestion (Tab) and the
   right stick picks another first (Up and Down), without closing the keyboard.
+- chat_log_links: a link in the chat log is a target: the chat opens on its box, the D-pad reaches the link from
+  there, A on one fills the box in and on the next runs its command.
+- chat_log_under_suggestions: a link the command suggestions cover is no target (a press there is theirs), one
+  beside them is, and the covered one comes back with them gone.
+- mods_list_rows: the Mods screen's rows are targets: the focus on one selects that mod, the D-pad walks every row
+  and scrolls the hidden ones, and the right stick scrolls the list from the search box and, from a row, hands the
+  focus and the selection on together.
+- creative_destroy_slot: the creative inventory's Destroy Item slot is a target: a held D-pad stops at the hotbar's
+  end, a fresh press steps onto it, a drag doesn't; A and X there destroy the carried stack and no other, and Y
+  empties the inventory.
 - osk_labels: the on-screen keyboard over chat draws its keys' labels, in Horizon's look and with no menu style given
   (`HORIZON_MENU_STYLE=vanilla`, where the overlays have no fonts of their own and use the pack's).
 Needs built fast binaries (`cargo build --profile fast -p horizon-game -p horizon-client-lib --bins`)
@@ -2734,6 +2744,285 @@ def chat_suggestion_rows(args, name):
     return check.failures
 
 
+# One chat line with two links: the first fills the chat box in, the second runs a command. The empty text
+# leads, as a list's first part hands its click event to the rest.
+CHAT_FILLED = 'filled by the pad'
+# `/list` runs at once from a click: any player may send it and it signs nothing, so nothing asks first.
+CHAT_RAN = 'players online'
+CHAT_LINKS = ('tellraw @s ["",{text:"[fill]",click_event:{action:"suggest_command",command:"%s"}}," then ",'
+              '{text:"[run]",click_event:{action:"run_command",command:"/list"}}]' % CHAT_FILLED)
+
+
+def chat_log_links(args, name):
+    """The chat log's links are targets: the chat still opens on its box, the D-pad reaches a link from there, and
+    A presses the one focused."""
+    game = Game(args, name, world=True)
+    check = Check()
+    try:
+        game.ctl('command', CHAT_LINKS)
+        time.sleep(SETTLE)
+        game.pad('up')
+        time.sleep(1.5)
+        check(game.menu()['keyboard'], 'the pad opened no keyboard over chat')
+        game.pad('east')
+        menu = game.menu()
+        field = next((tuple(t['rect']) for t in menu['targets'] if t['kind'] == 'field'), None)
+        check(menu['mode'] == 'focus' and field and game.focus() == field,
+              f"the chat did not open on its box: {menu['mode']}, focus {menu['focus']}")
+        links = {w.get('label'): tuple(w['bounds']) for w in game.widgets()}
+        fill, run = links.get('[fill]'), links.get('[run]')
+        check(fill and run, f'the links are no widgets: {sorted(map(str, links))}')
+        if fill and run:
+            rects = game.rects()
+            check(fill in rects and run in rects, f'the links are no targets: {rects}')
+            game.pad('up')
+            check(game.focus() == fill, f'up from the chat box landed on {game.focus()}, not on [fill] at {fill}')
+            shot(game, 'chat-log-link')
+            game.pad('south')
+            typed = game.ctl('screen').get('chat_input')
+            check(typed == CHAT_FILLED, f'A on [fill] left the chat box holding {typed!r}')
+            game.pad('right')
+            check(game.focus() == run, f'right landed on {game.focus()}, not on [run] at {run}')
+            game.pad('south')
+            time.sleep(1)
+            log = ' '.join(map(str, game.ctl('chat-log', 3)['chat']))
+            check(CHAT_RAN in log, f'A on [run] ran nothing: {log}')
+    finally:
+        game.quit()
+    return check.failures
+
+
+def chat_log_under_suggestions(args, name):
+    """The command suggestions cover the first link of a chat line and not the second: a press on the first would be
+    theirs, so it is no target until they go."""
+    game = Game(args, name, world=True)
+    check = Check()
+
+    def links():
+        return {w.get('label') for w in game.widgets()} & {'[fill]', '[run]'}
+
+    try:
+        game.ctl('command', CHAT_LINKS)
+        time.sleep(SETTLE)
+        game.ctl('key', 't', 'tap')
+        time.sleep(SETTLE)
+        check(links() == {'[fill]', '[run]'}, f'with no suggestions the links are {links()}')
+        before = len([t for t in game.menu()['targets'] if t['kind'] == 'row'])
+        game.ctl('type', '/g')
+        time.sleep(SETTLE)
+        rows = [t for t in game.menu()['targets'] if t['kind'] == 'row']
+        check(len(rows) > before, f'no suggestions came up: {rows}')
+        check(links() == {'[run]'}, f'under the suggestions the links are {links()}')
+        for _ in range(2):
+            game.ctl('key', 'backspace', 'tap')
+            time.sleep(SETTLE)
+        check(links() == {'[fill]', '[run]'}, f'with the suggestions gone the links are {links()}')
+    finally:
+        game.quit()
+    return check.failures
+
+
+# More rows than the list shows on any screen the cases run at.
+MOD_COUNT = 20
+# The first ones have a homepage: whether the Homepage button is on tells which of the two a selected mod is.
+MOD_HOMEPAGES = 4
+# More stick notches than the list is long.
+NOTCHES = 100
+HOMEPAGE = {f'Pad Mod {i:02}': i < MOD_HOMEPAGES for i in range(MOD_COUNT)}
+
+
+def seed_mods(game_home):
+    """More installed mods than the Mods screen's list shows at once, the first few with a homepage."""
+    folder = game_home / 'horizon-mods'
+    folder.mkdir()
+    for i in range(MOD_COUNT):
+        manifest = (f'id = "padmod{i:02}"\nname = "Pad Mod {i:02}"\nversion = "1.0.0"\n'
+                    'description = "A row of the Mods list"\napi = "0.2"\nside = "both"\n'
+                    'capabilities = ["registries"]\n')
+        if i < MOD_HOMEPAGES:
+            manifest += 'homepage = "https://example.org"\n'
+        with zipfile.ZipFile(folder / f'padmod{i:02}.hmod', 'w') as archive:
+            archive.writestr('horizon-mod.toml', manifest)
+
+
+def enabled(game, label):
+    return next((w['enabled'] for w in game.widgets() if w.get('label') == label), None)
+
+
+def mods_list_rows(args, name):
+    """The Mods screen's list: its rows are targets, the focus on one selects that mod (its Homepage button comes
+    on), the D-pad walks every row, scrolling the hidden ones, and the right stick scrolls the list from the
+    search box."""
+    game = Game(args, name, seed=seed_mods)
+    check = Check()
+    try:
+        game.wait_targets()
+        game.title_buttons()
+        game.pad('west')
+        game.ctl('options', 'mods')
+        time.sleep(SETTLE)
+        game.wait_targets()
+        every = ['Horizon', 'Minecraft'] + [f'Pad Mod {i:02}' for i in range(MOD_COUNT)]
+        shown = [w['label'] for w in game.rows()]
+        check(shown and shown == every[:len(shown)] and len(shown) < len(every), f'rows in view: {shown}')
+        if not shown:
+            return check.failures
+        kinds = [t['kind'] for t in game.menu()['targets']]
+        check(kinds.count('row') == len(shown), f'the rows are no targets: {kinds}')
+        check(enabled(game, 'Homepage') is False, 'Homepage is on with no mod selected')
+        # From the search box, which is over the list and not in it, the stick scrolls the list, and back.
+        search = next(tuple(t['rect']) for t in game.menu()['targets'] if t['kind'] == 'field')
+        if game.focus() is None:
+            game.pad('down')
+        for _ in range(3):
+            if game.focus() == search:
+                break
+            game.pad('up')
+        check(game.focus() == search, f'the focus is on {game.focus()}, not the search box at {search}')
+        for _ in range(4):
+            game.stick()
+        check(game.rows()[0]['label'] != every[0], f'the right stick did not scroll the list: {every[0]} still on top')
+        check(game.focus() == search, f'the focus left the search box for {game.focus()}')
+        for _ in range(8):
+            game.stick(1)
+        check(game.rows()[0]['label'] == every[0], f"the right stick did not scroll back: {game.rows()[0]['label']}")
+        # Down the list: every mod in turn, the hidden ones scrolled into view.
+        walked = []
+        for _ in range(len(every) + 4):
+            game.pad('down')
+            label = game.focused_label()
+            if label not in every:
+                break
+            if label not in walked:
+                walked.append(label)
+            if label == 'Pad Mod 00':
+                shot(game, 'mods-list-row')
+                check(enabled(game, 'Homepage') is True, 'the focus on a mod did not select it: Homepage is off')
+        check(walked == every, f'the D-pad walked {walked}')
+        check(label not in every and game.focus() is not None, f'the D-pad never left the list: on {label}')
+        check(game.menu()['actions'], 'Back declares no button')
+        # From a row, the stick scrolls it away: the focus goes to a row still in view, and so does the selection.
+        game.pad('up')
+        check(game.focused_label() in every, f'up from below went to {game.focused_label()}, not into the list')
+        seen = set()
+        for way in (1, -1):
+            # To the list's end that way: far enough when the rows in view stay put.
+            for _ in range(NOTCHES):
+                drawn = [w['bounds'] for w in game.rows()]
+                game.stick(way)
+                label = game.focused_label()
+                seen.add(HOMEPAGE.get(label))
+                check(HOMEPAGE.get(label) in (None, enabled(game, 'Homepage')),
+                      f"the focus is on {label}, and Homepage is {enabled(game, 'Homepage')}")
+                if [w['bounds'] for w in game.rows()] == drawn:
+                    break
+        check({True, False} <= seen, f'the stick never took the focus past the mods with a homepage: {seen}')
+    finally:
+        game.quit()
+    return check.failures
+
+
+# Destroy Item sits 20 px right of the hotbar's last slot (173 against 153 in the creative inventory's texture).
+DESTROY_SLOT_STEP = 20
+
+
+def near(a, b):
+    """Two GUI points within half a pixel."""
+    return abs(a[0] - b[0]) <= 0.5 and abs(a[1] - b[1]) <= 0.5
+
+
+def creative_destroy_slot(args, name):
+    """The creative inventory's Destroy Item slot is a target: a held D-pad stops at the hotbar's end before it, a
+    fresh press steps onto it, and a drag doesn't. A and X there destroy what the hand carries and nothing else, and
+    Y, the pad's Shift + click, the whole inventory."""
+    game = Game(args, name, world=True)
+    check = Check()
+    try:
+        game.ctl('command', 'clear @s')
+        game.ctl('command', 'give @s dirt 16')
+        # Neither is carried: A and X on Destroy Item leave them, Y doesn't.
+        game.ctl('command', 'item replace entity @s hotbar.4 with stone 8')
+        game.ctl('command', 'item replace entity @s inventory.0 with cobblestone 5')
+        time.sleep(1)
+        game.ctl('key', 'e', 'tap')
+        time.sleep(SETTLE)
+        game.wait_targets()
+        game.pad('down')
+        # The survival inventory's tab: the one that shows the armour slots.
+        for _ in range(16):
+            if any(w['id'] == 'slot-500' for w in game.widgets()):
+                break
+            game.pad('rb')
+        slots = {w['id']: w['bounds'] for w in game.widgets() if w['kind'] == 'slot'}
+        check('slot-500' in slots, 'the bumpers never reached the inventory tab')
+        x, y, w, h = slots['slot-8']
+        destroy = (x + DESTROY_SLOT_STEP, y, w, h)
+        check(destroy in game.rects(), f'no target on Destroy Item at {destroy}')
+        last = (x + w / 2, y + h / 2)
+        first = slots['slot-0']
+        crosshair_walk(game, first[0] + w / 2, first[1] + h / 2)
+        game.ctl('pad', 'right', 'down')
+        time.sleep(2.5)
+        stopped = tuple(game.menu()['pointer'])
+        game.ctl('pad', 'right', 'up')
+        time.sleep(SETTLE)
+        check(near(stopped, last), f'the held D-pad stopped at {stopped}, not on the last hotbar slot at {last}')
+        game.pad('right')
+        on_destroy = (destroy[0] + w / 2, destroy[1] + h / 2)
+        at = tuple(game.menu()['pointer'])
+        check(near(at, on_destroy), f'a fresh press went to {at}, not onto Destroy Item at {on_destroy}')
+        shot(game, 'creative-destroy-slot')
+        kept = {'minecraft:stone': 8, 'minecraft:cobblestone': 5}
+
+        def counts():
+            return {item: n for item, n in game.ctl('inventory')['counts'].items() if n}
+
+        def carry(slot, item):
+            game.ctl('click-slot', slot)
+            time.sleep(SETTLE)
+            carried = game.ctl('inventory')['carried']
+            check(carried and carried['item'] == f'minecraft:{item}', f'carrying {carried}, not {item}')
+
+        def to_destroy():
+            crosshair_walk(game, *on_destroy)
+            game.pad('right')
+            check(near(game.menu()['pointer'], on_destroy), f"not on Destroy Item: {game.menu()['pointer']}")
+
+        # A with the dirt in hand, then X with a second stack of it.
+        for button in ('south', 'west'):
+            game.ctl('command', 'item replace entity @s hotbar.0 with dirt 16')
+            time.sleep(SETTLE)
+            carry(0, 'dirt')
+            if not near(game.menu()['pointer'], on_destroy):
+                to_destroy()
+            game.pad(button)
+            check(not game.ctl('inventory')['carried'] and counts() == kept,
+                  f"{button} on Destroy Item: carrying {game.ctl('inventory')['carried']}, {counts()}")
+        # A drag from the hotbar's last slot stays on it.
+        game.ctl('command', 'item replace entity @s hotbar.0 with dirt 16')
+        time.sleep(SETTLE)
+        carry(0, 'dirt')
+        crosshair_walk(game, *last)
+        game.pad('left')
+        game.pad('right')
+        check(near(game.menu()['pointer'], last), f"not on the last hotbar slot: {game.menu()['pointer']}")
+        game.ctl('pad', 'south', 'down')
+        game.pad('right')
+        dragged = tuple(game.menu()['pointer'])
+        game.ctl('pad', 'south', 'up')
+        time.sleep(SETTLE)
+        check(near(dragged, last), f'the drag went to {dragged}, off the last hotbar slot at {last}')
+        check(counts() == {**kept, 'minecraft:dirt': 16}, f'the drag left {counts()}')
+        # Y empties it all.
+        game.pad('right')
+        check(near(game.menu()['pointer'], on_destroy), f"not on Destroy Item: {game.menu()['pointer']}")
+        game.pad('north')
+        check(counts() == {}, f'Y on Destroy Item left {counts()}')
+    finally:
+        game.quit()
+    return check.failures
+
+
 def server_list_bumpers(args, name):
     """The bumpers move the selected server, and the list saves it."""
     game = Game(args, name, seed=seed_servers)
@@ -4801,6 +5090,10 @@ CASES = {'idle_a': idle_a, 'idle_b': idle_b, 'idle_x': idle_x, 'release': releas
          'osk_chat_suggestions': osk_chat_suggestions,
          'recipe_search_keyboard': recipe_search_keyboard,
          'chat_suggestion_rows': chat_suggestion_rows,
+         'chat_log_links': chat_log_links,
+         'chat_log_under_suggestions': chat_log_under_suggestions,
+         'mods_list_rows': mods_list_rows,
+         'creative_destroy_slot': creative_destroy_slot,
          'server_list_bumpers': server_list_bumpers,
          'osk_sign': osk_sign,
          'osk_debug_options': osk_debug_options,

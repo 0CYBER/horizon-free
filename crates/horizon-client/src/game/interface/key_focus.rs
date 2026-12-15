@@ -273,9 +273,10 @@ pub(super) fn field_click(rect: Rect) -> (f32, f32) {
 /// one-pixel outline of a focused list's selection
 /// (`AbstractSelectionList`) and of a focused `EditBox`. Buttons, sliders
 /// and tabs show their highlighted sprite, drawn under the hidden pointer.
+/// Around the rectangle the screen gave the outline (`widgets::outlined_by`), if any.
 pub(super) fn draw_outline(atlas: &HudAtlas, batch: &mut HudBatch, focus: Target) {
     if matches!(focus.kind, Kind::Row | Kind::Field) {
-        draw_white_outline(atlas, batch, focus.rect);
+        draw_white_outline(atlas, batch, widgets::last_outline(focus.rect));
     }
 }
 
