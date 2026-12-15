@@ -245,6 +245,10 @@ name = "shared_json_startup_profile"
 path = "../horizon-client/examples/shared_json_startup_profile.rs"
 
 [[example]]
+name = "startup_bench"
+path = "../horizon-client/examples/startup_bench.rs"
+
+[[example]]
 name = "sprite_cache_parity"
 path = "../horizon-client/examples/sprite_cache_parity.rs"
 
