@@ -125,7 +125,27 @@ impl ModDensitySampler {
     }
 }
 impl DensitySampler for ModDensitySampler {
-    fn sample_value(&self, _: &mut SamplerContext, position: [i32; 3]) -> Result<f32, SampleError> {
+    fn sample_value(
+        &self,
+        context: &mut SamplerContext,
+        position: [i32; 3],
+    ) -> Result<f32, SampleError> {
+        if let Some(column) = context.probe_column()
+            && let Some(index) = column.index(position)
+        {
+            let key = std::ptr::from_ref(self) as *const () as usize;
+            let (origin, step, count) = column.fill();
+            let values = context.cached_probe_column(key, || {
+                let mut values = vec![f32::NAN; column.count()];
+                self.function
+                    .fill(origin, step, count, self.seed, &mut values);
+                if let Some(slot) = values.iter().position(|&value| !self.admits(value)) {
+                    self.reject_slot(slot, values[slot]);
+                }
+                values
+            });
+            return Ok(values[column.fill_slot(index)]);
+        }
         let value = self.function.sample(position, self.seed);
         if !self.admits(value) {
             self.reject_point(position, value);

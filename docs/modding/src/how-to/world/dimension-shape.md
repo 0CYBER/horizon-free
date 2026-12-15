@@ -446,8 +446,9 @@ type. `varies_with_y` returning `false` has it asked at y = 0 once per column. `
 Chunk fill, far terrain and structure heights ask `fill` for whole volumes, `y` fastest, then `x`,
 then `z`; its default asks `sample` for each position, so override it to share work across a
 column. `fill` must write every slot of `out`. Single-point readers, spawn finding and `/locate
-biome`, ask `sample`, and so do parts of the volume readers: aquifers, `find_top_surface`, and
-`interpolated` off the cell lattice ask a point at a time (#18372).
+biome`, ask `sample`; aquifers and parts of `interpolated` off the cell lattice ask a point at a
+time. `find_top_surface` fills the column of heights it probes in one `fill` call instead of
+asking `sample` at every height.
 
 A density function type must not panic. A panic is not caught: it goes to whatever asked for the
 value, as a panic in any native worldgen hook does. On the worldgen worker threads that is a crash

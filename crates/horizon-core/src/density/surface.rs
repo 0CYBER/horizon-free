@@ -37,21 +37,32 @@ impl FindTopSurfaceSampler {
         // Java 26.3 Mth.floor(float) widens to double, calls Math.floor,
         // then uses a saturating double-to-int conversion (NaN becomes zero).
         let floor = (quotient as f64).floor() as i32;
-        let mut y = floor.wrapping_mul(self.cell_height);
+        let y = floor.wrapping_mul(self.cell_height);
         if y <= self.lower_bound {
             return Ok(self.lower_bound);
         }
-        while y >= self.lower_bound {
-            if self.density.sample_value(context, [x, y, z])? > 0.0 {
-                return Ok(y);
+        // The heights this search probes, so a mod density sampler fills the whole column once
+        // instead of being sampled height by height. Only bounded columns take the batched path;
+        // the probes themselves and every vanilla node keep their scalar evaluation.
+        const BATCHED_PROBES_LIMIT: i64 = 16_384;
+        let step = self.cell_height as i64;
+        let probes = (y as i64 - self.lower_bound as i64) / step + 1;
+        let column = (probes <= BATCHED_PROBES_LIMIT)
+            .then(|| ProbeColumn::new(x, z, y, self.cell_height, probes as usize));
+        context.with_probe_column(column, |context| {
+            let mut y = y;
+            while y >= self.lower_bound {
+                if self.density.sample_value(context, [x, y, z])? > 0.0 {
+                    return Ok(y);
+                }
+                // Malformed manually constructed bounds can otherwise wrap and
+                // loop forever; serialized vanilla terrain bounds do not reach this.
+                y = y
+                    .checked_sub(self.cell_height)
+                    .ok_or(SampleError::SurfaceSearchOverflow)?;
             }
-            // Malformed manually constructed bounds can otherwise wrap and
-            // loop forever; serialized vanilla terrain bounds do not reach this.
-            y = y
-                .checked_sub(self.cell_height)
-                .ok_or(SampleError::SurfaceSearchOverflow)?;
-        }
-        Ok(self.lower_bound)
+            Ok(self.lower_bound)
+        })
     }
 }
 impl DensitySampler for FindTopSurfaceSampler {

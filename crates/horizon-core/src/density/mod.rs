@@ -104,6 +104,66 @@ pub struct SamplerContext {
     /// Known lattice samples interpolated samplers may read instead of
     /// sampling their (pointwise) input again.
     lattice: Vec<LatticeSamples>,
+    /// The column `find_top_surface` is probing, so a mod density sampler can fill
+    /// the whole column once instead of being sampled height by height.
+    probe_batch: Option<ProbeBatch>,
+}
+/// A descending column of heights probed at one x/z: `top`, `top - step`, ..., `count`
+/// values in total.
+#[derive(Clone, Copy, Debug)]
+pub struct ProbeColumn {
+    x: i32,
+    z: i32,
+    top: i32,
+    step: i32,
+    count: usize,
+}
+impl ProbeColumn {
+    pub fn new(x: i32, z: i32, top: i32, step: i32, count: usize) -> Self {
+        debug_assert!(step > 0 && count > 0);
+        Self {
+            x,
+            z,
+            top,
+            step,
+            count,
+        }
+    }
+    /// The probe index of `position`, when it is one of this column's heights.
+    pub fn index(&self, [x, y, z]: [i32; 3]) -> Option<usize> {
+        if x != self.x || z != self.z {
+            return None;
+        }
+        let delta = self.top as i64 - y as i64;
+        let step = self.step as i64;
+        if delta < 0 || delta % step != 0 {
+            return None;
+        }
+        let index = (delta / step) as usize;
+        (index < self.count).then_some(index)
+    }
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    /// `(origin, step, count)` of the one ascending-y fill covering this column.
+    pub fn fill(&self) -> ([i32; 3], [i32; 3], [usize; 3]) {
+        let bottom = (self.top as i64 - (self.count as i64 - 1) * self.step as i64) as i32;
+        (
+            [self.x, bottom, self.z],
+            [0, self.step, 0],
+            [1, self.count, 1],
+        )
+    }
+    /// The slot in a [`Self::fill`] buffer holding probe `index` (fills ascend while probes
+    /// descend).
+    pub fn fill_slot(&self, index: usize) -> usize {
+        self.count - 1 - index
+    }
+}
+#[derive(Debug)]
+struct ProbeBatch {
+    column: ProbeColumn,
+    values: crate::fast_hash::FxHashMap<usize, Vec<f32>>,
 }
 /// An interpolated sampler's input values over a volume on its cell lattice.
 #[derive(Clone, Debug)]
@@ -141,6 +201,36 @@ impl SamplerContext {
         }
         self.capture = None;
         self.lattice = Vec::new();
+        self.probe_batch = None;
+    }
+    /// The column `find_top_surface` is probing, if any.
+    pub fn probe_column(&self) -> Option<ProbeColumn> {
+        self.probe_batch.as_ref().map(|batch| batch.column)
+    }
+    /// The column's cached fill values for sampler `key`, calling `build` once when that
+    /// sampler has not filled the column yet.
+    pub fn cached_probe_column(&mut self, key: usize, build: impl FnOnce() -> Vec<f32>) -> &[f32] {
+        let batch = self.probe_batch.as_mut().expect("probe column");
+        batch.values.entry(key).or_insert_with(build);
+        &batch.values[&key]
+    }
+    /// Run `probe` with `column` as the active probe column, restoring the previous one
+    /// afterwards.
+    pub fn with_probe_column<T>(
+        &mut self,
+        column: Option<ProbeColumn>,
+        probe: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let previous = std::mem::replace(
+            &mut self.probe_batch,
+            column.map(|column| ProbeBatch {
+                column,
+                values: crate::fast_hash::FxHashMap::default(),
+            }),
+        );
+        let result = probe(self);
+        self.probe_batch = previous;
+        result
     }
     /// Keep the input samples of interpolated samplers sampled on their own
     /// cell lattice from now until [`Self::take_lattice_capture`].

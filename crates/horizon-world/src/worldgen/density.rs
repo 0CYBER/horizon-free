@@ -726,8 +726,57 @@ mod tests {
             }
         }
 
+        static CROSS_SAMPLES: AtomicUsize = AtomicUsize::new(0);
+        static CROSS_FILLS: AtomicUsize = AtomicUsize::new(0);
+        /// `70.5 - y`, crossing zero at y = 70.5, counting how it is asked.
+        struct Crossing;
+        impl ModDensityFunctionType for Crossing {
+            fn owner(&self) -> &str {
+                "test"
+            }
+            fn decode(&self, _: &str) -> Result<Arc<dyn ModDensityFunction>, String> {
+                Ok(Arc::new(Crossing))
+            }
+        }
+        impl ModDensityFunction for Crossing {
+            fn range(&self) -> [f32; 2] {
+                [-1000.0, 1000.0]
+            }
+            fn varies_with_y(&self) -> bool {
+                true
+            }
+            fn sample(&self, [_, y, _]: [i32; 3], _: i64) -> f32 {
+                CROSS_SAMPLES.fetch_add(1, Ordering::Relaxed);
+                70.5 - y as f32
+            }
+            fn fill(
+                &self,
+                origin: [i32; 3],
+                step: [i32; 3],
+                count: [usize; 3],
+                _: i64,
+                out: &mut [f32],
+            ) {
+                CROSS_FILLS.fetch_add(1, Ordering::Relaxed);
+                assert_eq!(out.len(), count.iter().product::<usize>());
+                let mut index = 0;
+                for z in 0..count[2] as i32 {
+                    for x in 0..count[0] as i32 {
+                        for y in 0..count[1] as i32 {
+                            let at = [x, y, z];
+                            let position: [i32; 3] =
+                                std::array::from_fn(|a| origin[a] + at[a] * step[a]);
+                            out[index] = 70.5 - position[1] as f32;
+                            index += 1;
+                        }
+                    }
+                }
+            }
+        }
+
         fn types() -> &'static ModDensityFunctionTypes {
             Box::leak(Box::new(ModDensityFunctionTypes::from([
+                ("test:crossing".to_owned(), Arc::new(Crossing) as _),
                 ("test:skips".to_owned(), Arc::new(Misbehaves(None)) as _),
                 (
                     "test:steady".to_owned(),
@@ -780,6 +829,58 @@ mod tests {
             assert_eq!(value.unwrap(), 0.5 * 10.0 + 100.0 + 2.0);
             // Without a seed there is nothing to bind it to.
             assert!(DensityCompiler::new(graph).compile_raw(root).is_err());
+        }
+
+        /// `find_top_surface` batches a mod density into one `fill` per probed column, whether
+        /// the mod type is the search's density or is nested under a vanilla node; the first
+        /// probed height whose value is positive is still the one `70.5 - y` crosses at.
+        #[test]
+        fn find_top_surface_fills_a_mod_density_once_per_probed_column() {
+            let densities = BTreeMap::from([
+                (
+                    "minecraft:direct".into(),
+                    r#"{"type":"minecraft:find_top_surface","density":{"type":"test:crossing"},"upper_bound":100,"lower_bound":-64,"cell_height":8}"#.into(),
+                ),
+                (
+                    "minecraft:nested".into(),
+                    r#"{"type":"minecraft:find_top_surface","density":{"type":"minecraft:add","left":{"type":"test:crossing"},"right":0},"upper_bound":100,"lower_bound":-64,"cell_height":8}"#.into(),
+                ),
+                ("minecraft:point".into(), r#"{"type":"test:crossing"}"#.into()),
+            ]);
+            let registry =
+                DensityRegistry::from_json_with_types(&BTreeMap::new(), &densities, types())
+                    .unwrap();
+            let roots = [
+                registry.value("minecraft:direct").unwrap(),
+                registry.value("minecraft:nested").unwrap(),
+            ];
+            let point = registry.value("minecraft:point").unwrap();
+            let mut compiler = DensityCompiler::new_seeded(registry.into_graph(), 0, false);
+            for root in roots {
+                CROSS_SAMPLES.store(0, Ordering::Relaxed);
+                CROSS_FILLS.store(0, Ordering::Relaxed);
+                let sampler = compiler.get_sampler(root).unwrap();
+                let mut context = SamplerContext::default();
+                // Probes descend 96, 88, 80, 72, 64: the values are -25.5, -17.5, -9.5, -1.5, 6.5.
+                assert_eq!(sampler.sample_value(&mut context, [3, 12, -5]), Ok(64.0));
+                assert_eq!(CROSS_SAMPLES.load(Ordering::Relaxed), 0);
+                assert_eq!(CROSS_FILLS.load(Ordering::Relaxed), 1);
+                // Another column fills once more instead of reusing the previous column.
+                assert_eq!(sampler.sample_value(&mut context, [4, 12, -5]), Ok(64.0));
+                assert_eq!(CROSS_SAMPLES.load(Ordering::Relaxed), 0);
+                assert_eq!(CROSS_FILLS.load(Ordering::Relaxed), 2);
+                // Once the search returns, the probe column is no longer active.
+                assert!(context.probe_column().is_none());
+            }
+            CROSS_SAMPLES.store(0, Ordering::Relaxed);
+            CROSS_FILLS.store(0, Ordering::Relaxed);
+            let point = compiler.get_sampler(point).unwrap();
+            assert_eq!(
+                point.sample_value(&mut SamplerContext::default(), [3, 64, -5]),
+                Ok(6.5)
+            );
+            assert_eq!(CROSS_SAMPLES.load(Ordering::Relaxed), 1);
+            assert_eq!(CROSS_FILLS.load(Ordering::Relaxed), 0);
         }
 
         /// The message of the panic `f` raises.

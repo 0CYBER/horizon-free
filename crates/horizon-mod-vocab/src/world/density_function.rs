@@ -38,9 +38,10 @@ pub trait DensityFunction: Send + Sync + 'static {
         true
     }
     /// The value at block position `[x, y, z]` of a world with `seed`. Asked where the reader
-    /// samples single points: spawn finding and `/locate biome`, and inside the volume readers
-    /// too (aquifers, `find_top_surface`, `interpolated` off the cell lattice). Chunk fill, far
-    /// terrain and structure heights otherwise ask [`fill`](Self::fill). NaN is rejected.
+    /// samples single points: spawn finding and `/locate biome`, and inside some volume readers
+    /// too (aquifers, and `interpolated` off the cell lattice when the input is not pointwise).
+    /// Chunk fill, far terrain, structure heights and `find_top_surface`'s probed column ask
+    /// [`fill`](Self::fill). NaN is rejected.
     fn sample(&self, position: [i32; 3], seed: i64) -> f32;
     /// The values of `count[0] × count[1] × count[2]` positions: `origin + i * step` along x, y
     /// and z. `out` holds exactly that many, y fastest, then x, then z (the game's own buffer
