@@ -26,6 +26,11 @@ pub use game::commands_bench;
 #[cfg(feature = "mob-tick-bench")]
 #[doc(hidden)]
 pub use game::mob_tick_bench;
+/// The deterministic structure-reach microbenchmark harness, for its
+/// example only: not part of the shipped game or the mod surface.
+#[cfg(feature = "structures-reach-bench")]
+#[doc(hidden)]
+pub use game::structures_bench;
 pub mod orb_limits;
 pub mod server_impulse;
 

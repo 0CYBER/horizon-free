@@ -725,6 +725,12 @@ impl VanillaTerrain {
         x: i32,
         z: i32,
     ) -> Vec<Arc<horizon_world::worldgen::structure::start::StructureStart>> {
+        // The cache the building path reads first, without the query lock
+        // or a worker checkout: spawning asks for the starts of the chunks
+        // around its players every attempt, and they are held already.
+        if let Some(cached) = self.cached_starts_at(x, z) {
+            return cached;
+        }
         let mut worker = self.query.lock().unwrap_or_else(|e| e.into_inner());
         let worker = worker.get_or_insert_with(|| self.generator.worker());
         worker.structure_starts(ChunkPos::new(x, z))

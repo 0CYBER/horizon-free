@@ -657,6 +657,10 @@ impl StructureState {
                         [x0, y0, z0],
                         [x1, y1, z1],
                     ),
+                    pieces_bounding_box: horizon_core::bounding_box::BoundingBox::new(
+                        [0; 3], [0; 3],
+                    ),
+                    has_settling_piece: false,
                     has_piece_beardifier: false,
                 }))
             })
@@ -2306,6 +2310,8 @@ mod tests {
                 references: 0,
                 pieces: Vec::new(),
                 bounding_box: horizon_core::bounding_box::BoundingBox::new([0; 3], [0; 3]),
+                pieces_bounding_box: horizon_core::bounding_box::BoundingBox::new([0; 3], [0; 3]),
+                has_settling_piece: false,
                 has_piece_beardifier: false,
             })])
         };
@@ -2659,6 +2665,10 @@ mod tests {
                             references: 0,
                             pieces: Vec::new(),
                             bounding_box,
+                            pieces_bounding_box: horizon_core::bounding_box::BoundingBox::new(
+                                [0; 3], [0; 3],
+                            ),
+                            has_settling_piece: false,
                             has_piece_beardifier: false,
                         })
                     })

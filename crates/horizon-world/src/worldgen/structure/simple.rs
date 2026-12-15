@@ -310,6 +310,14 @@ impl LegacyPiece for TemplatePiece {
     fn placed_bounding_box(&self) -> BoundingBox {
         self.bounding_box.moved([0, self.settled_dy(), 0])
     }
+    fn settles(&self) -> bool {
+        matches!(
+            self.handler,
+            TemplateHandler::Shipwreck { .. }
+                | TemplateHandler::OceanRuin { .. }
+                | TemplateHandler::Igloo
+        )
+    }
     fn save(&self) -> Option<horizon_core::nbt::Compound> {
         Some(self.saved())
     }

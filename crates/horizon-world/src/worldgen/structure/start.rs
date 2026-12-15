@@ -1000,6 +1000,14 @@ impl Piece {
             Self::Legacy(p) => p.placed_bounding_box(),
         }
     }
+    /// Whether placement can move this piece's placed box off its
+    /// `bounding_box()` ([`LegacyPiece::settles`]): pool pieces never do.
+    pub fn settles(&self) -> bool {
+        match self {
+            Self::Pool(_) => false,
+            Self::Legacy(p) => p.settles(),
+        }
+    }
     pub fn type_name(&self) -> &'static str {
         match self {
             Self::Pool(_) => "minecraft:jigsaw",
@@ -1054,6 +1062,14 @@ pub struct StructureStart {
     pub pieces: Vec<Piece>,
     /// Piece union, inflated by 12 for terrain-adapting structures.
     pub bounding_box: BoundingBox,
+    /// Union of the pieces' `bounding_box()`es as made, before the
+    /// inflation above: a position outside it is in no piece unless a
+    /// piece settles ([`Self::has_settling_piece`]), whose placed box
+    /// placement moves off its made box. `StructureStart::new` fixes
+    /// both from the pieces it is given.
+    pub pieces_bounding_box: BoundingBox,
+    /// Whether any piece settles on placement ([`Piece::settles`]).
+    pub has_settling_piece: bool,
     /// Whether any piece supplied cached terrain metadata.
     pub(crate) has_piece_beardifier: bool,
 }
@@ -1773,6 +1789,8 @@ impl StructureStart {
                 }
             }
         }
+        let pieces_bounding_box = bounding_box;
+        let has_settling_piece = pieces.iter().any(Piece::settles);
         if def.terrain != TerrainAdjustment::None {
             bounding_box = bounding_box.inflated(12, 12);
         }
@@ -1790,8 +1808,31 @@ impl StructureStart {
             references: 0,
             pieces,
             bounding_box,
+            pieces_bounding_box,
+            has_settling_piece,
             has_piece_beardifier,
         }
+    }
+    /// ([`Self::pieces_bounding_box`], [`Self::has_settling_piece`]) for
+    /// `pieces`, for a start built field by field instead of through
+    /// [`Self::new`] in tests. An empty list bounds the origin point: it
+    /// holds no piece, so no position is in one either way the gate
+    /// reads it.
+    #[cfg(test)]
+    pub(crate) fn pieces_summary(pieces: &[Piece]) -> (BoundingBox, bool) {
+        let mut union = BoundingBox::new([0; 3], [0; 3]);
+        let mut first = true;
+        let mut settles = false;
+        for piece in pieces {
+            if first {
+                union = piece.bounding_box();
+                first = false;
+            } else {
+                union.encapsulate(&piece.bounding_box());
+            }
+            settles |= piece.settles();
+        }
+        (union, settles)
     }
 }
 /// PoolAliasLookup.create.

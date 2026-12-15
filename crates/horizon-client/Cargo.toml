@@ -142,6 +142,10 @@ mob-tick-bench = []
 # (game/administration/commands_bench.rs): off in every shipped build, on
 # only for the commands_bench example.
 commands-bench = []
+# The deterministic structure-reach microbenchmark harness
+# (game/administration/structures_bench.rs): off in every shipped build,
+# on only for the structures_reach_bench example.
+structures-reach-bench = []
 # Per-level-tick state digest for determinism checks (game/state_digest.rs).
 state-digest = []
 # Sound output. Without it (and `controllers`) the program links neither libasound nor libudev on
@@ -196,6 +200,11 @@ required-features = ["mob-tick-bench"]
 name = "commands_bench"
 path = "examples/commands_bench.rs"
 required-features = ["commands-bench"]
+
+[[example]]
+name = "structures_reach_bench"
+path = "examples/structures_reach_bench.rs"
+required-features = ["structures-reach-bench"]
 
 [lints]
 workspace = true

@@ -98,27 +98,42 @@ pub(super) fn cached_structures_reaching_in(
 
 /// The structures `chunk` refers to that hold `pos` by either read ([`Reach`]); `starts`
 /// gives a chunk's starts. None when it can't give those of a chunk a wanted reference names.
-fn reaching(
+pub(super) fn reaching(
     chunk: &horizon_client::chunk::Chunk,
     pos: [i32; 3],
     wanted: &dyn Fn(&str) -> bool,
     starts: &dyn Fn(i32, i32) -> Option<Vec<Arc<StructureStart>>>,
 ) -> Option<Vec<Reach>> {
     let mut out: Vec<Reach> = Vec::new();
+    // Several references can name starts of one chunk (a village and its
+    // outpost piece in the same chunk): resolve that chunk once per call.
+    let mut resolved: Option<((i32, i32), Vec<Arc<StructureStart>>)> = None;
     for (id, (sx, sz)) in &chunk.structure_refs {
         if !wanted(id) {
             continue;
         }
-        for start in starts(*sx, *sz)? {
+        let starts: &[Arc<StructureStart>] =
+            if matches!(&resolved, Some((key, _)) if *key == (*sx, *sz)) {
+                &resolved.as_ref().expect("just checked").1
+            } else {
+                resolved = Some(((*sx, *sz), starts(*sx, *sz)?));
+                &resolved.as_ref().expect("just resolved").1
+            };
+        for start in starts {
             if *start.name != **id {
                 continue;
             }
             let in_box = start.bounding_box.is_inside(pos);
             // `structureHasPieceAt`: the placed pieces, whatever the start's box says.
-            let in_piece = start
-                .pieces
-                .iter()
-                .any(|p| p.placed_bounding_box().is_inside(pos));
+            // A position outside every piece's made box is in none of them
+            // unless a piece settles off its made box, so only then (or
+            // inside that union) is the scan worth its placed-box reads.
+            let in_piece = (start.has_settling_piece
+                || start.pieces_bounding_box.is_inside(pos))
+                && start
+                    .pieces
+                    .iter()
+                    .any(|p| p.placed_bounding_box().is_inside(pos));
             if !in_box && !in_piece {
                 continue;
             }
@@ -207,5 +222,59 @@ mod tests {
             "in the box it left, in no piece"
         );
         assert_eq!(at([100, 80, 200]), Vec::new(), "between the two");
+    }
+
+    /// A piece that cannot settle is in no piece outside its made box,
+    /// however the start's inflated box reaches: the margin the terrain
+    /// adjustment adds reads `in_box` only, and below that nothing.
+    #[test]
+    fn an_unsettled_piece_is_found_only_inside_its_made_box() {
+        let mut template = StructureTemplate::empty();
+        template.size = [9, 7, 13];
+        let piece = TemplatePiece::new(
+            "minecraft:fortress",
+            "minecraft:fortress/with_mast",
+            Arc::new(template),
+            [100, 90, 200],
+            Rotation::None,
+            Mirror::None,
+            [4, 0, 15],
+            Arc::new(ProcessorList::default()),
+            true,
+            Vec::new(),
+            TemplateHandler::Plain,
+        );
+        let def = StructureDef {
+            name: "minecraft:fortress".into(),
+            kind: StructureKind::Unsupported("test".into()),
+            biomes: Default::default(),
+            step: 0,
+            terrain: TerrainAdjustment::BeardBox,
+            enhanced_terrain: None,
+        };
+        let home = ChunkPos::new(100 >> 4, 200 >> 4);
+        let start = Arc::new(StructureStart::new(
+            0,
+            &def,
+            home,
+            vec![Piece::Legacy(Box::new(piece))],
+        ));
+        let mut chunk = Chunk::empty(home.x, home.z);
+        chunk.structure_refs = vec![(Arc::from("minecraft:fortress"), (home.x, home.z))];
+        let at = |pos| reaching(&chunk, pos, &|_| true, &|_, _| Some(vec![start.clone()])).unwrap();
+        let reach = |in_box, in_piece| {
+            vec![Reach {
+                name: "minecraft:fortress".into(),
+                in_box,
+                in_piece,
+            }]
+        };
+        assert_eq!(at([100, 92, 200]), reach(true, true), "in the piece");
+        assert_eq!(
+            at([100, 80, 200]),
+            reach(true, false),
+            "in the inflated margin only"
+        );
+        assert_eq!(at([100, 60, 200]), Vec::new(), "below the inflated box");
     }
 }
