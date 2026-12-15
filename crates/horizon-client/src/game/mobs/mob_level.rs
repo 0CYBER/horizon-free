@@ -34,6 +34,7 @@ impl MobLevel for Game<'_> {
             stations: world_stations!(self),
             facts: self.res.facts(),
             world: &mut self.world,
+            item_areas: &mut self.creatures.item_areas,
         }
     }
     fn mobs(&self) -> &[Mob] {

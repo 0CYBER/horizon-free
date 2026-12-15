@@ -278,6 +278,14 @@ pub(super) struct Creatures {
     seen_buf: Vec<Seen>,
     /// Per-tick scratch retained between creature ticks.
     event_buf: Vec<MobEvent>,
+    /// The pre-tick `on_climbable` answers, retained between creature ticks
+    /// like `seen_buf`: sized by the mob count, so a fresh `Vec` would
+    /// allocate and free it every tick.
+    climb_buf: Vec<bool>,
+    /// The dropped-item cells the item passes rebuild each tick, retained
+    /// between ticks (through `MobParts::item_areas`): a fresh grid per pass
+    /// re-grew its map and per-cell lists every tick.
+    pub(super) item_areas: horizon_gameplay::item_areas::ItemAreas,
     pub(super) tick_keep: Vec<bool>,
     pub(super) tick_grid: horizon_client::mobs::seen_grid::SeenGrid,
     pub(super) tick_index: horizon_client::fast_hash::FxHashMap<u32, u32>,
@@ -1514,13 +1522,16 @@ impl Game<'_> {
         // yet (the first tick after a load, a fresh spawn) or has moved since
         // would be pushed out of a ladder or scaffolding. Refreshed here, from
         // where each mob stands now, before the snapshot others push it by.
-        let climbing: Vec<bool> = {
+        let mut climbing = std::mem::take(&mut self.creatures.climb_buf);
+        climbing.clear();
+        {
             let w = self.mob_world_base(&[]);
-            self.mobs.iter().map(|m| m.on_climbable(&w)).collect()
-        };
-        for (m, climbing) in self.mobs.iter_mut().zip(climbing) {
+            climbing.extend(self.mobs.iter().map(|m| m.on_climbable(&w)));
+        }
+        for (m, &climbing) in self.mobs.iter_mut().zip(climbing.iter()) {
             m.on_climbable = climbing;
         }
+        self.creatures.climb_buf = climbing;
         let mut snapshot = std::mem::take(&mut self.creatures.seen_buf);
         snapshot.extend(self.mobs.iter().map(|m| seen(m, uuid, self.items())));
         let mut events = std::mem::take(&mut self.creatures.event_buf);
@@ -1649,7 +1660,7 @@ impl Game<'_> {
         pending.retained_passes += 1;
         if dispatch_panic.is_none() {
             // The successful final sweep consumed all pushes for surviving mobs.
-            pending.pushes = Default::default();
+            pending.pushes.clear();
         }
         // Committed before the dose tail: a callback in it can unwind, and the
         // retained output must not go with the local batch.
@@ -1724,7 +1735,7 @@ impl Game<'_> {
                 }
                 // As in the producer's successful final sweep, removed targets
                 // have no remaining owner to receive a push.
-                pending.pushes = Default::default();
+                pending.pushes.clear();
             }
             Ok(())
         }));

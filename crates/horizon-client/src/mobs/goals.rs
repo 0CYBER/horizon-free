@@ -1267,14 +1267,19 @@ impl Goal for LookAtPlayer {
         let area = m.bounds().inflate(Vec3::new(range, 3.0, range));
         let (id, only) = (m.id, self.only);
         let at = Vec3::new(m.position.x, m.eye_y(), m.position.z);
-        let candidates: Vec<(u32, Vec3)> =
-            cx.w.others_near(area)
-                .filter(|s| s.id != id && s.alive && s.bounds.intersects(area))
-                .filter(|s| only.is_empty() || only.contains(&s.species))
-                .map(|s| (s.id, s.position))
-                .collect();
+        // The same walk in the same order, without collecting the candidates
+        // first: `sees` only reads the world (and this mob's seen cache), so
+        // picking the best as they come meets them exactly as the list did.
         let mut best: Option<(u32, f64)> = None;
-        for (cid, pos) in candidates {
+        for s in cx.w.others_near(area) {
+            if s.id == id
+                || !s.alive
+                || !s.bounds.intersects(area)
+                || (!only.is_empty() && !only.contains(&s.species))
+            {
+                continue;
+            }
+            let (cid, pos) = (s.id, s.position);
             let reach = range.max(2.0);
             if m.distance_sqr(pos) > reach * reach || !m.sees(cx.w, Who::Mob(cid)) {
                 continue;

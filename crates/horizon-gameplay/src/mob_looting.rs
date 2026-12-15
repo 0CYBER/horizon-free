@@ -4,7 +4,7 @@
 //! stack by its drop chance. The species whose `pickUpItem` does something
 //! else keep their own loops (`pandas.rs`, `piglins.rs`, `villagers.rs`,
 //! `allays.rs`, `sulfur_cubes.rs`).
-use crate::{item_areas::ItemAreas, mob_level::MobLevel};
+use crate::mob_level::MobLevel;
 use horizon_client::{
     items::{ItemStack, Items},
     mobs::{
@@ -32,7 +32,8 @@ pub fn tick_mob_looting<L: MobLevel + ?Sized>(l: &mut L) {
     if l.parts().dropped.is_empty() || (!griefing && !l.grief_hooked()) {
         return;
     }
-    let mut near = ItemAreas::default();
+    // The level's retained cells, rebuilt from the items as they lie now.
+    l.parts().item_areas.invalidate();
     for i in 0..l.parts().mobs.len() {
         let p = l.parts();
         let m = &p.mobs[i];
@@ -47,7 +48,7 @@ pub fn tick_mob_looting<L: MobLevel + ?Sized>(l: &mut L) {
         let m = &p.mobs[i];
         // `Mob.ITEM_PICKUP_REACH`.
         let reach = m.bounds().inflate(Vec3::new(1.0, 0.0, 1.0));
-        let mut scan = near.scan(p.dropped, p.next_entity, reach);
+        let mut scan = p.item_areas.scan(p.dropped, p.next_entity, reach);
         if scan.is_empty() {
             continue;
         }

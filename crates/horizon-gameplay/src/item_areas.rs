@@ -100,17 +100,32 @@ impl ItemAreas {
         }
     }
 
+    /// Forget what the cells were built from, keeping their allocations: the
+    /// next build re-files every item from its current position, as a fresh
+    /// `ItemAreas` would. A retained instance (the level's, between ticks)
+    /// calls this at each pass start, since items move without changing the
+    /// build key.
+    pub fn invalidate(&mut self) {
+        self.built = None;
+    }
+
     fn build(&mut self, items: &[ItemEntity], next_entity: u32) {
         let key = (items.len(), next_entity, JoinSeq::upcoming().get());
         if self.built == Some(key) {
             return;
         }
-        self.cells.clear();
+        // Clear each cell's list in place, keeping its allocation for the
+        // refill: `cells.clear()` would drop every list's buffer and the
+        // rebuild would re-grow them all, per tick.
+        for list in self.cells.values_mut() {
+            list.clear();
+        }
         for (i, e) in items.iter().enumerate() {
             let p = e.position;
             let at = [cell(p.x), cell(p.y), cell(p.z)];
             self.cells.entry(at).or_default().push(i as u32);
         }
+        self.cells.retain(|_, list| !list.is_empty());
         self.built = Some(key);
     }
 }

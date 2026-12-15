@@ -1,7 +1,7 @@
 //! Foxes and dolphins on the game side: what they take from the ground (`Fox.pickUpItem`,
 //! `Fox.canHoldItem`, `Dolphin.pickUpItem`) and where `FoxSearchForItemsGoal` and
 //! `Dolphin.MoveToItemGoal` walk to.
-use crate::{item_areas::ItemAreas, mob_level::MobLevel};
+use crate::mob_level::MobLevel;
 use horizon_client::{
     items::Items,
     mobs::{
@@ -25,7 +25,8 @@ pub trait FoxLevel: MobLevel {
 /// `Fox.ALLOWED_ITEMS` and the looting block of `Mob.aiStep` for foxes, once a tick.
 pub fn tick_foxes<L: FoxLevel + ?Sized>(l: &mut L) {
     let griefing = l.mob_griefing();
-    let mut near = ItemAreas::default();
+    // The level's retained cells, rebuilt from the items as they lie now.
+    l.parts().item_areas.invalidate();
     for i in 0..l.parts().mobs.len() {
         let p = l.parts();
         let m = &p.mobs[i];
@@ -37,7 +38,7 @@ pub fn tick_foxes<L: FoxLevel + ?Sized>(l: &mut L) {
         let (id, loots) = (m.id, m.can_pick_up_loot());
         let may_grief = loots && l.entity_grief(id, griefing);
         let p = l.parts();
-        if may_grief && near.may_meet(p.dropped, p.next_entity, reach) {
+        if may_grief && p.item_areas.may_meet(p.dropped, p.next_entity, reach) {
             let mut j = 0;
             while j < l.parts().dropped.len() {
                 let e = &l.dropped()[j];
@@ -62,7 +63,7 @@ pub fn tick_foxes<L: FoxLevel + ?Sized>(l: &mut L) {
         let p = l.parts();
         let m = &p.mobs[i];
         let area = m.bounds().inflate(Vec3::new(8.0, 8.0, 8.0));
-        let at = if near.may_meet(p.dropped, p.next_entity, area) {
+        let at = if p.item_areas.may_meet(p.dropped, p.next_entity, area) {
             p.dropped
                 .iter()
                 .find(|e| e.pickup_delay == 0 && e.health > 0 && area.intersects(e.bounds()))
@@ -78,7 +79,8 @@ pub fn tick_foxes<L: FoxLevel + ?Sized>(l: &mut L) {
 /// `Dolphin.MoveToItemGoal` swims to (`Dolphin.ALLOWED_ITEMS`: no pickup delay, alive, in water).
 pub fn tick_dolphins<L: MobLevel + ?Sized>(l: &mut L) {
     let griefing = l.mob_griefing();
-    let mut near = ItemAreas::default();
+    // The level's retained cells, rebuilt from the items as they lie now.
+    l.parts().item_areas.invalidate();
     for i in 0..l.parts().mobs.len() {
         let p = l.parts();
         let m = &p.mobs[i];
@@ -91,7 +93,7 @@ pub fn tick_dolphins<L: MobLevel + ?Sized>(l: &mut L) {
         let (id, loots) = (m.id, m.can_pick_up_loot());
         let may_grief = loots && l.entity_grief(id, griefing);
         let p = l.parts();
-        if may_grief && near.may_meet(p.dropped, p.next_entity, reach) {
+        if may_grief && p.item_areas.may_meet(p.dropped, p.next_entity, reach) {
             let mut j = 0;
             while j < l.parts().dropped.len() {
                 let p = l.parts();
@@ -116,7 +118,7 @@ pub fn tick_dolphins<L: MobLevel + ?Sized>(l: &mut L) {
         }
         let p = l.parts();
         let area = p.mobs[i].bounds().inflate(Vec3::new(8.0, 8.0, 8.0));
-        let at = if near.may_meet(p.dropped, p.next_entity, area) {
+        let at = if p.item_areas.may_meet(p.dropped, p.next_entity, area) {
             let (facts, world) = (p.facts, &*p.world);
             p.dropped
                 .iter()
