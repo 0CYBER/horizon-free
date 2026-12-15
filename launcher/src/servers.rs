@@ -588,10 +588,10 @@ pub fn set_up_in(root: &Path, version: &Path, tag: &str, game_version: &str) -> 
     // The game files: a copy (preparing again rewrites files in place), swapped in whole.
     let from = version.join(".local/horizon-client").join(game_version);
     let to = game_files(root, game_version);
-    let fresh = to.with_extension("copying");
+    let fresh = staging(&to, "copying");
     let _ = fs::remove_dir_all(&fresh);
     copy_dir(&from, &fresh).map_err(|e| format!("copying the game files: {e}"))?;
-    let old = to.with_extension("old");
+    let old = staging(&to, "old");
     let _ = fs::remove_dir_all(&old);
     if to.exists() {
         fs::rename(&to, &old).map_err(|e| e.to_string())?;
@@ -599,6 +599,17 @@ pub fn set_up_in(root: &Path, version: &Path, tag: &str, game_version: &str) -> 
     fs::rename(&fresh, &to).map_err(|e| e.to_string())?;
     let _ = fs::remove_dir_all(&old);
     Ok(())
+}
+
+/// A sibling staging path that keeps the whole folder name: `26.3.copying`, not
+/// `26.copying`, which `with_extension` makes of a dotted version name and
+/// which another version would then share.
+fn staging(path: &Path, suffix: &str) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    path.with_file_name(format!("{name}.{suffix}"))
 }
 
 /// The completion marker the game opens in the folder it runs from: an empty ordinary file, as the
