@@ -101,6 +101,17 @@ pub struct PackedStorage {
     /// Whether `len` is past what [`locate`] handles exactly; such a storage
     /// falls back to division.
     wide: bool,
+    /// `6 - log2(bits)` for power-of-two widths (`index >> word_shift` is the
+    /// word), `u32::MAX` otherwise; with `log2_bits` and `slot_mask`
+    /// (`per_word - 1`) the parameters [`slot`](Self::slot) used to derive
+    /// per call (`is_power_of_two`, `trailing_zeros`), computed once here
+    /// because a resident section is read/written thousands of times.
+    word_shift: u32,
+    log2_bits: u32,
+    slot_mask: u32,
+    /// [`MAGIC`] pair for `bits`, loaded once instead of per [`slot`](Self::slot).
+    magic: u32,
+    filled: u32,
     words: Vec<u64>,
 }
 
@@ -124,12 +135,24 @@ impl PackedStorage {
                 actual: words.len(),
             });
         }
+        let (word_shift, log2_bits, slot_mask) = if bits.is_power_of_two() {
+            let log2_bits = u32::from(bits).trailing_zeros();
+            (6 - log2_bits, log2_bits, (64 >> log2_bits) as u32 - 1)
+        } else {
+            (u32::MAX, 0, 0)
+        };
+        let (magic, filled) = MAGIC[usize::from(bits)];
         Ok(Self {
             bits,
             len,
             per_word,
             mask: (1_u64 << bits) - 1,
             wide: len > MAGIC_LEN,
+            word_shift,
+            log2_bits,
+            slot_mask,
+            magic,
+            filled,
             words,
         })
     }
@@ -162,8 +185,17 @@ impl PackedStorage {
                 index / self.per_word,
                 ((index % self.per_word) * usize::from(self.bits)) as u32,
             )
+        } else if self.word_shift != u32::MAX {
+            (
+                index >> self.word_shift,
+                ((index as u32) & self.slot_mask) << self.log2_bits,
+            )
         } else {
-            locate(self.bits, index)
+            let word = (index as u32 * self.magic) >> 20;
+            (
+                word as usize,
+                index as u32 * u32::from(self.bits) - word * self.filled,
+            )
         }
     }
 
