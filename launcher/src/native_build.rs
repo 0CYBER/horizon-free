@@ -207,6 +207,7 @@ impl Launcher {
                         native_mods::Asked {
                             caller: native_mods::Caller::Window,
                             back_up,
+                            diagnostics: native_mods::Diagnostics::default(),
                         },
                         |step| {
                             let _ = tx.send(Msg::NativeProgress(step.shown(), step.progress()));

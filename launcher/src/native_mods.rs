@@ -1175,6 +1175,8 @@ pub enum Step {
     Busy,
     /// This mod was left out of the build.
     LeftOut(LeftOut),
+    /// Cargo's timing report path when `--timings` was requested, or `None` when no Cargo build ran.
+    Timings(Option<PathBuf>),
     /// The build ended: seconds it took.
     Done {
         secs: u64,
@@ -1238,7 +1240,7 @@ impl Step {
                 Stage::Compile,
                 total.filter(|t| *t > 0).map(|t| *done as f32 / t as f32),
             ),
-            Self::PrebuiltMods => (Stage::Compile, None),
+            Self::PrebuiltMods | Self::Timings(_) => (Stage::Compile, None),
             Self::Mod { done, total, .. } => (
                 Stage::Compile,
                 (*total > 0).then(|| done.saturating_sub(1) as f32 / *total as f32),
@@ -1321,6 +1323,11 @@ impl Step {
             Self::Waiting => tr("Cleaning up the last build…").into(),
             Self::Busy => tr("Waiting for another build or a cache cleanup to finish…").into(),
             Self::LeftOut(left) => left.label(),
+            Self::Timings(Some(path)) => trf(
+                "Cargo timings: {path}",
+                &[("path", &path.display().to_string())],
+            ),
+            Self::Timings(None) => tr("Cargo timings: no Cargo build ran.").into(),
             Self::Done { secs, .. } => trf(
                 "Your mods are built (took {secs} s).",
                 &[("secs", &secs.to_string())],
@@ -1361,11 +1368,47 @@ impl Step {
     }
 }
 
+fn write_verbose_line(line: &str) {
+    let mut stderr = std::io::stderr().lock();
+    let _ = writeln!(stderr, "{line}");
+    let _ = stderr.flush();
+}
+
+fn write_verbose_block(block: &str) {
+    let mut stderr = std::io::stderr().lock();
+    let _ = stderr.write_all(block.as_bytes());
+    if !block.ends_with('\n') {
+        let _ = stderr.write_all(b"\n");
+    }
+    let _ = stderr.flush();
+}
+
 /// Runs `cmd`, its output appended to the build log; `line` sees each line of its standard error.
 /// An error ends with its first `error` lines and the last lines: a failed build script's output
 /// alone could push the line naming its crate out of the last ones.
 fn run(cmd: Command, what: &str, line: impl FnMut(&str)) -> Result<(), String> {
-    run_checked(cmd, what, line, None).map_err(|e| e.error)
+    run_verbose(cmd, what, false, line)
+}
+
+/// [`run`] that optionally mirrors filtered standard-error lines live to stderr.
+fn run_verbose(
+    cmd: Command,
+    what: &str,
+    verbose: bool,
+    line: impl FnMut(&str),
+) -> Result<(), String> {
+    run_checked_inner(
+        cmd,
+        what,
+        line,
+        move |kept| {
+            if verbose {
+                write_verbose_line(kept);
+            }
+        },
+        None::<fn(std::process::ChildStdout)>,
+    )
+    .map_err(|e| e.error)
 }
 
 /// A failed command, with diagnostic ownership for build isolation.
@@ -1373,11 +1416,32 @@ struct Ran {
     error: String,
 }
 
-fn run_checked(
+fn run_checked_streaming(
+    cmd: Command,
+    what: &str,
+    verbose: bool,
+    line: impl FnMut(&str),
+    on_stdout: impl FnOnce(std::process::ChildStdout) + Send,
+) -> Result<(), Ran> {
+    run_checked_inner(
+        cmd,
+        what,
+        line,
+        move |kept| {
+            if verbose {
+                write_verbose_line(kept);
+            }
+        },
+        Some(on_stdout),
+    )
+}
+
+fn run_checked_inner(
     mut cmd: Command,
     what: &str,
     mut line: impl FnMut(&str),
-    stdout_file: Option<fs::File>,
+    mut mirror: impl FnMut(&str),
+    on_stdout: Option<impl FnOnce(std::process::ChildStdout) + Send>,
 ) -> Result<(), Ran> {
     let ran = |error: String| Ran { error };
     let mut log = fs::OpenOptions::new()
@@ -1389,10 +1453,11 @@ fn run_checked(
         return Err(ran(CANCELLED.into()));
     }
     let _ = writeln!(log, "$ {cmd:?}");
-    cmd.stdout(match stdout_file {
-        Some(file) => file,
-        None => log.try_clone().map_err(|e| ran(e.to_string()))?,
-    });
+    if on_stdout.is_some() {
+        cmd.stdout(Stdio::piped());
+    } else {
+        cmd.stdout(log.try_clone().map_err(|e| ran(e.to_string()))?);
+    }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     let started = std::time::Instant::now();
@@ -1413,7 +1478,9 @@ fn run_checked(
             }
         })
     };
-    std::thread::scope(|_scope| {
+    let stdout = on_stdout.map(|handle| (handle, child.stdout.take().expect("piped")));
+    std::thread::scope(|scope| {
+        let stdout_reader = stdout.map(|(handle, pipe)| scope.spawn(move || handle(pipe)));
         let mut tail = std::collections::VecDeque::new();
         let mut errors = Vec::new();
         let mut blocked = false;
@@ -1421,6 +1488,7 @@ fn run_checked(
         let read_result = diagnostics::for_each_lossy_line(stderr, |text| {
             if let Some(kept) = log_text(&text) {
                 let _ = writeln!(log, "{kept}");
+                mirror(&kept);
             }
             line(&text);
             blocked |= rust_toolchain::blocked_by_app_control(&text);
@@ -1432,6 +1500,9 @@ fn run_checked(
             }
             tail.push_back(text);
         });
+        if let Some(reader) = stdout_reader {
+            let _ = reader.join();
+        }
         let status = child.wait();
         // Before the watcher's join, which can wait out its 100 ms poll.
         let took = started.elapsed();
@@ -1971,12 +2042,29 @@ pub enum Caller {
     CommandLine,
 }
 
-/// What the player asked of a [`build`]: who asked, and whether the worlds saved with mods it
-/// switches off are backed up first.
+/// Diagnostic output choices for a native mod build.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Diagnostics {
+    /// Pass `--timings` to Cargo on registry builds and report the retained timing HTML path.
+    pub timings: bool,
+    /// Mirror filtered compiler and Cargo diagnostics live to stderr.
+    pub verbose: bool,
+}
+
+/// Options for a standalone dedicated-server export ([`build_server`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ServerExport {
+    pub allow_jar_downloads: bool,
+    pub diagnostics: Diagnostics,
+}
+
+/// What the player asked of a [`build`]: who asked, whether the worlds saved with mods it
+/// switches off are backed up first, and any extra build diagnostics.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Asked {
     pub caller: Caller,
     pub back_up: bool,
+    pub diagnostics: Diagnostics,
 }
 
 impl Failed {
@@ -2077,6 +2165,7 @@ struct BuildOptions<'a> {
     /// The player chose to back up the worlds saved with mods this build switches off, then
     /// build without them.
     back_up: bool,
+    diagnostics: Diagnostics,
 }
 
 /// Mods saved into worlds that a build would switch off ([`Failed::Worlds`]): what the player
@@ -2612,6 +2701,11 @@ fn pipeline(
         progress(Step::Plan(Plan::UpToDate, profile));
         // Used again: it counts as the newest of the builds kept (`prune`).
         let _ = fs::write(marker, "");
+        if options.diagnostics.timings {
+            let step = Step::Timings(None);
+            let _ = append_log(&step.label());
+            progress(step);
+        }
         let _ = fs::remove_dir_all(&incoming);
         return Ok(Built {
             version,
@@ -2733,6 +2827,12 @@ fn pipeline(
             &declared,
             &resolution,
             options.registry_consent,
+            options.diagnostics,
+            &|report| {
+                let step = Step::Timings(report);
+                let _ = append_log(&step.label());
+                progress(step);
+            },
             &|id, done, total| {
                 progress(Step::Mod {
                     id: id.to_owned(),
@@ -2960,7 +3060,11 @@ pub fn build_then<R>(
     registry_consent: impl Fn(&RegistryInventory) -> bool,
     deliver: impl FnOnce(Result<String, Failed>) -> R,
 ) -> R {
-    let Asked { caller, back_up } = asked;
+    let Asked {
+        caller,
+        back_up,
+        diagnostics,
+    } = asked;
     if let Err(error) = require_consent() {
         return deliver(Err(error));
     }
@@ -3002,6 +3106,7 @@ pub fn build_then<R>(
                         registry_consent: Some(&registry_consent),
                         worlds: Some(&instance.home),
                         back_up,
+                        diagnostics,
                         ..BuildOptions::default()
                     },
                     &progress,
@@ -3064,7 +3169,7 @@ pub fn build_server(
     folder: &Path,
     output: &Path,
     profile: Option<Profile>,
-    allow_jar_downloads: bool,
+    options: ServerExport,
     progress: impl Fn(Step),
     registry_consent: impl Fn(&RegistryInventory) -> bool,
 ) -> Result<PathBuf, Failed> {
@@ -3109,9 +3214,10 @@ pub fn build_server(
             profile,
             Target::Server,
             BuildOptions {
-                allow_jar_downloads,
+                allow_jar_downloads: options.allow_jar_downloads,
                 check_consent: true,
                 registry_consent: Some(&registry_consent),
+                diagnostics: options.diagnostics,
                 ..BuildOptions::default()
             },
             &progress,
@@ -5166,6 +5272,7 @@ mod tests {
                 Asked {
                     caller: Caller::Window,
                     back_up: false,
+                    diagnostics: Diagnostics::default(),
                 },
                 |_| {},
                 |_| false,
@@ -5533,7 +5640,7 @@ mod tests {
             &folder,
             &output,
             Some(Profile::Optimized),
-            false,
+            ServerExport::default(),
             |_| {},
             |_| false,
         )
@@ -5547,7 +5654,7 @@ mod tests {
             &folder,
             &managed,
             Some(Profile::Optimized),
-            false,
+            ServerExport::default(),
             |_| {},
             |_| false,
         )
@@ -5585,6 +5692,7 @@ mod tests {
             Asked {
                 caller: Caller::CommandLine,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |_| {},
             |_| false,
@@ -5651,7 +5759,7 @@ mod tests {
             &folder,
             &output,
             Some(profile),
-            false,
+            ServerExport::default(),
             |_| {},
             |_| false,
         ));
@@ -5664,6 +5772,7 @@ mod tests {
                 Asked {
                     caller: Caller::CommandLine,
                     back_up: false,
+                    diagnostics: Diagnostics::default(),
                 },
                 |_| {},
                 |_| false,
@@ -5762,7 +5871,7 @@ mod tests {
             &folder,
             &out.join("server"),
             Some(Profile::Optimized),
-            false,
+            ServerExport::default(),
             |_| {},
             |_| false,
         )
@@ -5861,6 +5970,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Waiting) {
@@ -5901,6 +6011,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| steps.borrow_mut().push(step.label()),
             |_| false,
@@ -5960,6 +6071,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Waiting) {
@@ -6040,6 +6152,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: waiting.snapshot.back_up,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Waiting) {
@@ -6110,6 +6223,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Busy) {
@@ -6147,6 +6261,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Busy) {
@@ -6189,6 +6304,7 @@ mod tests {
             Asked {
                 caller: Caller::CommandLine,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Busy) {
@@ -6234,7 +6350,7 @@ mod tests {
             &scratch,
             &output,
             None,
-            false,
+            ServerExport::default(),
             |step| {
                 if matches!(step, Step::Busy) {
                     let mut settings = backend::Settings::load();
@@ -6290,6 +6406,7 @@ mod tests {
             Asked {
                 caller: Caller::Window,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |step| {
                 if matches!(step, Step::Busy) {
@@ -6341,6 +6458,7 @@ mod tests {
             Asked {
                 caller: Caller::CommandLine,
                 back_up: false,
+                diagnostics: Diagnostics::default(),
             },
             |_| {},
             |_| false,
@@ -6717,6 +6835,68 @@ mod tests {
         assert!(ms >= 50, "{log}");
         assert!(log.lines().any(|line| line == "output"), "{log}");
         assert!(!log.contains("Compiling fnr_alpha: "), "{log}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn verbose_mirror_streams_filtered_lines_without_changing_failure_tail() {
+        let _guard = scratch_state();
+        clear_log().unwrap();
+        let script = r#"
+            printf '   Building [=>   ] 1/2: demo\n' >&2
+            printf '\033[K\033[33mwarning\033[0m: unused item\n' >&2
+            printf 'error[E0425]: cannot find value `x`\n' >&2
+            for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf "note: tail line %d\n" "$i" >&2; done
+            exit 101
+        "#;
+        let mut quiet_cmd = Command::new("sh");
+        quiet_cmd.args(["-c", script]);
+        let quiet_err = run_checked_inner(
+            quiet_cmd,
+            "Compiling demo",
+            |_| {},
+            |_| {},
+            None::<fn(std::process::ChildStdout)>,
+        )
+        .unwrap_err();
+        let quiet_log = fs::read_to_string(log_path()).unwrap();
+
+        clear_log().unwrap();
+        let mut verbose_cmd = Command::new("sh");
+        verbose_cmd.args(["-c", script]);
+        let mut mirrored = Vec::new();
+        let verbose_err = run_checked_inner(
+            verbose_cmd,
+            "Compiling demo",
+            |_| {},
+            |kept| mirrored.push(kept.to_owned()),
+            None::<fn(std::process::ChildStdout)>,
+        )
+        .unwrap_err();
+        let verbose_log = fs::read_to_string(log_path()).unwrap();
+
+        assert_eq!(verbose_err.error, quiet_err.error);
+        assert_eq!(verbose_log, quiet_log);
+        assert!(!mirrored.iter().any(|line| line.contains("Building [=>")));
+        assert_eq!(mirrored[0], "warning: unused item");
+        assert_eq!(mirrored[1], "error[E0425]: cannot find value `x`");
+        assert_eq!(
+            mirrored.last().map(String::as_str),
+            Some("note: tail line 13")
+        );
+    }
+
+    #[test]
+    fn timings_step_labels_report_path_or_no_cargo() {
+        let report = PathBuf::from("/tmp/target/cargo-timings/cargo-timing.html");
+        assert_eq!(
+            Step::Timings(Some(report.clone())).label(),
+            format!("Cargo timings: {}", report.display())
+        );
+        assert_eq!(
+            Step::Timings(None).label(),
+            "Cargo timings: no Cargo build ran."
+        );
     }
 }
 

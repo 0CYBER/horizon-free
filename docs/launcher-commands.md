@@ -159,6 +159,8 @@ Native mods (docs/modding/src/how-to/native-mods.md): compile flat Rust mod proj
 - `--trust-native-code`: Allow native code for this install (remembered; revoke in Settings, Storage)
 - `--profile` (optimized): Native mods use the pinned SDK's optimized compilation settings. The game is never rebuilt by a mod build
 - `--back-up-worlds`: When a mod this build can't use was saved into the instance's worlds, back those worlds up (into the game folder's backups/) and build without it. Without this the build stops and names the worlds, leaving the instance as it is
+- `--timings`: Write Cargo's HTML build timing report and print its retained path (registry builds)
+- `--verbose`: Stream filtered compiler and Cargo diagnostics live to stderr
 
 MCP: none: the player's switch.
 

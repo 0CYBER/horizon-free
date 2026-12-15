@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use horizon_platform::mod_package::mixins_tool::{self, PATCH, PATCH_NAME};
 use sha2::{Digest, Sha256};
 
-use super::{root, run, Step, MIXINS_REV};
+use super::{root, run_verbose, Step, MIXINS_REV};
 use crate::i18n::{tr, trf};
 use crate::rust_toolchain::{self, Toolchain};
 
@@ -35,7 +35,11 @@ fn executable(dir: &Path) -> PathBuf {
 }
 
 /// The patched tool at [`MIXINS_REV`], fetched once per pin and patch.
-pub(super) fn tool(rust: &Toolchain, progress: &impl Fn(Step)) -> Result<PathBuf, String> {
+pub(super) fn tool(
+    rust: &Toolchain,
+    progress: &impl Fn(Step),
+    verbose: bool,
+) -> Result<PathBuf, String> {
     // Inside the pin's own tool folder, so storage cleanup counts it with the pin.
     let dir = root()
         .join("tools")
@@ -73,7 +77,7 @@ pub(super) fn tool(rust: &Toolchain, progress: &impl Fn(Step)) -> Result<PathBuf
                 &[("target", target)],
             ))?;
         }
-        build(rust, &dir)
+        build(rust, &dir, verbose)
     })?;
     match got {
         Got::Cached => {}
@@ -132,7 +136,7 @@ fn install(
 }
 
 /// The tool built from its pinned source with the carried patch, into `dir`.
-fn build(rust: &Toolchain, dir: &Path) -> Result<(), String> {
+fn build(rust: &Toolchain, dir: &Path, verbose: bool) -> Result<(), String> {
     let partial = dir.join(".source");
     // Built only during a native build: a stop ends its source download too.
     let top = super::unpack_object_until(
@@ -151,7 +155,7 @@ fn build(rust: &Toolchain, dir: &Path) -> Result<(), String> {
         .arg(top.join("crates/horizon-mixins-cli"))
         .arg("--root")
         .arg(dir);
-    let built = run(cmd, "Building horizon-mixins", |_| {});
+    let built = run_verbose(cmd, "Building horizon-mixins", verbose, |_| {});
     let _ = fs::remove_dir_all(&partial);
     built
 }

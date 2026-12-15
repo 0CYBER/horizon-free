@@ -1970,6 +1970,11 @@
   "not played yet; follows the newest {channel} build": "尚未游玩；跟随最新的 {channel} 构建",
   "not played yet; stays on {version}": "尚未游玩；保持在 {version}",
   "the pinned address has no host": "固定的地址没有主机",
+  "Write Cargo's HTML build timing report and print its retained path (registry builds)": "生成 Cargo 的 HTML 构建耗时报告并显示其保存路径（注册表构建）",
+  "Stream filtered compiler and Cargo diagnostics live to stderr": "将过滤后的编译器和 Cargo 诊断信息实时输出到标准错误流",
+  "--timings and --verbose cannot be used with --json.": "--timings 和 --verbose 不能与 --json 同时使用。",
+  "Cargo timings: no Cargo build ran.": "Cargo 构建耗时：未运行 Cargo 构建。",
+  "Cargo timings: {path}": "Cargo 构建耗时：{path}",
   "Could not fetch original jars for {name}: {error}": "无法获取 {name} 的原始 JAR：{error}",
   "Fetching original jars for {name}…": "正在获取 {name} 的原始 JAR…"
 }

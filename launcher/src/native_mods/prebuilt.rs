@@ -87,7 +87,9 @@ impl Refusal {
         };
         format!(
             "{why} {}",
-            tr("The problem is in the mod, not in your game. Switch it off to play, or send the log to its author.")
+            tr(
+                "The problem is in the mod, not in your game. Switch it off to play, or send the log to its author."
+            )
         )
     }
 }
@@ -762,6 +764,8 @@ pub(super) fn compile(
     declared: &[Vec<dependencies::Dependency>],
     resolution: &dependencies::Resolution,
     consent: Option<&dyn Fn(&super::RegistryInventory) -> bool>,
+    diagnostics: super::Diagnostics,
+    on_timings: &dyn Fn(Option<PathBuf>),
     // Each mod is its own library: told which one starts, and how far through them.
     on_mod: &dyn Fn(&str, usize, usize),
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
@@ -787,11 +791,24 @@ pub(super) fn compile(
     let key = kept_build(rust, package)?;
     if route == Route::Api {
         let out = &builds.join(format!("api-{key}"));
-        let built =
-            super::api_route::compile(rust, package, out, projects, declared, resolution, on_mod);
+        let built = super::api_route::compile(
+            rust,
+            package,
+            out,
+            projects,
+            declared,
+            resolution,
+            super::api_route::Options {
+                verbose: diagnostics.verbose,
+                on_mod,
+            },
+        );
         // Stamped after the route has made its folder again, failed or not.
         if out.exists() {
             crate::storage::mark_used(out).map_err(super::cache_error)?;
+        }
+        if diagnostics.timings {
+            on_timings(None);
         }
         return built;
     }
@@ -813,6 +830,8 @@ pub(super) fn compile(
             super::registry_compile::Options {
                 consent,
                 adapter: &std::env::current_exe().map_err(|e| e.to_string())?,
+                diagnostics,
+                on_timings,
             },
         )?;
         // The Storage page's Build files row ages this unit by its last use.
@@ -867,9 +886,10 @@ pub(super) fn compile(
                     ));
                 }
             }
-            super::run(
+            super::run_verbose(
                 cmd,
                 &trf("Compiling {mod}'s declared internals", &[("mod", id)]),
+                diagnostics.verbose,
                 |_| {},
             )?;
             facades.insert(id, rlib);
@@ -893,6 +913,7 @@ pub(super) fn compile(
                 &[],
             ),
             sdk.commit(),
+            diagnostics.verbose,
         )?;
         rlibs.insert(id, rlib);
         crate_names.insert(id, krate);
@@ -907,6 +928,7 @@ pub(super) fn compile(
         &crate_names,
         &sdk,
         |edition| rustc(rust, game, out, edition),
+        diagnostics.verbose,
     )?;
     let mut installed = runtime_libraries(rust, &sdk, game)?;
     for &index in &resolution.order {
@@ -948,12 +970,20 @@ pub(super) fn compile(
         }
         cmd.arg("-o").arg(&library).arg(source);
         if !unchanged {
-            super::run(cmd, tr("Compiling the patch library"), |_| {})?;
+            super::run_verbose(
+                cmd,
+                tr("Compiling the patch library"),
+                diagnostics.verbose,
+                |_| {},
+            )?;
             fs::write(saved, fingerprint).map_err(|e| e.to_string())?;
         }
         super::library_record::validate_exports(&library, "horizon_patch")?;
         super::library_record::stamp(&library, sdk.commit(), "horizon_patch", "0", true)?;
         installed.push(library);
+    }
+    if diagnostics.timings {
+        on_timings(None);
     }
     Ok((
         package.runtime.join("bin").join(crate::backend::CLIENT),
@@ -967,7 +997,10 @@ pub(super) fn refuse_closure_rlib(id: &str, name: &str, path: &Path) -> Result<(
         "mod_api" | "mod_vocab" | "mod_points" | "horizon_mod_runtime" | "horizon_core"
     ) && path.extension().is_some_and(|ext| ext == "rlib")
     {
-        return Err(trf("Native mod {mod} links API closure crate {crate} as an rlib. Rebuild the SDK with a shared API closure.", &[("mod", id), ("crate", name)]));
+        return Err(trf(
+            "Native mod {mod} links API closure crate {crate} as an rlib. Rebuild the SDK with a shared API closure.",
+            &[("mod", id), ("crate", name)],
+        ));
     }
     Ok(())
 }
@@ -1091,6 +1124,7 @@ pub(super) fn compile_mod<'a>(
     rlibs: &std::collections::HashMap<&str, Compiled>,
     entry: &str,
     build: &str,
+    verbose: bool,
 ) -> Result<(Compiled, String), String> {
     let id = project.bundle.manifest.id.as_str();
     let edition = project
@@ -1160,7 +1194,7 @@ pub(super) fn compile_mod<'a>(
     let identity = library_record::identity(build, id, version);
     let library = keep_library(library, identity, hash, &links, || {
         cmd.arg("--out-dir").arg(out).arg(&source);
-        super::run(cmd, &compiling(id), |_| {})
+        super::run_verbose(cmd, &compiling(id), verbose, |_| {})
     })?;
     library_record::validate_exports(&library.path, id)?;
     library_record::stamp(&library.path, build, id, version, false)?;
@@ -1175,7 +1209,10 @@ fn check_library_name(
     id: &str,
 ) -> Result<(), String> {
     if !names.insert(name.to_ascii_lowercase()) {
-        return Err(trf("Native mod {mod} uses reserved or duplicate library file {file}. Choose a unique Cargo library name.", &[("mod", id), ("file", name)]));
+        return Err(trf(
+            "Native mod {mod} uses reserved or duplicate library file {file}. Choose a unique Cargo library name.",
+            &[("mod", id), ("file", name)],
+        ));
     }
     Ok(())
 }
@@ -1188,7 +1225,10 @@ pub(super) fn check_entry_root(source: &str, id: &str) -> Result<(), String> {
         return Ok(());
     };
     if file.attrs.iter().any(|attr| forbids_unsafe(&attr.meta)) {
-        return Err(trf("{mod}: its crate root forbids unsafe code, which the launcher's generated library entry needs; use #![deny(unsafe_code)] instead", &[("mod", id)]));
+        return Err(trf(
+            "{mod}: its crate root forbids unsafe code, which the launcher's generated library entry needs; use #![deny(unsafe_code)] instead",
+            &[("mod", id)],
+        ));
     }
     Ok(())
 }
@@ -1523,7 +1563,10 @@ mod tests {
             "api_only",
             "horizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}\nhorizon-mod-points={path='.horizon/sdk/api/crates/horizon-mod-points'}",
         );
-        let facade = write("facade", "horizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}\nhorizon-internals={path='.horizon/sdk/api/crates/horizon-internals'}");
+        let facade = write(
+            "facade",
+            "horizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}\nhorizon-internals={path='.horizon/sdk/api/crates/horizon-internals'}",
+        );
         let registry = write(
             "registry",
             "horizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}\nserde='1'",
@@ -1838,11 +1881,15 @@ mod tests {
             None
         );
         assert_eq!(
-            refusal_of("build=false\n[dependencies]\nhorizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}"),
+            refusal_of(
+                "build=false\n[dependencies]\nhorizon-mod-api={path='.horizon/sdk/api/crates/horizon-mod-api'}"
+            ),
             None
         );
         assert_eq!(
-            refusal_of("[dependencies.api]\npackage='horizon-mod-api'\npath='.horizon/sdk/api/crates/horizon-mod-api'"),
+            refusal_of(
+                "[dependencies.api]\npackage='horizon-mod-api'\npath='.horizon/sdk/api/crates/horizon-mod-api'"
+            ),
             None
         );
     }

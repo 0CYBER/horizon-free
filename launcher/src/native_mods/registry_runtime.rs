@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::{BufRead, BufReader},
+    io::{BufRead, Write},
     path::{Path, PathBuf},
 };
 
@@ -106,18 +106,40 @@ fn managed_roots(target: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 impl Outputs {
-    pub fn read(path: &Path) -> Result<Self, String> {
+    pub fn stream(
+        mut reader: impl BufRead,
+        mut raw_sink: impl Write,
+        mut on_rendered: impl FnMut(&str),
+    ) -> Result<Self, String> {
         let mut outputs = Self {
             scripts: Vec::new(),
             libraries: Vec::new(),
             errors: Vec::new(),
         };
-        for line in BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?).lines() {
-            let line = line.map_err(|e| e.to_string())?;
-            if line.is_empty() {
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            if reader
+                .read_until(b'\n', &mut line)
+                .map_err(|e| e.to_string())?
+                == 0
+            {
+                break;
+            }
+            raw_sink.write_all(&line).map_err(|e| e.to_string())?;
+            if line == b"\n" || line == b"\r\n" {
                 continue;
             }
-            match serde_json::from_str(&line).map_err(|e| format!("Cargo build messages: {e}"))? {
+            let event = match serde_json::from_slice(&line) {
+                Ok(event) => event,
+                Err(err) => {
+                    // Drain Cargo even after a malformed message so the raw log is complete.
+                    std::io::copy(&mut reader, &mut raw_sink).map_err(|e| e.to_string())?;
+                    raw_sink.flush().map_err(|e| e.to_string())?;
+                    return Err(format!("Cargo build messages: {err}"));
+                }
+            };
+            match event {
                 CargoEvent::BuildScriptExecuted {
                     package_id,
                     linked_libs,
@@ -134,13 +156,24 @@ impl Outputs {
                 }
                 CargoEvent::CompilerMessage { message } => {
                     if let Some(rendered) = message.rendered {
+                        on_rendered(&rendered);
                         outputs.errors.push(rendered);
                     }
                 }
                 _ => {}
             }
         }
+        raw_sink.flush().map_err(|e| e.to_string())?;
         Ok(outputs)
+    }
+
+    #[cfg(test)]
+    pub fn read(path: &Path) -> Result<Self, String> {
+        Self::stream(
+            std::io::BufReader::new(fs::File::open(path).map_err(|e| e.to_string())?),
+            std::io::sink(),
+            |_| {},
+        )
     }
 
     pub fn runtime(
@@ -310,7 +343,10 @@ impl Outputs {
                 .map(|file| file.needed.iter().filter(soname).collect::<Vec<_>>())
             {
                 if needed.is_empty() {
-                    return Err(format!("{} (a mod library that links it needs no shared lib{name}.so: the linker took a static or bundled copy)", provider.refusal));
+                    return Err(format!(
+                        "{} (a mod library that links it needs no shared lib{name}.so: the linker took a static or bundled copy)",
+                        provider.refusal
+                    ));
                 }
                 if let Some(missing) = needed
                     .iter()
@@ -715,5 +751,81 @@ mod tests {
         let shipped = sdk.join("libfake.so.1");
         fs::copy(fake.root.join("shared/libfake.so"), &shipped).unwrap();
         shadows(&[staged("libfake.so.1")], &[game, shipped]).unwrap();
+    }
+
+    #[test]
+    fn malformed_message_keeps_the_rest_of_the_raw_log() {
+        let input = b"plain stdout\r\n{\"reason\":\"build-finished\"}\nlast";
+        let mut raw = Vec::new();
+        assert!(Outputs::stream(&input[..], &mut raw, |_| {}).is_err());
+        assert_eq!(raw, input);
+    }
+
+    #[test]
+    fn stream_mirrors_compiler_messages_before_eof_and_preserves_raw_jsonl() {
+        use std::sync::mpsc;
+
+        struct ChannelReader {
+            rx: mpsc::Receiver<Vec<u8>>,
+            buf: Vec<u8>,
+            pos: usize,
+        }
+        impl std::io::Read for ChannelReader {
+            fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+                while self.pos >= self.buf.len() {
+                    match self.rx.recv() {
+                        Ok(next) => {
+                            self.buf = next;
+                            self.pos = 0;
+                        }
+                        Err(_) => return Ok(0),
+                    }
+                }
+                let n = out.len().min(self.buf.len() - self.pos);
+                out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+                self.pos += n;
+                Ok(n)
+            }
+        }
+
+        let first =
+            r#"{"reason":"compiler-message","message":{"rendered":"warning: unused variable\n"}}"#;
+        let second = r#"{"reason":"compiler-artifact","package_id":"demo 0.1.0","filenames":["/tmp/libdemo.so"],"target":{"kind":["dylib"]}}"#;
+        let (tx, rx) = mpsc::channel();
+        let (seen_tx, seen_rx) = mpsc::channel();
+
+        let worker = std::thread::spawn(move || {
+            let mut raw = Vec::new();
+            let outputs = Outputs::stream(
+                std::io::BufReader::new(ChannelReader {
+                    rx,
+                    buf: Vec::new(),
+                    pos: 0,
+                }),
+                &mut raw,
+                |rendered| {
+                    seen_tx.send(rendered.to_owned()).unwrap();
+                },
+            )
+            .unwrap();
+            (outputs, String::from_utf8(raw).unwrap())
+        });
+
+        // Send only the first line and keep the channel open (not EOF): the rendered diagnostic
+        // must arrive before the second line or EOF.
+        tx.send(format!("{first}\n").into_bytes()).unwrap();
+        assert_eq!(
+            seen_rx
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap(),
+            "warning: unused variable\n"
+        );
+        tx.send(format!("{second}\n").into_bytes()).unwrap();
+        drop(tx);
+
+        let (outputs, raw) = worker.join().unwrap();
+        assert_eq!(raw, format!("{first}\n{second}\n"));
+        assert_eq!(outputs.errors, vec!["warning: unused variable\n"]);
+        assert_eq!(outputs.libraries.len(), 1);
     }
 }

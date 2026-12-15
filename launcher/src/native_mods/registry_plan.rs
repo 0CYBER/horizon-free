@@ -136,29 +136,38 @@ impl Plan {
         rust: &crate::rust_toolchain::Toolchain,
         directory: &Path,
         patches: &toml::Table,
+        verbose: bool,
     ) -> Result<(), String> {
         // Resolve the validated mod workspace with its actual aliases, features
         // and defaults, rather than reconstructing package-only fetch roots.
         apply_patches(directory, patches)?;
-        self.resolve_and_fetch(directory, |subcommand| {
-            super::cargo(rust, directory, subcommand)
-        })
+        self.resolve_and_fetch(
+            directory,
+            |subcommand| super::cargo(rust, directory, subcommand),
+            verbose,
+        )
     }
 
     fn resolve_and_fetch(
         &self,
         directory: &Path,
         mut cargo: impl FnMut(&str) -> std::process::Command,
+        verbose: bool,
     ) -> Result<(), String> {
         let mut index = cargo("update");
         index.arg("--workspace");
-        super::run(index, "Checking the pinned registry index", |_| {})
+        super::run_verbose(index, "Checking the pinned registry index", verbose, |_| {})
             .map_err(|error| self.explain_resolution(error))?;
         let pins = RegistryLock::parse(&super::read_lock(directory)?)?;
         self.check(&pins)?;
         let mut fetch = cargo("fetch");
         fetch.arg("--locked");
-        super::run(fetch, "Downloading the mods' pinned crates", |_| {})
+        super::run_verbose(
+            fetch,
+            "Downloading the mods' pinned crates",
+            verbose,
+            |_| {},
+        )
     }
 }
 
@@ -404,7 +413,10 @@ mod tests {
     }
     #[test]
     fn sdk_partial_graph_accepts_inactive_edges_but_refuses_new_registry_edges() {
-        let original = format!("version=4\n[[package]]\nname='game'\nversion='1.0.0'\ndependencies=['log']\n[[package]]\nname='log'\nversion='0.4.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\n", "a".repeat(64));
+        let original = format!(
+            "version=4\n[[package]]\nname='game'\nversion='1.0.0'\ndependencies=['log']\n[[package]]\nname='log'\nversion='0.4.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\n",
+            "a".repeat(64)
+        );
         let plan = Plan::read(&original, &[], &[]).unwrap();
         let narrower = original.replace("dependencies=['log']", "dependencies=[]");
         plan.allowed
@@ -449,14 +461,28 @@ mod tests {
             std::fs::create_dir_all(root.join(path)).unwrap();
         }
         for (path, text) in [
-            ("Cargo.toml", "[package]\nname='fixture'\nversion='1.0.0'\n[workspace]\n[dependencies]\nallocator='1'\n"),
+            (
+                "Cargo.toml",
+                "[package]\nname='fixture'\nversion='1.0.0'\n[workspace]\n[dependencies]\nallocator='1'\n",
+            ),
             ("src/lib.rs", ""),
-            ("vendor/allocator/Cargo.toml", "[package]\nname='allocator'\nversion='1.0.0'\n[dependencies]\nallocator-sys='0.1'\n"),
+            (
+                "vendor/allocator/Cargo.toml",
+                "[package]\nname='allocator'\nversion='1.0.0'\n[dependencies]\nallocator-sys='0.1'\n",
+            ),
             ("vendor/allocator/src/lib.rs", ""),
-            ("sdk/allocator-sys/Cargo.toml", "[package]\nname='allocator-sys'\nversion='0.1.49'\n"),
+            (
+                "sdk/allocator-sys/Cargo.toml",
+                "[package]\nname='allocator-sys'\nversion='0.1.49'\n",
+            ),
             ("sdk/allocator-sys/src/lib.rs", ""),
-            (".cargo/config.toml", "[source.crates-io]\nreplace-with='fixture'\n[source.fixture]\ndirectory='vendor'\n"),
-        ] { std::fs::write(root.join(path), text).unwrap(); }
+            (
+                ".cargo/config.toml",
+                "[source.crates-io]\nreplace-with='fixture'\n[source.fixture]\ndirectory='vendor'\n",
+            ),
+        ] {
+            std::fs::write(root.join(path), text).unwrap();
+        }
         std::fs::write(
             root.join("vendor/allocator/.cargo-checksum.json"),
             format!(r#"{{"package":"{}","files":{{}}}}"#, "a".repeat(64)),
@@ -480,7 +506,10 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         let text = std::fs::read_to_string(root.join("Cargo.lock")).unwrap();
-        let game = format!("version=4\n[[package]]\nname='allocator'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\ndependencies=['allocator-sys']\n[[package]]\nname='allocator-sys'\nversion='0.1.49'\n", "a".repeat(64));
+        let game = format!(
+            "version=4\n[[package]]\nname='allocator'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\ndependencies=['allocator-sys']\n[[package]]\nname='allocator-sys'\nversion='0.1.49'\n",
+            "a".repeat(64)
+        );
         RegistryLock::parse(&game)
             .unwrap()
             .check_resolution(
@@ -499,14 +528,28 @@ mod tests {
             std::fs::create_dir_all(root.join(path)).unwrap();
         }
         for (path, text) in [
-            ("Cargo.toml", "[package]\nname='fixture'\nversion='1.0.0'\n[workspace]\n[dependencies]\nmod-parent='1'\n"),
+            (
+                "Cargo.toml",
+                "[package]\nname='fixture'\nversion='1.0.0'\n[workspace]\n[dependencies]\nmod-parent='1'\n",
+            ),
             ("src/lib.rs", ""),
-            ("vendor/mod-parent/Cargo.toml", "[package]\nname='mod-parent'\nversion='1.0.0'\n[dependencies]\nnaga='30'\n"),
+            (
+                "vendor/mod-parent/Cargo.toml",
+                "[package]\nname='mod-parent'\nversion='1.0.0'\n[dependencies]\nnaga='30'\n",
+            ),
             ("vendor/mod-parent/src/lib.rs", ""),
-            ("sdk/naga/Cargo.toml", "[package]\nname='naga'\nversion='30.0.1'\n"),
+            (
+                "sdk/naga/Cargo.toml",
+                "[package]\nname='naga'\nversion='30.0.1'\n",
+            ),
             ("sdk/naga/src/lib.rs", ""),
-            (".cargo/config.toml", "[source.crates-io]\nreplace-with='fixture'\n[source.fixture]\ndirectory='vendor'\n"),
-        ] { std::fs::write(root.join(path), text).unwrap(); }
+            (
+                ".cargo/config.toml",
+                "[source.crates-io]\nreplace-with='fixture'\n[source.fixture]\ndirectory='vendor'\n",
+            ),
+        ] {
+            std::fs::write(root.join(path), text).unwrap();
+        }
         std::fs::write(
             root.join("vendor/mod-parent/.cargo-checksum.json"),
             format!(r#"{{"package":"{}","files":{{}}}}"#, "a".repeat(64)),
@@ -584,7 +627,9 @@ mod tests {
             .allowed
             .check_resolution(&pins, &RegistryLock::default())
             .is_err());
-        println!("ORIGINAL MOD LOCK:\n{mod_lock}\nSDK PATCHED RESOLUTION:\n{text}\nOLD CHECK REFUSAL: {before}\nAUTHORIZED CHECK: accepted");
+        println!(
+            "ORIGINAL MOD LOCK:\n{mod_lock}\nSDK PATCHED RESOLUTION:\n{text}\nOLD CHECK REFUSAL: {before}\nAUTHORIZED CHECK: accepted"
+        );
         assert!(!root.join("target").exists());
     }
 
@@ -751,10 +796,14 @@ mod tests {
             "{}",
             String::from_utf8_lossy(&generated.stderr)
         );
-        let game = format!("{}\n[[package]]\nname='outside-closure'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\n", std::fs::read_to_string(root.join("Cargo.lock")).unwrap(), "b".repeat(64));
+        let game = format!(
+            "{}\n[[package]]\nname='outside-closure'\nversion='1.0.0'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='{}'\n",
+            std::fs::read_to_string(root.join("Cargo.lock")).unwrap(),
+            "b".repeat(64)
+        );
         std::fs::write(root.join("Cargo.lock"), &game).unwrap();
         let plan = Plan::read(&game, &[], &[]).unwrap();
-        plan.resolve_and_fetch(root, cargo).unwrap();
+        plan.resolve_and_fetch(root, cargo, false).unwrap();
         let lock = RegistryLock::parse(&std::fs::read_to_string(root.join("Cargo.lock")).unwrap())
             .unwrap();
         assert!(lock.packages.keys().any(|id| id.name == "feature-only"));
@@ -793,7 +842,13 @@ mod tests {
         let game = "version=4\npackage=[]\n";
         let missing = Plan::read(game, &projects, &wanted).err().unwrap();
         assert!(missing.contains("Cargo.lock"), "{missing}");
-        for (text, expected) in [("version=4", "missing packages"), ("version=4\n[[package]]\nname='itoa'\nversion='1.0.18'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='bad'\n", "checksum")] {
+        for (text, expected) in [
+            ("version=4", "missing packages"),
+            (
+                "version=4\n[[package]]\nname='itoa'\nversion='1.0.18'\nsource='registry+https://github.com/rust-lang/crates.io-index'\nchecksum='bad'\n",
+                "checksum",
+            ),
+        ] {
             std::fs::write(dir.path().join("Cargo.lock"), text).unwrap();
             let error = Plan::read(game, &projects, &wanted).err().unwrap();
             assert!(error.contains(expected), "{error}");
