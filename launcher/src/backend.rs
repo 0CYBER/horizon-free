@@ -63,6 +63,7 @@ pub mod api_fallback;
 mod look_settings;
 mod play_log;
 mod play_step_log;
+mod process_output;
 mod release_assets;
 mod release_notes;
 pub use play_step_log::{format_play_duration, play_step, PlayStepFailure, PlayStepTimer};
@@ -5129,7 +5130,6 @@ pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String>
     let direct = job == Job::Client && crate::refusals::runs_horizon_directly(&cmd);
     let mut child = play_log::spawn(&mut cmd)?;
     let stdin = child.stdin.take();
-    let mut readers = Vec::new();
     let out = child
         .stdout
         .take()
@@ -5138,46 +5138,14 @@ pub fn spawn(job: Job, cmd: Command, tx: Sender<Msg>) -> Result<Running, String>
         .stderr
         .take()
         .map(|o| Box::new(o) as Box<dyn Read + Send>);
-    for stream in [out, err].into_iter().flatten() {
-        let tx = tx.clone();
-        readers.push(std::thread::spawn(move || {
-            for line in crate::process::output_lines(stream) {
-                let _ = tx.send(Msg::Line(job, line));
-            }
-        }));
-    }
+    let streams: Vec<Box<dyn Read + Send>> = [out, err].into_iter().flatten().collect();
     let child = Arc::new(Mutex::new(child));
-    let waited = child.clone();
     let leases_refused = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let refused = leases_refused.clone();
-    std::thread::spawn(move || {
-        for r in readers {
-            let _ = r.join();
-        }
-        let status = loop {
-            if let Some(s) = waited
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .try_wait()
-                .transpose()
-            {
-                break s;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        };
-        let result = match status {
-            Ok(s) if s.success() => Ok(()),
-            Ok(s) => {
-                let exit = crate::refusals::exit_error(direct, s);
-                // Ordered before the send: the window reads it when the exit arrives.
-                refused.store(exit.leases_refused, std::sync::atomic::Ordering::SeqCst);
-                Err(exit.text)
-            }
-            Err(e) => Err(e.to_string()),
-        };
-        drop(runtime);
-        let _ = tx.send(Msg::Exit(job, result));
-    });
+    process_output::monitor_process(
+        child.clone(),
+        streams,
+        process_output::MonitorConfig::new(job, direct, leases_refused.clone(), Some(runtime), tx),
+    );
     Ok(Running {
         child,
         stdin,
