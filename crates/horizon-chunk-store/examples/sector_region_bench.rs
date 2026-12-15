@@ -439,7 +439,7 @@ fn run() -> io::Result<String> {
     for _ in 0..loads.max(1) {
         let started = Instant::now();
         let handle = vfs.open(&path, false)?;
-        let loaded = Region::load(0, 0, handle, flush, &abandoned, false)?;
+        let loaded = Region::load(0, 0, handle, flush, &abandoned, false, false)?;
         load_elapsed += started.elapsed();
         black_box(&loaded);
     }
