@@ -39,9 +39,11 @@ const RETRY: Duration = if cfg!(test) {
 };
 /// How long a client may take to answanswer StartConfiguration.
 const ACK_WAIT: Duration = Duration::from_secs(10);
-/// How long one packet may take to reach the client. The socket's write timeout is per `write`, so a client
-/// that drains a few bytes at a time would otherwise keep a send (and the writer lock) going for minutes.
-const SEND_DEADLINE: Duration = Duration::from_secs(10);
+/// How long one packet may take to reach the client after login (matching Minecraft's 30 s
+/// keep-alive timeout). Applied both as the client socket's per-`write` timeout and as the
+/// whole-send deadline enforced by [`Session::cut_slow_send`], so a client that drains a few
+/// bytes at a time still cannot keep a send (and the writer lock) going for minutes.
+const SEND_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The client's writer, which notes when a send began: the keep-alive thread can then cut a send that
 /// takes too long without waiting for the writer's lock.
@@ -55,6 +57,25 @@ impl ClientWriter {
         *self.since.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
         let sent = self.inner.send(body);
         *self.since.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        sent
+    }
+
+    /// Sends a proxy control packet (`StartConfiguration`, `Disconnect`) with a shorter socket
+    /// write timeout so a stalled client cannot delay holds or disconnects for `SEND_DEADLINE`,
+    /// restoring `restore` if the connection stays open.
+    fn send_bounded(
+        &mut self,
+        body: &[u8],
+        timeout: Duration,
+        restore: Option<Duration>,
+    ) -> Result<(), super::wire::Error> {
+        let _ = self.inner.set_write_timeout(Some(timeout));
+        let sent = self.send(body);
+        if sent.is_ok()
+            && let Some(restore) = restore
+        {
+            let _ = self.inner.set_write_timeout(Some(restore));
+        }
         sent
     }
 }
@@ -143,10 +164,11 @@ pub(super) fn run(
     if finish_login(inner, &mut client, &who).is_err() {
         return;
     }
-    // The client acknowledged login. The relay now has its own silence timeout.
+    // The client acknowledged login. The relay now has its own silence and send timeouts.
     drop(deadline);
     let (client_reader, client_writer) = client.split();
     let _ = client_reader.set_read_timeout(Some(SILENCE));
+    let _ = client_writer.set_write_timeout(Some(SEND_DEADLINE));
     let Ok(client_closer) = client_reader.closer() else {
         return;
     };
@@ -257,16 +279,46 @@ impl Session {
         self.client.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    pub(super) fn needs_hold_game(&self, engine: u64) -> bool {
+        let st = self.lock();
+        !st.held && !st.ended && st.engine_generation == Some(engine)
+    }
+
+    pub(super) fn is_ended(&self) -> bool {
+        self.lock().ended
+    }
+
+    /// Ends the session and shuts down the client socket even if it was already marked ended
+    /// (for example while a disconnect write is in progress), unblocking any stalled writer.
+    pub(super) fn force_close(&self) {
+        self.end();
+        self.client_closer.close();
+    }
+
     /// Ends the session: both connections close, whoever waits is woken.
-    pub fn end(&self) {
+    /// Returns whether this call ended the session (`false` when it had already ended).
+    pub fn end(&self) -> bool {
         let game = {
             let mut st = self.lock();
             let Some(game) = Self::mark_ended(&mut st) else {
-                return;
+                return false;
             };
             game
         };
         self.close_ended(game);
+        true
+    }
+
+    fn end_on_send_error(&self, context: &str, err: &super::wire::Error) {
+        if self.end() {
+            self.inner.note(
+                "WARN",
+                &format!(
+                    "Closing {}'s proxy connection: failed to write {context} to client ({err})",
+                    self.name
+                ),
+            );
+        }
     }
 
     fn mark_ended(st: &mut State) -> Option<Option<Closer>> {
@@ -397,14 +449,16 @@ impl Session {
                 drop(client);
                 return self.game_lost(generation);
             }
-            if client.send(&body(id, &payload)).is_err() {
+            if let Err(err) = client.send(&body(id, &payload)) {
                 drop(replaying);
                 drop(client);
-                return self.end();
+                self.end_on_send_error("packet", &err);
+                return;
             }
             drop(client);
             if is_disconnect(phase, id) {
-                return self.end();
+                self.end();
+                return;
             }
             if let Some(game) = replaying.as_mut() {
                 // The new game has no chat session for the player yet: the one the client made.
@@ -480,12 +534,15 @@ impl Session {
                 (game, start.then_some(client))
             };
             if let Some(mut client) = start
-                && client
-                    .send(&body(ids::play::clientbound::START_CONFIGURATION, &[]))
-                    .is_err()
+                && let Err(err) = client.send_bounded(
+                    &body(ids::play::clientbound::START_CONFIGURATION, &[]),
+                    super::CLIENT_WRITE_TIMEOUT,
+                    Some(SEND_DEADLINE),
+                )
             {
                 drop(client);
-                return self.end();
+                self.end_on_send_error("StartConfiguration", &err);
+                return;
             }
             if let Some(game) = game {
                 // A failure is the game going away; its reader hears of it.
@@ -538,15 +595,18 @@ impl Session {
             }
             drop(st);
             if send
-                && client
-                    .send(&body(ids::play::clientbound::START_CONFIGURATION, &[]))
-                    .is_err()
+                && let Err(err) = client.send_bounded(
+                    &body(ids::play::clientbound::START_CONFIGURATION, &[]),
+                    super::CLIENT_WRITE_TIMEOUT,
+                    Some(SEND_DEADLINE),
+                )
             {
                 drop(client);
                 if let Some(game) = old {
                     game.close();
                 }
-                return self.end();
+                self.end_on_send_error("StartConfiguration", &err);
+                return;
             }
             old
         };
@@ -730,12 +790,9 @@ impl Session {
         };
         let mut w = Writer::new();
         w.i64(id);
-        if client
-            .send(&body(ids::configuration::clientbound::KEEP_ALIVE, &w.data))
-            .is_err()
-        {
+        if let Err(err) = client.send(&body(ids::configuration::clientbound::KEEP_ALIVE, &w.data)) {
             drop(client);
-            self.end();
+            self.end_on_send_error("keep-alive", &err);
         }
     }
 
@@ -775,12 +832,25 @@ impl Session {
 
     fn cut_slow_send(&self, now: Instant, limit: Duration) {
         let since = *self.sending.lock().unwrap_or_else(|e| e.into_inner());
-        if since.is_some_and(|since| now.duration_since(since) > limit) {
-            // Close the socket first and on its own: the session may already be marked ended (a
-            // disconnect in progress), and `end` then returns before it closes anything. Closing
-            // frees the stalled write, and with it the locks the send holds.
+        if let Some(since) = since
+            && let Some(elapsed) = now.checked_duration_since(since)
+            && elapsed > limit
+        {
+            // Mark ended first so a woken writer sees the session is already closed, then close
+            // the socket on its own too: the session may already be marked ended (a disconnect in
+            // progress), and `end` then returns before closing anything. Closing frees the stalled
+            // write, and with it the locks the send holds.
+            if self.end() {
+                self.inner.note(
+                    "WARN",
+                    &format!(
+                        "Closing {}'s proxy connection: client send stalled for {:.1}s (limit {limit:?})",
+                        self.name,
+                        elapsed.as_secs_f64(),
+                    ),
+                );
+            }
             self.client_closer.close();
-            self.end();
         }
     }
 
@@ -824,7 +894,7 @@ impl Session {
         };
         let mut w = Writer::new();
         w.nbt(reason);
-        let _ = client.send(&body(id, &w.data));
+        let _ = client.send_bounded(&body(id, &w.data), super::CLIENT_WRITE_TIMEOUT, None);
         drop(client);
         self.close_ended(game);
         true
@@ -1021,7 +1091,7 @@ mod tests {
     }
 
     /// Cuts the stalled send of `sent` and returns how long it took to fail, given what the socket's own
-    /// write timeout (2 s) would take.
+    /// write timeout (`SEND_DEADLINE`) would take.
     fn cut_and_time(
         session: &Arc<Session>,
         sent: thread::JoinHandle<Result<(), super::super::wire::Error>>,
@@ -1071,11 +1141,25 @@ mod tests {
 
     #[test]
     fn a_stalled_disconnect_is_cut_though_the_session_is_already_marked_ended() {
-        use super::super::join_tests::{FakeGame, join, proxy_for, temp_dir};
+        use super::super::join_tests::{FakeGame, free_port, join, temp_dir};
         let dir = temp_dir("slow-disconnect");
         let secret = super::super::secret(&dir).unwrap();
         let game = FakeGame::start(&secret);
-        let (proxy, port) = proxy_for(&game, &dir);
+        let logs = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let captured = logs.clone();
+        let mut config = horizon_server_launch::config::Config::default();
+        config.server.online_mode = false;
+        config.server.bind = "127.0.0.1".into();
+        config.server.port = free_port();
+        config.proxy.game_port = game.port;
+        let port = config.server.port;
+        let proxy = super::super::start(&dir, &config, move |level, line| {
+            captured
+                .lock()
+                .unwrap()
+                .push((level.to_owned(), line.to_owned()));
+        })
+        .unwrap();
         proxy.game_up();
         let client = join(port, "Stall", &[]);
         let session = session_named(&proxy, "Stall");
@@ -1084,7 +1168,265 @@ mod tests {
         let sent = send_until_stalled(&session);
         let took = cut_and_time(&session, sent);
         assert!(took < Duration::from_millis(1500), "cut after {took:?}");
+        let entries = logs.lock().unwrap();
+        assert!(
+            !entries
+                .iter()
+                .any(|(level, line)| level == "WARN" && line.contains("client send stalled")),
+            "already-ended session should not log slow-send WARN: {entries:?}"
+        );
         drop(client);
+        game.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_login_raises_client_write_timeout_above_pre_login_limit() {
+        use super::super::join_tests::{FakeGame, join, proxy_for, temp_dir};
+        let dir = temp_dir("post-login-write-timeout");
+        let secret = super::super::secret(&dir).unwrap();
+        let game = FakeGame::start(&secret);
+        let (proxy, port) = proxy_for(&game, &dir);
+        proxy.game_up();
+        let client = join(port, "Steve", &[]);
+        let session = session_named(&proxy, "Steve");
+        let timeout = session
+            .client()
+            .inner
+            .write_timeout()
+            .unwrap()
+            .expect("post-login client write timeout should be set");
+        assert!(
+            timeout > super::super::CLIENT_WRITE_TIMEOUT,
+            "expected post-login write timeout > {:?}, got {timeout:?}",
+            super::super::CLIENT_WRITE_TIMEOUT
+        );
+        assert!(
+            timeout >= SEND_DEADLINE,
+            "expected post-login write timeout >= {SEND_DEADLINE:?}, got {timeout:?}"
+        );
+        drop(client);
+        game.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn slow_send_cut_logs_warn_without_raw_ip() {
+        use super::super::join_tests::{FakeGame, free_port, join, temp_dir};
+        let dir = temp_dir("slow-send-warn");
+        let secret = super::super::secret(&dir).unwrap();
+        let game = FakeGame::start(&secret);
+        let logs = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let captured = logs.clone();
+        let mut config = horizon_server_launch::config::Config::default();
+        config.server.online_mode = false;
+        config.server.bind = "127.0.0.1".into();
+        config.server.port = free_port();
+        config.proxy.game_port = game.port;
+        let port = config.server.port;
+        let proxy = super::super::start(&dir, &config, move |level, line| {
+            captured
+                .lock()
+                .unwrap()
+                .push((level.to_owned(), line.to_owned()));
+        })
+        .unwrap();
+        proxy.game_up();
+        let client = join(port, "Drip", &[]);
+        let session = session_named(&proxy, "Drip");
+        let sent = send_until_stalled(&session);
+        let took = cut_and_time(&session, sent);
+        assert!(took < Duration::from_millis(1500), "cut after {took:?}");
+        let entries = logs.lock().unwrap();
+        let warns: Vec<&str> = entries
+            .iter()
+            .filter(|(level, _)| level == "WARN")
+            .map(|(_, line)| line.as_str())
+            .collect();
+        assert!(
+            warns
+                .iter()
+                .any(|line| line.contains("Drip") && line.contains("client send stalled")),
+            "expected slow-send WARN log, got {warns:?}"
+        );
+        assert!(
+            warns.iter().all(|line| !line.contains("127.0.0.1")),
+            "WARN log should not leak raw IP: {warns:?}"
+        );
+        drop(client);
+        game.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn client_write_failure_in_read_game_logs_warn() {
+        use super::super::join_tests::{ECHO, FakeGame, free_port, join, temp_dir};
+        let dir = temp_dir("read-game-write-warn");
+        let secret = super::super::secret(&dir).unwrap();
+        let game = FakeGame::start(&secret);
+        let (warn_tx, warn_rx) = std::sync::mpsc::channel::<String>();
+        let warn_tx = Mutex::new(warn_tx);
+        let mut config = horizon_server_launch::config::Config::default();
+        config.server.online_mode = false;
+        config.server.bind = "127.0.0.1".into();
+        config.server.port = free_port();
+        config.proxy.game_port = game.port;
+        let port = config.server.port;
+        let proxy = super::super::start(&dir, &config, move |level, line| {
+            if level == "WARN" {
+                let _ = warn_tx.lock().unwrap().send(line.to_owned());
+            }
+        })
+        .unwrap();
+        proxy.game_up();
+        let mut client = join(port, "Lag", &[]);
+        let session = session_named(&proxy, "Lag");
+        // Swap the session's client writer for a detached one while keeping the client's TCP
+        // socket open: `read_client` stays alive to forward one small ECHO packet, and `read_game`
+        // hits a deterministic client write failure immediately without flooding loopback.
+        let dummy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dummy_stream = std::net::TcpStream::connect(dummy.local_addr().unwrap()).unwrap();
+        let (_, _, broken_writer) = Connection::from_stream(dummy_stream).unwrap().detach();
+        session.client().inner = broken_writer;
+        client.send(&body(ECHO, b"ping")).unwrap();
+        let line = warn_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("expected read_game write-failure WARN log");
+        assert!(
+            line.contains("Lag") && line.contains("failed to write packet to client"),
+            "unexpected WARN log: {line:?}"
+        );
+        assert!(
+            !line.contains("127.0.0.1"),
+            "WARN log should not leak raw IP: {line:?}"
+        );
+        assert!(session.lock().ended);
+        drop(client);
+        game.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Fills `session`'s TCP send buffer with random bytes using a short temporary write timeout,
+    /// then restores `SEND_DEADLINE` so the next write is guaranteed to block on a full socket.
+    fn fill_send_buffer(session: &Arc<Session>) {
+        use super::super::join_tests::ECHOED;
+        let mut x = 1u32;
+        let payload: Vec<u8> = (0..256 * 1024)
+            .map(|_| {
+                x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (x >> 24) as u8
+            })
+            .collect();
+        let mut client = session.client();
+        client
+            .inner
+            .set_write_timeout(Some(Duration::from_millis(10)))
+            .unwrap();
+        let big = body(ECHOED, &payload);
+        for _ in 0..2_000 {
+            if client.inner.send(&big).is_err() {
+                break;
+            }
+        }
+        let small = body(ECHOED, &[1; 32]);
+        for _ in 0..1_024 {
+            if client.inner.send(&small).is_err() {
+                break;
+            }
+        }
+        client.inner.set_write_timeout(Some(SEND_DEADLINE)).unwrap();
+    }
+
+    #[test]
+    fn disconnect_if_does_not_stall_for_post_login_timeout_when_client_stops_reading() {
+        use super::super::join_tests::{FakeGame, join, proxy_for, temp_dir};
+        let dir = temp_dir("disconnect-bounded-timeout");
+        let secret = super::super::secret(&dir).unwrap();
+        let game = FakeGame::start(&secret);
+        let (proxy, port) = proxy_for(&game, &dir);
+        proxy.game_up();
+        let client = join(port, "Stalled", &[]);
+        let session = session_named(&proxy, "Stalled");
+        fill_send_buffer(&session);
+        let reason = translated("horizon.proxy.stopped", "The server was stopped");
+        let started = Instant::now();
+        session.disconnect(&reason);
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(6),
+            "disconnect stalled for {elapsed:?} (expected <= {:?} bounded write)",
+            super::super::CLIENT_WRITE_TIMEOUT
+        );
+        assert_eq!(
+            session.client().inner.write_timeout().unwrap(),
+            Some(super::super::CLIENT_WRITE_TIMEOUT)
+        );
+        assert!(session.lock().ended);
+        drop(client);
+        game.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stopping_and_release_all_do_not_stall_behind_a_blocked_client_writer() {
+        use super::super::join_tests::{FakeGame, join, proxy_for, temp_dir};
+        let dir = temp_dir("stopping-release-bounded");
+        let secret = super::super::secret(&dir).unwrap();
+        let game = FakeGame::start(&secret);
+        let (proxy, port) = proxy_for(&game, &dir);
+        proxy.game_up();
+        let stalled_client = join(port, "Stalled", &[]);
+        let mut healthy_client = join(port, "Healthy", &[]);
+        healthy_client
+            .reader
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let stalled = session_named(&proxy, "Stalled");
+        let healthy = session_named(&proxy, "Healthy");
+        // Occupy `Stalled`'s writer lock in a 30s-timeout send to simulate `read_game` mid-write.
+        let sent = send_until_stalled(&stalled);
+        let wait_stall = Instant::now();
+        while !stalled.sending_longer_than(Duration::from_millis(100)) {
+            assert!(
+                wait_stall.elapsed() < Duration::from_secs(30),
+                "stalled send never blocked"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+
+        let stop_started = Instant::now();
+        proxy.game_stopping();
+        let stop_elapsed = stop_started.elapsed();
+        assert!(
+            stop_elapsed < Duration::from_secs(6),
+            "game_stopping stalled for {stop_elapsed:?}"
+        );
+        assert_eq!(
+            healthy_client.recv().unwrap().0,
+            ids::play::clientbound::START_CONFIGURATION
+        );
+        assert_eq!(
+            healthy.client().inner.write_timeout().unwrap(),
+            Some(SEND_DEADLINE)
+        );
+
+        let release_started = Instant::now();
+        proxy.game_exited(true);
+        let release_elapsed = release_started.elapsed();
+        assert!(
+            release_elapsed < Duration::from_secs(6),
+            "game_exited(true) stalled for {release_elapsed:?}"
+        );
+        assert_eq!(
+            healthy_client.recv().unwrap().0,
+            ids::configuration::clientbound::DISCONNECT
+        );
+        assert!(stalled.lock().ended);
+        assert!(sent.join().unwrap().is_err());
+        drop(stalled_client);
+        drop(healthy_client);
+        game.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn translated_payload(key: &str) -> Vec<u8> {

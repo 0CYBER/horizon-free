@@ -48,6 +48,18 @@ impl Stream {
             Self::Detached => Ok(()),
         }
     }
+    fn set_write_timeout(&self, timeout: Option<Duration>) -> std::io::Result<()> {
+        match self {
+            Self::Tcp(s) => s.set_write_timeout(timeout),
+            Self::Memory(_) | Self::Detached => Ok(()),
+        }
+    }
+    fn write_timeout(&self) -> std::io::Result<Option<Duration>> {
+        match self {
+            Self::Tcp(s) => s.write_timeout(),
+            Self::Memory(_) | Self::Detached => Ok(None),
+        }
+    }
     fn shutdown(&self) {
         match self {
             Self::Tcp(s) => {
@@ -864,6 +876,12 @@ impl ConnWriter {
         self.counters
             .bytes_out
             .fetch_add((out.len() - at) as i64, Ordering::Relaxed);
+    }
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> Result<()> {
+        Ok(self.stream.set_write_timeout(timeout)?)
+    }
+    pub fn write_timeout(&self) -> Result<Option<Duration>> {
+        Ok(self.stream.write_timeout()?)
     }
     pub fn shutdown(&self) {
         self.stream.shutdown();
