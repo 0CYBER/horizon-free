@@ -317,6 +317,13 @@ pub fn clientbound(
             }
             strip_id(p.encode())
         }
+        (State::Play, cb::BLOCK_EVENT) => {
+            let mut p = decode_play(ids, id, payload)?;
+            if let play::Clientbound::BlockEvent(e) = &mut p {
+                e.block = ids.block.up(e.block).unwrap_or(0);
+            }
+            strip_id(p.encode())
+        }
         (State::Play, cb::SECTION_BLOCKS_UPDATE) => {
             let mut p = decode_play(ids, id, payload)?;
             if let play::Clientbound::SectionBlocksUpdate(s) = &mut p {
@@ -2786,6 +2793,33 @@ mod tests {
         assert_eq!(id, packet_ids::play::clientbound::AWARD_STATS);
         let stats = play::StatList::read(&mut Reader::new(&body.unwrap())).unwrap();
         assert_eq!(stats, vec![(1, 1013, 3), (8, 71, 5)]);
+    }
+
+    #[test]
+    fn a_block_event_takes_the_pinned_block_id_through_translate() {
+        let session = Session::new(ServerVersion::V1_21_8);
+        // 1.21.8 numbers bamboo_planks 23 (24 pinned).
+        let packet = play::Clientbound::BlockEvent(play::BlockEvent {
+            pos: [1, 2, 3],
+            b0: 4,
+            b1: 5,
+            block: 23,
+        });
+        let body = strip_id(packet.encode());
+        let (id, body) = clientbound(
+            &session,
+            State::Play,
+            packet_ids::play::clientbound::BLOCK_EVENT,
+            &body,
+        )
+        .unwrap()
+        .unwrap();
+        let p = play::Clientbound::decode(id, &body.unwrap()).unwrap();
+        let play::Clientbound::BlockEvent(e) = p else {
+            panic!("{p:?}");
+        };
+        assert_eq!(e.block, 24);
+        assert_eq!((e.pos, e.b0, e.b1), ([1, 2, 3], 4, 5));
     }
 
     #[test]
