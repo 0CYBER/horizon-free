@@ -220,7 +220,7 @@ impl ParticleCullingMode {
 pub enum PresentMode {
     /// Vanilla's choice: Fifo with VSync on, else the first of Immediate,
     /// Mailbox and Fifo the surface supports. The other modes apply only
-    /// with VSync off: VSync on always presents with Fifo.
+    /// with VSync off: VSync on presents with Fifo first.
     #[default]
     Auto,
     Fifo,

@@ -101,12 +101,23 @@ impl Compositor {
             );
         }
         let max = device.limits().max_texture_dimension_2d;
+        // Fifo where offered, else the first mode the surface offers: a
+        // forced Fifo it does not offer fails the configure (#21436).
+        let present_mode = [
+            wgpu::PresentMode::Fifo,
+            wgpu::PresentMode::Mailbox,
+            wgpu::PresentMode::Immediate,
+        ]
+        .into_iter()
+        .find(|mode| caps.present_modes.contains(mode))
+        .or_else(|| caps.present_modes.first().copied())
+        .unwrap_or(wgpu::PresentMode::Fifo);
         let config = wgpu::SurfaceConfiguration {
             usage,
             format,
             width: size[0].clamp(1, max),
             height: size[1].clamp(1, max),
-            present_mode: wgpu::PresentMode::Fifo,
+            present_mode,
             desired_maximum_frame_latency: 2,
             alpha_mode: wgpu::CompositeAlphaMode::Opaque,
             view_formats: vec![],
@@ -124,12 +135,39 @@ impl Compositor {
         })
     }
 
-    /// Vsync on: presents wait for the display. Off: they don't (Mailbox, else Immediate).
+    /// Whether presenting here waits for the display: the effective mode
+    /// is Fifo. A requested VSync that fell back to Mailbox or Immediate
+    /// on a surface offering no Fifo does not pace, and the caller keeps
+    /// its software limiter instead of crediting the display (#21436).
+    pub fn waits_for_display(&self) -> bool {
+        self.config.present_mode == wgpu::PresentMode::Fifo
+    }
+
+    /// Vsync on: presents wait for the display (Fifo first, then Mailbox).
+    /// Off: they don't (Mailbox, else Immediate). A mode the surface does
+    /// not offer is never forced: with none of them offered the current
+    /// mode stays (#21436).
     pub fn set_vsync(&mut self, vsync: bool) {
-        let mode = [wgpu::PresentMode::Mailbox, wgpu::PresentMode::Immediate]
-            .into_iter()
-            .find(|m| !vsync && self.present_modes.contains(m))
-            .unwrap_or(wgpu::PresentMode::Fifo);
+        let preferred: &[wgpu::PresentMode] = if vsync {
+            &[
+                wgpu::PresentMode::Fifo,
+                wgpu::PresentMode::Mailbox,
+                wgpu::PresentMode::Immediate,
+            ]
+        } else {
+            &[
+                wgpu::PresentMode::Mailbox,
+                wgpu::PresentMode::Immediate,
+                wgpu::PresentMode::Fifo,
+            ]
+        };
+        let Some(mode) = preferred
+            .iter()
+            .copied()
+            .find(|m| self.present_modes.contains(m))
+        else {
+            return;
+        };
         if mode != self.config.present_mode {
             self.config.present_mode = mode;
             self.surface.configure(&self.device, &self.config);

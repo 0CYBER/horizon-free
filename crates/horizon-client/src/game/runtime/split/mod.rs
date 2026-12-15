@@ -581,9 +581,11 @@ impl<'a> Split<'a> {
                 .filter(|(_, v)| v.0 == k)
                 .filter_map(|(r, v)| Some((r.as_ref()?.offscreen_frame()?, v.1)))
                 .collect();
-            let waits = vsync && k == paced;
-            surface.compositor.set_vsync(waits);
-            if surface.compositor.present(&frames) && waits {
+            surface.compositor.set_vsync(vsync && k == paced);
+            // Credit the display with pacing only where presenting waits
+            // for it: a VSync that fell back to Mailbox/Immediate on a
+            // surface offering no Fifo leaves the software limiter on.
+            if surface.compositor.present(&frames) && surface.compositor.waits_for_display() {
                 let refresh = surface
                     .window
                     .current_monitor()
