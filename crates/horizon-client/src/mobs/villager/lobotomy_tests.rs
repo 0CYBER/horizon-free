@@ -132,6 +132,7 @@ fn a_rider_is_stuck_in_the_open_and_a_sleeper_is_not_in_a_cell() {
 
 fn used_librarian_offer() -> Trader {
     Trader {
+        xp: 1,
         offers: vec![MerchantOffer {
             base_cost_a: ItemCost {
                 stack: ItemStack::new("minecraft:emerald", 4),
@@ -185,10 +186,15 @@ fn a_stuck_librarian_restocks_only_at_its_own_workstation_within_reach() {
                         super::super::ProfessionState::from_id("minecraft:librarian");
                     m.extra.home = Some([x, 64, 0]);
                     m.extra.trade = Some(Box::new(used_librarian_offer()));
-                    assert!(
+                    let own_workstation = block == "minecraft:lectern";
+                    assert_eq!(
                         step(&mut m, &w, 100, &mut Vec::new()),
-                        "stuck, so the brain is skipped"
+                        own_workstation,
+                        "{block} at x {x}, day time {day_time}"
                     );
+                    if !own_workstation {
+                        restock_at_job_site(&mut m, &w, &mut Vec::new());
+                    }
                     let uses = m.extra.trade.as_ref().unwrap().offers[0].uses;
                     assert_eq!(
                         uses == 0,
@@ -208,10 +214,23 @@ fn a_released_villager_gets_its_brain_back_at_its_next_check() {
     assert!(
         with_built_test_world(
             &[],
-            |world, registry| build(world, registry, true, None, None),
+            |world, registry| {
+                build(world, registry, true, None, None);
+                world
+                    .set(
+                        1,
+                        64,
+                        0,
+                        registry.default_state("minecraft:lectern").unwrap(),
+                    )
+                    .unwrap();
+            },
             |w, types| {
                 let mut w = w.clone();
                 let mut m = villager(types, 1);
+                m.extra.profession = super::super::ProfessionState::from_id("minecraft:librarian");
+                m.extra.villager_level = 2;
+                m.extra.home = Some([1, 64, 0]);
                 w.game_time = 50;
                 assert!(step(&mut m, &w, 100, &mut Vec::new()), "walled in");
                 // It leaves the cell; the answer stands until the villager's turn (game time + 1 a multiple of 100).
@@ -279,4 +298,158 @@ fn a_villager_with_a_bed_or_a_second_cell_is_still_stuck_but_a_room_is_not() {
         .flat_map(|x| (-1..=1).map(move |z| (x, z)))
         .collect();
     assert_eq!(pocket_is_stuck(&room, &[]), Some(false));
+}
+
+#[test]
+fn unemployed_or_untraded_villager_in_cell_takes_job_while_traded_one_lobotomizes() {
+    let mut fx = villager_brain::test_world::Fixture::new();
+    fx.build_cell(0, 0);
+    fx.set(1, 64, 0, "minecraft:lectern");
+    let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+    let mut m = villager_brain::test_world::villager(1, SPOT);
+    assert!(
+        is_stuck(&m, &fx.mob_world(&[], 1, 3_000)),
+        "1x1 cell with adjacent lectern is geometrically stuck"
+    );
+
+    // Unemployed villager in a 1x1 cell must keep its brain under lobotomy and take the job.
+    let mut events = Vec::new();
+    for tick in 1..=200 {
+        let w = fx.mob_world(&[], tick, 3_000);
+        let skipped = step(&mut m, &w, 100, &mut events);
+        assert!(
+            !skipped,
+            "unemployed/untraded villager must not be lobotomized at tick {tick}"
+        );
+        let mut lr = fx.damage_level(&mut lent);
+        super::super::tick_brain(&mut m, &w, &mut lr, &mut events);
+        if m.extra.profession == super::super::ProfessionState::from_id("minecraft:librarian") {
+            break;
+        }
+    }
+    assert_eq!(
+        m.extra.profession,
+        super::super::ProfessionState::from_id("minecraft:librarian"),
+        "villager should take librarian job from adjacent lectern"
+    );
+    assert_eq!(
+        remembered_job_site(&m),
+        Some([1, 64, 0]),
+        "villager should remember its claimed job site"
+    );
+
+    // Still untraded (xp == 0 && level <= 1): stays un-lobotomized so players can re-roll trades.
+    let w = fx.mob_world(&[], 250, 3_000);
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "re-rollable untraded villager keeps its brain"
+    );
+
+    // Once trade-locked (xp > 0) with a job site and not breeding: lobotomized.
+    m.extra.trade = Some(Box::new(used_librarian_offer()));
+    assert!(
+        step(&mut m, &w, 100, &mut events),
+        "traded job-site-holding non-breeding villager in 1x1 cell gets lobotomized"
+    );
+
+    // Babies keep their brain.
+    m.extra.age = -100;
+    assert!(!step(&mut m, &w, 100, &mut events), "baby keeps its brain");
+    m.extra.age = 0;
+
+    // Employed trade-locked villager holding a potential_job_site keeps its brain.
+    villager_brain::mem(&mut m)
+        .potential_job_site
+        .set([1, 64, 0]);
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "villager with potential_job_site keeps its brain"
+    );
+    villager_brain::mem(&mut m).potential_job_site.clear();
+
+    // Employed trade-locked villager missing a job_site keeps its brain.
+    villager_brain::mem(&mut m).job_site.clear();
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "employed villager missing job_site keeps its brain"
+    );
+    villager_brain::mem(&mut m).job_site.set([1, 64, 0]);
+
+    // Able to breed (food >= 12) keeps its brain.
+    super::super::ext_mut(&mut m).food_level = 12;
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "breeding-ready villager keeps its brain"
+    );
+    super::super::ext_mut(&mut m).food_level = 0;
+
+    // Active breed_target keeps its brain.
+    villager_brain::mem(&mut m)
+        .breed_target
+        .set(super::super::super::Who::Mob(2));
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "villager with breed_target keeps its brain"
+    );
+    villager_brain::mem(&mut m).breed_target.clear();
+
+    // Back to a traded, job-site-holding, non-breeding adult -> lobotomized again.
+    assert!(
+        step(&mut m, &w, 100, &mut events),
+        "lobotomy resumes once breeding/job conditions end"
+    );
+}
+
+#[test]
+fn breaking_workstation_wakes_lobotomized_villager_immediately() {
+    let mut fx = villager_brain::test_world::Fixture::new();
+    fx.build_cell(0, 0);
+    fx.set(1, 64, 0, "minecraft:lectern");
+
+    let mut m = villager_brain::test_world::villager(1, SPOT);
+    m.extra.profession = super::super::ProfessionState::from_id("minecraft:librarian");
+    m.extra.trade = Some(Box::new(used_librarian_offer()));
+    villager_brain::init(&mut m, 1, 3_000, 1);
+    villager_brain::mem(&mut m).job_site.set([1, 64, 0]);
+
+    let mut events = Vec::new();
+    let w = fx.mob_world(&[], 50, 3_000);
+    assert!(
+        step(&mut m, &w, 100, &mut events),
+        "traded librarian with intact lectern in 1x1 cell gets lobotomized"
+    );
+
+    // Breaking the lectern must wake the villager on the very next tick, without waiting for the
+    // check_interval boundary.
+    fx.set(1, 64, 0, "minecraft:air");
+    let w = fx.mob_world(&[], 51, 3_000);
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "breaking the lectern wakes the lobotomized villager immediately"
+    );
+
+    // Replacing the lectern with a non-matching block keeps it awake.
+    fx.set(1, 64, 0, "minecraft:stone");
+    let w = fx.mob_world(&[], 52, 3_000);
+    assert!(
+        !step(&mut m, &w, 100, &mut events),
+        "non-matching block at remembered job site keeps the villager awake"
+    );
+
+    // Restoring the lectern lets it lobotomize again.
+    fx.set(1, 64, 0, "minecraft:lectern");
+    let w = fx.mob_world(&[], 53, 3_000);
+    assert!(
+        step(&mut m, &w, 100, &mut events),
+        "intact lectern allows lobotomy to resume"
+    );
+
+    // An unloaded chunk at the remembered job site must not falsely read as air and wake it.
+    villager_brain::mem(&mut m).job_site.set([1_000, 64, 0]);
+    let w = fx.mob_world(&[], 54, 3_000);
+    assert!(
+        step(&mut m, &w, 100, &mut events),
+        "unloaded job-site chunk does not wake lobotomized villager"
+    );
 }

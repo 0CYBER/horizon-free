@@ -2778,6 +2778,18 @@ pub enum MobEvent {
         partner: u32,
         child: Option<([i32; 3], Option<u32>)>,
     },
+    /// `YieldJobSite`: an unemployed villager holding `POTENTIAL_JOB_SITE` at
+    /// `pos` offers it to the first eligible nearby same-profession villager in
+    /// `candidates` (`NEAREST_LIVING_ENTITIES` order). The host verifies
+    /// reachability (`canReachPos`) for jobless candidates, clears `from`'s
+    /// walk/look/potential memories on a match, and hands `POTENTIAL_JOB_SITE`
+    /// plus walk/look targets to a jobless winner.
+    VillagerYieldJobSite {
+        from: u32,
+        pos: [i32; 3],
+        speed: f32,
+        candidates: Vec<u32>,
+    },
     /// `WorkAtComposter.useWorkstation`: a farmer at its composter makes
     /// bread and composts seeds (the game applies it to the villager's
     /// inventory and the block).

@@ -830,8 +830,9 @@ use horizon_world::poi::{PoiIdentity as Poi, PoiType};
 #[path = "villager_jobs.rs"]
 mod profession_jobs;
 
-pub use profession_jobs::poi_at;
+pub(super) use profession_jobs::poi_of_state;
 use profession_jobs::*;
+pub use profession_jobs::{apply_yield_job_site, poi_at};
 
 /// Tickets taken on a POI: by this villager's memories and by others'
 /// (counted once per search by [`others_tickets`]).
@@ -4538,6 +4539,30 @@ pub fn set_wanted_item(m: &mut Mob, at: Option<[f64; 3]>) {
 pub fn potential_job_site(m: &Mob) -> Option<[i32; 3]> {
     mem_ref(m).and_then(|mm| mm.potential_job_site.value())
 }
+/// Whether the villager holds `POTENTIAL_JOB_SITE` in its live or saved brain memories.
+pub(super) fn has_potential_job_site(m: &Mob) -> bool {
+    match mem_ref(m) {
+        Some(mm) => mm.potential_job_site.present(),
+        None => super::villager::ext(m)
+            .and_then(|e| e.saved_memories.as_deref())
+            .is_some_and(|saved| saved.potential_job_site.present()),
+    }
+}
+/// Whether the villager currently has a `BREED_TARGET` memory.
+pub(super) fn has_breed_target(m: &Mob) -> bool {
+    mem_ref(m).is_some_and(|mm| mm.breed_target.present())
+}
+/// Whether `VillagerMakeLove` is actively running in this villager's brain.
+pub(super) fn is_making_love(m: &Mob) -> bool {
+    fn running(b: &B) -> bool {
+        match b {
+            B::MakeLove { t, .. } => t.running,
+            B::Gate(g) => g.running && g.kids.iter().any(|(k, _, _)| running(k)),
+            _ => false,
+        }
+    }
+    brain(m).is_some_and(|b| b.list.iter().any(|e| running(&e.b)))
+}
 /// The memories other villagers read: the interaction target, the path's
 /// nodes (while it is not done), whether a golem was seen lately and the
 /// last sleep.
@@ -4807,3 +4832,6 @@ mod trades_tests;
 
 #[cfg(test)]
 mod reputation_witness_tests;
+
+#[cfg(test)]
+pub(super) mod test_world;

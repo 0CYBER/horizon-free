@@ -6,7 +6,7 @@ pub fn poi_at(w: &MobWorld, x: i32, y: i32, z: i32) -> Option<Poi> {
 }
 /// Cache only vanilla classification. Mod additions are process-wide and replaced
 /// on reload, so every live resource set consults the current extension table.
-pub(super) fn poi_of_state(
+pub(in crate::mobs) fn poi_of_state(
     w: &MobWorld,
     state: horizon_world::registry::BlockStateId,
 ) -> Option<Poi> {
@@ -147,6 +147,10 @@ pub(super) fn scan_job_competitors(m: &mut Mob, cx: &mut Bx) -> bool {
     true
 }
 
+/// `YieldJobSite.create` (`YieldJobSite.nearbyWantsJobsite`): an unemployed
+/// adult holding `POTENTIAL_JOB_SITE` yields it to the first nearby alive
+/// villager of the matching held profession that already owns `site` or is
+/// jobless and can path to `site` (`canReachPos`).
 pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
     let mm = mem(m);
     let Some(site) = mm.potential_job_site.value() else {
@@ -162,26 +166,148 @@ pub(super) fn yield_job_site(m: &mut Mob, cx: &mut Bx) -> bool {
         return true;
     };
     let list = mem(m).mobs.value().unwrap_or_default();
+    let mut candidates = Vec::new();
     for who in list {
         let Who::Mob(id) = who else { continue };
+        if id == m.id {
+            continue;
+        }
         let Some(s) = cx.w.seen(id) else { continue };
         if s.species != Species::Villager || !s.alive || s.potential_job.is_some() {
             continue;
         }
-        let Some(j) = cx.w.professions.job(poi) else {
+        let Some(prof) = seen_profession(s, cx.w.professions) else {
             continue;
         };
-        if seen_profession(s, cx.w.professions) != Some(j) {
+        if prof == usize::from(crate::mobs::villager::NONE)
+            || prof == usize::from(crate::mobs::villager::NITWIT)
+            || !cx.w.professions.accepts(prof, poi, true)
+        {
             continue;
         }
-        // A nearby villager of that profession takes it over.
-        if s.job.is_none_or(|p| p == site) {
-            let mm = mem(m);
-            mm.walk_target.clear();
-            mm.look_target.clear();
-            mm.potential_job_site.clear();
+        if s.job == Some(site) {
+            if candidates.is_empty() {
+                // First matching nearby villager already owns `site`: vanilla erases
+                // ours without checking reachability or touching its memories.
+                let mm = mem(m);
+                mm.walk_target.clear();
+                mm.look_target.clear();
+                mm.potential_job_site.clear();
+                return true;
+            }
+            candidates.push(id);
             break;
         }
+        if s.job.is_none() {
+            candidates.push(id);
+        }
+    }
+    if !candidates.is_empty() {
+        cx.events.push(MobEvent::VillagerYieldJobSite {
+            from: m.id,
+            pos: site,
+            speed: 0.5,
+            candidates,
+        });
+    }
+    true
+}
+
+/// Host-side half of `YieldJobSite` (`YieldJobSite.canReachPos`): walks
+/// `candidates` in `NEAREST_LIVING_ENTITIES` order, checks reachability against
+/// `pos` (`createPath(poiPos, type.validRange())` + `canReach()`) for jobless
+/// candidates, clears `from`'s claim on a match, and hands `POTENTIAL_JOB_SITE`
+/// plus walk/look targets (`BehaviorUtils.setWalkAndLookTargetMemories`) to a
+/// jobless winner.
+pub fn apply_yield_job_site(
+    mobs: &mut crate::join_seq::JoinList<Mob>,
+    w: &MobWorld,
+    from: u32,
+    pos: [i32; 3],
+    speed: f32,
+    candidates: &[u32],
+) -> bool {
+    let Some(from_idx) = mobs
+        .iter()
+        .position(|m| m.id == from && m.species() == Species::Villager && m.alive())
+    else {
+        return false;
+    };
+    let still_yielding = mem_ref(&mobs[from_idx])
+        .is_some_and(|mm| mm.potential_job_site.value() == Some(pos) && !mm.job_site.present());
+    if !still_yielding {
+        return false;
+    }
+    let Some(poi) = poi_at(w, pos[0], pos[1], pos[2]) else {
+        return false;
+    };
+    let valid_range = poi.valid_range();
+    let mut winner: Option<(usize, bool)> = None;
+    for &id in candidates {
+        if id == from {
+            continue;
+        }
+        let Some(to_idx) = mobs
+            .iter()
+            .position(|m| m.id == id && m.species() == Species::Villager && m.alive())
+        else {
+            continue;
+        };
+        let to = &mut mobs[to_idx];
+        if has_potential_job_site(to) {
+            continue;
+        }
+        let Some(prof) = w.professions.state_index(&to.extra.profession) else {
+            continue;
+        };
+        if prof == usize::from(crate::mobs::villager::NONE)
+            || prof == usize::from(crate::mobs::villager::NITWIT)
+            || !w.professions.accepts(prof, poi, true)
+        {
+            continue;
+        }
+        let job_site = match mem_ref(to) {
+            Some(mm) => mm.job_site.value(),
+            None => crate::mobs::villager::ext(to)
+                .and_then(|e| e.saved_memories.as_deref())
+                .map_or(to.extra.home, |saved| saved.job_site.value()),
+        };
+        match job_site {
+            Some(existing) if existing == pos => {
+                winner = Some((to_idx, false));
+                break;
+            }
+            Some(_) => continue,
+            None => {
+                if to
+                    .create_path_to(w, pos, valid_range)
+                    .is_some_and(|p| p.reached)
+                {
+                    winner = Some((to_idx, true));
+                    break;
+                }
+            }
+        }
+    }
+    let Some((to_idx, hand_over)) = winner else {
+        return false;
+    };
+    {
+        let mm = mem(&mut mobs[from_idx]);
+        mm.walk_target.clear();
+        mm.look_target.clear();
+        mm.potential_job_site.clear();
+    }
+    if hand_over {
+        let to = &mut mobs[to_idx];
+        if brain(to).is_none() {
+            let seed = i64::from(to.id);
+            init(to, w.game_time, w.day_time, seed);
+        }
+        let mm = mem(to);
+        mm.walk_target.set(WalkTarget::block(pos, speed, 1));
+        mm.look_target.set(Tracker::Block(pos));
+        mm.potential_job_site.set(pos);
     }
     true
 }
@@ -250,4 +376,176 @@ pub(super) fn validate_poi(
     }
     *running = true;
     true
+}
+
+#[cfg(test)]
+mod yield_job_site_tests {
+    use super::*;
+
+    fn drain_yield_events(
+        mobs: &mut crate::join_seq::JoinList<Mob>,
+        w: &MobWorld,
+        events: &mut Vec<MobEvent>,
+    ) -> usize {
+        let mut yielded = 0;
+        for event in events.drain(..) {
+            if let MobEvent::VillagerYieldJobSite {
+                from,
+                pos,
+                speed,
+                candidates,
+            } = event
+                && apply_yield_job_site(mobs, w, from, pos, speed, &candidates)
+            {
+                yielded += 1;
+            }
+        }
+        yielded
+    }
+
+    #[test]
+    fn unemployed_villager_does_not_yield_to_unreachable_trapped_villager() {
+        let mut fx = test_world::Fixture::new();
+        fx.set(1, 64, 0, "minecraft:lectern");
+        // Trapped jobless traded librarian in a sealed 1x1 stone cell 4 blocks away (within 16-block sensor).
+        fx.build_cell(0, 4);
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        let unemployed = test_world::villager(1, Vec3::new(0.5, 64.0, 0.5));
+        let mut trapped = test_world::villager(2, Vec3::new(0.5, 64.0, 4.5));
+        trapped.extra.profession =
+            crate::mobs::villager::ProfessionState::from_id("minecraft:librarian");
+        trapped.extra.villager_level = 2;
+        trapped.extra.trade = Some(Box::new(crate::merchant::Trader {
+            xp: 5,
+            ..Default::default()
+        }));
+
+        let mut mobs: crate::join_seq::JoinList<Mob> = [unemployed, trapped].into_iter().collect();
+        // Explicitly test YieldJobSite when the unemployed villager holds potential_job_site and sees trapped.
+        init(&mut mobs[0], 1, 3_000, 1);
+        mem(&mut mobs[0]).potential_job_site.set([1, 64, 0]);
+        mem(&mut mobs[0]).mobs.set(vec![Who::Mob(2)]);
+        let others = [
+            mobs[0].seen(None, fx.items()),
+            mobs[1].seen(None, fx.items()),
+        ];
+        let w = fx.mob_world(&others, 1, 3_000);
+        let mut events = Vec::new();
+        {
+            let mut lr = fx.damage_level(&mut lent);
+            let mut cx = Bx {
+                w: &w,
+                level: &mut lr,
+                events: &mut events,
+                now: 1,
+                refresh: false,
+            };
+            assert!(yield_job_site(&mut mobs[0], &mut cx));
+        }
+        assert_eq!(
+            drain_yield_events(&mut mobs, &w, &mut events),
+            0,
+            "unreachable trapped librarian must not take the workstation"
+        );
+        assert_eq!(
+            mem_ref(&mobs[0]).and_then(|mm| mm.potential_job_site.value()),
+            Some([1, 64, 0]),
+            "unemployed villager keeps its potential_job_site"
+        );
+        assert_eq!(
+            potential_job_site(&mobs[1]),
+            None,
+            "trapped villager does not receive potential_job_site"
+        );
+
+        // Running the brain completes job acquisition instead of looping forever.
+        for t in 2..=120 {
+            let others = [
+                mobs[0].seen(None, fx.items()),
+                mobs[1].seen(None, fx.items()),
+            ];
+            let w = fx.mob_world(&others, t, 3_000);
+            let mut events = Vec::new();
+            {
+                let mut lr = fx.damage_level(&mut lent);
+                tick(&mut mobs[0], &w, &mut lr, &mut events);
+            }
+            drain_yield_events(&mut mobs, &w, &mut events);
+            if mobs[0].extra.profession
+                == crate::mobs::villager::ProfessionState::from_id("minecraft:librarian")
+            {
+                break;
+            }
+        }
+        assert_eq!(
+            mobs[0].extra.profession,
+            crate::mobs::villager::ProfessionState::from_id("minecraft:librarian"),
+            "unemployed villager must claim the lectern despite the trapped librarian nearby"
+        );
+    }
+
+    #[test]
+    fn unemployed_villager_hands_over_workstation_to_reachable_jobless_villager() {
+        let mut fx = test_world::Fixture::new();
+        fx.set(1, 64, 0, "minecraft:lectern");
+        let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+        // Unemployed villager further away holding potential_job_site; reachable jobless librarian nearby.
+        let unemployed = test_world::villager(1, Vec3::new(5.5, 64.0, 0.5));
+        let mut nearby = test_world::villager(2, Vec3::new(0.5, 64.0, 4.5));
+        nearby.extra.profession =
+            crate::mobs::villager::ProfessionState::from_id("minecraft:librarian");
+        nearby.extra.villager_level = 2;
+        nearby.extra.trade = Some(Box::new(crate::merchant::Trader {
+            xp: 5,
+            ..Default::default()
+        }));
+
+        let mut mobs: crate::join_seq::JoinList<Mob> = [unemployed, nearby].into_iter().collect();
+        init(&mut mobs[0], 1, 3_000, 1);
+        mem(&mut mobs[0]).potential_job_site.set([1, 64, 0]);
+        mem(&mut mobs[0])
+            .walk_target
+            .set(WalkTarget::block([1, 64, 0], 0.5, 1));
+        mem(&mut mobs[0])
+            .look_target
+            .set(Tracker::Block([1, 64, 0]));
+        mem(&mut mobs[0]).mobs.set(vec![Who::Mob(2)]);
+
+        let others = [
+            mobs[0].seen(None, fx.items()),
+            mobs[1].seen(None, fx.items()),
+        ];
+        let w = fx.mob_world(&others, 1, 3_000);
+        let mut events = Vec::new();
+        {
+            let mut lr = fx.damage_level(&mut lent);
+            let mut cx = Bx {
+                w: &w,
+                level: &mut lr,
+                events: &mut events,
+                now: 1,
+                refresh: false,
+            };
+            assert!(yield_job_site(&mut mobs[0], &mut cx));
+        }
+        assert_eq!(
+            drain_yield_events(&mut mobs, &w, &mut events),
+            1,
+            "reachable jobless librarian should receive the workstation"
+        );
+        let from_mm = mem_ref(&mobs[0]).unwrap();
+        assert_eq!(from_mm.potential_job_site.value(), None);
+        assert_eq!(from_mm.walk_target.value(), None);
+        assert_eq!(from_mm.look_target.value(), None);
+
+        let to_mm = mem_ref(&mobs[1]).unwrap();
+        assert_eq!(to_mm.potential_job_site.value(), Some([1, 64, 0]));
+        assert_eq!(
+            to_mm.walk_target.value(),
+            Some(WalkTarget::block([1, 64, 0], 0.5, 1))
+        );
+        assert_eq!(to_mm.look_target.value(), Some(Tracker::Block([1, 64, 0])));
+    }
 }

@@ -4111,6 +4111,12 @@ impl Game<'_> {
                     partner,
                     child,
                 } => self.villager_birth(parent, partner, child),
+                MobEvent::VillagerYieldJobSite {
+                    from,
+                    pos,
+                    speed,
+                    candidates,
+                } => self.villager_yield_job_site(from, pos, speed, &candidates),
                 MobEvent::WorkAtComposter { mob, pos } => self.villager_work_at_composter(mob, pos),
                 MobEvent::GolemCheck { mob, needed } => self.villager_golem_check(mob, needed),
                 MobEvent::Firework { at, color, flight } => {

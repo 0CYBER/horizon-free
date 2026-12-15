@@ -92,6 +92,9 @@ const HURT_TICKS: i32 = 40;
 /// - In a raid: raids are balanced around raiders that act every tick.
 /// - Ridden, riding, with passengers, or led: a rider's input and a lead's pull expect a reply.
 /// - Tamed and not sitting: it follows or defends its owner, and teleports to them.
+/// - A villager actively breeding (`BREED_TARGET` or running `VillagerMakeLove`) or claiming a job
+///   site (`POTENTIAL_JOB_SITE`): `VillagerMakeLove` gives birth only on an exact tick, and job
+///   acquisition stalls under multi-tick throttling.
 pub fn exempt(m: &Mob) -> bool {
     matches!(m.species(), Species::Wither | Species::Warden)
         || m.ai.target.is_some()
@@ -109,6 +112,13 @@ pub fn exempt(m: &Mob) -> bool {
         || m.extra.leash_pending.is_some()
         || m.extra.leash_player.is_some()
         || ((m.extra.tame || m.extra.owner.is_some()) && !m.extra.sitting)
+        || (m.species() == Species::Villager && villager_active_task(m))
+}
+
+fn villager_active_task(m: &Mob) -> bool {
+    super::villager_brain::has_breed_target(m)
+        || super::villager_brain::is_making_love(m)
+        || super::villager_brain::has_potential_job_site(m)
 }
 
 /// Whether the mob runs its AI this tick (`tick_count % interval == 0`). Always, with the setting
@@ -128,8 +138,18 @@ pub(super) fn step(
     level_random: &mut crate::health::DamageLevel<'_>,
     events: &mut Vec<MobEvent>,
 ) {
-    if runs_ai(m, w) {
-        if settings().is_some() {
+    step_with(settings(), m, w, level_random, events);
+}
+
+fn step_with(
+    dab: Option<Dab>,
+    m: &mut Mob,
+    w: &MobWorld,
+    level_random: &mut crate::health::DamageLevel<'_>,
+    events: &mut Vec<MobEvent>,
+) {
+    if dab.is_none_or(|d| runs_ai_with(&d, m, w.nearest_player)) {
+        if dab.is_some() {
             count_turn(m);
         }
         super::ai::server_ai_step(m, w, level_random, events);
@@ -314,5 +334,88 @@ mod tests {
         let mut m = evoker();
         m.ai.target = Some(Who::Player);
         assert_eq!(deciding(&mut m, 60.0), 280);
+    }
+
+    #[test]
+    fn breeding_and_job_claiming_villagers_are_exempt_from_dab() {
+        let mut v = crate::mobs::villager_brain::test_world::villager(1, Vec3::new(0.5, 64.0, 0.5));
+        assert!(!exempt(&v));
+        assert_eq!(deciding(&mut v, 60.0), 20);
+
+        crate::mobs::villager_brain::mem(&mut v)
+            .breed_target
+            .set(Who::Mob(2));
+        assert!(exempt(&v), "breed_target exempts villager from DAB");
+        assert_eq!(deciding(&mut v, 60.0), 280);
+        crate::mobs::villager_brain::mem(&mut v)
+            .breed_target
+            .clear();
+
+        crate::mobs::villager_brain::mem(&mut v)
+            .potential_job_site
+            .set([1, 64, 0]);
+        assert!(exempt(&v), "potential_job_site exempts villager from DAB");
+        assert_eq!(deciding(&mut v, 60.0), 280);
+    }
+
+    #[test]
+    fn far_villagers_produce_a_baby_with_dab_enabled() {
+        use horizon_core::random::RandomSource;
+
+        // Live-SMP DAB profile: beyond ~12.6 blocks interval saturates at 20 ticks.
+        let dab = Dab::new(12.0, 20, 3);
+        let nearest = Some(Vec3::new(25.5, 64.0, 0.5));
+        assert_eq!(dab.interval(25.0 * 25.0), 20);
+
+        // Across 5 distinct seeds, 20-tick throttling without exemption misses ~94% of births
+        // because VillagerMakeLove only births on `now == birth`. With exemption, all 5 succeed.
+        for seed in 1_i64..=5 {
+            let mut fx = crate::mobs::villager_brain::test_world::Fixture::new();
+            // Three beds: two for the parents (`AcquirePoi(Home)`) and one vacant for the child.
+            for z in 0..=2 {
+                fx.set(2, 64, z, "minecraft:red_bed");
+            }
+            let mut lent = crate::health::LentLevel::take(&mut fx.world);
+
+            let mut a =
+                crate::mobs::villager_brain::test_world::villager(1, Vec3::new(0.5, 64.0, 0.5));
+            let mut b =
+                crate::mobs::villager_brain::test_world::villager(2, Vec3::new(1.5, 64.0, 0.5));
+            a.random.set_seed(seed * 101);
+            b.random.set_seed(seed * 211);
+            crate::mobs::villager::ext_mut(&mut a).food_level = 12;
+            crate::mobs::villager::ext_mut(&mut b).food_level = 12;
+
+            let mut born = false;
+            for tick in 1_i64..=1_890 {
+                a.age = tick as u32;
+                b.age = tick as u32;
+                let seen_a = a.seen(None, fx.items());
+                let seen_b = b.seen(None, fx.items());
+                let others = [seen_a, seen_b];
+                let mut w = fx.mob_world(&others, tick, 10 + tick);
+                w.nearest_player = nearest;
+                let mut events = Vec::new();
+                let mut lr = fx.damage_level(&mut lent);
+                step_with(Some(dab), &mut a, &w, &mut lr, &mut events);
+                step_with(Some(dab), &mut b, &w, &mut lr, &mut events);
+                if events.iter().any(|e| {
+                    matches!(
+                        e,
+                        MobEvent::VillagerBirth {
+                            child: Some(([2, 64, 0..=2], _)),
+                            ..
+                        }
+                    )
+                }) {
+                    born = true;
+                    break;
+                }
+            }
+            assert!(
+                born,
+                "seed {seed}: breeding pair 25 blocks from player must produce a baby under DAB"
+            );
+        }
     }
 }
