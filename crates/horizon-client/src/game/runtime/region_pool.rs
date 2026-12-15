@@ -47,14 +47,25 @@ pub(super) fn run(job: impl FnOnce() + Send + 'static) -> bool {
                 .name(format!("Region worker {n}"))
                 .stack_size(super::integrated::server_thread_stack())
                 .spawn(move || {
+                    horizon_threads::release_if_asked();
                     loop {
-                        let job = queue
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .recv();
-                        let Ok(job) = job else { return };
-                        job();
-                        idle.fetch_add(1, Ordering::Release);
+                        let job = {
+                            queue
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .recv_timeout(horizon_threads::RELEASE_POLL)
+                        };
+                        match job {
+                            Ok(job) => {
+                                job();
+                                horizon_threads::release_free_memory();
+                                idle.fetch_add(1, Ordering::Release);
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                                horizon_threads::release_if_asked();
+                            }
+                            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
                     }
                 });
             if started.is_err() {

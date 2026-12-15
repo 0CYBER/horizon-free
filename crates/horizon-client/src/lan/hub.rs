@@ -5268,6 +5268,12 @@ impl Hub {
         }
     }
 
+    /// Drops the chunk encoder caches and tracked entity state held by a recycled region shell.
+    pub fn reset_region_shell(&mut self) {
+        self.encoder.forget_cache();
+        self.entities.clear();
+    }
+
     pub(in crate::lan) fn track_entities(&mut self, ctx: &mut TickCtx) {
         if let Some(level) = self.entities.get_mut(&self.config.dimension) {
             level.unpark();

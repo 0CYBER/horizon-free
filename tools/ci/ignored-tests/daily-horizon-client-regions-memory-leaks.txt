@@ -1,0 +1,4 @@
+# The region memory leak regression tests use prepared resources.
+horizon-client game::levels::tests::prune_entity_memory_preserves_parked_dimension_state_and_prunes_dead_ids lib daily resources
+horizon-client game::regions::tests::spares_give_caps_pool_and_clears_recycled_state lib daily resources
+horizon-client game::regions::tests::worker_region_tick_drains_residency_journal_and_maintains_encoder_cache lib daily resources

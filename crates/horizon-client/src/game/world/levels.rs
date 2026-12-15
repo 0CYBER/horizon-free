@@ -36,7 +36,7 @@ use horizon_core::geometry::Aabb;
 use horizon_world::level::{LevelEvent, Ticks};
 use mod_api::DimensionKey;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -502,6 +502,26 @@ impl Game<'_> {
         for (dim, parked) in &mut self.levels.parked {
             parked.bind_resident_owners(&journal, dim.key(), true);
         }
+    }
+
+    /// Entity IDs in parked dimensions that may still be referenced by cross-dimension
+    /// maps on `Game` (`died`, `love_cause`, `last_hurt_by_player`, `stand_states`).
+    pub(super) fn parked_live_entity_ids(&self) -> HashSet<u32> {
+        use super::entity::Entity;
+        let mut alive = HashSet::new();
+        for parked in self.levels.parked.values() {
+            alive.extend(parked.mobs.iter().filter(|m| !m.removed).map(|m| m.id));
+            alive.extend(
+                parked
+                    .armor_stands
+                    .iter()
+                    .filter(|a| !a.is_removed())
+                    .map(|a| a.id),
+            );
+            alive.extend(parked.dragon.iter().map(|d| d.id));
+            alive.extend(parked.persist.off_level.keys().copied());
+        }
+        alive
     }
 }
 
@@ -2398,6 +2418,62 @@ mod tests {
         levels.clear();
         assert!(levels.heard_open.is_empty());
         assert!(levels.parked.is_empty());
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn prune_entity_memory_preserves_parked_dimension_state_and_prunes_dead_ids() {
+        use crate::game::combat::PlayerCredit;
+        use crate::game::native_guest_turn_tests::with_guests;
+        use horizon_core::geometry::Vec3;
+
+        let dir = tempfile::tempdir().unwrap();
+        with_guests(|game| {
+            game.world_root = dir.path().to_path_buf();
+            game.enter_level(Dim::Nether).unwrap();
+            let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+            let parked_live_id = 7001;
+            let dead_id = 7002;
+            game.mobs
+                .push(Mob::new(parked_live_id, cow, Vec3::ZERO, 0.0));
+            game.died.insert(parked_live_id);
+            game.love_cause.insert(parked_live_id, None);
+            game.last_hurt_by_player
+                .insert(parked_live_id, PlayerCredit(1));
+            game.died.insert(dead_id);
+            game.love_cause.insert(dead_id, None);
+            game.last_hurt_by_player.insert(dead_id, PlayerCredit(2));
+
+            // Park the Nether and run entity-memory pruning in the Overworld.
+            game.enter_level(Dim::Overworld).unwrap();
+            assert!(game.levels.parked.contains_key(&Dim::Nether));
+            game.prune_entity_memory();
+
+            assert!(
+                game.died.contains(&parked_live_id),
+                "died must keep live entities in parked dimensions"
+            );
+            assert!(
+                game.love_cause.contains_key(&parked_live_id),
+                "love_cause must keep live entities in parked dimensions"
+            );
+            assert!(
+                game.last_hurt_by_player.contains_key(&parked_live_id),
+                "last_hurt_by_player must keep live entities in parked dimensions"
+            );
+            assert!(
+                !game.died.contains(&dead_id),
+                "died must prune dead/absent entity IDs"
+            );
+            assert!(
+                !game.love_cause.contains_key(&dead_id),
+                "love_cause must prune dead/absent entity IDs"
+            );
+            assert!(
+                !game.last_hurt_by_player.contains_key(&dead_id),
+                "last_hurt_by_player must prune dead/absent entity IDs"
+            );
+        });
     }
 
     #[test]

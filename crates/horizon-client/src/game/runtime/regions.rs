@@ -475,12 +475,36 @@ pub(super) struct RegionState {
     pub(super) reconciling_lists: bool,
 }
 
+/// Drop a `Send + 'static` value (such as a retired `Streaming` whose `Registration::drop` waits
+/// for in-flight generation jobs, or an excess spare `Game`) on a single background reaper thread
+/// so the server tick thread never blocks on teardown.
+fn drop_off_thread<T: Send + 'static>(value: T) {
+    static REAPER: std::sync::OnceLock<std::sync::mpsc::Sender<Box<dyn FnOnce() + Send>>> =
+        std::sync::OnceLock::new();
+    let tx = REAPER.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Box<dyn FnOnce() + Send>>();
+        let _ = std::thread::Builder::new()
+            .name("region-reaper".into())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            });
+        tx
+    });
+    if let Err(err) = tx.send(Box::new(move || drop(value))) {
+        (err.0)();
+    }
+}
+
 /// Region games made and not in use.
 #[derive(Default)]
 pub(super) struct Spares {
     games: std::sync::Mutex<Vec<Box<Game<'static>>>>,
     /// How many more a region thread found missing when it wanted to split: the server's thread makes them.
     wanted: AtomicUsize,
+    /// Pending initial split size so `give` does not discard factory games when `regions.count > MAX_SPARES`.
+    initial_demand: AtomicUsize,
 }
 
 impl Spares {
@@ -488,6 +512,12 @@ impl Spares {
         self.games
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+    fn cap(&self) -> usize {
+        MAX_SPARES.max(self.initial_demand.load(Ordering::Relaxed))
+    }
+    pub(super) fn set_initial_demand(&self, count: usize) {
+        self.initial_demand.store(count, Ordering::Relaxed);
     }
     /// A game for a region that splits off.
     pub(super) fn take(&self) -> Option<Box<Game<'static>>> {
@@ -498,13 +528,46 @@ impl Spares {
         game
     }
     pub(super) fn give(&self, mut game: Box<Game<'static>>) {
+        let cap = self.cap();
+        // Drop excess spare shells off-thread and outside the mutex lock so the pool stays bounded
+        // without blocking the server thread on `Streaming`'s `Registration::drop`.
+        if self.lock().len() >= cap {
+            drop_off_thread(game);
+            return;
+        }
         // Invariant for every game that had a life: it is given back with no waiting ender pearls
         // in its host shell (taken back first: `Game::take_waiting_pearls_back` at the give sites
         // that end a region's life, and by the take-backs that empty the shell on a landing or a
         // merge). A shell that rides into the pool with pearls strands them between levels.
-        // Its streamer rests until the game is lent again (a streamer of the next level's is made then).
-        game.streaming.own = None;
-        game.streaming.paused = true;
+        // Replace the level's streamer with a dormant placeholder and tear down the old streamer
+        // (generator workers, protos, light views, in-flight job registration) off the server thread.
+        let dormant = game.streaming.dormant();
+        let old_streaming = std::mem::replace(&mut game.streaming, dormant);
+        drop_off_thread(old_streaming);
+        if let Some(host) = game.lan.as_mut() {
+            host.hub.reset_region_shell();
+            host.mob_state.clear();
+            host.mob_players.clear();
+            host.states = Default::default();
+            host.states_next_entity = None;
+            host.idle_states = Default::default();
+        }
+        game.persist.uuids.clear();
+        game.persist.raw.clear();
+        game.persist.passenger_slots.clear();
+        game.entity_attachments.clear();
+        game.died.clear();
+        game.love_cause.clear();
+        game.last_hurt_by_player.clear();
+        game.lead_killers.clear();
+        game.portals.entities.clear();
+        game.stand_states.clear();
+        game.world = super::World::new(game.world.air, 0);
+        game.resident_entities.table.get_mut().reset();
+        let journal = game.resident_entities.table.borrow().producer();
+        game.bind_resident_owners(&journal, game.dim.key(), true);
+        game.bind_specialized_resident_owners(&journal);
+        let _ = game.resident_entities.table.get_mut().end_tick();
         game.regions.link = None;
         game.regions.area.clear();
         game.tickets.set_paused(None);
@@ -523,9 +586,6 @@ impl Spares {
         game.regions.abandoned = None;
         game.regions.entities_before_save = None;
         game.server_trips.clear();
-        game.persist.uuids = Default::default();
-        game.persist.raw.clear();
-        game.persist.passenger_slots.clear();
         game.persist.unknown.clear();
         game.persist.anon.clear();
         game.persist.unsaved.clear();
@@ -533,7 +593,18 @@ impl Spares {
         game.persist.forced_meta.clear();
         game.persist.restored.clear();
         game.end.pending_gateways.clear();
-        self.lock().push(game);
+        let excess = {
+            let mut games = self.lock();
+            if games.len() < self.cap() {
+                games.push(game);
+                None
+            } else {
+                Some(game)
+            }
+        };
+        if let Some(excess) = excess {
+            drop_off_thread(excess);
+        }
     }
     fn len(&self) -> usize {
         self.lock().len()
@@ -909,6 +980,8 @@ const SHRINK_SLACK: usize = 24;
 
 /// Region games kept ready for a region to split off into.
 const SPARE_GAMES: usize = 1;
+/// Maximum idle region shells retained in [`Spares`]; excess shells are dropped outside the lock.
+const MAX_SPARES: usize = 4;
 
 /// Whether region game `w` has nothing left to tick: no player, no chunk, no entity (including
 /// End crystals, dragon, breath clouds, ominous spawners, lightning bolts, fangs, leash knots,
@@ -977,7 +1050,7 @@ impl Game<'_> {
         self.collect_region_games();
         let wanted = self.regions.spares.wanted.swap(0, Ordering::Relaxed);
         let have = self.regions.spares.len() + self.regions.factory.len();
-        let want = (SPARE_GAMES + wanted).min(4);
+        let want = (SPARE_GAMES + wanted).min(MAX_SPARES);
         if have < want {
             self.request_region_games(want - have);
         }
@@ -1572,6 +1645,7 @@ impl Game<'_> {
             })
             .collect();
         if players.len() < 2 {
+            self.regions.spares.set_initial_demand(0);
             return Ok(());
         }
         // A raid's area and the End's island in its fight stay whole in one region.
@@ -1591,6 +1665,7 @@ impl Game<'_> {
         // never counts as having left its region.
         let regions = Regions::with_anchors(ticking, &players, view + 1, &anchors);
         if regions.count < 2 {
+            self.regions.spares.set_initial_demand(0);
             return Ok(());
         }
         static LAST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -1603,6 +1678,7 @@ impl Game<'_> {
         }
         laps.lap("cut");
         // Games for the regions: made on demand, kept for the next ticks.
+        self.regions.spares.set_initial_demand(regions.count);
         self.collect_region_games();
         let have = self.regions.spares.len();
         if have < regions.count {
@@ -1614,6 +1690,7 @@ impl Game<'_> {
             }
             return Ok(());
         }
+        self.regions.spares.set_initial_demand(0);
         let games: Vec<Box<Game<'static>>> = (0..regions.count)
             .filter_map(|_| self.regions.spares.take())
             .collect();
@@ -2708,6 +2785,7 @@ impl Game<'_> {
         // server's hub does this at its own tick's end, which a region's pass never is).
         if let Some(h) = self.lan.as_ref() {
             h.hub.publish_places();
+            h.hub.encoder.maintain();
         }
         // The light its block changes made is worked out by its own streamer at the start of the next tick
         // (`update_world`), as the server's is for the chunks it holds: small edits at once, a big batch (a
@@ -5171,6 +5249,156 @@ pub(super) mod tests {
                 assert_eq!(
                     spare.end.pending_gateways, gateways,
                     "put_fight_in restores pending_gateways on destination"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn spares_give_caps_pool_and_clears_recycled_state() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            crate::game::native_guest_turn_tests::with_guests(|game| {
+                use horizon_core::geometry::Vec3;
+
+                let spares = Spares::default();
+                let mut spare = spare_game(game);
+
+                // Populate world, LAN encoder cache & tracking maps, entity maps, and residency journal.
+                let chunk = Arc::new(horizon_client::chunk::Chunk::empty(3, 4));
+                spare.world.chunks.insert((3, 4), Arc::clone(&chunk));
+                let mut shell = game.lan.as_ref().unwrap().region_shell();
+                shell.hub.encoder.set_zones(vec![(-128, -128, 128, 128)]);
+                let _ = shell.hub.encoder.body_in(&chunk, &spare.world);
+                assert!(
+                    shell.hub.encoder.cache_census()[0].0 > 0
+                        || shell.hub.encoder.cache_census()[1].0 > 0,
+                    "encoding a chunk should populate encoder cache"
+                );
+                shell
+                    .mob_state
+                    .entry(spare.dim)
+                    .or_default()
+                    .insert(501, (1, false, None));
+                shell.mob_players.insert(501, 1);
+                spare.lan = Some(shell);
+
+                spare.persist.uuids.insert(501, [1, 2, 3, 4]);
+                spare
+                    .persist
+                    .raw
+                    .insert(501, horizon_core::nbt::Tag::Compound(Default::default()));
+                spare.persist.passenger_slots.insert(501, Vec::new());
+                spare.died.insert(501);
+                spare.love_cause.insert(501, None);
+                spare.lead_killers.insert(501, (42, spare.dim));
+                spare.portals.entities.insert(501, Default::default());
+                let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+                spare
+                    .mobs
+                    .push(Mob::new(501, cow.clone(), Vec3::ZERO, 0.0));
+                spare.mobs.clear();
+
+                spares.give(spare);
+                assert_eq!(spares.len(), 1);
+
+                let mut reused = spares.take().expect("recycled spare");
+                assert!(reused.world.chunks.is_empty(), "world chunks cleared");
+                assert!(reused.streaming.paused, "dormant streamer is paused");
+                assert!(reused.streaming.own.is_none());
+                let reused_lan = reused.lan.as_ref().expect("region shell retained");
+                assert_eq!(
+                    reused_lan.hub.encoder.cache_census(),
+                    [(0, 0), (0, 0)],
+                    "encoder cache forgotten"
+                );
+                assert!(reused_lan.mob_state.is_empty());
+                assert!(reused_lan.mob_players.is_empty());
+                assert!(reused.persist.uuids.is_empty());
+                assert!(reused.persist.raw.is_empty());
+                assert!(reused.persist.passenger_slots.is_empty());
+                assert!(reused.died.is_empty());
+                assert!(reused.love_cause.is_empty());
+                assert!(reused.last_hurt_by_player.is_empty());
+                assert!(reused.lead_killers.is_empty());
+                assert!(reused.portals.entities.is_empty());
+                assert!(reused.stand_states.is_empty());
+
+                // Reset cleared pending journal events and rebound owners to the fresh epoch.
+                let producer = reused.resident_entities.table.borrow().producer();
+                let mut drained = Vec::new();
+                producer.drain_into(&mut drained);
+                assert!(drained.is_empty(), "residency journal reset");
+                reused.mobs.push(Mob::new(502, cow, Vec3::ZERO, 0.0));
+                producer.drain_into(&mut drained);
+                assert!(
+                    !drained.is_empty(),
+                    "rebound owners still emit residency events after reset"
+                );
+
+                // Giving more than MAX_SPARES caps retained shells at MAX_SPARES when idle,
+                // while an initial split demand above MAX_SPARES can stage the extra games.
+                spares.give(reused);
+                for _ in 0..(MAX_SPARES + 2) {
+                    spares.give(spare_game(game));
+                }
+                assert_eq!(spares.len(), MAX_SPARES);
+                spares.set_initial_demand(MAX_SPARES + 2);
+                for _ in 0..3 {
+                    spares.give(spare_game(game));
+                }
+                assert_eq!(spares.len(), MAX_SPARES + 2);
+                spares.set_initial_demand(0);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn worker_region_tick_drains_residency_journal_and_maintains_encoder_cache() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, _spare, _shared, _spares| {
+                use horizon_core::geometry::Vec3;
+
+                let cow = a.res.mob_types().get("minecraft:cow").unwrap().clone();
+                let producer = a.resident_entities.table.borrow().producer();
+                for id in 900..910 {
+                    a.mobs.push(Mob::new(id, cow.clone(), Vec3::new(3.5, 64.0, 5.5), 0.0));
+                }
+                a.mobs.retain(|m| m.id < 900);
+
+                // Encode a temporary chunk with a unique non-empty section through the region hub's
+                // encoder, then drop the chunk so its weak section reference becomes dead and is
+                // evicted by `encoder.maintain()` during `tick_region_phases()`.
+                let stone = a.world.air.0.wrapping_add(1);
+                let before_census = {
+                    let mut transient = horizon_client::chunk::Chunk::empty(99, 99);
+                    transient.set(0, 64, 0, stone);
+                    let encoder = &a.lan.as_ref().unwrap().hub.encoder;
+                    encoder.set_zones(vec![(-128, -128, 128, 128)]);
+                    let _ = encoder.body_in(&transient, &a.world);
+                    let census = encoder.cache_census();
+                    assert!(
+                        census[0].0 >= 2 && census[1].0 == 1,
+                        "expected unique section and heightmap in encoder cache, got {census:?}"
+                    );
+                    census
+                };
+                // Ensure `ChunkEncoder::maintain()`'s 2-second cadence is due.
+                std::thread::sleep(std::time::Duration::from_millis(2_100));
+
+                a.with_residency_tick(|w| w.tick_region_phases()).unwrap();
+
+                let mut remaining = Vec::new();
+                producer.drain_into(&mut remaining);
+                assert!(
+                    remaining.is_empty(),
+                    "worker region tick must drain residency journal events"
+                );
+                let after_census = a.lan.as_ref().unwrap().hub.encoder.cache_census();
+                assert!(
+                    after_census[0].0 < before_census[0].0 && after_census[1].0 == 0,
+                    "worker region tick must maintain encoder cache and evict dead weak sections (before={before_census:?}, after={after_census:?})"
                 );
             });
         });

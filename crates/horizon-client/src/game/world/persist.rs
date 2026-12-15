@@ -2721,7 +2721,26 @@ impl Game<'_> {
         self.prune_entity_initializations(&alive);
         self.persist.uuids.retain(|id, _| alive.contains(id));
         self.persist.raw.retain(|id, _| alive.contains(id));
+        self.persist
+            .passenger_slots
+            .retain(|id, _| alive.contains(id));
         self.persist.score_destroyed.retain(|id| alive.contains(id));
+        if self.levels.parked.is_empty() {
+            self.died.retain(|id| alive.contains(id));
+            self.love_cause.retain(|id, _| alive.contains(id));
+            self.last_hurt_by_player.retain(|id, _| alive.contains(id));
+            self.stand_states.retain(|id, _| alive.contains(id));
+        } else {
+            let parked_alive = self.parked_live_entity_ids();
+            let keep = |id: &u32| alive.contains(id) || parked_alive.contains(id);
+            self.died.retain(keep);
+            self.love_cause.retain(|id, _| keep(id));
+            self.last_hurt_by_player.retain(|id, _| keep(id));
+            self.stand_states.retain(|id, _| keep(id));
+        }
+        self.lead_killers
+            .retain(|id, (_, dim)| *dim != self.dim || alive.contains(id));
+        self.portals.entities.retain(|id, _| alive.contains(id));
     }
 
     /// A loaded projectile's `Owner`: living hit credit and vehicle collision identity.

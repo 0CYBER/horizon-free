@@ -392,6 +392,7 @@ impl RegionCell {
         // native mods it calls may use the world's API here (`check_access`). The pool thread's own phase comes
         // back when the region lets it go.
         let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        horizon_threads::release_if_asked();
         loop {
             let (mut w, work) = {
                 let mut st = self.lock();
@@ -406,17 +407,23 @@ impl RegionCell {
                             Some(at) if at > now => {
                                 st = self
                                     .wake
-                                    .wait_timeout(st, at - now)
+                                    .wait_timeout(st, (at - now).min(horizon_threads::RELEASE_POLL))
                                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                                     .0;
                             }
                             _ => break,
                         }
                     } else {
-                        st = self
+                        let (guard, timeout) = self
                             .wake
-                            .wait(st)
+                            .wait_timeout(st, horizon_threads::RELEASE_POLL)
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        st = guard;
+                        if timeout.timed_out() {
+                            drop(st);
+                            horizon_threads::release_if_asked();
+                            st = self.lock();
+                        }
                     }
                 }
                 let began = Instant::now();
@@ -459,7 +466,8 @@ impl RegionCell {
                 if w.region_abandoned() {
                     return Ok(());
                 }
-                w.tick_region_phases().map_err(|e| e.to_string())?;
+                w.with_residency_tick(|w| w.tick_region_phases())
+                    .map_err(|e| e.to_string())?;
                 // Let go during its tick (a hang that ended): it claims nothing more.
                 if w.region_abandoned() {
                     return Ok(());
@@ -521,6 +529,7 @@ impl RegionCell {
             st.game = Some(w);
             drop(st);
             self.wake.notify_all();
+            horizon_threads::release_if_asked();
         }
     }
 }
