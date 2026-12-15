@@ -371,17 +371,20 @@ impl Game<'_> {
                     && (player || m.custom_name.is_some());
                 let mut visible = name_shown;
                 let mut text = None;
+                let mut faded_alpha = None;
+                let mut exact_light = false;
                 if hooks {
-                    self.native_render_name_tag(
+                    let kind = if player {
+                        "minecraft:player"
+                    } else {
+                        &m.kind.id
+                    };
+                    self.native_render_name_tag(m.id, kind, name_shown, &mut visible, &mut text);
+                    self.native_render_name_tag_style(
                         m.id,
-                        if player {
-                            "minecraft:player"
-                        } else {
-                            &m.kind.id
-                        },
-                        name_shown,
-                        &mut visible,
-                        &mut text,
+                        kind,
+                        &mut faded_alpha,
+                        &mut exact_light,
                     );
                 }
                 if !visible {
@@ -397,6 +400,8 @@ impl Game<'_> {
                             light: l,
                             discrete,
                             marks: Marks::default(),
+                            faded_alpha,
+                            exact_light,
                         });
                     }
                     continue;
@@ -453,6 +458,8 @@ impl Game<'_> {
                     light: l,
                     discrete,
                     marks,
+                    faded_alpha,
+                    exact_light,
                 });
             }
             drop(player_ids);
@@ -497,6 +504,8 @@ impl Game<'_> {
                 let name_shown = a.custom_name.is_some() && a.name_visible;
                 let mut visible = name_shown;
                 let mut text = None;
+                let mut faded_alpha = None;
+                let mut exact_light = false;
                 if hooks {
                     self.native_render_name_tag(
                         a.id,
@@ -504,6 +513,12 @@ impl Game<'_> {
                         name_shown,
                         &mut visible,
                         &mut text,
+                    );
+                    self.native_render_name_tag_style(
+                        a.id,
+                        "minecraft:armor_stand",
+                        &mut faded_alpha,
+                        &mut exact_light,
                     );
                 }
                 if !visible {
@@ -541,6 +556,8 @@ impl Game<'_> {
                     light: l,
                     discrete: false,
                     marks: Marks::default(),
+                    faded_alpha,
+                    exact_light,
                 });
             }
         }
@@ -574,6 +591,8 @@ impl Game<'_> {
                         !self.ui.hide_gui && targeted_frame == Some(index) && name.is_some();
                     let mut visible = name_shown;
                     let mut text = None;
+                    let mut faded_alpha = None;
+                    let mut exact_light = false;
                     if hooks {
                         self.native_render_name_tag(
                             frame.id,
@@ -581,6 +600,12 @@ impl Game<'_> {
                             name_shown,
                             &mut visible,
                             &mut text,
+                        );
+                        self.native_render_name_tag_style(
+                            frame.id,
+                            frame.kind(),
+                            &mut faded_alpha,
+                            &mut exact_light,
                         );
                     }
                     if !visible {
@@ -608,6 +633,8 @@ impl Game<'_> {
                         ),
                         discrete: false,
                         marks: Marks::default(),
+                        faded_alpha,
+                        exact_light,
                     });
                 }
             }
@@ -624,9 +651,6 @@ impl Game<'_> {
         out: &mut Vec<Vertex>,
         see_through: &mut Vec<Vertex>,
     ) {
-        // The text alpha that goes with getBackgroundOpacity(0.25):
-        // max((0.25 + 0.75) / 2, 0.5), as ARGB.color (the floor of 255 times it).
-        const FADED: u32 = 0x7F;
         let tags = self.collect_name_tags(
             camera,
             alpha,
@@ -654,6 +678,7 @@ impl Game<'_> {
         });
         for tag in tags {
             let o = tag.at - camera;
+            let faded = faded_name_tag_alpha(tag.faded_alpha);
             // `gbuffers_entities` draws name tag text (2.3); a sneaking player's faded tag, on its
             // background, blends.
             if tag.discrete {
@@ -662,7 +687,7 @@ impl Game<'_> {
                 self.styled_name_tag_quads_into(
                     o,
                     &tag.lines,
-                    FADED,
+                    faded,
                     true,
                     0,
                     light,
@@ -675,8 +700,7 @@ impl Game<'_> {
                 );
                 continue;
             }
-            // LightCoordsUtil.lightCoordsWithEmission(lightCoords, 2).
-            let lit = (tag.light >> 4).max(2) << 4 | (tag.light & 15).max(2);
+            let lit = see_through_name_tag_light(tag.light, tag.exact_light);
             self.mark_entity(out.len(), "minecraft:name_tag");
             let light = vertex_light(lit);
             self.styled_name_tag_quads_into(
@@ -697,7 +721,7 @@ impl Game<'_> {
             self.styled_name_tag_quads_into(
                 o,
                 &tag.lines,
-                FADED,
+                faded,
                 true,
                 2,
                 0,
@@ -1039,14 +1063,34 @@ pub(super) fn cosmetic_lift(top: f32, scale: f32) -> f64 {
     (item + unit - bottom).max(0.0)
 }
 
+/// The alpha byte used for faded name tag text: a mod's override, or vanilla's `0x7F`
+/// (`max((0.25 + 0.75) / 2, 0.5)` from `getBackgroundOpacity(0.25)`, as `ARGB.color`).
+fn faded_name_tag_alpha(faded_alpha: Option<u8>) -> u32 {
+    const FADED: u32 = 0x7F;
+    faded_alpha.map_or(FADED, u32::from)
+}
+
+/// The packed light used for the opaque pass of a see-through (non-discrete) name tag:
+/// exact light coordinates when `exact_light` is `true`, otherwise vanilla's floor of 2 on both
+/// sky and block light (`LightCoordsUtil.lightCoordsWithEmission(lightCoords, 2)`).
+fn see_through_name_tag_light(light: u8, exact_light: bool) -> u8 {
+    if exact_light {
+        light
+    } else {
+        (light >> 4).max(2) << 4 | (light & 15).max(2)
+    }
+}
+
 /// A name tag: where it hangs, its lines (text, lift), the packed light at
-/// the entity and whether it is discrete.
+/// the entity, whether it is discrete, and optional mod-supplied overrides.
 struct NameTag {
     at: glam::DVec3,
     lines: Vec<(Text, f64)>,
     light: u8,
     discrete: bool,
     marks: Marks,
+    faded_alpha: Option<u8>,
+    exact_light: bool,
 }
 
 /// What a hook draws by a player's name (`horizon_hooks::players::NameDecoration`): a mark
@@ -1089,6 +1133,29 @@ mod tests {
     use horizon_client::pose::Pose;
     use horizon_core::geometry::Vec3;
     use std::sync::Arc;
+
+    #[test]
+    fn faded_alpha_and_exact_light_options_preserve_defaults_and_apply_overrides() {
+        // Default faded alpha matches vanilla's 0x7F; explicit overrides pass through unchanged.
+        assert_eq!(faded_name_tag_alpha(None), 0x7F);
+        assert_eq!(faded_name_tag_alpha(Some(0x00)), 0x00);
+        assert_eq!(faded_name_tag_alpha(Some(0x40)), 0x40);
+        assert_eq!(faded_name_tag_alpha(Some(0xFF)), 0xFF);
+
+        // Default lighting floors both sky (high nibble) and block (low nibble) light at 2.
+        assert_eq!(see_through_name_tag_light(0x00, false), 0x22);
+        assert_eq!(see_through_name_tag_light(0x10, false), 0x22);
+        assert_eq!(see_through_name_tag_light(0x51, false), 0x52);
+        assert_eq!(see_through_name_tag_light(0x1F, false), 0x2F);
+        assert_eq!(see_through_name_tag_light(0xF8, false), 0xF8);
+
+        // exact_light bypasses the floor of 2 and preserves the entity's exact packed light.
+        assert_eq!(see_through_name_tag_light(0x00, true), 0x00);
+        assert_eq!(see_through_name_tag_light(0x10, true), 0x10);
+        assert_eq!(see_through_name_tag_light(0x51, true), 0x51);
+        assert_eq!(see_through_name_tag_light(0x1F, true), 0x1F);
+        assert_eq!(see_through_name_tag_light(0xF8, true), 0xF8);
+    }
 
     #[test]
     fn a_mobs_name_is_sent_with_its_style() {

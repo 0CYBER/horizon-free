@@ -1,0 +1,2 @@
+ids = ["hook:render_name_tag_style", "type:RenderNameTagStyleEvent"]
+why = "Adds the client render_name_tag_style hook so client mods can override a name tag's faded text alpha (faded_alpha, Option<u8>) and bypass the minimum light floor of 2 on see-through tags (exact_light, bool) after render_name_tag decides visibility and text; defaults (None, false) preserve prior drawing and render_name_tag is unchanged."
