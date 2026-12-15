@@ -3076,6 +3076,7 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "proc-macro2",
+ "quote",
  "serde",
  "serde_json",
  "sha2 0.10.9",

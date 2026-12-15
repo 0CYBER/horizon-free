@@ -11,11 +11,12 @@ name = "mod_surface"
 
 [dependencies]
 # The uses scan parses a mod's source; spans give each place's line and byte.
-proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }
+syn = { version = "2", features = ["full", "visit", "visit-mut", "extra-traits"] }
 
 # The scan's child caps its own address space.
 [target.'cfg(unix)'.dependencies]
