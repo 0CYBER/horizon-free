@@ -15,8 +15,12 @@
    activity, and `data get` of every block entity and entity must print the same
    data as the server that loaded V0 (so vanilla reads Horizon's files as it reads its own).
 
-  test_save_roundtrip_parity.py [--keep] [--skip-horizon] [--bin-dir DIR] [--stage gen|resave|compare|all]
-                                [--world DIR] (compare an existing V0/H pair: --vanilla DIR --horizon DIR)
+  test_save_roundtrip_parity.py [--keep] [--bin-dir DIR] [--gen-only] [--skip-vanilla-load]
+                                [--vanilla DIR --horizon DIR] [--exact-entity-bytes]
+
+The optional byte check also reports changes invisible after NBT decoding. Unlike
+the normal parity check it counts even timer and compound field order changes.
+Use entity_save_bytes.py for a standalone comparison without scene assumptions.
 
 Run files stay under .local/save-roundtrip/run. On Linux the Horizon client runs on the
 virtual screen (`vscreen`), never on a real monitor, with a null ALSA device; on macOS it
@@ -39,6 +43,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import anvil_dump  # noqa: E402
+import entity_save_bytes  # noqa: E402
 import save_roundtrip_scene as scene  # noqa: E402
 
 try:
@@ -618,6 +623,7 @@ def compare_entities(vanilla, horizon, report, chunks=None):
             diff(a[uuid], b[uuid], 'entity', out)
             for path, p, q in out:
                 report.append((f'{path} @{a[uuid].get("id")}#{uuid[-1]}', p, q))
+    return set(extra)
 
 
 def load_regions(folder):
@@ -639,12 +645,21 @@ def dimension(world):
     return d if d.is_dir() else world
 
 
-def compare_worlds(vanilla, horizon):
+def compare_worlds(vanilla, horizon, *, exact_entity_bytes=False):
     report = []
     va, ha = dimension(vanilla), dimension(horizon)
-    compare_chunks(load_regions(va / 'region'), load_regions(ha / 'region'), report)
-    chunks = {(k[1], k[2]) for k in load_regions(va / 'region')}
-    compare_entities(load_regions(va / 'entities'), load_regions(ha / 'entities'), report, chunks)
+    terrain = load_regions(va / 'region')
+    compare_chunks(terrain, load_regions(ha / 'region'), report)
+    chunks = {entity_save_bytes.chunk_position(name, x, z) for name, x, z in terrain}
+    del terrain
+    if exact_entity_bytes:
+        va_entities, ha_entities = {}, {}
+        before = entity_save_bytes.scan(vanilla, overworld=va_entities)
+        after = entity_save_bytes.scan(horizon, overworld=ha_entities)
+        extra = compare_entities(va_entities, ha_entities, report, chunks)
+        report.extend(entity_save_bytes.differences(before, after, extra))
+    else:
+        compare_entities(load_regions(va / 'entities'), load_regions(ha / 'entities'), report, chunks)
     # Enumerate both worlds: a .dat file Horizon writes that vanilla never saved
     # is a real difference, not something to skip just because the vanilla side
     # has no file to enumerate. Files present in both keep the NBT comparison
@@ -703,6 +718,8 @@ def main():
     parser.add_argument('--vanilla', help='an existing vanilla world folder (skips generation)')
     parser.add_argument('--horizon', help='an existing Horizon-saved world folder (skips the Horizon run)')
     parser.add_argument('--skip-vanilla-load', action='store_true')
+    parser.add_argument('--exact-entity-bytes', action='store_true',
+                        help='also fail on byte differences in saved entities across all dimensions')
     parser.add_argument('--gen-only', action='store_true', help='stop after building the vanilla world')
     args = parser.parse_args()
     RUN.mkdir(parents=True, exist_ok=True)
@@ -728,7 +745,10 @@ def main():
             bin_dir = ROOT / os.environ.get('CARGO_TARGET_DIR', 'target') / 'fast'
         h = horizon_resave(v0, RUN / 'h', bin_dir)
     print('comparing', v0, 'with', h)
-    report = compare_worlds(v0, h)
+    try:
+        report = compare_worlds(v0, h, exact_entity_bytes=args.exact_entity_bytes)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     failures += summarize(report)
     if not args.skip_vanilla_load:
         shutil.rmtree(RUN / 'v1', ignore_errors=True)

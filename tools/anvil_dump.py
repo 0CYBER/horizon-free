@@ -40,7 +40,7 @@ def read_string(f):
     return modified_utf8.decode_mutf8(raw)
 
 
-def read_tag(f, tag_id):
+def read_tag(f, tag_id, *, strict=False):
     if tag_id == 1:
         return ('b', struct.unpack('>b', f.read(1))[0])
     if tag_id == 2:
@@ -60,7 +60,9 @@ def read_tag(f, tag_id):
         return read_string(f)
     if tag_id == 9:
         inner, n = struct.unpack('>bi', f.read(5))
-        return [read_tag(f, inner) for _ in range(max(n, 0))]
+        if strict and (n < 0 or not 0 <= inner <= 12 or (inner == 0 and n)):
+            raise ValueError(f'invalid NBT list: type {inner}, length {n}')
+        return [read_tag(f, inner, strict=strict) for _ in range(max(n, 0))]
     if tag_id == 10:
         out = {}
         while True:
@@ -68,7 +70,9 @@ def read_tag(f, tag_id):
             if t == 0:
                 return out
             name = read_string(f)
-            out[name] = read_tag(f, t)
+            if strict and name in out:
+                raise ValueError(f'duplicate NBT tag {name!r}')
+            out[name] = read_tag(f, t, strict=strict)
     if tag_id == 11:
         n = struct.unpack('>i', f.read(4))[0]
         return ('I', list(struct.unpack(f'>{n}i', f.read(4 * n))))
@@ -87,23 +91,46 @@ def read_named(data):
 
 
 def read_dat(path):
-    raw = open(path, 'rb').read()
+    with open(path, 'rb') as stream:
+        raw = stream.read()
     if raw[:2] == b'\x1f\x8b':
         raw = gzip.decompress(raw)
     return read_named(raw)
 
 
-def region_chunks(path):
-    data = open(path, 'rb').read()
-    out = {}
+def region_payloads(path, *, strict_inline=False):
+    """Yield (local chunk coordinates, uncompressed bytes) before decoding NBT.
+
+    Exact comparisons require complete, disjoint inline records. The dump tool
+    also reads external streams and old files with unreliable sector counts.
+    """
+    with open(path, 'rb') as stream:
+        data = stream.read()
+    if strict_inline:
+        if len(data) < 8192:
+            raise ValueError(f'{path}: truncated region header')
+        used = set()
     for i in range(1024):
         off = int.from_bytes(data[i * 4:i * 4 + 3], 'big')
-        if off == 0:
+        if not off and (not strict_inline or not data[i * 4 + 3]):
             continue
+        pos = (i & 31, i >> 5)
+        if strict_inline:
+            count = data[i * 4 + 3]
+            if off < 2 or not count or (off + count) * 4096 > len(data):
+                raise ValueError(f'{path}: chunk {pos} has invalid sector extent {off}+{count}')
+            sectors = range(off, off + count)
+            if not used.isdisjoint(sectors):
+                raise ValueError(f'{path}: chunk {pos} overlaps another record')
+            used.update(sectors)
         start = off * 4096
-        length = struct.unpack('>i', data[start:start + 4])[0]
+        length = struct.unpack_from('>i', data, start)[0]
+        if strict_inline and not 1 <= length <= count * 4096 - 4:
+            raise ValueError(f'{path}: chunk {pos} has invalid length {length}')
         codec = data[start + 4]
         if codec & 0x80:
+            if strict_inline:
+                raise ValueError(f'{path}: chunk {pos} uses an external stream')
             # A chunk too large for the region: a stub here, its stream in c.X.Z.mcc beside the
             # region, named by absolute chunk coordinates.
             _, rx, rz, _ = os.path.basename(path).split('.')
@@ -113,15 +140,26 @@ def region_chunks(path):
         else:
             payload = data[start + 5:start + 4 + length]
         codec &= 0x7F
-        if codec == 1:
+        if strict_inline and codec in (1, 2):
+            decoder = zlib.decompressobj(31 if codec == 1 else 15)
+            try:
+                payload = decoder.decompress(payload)
+            except zlib.error as exc:
+                raise ValueError(f'{path}: chunk {pos}: {exc}') from exc
+            if not decoder.eof or decoder.unused_data:
+                raise ValueError(f'{path}: chunk {pos} has incomplete or trailing compressed data')
+        elif codec == 1:
             payload = gzip.decompress(payload)
         elif codec == 2:
             payload = zlib.decompress(payload)
         elif codec != 3:
             raise ValueError('%s: chunk (%d, %d) has unsupported compression type %d' % (
                 path, i & 31, i >> 5, codec))
-        out[(i & 31, i >> 5)] = read_named(payload)
-    return out
+        yield pos, payload
+
+
+def region_chunks(path):
+    return {pos: read_named(payload) for pos, payload in region_payloads(path)}
 
 
 def plain(v, full, typed=False):
