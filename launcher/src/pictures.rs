@@ -162,10 +162,185 @@ fn whole_fitted(path: &Path, max: u32) -> Result<image::RgbaImage, String> {
         image::DynamicImage::from_decoder(decoder).map_err(|e| format!("{shown}: {e}"))?;
     picture.apply_orientation(orientation);
     let (w, h) = fitted(picture.width(), picture.height(), max);
-    if (w, h) != (picture.width(), picture.height()) {
-        picture = picture.resize_exact(w, h, image::imageops::FilterType::Triangle);
+    if (w, h) == (picture.width(), picture.height()) {
+        return Ok(into_rgba8_reusing(picture));
     }
+    if let Some(image) = triangle_banded(&picture, w, h) {
+        return Ok(image);
+    }
+    picture = picture.resize_exact(w, h, image::imageops::FilterType::Triangle);
     Ok(picture.into_rgba8())
+}
+
+/// `picture` as RGBA, expanding an 8-bit buffer backwards into its own allocation (grown once)
+/// instead of allocating a second whole-image buffer beside it (`into_rgba8` on an RGB picture
+/// briefly holds both: 3 bytes a pixel becoming 4). Other pixel types keep `into_rgba8`.
+fn into_rgba8_reusing(picture: image::DynamicImage) -> image::RgbaImage {
+    let (w, h) = (picture.width(), picture.height());
+    let Some(bytes) = (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+    else {
+        return picture.into_rgba8();
+    };
+    match picture {
+        image::DynamicImage::ImageRgba8(image) => image,
+        image::DynamicImage::ImageLuma8(buffer) => {
+            expand_rgba(buffer.into_raw(), w, h, bytes, 1, |p| {
+                [p[0], p[0], p[0], 255]
+            })
+        }
+        image::DynamicImage::ImageLumaA8(buffer) => {
+            expand_rgba(buffer.into_raw(), w, h, bytes, 2, |p| {
+                [p[0], p[0], p[0], p[1]]
+            })
+        }
+        image::DynamicImage::ImageRgb8(buffer) => {
+            expand_rgba(buffer.into_raw(), w, h, bytes, 3, |p| {
+                [p[0], p[1], p[2], 255]
+            })
+        }
+        other => other.into_rgba8(),
+    }
+}
+
+/// Grows `raw` (pixels of `channels` bytes) to 4 bytes a pixel in place, backwards so each
+/// pixel is read before its wider slot overwrites anything.
+fn expand_rgba(
+    mut raw: Vec<u8>,
+    w: u32,
+    h: u32,
+    bytes: usize,
+    channels: usize,
+    pixel: impl Fn(&[u8]) -> [u8; 4],
+) -> image::RgbaImage {
+    // Exact, not `resize`'s amortised growth: growing an RGB buffer by `resize` alone would
+    // double its capacity past `bytes` and keep the excess in the returned picture.
+    if bytes > raw.len() {
+        raw.reserve_exact(bytes - raw.len());
+    }
+    raw.resize(bytes, 0);
+    for i in (0..bytes / 4).rev() {
+        let rgba = pixel(&raw[i * channels..i * channels + channels]);
+        raw[i * 4..i * 4 + 4].copy_from_slice(&rgba);
+    }
+    image::RgbaImage::from_raw(w, h, raw).expect("expanded buffer is exactly w * h * 4 bytes")
+}
+
+/// The Triangle resize `whole_fitted` needs, one output row at a time: `image`'s separable
+/// resize first makes an `Rgba32F` (16 bytes a pixel) copy of the whole picture at the new
+/// height, then a resized copy in the source type, then `into_rgba8` another. Here only one
+/// vertically resized row (`w` pixels of `f32`) is live, and pixels are written straight as
+/// RGBA. The sums run in `image`'s order (down the rows of each column, then across the row),
+/// so the rounded bytes are identical. None for pixel types not covered (16-bit, float), whose
+/// callers keep `resize_exact`.
+fn triangle_banded(
+    picture: &image::DynamicImage,
+    new_w: u32,
+    new_h: u32,
+) -> Option<image::RgbaImage> {
+    let (raw, channels, alpha): (&[u8], usize, bool) = match picture {
+        image::DynamicImage::ImageLuma8(b) => (b.as_raw(), 1, false),
+        image::DynamicImage::ImageLumaA8(b) => (b.as_raw(), 2, true),
+        image::DynamicImage::ImageRgb8(b) => (b.as_raw(), 3, false),
+        image::DynamicImage::ImageRgba8(b) => (b.as_raw(), 4, true),
+        _ => return None,
+    };
+    let (w, h) = (picture.width(), picture.height());
+    if w == 0 || h == 0 || new_w == 0 || new_h == 0 {
+        return None;
+    }
+    let out_len = (new_w as usize)
+        .checked_mul(new_h as usize)?
+        .checked_mul(4)?;
+    let mut out = vec![0u8; out_len];
+    // One vertically resized row: colour in slots 0..3, alpha (when the source has one) in 3.
+    let mut band = vec![0f32; (w as usize).checked_mul(4)?];
+    let mut weights_y: Vec<f32> = Vec::new();
+    let mut weights_x: Vec<f32> = Vec::new();
+    for oy in 0..new_h {
+        let top = triangle_window(oy, h, new_h, &mut weights_y);
+        band.fill(0.0);
+        for (i, &wy) in weights_y.iter().enumerate() {
+            let start = (top as usize + i) * w as usize * channels;
+            for (x, p) in raw[start..start + w as usize * channels]
+                .chunks_exact(channels)
+                .enumerate()
+            {
+                let at = x * 4;
+                match channels {
+                    1 => band[at] += p[0] as f32 * wy,
+                    2 => {
+                        band[at] += p[0] as f32 * wy;
+                        band[at + 3] += p[1] as f32 * wy;
+                    }
+                    3 => {
+                        band[at] += p[0] as f32 * wy;
+                        band[at + 1] += p[1] as f32 * wy;
+                        band[at + 2] += p[2] as f32 * wy;
+                    }
+                    _ => {
+                        band[at] += p[0] as f32 * wy;
+                        band[at + 1] += p[1] as f32 * wy;
+                        band[at + 2] += p[2] as f32 * wy;
+                        band[at + 3] += p[3] as f32 * wy;
+                    }
+                }
+            }
+        }
+        for ox in 0..new_w {
+            let left = triangle_window(ox, w, new_w, &mut weights_x);
+            let mut t = [0f32; 4];
+            for (i, &wx) in weights_x.iter().enumerate() {
+                let at = (left as usize + i) * 4;
+                t[0] += band[at] * wx;
+                t[1] += band[at + 1] * wx;
+                t[2] += band[at + 2] * wx;
+                t[3] += band[at + 3] * wx;
+            }
+            let at = (oy as usize * new_w as usize + ox as usize) * 4;
+            let r = round8(t[0]);
+            out[at] = r;
+            if channels <= 2 {
+                // `image` resizes luma (its first channel) and `into_rgba8` replicates it.
+                out[at + 1] = r;
+                out[at + 2] = r;
+            } else {
+                out[at + 1] = round8(t[1]);
+                out[at + 2] = round8(t[2]);
+            }
+            out[at + 3] = if alpha { round8(t[3]) } else { 255 };
+        }
+    }
+    image::RgbaImage::from_raw(new_w, new_h, out)
+}
+
+/// The clamped source window and normalized triangle weights for output pixel `at` when `src`
+/// pixels become `dst`, exactly as `imageops::resize` (support 1) computes them.
+fn triangle_window(at: u32, src: u32, dst: u32, weights: &mut Vec<f32>) -> u32 {
+    let ratio = src as f32 / dst as f32;
+    let sratio = if ratio < 1.0 { 1.0 } else { ratio };
+    let input = (at as f32 + 0.5) * ratio;
+    let left = ((input - sratio).floor() as i64).clamp(0, i64::from(src) - 1);
+    let right = ((input + sratio).ceil() as i64).clamp(left + 1, i64::from(src));
+    let centre = input - 0.5;
+    weights.clear();
+    let mut sum = 0.0f32;
+    for i in left..right {
+        let d = (i as f32 - centre) / sratio;
+        let w = if d.abs() < 1.0 { 1.0 - d.abs() } else { 0.0 };
+        weights.push(w);
+        sum += w;
+    }
+    for w in weights.iter_mut() {
+        *w /= sum;
+    }
+    left as u32
+}
+
+/// `image`'s output conversion for a resized `u8` channel: clamp, then round to nearest.
+fn round8(v: f32) -> u8 {
+    v.clamp(0.0, 255.0).round() as u8
 }
 
 /// Box-filters rows of a `w` × `h` picture down to [`fitted`]'s size as they arrive: each
@@ -174,9 +349,9 @@ struct Shrink {
     w: u32,
     h: u32,
     out: image::RgbaImage,
-    /// The output column of each source column.
-    column: Vec<u32>,
-    /// How many source columns land on each output column.
+    /// How many source columns land on each output column. (Which output column a source
+    /// column lands on is `x * out_w / w` floored; its segment ends are worked out as the row
+    /// is read, not tabulated for every source column.)
     across: Vec<u64>,
     sums: Vec<u64>,
     /// The output row being summed, and how many source rows it has had.
@@ -188,18 +363,15 @@ struct Shrink {
 impl Shrink {
     fn new(w: u32, h: u32, max: u32) -> Shrink {
         let (ow, oh) = fitted(w, h, max);
-        let column: Vec<u32> = (0..w)
-            .map(|x| (x as u64 * ow as u64 / w.max(1) as u64) as u32)
+        // Source columns `ceil(c * w / ow) .. ceil((c + 1) * w / ow)` land on output column
+        // `c` (the columns whose `x * ow / w` floors to `c`).
+        let across: Vec<u64> = (0..ow as u64)
+            .map(|c| ((c + 1) * w as u64).div_ceil(ow as u64) - (c * w as u64).div_ceil(ow as u64))
             .collect();
-        let mut across = vec![0u64; ow as usize];
-        for &c in &column {
-            across[c as usize] += 1;
-        }
         Shrink {
             w,
             h,
             out: image::RgbaImage::new(ow, oh),
-            column,
             across,
             sums: vec![0; ow as usize * 4],
             band: 0,
@@ -217,21 +389,32 @@ impl Shrink {
             self.flush();
             self.band = band;
         }
-        for (x, p) in data
-            .chunks_exact(channels)
-            .take(self.w as usize)
-            .enumerate()
-        {
-            let rgba = match channels {
-                1 => [p[0], p[0], p[0], 255],
-                2 => [p[0], p[0], p[0], p[1]],
-                3 => [p[0], p[1], p[2], 255],
-                _ => [p[0], p[1], p[2], p[3]],
-            };
-            let at = self.column[x] as usize * 4;
-            for (sum, c) in self.sums[at..at + 4].iter_mut().zip(rgba) {
-                *sum += c as u64;
+        // Walk the row segment by segment: the source columns landing on each output column
+        // are a run, ending where `x * ow / w` reaches the next output column.
+        let pixels = data.chunks_exact(channels).take(self.w as usize);
+        let ow = self.out.width() as u64;
+        let (mut x, mut column) = (0usize, 0u64);
+        let mut rest = pixels;
+        while x < self.w as usize && column < ow {
+            let end = (((column + 1) * self.w as u64).div_ceil(ow) as usize).min(self.w as usize);
+            if end <= x {
+                column += 1;
+                continue;
             }
+            let at = column as usize * 4;
+            for p in rest.by_ref().take(end - x) {
+                let rgba = match channels {
+                    1 => [p[0], p[0], p[0], 255],
+                    2 => [p[0], p[0], p[0], p[1]],
+                    3 => [p[0], p[1], p[2], 255],
+                    _ => [p[0], p[1], p[2], p[3]],
+                };
+                for (sum, c) in self.sums[at..at + 4].iter_mut().zip(rgba) {
+                    *sum += c as u64;
+                }
+            }
+            x = end;
+            column += 1;
         }
         self.rows += 1;
         self.y += 1;
