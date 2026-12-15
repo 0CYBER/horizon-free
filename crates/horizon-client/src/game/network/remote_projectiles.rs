@@ -756,19 +756,26 @@ impl Game<'_> {
         }
     }
 
-    /// `Entity.getEyePosition` of a projectile's owner: this game's player or
-    /// another player the server sent.
-    fn remote_eye(&self, id: u32) -> Option<Vec3> {
+    /// `ThrownTrident.tick`'s return owner: `Entity.getEyePosition` of this
+    /// game's player, or of a mob the server sent with its bounding-box
+    /// width (the discard range for a non-player owner). Another player the
+    /// server sent is a `Player` there, so no discard either; its width is
+    /// the one its kind carries.
+    fn remote_return_owner(&self, id: u32) -> Option<horizon_gameplay::trident::ReturnOwner> {
         if self.remote_player_id() == Some(id) {
             let eye = self.eye_position()?;
-            return Some(Vec3::new(eye[0], eye[1], eye[2]));
+            return Some(horizon_gameplay::trident::ReturnOwner {
+                eye: Vec3::new(eye[0], eye[1], eye[2]),
+                width: None,
+            });
         }
         let m = self.mobs.iter().find(|m| m.id == id)?;
-        Some(Vec3::new(
-            m.position.x,
-            m.position.y + m.eye_height(),
-            m.position.z,
-        ))
+        Some(horizon_gameplay::trident::ReturnOwner {
+            eye: Vec3::new(m.position.x, m.position.y + m.eye_height(), m.position.z),
+            // A player the server sent returns it by pickup, like this
+            // game's own player; only a mob's owner discards it.
+            width: (m.kind.id != "minecraft:player").then(|| m.dims().0),
+        })
     }
 
     /// This client's own player's entity id on the server.
@@ -897,8 +904,16 @@ impl Game<'_> {
                 ProjectileKind::ShulkerBullet { .. } => remote_bullet_tick(p, &world),
                 _ => pearl_sparks.extend(remote_projectile_tick(p, &world)),
             });
+            let mut discarded = Vec::new();
             for t in &mut tridents {
-                t.remote_tick(&world, self.remote_eye(t.owner));
+                // `ThrownTrident.tick` on the client discards a returning
+                // trident at a mob owner's eye, as the server does.
+                if t.remote_tick(&world, self.remote_return_owner(t.owner)) {
+                    discarded.push(t.id);
+                }
+            }
+            if !discarded.is_empty() {
+                tridents.retain(|t| !discarded.contains(&t.id));
             }
         }
         drop(rain);

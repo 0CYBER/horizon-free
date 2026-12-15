@@ -6292,6 +6292,23 @@ impl Game<'_> {
                 };
                 let outcome = if hurt {
                     self.shot_post_attack(p, who, "minecraft:trident", "minecraft:trident");
+                    // `ThrownTrident.onHitEntity`'s attacker loop on the
+                    // trident item, thrower a mob or gone or not. Stock
+                    // Fire Aspect refuses for an owned trident (it needs
+                    // a direct source); a datapack effect without that
+                    // requirement applies, and an ownerless trident's
+                    // source is direct (the trident is its own causing
+                    // entity), so Fire Aspect applies there too.
+                    if let Some(stack) = p.arrow.as_ref().map(|a| a.pickup_item.clone()) {
+                        self.item_post_attack(
+                            &stack,
+                            who,
+                            p.owner,
+                            "minecraft:trident",
+                            "minecraft:trident",
+                            p.owner == Some(Who::Player) && p.guest.is_none(),
+                        );
+                    }
                     EntityHit::Hurt
                 } else {
                     EntityHit::Refused

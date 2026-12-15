@@ -1,0 +1,6 @@
+# A mob-owned Loyalty trident discards at its owner's eye, and a trident's own
+# post_attack effects run on the victim (prepared vanilla resources).
+horizon-client game::trident::tests::a_mob_owned_loyalty_trident_is_discarded_at_its_owners_eye lib daily resources
+horizon-client game::trident::tests::a_tridents_own_post_attack_effects_run_on_the_victim lib daily resources
+horizon-client game::trident::tests::a_mob_owned_tridents_post_attack_answers_the_mob_owner_not_the_player lib daily resources
+horizon-client game::trident::tests::an_ownerless_trident_with_fire_aspect_ignites_its_victim lib daily resources

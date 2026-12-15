@@ -375,7 +375,13 @@ impl Game<'_> {
             if !weapon_gone && let Some(stack) = &l.weapon {
                 self.award_stat("used", &stack.item, 1);
                 if l.hurt {
-                    self.post_attack_bursts(stack, "minecraft:player", Some(l.feet));
+                    self.post_attack_bursts(
+                        stack,
+                        "minecraft:player",
+                        Some(l.feet),
+                        Some("minecraft:player"),
+                        "minecraft:player",
+                    );
                 }
                 // The wear and the break check run in the hand that supplied
                 // the captured stack, and only while that hand still holds

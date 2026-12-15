@@ -441,17 +441,82 @@ impl Game<'_> {
         let Some(held) = self.held().cloned() else {
             return;
         };
-        let Some(m) = self.mobs.get(mob) else { return };
-        let kind = m.kind.id.clone();
-        let victim = m.id;
+        let Some(id) = self.mobs.get(mob).map(|m| m.id) else {
+            return;
+        };
+        self.item_post_attack(
+            &held,
+            Who::Mob(id),
+            Some(Who::Player),
+            "minecraft:player",
+            "minecraft:player",
+            true,
+        );
+    }
+    /// `EnchantmentHelper.doPostAttackEffectsWithItemSourceOnBreak`'s
+    /// attacker loop for one weapon `stack` (a melee weapon, a thrown
+    /// trident's item): its `enchanted: attacker`, `affected: victim`
+    /// effects on the victim (a melee weapon's fire aspect ignite or bane
+    /// mob effect; from an owned trident both refuse, each requiring a
+    /// direct source, while a datapack effect without that requirement
+    /// applies), and its bursts on the attacker when `bursts` (the attacker
+    /// is this game's player) says they land here. No resolved attacker
+    /// (`None` or an owner that no longer resolves, an ownerless trident)
+    /// still runs the item's loop, with the direct entity itself as the
+    /// causing one — vanilla's `trident(this, owner == null ? this :
+    /// owner)` — so the source is direct and fire aspect applies. A mod's
+    /// own kind
+    /// answers only through the `enchant_effect` hook, whose acting player
+    /// is the weapon's owner: a mob-owned or ownerless hit queues none.
+    pub(super) fn item_post_attack(
+        &mut self,
+        stack: &ItemStack,
+        victim: Who,
+        attacker: Option<Who>,
+        direct: &str,
+        damage_type: &str,
+        bursts: bool,
+    ) {
+        let Who::Mob(victim_id) = victim else {
+            return;
+        };
+        let Some(mob) = self.mobs.iter().position(|m| m.id == victim_id) else {
+            return;
+        };
+        let kind = self.mobs[mob].kind.id.clone();
+        let attacker_kind = match attacker {
+            Some(Who::Player) => Some("minecraft:player".to_owned()),
+            Some(Who::Mob(id)) => self
+                .mobs
+                .iter()
+                .find(|m| m.id == id && !m.removed)
+                .map(|m| m.kind.id.clone())
+                .or_else(|| {
+                    self.dragon
+                        .as_ref()
+                        .filter(|d| d.id == id)
+                        .map(|_| "minecraft:ender_dragon".to_owned())
+                })
+                // An owner that no longer resolves: the direct entity is
+                // the causing one, as for an ownerless trident below.
+                .or_else(|| Some(direct.to_owned())),
+            // No resolved attacker: vanilla builds the source with the
+            // direct entity as its own causing entity, so it is direct.
+            None => Some(direct.to_owned()),
+        };
         let ctx = EffectContext {
             this: Some(&kind),
-            attacker: Some("minecraft:player"),
-            direct_attacker: Some("minecraft:player"),
-            is_direct: true,
+            attacker: attacker_kind.as_deref(),
+            direct_attacker: Some(direct),
+            is_direct: attacker_kind.as_deref() == Some(direct),
+            damage_type: Some(damage_type),
             items: Some(world_items!(self)),
             // `Enchantment.damageContext`: ORIGIN is the victim's position.
-            origin: Some([m.position.x, m.position.y, m.position.z]),
+            origin: Some([
+                self.mobs[mob].position.x,
+                self.mobs[mob].position.y,
+                self.mobs[mob].position.z,
+            ]),
             ..Default::default()
         };
         // minecraft:post_attack effects of the attacker's weapon on the victim:
@@ -460,7 +525,7 @@ impl Game<'_> {
         let mut mob_effects = Vec::new();
         let mut hook_calls: Vec<(String, String, std::sync::Arc<horizon_core::nbt::Tag>, u32)> =
             Vec::new();
-        for (id, level) in held.all_enchantments().iter() {
+        for (id, level) in stack.all_enchantments().iter() {
             let Some(def) = world_stations!(self).enchantments.get(id) else {
                 continue;
             };
@@ -496,9 +561,12 @@ impl Game<'_> {
                     continue;
                 }
                 // A mod's own kind: its hook answers, after this loop (the
-                // stations borrow is held here).
+                // stations borrow is held here), but only for a player's
+                // weapon — the hook's acting player is its owner.
                 if own {
-                    if let Some(data) = def.native_post_attack.get(&effect_index) {
+                    if matches!(attacker, Some(Who::Player))
+                        && let Some(data) = def.native_post_attack.get(&effect_index)
+                    {
                         hook_calls.push((id.to_string(), kind_of, data.clone(), *level));
                     }
                 } else if kind_of == "minecraft:ignite" {
@@ -519,13 +587,15 @@ impl Game<'_> {
             self.apply_mob_effect(mob, &effect, level);
         }
         for (id, kind_of, data, level) in hook_calls {
-            self.native_enchant_effect(&id, &kind_of, &data, level, victim);
+            self.native_enchant_effect(&id, &kind_of, &data, level, victim_id);
         }
-        let origin = self
-            .mobs
-            .get(mob)
-            .map(|m| [m.position.x, m.position.y, m.position.z]);
-        self.post_attack_bursts(&held, &kind, origin);
+        if bursts {
+            let origin = self
+                .mobs
+                .get(mob)
+                .map(|m| [m.position.x, m.position.y, m.position.z]);
+            self.post_attack_bursts(stack, &kind, origin, attacker_kind.as_deref(), direct);
+        }
     }
     /// `EnchantmentHelper.doPostPiercingAttackEffects`: the
     /// `minecraft:post_piercing_attack` effects of the weapon in hand after a
@@ -647,12 +717,17 @@ impl Game<'_> {
     }
     /// `minecraft:post_attack` explode effects on the attacker (wind burst):
     /// a burst at the player's feet that only knocks back and triggers
-    /// blocks (`ExplodeEffect` with `block_interaction: trigger`).
+    /// blocks (`ExplodeEffect` with `block_interaction: trigger`). The
+    /// requirements see the hit's own context (`attacker`/`direct` of the
+    /// damage: a melee hit is direct, a trident's is not), as the loop that
+    /// called this resolved it.
     pub(super) fn post_attack_bursts(
         &mut self,
         held: &ItemStack,
         victim: &str,
         origin: Option<[f64; 3]>,
+        attacker: Option<&str>,
+        direct: &str,
     ) {
         let Some(p) = self.player.as_ref() else {
             return;
@@ -662,9 +737,9 @@ impl Game<'_> {
         let feet = [p.position.x, p.position.y, p.position.z];
         let ctx = EffectContext {
             this: Some(victim),
-            attacker: Some("minecraft:player"),
-            direct_attacker: Some("minecraft:player"),
-            is_direct: true,
+            attacker,
+            direct_attacker: Some(direct),
+            is_direct: attacker.is_some_and(|a| a == direct),
             items: Some(world_items!(self)),
             direct_motion: Some(motion),
             // `Enchantment.damageContext`: ORIGIN is the victim's position.

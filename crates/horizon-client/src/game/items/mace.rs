@@ -575,7 +575,13 @@ impl Game<'_> {
         if self.res.items().weapon_damage(&stack).is_some() {
             self.award_stat("used", &stack.item, 1);
         }
-        self.post_attack_bursts(&stack, "minecraft:player", victim_origin);
+        self.post_attack_bursts(
+            &stack,
+            "minecraft:player",
+            victim_origin,
+            Some("minecraft:player"),
+            "minecraft:player",
+        );
         // MaceItem.postHurtEnemy
         if smash && let Some(p) = self.player.as_mut() {
             p.fall_distance = 0.0;
@@ -603,6 +609,8 @@ impl Game<'_> {
             &stack,
             "minecraft:armor_stand",
             Some([center.x, center.y, center.z]),
+            Some("minecraft:player"),
+            "minecraft:player",
         );
         // MaceItem.postHurtEnemy
         if self.smash_attack()

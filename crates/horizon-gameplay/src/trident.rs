@@ -371,19 +371,26 @@ impl ThrownTrident {
     /// `ThrownTrident.tick` on a server's client: it flies on by itself
     /// between the server's updates (`AbstractArrow.tick`: gravity and drag,
     /// a block holds it), and Loyalty pulls it back to its owner; only the
-    /// server decides what it hits.
-    pub fn remote_tick(&mut self, w: &impl ProjectileWorld, owner_eye: Option<Vec3>) {
+    /// server decides what it hits. True when the return discards it: a
+    /// non-player owner's trident goes within `getBbWidth() + 1.0` of the
+    /// owner's eye, where a player's is picked up instead.
+    pub fn remote_tick(&mut self, w: &impl ProjectileWorld, owner: Option<ReturnOwner>) -> bool {
         self.previous = self.position;
         if self.in_ground_time > 4 {
             self.dealt_damage = true;
         }
         if self.loyalty > 0
             && (self.dealt_damage || self.no_physics)
-            && let Some(eye) = owner_eye
+            && let Some(owner) = owner
         {
+            if let Some(width) = owner.width
+                && self.position.distance(owner.eye) < width + 1.0
+            {
+                return true;
+            }
             self.no_physics = true;
             self.in_ground = false;
-            self.loyalty_pull(eye);
+            self.loyalty_pull(owner.eye);
         }
         // AbstractArrow.tick opens here, before its `--shakeTime`.
         self.settle_inside_block(!self.no_physics && w.inside_collision(self.position));
@@ -392,7 +399,7 @@ impl ThrownTrident {
         // clients release from the non-SELF move after a piston push.
         if self.in_ground && !self.no_physics {
             self.in_ground_time += 1;
-            return;
+            return false;
         }
         self.in_ground_time = 0;
         // A flight reaches `Entity.baseTick`, even one that hits a block below.
@@ -421,7 +428,7 @@ impl ThrownTrident {
                 self.in_ground = true;
                 self.shake = 7;
                 self.critical = false;
-                return;
+                return false;
             }
             None => self.position = to,
         }
@@ -431,7 +438,16 @@ impl ThrownTrident {
         if !self.no_physics && !self.no_gravity {
             self.velocity.y -= 0.05;
         }
+        false
     }
+}
+/// The owner Loyalty pulls a client-side trident to: its eye position, and
+/// its bounding-box width when it is not a player (`None` for a player,
+/// whose return ends in a pickup, not the discard).
+#[derive(Clone, Copy, Debug)]
+pub struct ReturnOwner {
+    pub eye: Vec3,
+    pub width: Option<f64>,
 }
 /// `EnchantmentHelper.getTridentReturnToOwnerAcceleration`: the stack's
 /// `minecraft:trident_return_acceleration` effects from 0, cut to an int
@@ -1062,6 +1078,36 @@ mod tests {
         assert!(!t.canceled_impact_inside);
         t.settle_inside_block(true);
         assert!(t.in_ground);
+    }
+
+    /// `ThrownTrident.tick`: a returning Loyalty trident whose owner is not
+    /// a player is discarded within `getBbWidth() + 1.0` of the owner's eye
+    /// (a drowned's width is 0.6, so 1.6 blocks); a player's return never
+    /// discards here, because the pickup takes it.
+    #[test]
+    fn a_returning_trident_is_discarded_at_a_mob_owners_eye_not_a_players() {
+        use super::ReturnOwner;
+        let loyal = |at: Vec3| {
+            let mut t = ThrownTrident::remote(1, at, 0.0, 0.0);
+            (t.loyalty, t.dealt_damage) = (3, true);
+            t
+        };
+        let mob = ReturnOwner {
+            eye: Vec3::ZERO,
+            width: Some(0.6),
+        };
+        let mut near = loyal(Vec3::new(1.5, 0.0, 0.0));
+        assert!(near.remote_tick(&Air, Some(mob)), "1.5 < 0.6 + 1.0");
+        let mut edge = loyal(Vec3::new(1.6, 0.0, 0.0));
+        assert!(!edge.remote_tick(&Air, Some(mob)), "1.6 is not within 1.6");
+        assert!(edge.no_physics, "pulled home instead");
+        let player = ReturnOwner {
+            eye: Vec3::ZERO,
+            width: None,
+        };
+        let mut home = loyal(Vec3::new(0.5, 0.0, 0.0));
+        assert!(!home.remote_tick(&Air, Some(player)));
+        assert!(home.no_physics);
     }
 
     #[test]
