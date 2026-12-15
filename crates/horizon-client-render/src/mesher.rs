@@ -20,7 +20,7 @@ pub mod part_tables;
 mod part_tables_tests;
 mod sides;
 #[cfg(test)]
-mod source_tests;
+pub(crate) mod source_tests;
 use crate::connected::{Pick, TileLayer};
 use crate::{
     assets::{Assets, RenderAssets},

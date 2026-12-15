@@ -169,8 +169,14 @@ impl Game<'_> {
         self.ui.chat.set_abilities(&self.gui.atlas.font, abilities);
         let old_radius = self.streaming.radius;
         // The streaming sweep and LOD plan resize their views around resident terrain.
-        self.streaming.radius =
-            self.streaming_render_distance(self.remote.as_ref().map(|remote| remote.view_distance));
+        // An empty dedicated-server level keeps no circle around `(0, 0)` (vanilla has
+        // no spawn ticket): opening a parked portal dimension must not start generating
+        // `render_distance` around `(0, 0)`.
+        self.streaming.radius = if self.is_dedicated_server() {
+            self.dedicated_streaming_radius()
+        } else {
+            self.streaming_render_distance(self.remote.as_ref().map(|remote| remote.view_distance))
+        };
         // Measured on the effective radius, not on the setting: a server's view distance can cap
         // it, and then lowering the setting changes nothing that is resident (#19332).
         let render_distance_changed = old_radius != self.streaming.radius;

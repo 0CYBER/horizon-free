@@ -945,23 +945,131 @@ impl Game<'_> {
     }
 
     /// `MinecraftServer.prepareLevels`: before the first tick, the chunks the
-    /// open levels' restored tickets hold (forced chunks, a native mod's) are
-    /// loaded (`ChunkLoadCounter`). The first tick then finds them ticking
-    /// and unpacks their saved block and fluid ticks at the game time they
-    /// were saved at (`startTickingChunk`), not at whichever tick they finish
-    /// streaming in.
+    /// open levels' restored tickets hold (forced chunks, `PORTAL` tickets, a
+    /// native mod's) are loaded (`ChunkLoadCounter`). The first tick then finds
+    /// them ticking and unpacks their saved block and fluid ticks at the game
+    /// time they were saved at (`startTickingChunk`), not at whichever tick
+    /// they finish streaming in.
+    ///
+    /// Every open level with saved tickets submits its work up front and is
+    /// pumped concurrently on the shared worker pool (matching vanilla's
+    /// single `ChunkLoadCounter` across `this.levels.values()`), with its
+    /// player-view radius temporarily disabled (`-1`) so startup never generates
+    /// an unrequested `render_distance` circle around `(0, 0)`.
     pub(super) fn prepare_levels(&mut self) -> Result<()> {
         if self.options.execution_role.is_client() {
             return Ok(());
         }
+        struct Pending {
+            dim: Dim,
+            portal: Vec<((i32, i32), i32)>,
+            saved_radius: i32,
+        }
         let deadline = Instant::now() + Duration::from_secs(600);
-        self.wait_for_ticket_chunks(deadline);
         let back = self.dim;
+        let mut dims = vec![back];
         for dim in [Dim::Overworld, Dim::Nether, Dim::End] {
             if dim != back && self.levels.parked.contains_key(&dim) {
-                self.enter_level(dim)?;
-                self.wait_for_ticket_chunks(deadline);
+                dims.push(dim);
             }
+        }
+        let mut extra_dims: Vec<Dim> = self
+            .levels
+            .parked
+            .keys()
+            .copied()
+            .filter(|dim| !dims.contains(dim))
+            .collect();
+        extra_dims.sort_by_key(|dim| dim.id());
+        dims.extend(extra_dims);
+
+        let mut crashed = false;
+        let mut pending = Vec::new();
+        for dim in dims {
+            self.enter_level(dim)?;
+            let portal = self.portal_ticket_areas();
+            if self.streaming.forced.is_empty() && portal.is_empty() {
+                self.update_chunk_tickets();
+                continue;
+            }
+            // A `PORTAL` ticket's chunks are streamed as an area of their own (the
+            // network tick does it, which hasn't run yet), whose chunks out to its
+            // radius can become ticking chunks: those are waited for.
+            for area in &portal {
+                if !self.streaming.extra.contains(area) {
+                    self.streaming.extra.push(*area);
+                }
+            }
+            let saved_radius = self.streaming.radius;
+            self.streaming.radius = -1;
+            self.update_chunk_tickets();
+            if self.ticket_chunks_ready(&portal) {
+                self.streaming.radius = saved_radius;
+                continue;
+            }
+            if self.stopped_by_a_crash() {
+                log::warn!("Horizon: a worker panicked while the world was loading");
+                self.streaming.radius = saved_radius;
+                crashed = true;
+                break;
+            }
+            self.update_world();
+            pending.push(Pending {
+                dim,
+                portal,
+                saved_radius,
+            });
+        }
+
+        while !crashed && !pending.is_empty() {
+            if self.stopped_by_a_crash() {
+                log::warn!("Horizon: a worker panicked while the world was loading");
+                break;
+            }
+            if Instant::now() >= deadline {
+                log::warn!("Horizon: the chunks of the saved tickets did not load");
+                break;
+            }
+            if pending.len() == 1 {
+                let dim = pending[0].dim;
+                self.enter_level(dim)?;
+                self.streaming.wait(Duration::from_millis(5));
+                self.update_world();
+                self.update_chunk_tickets();
+                if self.ticket_chunks_ready(&pending[0].portal) {
+                    self.streaming.radius = pending[0].saved_radius;
+                    pending.clear();
+                }
+                continue;
+            }
+            if !pending.iter().any(|level| self.level_has_done(level.dim)) {
+                if !pending.iter().any(|level| level.dim == self.dim) {
+                    self.enter_level(pending[0].dim)?;
+                }
+                self.streaming.wait(Duration::from_millis(1));
+            }
+            let any_done = pending.iter().any(|level| self.level_has_done(level.dim));
+            let mut still_pending = Vec::with_capacity(pending.len());
+            for level in pending {
+                if any_done && !self.level_has_done(level.dim) {
+                    still_pending.push(level);
+                    continue;
+                }
+                self.enter_level(level.dim)?;
+                self.update_world();
+                self.update_chunk_tickets();
+                if self.ticket_chunks_ready(&level.portal) {
+                    self.streaming.radius = level.saved_radius;
+                } else {
+                    still_pending.push(level);
+                }
+            }
+            pending = still_pending;
+        }
+
+        for level in pending {
+            self.enter_level(level.dim)?;
+            self.streaming.radius = level.saved_radius;
         }
         if self.dim != back {
             self.enter_level(back)?;
@@ -969,49 +1077,34 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// Stream the level in place until each chunk its tickets make block
-    /// ticking is a ticking chunk (lit, with its neighbours loaded).
-    fn wait_for_ticket_chunks(&mut self, deadline: Instant) {
+    fn level_has_done(&self, dim: Dim) -> bool {
+        if dim == self.dim {
+            self.streaming.has_done()
+        } else {
+            self.levels
+                .parked
+                .get(&dim)
+                .is_some_and(|parked| parked.streaming.has_done())
+        }
+    }
+
+    /// Whether every chunk the level's saved tickets make block ticking is a
+    /// ticking chunk (lit, with its neighbours loaded).
+    fn ticket_chunks_ready(&self, portal: &[((i32, i32), i32)]) -> bool {
         // Forced chunks are checked two chunks out (their ticket block ticks one).
-        // A `PORTAL` ticket's chunks are streamed as an area of their own (the
-        // network tick does it, which hasn't run yet), whose chunks out to its
-        // radius can become ticking chunks: those are waited for.
-        let portal = self.portal_ticket_areas();
-        for area in &portal {
-            if !self.streaming.extra.contains(area) {
-                self.streaming.extra.push(*area);
-            }
-        }
-        loop {
-            if self.stopped_by_a_crash() {
-                log::warn!("Horizon: a worker panicked while the world was loading");
-                return;
-            }
-            self.update_chunk_tickets();
-            let levels = self.tickets.levels();
-            let streaming = &self.streaming;
-            let ready = streaming
-                .forced
-                .iter()
-                .map(|&c| (c, 2))
-                .chain(portal.iter().copied())
-                .all(|((cx, cz), reach)| {
-                    (cz - reach..=cz + reach).all(|z| {
-                        (cx - reach..=cx + reach).all(|x| {
-                            !levels.loaded_ticking(x, z) || super::ticking_chunk(&self.world, x, z)
-                        })
+        let levels = self.tickets.levels();
+        self.streaming
+            .forced
+            .iter()
+            .map(|&c| (c, 2))
+            .chain(portal.iter().copied())
+            .all(|((cx, cz), reach)| {
+                (cz - reach..=cz + reach).all(|z| {
+                    (cx - reach..=cx + reach).all(|x| {
+                        !levels.loaded_ticking(x, z) || super::ticking_chunk(&self.world, x, z)
                     })
-                });
-            if ready {
-                return;
-            }
-            if Instant::now() >= deadline {
-                log::warn!("Horizon: the chunks of the saved tickets did not load");
-                return;
-            }
-            self.update_world();
-            self.streaming.wait(Duration::from_millis(5));
-        }
+                })
+            })
     }
 
     /// Exchange the level in place with `p`.
@@ -1139,6 +1232,11 @@ impl Game<'_> {
             p.idle = 0;
             let left = std::mem::replace(&mut self.dim, target);
             self.levels.parked.insert(left, p);
+            // Switch the hub's active dimension before `apply_settings()` so
+            // `dedicated_streaming_radius()` checks guests in `target`, not `left`.
+            if let Some(h) = self.lan.as_mut() {
+                h.hub.set_dimension(target.id());
+            }
             if opened {
                 // The new streaming's radius and meshing options.
                 self.apply_settings();
@@ -1146,8 +1244,7 @@ impl Game<'_> {
                 self.read_raids();
                 self.native_level_opened(target);
             }
-        }
-        if let Some(h) = self.lan.as_mut() {
+        } else if let Some(h) = self.lan.as_mut() {
             h.hub.set_dimension(target.id());
         }
         self.sync_hub_clocks();

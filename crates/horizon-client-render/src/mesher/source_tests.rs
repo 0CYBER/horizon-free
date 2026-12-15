@@ -5,14 +5,14 @@ use horizon_world::registry::BlockRegistry;
 use serde_json::json;
 use std::{collections::BTreeMap, path::PathBuf};
 
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
         std::fs::remove_dir_all(&self.0).unwrap();
     }
 }
 
-fn fixture() -> (Scratch, Assets, RenderAssets, MeshTables, Biomes) {
+pub(crate) fn fixture() -> (Scratch, Assets, RenderAssets, MeshTables, Biomes) {
     let path = std::env::temp_dir().join(format!(
         "terrain-source-{}-{}",
         std::process::id(),

@@ -344,7 +344,11 @@ impl WorldRequest {
             None,
         )?;
         drop(streaming_step);
-        streaming.radius = settings.render_distance;
+        streaming.radius = if options.execution_role.is_dedicated_server() {
+            -1
+        } else {
+            settings.render_distance
+        };
         let mut world = Game::world_for_mods(res.facts().air, level.seed);
         world.attachments = save.load_attachments();
         world.shape = shape;
@@ -1512,7 +1516,11 @@ pub(super) fn make_streaming(
         save.load_forced_chunks(),
         save.load_mod_tickets(|id| mod_api::TicketController::from_id(id).map(|c| c.slot())),
     );
-    streaming.radius = settings.render_distance;
+    streaming.radius = if options.execution_role.is_dedicated_server() {
+        -1
+    } else {
+        settings.render_distance
+    };
     streaming.biome_blend = settings.biome_blend;
     streaming.smooth_lighting = settings.smooth_lighting;
     streaming.cutout_leaves = settings.cutout_leaves;
