@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 
+from tests.symlinks import symlink_or_skip
+
 TOOLS = Path(__file__).resolve().parents[1] / 'tools'
 
 # Runs in its own interpreter: tools/ on sys.path would shadow tests/ modules of the same name.
@@ -60,7 +62,7 @@ class SoundHarnessInvocationTest(unittest.TestCase):
             target = root / 'real-local'
             target.mkdir()
             link = root / 'local-link'
-            link.symlink_to(target, target_is_directory=True)
+            symlink_or_skip(link, target, target_is_directory=True)
             for name, folder in [('test_mob_local_sound_parity', 'mob-local-sound'),
                                  ('test_hostile_sound_categories_parity', 'hostile-sound-categories'),
                                  ('test_ominous_warning_sound_parity', 'ominous-warning-sound-parity')]:

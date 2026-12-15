@@ -9,6 +9,7 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.symlinks import symlink_or_skip
 from tests.test_anvil_dump import compound, entry, named_root, tag_string
 from tests.test_world_compare_gzip import region
 from tools import entity_save_bytes
@@ -141,7 +142,7 @@ class EntityBytesTests(unittest.TestCase):
             with self.subTest(name=name):
                 link = self.a / name
                 link.parent.mkdir(parents=True, exist_ok=True)
-                link.symlink_to(target, target_is_directory=True)
+                symlink_or_skip(link, target, target_is_directory=True)
                 result = run(self.a)
                 link.unlink()
                 self.assertEqual(result.returncode, 2, result.stderr)
@@ -155,7 +156,7 @@ class EntityBytesTests(unittest.TestCase):
             with self.subTest(name=name):
                 link = self.a / name
                 link.parent.mkdir(parents=True, exist_ok=True)
-                link.symlink_to(self.b, target_is_directory=True)
+                symlink_or_skip(link, self.b, target_is_directory=True)
                 result = run(self.a)
                 link.unlink()
                 self.assertEqual(result.returncode, 2, result.stderr)
@@ -167,7 +168,7 @@ class EntityBytesTests(unittest.TestCase):
         for name in ('', 'dimensions/demo/caves/entities'):
             folder = self.a / name
             folder.mkdir(parents=True)
-            (folder / 'entities').symlink_to(self.b / 'entities', target_is_directory=True)
+            symlink_or_skip(folder / 'entities', self.b / 'entities', target_is_directory=True)
         self.assertEqual(set(entity_save_bytes.scan(self.a)), {
             (dim, (0, 0), (-1, 0, 0, 1)) for dim in ('minecraft:overworld', 'demo:caves/entities')
         })
