@@ -14,6 +14,14 @@ pub(super) fn is_in_tag(items: Option<&Items>, item: ItemKey, tag: TagKey) -> Op
         )
     })
 }
+pub(super) fn damage_type_in_tag(
+    items: Option<&Items>,
+    damage_type: &str,
+    tag: TagKey,
+) -> Option<bool> {
+    let items = items?;
+    mod_api::__private::with_tag_name(tag, |name| items.damage_type_in_tag(damage_type, name?))
+}
 pub(super) fn items(items: Option<&Items>, tag: TagKey) -> Option<Vec<ItemKey>> {
     let items = items?;
     mod_api::__private::with_tag_name(tag, |name| {
@@ -128,6 +136,10 @@ macro_rules! impl_tags {
             fn is_in_tag(&self, item: mod_api::ItemKey, tag: mod_api::TagKey) -> Option<bool> {
                 let $this = self;
                 $crate::game::native_tags::is_in_tag($items, item, tag)
+            }
+            fn damage_type_in_tag(&self, damage_type: &str, tag: mod_api::TagKey) -> Option<bool> {
+                let $this = self;
+                $crate::game::native_tags::damage_type_in_tag($items, damage_type, tag)
             }
             fn items(&self, tag: mod_api::TagKey) -> Option<Vec<mod_api::ItemKey>> {
                 let $this = self;
@@ -445,6 +457,91 @@ mod tests {
             mod_api::Tags::item_tag_names(&TagView(Some(&table))),
             None,
             "invalid tag identifier must not return a partial list"
+        );
+    }
+
+    #[test]
+    fn damage_type_tags_follow_binding_and_distinguish_unavailable_unknown_and_missing() {
+        let key = |name: &str| {
+            mod_api::__private::tag_key(&mod_api::Identifier::parse(name).unwrap()).unwrap()
+        };
+        let projectile = key("minecraft:is_projectile");
+        let hot = key("test:hot");
+        let missing = key("test:missing");
+
+        let mut table = Items::for_tests(Default::default());
+        assert_eq!(
+            damage_type_in_tag(None, "minecraft:arrow", projectile),
+            None
+        );
+        assert_eq!(
+            damage_type_in_tag(Some(&table), "minecraft:arrow", projectile),
+            None,
+            "unbound damage registry must answer None"
+        );
+
+        table.bind_damage_registry(
+            vec![
+                "minecraft:arrow".into(),
+                "minecraft:mob_attack".into(),
+                "test:shock".into(),
+            ],
+            [
+                (
+                    "minecraft:is_projectile".into(),
+                    ["minecraft:arrow".into()].into(),
+                ),
+                ("test:hot".into(), ["test:shock".into()].into()),
+            ]
+            .into(),
+        );
+        struct TagView<'a>(Option<&'a Items>);
+        impl_tags!(TagView<'_>, view, view.0);
+        let view = TagView(Some(&table));
+        assert_eq!(
+            mod_api::Tags::damage_type_in_tag(&view, "minecraft:arrow", projectile),
+            Some(true)
+        );
+        assert_eq!(
+            mod_api::Tags::damage_type_in_tag(&view, "minecraft:mob_attack", projectile),
+            Some(false)
+        );
+        assert_eq!(
+            mod_api::Tags::damage_type_in_tag(&view, "test:shock", hot),
+            Some(true)
+        );
+        assert_eq!(
+            mod_api::Tags::damage_type_in_tag(&view, "minecraft:arrow", missing),
+            Some(false)
+        );
+        assert_eq!(
+            mod_api::Tags::damage_type_in_tag(&view, "test:unknown", projectile),
+            None
+        );
+
+        table.bind_damage_registry(
+            vec![
+                "minecraft:arrow".into(),
+                "minecraft:mob_attack".into(),
+                "test:shock".into(),
+            ],
+            [(
+                "minecraft:is_projectile".into(),
+                ["minecraft:mob_attack".into()].into(),
+            )]
+            .into(),
+        );
+        assert_eq!(
+            damage_type_in_tag(Some(&table), "minecraft:arrow", projectile),
+            Some(false)
+        );
+        assert_eq!(
+            damage_type_in_tag(Some(&table), "minecraft:mob_attack", projectile),
+            Some(true)
+        );
+        assert_eq!(
+            damage_type_in_tag(Some(&table), "test:shock", hot),
+            Some(false)
         );
     }
 }

@@ -17,8 +17,8 @@ impl TagKey {
     }
 }
 
-/// Read merged block, item and fluid tags without borrowing the game's registry structs.
-/// Unknown tags answer false or an empty member list. A client reads the tags its server
+/// Read merged block, item, fluid and damage type tags without borrowing the game's registry
+/// structs. Unknown tags answer false or an empty member list. A client reads the tags its server
 /// sent. Membership reads answer `None` before authoritative tags are loaded, on a client
 /// before its server's are applied, or while their key table is unavailable.
 pub trait Tags {
@@ -49,6 +49,13 @@ pub trait Tags {
             "tags_is_in_tag",
             crate::world::phase::LoadAccess::Metadata,
         )
+    }
+    /// Whether `damage_type` is in the current damage type tag (`DamageSource.is(TagKey)`),
+    /// as bound at the last data reload. `Some(true)` or `Some(false)` for a known damage type
+    /// (`Some(false)` for a tag no data defines); `None` for an unknown damage type or when no
+    /// damage type registry is bound.
+    fn damage_type_in_tag(&self, _damage_type: &str, _tag: TagKey) -> Option<bool> {
+        None
     }
     /// Item members in vanilla's order, including unrequested vanilla items.
     /// Unknown tags are empty; unavailable authoritative tags or item mappings answer None.

@@ -66,6 +66,26 @@ impl Game<'_> {
             let tags = tags.iter().map(|(tag, ids)| (tag.clone(), members(ids)));
             items.set_tags(registry, tags.collect());
         }
+        if let Some(entries) = r.registries.registries.get("minecraft:damage_type") {
+            let ids = entries.iter().map(|(name, _)| name.clone()).collect();
+            let damage_tags = r
+                .registries
+                .tags
+                .get("minecraft:damage_type")
+                .map(|tags| {
+                    tags.iter()
+                        .map(|(tag, ids)| {
+                            let members = ids
+                                .iter()
+                                .filter_map(|&id| names.name("minecraft:damage_type", id))
+                                .collect();
+                            (tag.clone(), members)
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            items.bind_damage_registry(ids, damage_tags);
+        }
         super::class_tags::install(&mut items, self.res.facts());
         // Rebuild scoped parts against the received tags before refreshing state-only facts.
         let mut part_items = self.items().clone();
@@ -573,5 +593,126 @@ mod tests {
                 );
             });
         });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_client_reads_the_damage_type_tags_its_server_sent() {
+        type Snapshot = [Option<bool>; 4];
+        fn read(tags: &dyn mod_api::Tags) -> Snapshot {
+            let projectile = tags
+                .key(&Identifier::parse("minecraft:is_projectile").unwrap())
+                .unwrap();
+            let missing = tags
+                .key(&Identifier::parse("demo:missing").unwrap())
+                .unwrap();
+            [
+                tags.damage_type_in_tag("minecraft:arrow", projectile),
+                tags.damage_type_in_tag("minecraft:mob_attack", projectile),
+                tags.damage_type_in_tag("minecraft:arrow", missing),
+                tags.damage_type_in_tag("demo:unknown", projectile),
+            ]
+        }
+
+        struct DamageProbe(Arc<Mutex<Vec<Snapshot>>>);
+        #[mod_api::__subscriptions]
+        impl Hooks for DamageProbe {
+            fn tags_updated(&self, host: HostSide<'_>, _: &mut TagsUpdatedEvent) {
+                let HostSide::Client(host) = host else {
+                    return;
+                };
+                self.0.lock().unwrap().push(read(host.tags()));
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        mod_platform::testing::with_mods(
+            vec![ModEntry::new(
+                "remote_damage_tags",
+                Box::new(DamageProbe(seen.clone())),
+            )]
+            .into(),
+            || {
+                with_client_game(|game| {
+                    let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
+                    game.connect_local(pipe, "DamageTagClient").unwrap();
+
+                    // Before login / tags publication, client reads answer None.
+                    assert_eq!(read(game), [None, None, None, None]);
+
+                    {
+                        let r = game.remote.as_mut().unwrap();
+                        let regs = Arc::make_mut(&mut r.registries);
+                        regs.registries.insert(
+                            "minecraft:damage_type".into(),
+                            vec![
+                                ("minecraft:arrow".into(), None),
+                                ("minecraft:mob_attack".into(), None),
+                            ],
+                        );
+                        regs.add_tags(&UpdateTags {
+                            registries: vec![RegistryTags {
+                                registry: "minecraft:damage_type".into(),
+                                tags: vec![TagEntry {
+                                    name: "minecraft:is_projectile".into(),
+                                    ids: vec![0],
+                                }],
+                            }],
+                        });
+                    }
+                    game.handle_packet(login()).unwrap();
+
+                    let at_join = [Some(true), Some(false), Some(false), None];
+                    assert_eq!(read(game), at_join);
+                    {
+                        use mod_api::LevelHost;
+                        let mut lent = horizon_client::health::LentLevel::take(&mut game.world);
+                        let hooks = game.damage_hooks.client_side();
+                        {
+                            let hit = crate::game::native_hooks::HitLevel::new(
+                                game.predicting_damage_level(&mut lent, &hooks),
+                            );
+                            assert_eq!(
+                                read(hit.tags()),
+                                at_join,
+                                "the predicting hit host at join"
+                            );
+                        }
+                        lent.give_back(&mut game.world);
+                    }
+
+                    game.handle_packet(C::UpdateTags(UpdateTags {
+                        registries: vec![RegistryTags {
+                            registry: "minecraft:damage_type".into(),
+                            tags: vec![TagEntry {
+                                name: "minecraft:is_projectile".into(),
+                                ids: vec![1],
+                            }],
+                        }],
+                    }))
+                    .unwrap();
+
+                    let after_update = [Some(false), Some(true), Some(false), None];
+                    assert_eq!(read(game), after_update);
+                    {
+                        use mod_api::LevelHost;
+                        let mut lent = horizon_client::health::LentLevel::take(&mut game.world);
+                        let hooks = game.damage_hooks.client_side();
+                        {
+                            let hit = crate::game::native_hooks::HitLevel::new(
+                                game.predicting_damage_level(&mut lent, &hooks),
+                            );
+                            assert_eq!(
+                                read(hit.tags()),
+                                after_update,
+                                "the predicting hit host after UpdateTags"
+                            );
+                        }
+                        lent.give_back(&mut game.world);
+                    }
+                    assert_eq!(*seen.lock().unwrap(), vec![at_join, after_update]);
+                });
+            },
+        );
     }
 }

@@ -644,3 +644,189 @@ fn unsubscribed_damage_does_not_convert() {
         })
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_damage_listener_reads_vanilla_and_datapack_damage_type_tags_across_reload() {
+    #[derive(Debug, PartialEq)]
+    struct Seen {
+        damage_type: String,
+        is_projectile: Option<bool>,
+        is_fire: Option<bool>,
+        custom_hot: Option<bool>,
+        undefined_tag: Option<bool>,
+        unknown_type: Option<bool>,
+    }
+    struct TagListener(Arc<Mutex<Vec<Seen>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for TagListener {
+        fn living_incoming_damage(
+            &self,
+            level: &mut dyn LevelRandomHost,
+            event: &mut LivingIncomingDamageEvent<'_>,
+        ) -> mod_api::Flow {
+            let tags = level.tags();
+            let key = |id| tags.key(&mod_api::Identifier::parse(id).unwrap()).unwrap();
+            let projectile = key("minecraft:is_projectile");
+            let fire = key("minecraft:is_fire");
+            let hot = key("demo:hot");
+            let missing = key("demo:missing");
+            self.0.lock().unwrap().push(Seen {
+                damage_type: event.source.damage_type.to_owned(),
+                is_projectile: tags.damage_type_in_tag(event.source.damage_type, projectile),
+                is_fire: tags.damage_type_in_tag(event.source.damage_type, fire),
+                custom_hot: tags.damage_type_in_tag(event.source.damage_type, hot),
+                undefined_tag: tags.damage_type_in_tag(event.source.damage_type, missing),
+                unknown_type: tags.damage_type_in_tag("demo:no_such_type", projectile),
+            });
+            mod_api::Flow::Continue
+        }
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let save_root = scratch.path().join("world");
+    let pack = save_root.join("datapacks/damage_tags");
+    std::fs::create_dir_all(pack.join("data/demo/damage_type")).unwrap();
+    std::fs::create_dir_all(pack.join("data/demo/tags/damage_type")).unwrap();
+    std::fs::write(
+        pack.join("pack.mcmeta"),
+        br#"{"pack":{"description":"damage tags","min_format":101,"max_format":101}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        pack.join("data/demo/damage_type/shock.json"),
+        br#"{"message_id":"demo.shock","scaling":"never","exhaustion":0.0}"#,
+    )
+    .unwrap();
+    let hot_tag_file = pack.join("data/demo/tags/damage_type/hot.json");
+    std::fs::write(&hot_tag_file, br#"{"values":["demo:shock"]}"#).unwrap();
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    mod_platform::testing::with_mods(
+        vec![mod_api::ModEntry::new(
+            "damage_tag_listener",
+            Box::new(TagListener(seen.clone())),
+        )]
+        .into(),
+        || {
+            with_game(|game| {
+                // Before authoritative tags are supplied to a HitLevel, damage_type_in_tag is None.
+                {
+                    use mod_api::LevelHost;
+                    let empty_hit = super::native_hooks::HitLevel::new(
+                        horizon_client::health::DamageLevel::of(
+                            &mut game.world,
+                            game.pack.assets.registry,
+                            None,
+                            None,
+                            &game.damage_hooks,
+                        ),
+                    );
+                    let projectile = empty_hit
+                        .tags()
+                        .key(&mod_api::Identifier::parse("minecraft:is_projectile").unwrap())
+                        .unwrap();
+                    assert_eq!(
+                        empty_hit
+                            .tags()
+                            .damage_type_in_tag("minecraft:arrow", projectile),
+                        None
+                    );
+                }
+
+                let mut request = super::world_loading::WorldRequest::new(
+                    "damage tag reload",
+                    Some("damage tag reload"),
+                    Some(1),
+                    false,
+                    None,
+                    Arc::new(horizon_client::gamerules::RuleRegistry::vanilla()),
+                )
+                .unwrap();
+                request.save_root = save_root.clone();
+                game.load_world(request).unwrap();
+                game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+                bind_local_player(game, 20, 123);
+                game.set_allow_commands(true);
+
+                game.mobs.push(mob(game, 225020, "minecraft:pig"));
+                let victim = game.entity(225020).unwrap();
+                for damage_type in [
+                    "minecraft:arrow",
+                    "minecraft:in_fire",
+                    "minecraft:mob_attack",
+                    "demo:shock",
+                ] {
+                    game.mobs[0].hurt_time = 0;
+                    game.mobs[0].invulnerable_time = 0;
+                    game.mobs[0].health = 20.0;
+                    assert_eq!(victim.hurt(game, damage_type, 1.0, None, None), Some(true));
+                }
+
+                std::fs::write(&hot_tag_file, br#"{"values":["minecraft:mob_attack"]}"#).unwrap();
+                assert!(game.run_command("reload"));
+
+                for damage_type in ["demo:shock", "minecraft:mob_attack"] {
+                    game.mobs[0].hurt_time = 0;
+                    game.mobs[0].invulnerable_time = 0;
+                    game.mobs[0].health = 20.0;
+                    assert_eq!(victim.hurt(game, damage_type, 1.0, None, None), Some(true));
+                }
+            });
+        },
+    );
+
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            Seen {
+                damage_type: "minecraft:arrow".into(),
+                is_projectile: Some(true),
+                is_fire: Some(false),
+                custom_hot: Some(false),
+                undefined_tag: Some(false),
+                unknown_type: None,
+            },
+            Seen {
+                damage_type: "minecraft:in_fire".into(),
+                is_projectile: Some(false),
+                is_fire: Some(true),
+                custom_hot: Some(false),
+                undefined_tag: Some(false),
+                unknown_type: None,
+            },
+            Seen {
+                damage_type: "minecraft:mob_attack".into(),
+                is_projectile: Some(false),
+                is_fire: Some(false),
+                custom_hot: Some(false),
+                undefined_tag: Some(false),
+                unknown_type: None,
+            },
+            Seen {
+                damage_type: "demo:shock".into(),
+                is_projectile: Some(false),
+                is_fire: Some(false),
+                custom_hot: Some(true),
+                undefined_tag: Some(false),
+                unknown_type: None,
+            },
+            Seen {
+                damage_type: "demo:shock".into(),
+                is_projectile: Some(false),
+                is_fire: Some(false),
+                custom_hot: Some(false),
+                undefined_tag: Some(false),
+                unknown_type: None,
+            },
+            Seen {
+                damage_type: "minecraft:mob_attack".into(),
+                is_projectile: Some(false),
+                is_fire: Some(false),
+                custom_hot: Some(true),
+                undefined_tag: Some(false),
+                unknown_type: None,
+            },
+        ]
+    );
+}

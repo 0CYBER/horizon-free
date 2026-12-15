@@ -904,15 +904,7 @@ impl Game<'_> {
         let hooks = self.damage_hooks.client_side();
         {
             let world = self.mob_world_base(&[]);
-            let mut level = horizon_client::health::DamageLevel::lent(
-                &self.world,
-                self.pack.assets.registry,
-                &mut lent,
-                None,
-                None,
-                &hooks,
-            )
-            .on_client(true);
+            let mut level = self.predicting_damage_level(&mut lent, &hooks);
             mob.tick(&world, &mut level, &mut events);
         }
         if let Some(old) = before {
@@ -961,6 +953,22 @@ impl Game<'_> {
         // server's (#20784).
         events.retain(heard_on_client);
         let _ = self.handle_mob_events(events);
+    }
+    /// The client-side `DamageLevel` a predicted mount tick runs with, carrying the synced tags.
+    pub(in crate::game) fn predicting_damage_level<'a>(
+        &'a self,
+        lent: &'a mut horizon_client::health::LentLevel,
+        hooks: &'a horizon_client::health::DamageHooks,
+    ) -> horizon_client::health::DamageLevel<'a> {
+        horizon_client::health::DamageLevel::lent(
+            &self.world,
+            self.pack.assets.registry,
+            lent,
+            self.native_tag_items(),
+            None,
+            hooks,
+        )
+        .on_client(true)
     }
 }
 

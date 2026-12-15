@@ -1,0 +1,2 @@
+ids = ["method:Tags::damage_type_in_tag"]
+why = "Adds Tags::damage_type_in_tag (mirroring vanilla DamageSource.is(TagKey)) so damage listeners and loot callbacks can test whether a damage type belongs to a damage type tag."

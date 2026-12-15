@@ -34,6 +34,9 @@ impl horizon_world::loot::LootTags for Items {
         names.sort_unstable();
         Some(names)
     }
+    fn damage_type_in_tag(&self, damage_type: &str, tag: &str) -> Option<bool> {
+        Items::damage_type_in_tag(self, damage_type, tag)
+    }
 }
 
 #[cfg(test)]

@@ -944,10 +944,11 @@ impl Game<'_> {
                 self.res.item_defaults(),
             )
         } else {
-            match horizon_world::loot::LootData::load(
+            match horizon_world::loot::LootData::load_with_damage(
                 &self.options.resources,
                 &overlay,
                 self.res.item_defaults(),
+                Some(self.health_resources.damage.clone()),
             ) {
                 Ok(mut loot) => {
                     let context = match lan::sync::server_data_load(

@@ -57,6 +57,42 @@ impl Items {
             },
         );
     }
+
+    /// Bind a synced `minecraft:damage_type` registry and its tags (for a connected client).
+    pub fn bind_damage_registry(
+        &mut self,
+        mut ids: Vec<String>,
+        damage_tags: HashMap<String, HashSet<String>>,
+    ) {
+        ids.sort();
+        ids.dedup();
+        let tags = damage_tags.keys().cloned().collect();
+        let registry = Arc::make_mut(&mut self.component_registry);
+        registry.by_registry.insert(
+            "minecraft:damage_type".into(),
+            horizon_client_core::registries::RegistryIds { ids, tags },
+        );
+        Arc::make_mut(&mut self.enchantments).damage_tags = damage_tags;
+    }
+
+    /// Whether `damage_type` is in the damage type tag `tag` (`DamageSource.is(TagKey)`).
+    /// `None` if no damage type registry is bound or `damage_type` is not in it; `Some(false)`
+    /// for a tag no data defines.
+    pub fn damage_type_in_tag(&self, damage_type: &str, tag: &str) -> Option<bool> {
+        let registry = self
+            .component_registry
+            .by_registry
+            .get("minecraft:damage_type")?;
+        if !registry.ids.iter().any(|id| id == damage_type) {
+            return None;
+        }
+        Some(
+            self.enchantments
+                .damage_tags
+                .get(tag)
+                .is_some_and(|members| members.contains(damage_type)),
+        )
+    }
 }
 
 /// Standalone catalogs have no world-owned snapshot; load their complete pack registry.

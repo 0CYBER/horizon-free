@@ -1,0 +1,3 @@
+# Damage listeners and remote clients reading damage-type tags (#22506).
+horizon-client game::native_damage_tests::a_damage_listener_reads_vanilla_and_datapack_damage_type_tags_across_reload lib daily resources
+horizon-client game::remote_tags::tests::a_client_reads_the_damage_type_tags_its_server_sent lib daily resources

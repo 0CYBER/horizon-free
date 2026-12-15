@@ -434,6 +434,8 @@ pub struct LootData {
     enchantments: Vec<Enchantment>,
     /// Tag files' layers by (registry, tag id).
     tags: HashMap<(String, String), crate::tag_layers::TagLayers>,
+    /// Frozen registry and resolved tag membership for this load.
+    damage_types: Option<crate::damage_source::Catalog>,
     /// Smelting recipes in recipe id order: (ingredient, result, result count).
     smelting: Vec<(Value, String, i32)>,
 }
@@ -960,6 +962,21 @@ impl LootData {
         overlay: &PackOverlay,
         defaults: &crate::item_defaults::ItemDefaults,
     ) -> io::Result<Self> {
+        let damage = root
+            .join("damage-catalog.json")
+            .try_exists()?
+            .then(|| crate::damage_source::Catalog::load(root, overlay))
+            .transpose()?;
+        Self::load_with_damage(root, overlay, defaults, damage)
+    }
+
+    /// Use the owning world's frozen registry with its current, already reloaded tags.
+    pub fn load_with_damage(
+        root: &Path,
+        overlay: &PackOverlay,
+        defaults: &crate::item_defaults::ItemDefaults,
+        damage_types: Option<crate::damage_source::Catalog>,
+    ) -> io::Result<Self> {
         let all = root.join("data");
         let tables = shared_tables(root, overlay)?;
         let mut modifiers = HashMap::new();
@@ -1070,6 +1087,7 @@ impl LootData {
             items,
             enchantments,
             tags,
+            damage_types,
             smelting,
         };
         binding.snapshot(&mut loaded)?;
@@ -1120,6 +1138,12 @@ impl LootData {
     /// Whether a registry tag (`entity_type`, `damage_type`, `item`...) holds `id`.
     pub fn in_tag(&self, registry: &str, tag: &str, id: &str) -> bool {
         self.tag(registry, tag).iter().any(|m| m == id)
+    }
+    /// Whether `damage_type` is in the damage type tag `tag`. `None` for an unknown damage type
+    /// or when no damage types were loaded.
+    pub(super) fn damage_type_in_tag(&self, damage_type: &str, tag: &str) -> Option<bool> {
+        let catalog = self.damage_types.as_ref()?;
+        Some(catalog.in_tag(catalog.id(damage_type)?, tag))
     }
     /// `EnchantmentHelper.getEnchantmentLevel(enchantment, entity)`: the best
     /// level on the items in the enchantment's slots.
