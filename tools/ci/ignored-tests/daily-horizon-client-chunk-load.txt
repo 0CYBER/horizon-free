@@ -1,0 +1,3 @@
+# LevelRef::load_chunk synchronous FULL chunk loading tests use prepared resources.
+horizon-client game::native_level_refs::tests::load_chunk_brings_a_lit_full_chunk_under_a_ticket_that_expires_after_a_tick lib daily resources
+horizon-client game::native_level_refs::tests::load_chunk_refuses_clients lib daily resources

@@ -855,6 +855,94 @@ fn commit_unloads(world: &mut World, keys: &[(i32, i32)]) -> Vec<Arc<Chunk>> {
 }
 
 /// An update paused before removing its out-of-range live chunks.
+/// `ChunkPos.isValid` / `ChunkPyramid.MAX_CHUNK_COORDINATE_VALUE`: the largest chunk coordinate
+/// `Level.isInValidBounds` accepts on x or z.
+pub const MAX_CHUNK_COORDINATE: i32 = 2_097_061;
+
+/// Whether `(x, z)` lies within `ChunkPos.isValid` (`MAX_CHUNK_COORDINATE` on both axes).
+pub fn chunk_pos_is_valid(x: i32, z: i32) -> bool {
+    x.unsigned_abs().max(z.unsigned_abs()) <= MAX_CHUNK_COORDINATE as u32
+}
+
+/// Extra-area radius pushed while synchronously loading a column to `FULL`: `0` finishes the
+/// column's 3x3 (`radius + 1 = 1`) so its light job can run and complete.
+const FULL_WAIT_RADIUS: i32 = 0;
+
+/// Initial ticks left on a vanilla `TicketType.UNKNOWN` ticket (`timeout = 1`).
+/// Decremented on each normal chunk tick and removed once `< 0`, so a ticket placed during
+/// tick T survives T+1 and expires at T+2.
+const UNKNOWN_TICKET_TIMEOUT: i32 = 1;
+
+/// Result of starting a synchronous `FULL` column load (`Streaming::begin_full_column`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FullColumnStart {
+    /// Already resident and lit (`FULL`).
+    Ready,
+    /// Streaming is paused or generation was aborted; the column cannot be loaded now.
+    Unavailable,
+    /// Temporary wait area and `UNKNOWN` ticket placed; pump with [`Streaming::pump_column`]
+    /// and finish with [`Streaming::end_full_column`].
+    Loading,
+}
+
+/// Result of one turn of [`Streaming::pump_column`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PumpColumn {
+    /// The column is now resident and lit (`FULL`).
+    Ready,
+    /// Work is still in progress (or newly loaded columns need game-side fixups/hooks).
+    Progress,
+    /// Generation failed, was aborted, or cannot make further progress.
+    Failed,
+}
+
+/// Short-lived `TicketType.UNKNOWN` tickets (timeout 1) and `ServerChunkCache.getChunk`'s
+/// 4-slot recent `FULL` lookup cache.
+#[derive(Default)]
+struct UnknownTickets {
+    /// Live tickets: `(chunk_pos, ticks_left)`. Starts at `UNKNOWN_TICKET_TIMEOUT` (1),
+    /// decremented on each normal chunk tick and dropped once `< 0`.
+    tickets: Vec<((i32, i32), i32)>,
+    /// 4-slot MRU cache of recent `FULL` lookups (index 0 most recent).
+    recent_full: [Option<(i32, i32)>; 4],
+}
+
+impl UnknownTickets {
+    fn is_empty(&self) -> bool {
+        self.tickets.is_empty()
+    }
+    fn contains(&self, key: (i32, i32)) -> bool {
+        self.tickets.iter().any(|&(k, _)| k == key)
+    }
+    fn is_recent(&self, key: (i32, i32)) -> bool {
+        self.recent_full.contains(&Some(key))
+    }
+    fn touch_recent(&mut self, key: (i32, i32)) {
+        self.recent_full.rotate_right(1);
+        self.recent_full[0] = Some(key);
+    }
+    fn clear_recent(&mut self) {
+        self.recent_full = [None; 4];
+    }
+    fn add(&mut self, key: (i32, i32)) {
+        if let Some((_, ticks_left)) = self.tickets.iter_mut().find(|(k, _)| *k == key) {
+            *ticks_left = UNKNOWN_TICKET_TIMEOUT;
+        } else {
+            self.tickets.push((key, UNKNOWN_TICKET_TIMEOUT));
+        }
+    }
+    fn remove(&mut self, key: (i32, i32)) {
+        self.tickets.retain(|&(k, _)| k != key);
+    }
+    fn purge(&mut self) {
+        self.clear_recent();
+        self.tickets.retain_mut(|(_, ticks_left)| {
+            *ticks_left -= 1;
+            *ticks_left >= 0
+        });
+    }
+}
+
 pub struct StreamingUpdate {
     uploads: Vec<((i32, i32, i32), SectionMesh)>,
     sweep: bool,
@@ -1007,6 +1095,8 @@ pub struct Streaming {
     /// The `/forceload`ed chunks, the ones saved in `chunk_tickets.dat`.
     commanded: HashSet<(i32, i32)>,
     mod_tickets: ModTickets,
+    /// Short-lived `TicketType.UNKNOWN` tickets and 4-slot recent `FULL` lookup cache.
+    unknown_tickets: UnknownTickets,
     /// No work is scheduled while paused (title screen).
     pub paused: bool,
     /// The columns lent to resident regions (their chunks are not in the world meanwhile, but are loaded): never
@@ -1725,6 +1815,7 @@ impl Streaming {
             forced: HashSet::new(),
             commanded: HashSet::new(),
             mod_tickets: ModTickets::default(),
+            unknown_tickets: UnknownTickets::default(),
             paused: false,
             lent: None,
             upload_backlog: 0,
@@ -3561,6 +3652,135 @@ impl Streaming {
             for dz in -1..=1 {
                 self.decoration_order.rank_or_append(x + dx, z + dz);
             }
+        }
+    }
+    /// Whether `key` is resident in `world` and lit (`ChunkStatus::FULL`), with no relight
+    /// of it queued or in flight: a saved column whose dynamic emission answers changed is
+    /// `light_loaded` but stale until its relight lands, so it is not ready yet.
+    pub fn full_column_ready(&self, world: &World, key: (i32, i32)) -> bool {
+        !world.dirty_light.contains(&key)
+            && !self.lighting.contains_key(&key)
+            && world
+                .chunks
+                .get(&key)
+                .is_some_and(|chunk| self.lit.contains(&key) || chunk.lit || chunk.light_loaded)
+    }
+    /// Whether any live `UNKNOWN` ticket is held on this level.
+    pub fn has_unknown_tickets(&self) -> bool {
+        !self.unknown_tickets.is_empty()
+    }
+    /// Whether `key` holds a live `UNKNOWN` ticket on this level.
+    pub fn has_unknown_ticket(&self, key: (i32, i32)) -> bool {
+        self.unknown_tickets.contains(key)
+    }
+    /// Push all live `UNKNOWN` tickets into `self.extra` at radius `-3` for one streaming
+    /// update. The ranges ask with margins up to 3 (`Ranges::unloaded`), so `-3 + 3 = 0`
+    /// holds only each ticket column itself, not its 8 neighbours.
+    pub fn hold_unknown_tickets(&mut self) {
+        self.extra.extend(
+            self.unknown_tickets
+                .tickets
+                .iter()
+                .map(|&(key, _)| (key, -3)),
+        );
+    }
+    /// `TicketStorage.purgeStaleTickets` + `ServerChunkCache.clearCache`: clear the recent-lookup
+    /// cache, decrement each `UNKNOWN` ticket's ticks left, and drop expired ones (`< 0`).
+    pub fn purge_unknown_tickets(&mut self) {
+        self.unknown_tickets.purge();
+    }
+    fn aborted_or_emergency(&self) -> bool {
+        self.shared
+            .aborted
+            .load(std::sync::atomic::Ordering::Relaxed)
+            || self
+                .shared
+                .emergency
+                .get()
+                .is_some_and(|e| e.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    /// Begin a synchronous `FULL` load of `key` (`ServerChunkCache.getChunk(FULL, true)`).
+    /// A column in the 4-slot recent lookup cache answers `Ready` with no ticket; any other
+    /// lookup places/resets an `UNKNOWN` ticket (timeout 1). If the column is not yet resident
+    /// and lit, clears the recent cache and pushes a temporary 3x3 wait area so its light job
+    /// can complete; pair every `Loading` return with [`Self::end_full_column`].
+    pub fn begin_full_column(&mut self, world: &mut World, key: (i32, i32)) -> FullColumnStart {
+        if self.unknown_tickets.is_recent(key) && self.full_column_ready(world, key) {
+            return FullColumnStart::Ready;
+        }
+        if self.full_column_ready(world, key) {
+            self.unknown_tickets.add(key);
+            self.unknown_tickets.touch_recent(key);
+            return FullColumnStart::Ready;
+        }
+        if self.paused || self.aborted_or_emergency() {
+            return FullColumnStart::Unavailable;
+        }
+        self.unknown_tickets.add(key);
+        self.unknown_tickets.clear_recent();
+        if world.chunks.contains_key(&key) {
+            world.dirty_light.insert(key);
+        }
+        self.rank_full_task(key.0, key.1);
+        self.extra.push((key, FULL_WAIT_RADIUS));
+        FullColumnStart::Loading
+    }
+    /// One turn of pumping generation and light for a synchronous `FULL` load started by
+    /// [`Self::begin_full_column`]. Leaves unloads for normal `update_world`.
+    pub fn pump_column(&mut self, world: &mut World, key: (i32, i32)) -> PumpColumn {
+        if self.full_column_ready(world, key) {
+            return PumpColumn::Ready;
+        }
+        if self.paused || self.aborted_or_emergency() {
+            return PumpColumn::Failed;
+        }
+        let mut plan = self.plan_update(world);
+        plan.sweep = false;
+        plan.far.clear();
+        let (meshes, unloaded) = self.finish_update(world, plan);
+        debug_assert!(unloaded.is_empty());
+        self.free(meshes);
+        if self.full_column_ready(world, key) {
+            return PumpColumn::Ready;
+        }
+        if !world.loaded_chunks.is_empty() {
+            return PumpColumn::Progress;
+        }
+        if !self.chunks_in_flight()
+            && self.lighting.is_empty()
+            && blocked_by_a_failed_generation(&self.failed, world, self.decorates, key.0, key.1)
+        {
+            return PumpColumn::Failed;
+        }
+        if !self.chunks_in_flight()
+            && self.saving == 0
+            && self.pending() == 0
+            && self.lighting.is_empty()
+            && self
+                .shared
+                .done
+                .try_lock()
+                .is_some_and(|done| done.is_empty())
+        {
+            return PumpColumn::Failed;
+        }
+        self.wait(std::time::Duration::from_millis(5));
+        PumpColumn::Progress
+    }
+    /// Finish a synchronous `FULL` load started by [`Self::begin_full_column`]: drop its
+    /// temporary 3x3 wait area and, on success, record `key` in the recent lookup cache.
+    pub fn end_full_column(&mut self, key: (i32, i32), loaded: bool) {
+        if let Some(index) = self
+            .extra
+            .iter()
+            .rposition(|&entry| entry == (key, FULL_WAIT_RADIUS))
+        {
+            self.extra.remove(index);
+        }
+        if loaded {
+            self.unknown_tickets.touch_recent(key);
+        } else {
+            self.unknown_tickets.remove(key);
         }
     }
     /// Make a column resident for an immediate read, returning whether the column
@@ -7894,6 +8114,46 @@ mod reload_tests {
 
         assert_eq!(world.dirty_sections.len(), 1);
         assert!(world.dirty_sections.contains(&(4, 3, 5)));
+    }
+
+    #[test]
+    fn chunk_pos_is_valid_matches_max_chunk_coordinate() {
+        assert!(chunk_pos_is_valid(0, 0));
+        assert!(chunk_pos_is_valid(
+            MAX_CHUNK_COORDINATE,
+            -MAX_CHUNK_COORDINATE
+        ));
+        assert!(chunk_pos_is_valid(
+            -MAX_CHUNK_COORDINATE,
+            MAX_CHUNK_COORDINATE
+        ));
+        assert!(!chunk_pos_is_valid(MAX_CHUNK_COORDINATE + 1, 0));
+        assert!(!chunk_pos_is_valid(0, -MAX_CHUNK_COORDINATE - 1));
+        assert!(!chunk_pos_is_valid(i32::MIN, 0));
+        assert!(!chunk_pos_is_valid(0, i32::MAX));
+    }
+
+    #[test]
+    fn unknown_ticket_survives_one_purge_and_expires_on_the_second() {
+        let mut tickets = UnknownTickets::default();
+        tickets.add((7, -3));
+        tickets.touch_recent((7, -3));
+        assert!(tickets.contains((7, -3)));
+        assert!(tickets.is_recent((7, -3)));
+
+        // Tick T+1: purge clears recent cache and decrements timeout 1 -> 0, so ticket survives.
+        tickets.purge();
+        assert!(!tickets.is_recent((7, -3)));
+        assert!(tickets.contains((7, -3)));
+
+        // Re-adding resets timeout back to 1, so it survives another purge.
+        tickets.add((7, -3));
+        tickets.purge();
+        assert!(tickets.contains((7, -3)));
+
+        // Next purge decrements 0 -> -1, so the ticket expires.
+        tickets.purge();
+        assert!(tickets.is_empty());
     }
 
     #[test]

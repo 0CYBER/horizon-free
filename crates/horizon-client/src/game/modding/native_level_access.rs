@@ -217,6 +217,23 @@ impl Game<'_> {
         }
         true
     }
+
+    /// `level_load_chunk`: synchronously load or generate `pos` to `FULL` (resident and lit) in
+    /// any open server level, holding it under a 1-tick `UNKNOWN` ticket and firing `chunk_load`
+    /// before returning.
+    pub(super) fn level_load_chunk(&mut self, level: LevelRef, pos: [i32; 2]) -> bool {
+        if !self.is_logical_server()
+            || !horizon_client::streaming::chunk_pos_is_valid(pos[0], pos[1])
+            || !self.level_handle_current(level)
+        {
+            return false;
+        }
+        let dimension = level.dimension_id();
+        if dimension != self.dim.id() && self.levels.parked_of(dimension).is_none() {
+            return false;
+        }
+        self.load_full_chunk(dimension, (pos[0], pos[1]))
+    }
 }
 
 #[cfg(test)]

@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::load_chunk"]
+why = "Server mods can synchronously load or generate a chunk to FULL status (resident and lit) in any open server level, holding it under a 1-tick UNKNOWN ticket and firing chunk_load before returning."
+migrate = "Additive."

@@ -2636,9 +2636,7 @@ impl Game<'_> {
     fn spread_spawn_y(&mut self, p: [f64; 2], max_y: i32) -> Option<i32> {
         let (x, z) = (p[0].floor() as i32, p[1].floor() as i32);
         let chunk = (x >> 4, z >> 4);
-        // Level.isInValidBoundsHorizontal checks ChunkPyramid.MAX_CHUNK_COORDINATE_VALUE.
-        const MAX_CHUNK_COORDINATE: i32 = 2_097_061;
-        if chunk.0.abs().max(chunk.1.abs()) > MAX_CHUNK_COORDINATE {
+        if !horizon_client::streaming::chunk_pos_is_valid(chunk.0, chunk.1) {
             return None;
         }
         if !self.streaming.load_full_chunk(&mut self.world, chunk) {

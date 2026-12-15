@@ -137,7 +137,7 @@ pub(in crate::game) const AUTOSAVE_RETRY_TICKS: u32 = 20;
 /// A level that is not in place: every per-level field of `Game`.
 pub(super) struct Parked {
     pub(super) world: World,
-    streaming: Streaming,
+    pub(super) streaming: Streaming,
     locator: Option<Arc<VanillaTerrain>>,
     save: Arc<SaveDir>,
     block_ticks: Ticks,
@@ -1604,6 +1604,9 @@ impl Game<'_> {
             horizon_client::spans::time("dedicated_streaming", || {
                 self.update_dedicated_streaming();
             });
+            if running == Some(true) {
+                self.streaming.purge_unknown_tickets();
+            }
             horizon_client::spans::time("update_world", || self.update_world());
             self.regions
                 .prof
@@ -1661,6 +1664,11 @@ impl Game<'_> {
         // the view passes, which leave the last viewed level in place: every level left out is
         // parked here, and a viewed one is sent its border as it now is.
         if result.is_ok() && running == Some(true) {
+            for (dim, parked) in &mut self.levels.parked {
+                if !order.contains(dim) {
+                    parked.streaming.purge_unknown_tickets();
+                }
+            }
             let _span = horizon_client::spans::guard("idle_borders");
             result = self.tick_idle_borders(&order);
         }
@@ -2043,7 +2051,11 @@ impl Game<'_> {
             // A level whose border is moving stays open, so that its border keeps ticking
             // (`tick_idle_borders`): vanilla never closes a level, and a closed one's border
             // would stand still until it opened again.
-            if occupied.contains(dim) || waiting.contains(dim) || p.border.remaining_ticks() > 0 {
+            if occupied.contains(dim)
+                || waiting.contains(dim)
+                || p.border.remaining_ticks() > 0
+                || p.streaming.has_unknown_tickets()
+            {
                 p.not_closing();
                 continue;
             }

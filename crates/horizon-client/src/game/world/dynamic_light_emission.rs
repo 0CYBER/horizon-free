@@ -57,6 +57,56 @@ impl Game<'_> {
             self.world.dirty_light.insert(key);
         }
     }
+    /// Same as [`Self::ask_chunk_light_emission`] for a column in a parked server level, without
+    /// switching the level in place.
+    pub(in crate::game) fn ask_parked_chunk_light_emission(
+        &mut self,
+        dimension: &str,
+        key: (i32, i32),
+    ) {
+        if !self.pack.context.light.any_dynamic() {
+            return;
+        }
+        let Some((level_dim, pending, cells)) =
+            self.levels.parked_of(dimension).and_then(|parked| {
+                let chunk = parked.world.chunks.get(&key)?;
+                let pending = chunk.dynamic_pending;
+                let cells = self.pack.context.light.dynamic_cells(chunk, |_| true);
+                let dim = Dim::from_id(dimension);
+                Some((dim.level(), pending, cells))
+            })
+        else {
+            return;
+        };
+        if cells.is_empty() && !pending {
+            return;
+        }
+        let mut answers = FxHashMap::default();
+        for (cell, [x, y, z], state) in cells {
+            if let Some(emission) = self.ask_light_emission(level_dim, x, y, z, state) {
+                answers.insert(cell, emission);
+            }
+        }
+        let Some(world) = self.levels.parked_world_mut_of(dimension) else {
+            return;
+        };
+        if world
+            .chunks
+            .mutate_chunk(key, |chunk| {
+                if !pending && chunk.dynamic_emission == answers {
+                    return false;
+                }
+                let relight = chunk.light_loaded && chunk.dynamic_emission != answers;
+                let chunk = Arc::make_mut(chunk);
+                chunk.dynamic_emission = answers;
+                chunk.dynamic_pending = false;
+                relight
+            })
+            .unwrap_or(false)
+        {
+            world.dirty_light.insert(key);
+        }
+    }
     /// The cells this update's edits and light checks left in a `dynamic_light` state,
     /// asked before the light engine relights them (`Streaming::relight_edits`).
     /// `Chunk::set` already dropped the answers of the states they replaced.
