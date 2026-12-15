@@ -1817,6 +1817,7 @@
   "the {day}, {time} UTC update": "{day} {time} UTC 的更新",
   "under 1 MB": "不到 1 MB",
   "your Horizon version": "您的 Horizon 版本",
+  "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may have to sign in again next time.": "{account} 的续期登录信息无法保存到钥匙串（{error}）：下次可能需要重新登录。",
   "{code}: {owners}: {target}: {why}": "{code}：{owners}：{target}：{why}",
   "{commit} is not a build id": "{commit} 不是构建 id",
   "{count} MB": "{count} MB",
