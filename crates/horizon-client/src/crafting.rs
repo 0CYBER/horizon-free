@@ -17,6 +17,8 @@ pub use snapshots::{
     FireworkShapeIngredient, RecipeRule, RecipeSnapshot, RecipeTemplate, RecipeTrimPattern,
 };
 mod cooking;
+mod dye_mix;
+pub use dye_mix::apply_dyes;
 mod ingredient;
 pub mod mod_kinds;
 pub mod native_hooks;
@@ -691,12 +693,9 @@ impl Context<'_> {
     fn facts(&self, stack: &ItemStack) -> Option<&crate::items::ItemInfo> {
         self.recipes.items.get(&stack.item)
     }
-    /// `itemStack.has(DataComponents.DYE)`.
+    /// `itemStack.get(DataComponents.DYE)` (`None` when absent or removed).
     fn dye(&self, stack: &ItemStack) -> Option<usize> {
-        let dye = self.facts(stack)?.dye.as_deref()?;
-        crate::block_entity_render::DYES
-            .iter()
-            .position(|(name, _)| *name == dye)
+        self.recipes.dye_color(stack).map(usize::from)
     }
     fn max_stack(&self, item: &str) -> u32 {
         self.recipes.items.get(item).map_or(64, |f| f.max_stack)
@@ -1236,33 +1235,6 @@ impl Special {
         (made.count > 0 && made.count <= ctx.max_stack(&made.item)).then_some(made)
     }
 }
-/// `DyedItemColor.applyDyes` over dye indexes.
-pub fn apply_dyes(current: Option<i32>, dyes: &[usize]) -> i32 {
-    let (mut r, mut g, mut b, mut intensity, mut n) = (0i32, 0i32, 0i32, 0i32, 0i32);
-    let mut add = |rgb: u32| {
-        let (red, green, blue) = (
-            (rgb >> 16 & 255) as i32,
-            (rgb >> 8 & 255) as i32,
-            (rgb & 255) as i32,
-        );
-        intensity += red.max(green.max(blue));
-        r += red;
-        g += green;
-        b += blue;
-        n += 1;
-    };
-    if let Some(c) = current {
-        add(c as u32);
-    }
-    for d in dyes {
-        add(crate::block_entity_render::DYES[*d].1);
-    }
-    let (red, green, blue) = (r / n, g / n, b / n);
-    let average = intensity as f32 / n as f32;
-    let result = red.max(green.max(blue)) as f32;
-    let scale = |c: i32| (c as f32 * average / result) as i32;
-    scale(red) << 16 | scale(green) << 8 | scale(blue)
-}
 #[derive(Clone, Debug)]
 pub struct Cooking {
     /// The recipe's file name (its id without namespace).
@@ -1339,6 +1311,7 @@ pub struct Recipes {
     // Pin the two immutable tables from this load, without retaining unrelated
     // loot, tags or registries. A later load can publish its own generation.
     items: Arc<HashMap<Arc<str>, crate::items::ItemInfo>>,
+    dye_items: [Vec<Arc<str>>; 16],
     prototypes: Arc<crate::item_data::ItemPrototypes>,
     /// The `#minecraft:curse` enchantments.
     curses: HashSet<String>,
@@ -1723,6 +1696,7 @@ impl Recipes {
             by_type: HashMap::new(),
             meta: HashMap::new(),
             items: Default::default(),
+            dye_items: Default::default(),
             prototypes: Default::default(),
             curses: HashSet::new(),
             cook_index: std::sync::OnceLock::new(),
@@ -2104,6 +2078,7 @@ impl Recipes {
                 .collect(),
             meta,
             items: items.items.clone(),
+            dye_items: dye_mix::build_dye_items(items),
             prototypes: items.component_defaults.clone(),
             curses,
             cook_index: Default::default(),
@@ -3028,6 +3003,7 @@ mod tests {
             by_type: HashMap::new(),
             meta: HashMap::new(),
             items: Default::default(),
+            dye_items: Default::default(),
             prototypes: Default::default(),
             curses: HashSet::new(),
             cook_index: Default::default(),
@@ -3478,6 +3454,7 @@ mod tests {
             by_type: HashMap::new(),
             meta: HashMap::new(),
             items: Default::default(),
+            dye_items: Default::default(),
             prototypes: Default::default(),
             curses: HashSet::new(),
             cook_index: Default::default(),
