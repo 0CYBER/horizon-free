@@ -894,3 +894,295 @@ fn bookshelf_abort_restores_items_flags_and_last_slot_but_keeps_issued_effects()
         },
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn mod_container_writes_mark_chunks_and_notify_once_on_commit() {
+    with_changes(
+        "game::machines::contents_changed_tests::mod_container_writes_mark_chunks_and_notify_once_on_commit",
+        NoticeAction::Observe,
+        |game, level, changes| {
+            use horizon_client::containers::ModContainer;
+
+            let pos = [0, 64, 0];
+            place(game, level, pos, DEPOT);
+            let state = game.world.block(pos[0], pos[1], pos[2]);
+            game.world.block_entities.set_mod_containers(
+                [(
+                    state.0,
+                    Arc::new(ModContainer {
+                        slots: 2,
+                        // The capability writes below use slot 1; `accepts` refuses a slot the
+                        // container doesn't list as an input.
+                        inputs: vec![1],
+                        ..Default::default()
+                    }),
+                )]
+                .into_iter()
+                .collect(),
+            );
+            let entity = game.block_entity(level, pos).unwrap();
+            let items = level.capability(game, &ITEMS, pos, None).unwrap();
+            let stick_stack = mod_api::ItemStack::new(
+                mod_api::__private::item_key("minecraft:stick").unwrap(),
+                1,
+            )
+            .unwrap();
+            let sticks = ItemResource::of(&stick_stack);
+            let two_sticks = mod_api::ItemStack::new(
+                mod_api::__private::item_key("minecraft:stick").unwrap(),
+                2,
+            )
+            .unwrap();
+
+            // 1. Direct `set_item_slot`: no-op leaves chunk clean; abort restores prior mark
+            //    (both clean and pre-dirty); commit and nested commit dirty the chunk while
+            //    staying notice-free.
+            changes.0.lock().unwrap().clear();
+            game.world.modified.clear();
+            game.transaction(|host, tx| {
+                assert_eq!(entity.set_item_slot(host, tx, 0, None), Ok(false));
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+            assert!(game.world.modified.is_empty(), "no-op leaves chunk clean");
+            assert!(changes.0.lock().unwrap().is_empty());
+
+            let aborted: Result<(), ()> = game.transaction(|host, tx| {
+                assert_eq!(
+                    entity.set_item_slot(host, tx, 0, Some(stick_stack.clone())),
+                    Ok(true)
+                );
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert!(game.world.modified.is_empty(), "abort restores clean chunk");
+            assert!(changes.0.lock().unwrap().is_empty());
+
+            // Nested commit followed by outer abort restores the prior clean mark.
+            let aborted: Result<(), ()> = game.transaction(|host, _| {
+                host.transaction(|host, child| {
+                    assert_eq!(
+                        entity.set_item_slot(host, child, 0, Some(stick_stack.clone())),
+                        Ok(true)
+                    );
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert!(
+                game.world.modified.is_empty(),
+                "outer abort restores chunk mark from committed child"
+            );
+            assert!(changes.0.lock().unwrap().is_empty());
+
+            // Pre-dirty chunk stays dirty on abort.
+            game.world.modified.insert((0, 0));
+            let aborted: Result<(), ()> = game.transaction(|host, tx| {
+                assert_eq!(
+                    entity.set_item_slot(host, tx, 0, Some(stick_stack.clone())),
+                    Ok(true)
+                );
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "abort preserves pre-existing dirty mark"
+            );
+
+            // Root commit via nested child dirties the chunk without emitting ContentsChanged.
+            game.world.modified.clear();
+            game.transaction(|host, _| {
+                host.transaction(|host, child| {
+                    assert_eq!(
+                        entity.set_item_slot(host, child, 0, Some(stick_stack.clone())),
+                        Ok(true)
+                    );
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "committed nested set_item_slot marks chunk dirty"
+            );
+            assert!(
+                changes.0.lock().unwrap().is_empty(),
+                "direct set_item_slot stays notice-free"
+            );
+
+            // Direct commit on an already-sized slot list also marks the chunk without notice.
+            game.world.modified.clear();
+            game.transaction(|host, tx| {
+                assert_eq!(
+                    entity.set_item_slot(host, tx, 0, Some(two_sticks.clone())),
+                    Ok(true)
+                );
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "committed in-place set_item_slot marks chunk dirty"
+            );
+            assert!(changes.0.lock().unwrap().is_empty());
+
+            // 2. Capability (`ITEMS`) writes into a mod container: abort leaves chunk clean and
+            //    emits no notice; commit and nested commit dirty the chunk and emit one notice
+            //    at root commit.
+            game.world.modified.clear();
+            changes.0.lock().unwrap().clear();
+            let aborted: Result<(), ()> = game.transaction(|host, tx| {
+                assert_eq!(items.insert(host, tx, 1, &sticks, 3), 3);
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert!(
+                game.world.modified.is_empty(),
+                "aborted capability insert leaves chunk clean"
+            );
+            assert!(
+                changes.0.lock().unwrap().is_empty(),
+                "aborted capability insert emits no notice"
+            );
+
+            // Nested commit followed by outer abort drops the staged notice and leaves chunk clean.
+            let aborted: Result<(), ()> = game.transaction(|host, _| {
+                host.transaction(|host, child| {
+                    assert_eq!(items.insert(host, child, 1, &sticks, 3), 3);
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+                assert!(
+                    changes.0.lock().unwrap().is_empty(),
+                    "inner commit does not fire notice before root commit"
+                );
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert!(game.world.modified.is_empty());
+            assert!(changes.0.lock().unwrap().is_empty());
+
+            // Root commit with multiple capability writes across nested transactions marks the
+            // chunk dirty and coalesces to a single ContentsChanged notice.
+            game.transaction(|host, tx| {
+                assert_eq!(items.insert(host, tx, 1, &sticks, 2), 2);
+                host.transaction(|host, child| {
+                    assert_eq!(items.insert(host, child, 1, &sticks, 3), 3);
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+                assert!(
+                    changes.0.lock().unwrap().is_empty(),
+                    "notice is deferred until root commit"
+                );
+                Ok::<_, ()>(())
+            })
+            .unwrap();
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "committed capability write marks chunk dirty"
+            );
+            assert_eq!(
+                *changes.0.lock().unwrap(),
+                [Notice {
+                    level,
+                    pos,
+                    amount: 7,
+                    version: Some(0),
+                }],
+                "nested capability writes coalesce to one ContentsChanged notice at root commit"
+            );
+
+            // 3. A block write the transaction doesn't keep (`LevelRef::set_block` stores at
+            //    once) in the same chunk as an aborted mod slot write, committed by a nested
+            //    transaction into one that aborts: the slot goes back, the block stays, and
+            //    the chunk keeps the dirty mark the block write made.
+            game.world.modified.clear();
+            let dirt_engine = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:dirt")
+                .unwrap();
+            let aborted: Result<(), ()> = game.transaction(|host, _| {
+                host.transaction(|host, child| {
+                    assert_eq!(
+                        entity.set_item_slot(host, child, 0, Some(stick_stack.clone())),
+                        Ok(true)
+                    );
+                    let state =
+                        <dyn mod_api::Host>::block_state_id(host, "minecraft:dirt").unwrap();
+                    assert!(
+                        level
+                            .set_block(host, [1, 64, 0], state, mod_api::BlockUpdateFlags::NONE)
+                            .unwrap(),
+                        "the unjournaled block write lands"
+                    );
+                    Ok::<_, ()>(())
+                })
+                .unwrap();
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert_eq!(
+                entity.item_slot(game, 0),
+                Ok(Some(two_sticks.clone())),
+                "aborted slot write goes back"
+            );
+            assert_eq!(
+                game.world.block(1, 64, 0),
+                dirt_engine,
+                "the unjournaled block write survives the abort"
+            );
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "the surviving block write keeps the chunk dirty"
+            );
+
+            // 4. Same survival through a child that aborts (not commits) into a parent
+            //    that then aborts: the parent must not restore its clean chunk mark
+            //    over the block write the child abort left behind.
+            game.world.modified.clear();
+            let aborted: Result<(), ()> = game.transaction(|host, tx| {
+                assert_eq!(
+                    entity.set_item_slot(host, tx, 0, Some(stick_stack.clone())),
+                    Ok(true)
+                );
+                let child_aborted: Result<(), ()> = host.transaction(|host, _child| {
+                    let state =
+                        <dyn mod_api::Host>::block_state_id(host, "minecraft:dirt").unwrap();
+                    assert!(
+                        level
+                            .set_block(host, [2, 64, 0], state, mod_api::BlockUpdateFlags::NONE)
+                            .unwrap(),
+                        "the unjournaled block write lands"
+                    );
+                    Err(())
+                });
+                assert!(child_aborted.is_err());
+                Err(())
+            });
+            assert!(aborted.is_err());
+            assert_eq!(
+                entity.item_slot(game, 0),
+                Ok(Some(two_sticks.clone())),
+                "parent-aborted slot write goes back"
+            );
+            assert_eq!(
+                game.world.block(2, 64, 0),
+                dirt_engine,
+                "the block write the child abort left behind survives the parent abort"
+            );
+            assert!(
+                game.world.modified.contains(&(0, 0)),
+                "the parent abort keeps the surviving block write's dirty mark"
+            );
+        },
+    );
+}

@@ -461,9 +461,11 @@ impl Game<'_> {
         if block_entity.items.get(index).and_then(Option::as_ref) == stack.as_ref() {
             return Ok(false);
         }
+        let in_place = index < block_entity.items.len();
+        self.journal_chunk_mark((key.0 >> 4, key.2 >> 4));
         // A slot of a list already its full length: the journal keeps that slot, not the
         // entity's whole saved data. A list still to grow is kept whole, length and all.
-        if index < block_entity.items.len() {
+        if in_place {
             self.journal_block_entity_slot(key, index);
             self.edit_mod_block_entity(key, |block_entity| block_entity.items[index] = stack);
             return Ok(true);
