@@ -54,7 +54,7 @@ CreateWorldScreen.openCreateWorldScreen	skip:data		loads datapack registries and
 CreateWorldScreen.createFromExisting	port	crates/horizon-client/src/title/create_world.rs::WorldOptions::of_world	name, seed and mode come from title.rs click_action arm 15; the old world's datapacks come from datapack::for_recreate
 CreateWorldScreen.init	port	crates/horizon-client/src/title/create_world.rs::buttons	tab bar and footer buttons; tabs are drawn by draw_create
 CreateWorldScreen.repositionElements	skip:ui		layout only
-CreateWorldScreen.onCreate	port	crates/horizon-client/src/title.rs::Title::create_action	gap: minor: no experimental or deprecated-data warning before creating
+CreateWorldScreen.onCreate	port	crates/horizon-client/src/title.rs::Title::confirm_creation	the lifecycle is WorldOptions::registries_unstable plus the enabled flags; the world itself comes from Title::create_action
 CreateWorldScreen.createWorldAndCleanup	inline	crates/horizon-client/src/game/interface/startup_menu.rs::StartupMenu::queue_entry	the temp pack folder is removed once its packs are installed (game.rs) and when Create is cancelled (Title::cancel_create)
 CreateWorldScreen.createNewWorld	port	crates/horizon-client/src/game/world/world_session.rs::Game::open_world	the folder is made in WorldRequest::prepare; the picked data packs are installed into it before the world opens (datapack::install)
 CreateWorldScreen.createLevelSettings	port	crates/horizon-client/src/game/world/world_loading.rs::WorldRequest::prepare	name, mode, difficulty, hardcore and commands written with the new level; gap: minor: debug world (spectator, peaceful) not modelled
@@ -135,7 +135,7 @@ WorldOpenFlows.loadWorldStem	port	crates/horizon-client/src/game/world/world_loa
 WorldOpenFlows.recreateWorldData	port	crates/horizon-client/src/title/create_world.rs::WorldOptions::of_world	reads the old world's settings for Re-Create; title.rs click_action arm 15 fills name, seed and mode
 WorldOpenFlows.loadWorldDataBlocking	port	crates/horizon-client/src/game/world/world_loading.rs::WorldLoader::finish	waits for the load worker and returns its result
 WorldOpenFlows.askForBackup	port	crates/horizon-client/src/title.rs::Title::play	a world that needs its files fixed or comes from a newer version asks for a backup first (Mode::BackupBeforeUpgrade)
-WorldOpenFlows.confirmWorldCreation	skip:data		lifecycle warning for experimental or deprecated data; Horizon has no such data
+WorldOpenFlows.confirmWorldCreation	port	crates/horizon-client/src/title.rs::Title::confirm_creation	the experimental ConfirmScreen is Mode::ConfirmCreation; no deprecated case (only data codecs report a deprecated lifecycle)
 WorldOpenFlows.openWorld	port	crates/horizon-client/src/game/interface/startup_menu.rs::StartupMenu::queue_entry	Play (title.rs arm 10) queues the existing world for loading
 WorldOpenFlows.openWorldLoadLevelData	port	crates/horizon-client/src/game/world/world_loading.rs::WorldRequest::prepare	the level data is read by WorldRequest::prepare; a level.dat that does not read opens RecoverWorldDataScreen instead of the world (Title::play, Mode::Recover)
 WorldOpenFlows.openWorldCheckVersionCompatibility	port	crates/horizon-client/src/title.rs::Title::play	a world from another series opens the incompatible AlertScreen instead

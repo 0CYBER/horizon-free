@@ -156,7 +156,9 @@ fn recreate_builtin_preset_for_edit(f: &mut Fixture, preset: crate::save::WorldP
 
 fn save_recreated_builtin_preset(f: &mut Fixture, original: &Tag) -> Tag {
     f.click("Done");
-    let Action::Create { options, .. } = f.click("Create New World") else {
+    // The extra dimension makes the baked dimensions experimental, so Re-Create asks first.
+    assert_eq!(f.click("Create New World"), Action::None);
+    let Action::Create { options, .. } = f.click("Yes") else {
         panic!("create action")
     };
     let dir = f.root.join("recreated");
@@ -324,7 +326,9 @@ fn recreating_preserves_saved_stems_without_a_valid_preset_id() {
         .unwrap();
         f.select();
         f.click("Re-Create");
-        let Action::Create { options, .. } = f.click("Create New World") else {
+        // The extra dimension makes the baked dimensions experimental, so Re-Create asks first.
+        assert_eq!(f.click("Create New World"), Action::None);
+        let Action::Create { options, .. } = f.click("Yes") else {
             panic!("create action")
         };
         assert_eq!(options.preset_id(), "minecraft:large_biomes");

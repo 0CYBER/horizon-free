@@ -336,6 +336,12 @@ pub enum Mode {
     LowDiskSpace {
         world: WorldEntry,
     },
+    /// `WorldOpenFlows.confirmWorldCreation`'s ConfirmScreen over Create New World: the world
+    /// would be created with experimental features. `create` is the Create New World screen
+    /// that Yes creates from and No returns to.
+    ConfirmCreation {
+        create: Box<Mode>,
+    },
     /// A native mod's `request_world`, asked of the player before anything opens: Yes goes through
     /// Play's own checks (`play_from`) when the save is still the one shown, otherwise it is asked again with
     /// the save as it is now; No or Escape returns to the main page with nothing touched.
@@ -488,6 +494,10 @@ pub struct Title {
     caret: RefCell<crate::ui::Caret>,
     scroll: Cell<crate::ui::Scroll>,
     create_return_to_main: bool,
+    /// `CreateWorldScreen.recreated`: Create New World was opened by Re-Create, so
+    /// `confirmWorldCreation` warns about experimental features even when the
+    /// world's registries are stable.
+    create_recreated: bool,
     /// The Generate New World tile's request while the title shows Create New World
     /// (`RealmsCreateWorldFlow.createWorld`): its settings upload into the Realm's slot.
     realms_create: Option<crate::realms::CreateWorldRequest>,
@@ -711,11 +721,6 @@ fn read_world(path: &Path, folder: String) -> Option<WorldEntry> {
 /// level.dat's `enabled_features` name a known flag other than `minecraft:vanilla`
 /// (unknown names are dropped).
 fn experimental_features(data: &horizon_core::nbt::Tag) -> bool {
-    const EXPERIMENTAL: [&str; 3] = [
-        "minecraft:trade_rebalance",
-        "minecraft:redstone_experiments",
-        "minecraft:minecart_improvements",
-    ];
     let Some(horizon_core::nbt::Tag::List(flags)) = data.get("enabled_features") else {
         return false;
     };
@@ -723,14 +728,23 @@ fn experimental_features(data: &horizon_core::nbt::Tag) -> bool {
         let horizon_core::nbt::Tag::String(name) = flag else {
             return false;
         };
-        let name = name.to_string_lossy();
-        let id = if name.contains(':') {
-            name
-        } else {
-            format!("minecraft:{name}")
-        };
-        EXPERIMENTAL.contains(&id.as_str())
+        experimental_flag(&name.to_string_lossy())
     })
+}
+/// A flag `FeatureFlags.isExperimental` counts: one registered in `FeatureFlags.REGISTRY`
+/// other than `minecraft:vanilla` (`VANILLA_SET`). Unknown names are no flag at all.
+pub fn experimental_flag(name: &str) -> bool {
+    const EXPERIMENTAL: [&str; 3] = [
+        "minecraft:trade_rebalance",
+        "minecraft:redstone_experiments",
+        "minecraft:minecart_improvements",
+    ];
+    let id = if name.contains(':') {
+        name.to_owned()
+    } else {
+        format!("minecraft:{name}")
+    };
+    EXPERIMENTAL.contains(&id.as_str())
 }
 /// LevelSummary.createInfo: a hardcore world's mode in red (CommonColors.RED),
 /// else `gameMode.` + its GameType name, then commands and the version.
@@ -856,6 +870,7 @@ impl Mode {
             Self::OptimizeConfirm { .. } => "world_optimize_confirm",
             Self::Optimize { .. } => "world_optimize",
             Self::LowDiskSpace { .. } => "low_disk_space",
+            Self::ConfirmCreation { .. } => "world_create_confirm",
             Self::WorldRequest { .. } => "world_request",
             Self::MissingBiomeRegions { .. } => "missing_biome_regions",
             Self::MissingMods { .. } => "missing_mods",
@@ -1027,6 +1042,7 @@ impl Title {
             caret: RefCell::default(),
             scroll: Cell::default(),
             create_return_to_main: false,
+            create_recreated: false,
             realms_create: None,
             message_lines: Cell::new(1),
             warning_check: Cell::new([0.0; 4]),
@@ -1206,6 +1222,7 @@ impl Title {
         self.scroll.set(crate::ui::Scroll::default());
         let worlds = list_worlds(&self.saves);
         self.create_return_to_main = worlds.is_empty();
+        self.create_recreated = false;
         self.set_mode(if worlds.is_empty() {
             self.new_world()
         } else {
@@ -1227,6 +1244,7 @@ impl Title {
     /// first, as the world list's Create button does (`preparing`), and its Cancel comes back to the main page.
     pub fn open_new_world(&mut self) {
         self.create_return_to_main = true;
+        self.create_recreated = false;
         self.preparing = true;
     }
     /// Direct Connection's Join for `address` (a native mod's `request_title`): None for an address it would not
@@ -1266,6 +1284,7 @@ impl Title {
         *self.recent.borrow_mut() = None;
         if worlds.is_empty() {
             self.create_return_to_main = true;
+            self.create_recreated = false;
             self.set_mode(self.new_world());
             return;
         }
@@ -1438,6 +1457,7 @@ impl Title {
     pub fn finish_preparing(&mut self) {
         self.preparing = false;
         if !matches!(self.mode, Mode::Create { .. }) {
+            self.create_recreated = false;
             self.set_mode(self.new_world());
         }
         if let Mode::Create { options, .. } = &mut self.mode {
@@ -2198,6 +2218,29 @@ impl Title {
             options: options.clone(),
         }
     }
+    /// `CreateWorldScreen.onCreate`'s `WorldOpenFlows.confirmWorldCreation`: the world's
+    /// lifecycle is experimental when its enabled flags are (`FeatureFlags.isExperimental`) or
+    /// its registries are not stable (the options' `registries_unstable`). An experimental
+    /// world asks before it is created when it was re-created or its registries are not stable
+    /// (`skipWarning` otherwise); anything else is created at once. Only data codecs make a
+    /// lifecycle deprecated, which Horizon's packs never report, so the deprecated warning has
+    /// no case.
+    fn confirm_creation(&mut self) -> Action {
+        let Mode::Create { options, .. } = &self.mode else {
+            return Action::None;
+        };
+        let registries_unstable = options.registries_unstable(&self.resources);
+        let experimental = registries_unstable
+            || (options.enabled_features(&self.resources).iter())
+                .any(|flag| experimental_flag(flag));
+        let skip_warning = !self.create_recreated && !registries_unstable;
+        if skip_warning || !experimental {
+            return self.create_or_upload();
+        }
+        let create = Box::new(self.mode.clone());
+        self.set_mode(Mode::ConfirmCreation { create });
+        Action::None
+    }
     /// Create New World's Create: a local world normally; while the Realms screen's
     /// Generate New World tile asked for the screen, its settings go back to that screen
     /// and upload there (`RealmsCreateWorldFlow.createWorld`), no local world made.
@@ -2370,6 +2413,20 @@ impl Title {
                 join(&[
                     &get("horizon.world_request.title", "Open a world for a mod?"),
                     &world_request_text(mods, world),
+                ]),
+            ),
+            // confirmWorldCreation's ConfirmScreen: its title, then the question.
+            Mode::ConfirmCreation { .. } => ScreenInfo::new(
+                "world_create_confirm",
+                join(&[
+                    &get(
+                        "selectWorld.warning.experimental.title",
+                        "Warning! These settings are using experimental features",
+                    ),
+                    &get(
+                        "selectWorld.warning.experimental.question",
+                        "These settings are experimental and could one day stop working. Do you wish to proceed?",
+                    ),
                 ]),
             ),
             // openWorldCheckDiskSpace's ConfirmScreen.
@@ -2852,6 +2909,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                         // upload into the Realm's slot instead of a local world.
                         self.realms_create = Some(request);
                         self.create_return_to_main = false;
+                        self.create_recreated = false;
                         self.mode = self.new_world();
                         Action::None
                     }
@@ -3015,6 +3073,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Select { .. }, Some(11)) => {
                 self.create_return_to_main = false;
+                self.create_recreated = false;
                 // `CreateWorldScreen.openCreateWorldScreen`: the world
                 // generation data is read first, behind a loading screen;
                 // the game opens the create screen after (`preparing`).
@@ -3044,6 +3103,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                             return Action::None;
                         };
                         self.create_return_to_main = false;
+                        // `CreateWorldScreen.createFromExisting`.
+                        self.create_recreated = true;
                         let mut options = WorldOptions::of_world(
                             &level,
                             world.commands,
@@ -3256,7 +3317,19 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 *self.experiments.get_mut() = Some(experiments::ExperimentsScreen::new(flags));
                 Action::None
             }
-            (Mode::Create { .. }, Some(21)) => self.create_or_upload(),
+            (Mode::Create { .. }, Some(21)) => self.confirm_creation(),
+            // ConfirmScreen: Yes creates the world, No (or Escape) goes back to Create New World.
+            (Mode::ConfirmCreation { create }, Some(106)) => {
+                // Not `set_mode`: a gated title defers the switch, and creation reads `self.mode`
+                // now. The snapshot already went through `set_mode` when Create was shown.
+                self.mode = (**create).clone();
+                self.create_or_upload()
+            }
+            (Mode::ConfirmCreation { create }, Some(107)) => {
+                let create = (**create).clone();
+                self.set_mode(create);
+                Action::None
+            }
             (Mode::Create { options, .. }, Some(31)) => {
                 if options.pack_dir.is_none() {
                     match crate::datapack::temp_folder() {
@@ -3478,7 +3551,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         }
         if matches!(self.mode, Mode::Create { .. }) {
             let upload = self.realms_create.is_some();
-            let action = self.create_or_upload();
+            let action = self.confirm_creation();
             // A press on Create is a button click: the local world, or the upload.
             let sound = upload || matches!(action, Action::Create { .. });
             return (action, sound);
@@ -4174,6 +4247,8 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::CreateBuffet { .. } => self.close_buffet(false),
             Mode::CreatePreset { .. } => self.close_preset_editor(false),
             Mode::Create { .. } => self.cancel_create(),
+            // ConfirmScreen.keyPressed: Escape answers no, back to Create New World.
+            Mode::ConfirmCreation { create } => self.set_mode((**create).clone()),
             // Screen.keyPressed: Escape closes the screen, which fades out.
             Mode::Onboarding(_) => self.onboarding_close(),
             // ConfirmScreen.keyPressed: Escape answers no, which runs `next`.

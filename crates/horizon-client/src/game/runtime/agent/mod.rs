@@ -736,6 +736,13 @@ impl Game<'_> {
             Mode::LowDiskSpace { world } => {
                 json!({ "mode": "low-disk-space", "folder": world.folder, "name": world.name })
             }
+            Mode::ConfirmCreation { create } => {
+                let name = match create.as_ref() {
+                    Mode::Create { name, .. } => name.as_str(),
+                    _ => "",
+                };
+                json!({ "mode": "create-world-confirm", "name": name, "warning": "experimental" })
+            }
             Mode::WorldRequest { world, mods } => {
                 json!({ "mode": "world-request", "folder": world.folder, "name": world.name, "mods": mods })
             }

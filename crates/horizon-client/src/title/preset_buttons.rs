@@ -392,6 +392,30 @@ impl Title {
                     ),
                 ]
             }
+            // ConfirmScreen's Yes and No under the question.
+            Mode::ConfirmCreation { .. } => {
+                let y = confirm_top(h, self.message_lines.get())
+                    + 41.0
+                    + self.message_lines.get() as f32 * 9.0;
+                vec![
+                    b(
+                        (w / 2.0).floor() - 152.0,
+                        y,
+                        150.0,
+                        &lang::get_or("gui.yes", "Yes"),
+                        true,
+                        106,
+                    ),
+                    b(
+                        (w / 2.0).floor() + 2.0,
+                        y,
+                        150.0,
+                        &lang::get_or("gui.no", "No"),
+                        true,
+                        107,
+                    ),
+                ]
+            }
             Mode::LowDiskSpace { .. } => {
                 let y = confirm_top(h, self.message_lines.get())
                     + 41.0
