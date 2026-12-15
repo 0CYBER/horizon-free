@@ -721,8 +721,13 @@ fn light_chunk_with_scratch(
 
     // Heights vary by whole sections. Growing geometrically for one taller
     // neighbour can leave nearly twice the region in every pooled scratch.
-    scratch.states.clear();
-    scratch.states.reserve_exact(total);
+    // `states_of` below writes every cell of the sections it visits, and the
+    // ranges it skips (above a chunk's top section, a missing chunk's
+    // columns, uniform-air sections) are cleared explicitly there, so the
+    // pooled states are not cleared whole: growing only zeroes the new tail.
+    if scratch.states.capacity() < total {
+        scratch.states.reserve_exact(total - scratch.states.len());
+    }
     scratch.states.resize(total, 0);
     scratch.light.clear();
     scratch.light.reserve_exact(total);
@@ -738,19 +743,36 @@ fn light_chunk_with_scratch(
         for (dz, row) in region.iter().enumerate() {
             let z_base = dz * 16;
             for (dx, chunk) in row.iter().enumerate() {
-                let Some(chunk) = chunk else { continue };
                 let x_base = dx * 16;
                 let ct = chunk_top[dz * 3 + dx];
-                for (si, section) in chunk.sections.iter().enumerate().take(ct) {
-                    if section.is_uniform(0) {
-                        continue;
+                // Above this chunk's top section (every column of a missing
+                // chunk, whose top is 0) nothing visits the cells, so they
+                // are cleared here instead of in the pooled states above.
+                for y in ct * 16..h {
+                    let y_off = y * (W * W);
+                    for lz in 0..16 {
+                        let row_start = y_off + (z_base + lz) * W + x_base;
+                        states[row_start..row_start + 16].fill(0);
                     }
+                }
+                let Some(chunk) = chunk else { continue };
+                for (si, section) in chunk.sections.iter().enumerate().take(ct) {
                     let at = At {
                         x: x_base,
                         y: si * 16,
                         z: z_base,
                         dynamic: &chunk.dynamic_emission,
                     };
+                    if section.is_uniform(0) {
+                        for ly in 0..16 {
+                            let mut p = at.row(ly << 4);
+                            for _ in 0..16 {
+                                states[p..p + 16].fill(0);
+                                p += W;
+                            }
+                        }
+                        continue;
+                    }
                     states_of(section, tables, at, states, light, buckets, section_scratch);
                 }
             }
