@@ -1813,6 +1813,37 @@ fn entity_value(ids: &Ids, kind: i32, value: &mut Value) -> bool {
             *id = ids::synced_down_or_first(synced::FROG_VARIANT, *id);
             true
         }
+        // The other variant registries (cow, pig, chicken, zombie nautilus and the sound variants) are
+        // numbered by the server's sent order today, so this is the identity until a release adds an
+        // entry to one of them and a map is built; route them the same way so that day is not silent.
+        Value::Id(id)
+            if matches!(
+                kind,
+                serializer::CAT_SOUND_VARIANT
+                    | serializer::COW_VARIANT
+                    | serializer::COW_SOUND_VARIANT
+                    | serializer::WOLF_SOUND_VARIANT
+                    | serializer::PIG_VARIANT
+                    | serializer::PIG_SOUND_VARIANT
+                    | serializer::CHICKEN_VARIANT
+                    | serializer::CHICKEN_SOUND_VARIANT
+                    | serializer::ZOMBIE_NAUTILUS_VARIANT
+            ) =>
+        {
+            let registry = match kind {
+                serializer::CAT_SOUND_VARIANT => "minecraft:cat_sound_variant",
+                serializer::COW_VARIANT => "minecraft:cow_variant",
+                serializer::COW_SOUND_VARIANT => "minecraft:cow_sound_variant",
+                serializer::WOLF_SOUND_VARIANT => "minecraft:wolf_sound_variant",
+                serializer::PIG_VARIANT => "minecraft:pig_variant",
+                serializer::PIG_SOUND_VARIANT => "minecraft:pig_sound_variant",
+                serializer::CHICKEN_VARIANT => "minecraft:chicken_variant",
+                serializer::CHICKEN_SOUND_VARIANT => "minecraft:chicken_sound_variant",
+                _ => "minecraft:zombie_nautilus_variant",
+            };
+            *id = ids::synced_down_or_first(registry, *id);
+            true
+        }
         Value::Particle(p) => particle(p),
         Value::Particles(list) => {
             list.retain_mut(particle);
@@ -1826,6 +1857,34 @@ fn entity_value(ids: &Ids, kind: i32, value: &mut Value) -> bool {
 mod tests {
     use super::*;
     use crate::buf::Codec;
+
+    #[test]
+    fn a_cow_variant_id_is_the_identity_until_a_map_exists_then_renumbered() {
+        use std::sync::Arc;
+        let ids = ServerVersion::V1_21_4.ids().unwrap();
+        let mut value = Value::Id(5);
+        assert!(entity_value(ids, serializer::COW_VARIANT, &mut value));
+        assert_eq!(value, Value::Id(5), "no map: the server's order stands");
+        struct Cows;
+        impl ids::SyncedIds for Cows {
+            fn down(&self, registry: &str, id: i32) -> Option<i32> {
+                match (registry, id) {
+                    ("minecraft:cow_variant", 5) => Some(7),
+                    _ => Some(id),
+                }
+            }
+            fn up(&self, _registry: &str, id: i32) -> i32 {
+                id
+            }
+        }
+        let synced: Arc<dyn ids::SyncedIds> = Arc::new(Cows);
+        let mut value = Value::Id(5);
+        {
+            let _writing = ids::synced(synced);
+            assert!(entity_value(ids, serializer::COW_VARIANT, &mut value));
+        }
+        assert_eq!(value, Value::Id(7));
+    }
 
     #[test]
     fn a_1_21_1_container_close_window_id_200_reaches_the_pinned_server() {
