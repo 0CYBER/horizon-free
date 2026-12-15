@@ -589,9 +589,24 @@ impl Mob {
     /// `GroundPathNavigation.trimPath` with `avoidSun`: a mob that is out of the
     /// sun keeps only the nodes before the first one the sky sees.
     fn trim_path(&mut self, w: &MobWorld) {
-        if let Some(path) = &mut self.ai.nav.path {
+        // `PathNavigation.trimPath` asks the cauldrons tag about every node.
+        // The tag lookup is done once here and a state's answer remembered
+        // for the call (the world does not change during it): most nodes
+        // stand in the same state, usually air, so this avoids a string
+        // hash per node. Without the tag nothing is raised.
+        if let Some(cauldrons) = w.block_tags.get("minecraft:cauldrons")
+            && let Some(path) = &mut self.ai.nav.path
+        {
+            let mut seen: [(u32, bool); 4] = [(u32::MAX, false); 4];
             path.raise_cauldron_nodes(|x, y, z| {
-                w.has_tag("minecraft:cauldrons", w.block_name(x, y, z))
+                let state = w.world.block(x, y, z);
+                if let Some(&(_, hit)) = seen.iter().find(|(s, _)| *s == state.0) {
+                    return hit;
+                }
+                let hit = cauldrons.contains(&*w.facts.get(state).name);
+                seen.copy_within(0..3, 1);
+                seen[0] = (state.0, hit);
+                hit
             });
         }
         if !self.ai.nav.avoid_sun
@@ -688,13 +703,16 @@ impl Mob {
         if self.ai.nav.is_done() {
             return;
         }
+        // The box width cannot change during this tick: following and the
+        // wanted-position read below share the one computation.
+        let width = self.width();
         if self.can_update_path() {
-            self.follow_the_path(w);
+            self.follow_the_path(w, width);
         } else if let Some(path) = &self.ai.nav.path
             && !path.is_done()
         {
             let mob = self.temp_mob_pos(w);
-            let pos = path.entity_pos_at(path.next, self.width());
+            let pos = path.entity_pos_at(path.next, width);
             let advance = match self.ai.nav.kind {
                 NavKind::Flying => {
                     self.position.x.floor() == pos.x.floor()
@@ -715,7 +733,7 @@ impl Mob {
         if let Some(path) = &self.ai.nav.path
             && !path.is_done()
         {
-            let target = path.entity_pos_at(path.next, self.width());
+            let target = path.entity_pos_at(path.next, width);
             let y = match self.ai.nav.kind {
                 NavKind::Ground | NavKind::WallClimber => {
                     let (bx, by, bz) = (
@@ -723,10 +741,15 @@ impl Mob {
                         target.y.floor() as i32,
                         target.z.floor() as i32,
                     );
-                    if w.facts.is_air(w.world.block(bx, by.saturating_sub(1), bz)) {
+                    // The block below the node, read once for both the air
+                    // test and its floor height (`WalkNodeEvaluator
+                    // .getFloorLevel` reads the same block).
+                    let below = by.saturating_sub(1);
+                    let state = w.world.block(bx, below, bz);
+                    if w.facts.is_air(state) {
                         target.y
                     } else {
-                        w.floor_level(bx, by, bz)
+                        f64::from(below) + f64::from(w.data.state(state).top)
                     }
                 }
                 _ => target.y,
@@ -735,9 +758,8 @@ impl Mob {
             self.ai.mov.set_wanted(target.x, y, target.z, speed);
         }
     }
-    fn follow_the_path(&mut self, w: &MobWorld) {
+    fn follow_the_path(&mut self, w: &MobWorld, width: f32) {
         let mob_pos = self.temp_mob_pos(w);
-        let width = self.width();
         self.ai.nav.max_distance_to_waypoint = if width > 0.75 {
             width / 2.0
         } else {
@@ -756,7 +778,9 @@ impl Mob {
         let zd = (self.position.z - (f64::from(n.z) + 0.5)).abs();
         let max = f64::from(self.ai.nav.max_distance_to_waypoint);
         let close = xd < max && zd < max && yd < vertical;
-        if (close || Navigation::can_cut_corner(n.kind) && self.should_target_next_node(w, mob_pos))
+        if (close
+            || Navigation::can_cut_corner(n.kind)
+                && self.should_target_next_node(w, mob_pos, width))
             && let Some(p) = &mut self.ai.nav.path
         {
             p.advance();
@@ -765,7 +789,7 @@ impl Mob {
     }
     // Vanilla's NaN-sensitive `!(a < b)` form.
     #[allow(clippy::neg_cmp_op_on_partial_ord)]
-    fn should_target_next_node(&self, w: &MobWorld, mob: Vec3) -> bool {
+    fn should_target_next_node(&self, w: &MobWorld, mob: Vec3, width: f32) -> bool {
         let Some(path) = &self.ai.nav.path else {
             return false;
         };
@@ -778,7 +802,7 @@ impl Mob {
         if d(mob, current) >= 4.0 {
             return false;
         }
-        if self.can_move_directly(w, mob, path.entity_pos_at(path.next, self.width())) {
+        if self.can_move_directly(w, mob, path.entity_pos_at(path.next, width)) {
             return true;
         }
         let m = path.nodes[path.next + 1];
@@ -788,6 +812,22 @@ impl Mob {
         let (cs, ns) = (to_current.length_squared(), to_next.length_squared());
         if !(ns < cs) && !(cs < 0.5) {
             return false;
+        }
+        // The sign of the normalized dot product is the sign of the plain
+        // dot product (both lengths are positive here), and the two forms
+        // can only disagree within a few ulps of the term sum: when the
+        // plain dot is clear of that by a wide margin its sign is the
+        // normalized sign, bit for bit. Near zero, and for the lengths
+        // `normalize` sends to the zero vector, keep the original form.
+        let (px, py, pz) = (
+            to_current.x * to_next.x,
+            to_current.y * to_next.y,
+            to_current.z * to_next.z,
+        );
+        let dot = px + py + pz;
+        let terms = px.abs() + py.abs() + pz.abs();
+        if cs > 4.0e-10 && ns > 4.0e-10 && dot.abs() > 1.0e-12 * terms {
+            return dot < 0.0;
         }
         let a = to_current.normalize();
         let b = to_next.normalize();

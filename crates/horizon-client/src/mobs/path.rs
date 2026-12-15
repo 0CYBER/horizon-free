@@ -428,7 +428,7 @@ impl Path {
     /// raised to the rim's height too when it is not above the cauldron, so a
     /// route that ends on a cauldron (a leatherworker's job site) aims at the
     /// top face instead of into the block.
-    pub fn raise_cauldron_nodes(&mut self, is_cauldron: impl Fn(i32, i32, i32) -> bool) {
+    pub fn raise_cauldron_nodes(&mut self, mut is_cauldron: impl FnMut(i32, i32, i32) -> bool) {
         for i in 0..self.nodes.len() {
             let node = self.nodes[i];
             if !is_cauldron(node.x, node.y, node.z) {
