@@ -1106,6 +1106,44 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
             }
             Older::Rewritten(w.data)
         }
+        // Adventure predicates and tool rules: their block holder sets are kept as these bytes, so
+        // their blocks (and partial matchers' component types) take their pinned ids here
+        // (properties and NBT pass through).
+        CAN_PLACE_ON | CAN_BREAK
+            if ids::reading_older() && !ids::quirks().components_before_1_21_5 =>
+        {
+            let n = r.count(r.remaining())?;
+            let mut w = Writer::new();
+            w.varint(n as i32);
+            for _ in 0..n {
+                rewrite_block_predicate(r, &mut w)?;
+            }
+            Older::Rewritten(w.data)
+        }
+        TOOL if ids::reading_older() && !ids::quirks().components_before_1_21_5 => {
+            let n = r.count(r.remaining())?;
+            let mut w = Writer::new();
+            w.varint(n as i32);
+            for _ in 0..n {
+                renumber_block_holder_set(r, &mut w)?;
+                if r.bool()? {
+                    w.bool(true);
+                    w.f32(r.f32()?);
+                } else {
+                    w.bool(false);
+                }
+                if r.bool()? {
+                    w.bool(true);
+                    w.bool(r.bool()?);
+                } else {
+                    w.bool(false);
+                }
+            }
+            w.f32(r.f32()?);
+            w.varint(r.varint()?);
+            w.bool(r.bool()?);
+            Older::Rewritten(w.data)
+        }
         // A value holding item stacks is kept as its bytes and sent on as they are: written again, its
         // items take their pinned ids and layout.
         USE_REMAINDER | SULFUR_CUBE_CONTENT if ids::reading_older() => {
@@ -1147,6 +1185,120 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
         }
         _ => Older::Pinned,
     })
+}
+
+/// A `HolderSet<Block>` value renumbered to the pinned numbering, written to `w` as it is read: a
+/// named tag passes through, a block with no pinned counterpart drops out of the set.
+fn renumber_block_holder_set(r: &mut Reader, w: &mut Writer) -> Result<()> {
+    match r.varint()? {
+        0 => {
+            w.varint(0);
+            w.string(&r.string(32767)?);
+        }
+        first => {
+            let n = usize::try_from(first)
+                .map_err(|_| crate::Error::new("negative holder set size"))?
+                - 1;
+            if n > r.remaining() {
+                return Err(crate::Error::new("holder set past the end"));
+            }
+            let mut blocks: Vec<i32> = r.vec_for(n)?;
+            for _ in 0..n {
+                Reader::grow_charged(&mut blocks, n);
+                let id = r.varint()?;
+                let mapped = match ids::active() {
+                    Some((ids, ids::Way::Up)) => ids.block.up(id),
+                    _ => Some(id),
+                };
+                if let Some(block) = mapped {
+                    blocks.push(block);
+                }
+            }
+            w.varint(blocks.len() as i32 + 1);
+            for block in blocks {
+                w.varint(block);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// One adventure-mode predicate (`BlockPredicate`) rewritten with pinned block ids: the blocks
+/// holder set renumbered, properties and NBT copied byte-identical, exact matchers read through
+/// `read_added` (a matcher for a component the pinned version dropped is left out), and partial
+/// matchers' component-type ids renumbered to the pinned numbering (their NBT payload copied
+/// byte-identical; a matcher for a dropped component is left out). Predicate-type ids have no
+/// remap table, so they pass through unchanged.
+fn rewrite_block_predicate(r: &mut Reader, w: &mut Writer) -> Result<()> {
+    if r.bool()? {
+        w.bool(true);
+        renumber_block_holder_set(r, w)?;
+    } else {
+        w.bool(false);
+    }
+    let start = r.position();
+    skip::block_properties_and_nbt(r)?;
+    w.bytes(r.since(start));
+    let n = r.count(r.remaining())?;
+    let mut entries: Vec<(i32, Vec<u8>)> = r.vec_for(n)?;
+    for _ in 0..n {
+        Reader::grow_charged(&mut entries, n);
+        // Both guards stay: `read_added`'s frame alone overflows the network
+        // stack before the depth limit on deeply nested matchers (CI
+        // overflowed at one level per matcher; two levels refuse cleanly).
+        let _nested = Nested::enter()?;
+        let raw = r.varint()?;
+        if let Some((kind, value, _bytes)) = read_added(raw, r)? {
+            // Serialize the normalized value: read_added's bytes are the
+            // sender's where the pinned layout gained fields (a pre-1.21.6
+            // attribute modifier gains its Display.Default here).
+            let mut bytes = Writer::new();
+            {
+                let _pinned = ids::pinned();
+                write_value(kind, &value, &mut bytes);
+            }
+            let bytes = bytes.data;
+            r.charge(bytes.len())?;
+            entries.push((kind, bytes));
+        }
+    }
+    w.varint(entries.len() as i32);
+    for (kind, bytes) in entries {
+        w.varint(kind);
+        w.bytes(&bytes);
+    }
+    // Partial matchers: a predicate type (true) or a component type (false), then the
+    // predicate as NBT. Component-type ids keep the sender's numbering in pinned Raw
+    // bytes and are read back as pinned ids by the hasher, so renumber them like exact
+    // matchers (dropping ones the pinned version lacks) while copying the NBT.
+    let n = r.count(r.remaining())?;
+    let mut partials: Vec<(bool, i32, Vec<u8>)> = r.vec_for(n)?;
+    for _ in 0..n {
+        Reader::grow_charged(&mut partials, n);
+        let is_predicate = r.bool()?;
+        let raw = r.varint()?;
+        let tag_start = r.position();
+        r.nbt()?;
+        if is_predicate {
+            let bytes = r.since(tag_start).to_vec();
+            r.charge(bytes.len())?;
+            partials.push((true, raw, bytes));
+        } else if ids::dropped_component(raw).is_none() {
+            let kind = ids::component(raw);
+            if kind >= 0 {
+                let bytes = r.since(tag_start).to_vec();
+                r.charge(bytes.len())?;
+                partials.push((false, kind, bytes));
+            }
+        }
+    }
+    w.varint(partials.len() as i32);
+    for (is_predicate, kind, bytes) in partials {
+        w.bool(is_predicate);
+        w.varint(kind);
+        w.bytes(&bytes);
+    }
+    Ok(())
 }
 
 /// Reads past the value of `name`, a data component an older server sent that the pinned version lacks
@@ -2052,6 +2204,127 @@ mod tests {
         assert_eq!(
             read.added,
             vec![(component::REPAIRABLE, Component::Raw(want.data))]
+        );
+    }
+
+    #[test]
+    fn an_older_servers_predicate_blocks_take_pinned_ids() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_11.ids().unwrap();
+        // can_place_on with bamboo_planks (23 in 1.21.11, 24 pinned) as its only block.
+        let mut place = Writer::new();
+        place.varint(1); // one predicate
+        place.bool(true);
+        place.varint(2);
+        place.varint(23);
+        place.bool(false); // no properties
+        place.bool(false); // no NBT
+        place.varint(0); // no exact matchers
+        place.varint(0); // no partial matchers
+        // tool with one rule over the same block.
+        let mut tool = Writer::new();
+        tool.varint(1);
+        tool.varint(2);
+        tool.varint(23);
+        tool.bool(false); // no speed
+        tool.bool(true);
+        tool.bool(true); // correct for drops
+        tool.f32(1.0);
+        tool.varint(1);
+        tool.bool(true);
+        let mut stack = Stack::new(1, 1);
+        stack
+            .added
+            .push((component::CAN_PLACE_ON, Component::Raw(place.data.clone())));
+        stack
+            .added
+            .push((component::TOOL, Component::Raw(tool.data)));
+        let mut wire = Writer::new();
+        Template::write(&stack, &mut wire);
+        let _up = ids::renumbering(old, Way::Up);
+        let read = Template::read(&mut Reader::new(&wire.data)).unwrap();
+        let mut want_place = Writer::new();
+        want_place.varint(1);
+        want_place.bool(true);
+        want_place.varint(2);
+        want_place.varint(24);
+        want_place.bool(false);
+        want_place.bool(false);
+        want_place.varint(0);
+        want_place.varint(0);
+        assert_eq!(
+            read.added[0],
+            (component::CAN_PLACE_ON, Component::Raw(want_place.data))
+        );
+        let mut want_tool = Writer::new();
+        want_tool.varint(1);
+        want_tool.varint(2);
+        want_tool.varint(24);
+        want_tool.bool(false);
+        want_tool.bool(true);
+        want_tool.bool(true);
+        want_tool.f32(1.0);
+        want_tool.varint(1);
+        want_tool.bool(true);
+        assert_eq!(
+            read.added[1],
+            (component::TOOL, Component::Raw(want_tool.data))
+        );
+    }
+
+    #[test]
+    fn an_older_servers_partial_matchers_take_pinned_component_ids() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_11.ids().unwrap();
+        // can_place_on with one predicate and three partial matchers: dyed_color
+        // (42 in 1.21.11, 47 pinned), a predicate-type entry (0, unchanged), and
+        // map_color (43 in 1.21.11, dropped by the pinned version).
+        let mut place = Writer::new();
+        place.varint(1); // one predicate
+        place.bool(false); // no blocks holder set
+        place.bool(false); // no properties
+        place.bool(false); // no NBT
+        place.varint(0); // no exact matchers
+        place.varint(3); // three partial matchers
+        place.bool(false);
+        place.varint(42);
+        place.nbt(&Tag::Compound(Default::default()));
+        place.bool(true);
+        place.varint(0);
+        place.nbt(&Tag::Compound(Default::default()));
+        place.bool(false);
+        place.varint(43);
+        place.nbt(&Tag::Compound(Default::default()));
+        let mut stack = Stack::new(1, 1);
+        stack
+            .added
+            .push((component::CAN_PLACE_ON, Component::Raw(place.data)));
+        let mut wire = Writer::new();
+        Template::write(&stack, &mut wire);
+        let _up = ids::renumbering(old, Way::Up);
+        let read = Template::read(&mut Reader::new(&wire.data)).unwrap();
+        let mut want = Writer::new();
+        want.varint(1);
+        want.bool(false);
+        want.bool(false);
+        want.bool(false);
+        want.varint(0);
+        want.varint(2); // the dropped map_color matcher is left out
+        want.bool(false);
+        want.varint(47);
+        want.nbt(&Tag::Compound(Default::default()));
+        want.bool(true);
+        want.varint(0);
+        want.nbt(&Tag::Compound(Default::default()));
+        assert_eq!(
+            read.added[0],
+            (component::CAN_PLACE_ON, Component::Raw(want.data))
         );
     }
 
