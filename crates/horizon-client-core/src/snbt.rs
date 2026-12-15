@@ -2,9 +2,9 @@
 //! `TextComponentTagVisitor` (the coloured form commands print).
 use crate::text::{self, Style, Text};
 use horizon_core::java_number::{double_to_string, float_to_string};
-use horizon_core::nbt::Tag;
-use horizon_world::snbt_text::string_of;
+use horizon_core::nbt::{JavaString, Tag};
 pub use horizon_world::snbt_text::{quote_and_escape, to_snbt};
+use horizon_world::snbt_text::{quote_java_string, string_of};
 
 // ---- the coloured form -----------------------------------------------------
 
@@ -45,8 +45,9 @@ impl Pretty {
             self.lit(suffix, Some(text::RED));
         }
     }
-    fn quoted(&mut self, input: &str, color: u32) {
-        let q = quote_and_escape(input);
+    /// `TextComponentTagVisitor.visitString` and `handleEscapePretty`.
+    fn quoted(&mut self, input: &JavaString, color: u32) {
+        let q = quote_java_string(input);
         let (open, inner) = (&q[..1], &q[1..q.len() - 1]);
         self.lit(open, None);
         self.lit(inner, Some(color));
@@ -84,6 +85,7 @@ impl Pretty {
         self.depth -= 1;
         self.piston = previous;
     }
+    /// `TextComponentTagVisitor.visit`: the styled form used by commands.
     fn visit(&mut self, tag: &Tag) {
         match tag {
             Tag::End => {}
@@ -93,7 +95,7 @@ impl Pretty {
             Tag::Long(v) => self.number(&v.to_string(), "L"),
             Tag::Float(v) => self.number(&float_to_string(f32::from_bits(*v)), "f"),
             Tag::Double(v) => self.number(&double_to_string(f64::from_bits(*v)), "d"),
-            Tag::String(s) => self.quoted(&string_of(s), text::GREEN),
+            Tag::String(s) => self.quoted(s, text::GREEN),
             Tag::ByteArray(a) => {
                 let v: Vec<i8> = a.iter().map(|b| *b as i8).collect();
                 self.array("B", &v, "b");
@@ -153,6 +155,7 @@ impl Pretty {
             self.lit("]", None);
         }
     }
+    /// `TextComponentTagVisitor.visitCompound`: print fields with styled keys and separators.
     fn compound(&mut self, c: &horizon_core::nbt::Compound) {
         if c.is_empty() {
             self.lit("{", None);
@@ -187,7 +190,7 @@ impl Pretty {
                 {
                     self.lit(&key, Some(text::AQUA));
                 } else {
-                    self.quoted(&key, text::AQUA);
+                    self.quoted(k, text::AQUA);
                 }
                 self.lit(":", None);
                 self.lit(" ", None);
@@ -216,9 +219,9 @@ fn hash_bucket(len: usize, key: &horizon_core::nbt::JavaString) -> usize {
     while len > capacity * 3 / 4 {
         capacity *= 2;
     }
-    let h = string_of(key)
-        .encode_utf16()
-        .fold(0u32, |h, ch| h.wrapping_mul(31).wrapping_add(u32::from(ch)));
+    let h = key.0.iter().fold(0u32, |h, &ch| {
+        h.wrapping_mul(31).wrapping_add(u32::from(ch))
+    });
     ((h ^ (h >> 16)) as usize) & (capacity - 1)
 }
 fn piston_hash_order(
@@ -588,6 +591,19 @@ mod tests {
         assert_eq!(float_to_string(100.0), "100.0");
         assert_eq!(double_to_string(f64::NAN), "NaN");
     }
+    #[test]
+    fn command_text_keeps_opaque_keys_distinct_from_replacements_and_literal_escapes() {
+        let tag = parse_snbt(
+            r#"{"\uD800":"\uDC00","\uD801":{n:42s},"\uFFFD":2b,"\\uD800":"\\uDC00","\uD83D\uDE00":3L}"#,
+        )
+        .unwrap()
+        .0;
+        for text in [pretty(&tag).plain(), to_snbt(&tag)] {
+            assert!(text.contains('\u{1f600}'));
+            assert_eq!(parse_snbt(&text).unwrap().0, tag, "{text}");
+        }
+    }
+
     #[test]
     fn pretty_form_is_coloured_without_changing_text() {
         let tag = parse_snbt("{Pos:[1.5d,2.0d],id:\"minecraft:pig\",n:3b}")

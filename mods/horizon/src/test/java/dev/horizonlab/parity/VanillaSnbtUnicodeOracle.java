@@ -3,13 +3,13 @@ package dev.horizonlab.parity;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import java.io.PrintWriter;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HexFormat;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.nbt.TagParser;
 
 /** Actual CompoundTag/StringTagVisitor output, without a world or server. */
 public final class VanillaSnbtUnicodeOracle {
@@ -26,9 +26,13 @@ public final class VanillaSnbtUnicodeOracle {
     public static void main(String[] args) throws Exception {
         try (var out = new PrintWriter(Files.newBufferedWriter(Path.of(args[1])))) {
             for (String line : Files.readAllLines(Path.of(args[0]))) {
-                String text = tag(JsonParser.parseString(line)).toString();
-                // Fixture keys are valid Unicode; encode the exact UTF-16 units.
-                out.println(HexFormat.of().formatHex(text.getBytes(StandardCharsets.UTF_16BE)));
+                var input = JsonParser.parseString(line).getAsJsonObject();
+                Tag root = input.has("snbt") ? TagParser.parseCompoundFully(input.get("snbt").getAsString()) : tag(input);
+                String text = root.toString();
+                // A charset encoder would replace isolated surrogates.
+                var hex = HexFormat.of();
+                for (int i = 0; i < text.length(); i++) out.print(hex.toHexDigits(text.charAt(i)));
+                out.println();
             }
         }
     }

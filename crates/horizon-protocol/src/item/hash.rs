@@ -552,6 +552,16 @@ mod tests {
         };
         let cases: Vec<(&str, i32, C, i32)> = vec![
             ("damage", k::DAMAGE, C::Int(5), 645064431),
+            // AdventureModePredicate.STREAM_CODEC: one block predicate, only its
+            // NBT present. Both the key (D800) and value (DC00) are lone surrogates.
+            (
+                "can_break_opaque_nbt",
+                k::CAN_BREAK,
+                C::Raw(vec![
+                    1, 0, 0, 1, 10, 8, 0, 3, 0xed, 0xa0, 0x80, 0, 3, 0xed, 0xb0, 0x80, 0, 0, 0,
+                ]),
+                -998309663,
+            ),
             ("max_stack_size", k::MAX_STACK_SIZE, C::Int(16), 1769065625),
             ("repair_cost", k::REPAIR_COST, C::Int(3), -499649379),
             ("rarity", k::RARITY, C::Int(3), -292715907),

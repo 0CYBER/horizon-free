@@ -40,6 +40,8 @@ supplies defaults, and `BlockSection` uses that registry for resident storage.
 
 NBT handles all tag types, named and unnamed network roots, Java modified UTF-8
 including unpaired UTF-16 surrogates, and 26.3 heterogeneous list wrappers.
+In UTF-8 SNBT, an unpaired surrogate in a key or string value is written
+as a `\u` escape so it stays distinct from a replacement character or literal backslash.
 Compound key order is not preserved; duplicate keys resolve to their last
 value. Java's negative-zero normalization on loading and NaN canonicalization
 on writing are reproduced. Defaults bound encoded/decoded NBT to 64 MiB,

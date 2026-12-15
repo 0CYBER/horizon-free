@@ -4,7 +4,7 @@
 use super::*;
 use crate::buf::Reader;
 use crate::item::{ATTRIBUTE_OPERATIONS, EQUIPMENT_SLOT_GROUPS, component};
-use horizon_world::snbt_text::to_snbt;
+use horizon_world::snbt_text::to_snbt_utf16;
 
 const USE_ANIMATION: [&str; 12] = [
     "none",
@@ -249,7 +249,8 @@ fn partial_predicate(r: &mut Reader, names: &dyn Names) -> Option<(HashCode, Has
     Some((key, super::exact::predicate(&tag, names)?))
 }
 
-/// `BlockPredicate.STREAM_CODEC` as `BlockPredicate.CODEC` writes it.
+/// `BlockPredicate`'s stream form as its codec writes it. `HashOps.createString` hashes
+/// the NBT predicate's Java characters, not the escapes needed to print them in UTF-8.
 fn block_predicate(r: &mut Reader, names: &dyn Names) -> Option<HashCode> {
     let blocks = optional(r, |r| holder_set("minecraft:block", names, r))?;
     // StatePropertiesPredicate: a name and an exact value or a (min, max) range.
@@ -273,7 +274,9 @@ fn block_predicate(r: &mut Reader, names: &dyn Names) -> Option<HashCode> {
     // NbtPredicate: `TagParser.LENIENT_CODEC` encodes with its flattened codec,
     // the tag's SNBT string.
     let nbt = optional(r, |r| match r.nbt().ok()? {
-        tag @ horizon_core::nbt::Tag::Compound(_) => Some(string(&to_snbt(&tag))),
+        tag @ horizon_core::nbt::Tag::Compound(_) => {
+            Some(HashOps::create_string_units(&to_snbt_utf16(&tag)))
+        }
         _ => None,
     })?;
     // DataComponentExactPredicate: the expected components, by type name.
