@@ -8,6 +8,8 @@
 //! [`register`] adds them. Nothing here depends on an engine crate.
 #![forbid(unsafe_code)]
 
+mod mod_audio;
+
 use horizon_platform::hooks::{self, Hooks};
 use horizon_platform::{mod_links, pages, settings};
 
@@ -29,16 +31,18 @@ const PARTS: [&dyn Hooks; 7] = [
     &horizon_perf_share::HOOKS,
 ];
 /// Their settings, in the player's settings files.
-const STORES: [&dyn settings::Store; 3] = [
+const STORES: [&dyn settings::Store; 4] = [
     &horizon_discord::SETTING,
     &horizon_name_tag::SETTING,
     &horizon_pregen::SETTING,
+    &mod_audio::SETTING,
 ];
 /// Their rows and pages in the options screens.
-const PAGES: [&dyn pages::Page; 3] = [
+const PAGES: [&dyn pages::Page; 4] = [
     &horizon_discord::SECTION,
     &horizon_name_tag::SECTION,
     &horizon_pregen::SECTION,
+    &mod_audio::SECTION,
 ];
 
 /// The product chooses the built-in Mods screen entries' outside links.

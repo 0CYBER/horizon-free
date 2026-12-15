@@ -412,10 +412,11 @@ pub(super) fn areas_source(root: &Path) -> Result<String, String> {
         "{modules}/// Every host trait of every area: bring it into scope to implement the game's side or a test double.\npub mod prelude {{\n{prelude}}}\n{macros}"
     ))
 }
-
+pub(crate) mod access_refusals;
 /// Generate every area impl explicitly. Full-path calls plus a hard recursion lint
 /// refuse a missing inherent implementation instead of inheriting a trait default.
 pub(super) fn game_forwarders(root: &Path) -> Result<String, String> {
+    let refusals = access_refusals::access_refusals(root)?;
     let mut code = String::from(
         "use crate::game::Game;\nuse crate::game::api_values::{call_stack_write, call_state_write, call_write, TryIntoApi, TryIntoEngine};\nuse mod_api::*;\n",
     );
@@ -547,17 +548,16 @@ pub(super) fn game_forwarders(root: &Path) -> Result<String, String> {
                 } else {
                     call
                 };
-                let typed_access_error = result_error(&entry.sig.output).filter(|error| {
-                    outer_type(error, "LevelReadError") || outer_type(error, "LevelWriteError")
-                });
+                let typed_access_error = result_error(&entry.sig.output)
+                    .filter(|error| refusals.iter().any(|name| outer_type(error, name)));
                 let default_on_unavailable = entry
                     .attrs
                     .iter()
                     .any(|attr| attr.path().is_ident("default_on_unavailable"));
                 let access = if let Some(error) = typed_access_error {
-                    let error = error.to_token_stream();
+                    let refusal = access_refusals::expression(&error.to_token_stream().to_string());
                     format!(
-                        "if !mod_api::__private::access_allowed({name:?}, mod_api::__private::LoadAccess::{level}) {{ return Err({error}::Unavailable); }}"
+                        "if !mod_api::__private::access_allowed({name:?}, mod_api::__private::LoadAccess::{level}) {{ return Err({refusal}); }}"
                     )
                 } else if default_on_unavailable {
                     format!(

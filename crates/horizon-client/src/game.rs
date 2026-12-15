@@ -6751,8 +6751,7 @@ impl Game<'_> {
         self.ambience.clear(&mut self.audio);
         // updateLevelInEngines(null): every sound stops; the music manager
         // lets go of its track.
-        self.music.stop_playing(None, &mut self.audio);
-        self.audio.stop_all();
+        self.stop_audio_for_close();
         if self.remote.is_some() {
             self.world_icon = None;
             return self.leave_server(None);
@@ -8684,8 +8683,7 @@ impl Game<'_> {
             ),
         };
         pr.lap("pr_camera");
-        self.audio
-            .set_listener([camera.x, camera.y, camera.z], view_yaw, view_pitch);
+        self.update_audio_listener([camera.x, camera.y, camera.z], view_yaw, view_pitch);
         pr.lap("pr_listener");
         let block = [
             camera.x.floor() as i32,

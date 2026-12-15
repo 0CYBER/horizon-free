@@ -1,0 +1,2 @@
+An open client mod audio stream held by id across the wire boundary: the mod pushes PCM
+samples and updates placement, volume, state, buffered length, and stop.

@@ -36,6 +36,13 @@ pub trait NoBackend {
     fn no_backend() -> Self;
 }
 
+/// An error a host method answers when the calling mod phase forbids it (`#[access(...)]`),
+/// instead of trapping or panicking the mod.
+pub trait AccessRefusal {
+    /// The error for a disallowed phase.
+    fn access_refused() -> Self;
+}
+
 impl NoBackend for ActionRefused {
     /// No game: as for a handle whose fake is gone.
     fn no_backend() -> Self {

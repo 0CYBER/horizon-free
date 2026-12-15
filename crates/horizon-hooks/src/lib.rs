@@ -31,6 +31,7 @@ pub mod perf;
 pub mod players;
 mod registry;
 pub mod settings;
+pub mod sound;
 pub mod title;
 pub mod tunnel;
 

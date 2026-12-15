@@ -85,6 +85,11 @@ pub mod settings {
     pub use horizon_hooks::settings::{Store, register};
 }
 
+/// Generic sound controls shared with the engine (`horizon_hooks::sound`).
+pub mod sound {
+    pub use horizon_hooks::sound::{mod_audio_gain, set_mod_audio_gain};
+}
+
 /// Settings pages a crate adds to the options screens (docs/layers.md, "Platform registries").
 pub mod pages {
     pub use horizon_hooks::pages::{Act, Label, Page, Place, Row, connect, register};

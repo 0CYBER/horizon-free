@@ -482,7 +482,8 @@ class CompareTests(unittest.TestCase):
     def held_handler_impl(name):
         return (f'impl crate :: {name} for crate::wire::guest::Held {{\n'
                 'fn process(&self) -> u32 { let mut w = crate::wire::guest::begin(); '
-                'let r = host_import!("held::process#ab", 8u32, w); r.take().expect("wrong type") }\n}\n')
+                f'let r = host_import!("held-{name}::process#ab", 8u32, w); r.take().expect("wrong type") }}'
+                f'fn stop(&self) {{ host_import!("held-{name}::stop#cd", 9u32, w); }}}}\n')
 
     def compare_handler_addition(self, head_view, head_arm, call=True):
         """The gate's status for a head that adds dragon_fight_won with `head_view` and `head_arm` beside it, and with
@@ -536,6 +537,9 @@ class CompareTests(unittest.TestCase):
         }
         status, text = self.run_compare(base, head, allow_added=True)
         self.assertEqual(status, 0, text)
+        head["wire_guest_generated.rs"] = head["wire_guest_generated.rs"].replace(
+            "held-Existing::stop#cd", "held-Existing::stop#ef")
+        self.assertEqual(self.run_compare(base, head, allow_added=True)[0], 1)
 
     def test_an_added_handler_trait_with_the_call_that_takes_it_passes(self):
         # register_skin_processors: SkinProcessors::register takes an `Arc<dyn SkinProcessor>`, which brings the

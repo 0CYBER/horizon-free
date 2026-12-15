@@ -436,6 +436,11 @@ def guest_wire_without_calls(guest, base):
             new_impl = len(kept) if line not in known_impls else None
             removed_forwarder = False
         names = HOST_IMPORT.findall(line)
+        # Held methods share a line, including the impl's closing brace. Compare them
+        # intact unless guest_wire_without_handlers proves the whole handler is new.
+        if names and all(name.startswith("held-") for name in names):
+            kept.append(line)
+            continue
         if any(name not in known for name in names):
             if len(names) != 1:
                 return None, None, set()

@@ -36,3 +36,9 @@ impl crate::NoBackend for LevelWriteError {
         Self::Unavailable
     }
 }
+
+impl crate::AccessRefusal for LevelWriteError {
+    fn access_refused() -> Self {
+        Self::Unavailable
+    }
+}

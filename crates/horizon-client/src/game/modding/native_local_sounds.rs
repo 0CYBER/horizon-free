@@ -5,7 +5,10 @@ use super::Game;
 use horizon_client::sound_engine::InstanceId;
 use horizon_core::identifier::Identifier;
 use mod_api::__private::game::*;
-use mod_api::{SoundPlay, SoundRef, SoundSource, SoundState};
+use mod_api::{
+    AudioRefusal, AudioStreamRef, SoundPlay, SoundRef, SoundSource, SoundState, StreamPlacement,
+    StreamSpec,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -363,6 +366,36 @@ impl Game<'_> {
             return Vec::new();
         }
         horizon_client::audio::output_devices()
+    }
+    /// Update the audio listener and resolve entity-following mod audio streams for this frame.
+    pub(super) fn update_audio_listener(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
+        self.audio.set_listener(pos, yaw, pitch);
+        self.audio
+            .resolve_mod_audio_entities(|entity| self.entity_position(entity));
+    }
+    /// Stop all vanilla sounds and unplace positional mod audio streams when closing a world.
+    pub(super) fn stop_audio_for_close(&mut self) {
+        self.music.stop_playing(None, &mut self.audio);
+        self.audio.stop_all();
+        self.audio.unplace_mod_audio_streams();
+    }
+    /// For a client mod: opens a continuous PCM audio stream played through the game's mixer.
+    pub(super) fn open_audio_stream(
+        &self,
+        spec: &StreamSpec,
+    ) -> Result<AudioStreamRef, AudioRefusal> {
+        if !self.native_window() {
+            return Err(AudioRefusal::Unavailable);
+        }
+        let Some(owner) = mod_api::content::crash::current_native_mod() else {
+            return Err(AudioRefusal::Unavailable);
+        };
+        let initial_entity_pos = match spec.placement {
+            StreamPlacement::Entity { entity, .. } => self.entity_position(entity),
+            _ => None,
+        };
+        self.audio
+            .open_mod_audio_stream(owner, spec, initial_entity_pos)
     }
     /// For a client mod: the output device the options ask for (`Options.soundDevice`), empty
     /// for the system's default. The sound plays on the default when that one can't be opened.

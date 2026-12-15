@@ -702,43 +702,6 @@ fn directional_audio_a_turn_crossfades_without_losing_the_delayed_ear() {
 }
 
 #[test]
-fn directional_audio_new_voice_burst_starts_at_zero_while_the_old_one_rings() {
-    let mut m = Mixer::default();
-    m.hrtf.enabled = true;
-    m.prepare_hrtf(2, 48_000);
-    let at = Some([-24., 0., 0.]);
-    // At 2:1, the first chunk overshoots by one input sample. Skip that
-    // sample in the next queued chunk, but not after the queue runs dry.
-    assert!(m.push_mod_audio("voice", 1, &[1.], 96_000, at));
-    assert!(m.push_mod_audio("voice", 1, &[1., 0.], 96_000, at));
-    let mut out = [0.; 256];
-    mix(&mut m, &mut out[..8], 2, 48_000);
-    assert!(m.push_mod_audio("voice", 1, &[0.5], 96_000, at));
-    mix(&mut m, &mut out[8..], 2, 48_000);
-
-    // KEMAR at +90°, half distance gain. The near ear hears tap 1 of
-    // the new burst over tap 5 of the old one; the old far ear peaks later.
-    assert!((out[3] - 0.5347016 * 0.5).abs() < 1e-5);
-    assert!((out[11] - (0.0472661 * 0.5 + 0.5347016 * 0.25)).abs() < 1e-5);
-    assert!((out[82] - 0.0897553 * 0.5).abs() < 1e-5);
-}
-
-#[test]
-fn directional_audio_drains_positioned_voice_after_its_chunk_finishes() {
-    let mut m = Mixer::default();
-    m.hrtf.enabled = true;
-    m.prepare_hrtf(2, 48_000);
-    assert!(m.push_mod_audio("voice", 1, &[1.], 48_000, Some([-24., 0., 0.])));
-    assert!(m.push_mod_audio("voice", 2, &[0.2], 48_000, None));
-    let mut out = [0.; 256];
-    mix(&mut m, &mut out[..8], 2, 48_000);
-    mix(&mut m, &mut out[8..], 2, 48_000);
-    assert_eq!(out[0], 0.2);
-    assert!((out[3] - 0.5347016 * 0.5).abs() < 1e-5);
-    assert!((out[82] - 0.0897553 * 0.5).abs() < 1e-5);
-}
-
-#[test]
 fn stereo_sounds_play_direct_without_panning_or_distance() {
     // OpenAL Soft plays a multi-channel buffer direct (its non-spatialized path), so vanilla's
     // stereo music and records keep their own left/right mix at full volume whichever way the
@@ -1236,66 +1199,6 @@ fn a_mods_muffle_fades_with_the_game_ticks_and_spares_its_exempt_sounds() {
     // Out of range changes nothing.
     assert!(!audio.muffle(1.5, 0.0, 10, &[]));
     assert_eq!(level(&audio), [0.0; 2]);
-}
-
-#[test]
-fn each_mod_audio_source_plays_its_own_chunks_in_order() {
-    let mut m = Mixer::default();
-    // Two speakers of one mod, each queuing two chunks, interleaved.
-    for (source, level) in [(1, 0.1), (2, 0.4), (1, 0.2), (2, 0.3)] {
-        assert!(m.push_mod_audio("voice", source, &[level; 4], 48_000, None));
-    }
-    let mut data = vec![0.0f32; 8 * 2];
-    mix(&mut m, &mut data, 2, 48_000);
-    // Each speaker's first chunk, then its second: never both of one speaker at once.
-    let left: Vec<f32> = data.chunks(2).map(|f| f[0]).collect();
-    let expected = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
-    assert!(
-        left.iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-6),
-        "{left:?}"
-    );
-    assert!(m.mod_audio.is_empty(), "both sources played out");
-    // Order within a source: its second chunk follows its first.
-    assert!(m.push_mod_audio("voice", 1, &[0.25; 2], 48_000, None));
-    assert!(m.push_mod_audio("voice", 1, &[0.5; 2], 48_000, None));
-    let mut data = vec![0.0f32; 4 * 2];
-    mix(&mut m, &mut data, 2, 48_000);
-    let left: Vec<f32> = data.chunks(2).map(|f| f[0]).collect();
-    assert_eq!(left, [0.25, 0.25, 0.5, 0.5]);
-}
-
-#[test]
-fn mod_audio_sources_are_kept_apart_by_mod_and_capped() {
-    let mut m = Mixer::default();
-    assert!(m.push_mod_audio("a", 1, &[0.1; 48_000], 48_000, None));
-    assert!(m.push_mod_audio("b", 1, &[0.1; 48_000], 48_000, None));
-    assert_eq!(
-        m.mod_audio.len(),
-        2,
-        "the same id in two mods is two sources"
-    );
-    // Two seconds wait at most per source; a burst past that is refused, not delayed.
-    assert!(m.push_mod_audio("a", 1, &[0.1; 48_000], 48_000, None));
-    assert!(!m.push_mod_audio("a", 1, &[0.1; 1], 48_000, None));
-    assert!(!m.push_mod_audio("a", 2, &[], 48_000, None));
-    assert!(!m.push_mod_audio("a", 2, &[0.1], 0, None));
-}
-
-#[test]
-fn mod_audio_is_panned_and_faded_by_where_it_was_spoken() {
-    let mut m = Mixer::default();
-    // Facing south (yaw 0), -X is the listener's right.
-    assert!(m.push_mod_audio("voice", 1, &[0.5; 16], 48_000, Some([-4.0, 0.0, 0.0])));
-    let mut data = vec![0.0f32; 16 * 2];
-    mix(&mut m, &mut data, 2, 48_000);
-    let left: f32 = data.chunks(2).map(|f| f[0]).sum();
-    let right: f32 = data.chunks(2).map(|f| f[1]).sum();
-    assert!(right > left, "right {right} should beat left {left}");
-    // Past the range it is silent.
-    assert!(m.push_mod_audio("voice", 1, &[0.5; 16], 48_000, Some([0.0, 0.0, 60.0])));
-    let mut data = vec![0.0f32; 16 * 2];
-    mix(&mut m, &mut data, 2, 48_000);
-    assert!(data.iter().all(|s| *s == 0.0));
 }
 
 #[test]
