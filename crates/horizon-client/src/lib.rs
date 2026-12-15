@@ -21,6 +21,11 @@ pub mod game;
 #[cfg(feature = "commands-bench")]
 #[doc(hidden)]
 pub use game::commands_bench;
+/// The deterministic mob-tick microbenchmark harness, for its example only:
+/// not part of the shipped game or the mod surface.
+#[cfg(feature = "mob-tick-bench")]
+#[doc(hidden)]
+pub use game::mob_tick_bench;
 pub mod orb_limits;
 pub mod server_impulse;
 

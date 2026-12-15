@@ -135,6 +135,9 @@ upstream-parallel-mobs = ["horizon-gameplay/upstream-parallel-mobs"]
 default = ["audio", "controllers", "horizon-extras"]
 # Scoped trait-mod installation for a mod's own tests.
 testing = []
+# The deterministic mob-tick microbenchmark harness (game/mobs/mob_tick_bench.rs):
+# off in every shipped build, on only for the mob_tick_bench example.
+mob-tick-bench = []
 # The deterministic commands microbenchmark harness
 # (game/administration/commands_bench.rs): off in every shipped build, on
 # only for the commands_bench example.
@@ -180,6 +183,11 @@ windows-segment-heap = []
 [[test]]
 name = "it"
 path = "tests/it/main.rs"
+
+[[example]]
+name = "mob_tick_bench"
+path = "examples/mob_tick_bench.rs"
+required-features = ["mob-tick-bench"]
 
 [[example]]
 name = "commands_bench"

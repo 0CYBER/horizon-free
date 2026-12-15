@@ -149,6 +149,30 @@ For a before/after comparison, use the same input, release profile, allocator
 and CPU affinity. Run the programs one at a time on an idle machine. Recheck
 their output counts; a faster run that did less work is not a baseline.
 
+### Mob tick microbenchmark
+
+Server benchmarks of mob ticking and natural spawning move by +-20% MSPT between runs: the mob count is whatever a live world rolled, and a shared VM drifts. `mob_tick_bench` instead builds one fixed world in-process — a flat stone floor with a grass patch and a pond, one player at the origin, and a seeded, fixed set of ~1500 persistent mobs (chickens, cows, sheep, pigs, zombies, skeletons, spiders, villagers, cod in the pond, bats) — and ticks the block, item and mob phases (`tick_blocks`, `tick_items`, `tick_mobs`, inside which `spawn_natural` runs). Each repeat resets the mob list, the level random, the game time and the entity-id counter to the same seed, so every repeat ticks an identical world: the program prints each repeat's entity count and state hash and fails (exit 2) if they differ. Phase times come from the tick spans (`creature_prepare`, `creature_loop`, the `creature_*` finish laps, `spawn_natural` and its `sn_*` laps, `tick_blocks`, `tick_items`), reported as ns/tick median, min and p90 over the repeats, plus the wall total. `--spawning off` sets the `spawn_mobs` gamerule off, which keeps the `spawn_natural` scan but makes no attempts.
+
+```sh
+cargo build --locked --release -p horizon-client --example mob_tick_bench --features mob-tick-bench
+./target/release/examples/mob_tick_bench --resources .local/horizon-client/26.3 \
+    [--mobs 1500] [--ticks 80] [--repeats 15] [--seed 1234] [--spawning on|off] [--json out.json]
+```
+
+On a Blacksmith testbox (the usual place for server numbers), copy the prepared resources over first, then build and run base and branch on the same box, alternately, with at least 10 repeats each, and compare medians:
+
+```sh
+cd "$(git rev-parse --show-toplevel)"
+blacksmith testbox warmup testbox.yml --ref testbox/agents --idle-timeout 15   # note the tbx_… id
+# copy .local/horizon-client/26.3 to ~/.local/horizon-client/26.3 on the box (see server benchmarks)
+blacksmith testbox run --id <id> "set -o pipefail; cargo build --locked --release -p horizon-client --example mob_tick_bench --features mob-tick-bench && ./target/release/examples/mob_tick_bench --resources ~/.local/horizon-client/26.3 --json ~/mob-base.json"
+# the same at the branch, then alternate base/branch runs a few times and take the medians
+blacksmith testbox stop --id <id>
+python3 tools/mob_tick_compare.py base.json branch.json   # per-phase median delta %
+```
+
+A phase whose median moves by more than the run-to-run spread of the same commit (check by running one build three times back to back) is VM noise, not a result. The harness lives in `crates/horizon-client/src/game/mobs/mob_tick_bench.rs` behind the `mob-tick-bench` feature, which no shipped build enables.
+
 ## Frame pacing
 
 `tools/pacing_bench.py` measures smoothness rather than throughput: every frame of the sessions where players see
