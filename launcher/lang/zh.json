@@ -1802,6 +1802,7 @@
   "horizon-mixins tool: no prebuilt for {target}; building from source (once per pin)": "horizon-mixins 工具：{target} 没有预构建；正在从源码构建（每个固定版本一次）",
   "it changes the game's own code": "它会更改游戏自身的代码",
   "it holds no executable": "它不包含可执行文件",
+  "it is open in the game": "已在游戏中打开",
   "it needs {library}, which doesn't fit": "它需要 {library}，但该库不兼容",
   "it uses the game's internals": "它使用游戏的内部接口",
   "it was not built from the source, patch and target this launcher pins": "它不是用此启动器固定的源码、补丁和目标构建的",

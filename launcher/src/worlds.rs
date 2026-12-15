@@ -11,25 +11,70 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// The lock a running game holds on a world; vanilla's backups leave it out.
 const LOCK: &str = "session.lock";
 
-struct WorldLock(fs::File);
+pub(crate) struct WorldLock(fs::File);
 
 impl Drop for WorldLock {
     fn drop(&mut self) {
         // A concurrent process spawn can inherit the file before exec closes it.
         // Release the lock explicitly rather than waiting for every handle to close.
+        #[cfg(target_os = "linux")]
+        let _ = whole_file_lock(&self.0, libc::F_UNLCK);
         let _ = self.0.unlock();
     }
 }
 
+/// Java's `FileChannel.tryLock()` is a POSIX record lock (`fcntl`) on Unix, and
+/// Rust's `File::try_lock` is `flock`, which Linux keeps apart from it: a world
+/// open in java (a Java instance's game) would not stop the launcher's copy or
+/// backup (#20841). Linux's open file description lock conflicts with Java's and
+/// belongs to the opened file, so a second probe in this process still sees it.
+/// The `flock` is taken as well: another launcher build takes only that one.
+#[cfg(target_os = "linux")]
+fn whole_file_lock(file: &fs::File, kind: libc::c_int) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let whole = libc::flock {
+        l_type: kind as libc::c_short,
+        l_whence: libc::SEEK_SET as libc::c_short,
+        l_start: 0,
+        l_len: 0,
+        l_pid: 0,
+    };
+    // SAFETY: `file` holds an open descriptor for as long as it lives, and
+    // `whole` describes exactly that file from its start to its end.
+    let locked = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_OFD_SETLK, &whole) };
+    if locked == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Hold the same exclusive lock as the game until a filesystem operation finishes.
-fn lock_world(world: &World) -> Result<WorldLock, String> {
+pub(crate) fn lock_world(path: &Path) -> Result<WorldLock, String> {
     let lock = fs::File::options()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(world.path.join(LOCK))
-        .map_err(|e| e.to_string())?;
-    lock.try_lock().map_err(|e| e.to_string())?;
+        .open(path.join(LOCK))
+        .map_err(|e| format!("{}: {e}", path.join(LOCK).display()))?;
+    // Java's lock first, then the `flock`; a refusal releases the one just taken.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = whole_file_lock(&lock, libc::F_WRLCK) {
+        return Err(match e.kind() {
+            std::io::ErrorKind::WouldBlock => crate::i18n::tr("it is open in the game").to_owned(),
+            _ => e.to_string(),
+        });
+    }
+    if let Err(e) = lock.try_lock() {
+        #[cfg(target_os = "linux")]
+        let _ = whole_file_lock(&lock, libc::F_UNLCK);
+        return Err(match e {
+            std::fs::TryLockError::WouldBlock => {
+                crate::i18n::tr("it is open in the game").to_owned()
+            }
+            std::fs::TryLockError::Error(e) => e.to_string(),
+        });
+    }
     Ok(WorldLock(lock))
 }
 
@@ -271,7 +316,7 @@ fn backup_at(
     world: &World,
     now: chrono::DateTime<chrono::Local>,
 ) -> Result<PathBuf, String> {
-    let _lock = lock_world(world)?;
+    let _lock = lock_world(&world.path)?;
     let dir = home.join("backups");
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let prefix = format!("{}_{}", now.format("%Y-%m-%d_%H-%M-%S"), world.folder);
@@ -315,7 +360,7 @@ fn backup_at(
 /// Copies the world into a new folder of the same `saves/`, named "<name> (1)", "<name> (2)"...
 /// and gives the copy that name in its level.dat so the game's list tells them apart.
 pub fn copy(world: &World) -> Result<World, String> {
-    let _lock = lock_world(world)?;
+    let _lock = lock_world(&world.path)?;
     let saves = world.path.parent().ok_or("A world folder has a parent")?;
     let folder = free_name(saves, &world.name, "", 1);
     let to = saves.join(&folder);
@@ -366,7 +411,7 @@ fn rename_level(world: &Path, name: &str) -> std::io::Result<()> {
 
 /// Moves the world to the system's trash, where the player can still get it back.
 pub fn delete(world: &World) -> Result<(), String> {
-    let lock = lock_world(world)?;
+    let lock = lock_world(&world.path)?;
     // Match server deletion: Windows cannot move the folder with this handle open.
     // If the game opens it after the probe, its handle prevents the move instead.
     #[cfg(windows)]

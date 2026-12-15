@@ -1602,6 +1602,7 @@
   "installed": "installed",
   "it changes the game's own code": "it changes the game's own code",
   "it holds no executable": "it holds no executable",
+  "it is open in the game": "it is open in the game",
   "it needs {library}, which doesn't fit": "it needs {library}, which doesn't fit",
   "it uses the game's internals": "it uses the game's internals",
   "it was not built from the source, patch and target this launcher pins": "it was not built from the source, patch and target this launcher pins",
