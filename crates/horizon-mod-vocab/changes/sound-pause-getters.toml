@@ -1,0 +1,5 @@
+ids = [
+    "method:prelude::EffectsClientHost::sounds_paused",
+    "method:prelude::EffectsClientHost::sound_source_paused",
+]
+why = "Adds read getters (sounds_paused, sound_source_paused) for global and per-source mod audio pause state on EffectsClientHost (horizon-rust/horizon#23772)."

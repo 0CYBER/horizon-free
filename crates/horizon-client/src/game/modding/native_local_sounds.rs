@@ -61,6 +61,8 @@ pub(super) struct ModSounds {
     /// Pauses and stops of whole sources (`SoundSource` indices) asked for since the last
     /// audio update, in order. A level change keeps them: a pause outlasts it.
     sources: RefCell<Vec<(usize, SourceChange)>>,
+    /// Per-source pause bitmask requested by client mods via `sound_source_pause`.
+    paused_sources: Cell<u32>,
 }
 impl Default for ModSounds {
     fn default() -> Self {
@@ -71,6 +73,7 @@ impl Default for ModSounds {
             changes: RefCell::default(),
             started: HashMap::new(),
             sources: RefCell::default(),
+            paused_sources: Cell::new(0),
         }
     }
 }
@@ -272,6 +275,15 @@ impl Game<'_> {
     pub(super) fn sound_source_pause(&self, source: SoundSource, paused: bool) -> bool {
         self.change_sound_source(source, SourceChange::Pause(paused))
     }
+    /// For a client mod: whether `source` is currently paused via `sound_source_pause`.
+    /// `false` on a server.
+    pub(in crate::game) fn sound_source_paused(&self, source: SoundSource) -> bool {
+        if !self.native_window() {
+            return false;
+        }
+        let bit = 1u32.checked_shl(source.index() as u32).unwrap_or(0);
+        self.mod_sounds.paused_sources.get() & bit != 0
+    }
     /// For a client mod: at the next audio update, every sound of `source` playing stops, a
     /// paused one too, as a stop-sound packet naming only the source stops them
     /// (`SoundEngine.stop(null, source)`). A sound still waiting out a delay isn't playing yet
@@ -306,11 +318,26 @@ impl Game<'_> {
         }
         self.mod_sounds_paused = paused;
     }
+    /// For a client mod: whether global audio is currently paused via `set_sounds_paused`.
+    /// `false` on a server.
+    pub(in crate::game) fn sounds_paused(&self) -> bool {
+        if !self.native_window() {
+            return false;
+        }
+        self.mod_sounds_paused
+    }
     fn change_sound_source(&self, source: SoundSource, change: SourceChange) -> bool {
         if !self.native_window() {
             return false;
         }
         let source = source.index();
+        if let SourceChange::Pause(paused) = change {
+            let bit = 1u32.checked_shl(source as u32).unwrap_or(0);
+            let mask = self.mod_sounds.paused_sources.get();
+            self.mod_sounds
+                .paused_sources
+                .set(if paused { mask | bit } else { mask & !bit });
+        }
         self.mod_sounds.sources.borrow_mut().push((source, change));
         true
     }
@@ -506,7 +533,10 @@ mod tests {
         use horizon_client::sound_engine::MUSIC;
         use mod_api::SoundSource;
         super::super::native_entity_refs::tests::with_client_game(|game| {
+            assert!(!game.sound_source_paused(SoundSource::Music));
             assert!(game.sound_source_pause(SoundSource::Music, true));
+            assert!(game.sound_source_paused(SoundSource::Music));
+            assert!(!game.sound_source_paused(SoundSource::Records));
             assert!(!game.audio.engine.source_paused(MUSIC), "at the update");
             game.tick_sound_engine();
             assert!(game.audio.engine.source_paused(MUSIC));
@@ -517,6 +547,7 @@ mod tests {
                 "a new level keeps it"
             );
             assert!(game.sound_source_pause(SoundSource::Music, false));
+            assert!(!game.sound_source_paused(SoundSource::Music));
             game.tick_sound_engine();
             assert!(!game.audio.engine.source_paused(MUSIC));
 
@@ -529,6 +560,7 @@ mod tests {
             game.options.execution_role =
                 super::super::execution_role::ExecutionRole::DedicatedServer;
             assert!(!game.sound_source_pause(SoundSource::Music, true));
+            assert!(!game.sound_source_paused(SoundSource::Music));
             assert!(!game.sound_source_stop(SoundSource::Music));
         });
     }
@@ -562,7 +594,9 @@ mod tests {
             assert_eq!(game.audio.engine.source_volumes[MUSIC], music_slider_before);
 
             // Pause all audio applies on the next tick and composes with game & per-source pause.
+            assert!(!game.sounds_paused());
             game.set_sounds_paused(true);
+            assert!(game.sounds_paused());
             assert!(!game.audio.engine.all_paused(), "applies on next tick");
             game.tick_sound_engine();
             assert!(game.audio.engine.all_paused());
@@ -582,6 +616,7 @@ mod tests {
             game.pause = true;
             game.tick_sound_engine();
             game.set_sounds_paused(false);
+            assert!(!game.sounds_paused());
             game.tick_sound_engine();
             assert!(!game.audio.engine.all_paused());
             assert!(game.audio.engine.game_paused());
@@ -592,6 +627,7 @@ mod tests {
             game.set_sound_source_scale(SoundSource::Music, 0.25);
             assert_eq!(game.sound_source_scale(SoundSource::Music), 1.0);
             game.set_sounds_paused(true);
+            assert!(!game.sounds_paused());
             assert!(!game.mod_sounds_paused);
         });
     }

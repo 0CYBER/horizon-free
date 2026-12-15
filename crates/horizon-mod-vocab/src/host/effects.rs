@@ -40,6 +40,11 @@ pub trait EffectsClientHost {
     #[access(ClientSetup)]
     fn set_sounds_paused(&mut self, paused: bool);
     /// Side: client.
+    /// Returns whether a client mod currently has global audio paused via [`Self::set_sounds_paused`].
+    /// `false` when unpaused or on a server.
+    #[access(ClientSetup)]
+    fn sounds_paused(&self) -> bool;
+    /// Side: client.
     /// A small local vanilla particle; caller should rate-limit emission.
     #[access(WorldOnly)]
     fn flame_particle(&mut self, at: [f64; 3], soul: bool);
@@ -99,6 +104,11 @@ pub trait EffectsClientHost {
     /// `play_local_sound` plays asked with it. False on a server.
     #[access(ClientSetup)]
     fn sound_source_pause(&self, source: SoundSource, paused: bool) -> bool;
+    /// Side: client.
+    /// Returns whether `source` is currently paused via [`Self::sound_source_pause`].
+    /// `false` when unpaused or on a server.
+    #[access(ClientSetup)]
+    fn sound_source_paused(&self, source: SoundSource) -> bool;
     /// Side: client.
     /// Stops every sound of `source` playing, a paused one too, as a stop-sound packet naming
     /// only the source does (`SoundEngine.stop(null, source)`, `/stopsound @s <source>`); a sound
