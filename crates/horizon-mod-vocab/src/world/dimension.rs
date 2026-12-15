@@ -8,6 +8,12 @@
 /// `NoiseBasedChunkGenerator`.
 /// The built-in noise generator identifier shared with cold registration validation.
 pub const NOISE_GENERATOR: &str = "minecraft:noise";
+/// The game's superflat generator (`FlatLevelSource`), which builds a level from
+/// [`DimensionSettings::flat`]'s layers. With no layers it is a void level.
+pub const FLAT_GENERATOR: &str = "minecraft:flat";
+/// The most blocks a flat level's layers may add up to (`DimensionType.Y_SIZE`), as
+/// `FlatLevelGeneratorSettings.validateHeight` allows.
+const FLAT_MAX_HEIGHT: i32 = 4064;
 
 /// Whether `c` is `#rrggbb`.
 fn hex_color(c: &str) -> bool {
@@ -83,6 +89,47 @@ impl BiomePoint {
     }
 }
 
+/// One layer of a flat level (`FlatLayerInfo`): `height` blocks of `block`, from the layer below
+/// it up.
+#[derive(Clone, Debug, PartialEq)]
+// exhaustive: mods build it themselves as part of a flat level's `layers`
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct FlatLayer {
+    /// The block's id (`minecraft:stone`, or a mod's). The level refuses to open on a block
+    /// the game doesn't know, as a data pack's flat level does.
+    pub block: String,
+    /// How many blocks high the layer is, 0 to 4064.
+    pub height: i32,
+}
+impl FlatLayer {
+    /// `height` blocks of `block`.
+    pub fn new(block: impl Into<String>, height: i32) -> Self {
+        Self {
+            block: block.into(),
+            height,
+        }
+    }
+}
+
+/// A flat level's generator settings (`FlatLevelGeneratorSettings`), read when
+/// [`DimensionSettings::generator`] is [`FLAT_GENERATOR`]. Its biome is the settings' `biome`. The
+/// default has no layers, no features, no lakes and no structures: an empty, void level.
+#[derive(Clone, Debug, PartialEq, Default)]
+// exhaustive: mods build it themselves as register_dimension's flat settings
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct FlatGenerator {
+    /// The layers from the level's lowest block up (`layers`); together at most 4064 blocks.
+    /// None is a void level.
+    pub layers: Vec<FlatLayer>,
+    /// `features`: the biome's own placed features (trees, ores, flowers) decorate the level.
+    pub features: bool,
+    /// `lakes`: the biome's lakes step runs (lava lakes on the flat ground).
+    pub lakes: bool,
+    /// `structure_overrides`: the structure sets (`minecraft:villages`) that may generate on it.
+    /// None generate when it is empty, as in vanilla's void preset.
+    pub structure_sets: Vec<String>,
+}
+
 /// What a mod's dimension is made of. The default is the Overworld's shape
 /// and terrain over plains; the parts of a dimension type not named here are
 /// the Overworld's.
@@ -100,10 +147,12 @@ pub struct DimensionSettings {
     pub has_skylight: bool,
     /// Whether the level has a bedrock ceiling, as the Nether does.
     pub has_ceiling: bool,
-    /// The chunk generator's id: `minecraft:noise`, or one a mod registered
-    /// with `register_chunk_generator`, which reads noise settings only for the
-    /// vanilla stages it asks for.
+    /// The chunk generator's id: `minecraft:noise`, [`FLAT_GENERATOR`] (`minecraft:flat`, built
+    /// from `flat`), or one a mod registered with `register_chunk_generator`, which reads noise
+    /// settings only for the vanilla stages it asks for.
     pub generator: String,
+    /// The layers and decoration of a `minecraft:flat` level; not read by any other generator.
+    pub flat: FlatGenerator,
     /// The noise settings' id (`minecraft:overworld`, or a data pack's). A
     /// mod's chunk generator takes the surface, the carvers' aquifer and the
     /// structures' base height from them (`ChunkGenerator::vanilla_stages`).
@@ -211,6 +260,7 @@ impl Default for DimensionSettings {
             has_skylight: true,
             has_ceiling: false,
             generator: NOISE_GENERATOR.into(),
+            flat: FlatGenerator::default(),
             noise_settings: "minecraft:overworld".into(),
             biome: "minecraft:plains".into(),
             biome_source: BiomeSourceKind::Fixed,
@@ -332,6 +382,12 @@ impl DimensionSettings {
     /// What the biome source's codec refuses, if anything. A mod's biome source is checked once
     /// every mod has registered.
     pub fn invalid_biome_source(&self) -> Option<String> {
+        // `FlatLevelSource` has one fixed biome, its settings' own.
+        if self.generator == FLAT_GENERATOR
+            && (self.mod_biome_source.is_some() || self.biome_source != BiomeSourceKind::Fixed)
+        {
+            return Some("a flat level has one fixed biome, the settings' biome".to_owned());
+        }
         if self.mod_biome_source.is_some() {
             return None;
         }
@@ -368,7 +424,18 @@ impl DimensionSettings {
         let light = |n: i32| (0..=15).contains(&n);
         let (low, high) = self.monster_spawn_light_level;
         // The codec's range: `DimensionFacts::valid_coordinate_scale`.
-        let reason = if !(f64::from(1.0e-5_f32)..=3.0e7).contains(&self.coordinate_scale) {
+        let flat_total: i64 = self.flat.layers.iter().map(|l| i64::from(l.height)).sum();
+        let reason = if self.generator == FLAT_GENERATOR
+            && self
+                .flat
+                .layers
+                .iter()
+                .any(|l| l.block.is_empty() || !(0..=FLAT_MAX_HEIGHT).contains(&l.height))
+        {
+            "a flat layer needs a block and a height from 0 to 4064"
+        } else if self.generator == FLAT_GENERATOR && flat_total > i64::from(FLAT_MAX_HEIGHT) {
+            "a flat level's layers add up to at most 4064 blocks"
+        } else if !(f64::from(1.0e-5_f32)..=3.0e7).contains(&self.coordinate_scale) {
             "coordinate_scale must be 0.00001 to 30000000"
         } else if !self.ambient_light.is_finite() {
             "ambient_light must be a number"

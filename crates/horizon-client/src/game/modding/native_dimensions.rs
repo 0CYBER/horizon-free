@@ -116,6 +116,35 @@ fn biome_source(settings: &DimensionSettings) -> Value {
     }
 }
 
+/// The level stem's `generator`: a `minecraft:flat` one carries its layers in `settings`
+/// (`FlatLevelGeneratorSettings`), as a data pack's flat level stem does; any other names its
+/// noise settings and biome source.
+fn generator(settings: &DimensionSettings) -> Value {
+    if settings.generator == mod_api::FLAT_GENERATOR {
+        let flat = &settings.flat;
+        let layers: Vec<Value> = flat
+            .layers
+            .iter()
+            .map(|layer| json!({"block": layer.block, "height": layer.height}))
+            .collect();
+        return json!({
+            "type": settings.generator,
+            "settings": {
+                "layers": layers,
+                "biome": settings.biome,
+                "features": flat.features,
+                "lakes": flat.lakes,
+                "structure_overrides": flat.structure_sets,
+            },
+        });
+    }
+    json!({
+        "type": settings.generator,
+        "settings": settings.noise_settings,
+        "biome_source": biome_source(settings),
+    })
+}
+
 /// The actual engine dimension-type codec, called before registration is installed.
 pub(in crate::game) fn valid_shape(settings: &DimensionSettings) -> bool {
     LevelHeight::of_json(&dimension_type(settings)).is_some()
@@ -125,14 +154,7 @@ pub(in crate::game) fn installed_dimensions() -> Vec<ModDimension> {
     mod_api::__private::dimension_declarations()
         .into_iter()
         .map(|(id, settings)| {
-            let stem = json!({
-                "type": id,
-                "generator": {
-                    "type": settings.generator,
-                    "settings": settings.noise_settings,
-                    "biome_source": biome_source(&settings),
-                },
-            });
+            let stem = json!({"type": id, "generator": generator(&settings)});
             ModDimension {
                 id,
                 stem: stem.to_string(),
@@ -306,6 +328,142 @@ mod tests {
         assert!(errors[0].contains("test registered chunk generator test:void twice"));
         assert!(errors[1].contains("test declares \"other:void\" in unowned namespace \"other\""));
         assert!(errors[2].contains("test declares invalid identifier \"test:\""));
+    }
+
+    /// A `minecraft:flat` level (#23307) needs no chunk generator of the mod's own: its stem is
+    /// a data pack's flat level stem, with the layers bottom up, the settings' biome, and the
+    /// structure sets it allows; with no layers it is a void level.
+    #[test]
+    fn a_flat_dimension_registers_as_a_flat_level_stem() {
+        struct Flat;
+        #[mod_api::__subscriptions]
+        impl Hooks for Flat {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.register_dimension(
+                    "plain",
+                    mod_api::DimensionSettings {
+                        generator: mod_api::FLAT_GENERATOR.into(),
+                        biome: "minecraft:desert".into(),
+                        flat: mod_api::FlatGenerator {
+                            layers: vec![
+                                mod_api::FlatLayer::new("minecraft:bedrock", 1),
+                                mod_api::FlatLayer::new("minecraft:sandstone", 3),
+                            ],
+                            features: true,
+                            structure_sets: vec!["minecraft:villages".into()],
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                );
+                r.register_dimension(
+                    "void",
+                    mod_api::DimensionSettings {
+                        generator: mod_api::FLAT_GENERATOR.into(),
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        install_parts(&[ModEntry::new("test", Box::new(Flat))]).unwrap();
+        let dimensions = installed_dimensions();
+        let stem = |id: &str| -> serde_json::Value {
+            let d = dimensions.iter().find(|d| d.id == id).unwrap();
+            serde_json::from_str(&d.stem).unwrap()
+        };
+        assert_eq!(
+            stem("test:plain")["generator"],
+            serde_json::json!({
+                "type": "minecraft:flat",
+                "settings": {
+                    "layers": [
+                        {"block": "minecraft:bedrock", "height": 1},
+                        {"block": "minecraft:sandstone", "height": 3},
+                    ],
+                    "biome": "minecraft:desert",
+                    "features": true,
+                    "lakes": false,
+                    "structure_overrides": ["minecraft:villages"],
+                },
+            })
+        );
+        assert_eq!(
+            stem("test:void")["generator"],
+            serde_json::json!({
+                "type": "minecraft:flat",
+                "settings": {
+                    "layers": [],
+                    "biome": "minecraft:plains",
+                    "features": false,
+                    "lakes": false,
+                    "structure_overrides": [],
+                },
+            })
+        );
+    }
+
+    /// What `FlatLevelGeneratorSettings.CODEC` refuses refuses the mod at startup, naming it: a
+    /// layer outside 0..=4064, layers over 4064 in all, a layer with no block, and any biome
+    /// source but the fixed one. A mod can't take the flat generator's id either.
+    #[test]
+    fn a_flat_dimension_the_codec_refuses_refuses_registration() {
+        fn flat(layers: Vec<mod_api::FlatLayer>) -> mod_api::DimensionSettings {
+            mod_api::DimensionSettings {
+                generator: mod_api::FLAT_GENERATOR.into(),
+                flat: mod_api::FlatGenerator {
+                    layers,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        }
+        struct Bad;
+        #[mod_api::__subscriptions]
+        impl Hooks for Bad {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                r.register_dimension("deep", flat(vec![mod_api::FlatLayer::new("stone", 4065)]));
+                r.register_dimension("negative", flat(vec![mod_api::FlatLayer::new("stone", -1)]));
+                r.register_dimension(
+                    "tall",
+                    flat(vec![
+                        mod_api::FlatLayer::new("stone", 4000),
+                        mod_api::FlatLayer::new("dirt", 65),
+                    ]),
+                );
+                r.register_dimension("nameless", flat(vec![mod_api::FlatLayer::new("", 1)]));
+                r.register_dimension(
+                    "checkered",
+                    mod_api::DimensionSettings {
+                        biome_source: mod_api::BiomeSourceKind::Checkerboard,
+                        biomes: vec!["minecraft:plains".into()],
+                        ..flat(Vec::new())
+                    },
+                );
+                r.register_chunk_generator("flat", Void);
+            }
+        }
+        let errors = install_parts(&[ModEntry::new("minecraft", Box::new(Bad))]).unwrap_err();
+        assert_eq!(errors.len(), 6, "{errors:?}");
+        for (name, why) in [
+            ("deep", "a height from 0 to 4064"),
+            ("negative", "a height from 0 to 4064"),
+            ("tall", "add up to at most 4064"),
+            ("nameless", "needs a block"),
+            ("checkered", "one fixed biome"),
+        ] {
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.contains(&format!("minecraft:{name} ")) && e.contains(why)),
+                "{name}: {errors:?}"
+            );
+        }
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("minecraft:flat, which is the game's own")),
+            "{errors:?}"
+        );
     }
 
     /// A mod with vanilla's id can't take over every noise level.
