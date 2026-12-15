@@ -3,6 +3,7 @@
 //! stays exactly vanilla's, and the logic behind them. Every extra is off by
 //! default; see `docs/extras.md`. Horizon's own switches outside the Extras page
 //! (No AI, Agent Control) are kept here too.
+use horizon_optifine::better_grass::Mode as BetterGrassMode;
 use std::{collections::VecDeque, fs, path::Path};
 
 pub const FILE: &str = "horizon-extras.txt";
@@ -14,6 +15,7 @@ const SKIN_LAYERS_KEY: &str = "threeDSkinLayers";
 const EMOTE_KEY: &str = "emoteKey";
 /// The fullbright toggle's key (`key.fullbright`), which vanilla has no line for at all.
 const FULLBRIGHT_KEY: &str = "fullbrightKey";
+const BETTER_GRASS_KEY: &str = "betterGrass";
 const OLD_EMOTE_LINE: &str = "key_key.emote";
 
 /// The minimap's sizes in GUI pixels, and its zooms in blocks per pixel.
@@ -62,6 +64,8 @@ pub struct Extras {
     /// Modrinth. Off by default: it is Horizon's own and the screen is
     /// otherwise vanilla's (tools/test_pack_screen_parity.py).
     pub pack_browser: bool,
+    /// Better Grass rendering mode, kept outside vanilla's options.txt.
+    pub better_grass: BetterGrassMode,
     pub fullbright: bool,
     /// Held, dropped and burning light sources light their surroundings (`dynamic_light`).
     pub dynamic_lights: bool,
@@ -188,6 +192,7 @@ impl Default for Extras {
     fn default() -> Self {
         Self {
             pack_browser: false,
+            better_grass: BetterGrassMode::Auto,
             fullbright: false,
             dynamic_lights: false,
             zoom: false,
@@ -322,6 +327,14 @@ impl Extras {
             };
             match key.trim() {
                 "packBrowser" => e.pack_browser = flag(e.pack_browser),
+                BETTER_GRASS_KEY => {
+                    e.better_grass = match value {
+                        "off" => BetterGrassMode::Off,
+                        "fast" => BetterGrassMode::Fast,
+                        "fancy" => BetterGrassMode::Fancy,
+                        _ => BetterGrassMode::Auto,
+                    }
+                }
                 "fullbright" => e.fullbright = flag(e.fullbright),
                 "dynamicLights" => e.dynamic_lights = flag(e.dynamic_lights),
                 "zoom" => e.zoom = flag(e.zoom),
@@ -415,8 +428,15 @@ impl Extras {
     }
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "packBrowser:{}\nfullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nlodZoomDetail:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nuiSoundReserve:{}\nskipModdedSplashesIfVanillaModified:{}\nhideBlockParticles:{}\nmouseTweaks:{}\nmouseTweaksWheel:{}\nsort:{}\nsortKey:{}\nchatAnimation:{}\nchatIndicator:{}\n{}:{}\nagentControl:{}\nreproKeys:{}\nsplitscreen:{}\nsplitscreenTwo:{}\nsplitscreenThree:{}\nsplitscreenNames:{}\nwheelCyclesListSettings:{}\nmusicOff:{}\nmusicPage:{}\n{}:{}\nspyglassPolarLook:{}\nmacosShiftHotbarScrollFix:{}\ntitleBannerParallax:{}\n",
+            "packBrowser:{}\n{}:{}\nfullbright:{}\ndynamicLights:{}\nzoom:{}\nzoomKey:{}\nzoomLevel:{}\nzoomSmooth:{}\nzoomSensitivity:{}\nlodZoomDetail:{}\nfps:{}\nfpsCorner:{}\nfpsLows:{}\nkeystrokes:{}\nkeystrokesCorner:{}\nkeystrokesCps:{}\nmovedToMods:{}\nminimap:{}\nminimapCorner:{}\nminimapSize:{}\nminimapShape:{}\nminimapZoom:{}\nminimapRotate:{}\nautoReconnect:{}\nuiSoundReserve:{}\nskipModdedSplashesIfVanillaModified:{}\nhideBlockParticles:{}\nmouseTweaks:{}\nmouseTweaksWheel:{}\nsort:{}\nsortKey:{}\nchatAnimation:{}\nchatIndicator:{}\n{}:{}\nagentControl:{}\nreproKeys:{}\nsplitscreen:{}\nsplitscreenTwo:{}\nsplitscreenThree:{}\nsplitscreenNames:{}\nwheelCyclesListSettings:{}\nmusicOff:{}\nmusicPage:{}\n{}:{}\nspyglassPolarLook:{}\nmacosShiftHotbarScrollFix:{}\ntitleBannerParallax:{}\n",
             bool_text(self.pack_browser),
+            BETTER_GRASS_KEY,
+            match self.better_grass {
+                BetterGrassMode::Auto => "auto",
+                BetterGrassMode::Off => "off",
+                BetterGrassMode::Fast => "fast",
+                BetterGrassMode::Fancy => "fancy",
+            },
             bool_text(self.fullbright),
             bool_text(self.dynamic_lights),
             bool_text(self.zoom),
@@ -480,9 +500,9 @@ impl Extras {
     /// know, so it is read there once, the first start after the update.
     pub fn read_old_options(&mut self, own: &str, options_txt: &str) {
         fn line<'a>(text: &'a str, name: &str) -> Option<&'a str> {
-            text.lines().find_map(|l| {
+            text.lines().rev().find_map(|l| {
                 l.split_once(':')
-                    .filter(|(key, _)| *key == name)
+                    .filter(|(key, _)| key.trim() == name)
                     .map(|(_, value)| value)
             })
         }
@@ -501,6 +521,21 @@ impl Extras {
         {
             self.emote_key = value.to_owned();
         }
+        if line(own, BETTER_GRASS_KEY).is_none()
+            && let Some(value) = line(options_txt, "horizonBetterGrass")
+        {
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|value| value.strip_suffix('"'))
+                .unwrap_or(value);
+            self.better_grass = match value {
+                "off" => BetterGrassMode::Off,
+                "fast" => BetterGrassMode::Fast,
+                "fancy" => BetterGrassMode::Fancy,
+                _ => BetterGrassMode::Auto,
+            };
+        }
     }
     /// Binds the extra key `name` (`SORT_KEY`); false for
     /// another name (a vanilla mapping).
@@ -515,14 +550,14 @@ impl Extras {
     /// Written only once something differs from the defaults, so a vanilla
     /// setup gains no file. The settings stores of this file follow these lines
     /// (`horizon_hooks::settings`).
-    pub fn save(&self, dir: &Path) {
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let path = dir.join(FILE);
         let mut text = self.serialize();
         let stores_default = horizon_hooks::settings::engine::append(FILE, &mut text);
         if *self == Self::default() && stores_default && !path.exists() {
-            return;
+            return Ok(());
         }
-        let _ = fs::write(path, text);
+        fs::write(path, text)
     }
 }
 
@@ -1086,6 +1121,36 @@ mod tests {
         assert_eq!(e.zoom_level, 10);
         assert_eq!(e.fps_corner, Corner::TopLeft);
         assert_eq!(e.zoom_key, "key.keyboard.z");
+    }
+
+    #[test]
+    fn old_better_grass_values_accept_vanillas_quoted_options() {
+        for (value, mode) in [
+            ("off", BetterGrassMode::Off),
+            ("fast", BetterGrassMode::Fast),
+            ("fancy", BetterGrassMode::Fancy),
+        ] {
+            let mut extras = Extras::default();
+            extras.read_old_options("", &format!("horizonBetterGrass:\"{value}\"\n"));
+            assert_eq!(extras.better_grass, mode, "{value}");
+        }
+    }
+
+    #[test]
+    fn old_better_grass_migration_matches_saved_options_precedence() {
+        let mut extras = Extras::parse(" betterGrass:off\n");
+        extras.read_old_options(
+            " betterGrass:off\n",
+            "horizonBetterGrass:\"fast\"\nhorizonBetterGrass:\"fancy\"\n",
+        );
+        assert_eq!(extras.better_grass, BetterGrassMode::Off);
+
+        let mut extras = Extras::default();
+        extras.read_old_options(
+            "",
+            "horizonBetterGrass:\"fast\"\nhorizonBetterGrass:\"fancy\"\n",
+        );
+        assert_eq!(extras.better_grass, BetterGrassMode::Fancy);
     }
 
     #[test]

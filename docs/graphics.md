@@ -21,7 +21,7 @@ texture on their sides. **Pack default** uses Fancy only if an enabled resource 
 `optifine/bettergrass.properties`; otherwise it leaves vanilla block sides unchanged. **Off** disables
 the effect even with a pack. **Fast** uses the top texture without checking neighboring blocks;
 **Fancy** checks neighboring blocks to blend terrain edges. Fast and Fancy use built-in rules if no
-pack supplies the file. The selected mode is saved in `options.txt` and is not changed by graphics presets.
+pack supplies the file. The selected mode is saved in `horizon-extras.txt` and is not changed by graphics presets.
 
 With VSync off, **Present Mode: Mailbox** uses FIFO on surfaces that do not support Mailbox, so
 the explicit tear-free choice never becomes Immediate. **Auto** still follows vanilla's selection.
@@ -56,7 +56,7 @@ Every preset also turns on the optimizations that leave the picture as it is: as
 | General | vanilla's graphics preset, render distance, simulation distance, brightness, GUI scale, fullscreen, exclusive fullscreen and its mode, VSync, max framerate, inactivity framerate, menu background blur, attack indicator, autosave indicator | `options.txt` (vanilla keys) |
 | | preset, LOD distance, far detail | `horizon-graphics.txt` |
 | Quality | clouds, cloud distance, weather radius, particles, smooth lighting, biome blend, entity distance, entity shadows, vignette, chunk fade, mipmap levels, texture filtering, max anisotropy, cutout leaves, improved transparency | `options.txt` |
-| | hide block-break particles, dynamic lights, fullbright ([extras.md](extras.md)) | `horizon-extras.txt` |
+| | hide block-break particles, dynamic lights, fullbright, Better Grass ([extras.md](extras.md)) | `horizon-extras.txt` |
 | | sky, fog, weather, animated textures, distant plant dither (`ditherCutoutMips`, off by default: cutouts from 64 texels up), resolution scale, dynamic resolution and its target FPS, anti-aliasing (FXAA or TAA), TAA upscaling, screenshot quality, frame generation | `horizon-graphics.txt` |
 | Performance | chunk builder | `options.txt` |
 | | chunk updates and upload budget per frame, worker threads, parallel tick, cave culling, GPU culling, entity and particle culling modes, leaf culling, battery mode, and the block-entity caches (shulker boxes, signs, decorated pots, bells, chests, banners, copper golem statues) | `horizon-graphics.txt` |
@@ -70,7 +70,7 @@ bracket, call, operator of a chain and array dimension is one; Complementary's t
 34), on a thread whose stack holds that depth. If it needs to go deeper, it reports a source
 diagnostic. This is a depth limit, not a limit on the size or number of statements in the shader.
 
-`options.txt` keeps exactly vanilla's keys and values, so the options harness still compares it with vanilla; Horizon's settings live in `horizon-graphics.txt` beside it. Their defaults render as vanilla does: cave culling on, GPU, entity, particle and leaf culling off, no upload budgets, sky, fog and weather on, 100% resolution, no anti-aliasing, HDR off, the present mode following VSync. VSync on always waits for the display (Fifo), in a window and in fullscreen, as in vanilla; the present mode setting chooses how frames are shown only while VSync is off. Frame pacing defaults to Efficient: the limiter sleeps through the last half millisecond where vanilla spins, and paces frames on a fixed grid of slots (vanilla starts each slot when the thread wakes up, so every late wake-up lengthens a frame), which changes timing, not pixels.
+`options.txt` keeps exactly vanilla's keys and values, so the options harness still compares it with vanilla; Horizon's settings live in `horizon-graphics.txt` and `horizon-extras.txt` beside it. Their defaults render as vanilla does: cave culling on, GPU, entity, particle and leaf culling off, no upload budgets, sky, fog and weather on, 100% resolution, no anti-aliasing, HDR off, the present mode following VSync. VSync on always waits for the display (Fifo), in a window and in fullscreen, as in vanilla; the present mode setting chooses how frames are shown only while VSync is off. Frame pacing defaults to Efficient: the limiter sleeps through the last half millisecond where vanilla spins, and paces frames on a fixed grid of slots (vanilla starts each slot when the thread wakes up, so every late wake-up lengthens a frame), which changes timing, not pixels.
 
 **Entity Culling** is off by default and disabled with non-vanilla resource packs. It applies to entity models; block entities keep their section and per-block frustum culling and use the separate Block Entities caches. Synchronous mode checks conservative render bounds and refines visible candidates against the same-frame mesh. Asynchronous mode checks bounds and meshes on a worker; hidden answers are reused only for the exact camera position and outward-quantized query bounds, and only while the opaque chunks and rendered sections that proved occlusion remain unchanged and ready. Stale or pending results leave the entity visible. In Asynchronous mode, **Entity Culling Precheck** sets the loaded-mob count at which the coarse mob AABB pass starts; zero disables that pass. It does not disable asynchronous culling of other entity types. Both modes leave simulation and interaction unchanged; older `entityCulling:true` settings select Synchronous.
 
