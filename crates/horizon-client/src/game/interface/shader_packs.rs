@@ -481,7 +481,7 @@ impl Game<'_> {
         }
         let selected = picked_pack(&self.settings).to_owned();
         let path = self.native_shaders.resolve_path(
-            &Self::shader_packs_dir(),
+            Self::shader_packs_dir,
             &selected,
             dev_pack().is_some(),
         );

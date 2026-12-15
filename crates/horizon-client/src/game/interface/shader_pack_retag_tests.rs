@@ -45,7 +45,9 @@ fn new_tags_rebuild_a_pack_still_building_with_them() {
     with_client_game(|game| {
         let _event_loop = frame_scene(game);
         logs_are(game, "minecraft:oak_log");
-        let path = game.native_shaders.resolve_path(dir.path(), "retag", true);
+        let path = game
+            .native_shaders
+            .resolve_path(|| dir.path().to_path_buf(), "retag", true);
         assert_eq!(path, pack);
         assert!(!game.tick_native_shader_pack(&path));
         let loading = |game: &super::Game<'_>| {

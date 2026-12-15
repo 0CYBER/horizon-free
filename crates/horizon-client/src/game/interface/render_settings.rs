@@ -82,11 +82,11 @@ impl Game<'_> {
         }
         let (path, outcome) = shader_packs::pick_key(picked, || {
             let path = self.native_shaders.resolve_path(
-                &Self::shader_packs_dir(),
+                Self::shader_packs_dir,
                 picked,
                 shader_packs::dev_pack().is_some(),
             );
-            let available = path.exists()
+            let available = self.native_shaders.resolved_exists()
                 && path.file_name().is_none_or(|f| {
                     !shader_packs::active_pack(&f.to_string_lossy(), &self.settings.mods).is_empty()
                 });
