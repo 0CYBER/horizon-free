@@ -292,6 +292,9 @@ struct Launcher {
     long_list: cull::Cull,
     updates: Updates,
     checked: Option<Instant>,
+    /// An update check is in flight (its thread has not answered yet): the
+    /// Settings tiles say "Checking…" instead of the last check's outcome.
+    checking_updates: bool,
     update_error: Option<String>,
     self_update: SelfUpdate,
     self_update_hidden: bool,

@@ -554,6 +554,9 @@ impl Launcher {
             .map(|tag| self.version_name(tag));
         let tone = if self.updates.horizon.is_some() {
             ui::Tone::Accent(ui::look().accent_soft)
+        } else if self.checking_updates {
+            // An in-flight check outranks a stale error from the last one.
+            ui::Tone::Busy
         } else if self.update_error.is_some() {
             ui::Tone::Warn
         } else if self.checked.is_some() {
