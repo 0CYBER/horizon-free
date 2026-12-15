@@ -933,6 +933,12 @@ fn normalize_block_entity_component_map(
     known_holder: &dyn Fn(&str, &str) -> bool,
     mut decode_value: impl FnMut(&str, &mut Tag) -> bool,
 ) {
+    // Most saved block entities carry no components map; the `Tag::get` check
+    // reuses a thread-local key, so the allocating key below is built only
+    // when the mutable lookup can succeed.
+    if tag.get("components").is_none() {
+        return;
+    }
     let Tag::Compound(tag) = tag else { return };
     let Some(input) = tag.get_mut(&"components".into()) else {
         return;
@@ -1150,16 +1156,34 @@ fn decode_mod_block_entity(id: String, tag: &Tag) -> Option<crate::containers::M
         },
     ))
 }
+/// Whether a compound key is `key_text`, compared unit-wise so a walk over a
+/// saved tag allocates no key string per entry.
+fn key_is(key: &JavaString, key_text: &str) -> bool {
+    if key_text.is_ascii() {
+        key.0.len() == key_text.len()
+            && key
+                .0
+                .iter()
+                .zip(key_text.bytes())
+                .all(|(&unit, byte)| unit == u16::from(byte))
+    } else {
+        key.0.iter().copied().eq(key_text.encode_utf16())
+    }
+}
 // The raw block-entity overlay can reach /data and chunk packets.
 #[doc(hidden)]
 pub fn strip_provenance(tag: &mut Tag) {
+    // The id check reads through `Tag::get`, which reuses a thread-local key,
+    // and the removal retains rather than building the stack-id key string.
+    if matches!(tag.get("id"), Some(Tag::String(_)))
+        && let Tag::Compound(map) = tag
+    {
+        map.retain(|key, _| !key_is(key, horizon_items::item_nbt::STACK_ID_NBT_KEY));
+    }
     match tag {
         Tag::Compound(map) => {
-            if matches!(map.get(&"id".into()), Some(Tag::String(_))) {
-                map.remove(&horizon_items::item_nbt::STACK_ID_NBT_KEY.into());
-            }
             for (key, value) in map {
-                if key != &"minecraft:custom_data".into() {
+                if !key_is(key, "minecraft:custom_data") {
                     strip_provenance(value);
                 }
             }
@@ -1285,8 +1309,8 @@ pub fn decode_block_entity(tag: &Tag) -> Option<((i32, i32, i32), crate::contain
             }
         }
         BlockEntity::Furnace(f) => {
-            let items = decode_items(tag.get("Items"), 3);
-            f.items = [items[0].clone(), items[1].clone(), items[2].clone()];
+            let mut items = decode_items(tag.get("Items"), 3);
+            f.items = [items[0].take(), items[1].take(), items[2].take()];
             f.lit_remaining = int("lit_time_remaining").unwrap_or(0);
             f.lit_total = int("lit_total_time").unwrap_or(0);
             f.cooking_timer = int("cooking_time_spent").unwrap_or(0);
@@ -1309,13 +1333,13 @@ pub fn decode_block_entity(tag: &Tag) -> Option<((i32, i32, i32), crate::contain
             }
         }
         BlockEntity::Brewing(b) => {
-            let items = decode_items(tag.get("Items"), 5);
+            let mut items = decode_items(tag.get("Items"), 5);
             b.items = [
-                items[0].clone(),
-                items[1].clone(),
-                items[2].clone(),
-                items[3].clone(),
-                items[4].clone(),
+                items[0].take(),
+                items[1].take(),
+                items[2].take(),
+                items[3].take(),
+                items[4].take(),
             ];
             b.brew_time = int("BrewTime").unwrap_or(0);
             b.total_brew_time = int("total_brew_time").unwrap_or(400);
@@ -1805,23 +1829,25 @@ fn fresh_encode_is_canonical(
     }
     match name {
         None | Some(Tag::String(_)) | Some(Tag::List(_)) => {}
-        Some(Tag::Compound(c))
-            if !(c.len() == 1 && matches!(c.get(&"text".into()), Some(Tag::String(_)))) => {}
+        Some(tag @ Tag::Compound(c))
+            if !(c.len() == 1 && matches!(tag.get("text"), Some(Tag::String(_)))) => {}
         Some(_) => return false,
     }
     let Some(Tag::List(items)) = current.get("Items") else {
         return false;
     };
     items.iter().all(|entry| {
+        // `Tag::get` reuses a thread-local key buffer; looking the fields up
+        // on the entry builds no key strings per item.
+        let present = [
+            entry.get("Slot"),
+            entry.get("id"),
+            entry.get("count"),
+            entry.get("components"),
+        ];
         let Tag::Compound(map) = entry else {
             return false;
         };
-        let present = [
-            map.get(&"Slot".into()),
-            map.get(&"id".into()),
-            map.get(&"count".into()),
-            map.get(&"components".into()),
-        ];
         if map.len() != present.iter().filter(|v| v.is_some()).count() {
             return false;
         }
@@ -2351,8 +2377,7 @@ pub(crate) fn retain_entity_metadata(
     let mut source = entry;
     strip_provenance(&mut source);
     if randomizable && let Tag::Compound(map) = &mut source {
-        map.remove(&"LootTable".into());
-        map.remove(&"LootTableSeed".into());
+        map.retain(|key, _| !key_is(key, "LootTable") && !key_is(key, "LootTableSeed"));
     }
     extras.block_entity_sources.push((be.0, source));
 }
@@ -7815,6 +7840,18 @@ mod fresh_encode_canonical_tests {
             Some(&Tag::String("Box".into())),
             "canonical rewrites the lone-text compound to a plain string"
         );
+        // An item entry carrying a key the encoder never writes is not the
+        // tag canonical rebuilds, so the entry check refuses the skip.
+        let with_extra = {
+            let mut tag = fresh_tag(pos, &chest, "minecraft:chest", None);
+            if let Some(Tag::List(items)) = tag.get_mut("Items")
+                && let Some(Tag::Compound(entry)) = items.first_mut()
+            {
+                entry.insert("Damage".into(), Tag::Int(1));
+            }
+            tag
+        };
+        assert!(!fresh_encode_is_canonical(&chest, &with_extra, None));
         let mut furnace = crate::containers::BlockEntity::for_block("minecraft:furnace").unwrap();
         if let crate::containers::BlockEntity::Furnace(f) = &mut furnace {
             f.items[0] = Some(stack(3));
