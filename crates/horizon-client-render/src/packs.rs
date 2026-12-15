@@ -1558,6 +1558,7 @@ fn unpack_budget(packs: &[Pack]) -> u64 {
 enum Merge {
     /// `ClientLanguage.appendFrom`: later packs override keys.
     Lang,
+    Deprecated,
     /// `SoundManager.Preparations.handleRegistration`: sounds add up unless
     /// an event says `replace`.
     Sounds,
@@ -1581,6 +1582,9 @@ pub fn merge_stacks(name: &str) -> bool {
 
 fn merge_kind(name: &str) -> Option<Merge> {
     let (_, rest) = name.strip_prefix("assets/")?.split_once('/')?;
+    if name == "assets/minecraft/lang/deprecated.json" {
+        return Some(Merge::Deprecated);
+    }
     if rest == "sounds.json" {
         return Some(Merge::Sounds);
     }
@@ -1596,29 +1600,17 @@ fn merge_kind(name: &str) -> Option<Merge> {
 /// One file with the effect of loading `layers` (bottom first) as vanilla
 /// does. Layers that do not parse are skipped, as vanilla logs and skips them.
 fn merge(kind: Merge, layers: &[Vec<u8>]) -> Option<Vec<u8>> {
+    if kind == Merge::Lang {
+        return horizon_client_core::lang::merge_lang_file(layers);
+    }
     use serde_json::{Map, Value};
     let mut parsed: Vec<Map<String, Value>> = layers
         .iter()
         // SoundManager skips a sounds.json Gson rejects, whole.
         .filter(|b| kind != Merge::Sounds || crate::sound_events::is_valid_file(b))
-        .filter_map(|b| {
-            match serde_json::from_slice(b) {
-                Ok(Value::Object(m)) => Some(m),
-                // `Language.loadFromJson` reads with Gson's lenient reader, so
-                // a lang file with `#` comments still counts; a file that
-                // strict JSON accepts keeps its bytes as they are.
-                _ if kind == Merge::Lang => {
-                    let mut strings = std::collections::HashMap::new();
-                    horizon_client_core::lang::read_lang_file(b, &mut strings);
-                    Some(
-                        strings
-                            .into_iter()
-                            .map(|(k, v)| (k, Value::String(v)))
-                            .collect(),
-                    )
-                }
-                _ => None,
-            }
+        .filter_map(|b| match serde_json::from_slice(b) {
+            Ok(Value::Object(m)) => Some(m),
+            _ => None,
         })
         .collect();
     let list = |key: &str, layers: &mut dyn Iterator<Item = &Map<String, Value>>| {
@@ -1630,7 +1622,8 @@ fn merge(kind: Merge, layers: &[Vec<u8>]) -> Option<Vec<u8>> {
         Value::Object(Map::from_iter([(key.to_owned(), Value::Array(items))]))
     };
     let out = match kind {
-        Merge::Lang => Value::Object(parsed.into_iter().flatten().collect()),
+        Merge::Lang => unreachable!("handled above"),
+        Merge::Deprecated => Value::Object(parsed.into_iter().flatten().collect()),
         Merge::Sounds => {
             let mut events = Map::new();
             for (event, def) in parsed.into_iter().flatten() {
@@ -2576,6 +2569,18 @@ mod tests {
             parse(lenient.unwrap()),
             serde_json::json!({"a":"pack a","b":"pack b"})
         );
+        // Pack over mod: lenient values and `%d` -> `%s` rewriting are preserved.
+        let pack_over_mod = merge(
+            Merge::Lang,
+            &[
+                json("// mod lang\n{\"item.mod.gem\": \"Mod %d\", \"item.mod.rank\": 5}"),
+                json("# pack lang\n{\"item.mod.gem\": \"Pack %d\"}"),
+            ],
+        );
+        assert_eq!(
+            parse(pack_over_mod.unwrap()),
+            serde_json::json!({"item.mod.gem":"Pack %s","item.mod.rank":"5"})
+        );
         // SoundManager: sounds add up; `replace` starts the event over.
         let sounds = merge(
             Merge::Sounds,
@@ -2674,6 +2679,12 @@ mod tests {
         assert_eq!(
             parse(alone.unwrap()),
             serde_json::json!({"variants":{"":{"model":"p"}}})
+        );
+        let metadata = json(r#"{"removed":["old"],"renamed":{"before":"after"}}"#);
+        let kind = merge_kind("assets/minecraft/lang/deprecated.json").unwrap();
+        assert_eq!(
+            parse(merge(kind, &[metadata, json("{}")]).unwrap()),
+            serde_json::json!({"removed":["old"],"renamed":{"before":"after"}})
         );
         assert_eq!(
             merge_kind("assets/minecraft/blockstates/oak_fence_gate.json"),
