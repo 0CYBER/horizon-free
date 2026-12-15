@@ -1,0 +1,2 @@
+ids = ["handle:PlayerRef::advancement_progress"]
+why = "Server mods can read a player's live AdvancementProgress snapshot for one loaded advancement on demand (matching the snapshot already captured by player_advancement_progress events), returning None for unknown ids, stale or unavailable players, or on a client."

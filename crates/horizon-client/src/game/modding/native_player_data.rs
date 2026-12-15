@@ -1,7 +1,7 @@
 //! A server player's advancement progress for mods that carry it between servers, read and
 //! replaced whole.
 use super::{Game, native_server::PlayerRead};
-use mod_api::PlayerRef;
+use mod_api::{AdvancementProgress, Identifier, PlayerRef};
 
 impl Game<'_> {
     /// `PlayerAdvancements.save`'s JSON of a player's progress now.
@@ -15,6 +15,36 @@ impl Game<'_> {
         };
         serde_json::to_string_pretty(&progress.to_json(&self.adv.tree, horizon_world::DATA_VERSION))
             .ok()
+    }
+    /// `PlayerAdvancements.getOrStartProgress` for one loaded advancement, sharing the
+    /// snapshot builder used by `player_advancement_progress` events.
+    pub(super) fn player_advancement_progress(
+        &mut self,
+        player: PlayerRef,
+        id: &Identifier,
+    ) -> Option<AdvancementProgress> {
+        if self.remote.is_some() {
+            return None;
+        }
+        // The acting player's saved progress loads on first use, as the other
+        // progress readers do: a tree filled by `advancement` alone still has
+        // empty progress until then, so a completed advancement read as not started.
+        if matches!(
+            self.player_handle_read(player),
+            Some(PlayerRead::Acting { .. })
+        ) {
+            self.load_advancements();
+        }
+        let tree = self.advancement_tree();
+        let advancement = tree.get(&id.to_string())?;
+        let progress = match self.player_handle_read(player)? {
+            PlayerRead::Acting { .. } => &self.adv.progress,
+            PlayerRead::Guest(g) => &g.advancements,
+        };
+        Some(super::advancements::progress_snapshot(
+            advancement,
+            progress,
+        ))
     }
     /// `PlayerAdvancements.reload` from `json`, then a full advancement packet: the player's
     /// visible list is forgotten, so the next update resets the client's tree.
@@ -148,6 +178,144 @@ mod tests {
             let guests = &game.lan.as_ref().unwrap().hub.guests;
             let g = &guests[guests.connection_index(13).unwrap()];
             assert!(g.advancements.criteria.is_empty());
+        });
+    }
+
+    /// Live single-advancement progress reads reflect criteria grants, stored dates,
+    /// requirement groups, and completion for guests and the acting player, while
+    /// returning `None` for unknown advancement ids and stale player handles.
+    #[test]
+    #[ignore = "daily"]
+    fn player_advancement_progress_reads_live_state() {
+        use horizon_client::advancements::Tree;
+        use mod_api::{CriterionProgress, Identifier};
+        use std::sync::Arc;
+
+        let scratch = std::env::temp_dir().join(format!(
+            "horizon-player-adv-progress-{}",
+            std::process::id()
+        ));
+        let adv_dir = scratch.join("data/testmod/advancement");
+        std::fs::create_dir_all(&adv_dir).unwrap();
+        std::fs::write(
+            adv_dir.join("two_step.json"),
+            r#"{
+                "criteria": {
+                    "alpha": {"trigger": "minecraft:impossible"},
+                    "beta": {"trigger": "minecraft:impossible"},
+                    "gamma": {"trigger": "minecraft:impossible"}
+                },
+                "requirements": [["alpha", "beta"], ["gamma"]]
+            }"#,
+        )
+        .unwrap();
+        let tree = Arc::new(Tree::load(&scratch.join("data")));
+        let _ = std::fs::remove_dir_all(&scratch);
+
+        with_guests(|game| {
+            game.adv.tree = tree;
+            let a = game.player(12).unwrap();
+            let b = game.player(13).unwrap();
+            let id = Identifier::parse("testmod:two_step").unwrap();
+            let missing = Identifier::parse("testmod:missing").unwrap();
+            let date1 = "2026-11-11 10:00:00 +0000";
+            let date2 = "2026-11-11 10:05:00 +0000";
+
+            // Untouched loaded advancement: all criteria present with obtained_at: None.
+            let initial = b.advancement_progress(game, &id).unwrap();
+            assert_eq!(
+                initial.criteria,
+                vec![
+                    CriterionProgress::new("alpha".into(), None),
+                    CriterionProgress::new("beta".into(), None),
+                    CriterionProgress::new("gamma".into(), None),
+                ]
+            );
+            assert_eq!(
+                initial.requirements,
+                vec![vec!["alpha", "beta"], vec!["gamma"]]
+            );
+            assert_eq!(initial.completed_requirements, 0);
+            assert!(!initial.done);
+
+            // Grant one criterion in the first requirement group -> not yet done.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update_connection(13, |g| {
+                    assert!(g.advancements.grant("testmod:two_step", "alpha", date1));
+                });
+            let partial = b.advancement_progress(game, &id).unwrap();
+            assert_eq!(
+                partial.criteria,
+                vec![
+                    CriterionProgress::new("alpha".into(), Some(date1.into())),
+                    CriterionProgress::new("beta".into(), None),
+                    CriterionProgress::new("gamma".into(), None),
+                ]
+            );
+            assert_eq!(partial.completed_requirements, 1);
+            assert!(!partial.done);
+
+            // Satisfy the remaining requirement group -> done == true.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update_connection(13, |g| {
+                    assert!(g.advancements.grant("testmod:two_step", "gamma", date2));
+                });
+            let complete = b.advancement_progress(game, &id).unwrap();
+            assert_eq!(
+                complete.criteria,
+                vec![
+                    CriterionProgress::new("alpha".into(), Some(date1.into())),
+                    CriterionProgress::new("beta".into(), None),
+                    CriterionProgress::new("gamma".into(), Some(date2.into())),
+                ]
+            );
+            assert_eq!(complete.completed_requirements, 2);
+            assert!(complete.done);
+
+            // Revoking a criterion drops completion back to false.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update_connection(13, |g| {
+                    assert!(g.advancements.revoke("testmod:two_step", "gamma"));
+                });
+            let revoked = b.advancement_progress(game, &id).unwrap();
+            assert_eq!(revoked.completed_requirements, 1);
+            assert!(!revoked.done);
+
+            // Acting player reads from live `self.adv.progress`.
+            game.as_guest(12, |game| {
+                assert!(game.adv.progress.grant("testmod:two_step", "beta", date1));
+                assert!(game.adv.progress.grant("testmod:two_step", "gamma", date2));
+                let acting = a.advancement_progress(game, &id).unwrap();
+                assert_eq!(acting.completed_requirements, 2);
+                assert!(acting.done);
+                assert_eq!(
+                    acting.criteria[1],
+                    CriterionProgress::new("beta".into(), Some(date1.into()))
+                );
+            });
+
+            // Unknown advancement id and stale player handle answer None.
+            assert_eq!(b.advancement_progress(game, &missing), None);
+            let stale = mod_api::__private::game::player_ref(
+                mod_api::EntityRef::new(
+                    mod_api::WorldEpoch::new(b.entity().epoch().get() + 1),
+                    b.entity().id(),
+                ),
+                b.uuid(),
+            );
+            assert_eq!(stale.advancement_progress(game, &id), None);
         });
     }
 }

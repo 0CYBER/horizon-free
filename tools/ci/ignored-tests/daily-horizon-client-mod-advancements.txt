@@ -1,2 +1,3 @@
 # horizon-rust/horizon#17888: these tests read the prepared 26.3 data.
 horizon-client game::native_player_data::tests::advancements_are_read_and_replaced_whole lib daily resources
+horizon-client game::native_player_data::tests::player_advancement_progress_reads_live_state lib daily resources
