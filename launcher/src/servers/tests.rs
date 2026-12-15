@@ -50,6 +50,22 @@ fn a_versions_staging_folder_keeps_its_whole_name() {
 }
 
 #[test]
+fn free_port_wraps_and_finds_65535() {
+    // Deterministic: availability is asked of the predicate, never of real sockets.
+    // 65535 itself is searched (the range is inclusive): with 65534 taken the
+    // only candidate the predicate offers is 65535.
+    assert_eq!(free_port_by(65534, &[65534], &|p| p == 65535), Some(65535));
+    // With 65535 taken the search wraps to the unprivileged range, never 0.
+    assert_eq!(free_port_by(65535, &[65535], &|p| p == 1024), Some(1024));
+    // A taken start moves up one.
+    assert_eq!(free_port_by(25565, &[25565], &|p| p == 25566), Some(25566));
+    // Exhausted: no candidate is verified free, so no port is reported (never the
+    // taken/unbindable `from` presented as free).
+    assert_eq!(free_port_by(25565, &[], &|_| false), None);
+    assert_eq!(free_port_by(65535, &[65535], &|_| false), None);
+}
+
+#[test]
 fn folder_names_are_plain() {
     assert_eq!(slug("Ludo's Survival!"), "ludo-s-survival");
     assert_eq!(slug("  "), "server");
