@@ -1,5 +1,9 @@
 # The daily tests of horizon-mod-package: each is #[ignore = "daily"] in its source and runs once a day in the daily run,
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
+horizon-mod-package content::large_content_tests::content_file_limit_boundary_is_enforced lib daily child-process
+horizon-mod-package content::large_content_tests::folder_content_over_65536_files_loads lib daily slow
+horizon-mod-package content::large_content_tests::hmod_content_over_65536_files_loads lib daily slow
+horizon-mod-package content::large_content_tests::perf_scan_100k_files lib daily slow
 horizon-mod-package holder::entry_tests::every_fresh_lease_and_retained_metadata_fd_survives_closed_stdio lib daily child-process
 horizon-mod-package holder::game_entry::tests::acquired_snapshot_rechecks_completion_and_directory_identity lib daily child-process
 horizon-mod-package holder::game_entry::tests::direct_entry_blocks_cleanup_and_refuses_busy_or_deleted_install lib daily child-process

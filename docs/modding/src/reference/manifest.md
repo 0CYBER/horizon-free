@@ -346,6 +346,6 @@ the mod list. The scaffold does not create a default icon.
 | --- | --- |
 | A registry file, as downloaded | 64 MiB |
 | Selected native source files, excluding the manifest, icon and resources | 262,144 files, 64 MiB unpacked in total |
-| Content files | 262,144 files, 16 MiB each, 512 MiB in total |
+| Content files | 262,144 files (override with `HORIZON_MAX_CONTENT_FILES`; an invalid or zero value falls back to 262,144), 16 MiB each, 512 MiB in total |
 | `horizon-mod.toml` | 32 MiB |
 | `icon.png` | 256 KiB encoded, 512 × 512 pixels |

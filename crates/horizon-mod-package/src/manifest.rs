@@ -42,8 +42,8 @@ pub const MAX_WASM_MEMORY_MIB: u32 = 4096;
 pub const MAX_MANIFEST: u64 = 32 << 20;
 
 /// The most source files (`Cargo.toml`, `Cargo.lock`, `build.rs`, `src/**`, the root notices) a
-/// package selects: as many as its content files, so a port laid out one file per class fits.
-pub const MAX_SOURCE_FILES: usize = crate::content::MAX_FILES;
+/// package selects. Kept independent from content-file limits.
+pub const MAX_SOURCE_FILES: usize = 65_536;
 /// The most bytes those source files take, unpacked.
 pub const MAX_SOURCE_BYTES: u64 = 64 << 20;
 
@@ -1119,12 +1119,32 @@ impl Package {
             wasm.check(&bytes).map_err(|e| e.to_string())?;
         }
         package.layouts = layouts.unwrap_or_default();
+        // Content files are counted and validated for every package, including
+        // content-only archives; only the native source checks below stay
+        // conditional on source/wasm being present.
+        let mut resource_count = 0usize;
+        let mut resource_bytes = 0u64;
+        for (name, size, directory) in &entries {
+            if !directory && (name.starts_with("assets/") || name.starts_with("data/")) {
+                crate::content::check_path(name)?;
+                crate::content::check_namespace(name, &package.manifest)?;
+                if *size > crate::content::MAX_FILE {
+                    return Err(format!("{name} exceeds the content file size limit"));
+                }
+                resource_count += 1;
+                resource_bytes = resource_bytes
+                    .checked_add(*size)
+                    .ok_or("content too large")?;
+            }
+        }
+        let max_content_files = crate::content::max_files();
+        if resource_count > max_content_files || resource_bytes > crate::content::MAX_TOTAL {
+            return Err("content exceeds its entry or size limit".into());
+        }
         if package.has_source() || package.manifest.wasm.is_some() {
             let mut names = std::collections::HashSet::new();
             let mut source_count = 0usize;
             let mut source_bytes = 0u64;
-            let mut resource_count = 0usize;
-            let mut resource_bytes = 0u64;
             for (name, size, directory) in entries {
                 let path = if directory {
                     name.trim_end_matches('/')
@@ -1151,26 +1171,11 @@ impl Package {
                         source_bytes = source_bytes
                             .checked_add(size)
                             .ok_or("native package too large")?;
-                    } else if name.starts_with("assets/") || name.starts_with("data/") {
-                        crate::content::check_path(&name)?;
-                        crate::content::check_namespace(&name, &package.manifest)?;
-                        if size > crate::content::MAX_FILE {
-                            return Err(format!("{name} exceeds the content file size limit"));
-                        }
-                        resource_count += 1;
-                        resource_bytes = resource_bytes
-                            .checked_add(size)
-                            .ok_or("content too large")?;
                     }
                 }
             }
             if source_count > MAX_SOURCE_FILES || source_bytes > MAX_SOURCE_BYTES {
                 return Err("native package exceeds its entry or size limit".into());
-            }
-            if resource_count > crate::content::MAX_FILES
-                || resource_bytes > crate::content::MAX_TOTAL
-            {
-                return Err("content exceeds its entry or size limit".into());
             }
         }
         Ok(package)
