@@ -345,3 +345,4 @@ horizon_client::game::persist::save_index::SaveIndex::boats  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::carts  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::mounted  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #24543
+horizon_client::game::lan_mobs::Game<'_>::lan_hook_triggers  #24494

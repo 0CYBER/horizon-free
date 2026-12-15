@@ -520,19 +520,48 @@ impl Game<'_> {
         };
         guest_block_trigger_boxes(&host.hub.guests, &host.hub.config.dimension)
     }
-    /// The same guests' cast fishing hooks, for `GameLevel::trigger_projectiles`.
-    pub(super) fn lan_hook_triggers(&self, out: &mut Vec<(Aabb, bool)>) {
+    /// Everything `with_level_players` lists from the guests, in one pass over the
+    /// simulation guests instead of one scan per list (a level call's guest lists
+    /// otherwise cost four walks of every guest): the block-trigger boxes, the fire
+    /// feet, the cast hooks and the container-menu positions, each in the guest
+    /// order its own scan produced, with the same filters per list.
+    pub(super) fn lan_level_guests(
+        &self,
+    ) -> (
+        Vec<([f64; 3], [f64; 3])>,
+        Vec<[f64; 3]>,
+        Vec<(Aabb, bool)>,
+        Vec<(i32, i32, i32)>,
+    ) {
         let Some(host) = self.lan.as_ref() else {
-            return;
+            return (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         };
-        out.extend(
-            host.hub
-                .guests
-                .simulation_iter()
-                .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
-                .filter_map(|g| host.play.get(&g.conn)?.hook.as_ref())
-                .map(|hook| (hook.bounds(), hook.applies_block_effects())),
-        );
+        let capacity = host.hub.guests.len();
+        let mut boxes = Vec::with_capacity(capacity);
+        let mut fire = Vec::with_capacity(capacity);
+        let mut hooks = Vec::new();
+        let mut containers = Vec::new();
+        for g in host.hub.guests.simulation_iter() {
+            if !host.hub.here(g) || g.spectator() {
+                continue;
+            }
+            fire.push(g.position);
+            if g.loaded && g.body_present() {
+                let b = guest_bounds(g);
+                let (lo, hi) = (b.min_position(), b.max_position());
+                boxes.push(([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]));
+            }
+            if g.loaded
+                && !g.dead
+                && let Some(hook) = host.play.get(&g.conn).and_then(|play| play.hook.as_ref())
+            {
+                hooks.push((hook.bounds(), hook.applies_block_effects()));
+            }
+            if let Some(pos) = g.menu.as_ref().and_then(|m| m.pos) {
+                containers.push(pos);
+            }
+        }
+        (boxes, fire, hooks, containers)
     }
     /// The same guests' feet and whether they stand on the ground, for the
     /// blocks that also ask that (`BigDripleafBlock.canEntityTilt`).
