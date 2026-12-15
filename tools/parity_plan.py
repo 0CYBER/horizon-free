@@ -88,16 +88,86 @@ def probe_group(built):
     return "other"
 
 
+def harness_seconds(name, records):
+    """The seconds a harness last ran in: its record here (by label or base name), else the shared
+    dependency list's, else None when untimed. Mirrors artifacts()'s lookup."""
+    for key in dict.fromkeys((name, parity.base_name(name))):
+        seconds = (records.get(key) or {}).get("seconds")
+        if isinstance(seconds, (int, float)):
+            return float(seconds)
+    for key in dict.fromkeys((name, parity.base_name(name))):
+        template = parity.SHARED / "dependencies" / f"{key}.json"
+        if template.exists():
+            seconds = json.loads(template.read_text(encoding="utf-8")).get("seconds")
+            if isinstance(seconds, (int, float)):
+                return float(seconds)
+    return None
+
+
+def balanced_group(members, shards_count, cap, estimate):
+    """members dealt over shards_count shards by estimated seconds: longest first onto the lightest
+    shard (never over cap while a shard has room), then improving moves/swaps off the fullest shard
+    until none lowers the heaviest load. Deterministic (fixed search order, name tie-breaks); each
+    shard's names come back in selection order."""
+    if shards_count == 1:
+        return [list(members)]
+    shards = [[] for _ in range(shards_count)]
+    loads = [0.0] * shards_count
+    for name in sorted(members, key=lambda name: (-estimate[name], name)):
+        candidates = [index for index in range(shards_count) if len(shards[index]) < cap] or list(range(shards_count))
+        chosen = min(candidates, key=lambda index: (loads[index], len(shards[index]), index))
+        shards[chosen].append(name)
+        loads[chosen] += estimate[name]
+
+    def objective(values):
+        return tuple(sorted(values, reverse=True))
+
+    for _ in range(1000):
+        loads = [sum(estimate[name] for name in shard) for shard in shards]
+        best_objective = objective(loads)
+        best = None
+        for source in range(shards_count):
+            for name in sorted(shards[source]):
+                for target in range(shards_count):
+                    if target == source or len(shards[target]) >= cap:
+                        continue
+                    moved = list(loads)
+                    moved[source] -= estimate[name]
+                    moved[target] += estimate[name]
+                    if objective(moved) < best_objective:
+                        best, best_objective = ("move", source, name, target, None), objective(moved)
+        for source in range(shards_count):
+            for name in sorted(shards[source]):
+                for target in range(source + 1, shards_count):
+                    for other in sorted(shards[target]):
+                        swapped = list(loads)
+                        swapped[source] += estimate[other] - estimate[name]
+                        swapped[target] += estimate[name] - estimate[other]
+                        if objective(swapped) < best_objective:
+                            best, best_objective = ("swap", source, name, target, other), objective(swapped)
+        if best is None:
+            break
+        kind, source, name, target, other = best
+        shards[source].remove(name)
+        shards[target].append(name)
+        if other is not None:
+            shards[target].remove(other)
+            shards[source].append(other)
+    return [[name for name in members if name in set(shard)] for shard in shards]
+
+
 def shards_needed(names, groups):
     return sum(math.ceil(sum(groups[name] == group for name in names) / SHARD_SIZES[group]) for group in GROUPS)
 
 
-def plan(names, groups, count):
+def plan(names, groups, count, seconds=None):
     """count shards of names: [(group, [names])], each group's shards together, in GROUPS order.
 
     Every group with harnesses gets a shard of its own while there are enough; the rest go one at a time to the group
     whose shards are fullest for their size. A group's harnesses are dealt in turn, so the entries of a sharded
-    harness (world_spawn#1...) spread over its shards. With fewer shards than groups, whole groups share shards,
+    harness (world_spawn#1...) spread over its shards; with timings (seconds by harness, None untimed) a timed
+    group's shards are balanced by estimated seconds instead (untimed at the group's mean), the count-based
+    dealing above kept exactly for groups with nothing timed. With fewer shards than groups, whole groups share shards,
     the largest first into the emptiest."""
     if count < 1:
         raise ValueError("a plan needs at least one shard")
@@ -117,7 +187,21 @@ def plan(names, groups, count):
         fullest = max(present, key=lambda group: (len(members[group]) / (counts[group] * SHARD_SIZES[group]),
                                                   -GROUPS.index(group)))
         counts[fullest] += 1
-    return [(group, members[group][index::counts[group]]) for group in present for index in range(counts[group])]
+    planned = []
+    for group in present:
+        group_members = members[group]
+        timed = {name: seconds.get(name) for name in group_members} if seconds else {}
+        known = {name: value for name, value in timed.items() if value is not None}
+        if not known:
+            # Nothing timed in this group: today's count-based dealing, exactly.
+            planned += [(group, group_members[index::counts[group]]) for index in range(counts[group])]
+            continue
+        # Untimed harnesses are estimated at this group's mean, so a shard's load is still balanced.
+        mean = sum(known.values()) / len(known)
+        estimate = {name: timed.get(name) if timed.get(name) is not None else mean for name in group_members}
+        planned += [(group, shard) for shard in
+                    balanced_group(group_members, counts[group], SHARD_SIZES[group], estimate)]
+    return planned
 
 
 def hosted_left_out(names, config, known_failing=False):
@@ -208,9 +292,10 @@ def main(argv=None):
         print(f"not run here: {name}: {reason}", file=sys.stderr if args.shard else sys.stdout)
     names = [name for name in names if name not in left_out]
     groups = {name: probe_group(artifacts(name, records)) for name in names}
+    seconds = {name: harness_seconds(name, records) for name in names}
     if args.shard:
         index, count = args.shard
-        for name in plan(names, groups, count)[index - 1][1]:
+        for name in plan(names, groups, count, seconds)[index - 1][1]:
             print(name)
         return 0
     count = shards_needed(names, groups)
@@ -218,7 +303,7 @@ def main(argv=None):
         print(f"{len(names)} harnesses need {count} shards, more than the {MATRIX_LIMIT} jobs GitHub starts from one "
               "matrix: name fewer harnesses", file=sys.stderr)
         return 1
-    shards = plan(names, groups, count) if names else []
+    shards = plan(names, groups, count, seconds) if names else []
     Path(args.plan).write_text(json.dumps({"shards": [{"group": group, "harnesses": harnesses}
                                                       for group, harnesses in shards], "left_out": left_out},
                                           indent=1) + "\n", encoding="utf-8")
