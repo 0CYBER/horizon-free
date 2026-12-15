@@ -291,6 +291,8 @@ impl OreFeature {
         let mut tested = [0u32; 26 * 14];
         let mut placed = 0;
         let mut matches = TargetMemo::default();
+        // The ranges mask depends on Y alone, and a Z run holds Y: fold it once per Y.
+        let mut last_ranges: Option<(i32, u64)> = None;
         let mut squares = SphereSquares::default();
         for &sphere in &*data {
             if sphere[3] < 0.0 {
@@ -333,10 +335,19 @@ impl OreFeature {
                     };
                     let matched = match &self.heights {
                         Some(heights) => {
-                            let ranges =
-                                heights.iter().enumerate().fold(0u64, |m, (i, &(lo, hi))| {
-                                    m | u64::from(lo <= p[1] && p[1] <= hi) << i
-                                });
+                            let ranges = match last_ranges {
+                                Some((y, ranges)) if y == p[1] => ranges,
+                                _ => {
+                                    let ranges = heights.iter().enumerate().fold(
+                                        0u64,
+                                        |m, (i, &(lo, hi))| {
+                                            m | u64::from(lo <= p[1] && p[1] <= hi) << i
+                                        },
+                                    );
+                                    last_ranges = Some((p[1], ranges));
+                                    ranges
+                                }
+                            };
                             matches.get(state, ranges, || {
                                 self.targets
                                     .iter()
@@ -480,17 +491,26 @@ struct TargetMemo {
     entries: [(u32, u64, u32); 8],
     len: usize,
     next: usize,
+    /// The last answered (state, ranges): a Z run asks for it again per cell.
+    last: Option<(u32, u64, u32)>,
 }
 impl TargetMemo {
     fn get(&mut self, state: BlockStateId, ranges: u64, compute: impl FnOnce() -> u32) -> u32 {
         let key = (state.0, ranges);
+        if let Some((s, r, v)) = self.last
+            && (s, r) == key
+        {
+            return v;
+        }
         if let Some(e) = self.entries[..self.len].iter().find(|e| (e.0, e.1) == key) {
+            self.last = Some((key.0, key.1, e.2));
             return e.2;
         }
         let value = compute();
         self.entries[self.next] = (key.0, key.1, value);
         self.next = (self.next + 1) % self.entries.len();
         self.len = (self.len + 1).min(self.entries.len());
+        self.last = Some((key.0, key.1, value));
         value
     }
 }
