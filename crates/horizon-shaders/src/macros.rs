@@ -5,9 +5,13 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 /// The feature flags of `iris.features.*` (spec 3.2) Horizon has. A pack that requires one of
-/// them loads; one it lacks is noted. Horizon defines no `IRIS_FEATURE_<name>` macro for them
-/// (spec OQ-2, docs/cleanroom/README.md): that macro family names another loader, so packs take
-/// the path they take without it. `BLOCK_EMISSION_ATTRIBUTE`: terrain's
+/// them loads; one it lacks is noted. For most of them Horizon defines no `IRIS_FEATURE_<name>`
+/// macro (spec OQ-2, docs/cleanroom/README.md): that macro family names another loader, so packs
+/// take the path they take without it. `CUSTOM_IMAGES` is the exception (#23888): Horizon makes
+/// a pack's `image.<name>` textures, and packs that gate a whole feature on that one macro
+/// (Complementary's colored lighting and world-space reflections) would otherwise silently lose
+/// it, so `Macros::standard` defines it; the identity macros (`IS_IRIS`, `IRIS_VERSION`,
+/// `IRIS_HAS_*`) stay undefined. `BLOCK_EMISSION_ATTRIBUTE`: terrain's
 /// `at_midBlock.w` is the light its block gives. `SEPARATE_HARDWARE_SAMPLERS` (ShaderDoc,
 /// "Separate Hardware Shadow Samplers"): `shadowtex0`/`shadowtex1` stay plain depth samplers when
 /// hardware filtering is on, `shadowtex0HW`/`shadowtex1HW` compare; Horizon picks a comparison
@@ -149,6 +153,13 @@ impl Macros {
         // default; Iris 1.11.7 defines both too, with or without a resource pack's maps).
         m.define("MC_NORMAL_MAP", "");
         m.define("MC_SPECULAR_MAP", "");
+        // The one feature capability packs test as `IRIS_FEATURE_<name>` that Horizon states
+        // (#23888): it makes the pack's custom images (1D, 2D and 3D storage textures, cleared
+        // as declared), and a pack that puts a whole feature behind this macro — Complementary's
+        // colored lighting and world-space reflections — has no other path to it. Stating a
+        // capability Horizon has is not claiming another loader's identity, so the macros below
+        // stay undefined.
+        m.define("IRIS_FEATURE_CUSTOM_IMAGES", "");
         // No `IS_IRIS`, `IRIS_VERSION` or `IRIS_HAS_*`: Horizon is not that loader and does not
         // claim its identity (spec OQ-2, docs/cleanroom/README.md). Packs take their other path.
         // Distant Horizons' block materials, which Iris defines with or without the mod (packs
@@ -182,7 +193,7 @@ impl Macros {
     }
 
     /// A note for each feature `iris.features.required` names that Horizon lacks; a name matches
-    /// in any case. Optional features need nothing: no macro is defined for them (see `FEATURES`).
+    /// in any case. Optional features need nothing (see `FEATURES` for the one macro defined).
     pub fn feature_notes(properties: &crate::Properties) -> Vec<String> {
         properties
             .get("iris.features.required")
@@ -735,9 +746,10 @@ mod tests {
     }
 
     /// A required feature Horizon has loads without a note, one it lacks gets a note, whatever the
-    /// case it is written in; no `IRIS_FEATURE_*` macro is defined either way (spec OQ-2).
+    /// case it is written in. Of the `IRIS_FEATURE_*` capability macros only `CUSTOM_IMAGES` is
+    /// stated (#23888); no identity macro (`IS_IRIS`, `IRIS_VERSION`, `IRIS_HAS_*`) is defined.
     #[test]
-    fn required_features_are_noted_and_never_defined() {
+    fn required_features_are_noted_and_custom_images_is_stated() {
         let properties = crate::Properties::parse(
             "iris.features.optional = COMPUTE_SHADERS ssbo NOT_A_FEATURE\n\
              iris.features.required = BLOCK_EMISSION_ATTRIBUTE HIGHER_SHADOWCOLOR custom_images \
@@ -751,7 +763,9 @@ mod tests {
         let mut m = Macros::standard();
         m.define_renderer(4);
         let iris: Vec<_> = m.0.keys().filter(|name| name.contains("IRIS")).collect();
-        assert!(iris.is_empty(), "{iris:?}");
+        assert_eq!(iris.len(), 1, "{iris:?}");
+        assert!(m.is_defined("IRIS_FEATURE_CUSTOM_IMAGES"));
+        assert!(!m.is_defined("IS_IRIS") && !m.is_defined("IRIS_VERSION"));
     }
 
     #[test]

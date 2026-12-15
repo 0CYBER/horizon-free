@@ -12,7 +12,7 @@ fn requested_reversed_culling_loads_and_packs_take_their_base_path() {
         notes.is_empty(),
         "supported reversed culling must not be rejected: {notes:?}"
     );
-    // Horizon defines no `IRIS_FEATURE_*` (spec OQ-2), so a pack that only asks for reversed
+    // Horizon defines no `IRIS_FEATURE_REVERSED_CULLING` (spec OQ-2), so a pack that only asks
     // culling behind that macro keeps its other value; `shadow.culling=reversed` written
     // plainly still applies.
     let selected = Properties::parse(

@@ -113,7 +113,7 @@ fn fade_feature_negotiation_ignores_case_and_defines_no_macro() {
         let macros = Macros::standard();
         let properties = Properties::parse(request, &macros);
         assert_eq!(!Macros::feature_notes(&properties).is_empty(), rejected);
-        // No `IRIS_FEATURE_*` (spec OQ-2): the pack keeps its base path.
+        // No `IRIS_FEATURE_FADE_VARIABLE` (spec OQ-2): the pack keeps its base path.
         let selected = Properties::parse(
             "#ifdef IRIS_FEATURE_fade_variable\nprobe=transition\n#else\nprobe=opaque\n#endif\n",
             &macros,
