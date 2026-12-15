@@ -44,6 +44,10 @@ impl KindTable {
     fn snapshot(&self, slot: usize) -> ((u64, u64), u64) {
         self.0.read().unwrap()[slot]
     }
+    /// Every entry's `(w0, w1)` under one read lock, instead of one lock per slot.
+    fn entries(&self) -> Vec<(u64, u64)> {
+        self.0.read().unwrap().iter().map(|e| e.0).collect()
+    }
     fn store(&self, slot: usize, entry: (u64, u64)) {
         let mut entries = self.0.write().unwrap();
         let (stored, generation) = &mut entries[slot];
@@ -723,7 +727,10 @@ impl Region {
         // only between records.
         let mut order: Vec<usize> = (0..placed.len()).collect();
         order.sort_by_key(|&i| placed[i].0);
-        let mut run: Vec<u8> = Vec::new();
+        // The batch's whole footprint (payloads plus the unit padding between
+        // records in one run): sizing the coalescing buffer once avoids the
+        // doubling copies of growing it record by record.
+        let mut run: Vec<u8> = Vec::with_capacity((total as usize).saturating_mul(1 << shift));
         let mut run_start = 0u32;
         let mut run_end = 0u32;
         let mut padding = 0;
@@ -841,7 +848,7 @@ impl Region {
         let mut tables = Vec::new();
         for (kind, table) in self.tables.iter().enumerate() {
             let Some(table) = table.get() else { continue };
-            let entries: Vec<(u64, u64)> = (0..SLOTS).map(|s| table.load(s)).collect();
+            let entries = table.entries();
             if entries.iter().any(|e| e.0 != 0) {
                 tables.push((kind as u8, entries));
             }
