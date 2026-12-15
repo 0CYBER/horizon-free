@@ -168,7 +168,7 @@ fn assemble_run_plan_stages_native_mods_json_and_scratch_dirs() {
     fs::create_dir_all(mod_dir.join("assets/greeter")).unwrap();
     fs::write(mod_dir.join("assets/greeter/test.txt"), "hello").unwrap();
 
-    let out_dir = tmp.path().join("out");
+    let out_dir = mod_dir.join("target/out");
     fs::create_dir_all(&out_dir).unwrap();
     let fake_lib = out_dir.join(dylib_name("mod_greeter"));
     fs::write(&fake_lib, b"fake-dylib-bytes").unwrap();
@@ -193,12 +193,17 @@ fn assemble_run_plan_stages_native_mods_json_and_scratch_dirs() {
     assert!(plan.program.is_file());
     assert!(plan.run_dir.join("libmod_api.so").is_file());
     assert!(plan.run_dir.join(dylib_name("mod_greeter")).is_file());
-    assert!(
-        plan.run_dir
-            .join(NATIVE_DIR)
-            .join("greeter/assets/greeter/test.txt")
-            .is_file()
+    let packages = horizon_mod_package::packages::adjacent_manifests(&plan.program).unwrap();
+    let [package] = packages.as_slice() else {
+        panic!("expected only the greeter package, got {packages:?}");
+    };
+    assert_eq!(package.manifest.id, "greeter");
+    assert_eq!(
+        fs::read_to_string(package.path.join("src/lib.rs")).unwrap(),
+        "// mod root\n"
     );
+    assert!(package.path.join("assets/greeter/test.txt").is_file());
+    assert!(!package.path.join("target").exists());
 
     let record: serde_json::Value =
         serde_json::from_slice(&fs::read(plan.run_dir.join("native-mods.json")).unwrap()).unwrap();
@@ -237,6 +242,21 @@ fn assemble_run_plan_stages_native_mods_json_and_scratch_dirs() {
         .collect();
     assert_eq!(custom_args, custom_extra);
     assert!(custom.envs.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn staged_source_does_not_follow_links_out_of_the_mod() {
+    let tmp = tempfile::tempdir().unwrap();
+    let src = tmp.path().join("src");
+    fs::create_dir(&src).unwrap();
+    let outside = tmp.path().join("outside.rs");
+    fs::write(&outside, "not part of this package").unwrap();
+    std::os::unix::fs::symlink(outside, src.join("extra.rs")).unwrap();
+    let dest = tmp.path().join("staged");
+    let error = copy_dir_all(&src, &dest).unwrap_err();
+    assert!(error.contains("extra.rs"), "{error}");
+    assert!(!dest.join("extra.rs").exists());
 }
 
 #[test]

@@ -932,10 +932,15 @@ fn copy_dir_all(from: &Path, to: &Path) -> Result<(), String> {
         let entry = entry.map_err(|e| format!("{}: {e}", from.display()))?;
         let src = entry.path();
         let dst = to.join(entry.file_name());
-        if src.is_dir() {
+        let kind = entry
+            .file_type()
+            .map_err(|e| format!("{}: {e}", src.display()))?;
+        if kind.is_dir() {
             copy_dir_all(&src, &dst)?;
-        } else if src.is_file() {
+        } else if kind.is_file() {
             fs::copy(&src, &dst).map_err(|e| format!("{}: {e}", src.display()))?;
+        } else {
+            return Err(format!("{}: unsupported package path", src.display()));
         }
     }
     Ok(())
@@ -1117,11 +1122,14 @@ pub(crate) fn assemble_run_plan(
     fs::write(run_dir.join("native-mods.json"), record_bytes)
         .map_err(|e| format!("native-mods.json: {e}"))?;
 
-    // Stage the mod's manifest, assets, and data where horizon-client discovers native mod content.
+    // The client reads an adjacent native package even when the library is prebuilt.
+    // Stage its declared source, not the SDK or target/ (which contains this run).
     let content_dest = run_dir.join(NATIVE_DIR).join(&built.id);
-    fs::create_dir_all(&content_dest).map_err(|e| format!("{}: {e}", content_dest.display()))?;
-    fs::copy(project_dir.join(MANIFEST), content_dest.join(MANIFEST))
-        .map_err(|e| format!("{MANIFEST}: {e}"))?;
+    copy_dir_all(&project_dir.join("src"), &content_dest.join("src"))?;
+    for name in [MANIFEST, "Cargo.toml"] {
+        fs::copy(project_dir.join(name), content_dest.join(name))
+            .map_err(|e| format!("{name}: {e}"))?;
+    }
     for sub in ["assets", "data"] {
         let src = project_dir.join(sub);
         if src.is_dir() {
