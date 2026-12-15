@@ -9,7 +9,7 @@
 use crate::{Error, Result, buf::Reader, crypto::Cfb8, frame};
 use std::{
     io::{Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs},
+    net::{Shutdown, SocketAddr, TcpStream},
     sync::{
         Arc,
         atomic::{AtomicI64, Ordering},
@@ -185,10 +185,7 @@ fn configure_stream(stream: &TcpStream) -> Result<()> {
 
 impl Connection {
     pub fn connect(host: &str, port: u16, timeout: Duration) -> Result<Self> {
-        let addrs: Vec<_> = (host, port)
-            .to_socket_addrs()
-            .map_err(|e| Error::unknown_host(host, Some(&e)))?
-            .collect();
+        let addrs = crate::resolver::resolve_addresses(host, port)?;
         Self::connect_addresses(host, addrs, timeout)
     }
     /// Connect through Minecraft's SRV redirect. Status requests still use the

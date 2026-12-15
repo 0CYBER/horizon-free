@@ -5,17 +5,22 @@ WORKDIR /src
 COPY Cargo.toml Cargo.toml
 # Every crate the server's Cargo.lock builds from a path (tests/test_service_images.py checks the list).
 COPY crates/horizon-addresses crates/horizon-addresses
+COPY crates/horizon-assets crates/horizon-assets
 COPY crates/horizon-bench crates/horizon-bench
 COPY crates/horizon-core crates/horizon-core
 COPY crates/horizon-guest-stack crates/horizon-guest-stack
 COPY crates/horizon-hooks crates/horizon-hooks
+COPY crates/horizon-mod-api-macros crates/horizon-mod-api-macros
+COPY crates/horizon-mod-runtime crates/horizon-mod-runtime
 COPY crates/horizon-perf-format crates/horizon-perf-format
 COPY crates/horizon-platform crates/horizon-platform
+COPY crates/horizon-protocol crates/horizon-protocol
 COPY crates/horizon-simd crates/horizon-simd
 COPY crates/horizon-system crates/horizon-system
 COPY crates/horizon-telemetry crates/horizon-telemetry
 COPY crates/horizon-telemetry-server crates/horizon-telemetry-server
 COPY crates/horizon-threads crates/horizon-threads
+COPY crates/horizon-world crates/horizon-world
 RUN cargo build --release --locked --manifest-path crates/horizon-telemetry-server/Cargo.toml
 
 FROM debian:stable-slim

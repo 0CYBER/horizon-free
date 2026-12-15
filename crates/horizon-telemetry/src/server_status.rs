@@ -7,8 +7,10 @@
 //! series). [`OFFICIAL_ADDRESS`] is the official server's built-in address for both; the launcher
 //! takes the current one from `launcher/links.json`.
 use std::io::{self, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
+
+use horizon_platform::protocol::resolve_server_addresses;
 
 /// Horizon's official survival server (SMP), from `horizon_addresses`. The launcher's server list
 /// offers the same entry (`launcher/src/server_list.rs`) until links.json names another; the
@@ -77,11 +79,7 @@ pub fn players_at(
     timeout: Duration,
 ) -> Result<Players, String> {
     let (host, port) = split_address(address).ok_or("not a server address")?;
-    let addr = target
-        .to_socket_addrs()
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("the name has no address")?;
+    let addr = first_address(target)?;
     let deadline = Instant::now()
         .checked_add(timeout)
         .unwrap_or_else(|| Instant::now() + Duration::from_secs(24 * 3600));
@@ -98,6 +96,14 @@ pub fn players_at(
         deadline,
     })?;
     parse_players(&json)
+}
+
+fn first_address(target: (&str, u16)) -> Result<SocketAddr, String> {
+    resolve_server_addresses(target.0, target.1)
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .next()
+        .ok_or_else(|| "the name has no address".to_owned())
 }
 
 /// What is left until `deadline`, or the exchange is out of time.
@@ -212,7 +218,7 @@ pub fn parse_players(json: &str) -> Result<Players, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::net::TcpListener;
+    use std::net::{SocketAddrV6, TcpListener};
 
     fn answer(json: &str) -> Vec<u8> {
         let mut packet = Vec::new();
@@ -240,6 +246,14 @@ mod tests {
         assert_eq!(split("[::1]"), Some(("::1".into(), 25565)));
         assert_eq!(split("example.org:http"), None);
         assert_eq!(split(" "), None);
+    }
+
+    #[test]
+    fn scoped_ipv6_status_target_keeps_its_numeric_interface_scope() {
+        assert_eq!(
+            first_address(("fe80::1%7", 25565)).unwrap(),
+            SocketAddr::V6(SocketAddrV6::new("fe80::1".parse().unwrap(), 25565, 0, 7,))
+        );
     }
 
     #[test]

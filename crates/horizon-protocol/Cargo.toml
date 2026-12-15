@@ -28,6 +28,9 @@ socket2 = { version = "0.5", features = ["all"] }
 [target.'cfg(windows)'.dependencies]
 ipconfig = "0.3.4"
 
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["net"] }
+
 # Its own name, not `probe`: Cargo copies every crate's examples into one target/<profile>/examples.
 [[example]]
 name = "protocol_probe"

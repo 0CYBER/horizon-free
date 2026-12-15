@@ -18,7 +18,7 @@ except ImportError:
 
 def address_cases():
     hosts = ['localhost', 'play.example.org', '127.0.0.1', 'EXAMPLE.COM', '[::1]',
-             '[2001:db8::1]', '[foo:bar]', '[example.com]', '[]', '[::1]junk', '',
+             '[2001:db8::1]', '[fe80::1%en0]', '[fe80::1%7]', '[foo:bar]', '[example.com]', '[]', '[::1]junk', '',
              'münchen.de', 'straße.de', 'faß.de', 'ς.example', 'ẞ.example', '\u04c0.example',
              'א1.example', 'א1א.example', '\u0301.example', '\u1c80.example', '\u200d.invalid',
              'EXAMPLE.é', 'é.EXAMPLE', 'a。b', 'a..b']

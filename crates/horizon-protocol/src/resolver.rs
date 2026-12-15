@@ -3,7 +3,7 @@
 //! failed query leaves the original address in use. Login uses the resolved
 //! host and port; status requests keep the original address.
 use crate::{Error, Result};
-use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr, SocketAddrV6, ToSocketAddrs};
 
 mod dns;
 
@@ -15,12 +15,74 @@ pub(crate) struct Resolved {
 }
 
 pub(crate) fn resolve(host: &str, port: u16) -> Result<Resolved> {
-    resolve_with(host, port, srv_redirect, |host, port| {
-        (host, port)
-            .to_socket_addrs()
-            .map(|addrs| addrs.collect())
-            .map_err(|e| Error::unknown_host(host, Some(&e)))
-    })
+    resolve_with(host, port, srv_redirect, resolve_addresses)
+}
+
+pub(crate) fn resolve_addresses(host: &str, port: u16) -> Result<Vec<SocketAddr>> {
+    resolve_addresses_with(host, port, interface_index)
+}
+
+fn resolve_addresses_with(
+    host: &str,
+    port: u16,
+    interface_index: impl FnOnce(&str) -> Option<u32>,
+) -> Result<Vec<SocketAddr>> {
+    if let Some(address) = scoped_ipv6_address(host, port, interface_index) {
+        return address.map(|address| vec![address]);
+    }
+    (host, port)
+        .to_socket_addrs()
+        .map(|addrs| addrs.collect())
+        .map_err(|e| Error::unknown_host(host, Some(&e)))
+}
+
+fn scoped_ipv6_address(
+    host: &str,
+    port: u16,
+    interface_index: impl FnOnce(&str) -> Option<u32>,
+) -> Option<Result<SocketAddr>> {
+    let (address, scope) = host.rsplit_once('%')?;
+    let address = address.parse::<Ipv6Addr>().ok()?;
+    Some((|| {
+        let scope_id = scope.parse::<u32>().ok().or_else(|| interface_index(scope));
+        let scope_id = scope_id.ok_or_else(|| {
+            Error::unknown_host(host, Some(&format!("unknown IPv6 scope {scope}")))
+        })?;
+        Ok(SocketAddr::V6(SocketAddrV6::new(
+            address, port, 0, scope_id,
+        )))
+    })())
+}
+
+fn interface_index(name: &str) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        nix::net::if_::if_nametoindex(name).ok()
+    }
+    #[cfg(windows)]
+    {
+        ipconfig::get_adapters()
+            .ok()?
+            .into_iter()
+            .find_map(|adapter| {
+                (adapter.adapter_name().eq_ignore_ascii_case(name)
+                    || adapter.friendly_name().eq_ignore_ascii_case(name))
+                .then_some(adapter.ipv6_if_index())
+                .filter(|&index| index != 0)
+            })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = name;
+        None
+    }
+}
+
+fn is_ip_literal(host: &str) -> bool {
+    host.parse::<IpAddr>().is_ok()
+        || host
+            .rsplit_once('%')
+            .is_some_and(|(address, _)| address.parse::<Ipv6Addr>().is_ok())
 }
 
 /// `ServerNameResolver.resolveAddress`: keep the selected host and port with
@@ -34,7 +96,7 @@ fn resolve_with(
     // Vanilla also asks for `_minecraft._tcp.127.0.0.1`, which never has a
     // record: IP literals and localhost skip the query.
     if port == 25565
-        && host.parse::<IpAddr>().is_err()
+        && !is_ip_literal(host)
         && host != "localhost"
         && let Some((target, target_port)) =
             srv(&format!("_minecraft._tcp.{}.", host.trim_end_matches('.')))
@@ -149,6 +211,73 @@ mod tests {
             )
             .unwrap();
         }
+    }
+
+    #[test]
+    fn scoped_ipv6_server_address_keeps_interface_scope_without_srv_lookup() {
+        let address = "[fe80::1%en0]:25565";
+        assert!(crate::servers::is_valid_address(address));
+        let (host, port) = crate::servers::parse_address(address).unwrap();
+        let resolved = resolve_with(
+            &host,
+            port,
+            |_| panic!("scoped IPv6 literals do not use SRV"),
+            |host, port| {
+                resolve_addresses_with(host, port, |scope| {
+                    assert_eq!(scope, "en0");
+                    Some(7)
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(resolved.host, "fe80::1%en0");
+        assert_eq!(resolved.port, 25565);
+        assert_eq!(
+            resolved.addresses,
+            vec![SocketAddr::V6(SocketAddrV6::new(
+                "fe80::1".parse().unwrap(),
+                25565,
+                0,
+                7,
+            ))]
+        );
+    }
+
+    #[test]
+    fn numeric_ipv6_scope_id_does_not_require_interface_lookup() {
+        let (host, port) = crate::servers::parse_address("[fe80::1%7]:25565").unwrap();
+        let resolved = resolve_with(
+            &host,
+            port,
+            |_| panic!("scoped IPv6 literals do not use SRV"),
+            |host, port| {
+                resolve_addresses_with(host, port, |_| {
+                    panic!("numeric scope IDs do not require an interface lookup")
+                })
+            },
+        )
+        .unwrap();
+
+        assert_eq!(resolved.host, "fe80::1%7");
+        assert_eq!(resolved.port, 25565);
+        assert_eq!(
+            resolved.addresses,
+            vec![SocketAddr::V6(SocketAddrV6::new(
+                "fe80::1".parse().unwrap(),
+                25565,
+                0,
+                7,
+            ))]
+        );
+    }
+
+    /// An unknown interface name is an unknown host, as vanilla's failed
+    /// `InetAddress.getByName` is (`disconnect.unknownHost`).
+    #[test]
+    fn unknown_ipv6_scope_is_an_unknown_host() {
+        let error = resolve_addresses_with("fe80::1%nosuchif0", 25565, |_| None).unwrap_err();
+        assert!(error.is_unknown_host(), "{error}");
     }
 
     #[test]

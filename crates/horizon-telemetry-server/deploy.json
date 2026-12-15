@@ -3,16 +3,21 @@
   "watchPatterns": [
     "/crates/horizon-telemetry/**",
     "/crates/horizon-addresses/**",
+    "/crates/horizon-assets/**",
     "/crates/horizon-bench/**",
     "/crates/horizon-core/**",
     "/crates/horizon-guest-stack/**",
     "/crates/horizon-hooks/**",
+    "/crates/horizon-mod-api-macros/**",
+    "/crates/horizon-mod-runtime/**",
     "/crates/horizon-perf-format/**",
     "/crates/horizon-platform/**",
+    "/crates/horizon-protocol/**",
     "/crates/horizon-simd/**",
     "/crates/horizon-system/**",
     "/crates/horizon-telemetry-server/**",
     "/crates/horizon-threads/**",
+    "/crates/horizon-world/**",
     "/Cargo.toml"
   ],
   "healthcheckPath": "/healthz"
