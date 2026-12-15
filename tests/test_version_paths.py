@@ -19,7 +19,6 @@ VERSION = lab.VERSION
 
 # Files that name a version on purpose, and why.
 ALLOWED = {
-    "tools/datapack_upgrade_fidelity.py": "compares 26.2 with 26.3 on purpose",
     "tests/test_lab.py": "builds a lock file with a version of its own",
     "tests/test_port_regen.py": "builds a lock file with a version of its own",
     "tests/test_compare_prepare_contract.py": "builds fake prepared trees with versioned directories on purpose",

@@ -191,7 +191,7 @@ def check_horizon(bins, resources, scratch, out):
 
 def check_vanilla(bins, resources, scratch, out):
     """A server that is not Horizon: the request is refused before it is sent, and a bare capture holds the client side."""
-    jar = lab.LOCAL / 'minecraft' / lab.VERSION / 'jars' / 'server.jar'
+    jar = lab.GAME / 'jars/server.jar'
     if not jar.exists():
         print('vanilla: skipped, no server jar')
         return

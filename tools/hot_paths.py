@@ -64,24 +64,26 @@ def scratch_env(root, **extra):
 
 # The native mod built into horizon-hot-paths-game: its package beside the executable, as the launcher leaves one.
 LISTENER = 'hot_paths_listener'
-LISTENER_MANIFEST = f"""id = '{LISTENER}'
+
+
+def install(game, folder):
+    """Copy the benchmark's executable into `folder` with the listener mod's package beside it."""
+    import lab  # Keep record and page standalone.
+
+    manifest = f"""id = '{LISTENER}'
 name = '{LISTENER}'
 version = '1.0.0'
 api = '0.2'
 side = 'both'
 capabilities = ['registries']
 [native]
-game = '26.3'
+game = '{lab.VERSION}'
 horizon = '{'a' * 40}'
 mixins = '{'b' * 40}'
 """
-
-
-def install(game, folder):
-    """Copy the benchmark's executable into `folder` with the listener mod's package beside it."""
     package = folder / 'horizon-native-mods' / LISTENER
     (package / 'src').mkdir(parents=True)
-    (package / 'horizon-mod.toml').write_text(LISTENER_MANIFEST)
+    (package / 'horizon-mod.toml').write_text(manifest)
     (package / 'Cargo.toml').write_text(f"[package]\nname = '{LISTENER}'\nversion = '1.0.0'\n")
     (package / 'src/lib.rs').write_text('// Built into the executable.\n')
     return shutil.copy2(game, folder / 'horizon-client')

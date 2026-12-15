@@ -10,6 +10,11 @@ import re
 import sys
 import zipfile
 
+if __package__:
+    from . import lab
+else:
+    import lab
+
 DATA_RS = os.path.join(os.path.dirname(__file__), "..", "crates", "horizon-client", "src", "lan", "data.rs")
 OUT_RS = os.path.join(os.path.dirname(__file__), "..", "crates", "horizon-protocol", "src", "adapter", "client_session", "sync_registries.rs")
 # Vanilla server jars (or bundler jars), one per release: <dir>/<release>/server.jar, where <dir> is the
@@ -23,7 +28,7 @@ def jar(release):
     return os.path.join(JARS, release, "server.jar")
 
 
-REFERENCE = ("26.3", jar("26.3"))
+REFERENCE = (lab.VERSION, jar(lab.VERSION))
 RELEASES = [(r, jar(r)) for r in (
     "1.20.2", "1.20.4", "1.20.6", "1.21.1", "1.21.3", "1.21.4", "1.21.5", "1.21.6", "1.21.8",
     "1.21.9", "1.21.10", "1.21.11", "26.1.2", "26.2",

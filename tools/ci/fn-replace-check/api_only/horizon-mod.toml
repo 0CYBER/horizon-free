@@ -8,6 +8,6 @@ side = "both"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
+game = "GAME"
 horizon = "HEAD"
 mixins = "MIXINS"

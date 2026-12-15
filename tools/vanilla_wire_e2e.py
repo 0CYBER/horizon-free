@@ -147,7 +147,7 @@ def run(args, out):
     lock, jars, libraries = base.verify_artifacts()
     deps = os.pathsep.join(map(str, [jars['server'], *libraries]))
     vanilla = ['java', '-Xmx1g', '-cp', deps, 'net.minecraft.server.Main', 'nogui']
-    resources = lab.LOCAL / 'horizon-client' / lab.VERSION
+    resources = lab.RESOURCES
     work = Path(tempfile.mkdtemp(prefix='hz-wire-'))
     print(f'scratch: {work}')
     for var, sub in (('HORIZON_HOME', 'home'), ('HORIZON_LAUNCHER_HOME', 'launcher'), ('XDG_DATA_HOME', 'data'),
@@ -220,7 +220,7 @@ def main():
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     results = run(args, out)
-    print(f'\nvanilla 26.3 server, login held {args.login_delay} s; capture in {out / "capture.jsonl"}')
+    print(f'\nvanilla {lab.VERSION} server, login held {args.login_delay} s; capture in {out / "capture.jsonl"}')
     for name, result, detail in results:
         print(f'  {result:4}  {name}: {detail}')
     if any(r != 'pass' for _, r, _ in results):

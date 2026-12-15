@@ -264,7 +264,7 @@ class Run:
         lock, jars, libraries = base.verify_artifacts()
         deps = os.pathsep.join(map(str, [jars['server'], *libraries]))
         self.vanilla = ['java', '-Xmx2g', '-cp', deps, 'net.minecraft.server.Main', 'nogui']
-        self.resources = lab.LOCAL / 'horizon-client' / lab.VERSION
+        self.resources = lab.RESOURCES
         self.files = {}
         self.http = Files(self.files)
         self.sha1 = build_pack(out / 'test-pack.zip')
@@ -503,7 +503,8 @@ def main():
     out.mkdir(parents=True)
     run = Run(args, out)
     work = run.run()
-    print(f'\nserver: {"horizon" if args.horizon_server else "vanilla 26.3"}; evidence in {out}')
+    server = 'horizon' if args.horizon_server else f'vanilla {lab.VERSION}'
+    print(f'\nserver: {server}; evidence in {out}')
     for name, result, detail in run.results:
         print(f'  {result:4}  {name}' + (f': {detail}' if detail else ''))
     shutil.rmtree(work, ignore_errors=True)

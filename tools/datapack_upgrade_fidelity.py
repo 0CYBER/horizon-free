@@ -26,15 +26,15 @@ import sys
 import tempfile
 import time
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
 try:
-    from . import anvil_dump
+    from . import anvil_dump, lab
     from .test_dedicated_server_parity import Server, free_port
 except ImportError:  # running as a script
     import anvil_dump
+    import lab
     from test_dedicated_server_parity import Server, free_port
 
-JARS = {"26.2": ROOT / ".local/vanilla-26.2/server.jar", "26.3": ROOT / ".local/minecraft/26.3/jars/server.jar"}
+JARS = {"26.2": lab.LOCAL / "vanilla-26.2/server.jar", lab.VERSION: lab.GAME / "jars/server.jar"}
 # A pack/registry failure is logged as a diagnostic message, either at the start of the line or
 # behind a bracketed log prefix ([Server/ERROR]:, [DataFixerUpper/WARN]:, a timestamp, ...).
 # Anchoring the two looser phrases that way keeps ordinary console chat such as
@@ -163,14 +163,14 @@ def main():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="upgrade-fidelity-"))
     try:
         worlds, problems = {}, []
-        for version, pack in (("26.2", args.old_pack), ("26.3", args.new_pack)):
+        for version, pack in (("26.2", args.old_pack), (lab.VERSION, args.new_pack)):
             folder = tmp / version
             print(f"{version}: generating {len(chunks)} chunks" + (f" with {pack.name}" if pack else ""), flush=True)
             problems += run_server(version, folder, args.seed, pack, chunks)
             worlds[version] = blocks(folder / "world", chunks)
         for p in problems:
             print("LOG:", p)
-        old, new = worlds["26.2"], worlds["26.3"]
+        old, new = worlds["26.2"], worlds[lab.VERSION]
         total = differ = 0
         pairs = collections.Counter()
         heights = collections.Counter()

@@ -21,10 +21,11 @@ import sys
 import time
 
 try:
-    from . import agent_control_e2e, check_imports
+    from . import agent_control_e2e, check_imports, lab
 except ImportError:
     import agent_control_e2e
     import check_imports
+    import lab
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD = "fnr_render_registry"
@@ -39,7 +40,7 @@ publish = false
 [dependencies]
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 '''
-MANIFEST = '''id = "fnr_render_registry"
+MANIFEST = f'''id = "fnr_render_registry"
 name = "Native render registry canary"
 version = "0.1.0"
 api = "0.2"
@@ -47,7 +48,7 @@ side = "client"
 capabilities = ["registries"]
 
 [native]
-game = "26.3"
+game = "{lab.VERSION}"
 horizon = "HEAD"
 mixins = "MIXINS"
 

@@ -59,7 +59,7 @@ api = '0.2'
 side = 'both'
 capabilities = ['registries']
 [native]
-game = '26.3'
+game = '{lab.VERSION}'
 horizon = '{'a' * 40}'
 mixins = '{'b' * 40}'
 """
