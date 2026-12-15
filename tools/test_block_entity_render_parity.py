@@ -12,7 +12,7 @@ their face normal too, since the entity shader (and a shader pack) applies
 `minecraft_mix_light` from it rather than Horizon baking the shade. The loom's
 GUI preview keeps its baked `Lighting.Entry.ITEMS_FLAT` colour.
 
-  test_block_entity_render_parity.py [--filter SUBSTRING] [--detail N] [--tolerance EPS]
+  test_block_entity_render_parity.py [--filter SUBSTRING] [--detail N]
 """
 import argparse
 import json
@@ -20,6 +20,7 @@ import math
 import os
 from pathlib import Path
 import random
+import struct
 import subprocess
 import sys
 
@@ -250,7 +251,39 @@ def pair(vq, rq):
         [b for j, b in enumerate(rq) if j not in used]
 
 
-def compare_case(v, r, tol):
+def f32(value):
+    return struct.unpack('>f', struct.pack('>f', value))[0]
+
+
+def sprite_uv(value, origin):
+    """Match fake_sprites: the probe recovers local UVs from a float atlas vertex."""
+    # Read the oracle's Java float before the atlas addition (not a Python
+    # double sum of its decimal spelling). Never round the probe's output.
+    return f32(f32(value) + origin) - origin
+
+
+def same_transform(a, b):
+    # JOML and glam compose transforms differently, including for sign matrices.
+    return len(a) == len(b) and all(abs(x - y) <= 2e-5 * (1 + abs(x)) for x, y in zip(a, b))
+
+
+def same_vertex(expected, got, origin):
+    if not same_transform(expected[:3], got[:3]):
+        return False
+    u, v = expected[3], expected[4]
+    if origin is not None:
+        u, v = sprite_uv(u, origin[0]), sprite_uv(v, origin[1])
+    return lab.fbits(u) == lab.fbits(got[3]) and lab.fbits(v) == lab.fbits(got[4])
+
+
+def text_points(texts):
+    # Group by exact height, depth and colour. Run splitting can change
+    # the order of f32 additions along the horizontal pen axis only.
+    return sorted((lab.fbits(y), lab.fbits(z), color, x)
+                  for t in texts for x, y, z, color in t['textVertices'])
+
+
+def compare_case(v, r, origins):
     problems = []
     shaded = 'loom' in v['case']
     vq, other = vanilla_quads(
@@ -270,8 +303,9 @@ def compare_case(v, r, tol):
         if b is None:
             problems.append(f'missing {a["texture"]} quad {a["v"]}')
             break
-        bad = [(i, j) for i in range(4) for j in range(5) if abs(a['v'][i][j] - b['v'][i][j]) > tol * (1 + abs(a['v'][i][j]))]
-        if bad:
+        # Custom geometry submits its own UVs, not model sprites.
+        origin = None if a['custom'] else origins[a['texture']]
+        if any(not same_vertex(p, q, origin) for p, q in zip(a['v'], b['v'], strict=True)):
             problems.append(f'{a["texture"]} vertices {a["v"]} != {b["v"]}')
             break
         if a['custom']:
@@ -286,7 +320,7 @@ def compare_case(v, r, tol):
         got = b['color']
         rgb = [got & 255, (got >> 8) & 255, (got >> 16) & 255]
         # A zero-area quad shows nothing: vanilla shades it by its face normal, Horizon cannot derive one.
-        if area(a['v']) > 1e-9 and (any(abs(x - y) > 1 for x, y in zip(a['rgb'], rgb)) or (got >> 24) != a['alpha']):
+        if area(a['v']) > 1e-9 and (a['rgb'] != rgb or (got >> 24) != a['alpha']):
             problems.append(f'{a["texture"]} colour {a["rgb"]}/{a["alpha"]} != {rgb}/{got >> 24} at {a["v"]}')
             break
         if a['normal'] is not None and area(a['v']) > 1e-9:
@@ -312,9 +346,9 @@ def compare_case(v, r, tol):
             av, bv = a[k], b[k]
             if k in ('color', 'outline'): av &= 0xFFFFFFFF
             if k == 'matrix':
-                same = all(abs(x - y) <= tol * (1 + abs(x)) for x, y in zip(av, bv))
-            elif isinstance(av, float):
-                same = abs(av - bv) <= 1e-4
+                same = same_transform(av, bv)
+            elif k in ('x', 'y'):
+                same = lab.fbits(av) == lab.fbits(bv)
             else:
                 same = av == bv
             if not same:
@@ -324,14 +358,10 @@ def compare_case(v, r, tol):
     # Each side is kept separate by its text matrix.
     for matrix in {tuple(t['matrix']) for t in vt}:
         va = [t for t in vt if tuple(t['matrix']) == matrix]
-        ra = [t for t in rt if all(abs(x - y) <= tol * (1 + abs(x)) for x, y in zip(matrix, t['matrix']))]
+        ra = [t for t in rt if same_transform(matrix, t['matrix'])]
         if any(any(g['style'][4] for g in t['glyphs']) for t in va): continue
-        # Round only the ordering key: equivalent f32 sums must pair before
-        # comparing their original coordinates at the tolerance below.
-        key = lambda p: tuple(round(n, 4) for n in p[:3]) + (p[3],)
-        a = sorted((tuple(p) for t in va for p in t.get('textVertices', [])), key=key)
-        b = sorted((tuple(p) for t in ra for p in t['textVertices']), key=key)
-        if len(a) != len(b) or any(any(abs(x - y) > 1e-4 for x, y in zip(p[:3], q[:3])) or p[3] != q[3] for p, q in zip(a, b)):
+        a, b = text_points(va), text_points(ra)
+        if len(a) != len(b) or any(p[:3] != q[:3] or abs(p[3] - q[3]) > 1e-4 for p, q in zip(a, b)):
             problems.append(f'text geometry differs ({len(a)} vanilla vs {len(b)} Horizon vertices)')
     return problems
 
@@ -340,7 +370,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--filter', default='')
     parser.add_argument('--detail', type=int, default=2)
-    parser.add_argument('--tolerance', type=float, default=2e-5)
     args = parser.parse_args()
     lock, jars, _ = base.verify_artifacts()
     libraries = baking.client_libraries()
@@ -362,6 +391,9 @@ def main():
          inputs, build / 'vanilla.jsonl'], 'vanilla')
     vanilla = [json.loads(l) for l in (build / 'vanilla.jsonl').read_text().splitlines()]
     textures = sorted({s['texture'] for v in vanilla for s in v.get('submits', []) if 'texture' in s})
+    # Unit sprites spaced two units apart, as in block_entity_render_fixture::fake_sprites.
+    grid = math.ceil(math.sqrt(len(textures)))
+    origins = {name: (2 * (i % grid), 2 * (i // grid)) for i, name in enumerate(textures)}
     (build / 'textures.txt').write_text(''.join(t + '\n' for t in textures))
     run(['cargo', 'run', '--quiet', '--profile', 'fast', '-p', 'horizon-client-lib', '--example', 'client_probe', '--',
          'block_entity_render_fixture', resources, inputs, build / 'textures.txt', build / 'rust.jsonl'], 'rust')
@@ -378,7 +410,7 @@ def main():
             else:
                 skipped.setdefault(r['skip'], set()).add(block)
             continue
-        problems = compare_case(v, r, args.tolerance)
+        problems = compare_case(v, r, origins)
         if problems:
             groups.setdefault(block, []).append((v['case'], problems))
         else:

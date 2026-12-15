@@ -14,16 +14,16 @@ from tools import test_rust_parity as base
 
 class FieldMismatchTests(unittest.TestCase):
     def test_list_length_and_value_comparison(self):
-        tolerance = 1e-4
-        # Equal-length differing values are a mismatch.
-        self.assertTrue(env.field_mismatch([1.0, 2.0], [1.0, 3.0], tolerance))
+        self.assertTrue(env.field_mismatch([1.0, 2.0], [1.0, 2.0 + 2**-22]))
         # Different-length prefix-equal lists are a mismatch: zip() must not
         # silently drop the missing tail.
-        self.assertTrue(env.field_mismatch([1.0, 2.0, 3.0, 4.0], [1.0, 2.0], tolerance))
-        # Equal lists are not a mismatch.
-        self.assertFalse(env.field_mismatch([1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0], tolerance))
-        # Scalars still work.
-        self.assertFalse(env.field_mismatch(1.0, 1.00001, tolerance))
+        self.assertTrue(env.field_mismatch([1.0, 2.0, 3.0, 4.0], [1.0, 2.0]))
+        self.assertFalse(env.field_mismatch([1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 4.0]))
+
+    def test_float_bits_not_decimal_spelling_or_numeric_equality(self):
+        self.assertFalse(env.field_mismatch(0.1, 0.10000000149011612))
+        self.assertTrue(env.field_mismatch(1.0, 1.0 + 2**-23))
+        self.assertTrue(env.field_mismatch(0.0, -0.0))
 
 
 class MainComparisonTests(unittest.TestCase):
