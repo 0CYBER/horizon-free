@@ -843,8 +843,8 @@ class ParityRunnerTests(unittest.TestCase):
                 (target / name).mkdir(parents=True)
                 (target / name / "unit").write_bytes(b"x" * size)
             (target / "CACHEDIR.TAG").write_text("tag")  # a file at the top: not a folder of its own
-            if hasattr(os, "symlink"):
-                os.symlink(target / "fast", target / "linked")  # a link is never followed or counted
+            from tests.symlinks import symlink_or_skip
+            symlink_or_skip(target / "linked", target / "fast", target_is_directory=True)  # a link is never followed or counted
             (target / "my-experiment").mkdir()  # not a cargo profile: its name stays out of the public report
             (target / "my-experiment" / "unit").write_bytes(b"x" * 50_000)
             sizes = parity.target_sizes(target)
