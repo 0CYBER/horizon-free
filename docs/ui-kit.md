@@ -39,7 +39,7 @@ and an area. There are two kinds:
 | `BossBars` | `hud_overlays::boss_bars_bottom(h, n)`: vanilla's `BossHealthOverlay` layout, y from 12 in steps of 19 until a third of the view's height; as wide as the 182 px bar or its widest name |
 | `StatusRows` | the survival rows above the hotbar (health with its absorption rows, armour, food or the mount's hearts, air), from the highest row's top to the view's bottom, as `hud_layout::draws_top` reports them; `room.bottom()` is the lowest y an overlay may reach |
 
-`Game::hud_room` (`crates/horizon-client/src/game/hud_room.rs`) gathers what is showing.
+`Game::hud_room` (`crates/horizon-client/src/game/interface/hud_room.rs`) gathers what is showing.
 Nothing shows while F1 or Replay Studio hides the HUD, or off a world. `hud` empties `ui.room` at
 the start of every frame, and `hud_layers` fills it in before the world's HUD draws, so every
 overlay in the frame reads the same room and never a stale one.
@@ -69,7 +69,7 @@ these push-aside points for mods.
 
 Some overlays take the middle of the view for themselves, as the radial menu does once it shows.
 What vanilla draws there gives way to them through one query, `Game::overlay_holds_view()`
-(`crates/horizon-client/src/game/hud_room.rs`), not a check per overlay in each piece:
+(`crates/horizon-client/src/game/interface/hud_room.rs`), not a check per overlay in each piece:
 
 | Gives way | Where |
 |---|---|
@@ -228,7 +228,7 @@ twelve-screen pack in a real game).
 ## Pad capture
 
 Several overlays over play take the controller for themselves. `Game::pad_capture`
-(`crates/horizon-client/src/game/pad/capture.rs`) is the one place that says which owns it now,
+(`crates/horizon-client/src/game/interface/pad/capture.rs`) is the one place that says which owns it now,
 in one priority order:
 
 | `PadCapture` | Owns the pad while |

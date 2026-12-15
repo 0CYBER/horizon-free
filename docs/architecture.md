@@ -102,32 +102,68 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-command` | Command parsing (Brigadier): the vanilla tree, argument types, selectors, suggestions, the tree's network form. Re-exported as `horizon_client::command` |
 | `horizon-client-core` | The client lib's bottom layer: `text.rs`, `lang.rs`, `snbt.rs`, `nbt_path.rs`, `component.rs`, `scoreboard.rs`, `bossbar.rs`, `gamerules.rs`, `block_entity_nbt.rs`, registry/particle/sound tables. Re-exported under the old paths (`horizon_client::text`...) |
 | `horizon-client-input` | Key bindings and key names, toggle keys, mouse options, controller settings and glyphs, the clipboard, window options (`keybinds.rs`, `gamepad.rs`, `mouse.rs`, `window.rs`...). Re-exported under the old paths |
+| `horizon-narrator` | Vanilla's narrator (`GameNarrator` over text2speech): platform speech on its own thread and screen-narration state |
 | `horizon-client-render` | The client's world data, rendering and screens (chunks, meshing, light, streaming, `gfx`, HUD, menus, settings), modules that horizon-client re-exports under the same paths. Nothing in it reaches gameplay |
 | `horizon-world` | Vanilla world data with no gameplay loop: NBT, regions, chunks, `datafix/`, `worldgen/`, `level/` (server-side block behaviour, ticks, redstone), entity physics, items, effects, food, damage |
+| `horizon-chunk-store` | Opaque chunk records over a `Vfs` (sector store); serialization and compression happen above it |
+| `horizon-chunk-codec` | Native chunk records for opt-in world storage (delta/native frames); format in the crate's `format.md` |
+| `horizon-chunk-native` | Opt-in native `SaveDir` backend for Horizon dimensions, over chunk-codec and chunk-store |
 | `horizon-core` | Simulation primitives: Java `Random`s, `jmath` (HotSpot-exact `Math`), positions, noise, density, paletted storage, `version.rs` (the pinned version) |
 | `horizon-simd` | Zero-dependency, Google Highway-inspired portable SIMD (`AVX-512F`, `AVX2`, `SSE4.1`, `SSE2`, `ARM64 NEON`, `WASM SIMD128`, `Scalar`) and FFTW3-style CPU wisdom dispatcher (`HORIZON_SIMD` env override), isolating `core::arch` intrinsics so engine crates keep `#![forbid(unsafe_code)]` |
+| `horizon-guest-stack` | Guest thread-stack reservations and executable startup, with no allocator dependency |
 | `horizon-protocol` | Network protocol 777: codecs, framing, encryption, `packets/{handshake,status,login,configuration,play}.rs`, `entity_data.rs` |
 | `horizon-assets` | Resource decoding: block-state and item models, baking, atlases |
 | `horizon-prepare` | Builds `.local/horizon-client/26.3` from the player's own Minecraft install (runs the Java exporters) |
+| `horizon-game-discovery` | Directory-derived `game/` module declarations for builds: area folders, `.game-area` markers, header cfg/visibility |
 | `horizon-server` | `horizon-server`: `server.toml`, CLI, supervisor of the headless game ([hosting.md](hosting.md)) |
+| `horizon-server-launch` | Shared dedicated-server configuration, install layout and engine commands for the supervisor and launcher |
+| `horizon-mcp` | The Model Context Protocol (JSON-RPC over stdio, revisions 2026-07-28 and 2025-06-18) as `horizon-ctl`, `horizon-server` and the launcher speak it |
 | `horizon-server-files` | `server.properties`, eula, ops/whitelist/bans, usercache |
+| `horizon-java-properties` | `java.util.Properties` load/store and the JDK's date text, std-only |
 | `horizon-anticheat` | The dedicated server's anticheat, on by default (`combat` and `ground` act; `timer` and `prediction` log only): `[anticheat]` settings, violation levels, the checks' rules; the hub runs them (`lan/anticheat.rs`) ([anticheat.md](anticheat.md)) |
+| `horizon-antidupe` | The dedicated server's opt-in item provenance ledger: observation of item identity and conservation ([antidupe.md](antidupe.md)) |
+| `horizon-chat-filter` | The dedicated server's chat filter: `[chat_filter]` settings, the slur-list matcher and persistent mutes, with no game state |
 | `horizon-cosmetics` | Cosmetic items Horizon clients draw on players (off by default): the item format, bones and animations ([cosmetics.md](cosmetics.md)) |
+| `horizon-name-tag` | Own-name-tag extra: your name over your head in third person, plugged in by `horizon-official` ([extras.md](extras.md)) |
+| `horizon-pregen` | Chunk-pregeneration extra: offers `/pregen` in the player's own single-player and LAN worlds ([extras.md](extras.md)) |
 | `horizon-addresses` | Every built-in address of an outside service vanilla doesn't contact (Horizon layer; [layers.md](layers.md#built-in-addresses)) |
 | `horizon-friends`, `horizon-relay` | Play with Friends: invite codes, encrypted tunnel, the relay ([play-with-friends.md](play-with-friends.md)) |
-| `horizon-mods`, `cargo-horizon-mod` | Content mods (`.hmod`: manifest, content fence, no code), the registry index and `.hpack`, and `cargo horizon-mod` (`new`, `build`, `run`, `check`, `registry`) ([mods.md](mods.md)). Code mods are native, built by the launcher ([native-mods.md](native-mods.md)) |
+| `horizon-mod-package`, `cargo-horizon-mod` | Content mods (`.hmod`: manifest, content fence, no code), the registry index and `.hpack`, and `cargo horizon-mod` (`new`, `build`, `run`, `check`, `registry`) ([mods.md](mods.md)). Code mods are native, built by the launcher ([native-mods.md](native-mods.md)) |
+| `horizon-mod-vocab` | Engine-owned mod API vocabulary re-exported by `horizon-mod-api`: shared hook/host contracts and dispatch tables |
+| `horizon-mod-runtime` | Engine-independent mod storage and registration machinery shared by game and mod API: attachments, registry slots, subscribers |
+| `horizon-mod-api-gen` | Build-time generation of the typed native mod API from hook signatures and catalog contracts; also the `horizon-stage` tool |
+| `horizon-mod-api-macros` | Proc-macros behind the mod API: hook-subscription derivation and the `PayloadCodec`/`Wire` derives |
+| `horizon-mod-source` | A mod's own source as the mod tools read it: the mod folder and uses scan, module files, and the Wire types a mod lets cross |
+| `horizon-mod-surface` | `surface.json` records: what an API-only mod can name, one contract hash per item; builds for `wasm32` |
+| `horizon-mod-api` | The mod API (library `mod_api`): hooks, hosts, handles and parts for native and wasm mods — the one crate a code mod depends on |
+| `horizon-mod-host` | The mod host above the engine: installed native mod loading, `Host` implementations, registries and hook dispatch |
+| `horizon-mod-wasm` | Runtime for wasm mods: groups packages by their dependencies and refuses what cannot load |
+| `horizon-mod-render` | Unstable, native-only raw rendering escape hatch for mods (no API stability promised) |
+| `horizon-mod-points` | Empty since the injection points were removed (#19576); kept so older launchers still link it when building mods |
+| `horizon-internals` | A native mod's declared game internals: replaced at mixin-build time by a facade generated from `[[internals]]` |
+| `horizon-mod-deps` | Registry crates native mods may depend on; holds no code and nothing depends on it (every dependency optional, kept for `Cargo.lock`) |
+| `horizon-modding-examples` | The Rust snippets the modding book includes with `{{#include}}`, kept compiling against the mod API |
 | `horizon-port-pack` | Porting Java modpacks ([modpacks.md](modpacks.md)) |
+| `horizon-port-pack-cli` | The `horizon-port-pack` command (import, inventory, fetch, carry, report, check, events, port) with Horizon's download policy |
 | `horizon-optifine` | OptiFine-format pack files below every feature that reads them: `.properties`, the name/range/block matchers, paths and `optifine/` folders, and custom entity models (`cem/`: `.jem`/`.jpm` parsing and baking) |
 | `horizon-polytone` | Polytone-format pack files (`assets/*/polytone/`), read clean-room from the public wiki: targets, biome and dimension modifiers and their environment attribute layers (#11486) |
 | `horizon-shader-api` | Horizon's own WGSL shader packs ([api/shaders.md](api/shaders.md)): `horizon-shaders.toml`, the `.hshader` package; shared by the game, the launcher and the registry |
 | `horizon-shaders` | Shader packs (the `shaders/` folder format), rebuilt clean-room from a written spec of the format; no wgpu |
 | `horizon-theme` | Design tokens and fonts for the launcher, the game's own menus and the website |
 | `horizon-perf-format` | The `.hzperf` capture contract ([perf-platform.md](perf-platform.md) §3): `proto/horizon/perf/v1/capture.proto`, its generated types, the gzip writer and its thread. No Horizon dependencies; nothing in the game reads a capture |
+| `horizon-perf` | Dev tool that reads `.hzperf` captures ([perf-platform.md](perf-platform.md) §2.2): readers, summary, list and follow |
+| `horizon-perf-share` | Open and Share for saved `.hzperf` captures: the local viewer link and the upload, registered by `horizon-official` |
 | `horizon-telemetry`, `horizon-telemetry-server`, `horizon-bench` | Opt-in data collection, its ingest server, the benchmark report format |
 | `horizon-system` | The machine the game runs on (OS, CPU, memory, drive, power, GPU maker and memory), for the crash report, the renderer's GPU info and telemetry |
 | `horizon-platform` | The platform's public API: what the Horizon layer may use of the engine ([layers.md](layers.md)); re-exports `horizon-system` today |
 | `horizon-hooks`, `horizon-game`, `horizon-official`, `horizon-heartbeat` | The layer seam: the engine's hooks for crates above it, the game an executable starts, the official executable (shipped as `horizon-client`) that registers Horizon's in-game parts, the first of them ([layers.md](layers.md#how-a-horizon-crate-plugs-in)) |
+| `horizon-engine-slots` | Engine-owned registration sockets: sealing load-time registration and the platform's services |
+| `horizon-hdr` | HDR swapchain metadata: the unsafe Vulkan calls (`VK_EXT_hdr_metadata`, Wayland) the `forbid(unsafe_code)` crates can't make |
 | `horizon-dualsense`, `horizon-threads`, `horizon-release-sign`, `horizon-bots`, `xtask` | DualSense and Xbox One output, thread priorities, signed release checksums, load-test bots, repo tasks |
+| `horizon-mod-dimension-game` | Test game with one native mod (`dimprobe`) that adds levels, for `tools/mod_dimensions_e2e.py` |
+| `horizon-hot-paths-game` | The game as `tools/hot_paths.py` measures it, optionally with a no-op native hook-listener mod |
+| `horizon-mod-api-gen-tests` | Generated mod API dispatch contract tests (package in `crates/horizon-mod-api-gen/dispatch-tests`) |
+| `horizon-mod-wasm-wire-loopback` | Loopback tests of the generated wasm wire proxies and service without wasm; one module per `tests/wire_loopback/` file |
 | `launcher/` | GPUI launcher: `main.rs` (UI), `backend.rs` (installs, updates), `cli.rs`, `mcp.rs`, `*_page.rs` |
 
 Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python unit tests: `python3 -m unittest discover -s tests`), `mods/horizon/src/test/java/dev/horizonlab/parity/` (Java oracles), `docs/`, `.github/workflows/`. The website (playhorizon.dev) is the private `horizon-rust/horizon-site`: its build reads `README.md`, `launcher/links.json`, `docs/api/`, `roadmap/roadmap.json` and `crates/horizon-theme/tokens.css` from main.
@@ -156,7 +192,7 @@ Other top-level folders: `tools/` (harnesses and dev scripts), `tests/` (Python 
 | Audio | L: `audio.rs` (mixer), `sound_engine.rs`, `sound_events.rs`, `music.rs`, `ambience.rs`; G: `interface/music.rs`, `interface/subtitle_hud.rs` |
 | Resource packs | L: `packs.rs` + `packs/`, `pack_screen.rs`, `atlas_sources.rs`, `sprites.rs`, `mipmap.rs`, `model_library.rs`, `font.rs`, `mobs/cem.rs` + `mobs/cem_anim.rs` (OptiFine/EMF entity models and their animations); `horizon-client-core/src/lang.rs`; crates `horizon-assets`, `horizon-optifine`; G: `packs.rs` |
 | Agent control | L: `control.rs` (socket), `bin/horizon-ctl/`; G: `runtime/control.rs`, `agent.rs`, `events.rs`, `runtime/ui_control.rs` ([agent-control.md](agent-control.md)) |
-| Mods | crate `horizon-mods`; G: `runtime/hot_paths/mods.rs`; L: `mod_content.rs`, `mod_list.rs` |
+| Mods | crate `horizon-mod-package`; G: `runtime/hot_paths/mods.rs`; L: `mod_content.rs`, `mod_list.rs` |
 | Horizon extras, settings | L: `extras.rs`, `graphics.rs`, `settings.rs`, `minimap.rs`; G: `interface/extras.rs` + `extras/` (each extra's glue: `interface/extras/mouse_tweaks.rs`, `interface/extras/sorting.rs`, `entities/pvp.rs`, `interface/extras/reconnect.rs`), `interface/options.rs` |
 
 ## How `Game` is organised

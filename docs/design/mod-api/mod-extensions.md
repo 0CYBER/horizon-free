@@ -6,7 +6,7 @@ This is a proposed contract for [arismoko/horizon#2339](https://github.com/arism
 
 These already work, read from the code at `54bee0f608`:
 
-- **Plain calls.** A dependent names the library under `[dependencies]` and gets its crate as a Cargo dependency. On native, every code mod is linked into one game binary (`launcher/src/native_mods/api.rs`). On wasm, a library and everything that depends on it form one **dependency group**: one shared memory, one shared table and one copy of each member (`horizon-mod-wasm/src/link.rs`). Two mods that share a library share its group (`groups()` in `horizon-mod-wasm/src/lib.rs`). Calls, statics, generics, trait objects and `Drop` inside a group are ordinary Rust (`tests/real_library.rs`).
+- **Plain calls.** A dependent names the library under `[dependencies]` and gets its crate as a Cargo dependency. On native, every code mod is linked into one game binary (`launcher/src/native_mods/api.rs`). On wasm, a library and everything that depends on it form one **dependency group**: one shared memory, one shared table and one copy of each member (`horizon-mod-wasm/src/link.rs`). Two mods that share a library share its group (`groups()` in `horizon-mod-wasm/src/lib.rs`). Calls, statics, generics, trait objects and `Drop` inside a group are ordinary Rust (`crates/horizon-mod-wasm/tests/real_library.rs`).
 - **Mod capability keys.** `CapabilityKey::<dyn ResourceHandler<Chemical>>::new("chemlib:chemical")`, providers through `Registrar`, lookups through `level.capability`. A provider whose handler type belongs to a mod is stored erased (`OwnProvider`, `parts/capabilities.rs`). On wasm, an erased `Arc<dyn Any + Send + Sync>` crosses as a group-scoped resource id. The group that made it gets it back, and any other group gets `wire::Unsupported::CROSS_GROUP` (`wire_resources.rs`, generator `wire/mod.rs` `ERASED`).
 - **Hook machinery.** `horizon_mod_runtime::subscribers::Subscribers` builds per-hook lists once at install. Order is priority descending, then dependency order. It also tracks `receive_cancelled` and keeps a bitset for the "anyone listening?" test. `set_mod_enabled` and `mark_mod` handle the player's switch and crash attribution.
 - **Typed slot keys.** `BlockKey(u32)` and the other slot keys are backed by `horizon_mod_runtime::registry_keys::Names`: requested at load, then resolved to slots.
@@ -28,7 +28,7 @@ Owner decision (2026-11-08): one derive in `horizon-mod-api-macros`, used by `mo
 
 ### What the derive emits: the same bytes as today
 
-The derive implements the existing trait (`crates/horizon-mod-vocab/src/wire/wire.rs:558`: `MIN`, `put`, `put_owned`, `take`). It copies the generator's rules from `wire/emit.rs` exactly, so no encoding changes:
+The derive implements the existing trait (`crates/horizon-mod-vocab/src/wire/mod.rs`: `MIN`, `put`, `put_owned`, `take`). It copies the generator's rules from `wire/emit.rs` exactly, so no encoding changes:
 
 | Shape | Bytes | `MIN` | `take` |
 |---|---|---|---|

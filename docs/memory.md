@@ -11,7 +11,7 @@ horizon-ctl memory            # one JSON object, from the running game
 horizon-ctl memory > a.json   # keep it to compare with a later one
 ```
 
-The reply is built in `crates/horizon-client/src/game/memory.rs`. Sizes are MiB with one decimal and end in `_mb`.
+The reply is built in `crates/horizon-client/src/game/runtime/memory.rs`. Sizes are MiB with one decimal and end in `_mb`.
 
 | Key | What it counts |
 | --- | --- |
