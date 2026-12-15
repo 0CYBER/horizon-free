@@ -1512,6 +1512,12 @@ impl Lists {
             || self.white.contains(user)
             || self.bypasses_whitelist(user.id)
     }
+    /// Whether `user` counts as listed for the enforce-whitelist kick: on the
+    /// whitelist file, or admitted through a bypass prefix (the same exception
+    /// login makes in `whitelisted`). Operators are not spared here, as vanilla.
+    fn listed_for_kick(&self, user: &NameAndId) -> bool {
+        self.white.contains(user) || self.bypasses_whitelist(user.id)
+    }
     fn bypasses_whitelist(&self, id: u128) -> bool {
         let id = horizon_protocol::crypto::uuid_string(id);
         self.whitelist_bypass
@@ -3446,7 +3452,7 @@ impl Game<'_> {
                 return;
             }
             let listed = |id: u128, name: &str| {
-                l.white.contains(&NameAndId {
+                l.listed_for_kick(&NameAndId {
                     id,
                     name: name.to_owned(),
                 })
@@ -4454,6 +4460,79 @@ mod tests {
         ] {
             assert!(parse_entities(bad).is_err(), "expected error for:\n{bad}");
         }
+    }
+
+    /// A bypass-prefix player is admitted at login and must not be kicked as
+    /// unlisted; a plain unlisted player is still both refused and kickable.
+    #[test]
+    fn a_bypass_player_is_not_kicked_as_unlisted() {
+        use super::{Lists, NameAndId};
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-kick-bypass-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let lists = Lists {
+            ops: super::OpList::new(dir.join("ops.json")),
+            white: super::WhiteList::new(dir.join("whitelist.json")),
+            bans: super::BanList::new(dir.join("banned-players.json")),
+            ip_bans: super::IpBanList::new(dir.join("banned-ips.json")),
+            use_whitelist: true,
+            enforce_whitelist: true,
+            op_level: 4,
+            player_idle_timeout: 0,
+            stop: false,
+            autosave: true,
+            whitelist_bypass: vec!["00000000-0000-0000-0000-000000000001".into()],
+        };
+        let bridge = NameAndId {
+            id: 1,
+            name: "Bridge".into(),
+        };
+        let plain = NameAndId {
+            id: 2,
+            name: "Plain".into(),
+        };
+        assert!(lists.whitelisted(&bridge), "login admits by bypass");
+        assert!(lists.listed_for_kick(&bridge), "the kick spares the same player");
+        assert!(!lists.whitelisted(&plain));
+        assert!(!lists.listed_for_kick(&plain));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The kick itself (not only its predicate): with enforce-whitelist on, a
+    /// bypass guest stays connected while an unlisted guest is kicked.
+    #[test]
+    #[ignore = "daily"]
+    fn enforce_whitelist_kick_spares_bypass_guests() {
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let dir = std::env::temp_dir().join(format!(
+                "horizon-kick-bypass-path-{}",
+                std::process::id()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            let lists = super::Lists {
+                ops: super::OpList::new(dir.join("ops.json")),
+                white: super::WhiteList::new(dir.join("whitelist.json")),
+                bans: super::BanList::new(dir.join("banned-players.json")),
+                ip_bans: super::IpBanList::new(dir.join("banned-ips.json")),
+                use_whitelist: true,
+                enforce_whitelist: true,
+                op_level: 4,
+                player_idle_timeout: 0,
+                stop: false,
+                autosave: true,
+                whitelist_bypass: vec![horizon_protocol::crypto::uuid_string(12)],
+            };
+            let lists = std::sync::Arc::new(std::sync::Mutex::new(lists));
+            game.kick_unlisted_players(&lists);
+            let guests = &game.lan.as_ref().unwrap().hub.guests;
+            let bypassed = guests.iter().find(|g| g.uuid == 12).unwrap();
+            let plain = guests.iter().find(|g| g.uuid == 13).unwrap();
+            assert!(!bypassed.disconnect_pending, "the bypass guest is spared");
+            assert!(plain.disconnect_pending, "the unlisted guest is kicked");
+            let _ = fs::remove_dir_all(&dir);
+        });
     }
 
     #[test]

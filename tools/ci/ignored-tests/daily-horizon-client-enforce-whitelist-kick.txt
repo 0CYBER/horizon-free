@@ -1,0 +1,3 @@
+# The enforce-whitelist kick spares whitelist-bypass guests (#23739): boots a game with
+# prepared resources and two guests, then runs the kick itself.
+horizon-client game::dedicated::tests::enforce_whitelist_kick_spares_bypass_guests lib daily resources
