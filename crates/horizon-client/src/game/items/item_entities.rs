@@ -835,12 +835,14 @@ impl Game<'_> {
         #[cfg(test)]
         crate::game::entity::taken_pass_tests::after_take(self);
         let mut picked_id = None;
-        if let Some(area) = bounds
-            && let Some(player) = self.player.as_mut()
-        {
-            let touching = touching_orbs(&orbs, area);
+        if let Some(area) = bounds {
+            let touching: Vec<usize> = touching_orbs(&orbs, area)
+                .into_iter()
+                .filter(|&i| !self.target_removed(&super::commands::Target::Orb(orbs[i].id)))
+                .collect();
             // Player.aiStep draws before ExperienceOrb.playerTouch checks the cooldown.
             if !touching.is_empty()
+                && let Some(player) = self.player.as_mut()
                 && let Ok(pick) = player.random.next_int_bound(touching.len() as i32)
                 && self.xp_delay == 0
             {

@@ -281,7 +281,7 @@ impl Game<'_> {
                 &mut orb.count,
                 &mut canceled,
             );
-            if canceled {
+            if canceled || self.target_removed(&crate::game::commands::Target::Orb(orb_id)) {
                 return false;
             }
             let Some(at) = self.orbs.iter().position(|o| o.id == orb_id) else {

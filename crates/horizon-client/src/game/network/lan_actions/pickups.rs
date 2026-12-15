@@ -333,7 +333,10 @@ impl Game<'_> {
             Some(vehicle) => own.union_bounds(vehicle).inflate(Vec3::new(1.0, 0.0, 1.0)),
             None => own.inflate(Vec3::new(1.0, 0.5, 1.0)),
         };
-        let touching = crate::game::item_entities::touching_orbs(&self.orbs, area);
+        let touching: Vec<usize> = crate::game::item_entities::touching_orbs(&self.orbs, area)
+            .into_iter()
+            .filter(|&i| !self.target_removed(&crate::game::commands::Target::Orb(self.orbs[i].id)))
+            .collect();
         if touching.is_empty() {
             return;
         }
@@ -409,13 +412,16 @@ impl Game<'_> {
                 game.native_pickup_xp(
                     player,
                     dimension,
-                    orb.id,
+                    orb_id,
                     &mut orb.value,
                     &mut orb.count,
                     &mut canceled,
                 );
             });
-            if called.is_none() || canceled {
+            if called.is_none()
+                || canceled
+                || self.target_removed(&crate::game::commands::Target::Orb(orb_id))
+            {
                 return false;
             }
             let Some(at_idx) = self.orbs.iter().position(|o| o.id == orb_id) else {
@@ -475,6 +481,10 @@ mod pickup_reach_tests;
 #[cfg(test)]
 #[path = "tests/orb_merge_contract_tests.rs"]
 mod orb_merge_contract_tests;
+
+#[cfg(test)]
+#[path = "tests/orb_pickup_recheck_tests.rs"]
+mod orb_pickup_recheck_tests;
 
 #[cfg(test)]
 #[path = "tests/arrow_column_tests.rs"]
