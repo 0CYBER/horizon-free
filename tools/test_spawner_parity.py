@@ -23,8 +23,8 @@ delays, counts, caps and ranges from the edge values up.
 
 finalizeSpawn runs with a fixed random in the oracle (nextInt(100) answers 99
 so spiders do not grow skeleton jockeys); its own outcomes are not compared.
-Entity types that are not mobs (Horizon creates only mobs from a spawner) are
-not in the corpus.
+Fixed cases cover non-mob spawn boxes, placement, exact-class caps and the
+difference between a refused attempt and a failed entity load.
 """
 import argparse
 import base64
@@ -196,9 +196,41 @@ def players(w, rng, spos):
         w.players.append(f'{x:.3f},{y:.3f},{z:.3f}/{mode}')
 
 
+def entity_cases():
+    # A fixed spot so the trace distinguishes retry (no draw), cap or
+    # failed load (delay), and success (yaw, events and delay).
+    def case(name, kind, *, data='', rules='', nearby=None, obstruction=None, count=1, cap=1):
+        w = natural.World(None)
+        w.players.append('0.5,64,3.5/survival')
+        w.block(box(0, 64, 0, 0, 64, 0), 'minecraft:spawner')
+        if obstruction:
+            w.block(box(*obstruction, *obstruction), 'minecraft:stone')
+        if nearby:
+            w.entities.append(f'minecraft:{nearby}/-2.5,64,0.5')
+        entity = f'{{id:"minecraft:{kind}",Pos:[2.5d,64.0d,0.5d]{data}}}'
+        snbt = (f'{{Delay:0s,MinSpawnDelay:30s,MaxSpawnDelay:60s,SpawnCount:{count}s,'
+                f'MaxNearbyEntities:{cap}s,SpawnData:{{entity:{entity}{rules}}}}}')
+        w.kv.update(seed=273, spos='0,64,0', snbt=base64.b64encode(snbt.encode()).decode())
+        return f'spawner/{name} mode=spawner {w.tokens()}'
+
+    yield case('boat', 'oak_boat', data=',NoGravity:1b', count=2, cap=3)
+    yield case('stand', 'armor_stand', data=',ShowArms:1b', count=4, cap=2)
+    yield case('primed', 'tnt', data=',fuse:31s', count=3, cap=1)
+    yield case('unknown', 'not_an_entity')
+    yield case('null_factory', 'player')
+    yield case('boat_width', 'oak_boat', obstruction=(3, 64, 0))
+    yield case('stand_height', 'armor_stand', obstruction=(2, 65, 0))
+    yield case('stand_rules', 'armor_stand', rules=',custom_spawn_rules:{block_light_limit:15}')
+    yield case('other_wood', 'oak_boat', nearby='birch_boat')
+    yield case('other_chest_wood', 'oak_chest_boat', nearby='birch_chest_boat')
+    yield case('different_class', 'oak_boat', nearby='oak_chest_boat')
+    yield case('raft_class', 'oak_boat', nearby='bamboo_raft')
+    yield case('existing_primed', 'tnt', nearby='tnt')
+
+
 def corpus():
     rng = random.Random(0x5350574E)
-    cases = []
+    cases = list(entity_cases())
     for k in range(6000):
         w, spos, mob, pool = room(rng)
         players(w, rng, spos)

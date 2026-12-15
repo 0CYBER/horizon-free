@@ -252,6 +252,11 @@ pub trait SpawnerLevel: NaturalLevel {
     fn entity_dimensions(&self, _id: &str) -> Option<[f32; 2]> {
         None
     }
+    /// `CollisionGetter.noCollision`: the spawn box must also miss solid
+    /// entities outside the natural spawning pass's mob lists.
+    fn no_spawner_collision(&self, bounds: Aabb) -> bool {
+        self.no_collision(bounds)
+    }
     /// Entities of the exact class of `id` whose box meets `bounds`.
     fn count_entities(&self, id: &str, bounds: Aabb) -> usize;
 }
@@ -510,17 +515,24 @@ impl SpawnerExt for Spawner {
                     [x, y, z]
                 }
             };
-            let kind = l.mob_type(&id);
-            let (species, width, height, category) = match kind {
+            let (species, width, height, category) = match l.mob_type(&id) {
                 Some((s, w, h, c)) => (Some(s), w, h, c),
-                // Entity types Horizon cannot create: a unit box, misc.
-                None => (None, 1.0, 1.0, Category::Misc),
+                None => {
+                    let [w, h] = l.entity_dimensions(&id).unwrap_or([1.0, 1.0]);
+                    // The dragon is stored outside the mob table.
+                    let category = if id == "minecraft:ender_dragon" {
+                        Category::Monster
+                    } else {
+                        Category::Misc
+                    };
+                    (None, w, h, category)
+                }
             };
             let spawn_box = match species {
                 Some(s) => spawn_selection::spawn_aabb(s, at[0], at[1], at[2], width, height),
                 None => spawn_selection::spawn_box(at[0], at[1], at[2], width, height),
             };
-            if !l.no_collision(spawn_box) {
+            if !l.no_spawner_collision(spawn_box) {
                 continue;
             }
             let block = [
@@ -535,16 +547,25 @@ impl SpawnerExt for Spawner {
                 if !SpawnData::valid_position(rules, l, block[0], block[1], block[2]) {
                     continue;
                 }
-            } else if let Some(s) = species
-                && !spawn_rules::check_spawn_rules(&id, s, l, Reason::Spawner, random, block)
-            {
-                continue;
+            } else {
+                // SpawnPlacements has no predicate for other entities, but
+                // the level's placement hook still hears that answer.
+                let allowed = match species {
+                    Some(s) => {
+                        spawn_rules::check_spawn_rules(&id, s, l, Reason::Spawner, random, block)
+                    }
+                    None => l.placement_check(&id, Reason::Spawner, block, true),
+                };
+                if !allowed {
+                    continue;
+                }
             }
-            // loadEntityRecursive: a type the game cannot create delays.
-            let Some(s) = species else {
+            // EntityTypes.PLAYER has a null factory: loadEntityRecursive
+            // fails before the nearby check and the yaw draw.
+            if id == "minecraft:player" {
                 self.delay(random, events);
                 return;
-            };
+            }
             let around = Aabb::new(
                 Vec3::new(f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2])),
                 Vec3::new(
@@ -563,28 +584,25 @@ impl SpawnerExt for Spawner {
                 return;
             }
             let yaw = random.next_float() * 360.0;
-            // The entity's own position (Entity.setPos, which a shulker snaps
-            // to its block) for its box and its block.
-            let placed = entity_position(s, at);
-            let own = [
-                placed[0].floor() as i32,
-                placed[1].floor() as i32,
-                placed[2].floor() as i32,
-            ];
-            let scale = cube_scale(&id, &data.entity);
-            let bounds = spawn_selection::spawn_box(
-                placed[0],
-                placed[1],
-                placed[2],
-                width * scale,
-                height * scale,
-            );
-            let pending = spawn_selection::Pending {
-                yaw,
-                fresh: data.unconfigured(),
-            };
-            let position_ok =
-                spawn_selection::position_ok(l, &id, Reason::Spawner, placed, pending, || {
+            let placed = species.map_or(at, |s| entity_position(s, at));
+            let finalize = species.is_some() && data.unconfigured();
+            if let Some(s) = species {
+                // Only a Mob checks its own position after loading (a
+                // shulker snapped to its block; a slime loaded its size).
+                let own = placed.map(|v| v.floor() as i32);
+                let scale = cube_scale(&id, &data.entity);
+                let bounds = spawn_selection::spawn_box(
+                    placed[0],
+                    placed[1],
+                    placed[2],
+                    width * scale,
+                    height * scale,
+                );
+                let pending = spawn_selection::Pending {
+                    yaw,
+                    fresh: finalize,
+                };
+                if !spawn_selection::position_ok(l, &id, Reason::Spawner, placed, pending, || {
                     (data.custom_spawn_rules.is_some()
                         || spawn_selection::mob_spawn_rules(s, l, own[0], own[1], own[2]))
                         && spawn_selection::spawn_obstruction(
@@ -596,27 +614,27 @@ impl SpawnerExt for Spawner {
                             own[1],
                             own[2],
                         )
-                });
-            if !position_ok {
-                continue;
+                }) {
+                    continue;
+                }
             }
             let request = SpawnerSpawn {
                 entity: &data.entity,
                 id: &id,
                 position: placed,
                 yaw,
-                finalize: data.unconfigured(),
-                equipment: data.equipment.as_ref(),
+                finalize,
+                equipment: data.equipment.as_ref().filter(|_| species.is_some()),
                 trial: false,
             };
             let Some(result) = spawn(l, random, &request) else {
                 self.delay(random, events);
                 return;
             };
-            added.push(result.bounds);
             events.push(SpawnerEvent::LevelEvent(2004));
             events.push(SpawnerEvent::EntityPlace(result.id, block));
             if result.mob {
+                added.push(result.bounds);
                 events.push(SpawnerEvent::SpawnAnim(result.id));
             }
             delay = true;

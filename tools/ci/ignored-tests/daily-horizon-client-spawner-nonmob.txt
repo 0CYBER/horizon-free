@@ -1,0 +1,7 @@
+horizon-client game::spawner::tests::boat_caps_share_woods_but_not_rafts_or_chest_boats lib daily resources
+horizon-client game::spawner::tests::stands_load_saved_data_and_count_earlier_attempts lib daily resources
+horizon-client game::spawner::tests::spawner_minecart_loads_primed_tnt_and_resets_its_delay lib daily resources
+horizon-client game::spawner::tests::unknown_type_delays_without_creating_an_entity lib daily resources
+horizon-client game::spawner::tests::a_dragon_outside_the_mob_table_loads_its_saved_health lib daily resources
+horizon-client game::spawner::tests::rejected_join_does_not_post_entity_place lib daily resources
+horizon-client game::spawner::tests::client_delay_runs_for_registered_entities_only lib daily resources

@@ -99,8 +99,8 @@ struct Shared<'a> {
     structures: &'a StructureSpawns,
     collision: &'a BlockCollisionRegistry<'a>,
     air: BlockStateId,
-    /// Every entity type id (`entity-types.json`).
-    entity_types: &'a HashSet<String>,
+    /// Registered dimensions, including types outside the mob table.
+    entity_types: &'a HashMap<String, [f32; 2]>,
 }
 struct World<'a> {
     border: horizon_core::geometry::border::BorderGeometry,
@@ -375,13 +375,29 @@ impl SpawnerLevel for World<'_> {
         self.spawners_work
     }
     fn entity_exists(&self, id: &str) -> bool {
-        self.s.types.types.contains_key(id) || self.s.entity_types.contains(id)
+        self.s.types.types.contains_key(id) || self.s.entity_types.contains_key(id)
+    }
+    fn entity_dimensions(&self, id: &str) -> Option<[f32; 2]> {
+        self.s.entity_types.get(id).copied()
+    }
+    fn no_spawner_collision(&self, bounds: Aabb) -> bool {
+        self.no_collision(bounds)
+            && !self.entities.borrow().iter().any(|(id, b)| {
+                (id.ends_with("_boat") || id.ends_with("_raft")) && b.intersects(bounds)
+            })
     }
     fn count_entities(&self, id: &str, bounds: Aabb) -> usize {
+        // Registered woods share Boat or ChestBoat, but not Raft or ChestRaft.
+        let same_class = |other: &str| {
+            other == id
+                || (id.ends_with("_boat")
+                    && other.ends_with("_boat")
+                    && id.ends_with("_chest_boat") == other.ends_with("_chest_boat"))
+        };
         self.entities
             .borrow()
             .iter()
-            .filter(|(k, b)| k == id && b.intersects(bounds))
+            .filter(|(k, b)| same_class(k) && b.intersects(bounds))
             .count()
     }
 }
@@ -552,17 +568,19 @@ pub fn main() -> horizon_client::Result<()> {
     ))?;
     let structures = StructureSpawns::load(root);
     let collision = collisions::load(root, registry)?;
-    let entity_types: HashSet<String> = fs::read(root.join("entity-types.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|v| {
-            v.as_object().map(|o| {
-                o.keys()
-                    .map(|k| horizon_client::command::args::normalize(k))
-                    .collect()
-            })
+    let registry_data: HashMap<String, Value> =
+        serde_json::from_slice(&fs::read(root.join("entity-types.json"))?)?;
+    let entity_types = registry_data
+        .into_iter()
+        .map(|(id, data)| {
+            let width = data["width"].as_f64().ok_or("missing entity width")?;
+            let height = data["height"].as_f64().ok_or("missing entity height")?;
+            Ok((
+                horizon_client::command::args::normalize(&id),
+                [width as f32, height as f32],
+            ))
         })
-        .unwrap_or_default();
+        .collect::<horizon_client::Result<HashMap<_, _>>>()?;
     let shared = Shared {
         facts: &facts,
         data: &data,
@@ -764,13 +782,14 @@ pub fn main() -> horizon_client::Result<()> {
                 case_entities
                     .iter()
                     .filter_map(|(id, p, _)| {
-                        let t = types.types.get(id)?;
-                        // Entity.setPos (a shulker sits at its block's centre).
-                        let p = horizon_client::mobs::spawner::entity_position(t.species, *p);
-                        Some((
-                            id.clone(),
-                            spawn_box(p[0], p[1], p[2], t.width as f32, t.height as f32),
-                        ))
+                        let (p, [w, h]) = match types.types.get(id) {
+                            Some(t) => (
+                                horizon_client::mobs::spawner::entity_position(t.species, *p),
+                                [t.width as f32, t.height as f32],
+                            ),
+                            None => (*p, *entity_types.get(id)?),
+                        };
+                        Some((id.clone(), spawn_box(p[0], p[1], p[2], w, h)))
                     })
                     .collect(),
             ),
@@ -947,9 +966,13 @@ fn spawner_case(
         let mut spawned = std::collections::VecDeque::new();
         let mut spawn =
             |l: &World, _: &mut LegacyRandom, r: &SpawnerSpawn| -> Option<SpawnerAdded> {
-                let t = l.s.types.types.get(r.id)?;
+                let mob = l.s.types.types.get(r.id);
+                let [w, h] = match mob {
+                    Some(t) => [t.width as f32, t.height as f32],
+                    None => l.entity_dimensions(r.id)?,
+                };
                 let [x, y, z] = r.position;
-                let bounds = spawn_box(x, y, z, t.width as f32, t.height as f32);
+                let bounds = spawn_box(x, y, z, w, h);
                 l.entities.borrow_mut().push((r.id.to_owned(), bounds));
                 spawned.push_back(format!(
                     "{tick} spawn {} {} {} {} {}",
@@ -970,7 +993,7 @@ fn spawner_case(
                 Some(SpawnerAdded {
                     id: spawned.len() as u32,
                     bounds,
-                    mob: true,
+                    mob: mob.is_some(),
                 })
             };
         spawner.server_tick(world, random, pos, &mut spawn, &mut events);
