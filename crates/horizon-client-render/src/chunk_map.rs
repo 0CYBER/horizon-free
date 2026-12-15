@@ -468,10 +468,15 @@ impl ChunkMap {
         );
         let key = self.canonical(key);
         self.touch(key);
-        let limits = chunk
-            .saved
-            .as_ref()
-            .map(|saved| {
+        // Collecting the limits scans every block-entity source; when the chunk already
+        // has none and no source carries a valid one, the result is the empty map it has.
+        let limits = match &chunk.saved {
+            Some(saved)
+                if !chunk.container_stack_limits.is_empty()
+                    || saved.block_entity_sources.iter().any(|(_, tag)| {
+                        matches!(tag.get("horizon:stack_limit"), Some(horizon_core::nbt::Tag::Int(n)) if (1..=99).contains(n))
+                    }) =>
+            {
                 saved
                     .block_entity_sources
                     .iter()
@@ -482,8 +487,9 @@ impl ChunkMap {
                         _ => None,
                     })
                     .collect()
-            })
-            .unwrap_or_default();
+            }
+            _ => Default::default(),
+        };
         if chunk.container_stack_limits != limits {
             Arc::make_mut(&mut chunk).container_stack_limits = limits;
         }
@@ -495,7 +501,7 @@ impl ChunkMap {
         }
         if chunk.fresh {
             self.fresh.insert(key);
-        } else {
+        } else if !self.fresh.is_empty() {
             self.fresh.remove(&key);
         }
         let cached = Arc::clone(&chunk);
