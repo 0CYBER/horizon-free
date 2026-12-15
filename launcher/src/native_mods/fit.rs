@@ -653,6 +653,63 @@ pub fn refusal(name: &str, verdict: &Verdict, build: &str) -> String {
     )
 }
 
+/// [`refusal`] for several mods that don't fit: one headline and one way on
+/// for the group instead of a paragraph per mod (#24312). Every verdict
+/// must be [`Verdict::DoesNotFit`]; the caller checks.
+pub fn refusal_grouped(mods: &[(String, Verdict)], build: &str) -> String {
+    let named = list(mods.iter().map(|(name, verdict)| match verdict {
+        Verdict::DoesNotFit { made_for, .. } => {
+            format!("{name} ({})", sdk_cache::known_name(made_for))
+        }
+        _ => name.clone(),
+    }));
+    // Every mod made for the same newer build: the way on is updating the
+    // instance, not asking authors (#24312).
+    let newer: Option<&str> = match mods.first() {
+        Some((_, Verdict::DoesNotFit { made_for, age: Age::Newer, .. }))
+            if mods.iter().all(|(_, verdict)| {
+                matches!(verdict, Verdict::DoesNotFit { made_for: other, age: Age::Newer, .. } if other == made_for)
+            }) =>
+        {
+            Some(made_for.as_str())
+        }
+        _ => None,
+    };
+    let (body, tail) = match newer {
+        Some(made_for) => (
+            trf(
+                "{mods} were made for {made_for}, which is newer than {build}. Details are in the build log.",
+                &[
+                    ("mods", &named),
+                    ("made_for", &sdk_cache::known_name(made_for)),
+                    ("build", build),
+                ],
+            ),
+            format!(
+                "{} {}",
+                tr("The game will be built without them; they stay installed."),
+                update_direction(made_for),
+            ),
+        ),
+        None => (
+            trf(
+                "{mods} haven't been updated for this version. Details are in the build log.",
+                &[("mods", &named)],
+            ),
+            tr("The game will be built without them; they stay installed. Ask their authors for an update made for this game.").to_string(),
+        ),
+    };
+    format!(
+        "{}\n{}\n{}",
+        trf(
+            "{count} mods aren't compatible with {build}.",
+            &[("count", &mods.len().to_string()), ("build", build)],
+        ),
+        body,
+        tail,
+    )
+}
+
 /// The message after a mod judged to fit didn't compile.
 pub fn did_not_build(name: &str) -> String {
     trf(
