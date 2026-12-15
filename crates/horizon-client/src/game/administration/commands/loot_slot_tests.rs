@@ -455,6 +455,30 @@ fn loot_replace_uses_live_world_pack_tables() {
 
 #[test]
 #[ignore = "daily"]
+fn loot_replace_entity_skips_a_missing_slot() {
+    with_game(|game| {
+        assert!(game.run_command("summon minecraft:pig 8.5 200 8.5 {NoAI:1b}"));
+        let (ok, feedback) = run(
+            game,
+            "loot replace entity @e[type=minecraft:pig,limit=1] container.1 fish minecraft:entities/pig 0 0 0 mainhand",
+        );
+        assert!(ok, "{feedback}");
+        assert!(
+            feedback.contains("commands.drop.success.multiple") && feedback.contains("[0]"),
+            "{feedback}"
+        );
+        assert!(game.run_command("setblock 12 200 4 chest"));
+        let (ok, feedback) = run(
+            game,
+            "loot replace block 12 200 4 container.99 loot minecraft:entities/pig",
+        );
+        assert!(!ok, "{feedback}");
+        assert!(feedback.contains("container.99"), "{feedback}");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn loot_mine_air_names_the_block_not_its_id() {
     with_game(|game| {
         assert!(game.run_command("setblock 12 200 4 chest"));

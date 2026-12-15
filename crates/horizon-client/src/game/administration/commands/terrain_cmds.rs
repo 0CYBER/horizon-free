@@ -675,8 +675,13 @@ impl Game<'_> {
                     _ => (None, 0),
                 };
                 let first = self.slots_named(&o, &slot_name);
-                if first.is_empty() {
-                    if let Owner::Block(p) = &o {
+                // LootCommand.setSlots (entity): a missing slot is skipped
+                // per item, never an error. blockReplace: not-a-container,
+                // or inapplicable slot when the start is past the end.
+                if first.is_empty()
+                    && let Owner::Block(p) = &o
+                {
+                    if self.block_container_size(*p).is_none() {
                         return Err(err(
                             "commands.item.target.not_a_container",
                             &[&p[0], &p[1], &p[2]],

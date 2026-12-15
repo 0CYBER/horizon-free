@@ -569,7 +569,7 @@ impl Game<'_> {
         };
         self.block_can_place(*p, *i, stack.unwrap_or(&air))
     }
-    fn block_container_size(&self, p: [i32; 3]) -> Option<usize> {
+    pub(super) fn block_container_size(&self, p: [i32; 3]) -> Option<usize> {
         // A decorated pot is a one-slot ContainerSingleItem kept in its
         // saved tag, outside world.block_entities.
         if self.pot_data(p).is_some() {
