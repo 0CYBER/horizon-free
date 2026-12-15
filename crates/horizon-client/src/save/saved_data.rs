@@ -44,10 +44,7 @@ pub(super) fn read_saved_data(world: &Path, name: &str) -> Option<Tag> {
 /// propagated, so one unwritable file does not abort the rest of the save.
 pub(super) fn write_saved_data(world: &Path, name: &str, data: Tag) {
     let path = saved_data_path(world, name);
-    if let Err(error) = write_dat(
-        &path,
-        Tag::compound([("data", data), ("DataVersion", Tag::Int(DATA_VERSION))]),
-    ) {
+    if let Err(error) = write_saved_data_checked(world, name, data) {
         log::warn!(
             "Horizon: could not save data to {}: {error}",
             path.file_name().map_or_else(
@@ -56,6 +53,14 @@ pub(super) fn write_saved_data(world: &Path, name: &str, data: Tag) {
             )
         );
     }
+}
+/// The fallible form of [`write_saved_data`], for callers that must not report
+/// success when the file was not written.
+pub(super) fn write_saved_data_checked(world: &Path, name: &str, data: Tag) -> crate::Result<()> {
+    write_dat(
+        &saved_data_path(world, name),
+        Tag::compound([("data", data), ("DataVersion", Tag::Int(DATA_VERSION))]),
+    )
 }
 
 #[cfg(test)]
@@ -85,5 +90,16 @@ mod tests {
         std::fs::write(dir.path().join("data"), b"not a directory").unwrap();
         write_saved_data(dir.path(), "weather", Tag::compound([("x", Tag::Int(0))]));
         assert!(!dir.path().join("data/minecraft/weather.dat").exists());
+    }
+
+    /// The checked form reports the same unwritable target as an error.
+    #[test]
+    fn an_unwritable_checked_write_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("data"), b"not a directory").unwrap();
+        assert!(
+            write_saved_data_checked(dir.path(), "weather", Tag::compound([("x", Tag::Int(0))]))
+                .is_err()
+        );
     }
 }

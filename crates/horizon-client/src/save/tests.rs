@@ -363,6 +363,84 @@ fn a_dat_file_past_the_cap_is_refused_unread() {
 }
 
 #[test]
+fn initial_spawn_search_centers_are_signed_and_scoped_to_each_world() {
+    use super::*;
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    write_world_gen_settings(&first, 8675309, WorldGen::default()).unwrap();
+    write_world_gen_settings(&second, 8675309, WorldGen::default()).unwrap();
+
+    set_initial_spawn_search_center(&first, Some([2298, -6656])).unwrap();
+    set_initial_spawn_search_center(&second, Some([-91, 347])).unwrap();
+    assert_eq!(initial_spawn_search_center(&first), Some([2298, -6656]));
+    assert_eq!(initial_spawn_search_center(&second), Some([-91, 347]));
+
+    // Old worlds and worlds without the optional key keep the default.
+    let old = root.path().join("old");
+    write_world_gen_settings(&old, -9223372036854775767, WorldGen::default()).unwrap();
+    assert_eq!(initial_spawn_search_center(&old), None);
+    set_initial_spawn_search_center(&first, None).unwrap();
+    assert_eq!(initial_spawn_search_center(&first), None);
+
+    // The widest center the ±5-chunk search can test is accepted, and one
+    // block past it is refused by the setter and ignored by the getter.
+    set_initial_spawn_search_center(&first, Some([2147483551, -2147483568])).unwrap();
+    assert_eq!(
+        initial_spawn_search_center(&first),
+        Some([2147483551, -2147483568])
+    );
+    assert!(set_initial_spawn_search_center(&first, Some([2147483552, 0])).is_err());
+    assert!(set_initial_spawn_search_center(&first, Some([-2147483569, 0])).is_err());
+    assert!(set_initial_spawn_search_center(&first, Some([i32::MAX, 0])).is_err());
+    assert_eq!(
+        initial_spawn_search_center(&first),
+        Some([2147483551, -2147483568])
+    );
+
+    // Hand-edited malformed or out-of-bounds values read as no center.
+    let mut settings = world_gen_settings(&first).unwrap();
+    for bad in [
+        Tag::IntArray(vec![i32::MAX, 0]),
+        Tag::IntArray(vec![1]),
+        Tag::IntArray(vec![1, 2, 3]),
+        Tag::Int(7),
+    ] {
+        let Tag::Compound(map) = &mut settings else {
+            panic!("settings are a compound");
+        };
+        map.insert("horizon:initial_spawn_search_center".into(), bad);
+        write_saved_data(&first, "world_gen_settings", settings.clone());
+        assert_eq!(initial_spawn_search_center(&first), None);
+    }
+}
+
+#[test]
+fn setting_a_spawn_center_in_a_pre_4772_world_is_an_error() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path().join("legacy");
+    write_world_gen_settings(&world, 7, WorldGen::default()).unwrap();
+    let settings = world_gen_settings(&world).unwrap();
+    // 26.3 layout moved back to the old one: settings in level.dat, no saved data file.
+    fs::remove_file(saved_data_path(&world, "world_gen_settings")).unwrap();
+    write_dat(
+        &world.join("level.dat"),
+        Tag::compound([(
+            "Data",
+            Tag::compound([
+                ("DataVersion", Tag::Int(4700)),
+                ("WorldGenSettings", settings),
+            ]),
+        )]),
+    )
+    .unwrap();
+    assert!(set_initial_spawn_search_center(&world, Some([16, 16])).is_err());
+    assert_eq!(initial_spawn_search_center(&world), None);
+    assert!(!saved_data_path(&world, "world_gen_settings").exists());
+}
+
+#[test]
 fn transient_mod_tickets_hold_chunks_without_reopening_them_on_restart() {
     use super::*;
     let root = tempfile::tempdir().unwrap();

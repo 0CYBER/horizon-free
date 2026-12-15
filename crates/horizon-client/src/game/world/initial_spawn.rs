@@ -94,6 +94,29 @@ fn preset_spawn_chunk(
         .then(|| BlockPos::new(x, 0, z).chunk())
 }
 
+/// The Horizon-only initial spawn search center of `horizon-extras` builds:
+/// its chunk, when the saved center is inside the world border. Without the
+/// feature there is no center, so a plain build keeps the vanilla origin.
+#[cfg(feature = "horizon-extras")]
+fn extras_spawn_chunk(
+    settings: &Tag,
+    border: &horizon_client::worldborder::WorldBorder,
+) -> Option<ChunkPos> {
+    let [x, z] = horizon_client::save::initial_spawn_search_center_in(settings)?;
+    border
+        .contains(f64::from(x) + 0.5, f64::from(z) + 0.5)
+        .then(|| BlockPos::new(x, 0, z).chunk())
+}
+
+/// The plain-build counterpart of `extras_spawn_chunk`: never a center.
+#[cfg(not(feature = "horizon-extras"))]
+fn extras_spawn_chunk(
+    _settings: &Tag,
+    _border: &horizon_client::worldborder::WorldBorder,
+) -> Option<ChunkPos> {
+    None
+}
+
 impl Game<'_> {
     fn spawn_columns(&self) -> Columns<'_, '_> {
         Columns {
@@ -113,14 +136,26 @@ impl Game<'_> {
             .world_gen_settings
             .clone()
             .or_else(|| horizon_client::save::world_gen_settings(&self.world_root));
-        if let Some(flat) = settings.as_ref().and_then(|s| {
+        let flat = settings.as_ref().and_then(|s| {
             horizon_client::flatgen::FlatTerrain::from_settings(
                 s,
                 self.pack.assets.registry,
                 world_biomes!(self),
                 self.level_shapes.overworld,
             )
-        }) {
+        });
+        // The Horizon-only center (behind `horizon-extras`) moves only the
+        // origin chunk; it takes precedence over the flat and preset
+        // origins, but a flat world's spawn height is preserved. Without
+        // the feature the key is ignored, exactly as absent.
+        if let Some(chunk) = settings
+            .as_ref()
+            .and_then(|s| extras_spawn_chunk(s, &self.border))
+        {
+            let height = flat.as_ref().map_or(64, |flat| flat.spawn_height());
+            return Ok(((chunk.x, chunk.z), height));
+        }
+        if let Some(flat) = flat {
             return Ok(((0, 0), flat.spawn_height()));
         }
         if self.options.test_terrain {
