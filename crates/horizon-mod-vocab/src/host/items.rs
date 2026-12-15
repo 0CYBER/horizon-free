@@ -96,6 +96,23 @@ pub trait ItemsHost {
     #[access(WorldOnly)]
     fn jukebox_song(&self, stack: &ItemStack) -> Option<JukeboxSongInfo>;
     /// Side: both.
+    /// Encodes an optional [`ItemStack`] as vanilla JSON matching `ItemStack.OPTIONAL_CODEC`
+    /// over `JsonOps`: `None` encodes as `{}`; a non-empty stack writes `"id"`, `"count"`
+    /// (`1..=99`), and `"components"` when non-empty (with `"!id": {}` for explicit removals,
+    /// eliding prototype defaults and transient components). Returns [`ItemJsonError`] when
+    /// unavailable or when the stack cannot be represented by the codec.
+    #[access(WorldOnly)]
+    fn item_to_json(&self, stack: Option<&ItemStack>) -> Result<String, ItemJsonError>;
+    /// Side: both.
+    /// Decodes an optional [`ItemStack`] from vanilla JSON matching `ItemStack.OPTIONAL_CODEC`
+    /// over `JsonOps`: `{}` decodes as `Ok(None)`; a non-empty object requires `"id"` (a valid
+    /// non-air registered item identifier, bare names defaulting to `minecraft:`), optional
+    /// `"count"` (`1..=99`, defaulting to 1; JSON `null` treated as absent), and optional
+    /// `"components"` (with `"!id": {}` for removals). Returns [`ItemJsonError`] naming the
+    /// failing field on decode or validation failure.
+    #[access(WorldOnly)]
+    fn item_from_json(&self, json: &str) -> Result<Option<ItemStack>, ItemJsonError>;
+    /// Side: both.
     /// `ItemStack.getHoverName()` as a text component, in vanilla order: the custom name as
     /// written, else a written book's non-blank title, else the item's own name (potion or
     /// tipped-arrow contents, a shield's base colour, a lodestone compass, a player head's

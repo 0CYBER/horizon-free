@@ -1,0 +1,2 @@
+horizon-client game::native_give_stack_tests::item_json_roundtrips_plain_component_and_empty_stacks lib daily resources
+horizon-client game::native_give_stack_tests::item_json_decode_errors_name_the_failing_field lib daily resources

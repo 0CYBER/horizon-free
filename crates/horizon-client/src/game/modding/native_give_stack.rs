@@ -66,4 +66,54 @@ impl Game<'_> {
         let stack = horizon_items::item_nbt::item_from_nbt(&tag)?;
         self.items().get(&stack.item).is_some().then_some(stack)
     }
+
+    /// Encode an optional stack as vanilla `ItemStack.OPTIONAL_CODEC` JSON over `JsonOps`.
+    pub(super) fn item_to_json(
+        &self,
+        stack: Option<&ItemStack>,
+    ) -> Result<String, mod_api::ItemJsonError> {
+        if self.player.is_none() && self.options.execution_role.is_client() {
+            return Err(mod_api::ItemJsonError::Unavailable);
+        }
+        horizon_items::item_nbt::item_to_json_with(stack, Some(self.items()))
+            .map_err(map_item_json_error)
+    }
+
+    /// Decode an optional stack from vanilla `ItemStack.OPTIONAL_CODEC` JSON over `JsonOps`,
+    /// validating item and component registrations against the active registries.
+    pub(super) fn item_from_json(
+        &self,
+        json: &str,
+    ) -> Result<Option<ItemStack>, mod_api::ItemJsonError> {
+        if self.player.is_none() && self.options.execution_role.is_client() {
+            return Err(mod_api::ItemJsonError::Unavailable);
+        }
+        let items = self.items();
+        let ui_persistent = &self.ui.registries.persistent_components;
+        let item_persistent = &items.component_registry.persistent_components;
+        let has_registry = !ui_persistent.is_empty() || !item_persistent.is_empty();
+        horizon_items::item_nbt::item_from_json_with(json, Some(items), |id| {
+            if !has_registry {
+                return true;
+            }
+            ui_persistent.iter().any(|entry| entry == id)
+                || item_persistent.iter().any(|entry| entry == id)
+                || horizon_protocol::item::custom::entries().any(|(_, name)| name == id)
+        })
+        .map_err(map_item_json_error)
+    }
+}
+
+fn map_item_json_error(err: horizon_items::item_nbt::ItemJsonCodecError) -> mod_api::ItemJsonError {
+    match err {
+        horizon_items::item_nbt::ItemJsonCodecError::InvalidJson { reason } => {
+            mod_api::ItemJsonError::InvalidJson { reason }
+        }
+        horizon_items::item_nbt::ItemJsonCodecError::InvalidField { field, reason } => {
+            mod_api::ItemJsonError::InvalidField { field, reason }
+        }
+        horizon_items::item_nbt::ItemJsonCodecError::InvalidValue { reason } => {
+            mod_api::ItemJsonError::InvalidValue { reason }
+        }
+    }
 }

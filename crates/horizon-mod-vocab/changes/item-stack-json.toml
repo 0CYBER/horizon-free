@@ -1,0 +1,8 @@
+ids = [
+    "method:prelude::ItemsHost::item_to_json",
+    "method:prelude::ItemsHost::item_from_json",
+    "type:item::item_stack::ItemJsonError",
+    "handle:item::item_stack::ItemJsonError::field",
+]
+why = "Mods had no shared JSON encode/decode codec matching vanilla's `ItemStack.OPTIONAL_CODEC` over `JsonOps`. `ItemsHost::item_to_json` and `ItemsHost::item_from_json` (available on both sides through `Host`) encode and decode optional `ItemStack` values with prototype-default elision, strict `JsonOps` typing, and field-naming `ItemJsonError` diagnostics."
+migrate = "Additive; no existing callers are affected. Mods that previously used one-way recipe result JSON parsing can use `host.item_to_json` and `host.item_from_json` for round-trip stack serialization."

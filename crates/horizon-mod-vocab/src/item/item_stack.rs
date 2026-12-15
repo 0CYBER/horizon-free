@@ -171,6 +171,90 @@ impl crate::NoBackend for StackWriteError {
     }
 }
 
+/// Why encoding or decoding an [`ItemStack`] as vanilla JSON failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum ItemJsonError {
+    /// No active world or item registry is available for this operation.
+    Unavailable,
+    /// The input text is not syntactically valid JSON (or exceeds the codec's size/depth bound).
+    InvalidJson {
+        /// Diagnostic reason for the JSON syntax failure.
+        reason: String,
+    },
+    /// A specific JSON field failed decoding or validation.
+    InvalidField {
+        /// Failing field path (for example `"id"`, `"count"`, or `"components.minecraft:damage"`).
+        field: String,
+        /// Diagnostic reason for the field failure.
+        reason: String,
+    },
+    /// The JSON value or stack is invalid outside a single named field.
+    InvalidValue {
+        /// Diagnostic reason for the failure.
+        reason: String,
+    },
+}
+
+impl ItemJsonError {
+    /// The failing field path when this error points to a specific field.
+    pub fn field(&self) -> Option<&str> {
+        match self {
+            Self::InvalidField { field, .. } => Some(field.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for ItemJsonError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable => f.write_str("item JSON codec is unavailable outside a world"),
+            Self::InvalidJson { reason } => write!(f, "invalid JSON: {reason}"),
+            Self::InvalidField { field, reason } => {
+                write!(f, "invalid field '{field}': {reason}")
+            }
+            Self::InvalidValue { reason } => write!(f, "invalid value: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for ItemJsonError {}
+
+impl crate::NoBackend for ItemJsonError {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+
+impl From<StackWriteError> for ItemJsonError {
+    fn from(error: StackWriteError) -> Self {
+        match error {
+            StackWriteError::Unavailable => Self::Unavailable,
+            StackWriteError::UnknownItem => Self::InvalidField {
+                field: "id".to_owned(),
+                reason: "unknown item".to_owned(),
+            },
+            StackWriteError::CountExceeded { maximum } => Self::InvalidField {
+                field: "count".to_owned(),
+                reason: format!("count exceeds maximum {maximum}"),
+            },
+            StackWriteError::DamageExceeded { maximum } => Self::InvalidField {
+                field: "components.minecraft:damage".to_owned(),
+                reason: format!("damage exceeds maximum {maximum}"),
+            },
+            StackWriteError::InvalidComponents { reason } => Self::InvalidField {
+                field: "components".to_owned(),
+                reason: reason.to_string(),
+            },
+            other => Self::InvalidValue {
+                reason: format!("{other:?}"),
+            },
+        }
+    }
+}
+
 /// The two nonempty portions of a consuming split. Either portion can be absent.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
