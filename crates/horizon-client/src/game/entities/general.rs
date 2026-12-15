@@ -37,6 +37,10 @@ pub struct GeneralEntityRecord {
     pub rotation: [f32; 2],
     /// The entity's UUID, the identity a reload continues.
     pub uuid: [i32; 4],
+    /// The entity's custom name (`CustomName`), if set.
+    pub custom_name: Option<horizon_client::text::Text>,
+    /// Whether the entity's custom name shows at any distance (`CustomNameVisible`).
+    pub custom_name_visible: bool,
     /// The type envelope: which registered type owns the payload, at which
     /// schema version, with which bounded payload bytes.
     pub envelope: GeneralTypeEnvelope,
@@ -213,6 +217,10 @@ mod format {
     pub const ROTATION: &str = "Rotation";
     /// `UUID`: four ints.
     pub const UUID: &str = "UUID";
+    /// `CustomName`: optional text component.
+    pub const CUSTOM_NAME: &str = "CustomName";
+    /// `CustomNameVisible`: boolean byte, written only when true.
+    pub const CUSTOM_NAME_VISIBLE: &str = "CustomNameVisible";
     /// The payload's schema version, a short.
     pub const PAYLOAD_VERSION: &str = "PayloadVersion";
     /// The payload bytes, a byte array.
@@ -276,6 +284,15 @@ impl GeneralEntityRecord {
             ),
         );
         map.insert(format::UUID.into(), Tag::IntArray(self.uuid.to_vec()));
+        if let Some(name) = &self.custom_name {
+            map.insert(
+                format::CUSTOM_NAME.into(),
+                horizon_client::scoreboard::json_to_tag(&name.component()),
+            );
+        }
+        if self.custom_name_visible {
+            map.insert(format::CUSTOM_NAME_VISIBLE.into(), Tag::Byte(1));
+        }
         map.insert(
             format::PAYLOAD_VERSION.into(),
             Tag::Short(i16::from_ne_bytes(
@@ -338,6 +355,23 @@ fn data_nesting(tag: &Tag, passengers_key: &horizon_core::nbt::JavaString) -> u3
         }
         _ => 1,
     }
+}
+
+/// Whether a `CustomName` tag is shallow enough that the record carrying it
+/// still loads back: the record root adds one nesting level over its deepest
+/// value, so the name itself must nest no deeper than
+/// [`limits::MAX_NESTING`] minus one. A name past that would save and then
+/// make the whole record refuse to load (and the entity vanish on reload),
+/// so the setter refuses it instead.
+pub(crate) fn custom_name_loadable(tag: &Tag) -> bool {
+    fn deepest(tag: &Tag) -> u32 {
+        match tag {
+            Tag::Compound(map) => 1 + map.values().map(deepest).max().unwrap_or(0),
+            Tag::List(values) => 1 + values.iter().map(deepest).max().unwrap_or(0),
+            _ => 1,
+        }
+    }
+    deepest(tag) < limits::MAX_NESTING
 }
 
 /// The encoded NBT size of a tag, as its writer emits it (name payloads
@@ -418,6 +452,10 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
             });
         }
     };
+    let custom_name = tag
+        .get(format::CUSTOM_NAME)
+        .map(horizon_client::entity_nbt::name_text);
+    let custom_name_visible = horizon_client::entity_nbt::flag(tag, format::CUSTOM_NAME_VISIBLE);
     let payload_version = match tag.get(format::PAYLOAD_VERSION) {
         None => 0,
         Some(Tag::Short(version)) => u16::from_ne_bytes(version.to_ne_bytes()),
@@ -465,6 +503,8 @@ fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordE
         velocity,
         rotation,
         uuid,
+        custom_name,
+        custom_name_visible,
         envelope: GeneralTypeEnvelope {
             type_key: type_key.to_string_lossy(),
             payload_version,
@@ -628,6 +668,10 @@ pub struct GeneralRow {
     pub payload_version: u16,
     /// The record's payload bytes, held as loaded and written back unchanged.
     pub payload_bytes: Vec<u8>,
+    /// The entity's custom name (`Entity.DATA_CUSTOM_NAME`), if set.
+    pub custom_name: Option<horizon_client::text::Text>,
+    /// Whether the entity's custom name shows at any distance (`Entity.DATA_CUSTOM_NAME_VISIBLE`).
+    pub custom_name_visible: bool,
     /// The row whose vehicle this one rides (`None` for a root): a rider
     /// saves inside its root's record, never as its own.
     pub mount: Option<u32>,
@@ -759,6 +803,8 @@ impl Game<'_> {
             velocity: [row.velocity.x, row.velocity.y, row.velocity.z],
             rotation: row.rotation,
             uuid: row.uuid,
+            custom_name: row.custom_name.clone(),
+            custom_name_visible: row.custom_name_visible,
             envelope: GeneralTypeEnvelope {
                 type_key: general_type_catalog().key(row.type_slot).to_owned(),
                 payload_version: row.payload_version,
@@ -1057,6 +1103,8 @@ impl Game<'_> {
             fall_distance: 0.0,
             payload_version: catalog.payload_version(slot),
             payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
             mount: None,
             attachment_lifetime: Default::default(),
             base: Default::default(),
@@ -1100,6 +1148,8 @@ impl Game<'_> {
             fall_distance: 0.0,
             payload_version: record.envelope.payload_version,
             payload_bytes: record.envelope.payload_bytes,
+            custom_name: record.custom_name,
+            custom_name_visible: record.custom_name_visible,
             mount,
             attachment_lifetime: Default::default(),
             base: record.base,
@@ -1272,6 +1322,8 @@ mod tests {
             velocity: [0.0, 0.0, 0.0],
             rotation: [0.0, 0.0],
             uuid,
+            custom_name: None,
+            custom_name_visible: false,
             envelope: GeneralTypeEnvelope {
                 type_key: type_key.to_owned(),
                 payload_version: 1,
@@ -1537,6 +1589,8 @@ mod tests {
             fall_distance: 0.0,
             payload_version: 1,
             payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
             mount: None,
             attachment_lifetime: Default::default(),
             base: Default::default(),
@@ -1686,6 +1740,27 @@ mod tests {
         );
     }
 
+    /// A custom name the record can carry loads back with it: the name tag
+    /// itself may nest to one below the bound (the record root is the last
+    /// level), and past that the setter refuses it rather than saving a
+    /// record its own loader rejects.
+    #[test]
+    fn custom_name_loadable_stops_at_the_record_bound() {
+        let nested = |levels: u32| {
+            let mut tag = Tag::String("x".into());
+            for _ in 0..levels {
+                let mut next = Tag::Compound(Default::default());
+                if let Tag::Compound(map) = &mut next {
+                    map.insert("extra".into(), tag);
+                }
+                tag = next;
+            }
+            tag
+        };
+        assert!(custom_name_loadable(&nested(limits::MAX_NESTING - 2)));
+        assert!(!custom_name_loadable(&nested(limits::MAX_NESTING - 1)));
+    }
+
     /// A field of the wrong shape refuses the whole record as a malformed
     /// envelope, naming the field: no defaulting, no partial read.
     #[test]
@@ -1785,6 +1860,23 @@ mod tests {
             1,
             "one payload byte must add one encoded byte"
         );
+    }
+
+    #[test]
+    fn record_round_trips_custom_name_and_visibility() {
+        let mut named = record([1, 2, 3, 4], "mymod:robot");
+        named.custom_name = Some(horizon_client::text::Text::colored("Gizmo", 0x55FF55));
+        named.custom_name_visible = true;
+        let tag = named.to_tag();
+        assert!(tag.get(format::CUSTOM_NAME).is_some());
+        assert_eq!(tag.get(format::CUSTOM_NAME_VISIBLE), Some(&Tag::Byte(1)));
+        assert_eq!(record_from_compound(&tag), Ok(named));
+
+        let unnamed = record([5, 6, 7, 8], "mymod:robot");
+        let plain_tag = unnamed.to_tag();
+        assert!(plain_tag.get(format::CUSTOM_NAME).is_none());
+        assert!(plain_tag.get(format::CUSTOM_NAME_VISIBLE).is_none());
+        assert_eq!(record_from_compound(&plain_tag), Ok(unnamed));
     }
 
     #[test]

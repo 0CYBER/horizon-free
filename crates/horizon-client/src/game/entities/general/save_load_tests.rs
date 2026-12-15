@@ -58,6 +58,8 @@ fn record_tag(type_key: &str, uuid: [i32; 4], payload: &[u8], riders: Vec<Tag>) 
         velocity: [0.0; 3],
         rotation: [0.0, 90.0],
         uuid,
+        custom_name: None,
+        custom_name_visible: false,
         envelope: GeneralTypeEnvelope {
             type_key: type_key.to_owned(),
             payload_version: 3,
@@ -648,5 +650,296 @@ fn no_save_rider_is_omitted_from_saved_tree() {
             saved[0].get(format::UUID),
             Some(&Tag::IntArray(vec![1, 2, 3, 4]))
         );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn general_entity_custom_name_and_visibility_save_reload_and_sync() {
+    use crate::game::api_values::TryIntoApi;
+    use horizon_client::lan::entity::States;
+    use horizon_client::text::Text;
+    use horizon_protocol::entity_data::{Value, serializer};
+
+    with_types(|game| {
+        // The fixture scopes Registration (for the type declarations); the
+        // entity name API face is runtime-only, so checks run in World.
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let named_uuid = [11, 22, 33, 44];
+        let unnamed_uuid = [55, 66, 77, 88];
+        game.load_listed(
+            "mymod:robot",
+            None,
+            None,
+            record_tag("mymod:robot", named_uuid, b"n", Vec::new()),
+        )
+        .unwrap();
+        game.load_listed(
+            "mymod:robot",
+            None,
+            None,
+            record_tag("mymod:robot", unnamed_uuid, b"u", Vec::new()),
+        )
+        .unwrap();
+
+        let named_id = game
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .find(|r| r.uuid == named_uuid)
+            .unwrap()
+            .id;
+        let unnamed_id = game
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .find(|r| r.uuid == unnamed_uuid)
+            .unwrap()
+            .id;
+        let named = game.entity(named_id).unwrap();
+        let unnamed = game.entity(unnamed_id).unwrap();
+
+        assert_eq!(named.custom_name_visible(game), Some(false));
+        assert_eq!(unnamed.custom_name_visible(game), Some(false));
+
+        let styled = Text::colored("Clank", 0xFFAA00);
+        assert!(
+            named
+                .set_custom_name(game, Some(styled.clone().try_into_api().unwrap()))
+                .unwrap()
+        );
+        assert!(named.set_custom_name_visible(game, true));
+        assert_eq!(named.name(game).as_deref(), Some("Clank"));
+        assert_eq!(named.custom_name_visible(game), Some(true));
+        assert_eq!(unnamed.custom_name_visible(game), Some(false));
+
+        // Save both entities and verify NBT fields.
+        let saved = saved_chunk(game, (0, 0));
+        assert_eq!(saved.len(), 2);
+        let named_tag = saved
+            .iter()
+            .find(|t| t.get(format::UUID) == Some(&Tag::IntArray(named_uuid.to_vec())))
+            .unwrap()
+            .clone();
+        let unnamed_tag = saved
+            .iter()
+            .find(|t| t.get(format::UUID) == Some(&Tag::IntArray(unnamed_uuid.to_vec())))
+            .unwrap()
+            .clone();
+        assert!(named_tag.get(format::CUSTOM_NAME).is_some());
+        assert_eq!(
+            named_tag.get(format::CUSTOM_NAME_VISIBLE),
+            Some(&Tag::Byte(1))
+        );
+        assert!(unnamed_tag.get(format::CUSTOM_NAME).is_none());
+        assert!(unnamed_tag.get(format::CUSTOM_NAME_VISIBLE).is_none());
+
+        // Check outbound sync metadata (DATA_CUSTOM_NAME = 2, DATA_CUSTOM_NAME_VISIBLE = 3).
+        let mut states = States::default();
+        game.lan_general_states(&mut states, 0);
+        let named_state = states
+            .as_slice()
+            .iter()
+            .find(|s| s.id == named_id as i32)
+            .unwrap()
+            .clone();
+        let unnamed_state = states
+            .as_slice()
+            .iter()
+            .find(|s| s.id == unnamed_id as i32)
+            .unwrap()
+            .clone();
+        // Independent literal, not derived from `styled`: the API round-trip
+        // stores the gold color in its hex form, and the wire tag is that
+        // stored component as NBT.
+        let expected_tag = horizon_client::scoreboard::json_to_tag(
+            &serde_json::json!({"text": "Clank", "color": "#FFAA00"}),
+        );
+        assert!(named_state.meta.contains(&(
+            2,
+            serializer::OPTIONAL_COMPONENT,
+            Value::OptText(Some(expected_tag))
+        )));
+        assert!(
+            named_state
+                .meta
+                .contains(&(3, serializer::BOOLEAN, Value::Bool(true)))
+        );
+        assert!(named_state.defaults.contains(&(
+            2,
+            serializer::OPTIONAL_COMPONENT,
+            Value::OptText(None)
+        )));
+        assert!(
+            named_state
+                .defaults
+                .contains(&(3, serializer::BOOLEAN, Value::Bool(false)))
+        );
+        assert!(
+            unnamed_state.meta.iter().all(|e| e.0 != 2 && e.0 != 3),
+            "{:?}",
+            unnamed_state.meta
+        );
+
+        // Reload both saved records into a clean level (clear live rows & UUIDs first).
+        assert!(named.discard(game));
+        assert!(unnamed.discard(game));
+        game.native_removals_flush();
+        assert!(game.resident_entities.general.rows.is_empty());
+
+        game.load_listed("mymod:robot", None, None, named_tag)
+            .unwrap();
+        game.load_listed("mymod:robot", None, None, unnamed_tag)
+            .unwrap();
+        let reloaded_named = game
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .find(|r| r.uuid == named_uuid)
+            .unwrap();
+        let reloaded_unnamed = game
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .find(|r| r.uuid == unnamed_uuid)
+            .unwrap();
+        assert_eq!(reloaded_named.custom_name.as_ref(), Some(&styled));
+        assert!(reloaded_named.custom_name_visible);
+        assert_eq!(reloaded_unnamed.custom_name, None);
+        assert!(!reloaded_unnamed.custom_name_visible);
+
+        drop(_phase);
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            // Receiving client spawns remote general rows and applies SetEntityData.
+            use horizon_protocol::packets::play::{self, Clientbound as C};
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "general-test").unwrap();
+            game.spawn_entity(9001, 9001, "mymod:robot", named_state.position, [0.0; 3]);
+            assert!(game.spawn_remote_object(
+                9001,
+                "mymod:robot",
+                named_state.position,
+                (named_state.yaw, named_state.pitch),
+                0,
+            ));
+            assert!(game.spawn_remote_object(
+                9002,
+                "mymod:robot",
+                unnamed_state.position,
+                (unnamed_state.yaw, unnamed_state.pitch),
+                0,
+            ));
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 9001,
+                values: named_state.meta,
+            }))
+            .unwrap();
+            game.handle_packet(C::EntityPositionSync(play::EntityPositionSync {
+                id: 9001,
+                path: play::PositionPath::Linear([2.0, 65.0, 3.0]),
+                yaw: 40.0,
+                pitch: 10.0,
+                on_ground: false,
+            }))
+            .unwrap();
+            game.handle_packet(C::SetEntityMotion(play::SetEntityMotion {
+                id: 9001,
+                velocity: [0.25, 0.0, 0.0],
+            }))
+            .unwrap();
+            game.remote_object_data(9002, &unnamed_state.meta);
+            let client_named = game
+                .resident_entities
+                .general
+                .rows
+                .iter()
+                .find(|r| r.id == 9001)
+                .unwrap();
+            let client_unnamed = game
+                .resident_entities
+                .general
+                .rows
+                .iter()
+                .find(|r| r.id == 9002)
+                .unwrap();
+            assert_eq!(client_named.custom_name.as_ref(), Some(&styled));
+            assert!(client_named.custom_name_visible);
+            assert_eq!(client_named.position, Vec3::new(2.0, 65.0, 3.0));
+            assert_eq!(client_named.rotation, [40.0, 10.0]);
+            assert_eq!(client_named.velocity, Vec3::new(0.25, 0.0, 0.0));
+            assert_eq!(client_unnamed.custom_name, None);
+            assert!(!client_unnamed.custom_name_visible);
+
+            // Clearing name & visibility on client via defaults works too.
+            game.remote_object_data(9001, &named_state.defaults);
+            let client_cleared = game
+                .resident_entities
+                .general
+                .rows
+                .iter()
+                .find(|r| r.id == 9001)
+                .unwrap();
+            assert_eq!(client_cleared.custom_name, None);
+            assert!(!client_cleared.custom_name_visible);
+        });
+    });
+}
+
+/// A name nested past what the record loader accepts must be refused by the
+/// setter, not saved into a record that then refuses to load (dropping the
+/// entity on reload); a shallow name still sets, and the refused name
+/// leaves the name it replaced untouched.
+#[test]
+#[ignore = "daily"]
+fn general_entity_custom_name_too_deep_to_reload_is_refused() {
+    use crate::game::api_values::TryIntoApi;
+    use horizon_client::text::Text;
+
+    with_types(|game| {
+        // Runtime-only API face, as in the test above.
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        game.load_listed(
+            "mymod:robot",
+            None,
+            None,
+            record_tag("mymod:robot", [1, 2, 3, 4], b"n", Vec::new()),
+        )
+        .unwrap();
+        let named = game.entity(game.resident_entities.general.rows[0].id).unwrap();
+
+        // Control: a shallow name sets.
+        let shallow = Text::colored("Clank", 0xFFAA00);
+        assert!(
+            named
+                .set_custom_name(game, Some(shallow.clone().try_into_api().unwrap()))
+                .unwrap()
+        );
+
+        // Twenty single-child `extra` wrappers nest the saved name tag well
+        // past the record loader's bound (while staying far inside the text
+        // boundary's own limit, so the refusal is the setter's).
+        let mut deep_json = serde_json::json!({"text": "deep"});
+        for _ in 0..20 {
+            deep_json = serde_json::json!({"text": "", "extra": [deep_json]});
+        }
+        let deep = Text::from(deep_json);
+        assert!(
+            !named
+                .set_custom_name(game, Some(deep.try_into_api().unwrap()))
+                .unwrap(),
+            "a name its record could not load back must be refused"
+        );
+
+        // The refused name changed nothing: the shallow name stands, and the
+        // saved record still carries it inside the loader's bound.
+        assert_eq!(named.name(game).as_deref(), Some("Clank"));
+        let saved = saved_chunk(game, (0, 0));
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].get(format::CUSTOM_NAME).is_some());
+        assert!(record_from_compound(&saved[0]).is_ok());
     });
 }

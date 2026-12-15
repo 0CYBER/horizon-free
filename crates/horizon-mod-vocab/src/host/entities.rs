@@ -759,11 +759,12 @@ pub trait EntitiesBackendMut {
     fn entity_remove_tag(&mut self, entity: EntityRef, tag: &str) -> bool;
     /// Side: server.
     /// Names the entity (`Entity.setCustomName`), or takes its name away
-    /// with `None`: its name, its saved `CustomName` and, for a mob or an
-    /// armor stand, what the players tracking it are sent. False for a
-    /// player, a kind whose name Horizon does not retain (projectiles, the
-    /// dragon and crystals, primed TNT, falling blocks, experience orbs,
-    /// ominous item spawners), a stale handle or on a client.
+    /// with `None`: its name, its saved `CustomName` and, for a mob, an
+    /// armor stand or a general entity, what the players tracking it are
+    /// sent. False for a player, a kind whose name Horizon does not retain
+    /// (projectiles, the dragon and crystals, primed TNT, falling blocks,
+    /// experience orbs, ominous item spawners), a stale handle or on a
+    /// client.
     #[access(WorldOnly)]
     /// Refuses text deeper than 512 component nodes before applying any changes.
     fn entity_set_custom_name(
@@ -774,7 +775,8 @@ pub trait EntitiesBackendMut {
     /// Side: server.
     /// Shows the entity's name at any distance, or only when looked at
     /// (`Entity.setCustomNameVisible`): saved, and sent to the players
-    /// tracking a mob or an armor stand. False where `set_custom_name` is.
+    /// tracking a mob, an armor stand or a general entity. False where
+    /// `set_custom_name` is.
     #[access(WorldOnly)]
     fn entity_set_custom_name_visible(&mut self, entity: EntityRef, visible: bool) -> bool;
     /// Side: server.

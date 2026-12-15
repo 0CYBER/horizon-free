@@ -602,6 +602,7 @@ impl Game<'_> {
                     .push((10, serializer::BOOLEAN, Value::Bool(false)));
             }
         }
+        self.lan_general_states(out, after);
         // Only this level's displays: the others are kept for their own level's pass.
         KEPT_DISPLAYS.with(|kept| {
             let mut kept = kept.borrow_mut();
@@ -614,6 +615,33 @@ impl Game<'_> {
                 kept.retain(|id, _| ids.contains(id));
             }
         });
+    }
+    /// General entities (`GeneralRow`) as guests track them: position,
+    /// rotation, velocity, and `Entity.DATA_CUSTOM_NAME` /
+    /// `DATA_CUSTOM_NAME_VISIBLE`.
+    pub(super) fn lan_general_states(&self, out: &mut States, after: u32) {
+        let catalog = super::general::general_type_catalog();
+        for row in self
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .filter(|row| row.id > after)
+        {
+            let p = row.position;
+            let e = add_state(
+                out,
+                row.id,
+                catalog.key(row.type_slot),
+                [p.x, p.y, p.z],
+                row.rotation[0],
+                false,
+            );
+            e.pitch = row.rotation[1];
+            e.head_yaw = row.rotation[0];
+            e.velocity = [row.velocity.x, row.velocity.y, row.velocity.z];
+            general_row_meta(row, &mut e.meta, &mut e.defaults);
+        }
     }
     /// [`Self::lan_display_data`] for the display `id`, built again only when
     /// its compound changed: a server's holograms and menus are text displays
@@ -658,6 +686,29 @@ impl Game<'_> {
             item
         })
     }
+}
+
+/// `Entity.DATA_CUSTOM_NAME` (index 2) and `DATA_CUSTOM_NAME_VISIBLE` (index 3)
+/// for a general entity row, plus their defaults when cleared or hidden.
+fn general_row_meta(
+    row: &super::general::GeneralRow,
+    meta: &mut Vec<(u8, i32, Value)>,
+    defaults: &mut Vec<(u8, i32, Value)>,
+) {
+    if let Some(name) = &row.custom_name {
+        meta.push((
+            2,
+            serializer::OPTIONAL_COMPONENT,
+            Value::OptText(Some(horizon_client::scoreboard::component_tag(
+                &name.component(),
+            ))),
+        ));
+    }
+    if row.custom_name_visible {
+        meta.push((3, serializer::BOOLEAN, Value::Bool(true)));
+    }
+    defaults.push((2, serializer::OPTIONAL_COMPONENT, Value::OptText(None)));
+    defaults.push((3, serializer::BOOLEAN, Value::Bool(false)));
 }
 
 /// A display's synched data as [`Game::lan_display_data`] built it from
@@ -1836,5 +1887,76 @@ mod interaction_meta_tests {
                 "an interaction at its defaults sends none of them"
             );
         });
+    }
+
+    #[test]
+    fn general_row_custom_name_and_visibility_sync_round_trip() {
+        use crate::game::general::GeneralRow;
+        use crate::game::remote_objects::apply_general_row_data_entry;
+        use horizon_client::text::Text;
+        use horizon_core::geometry::Vec3;
+
+        let make_row = |id| GeneralRow {
+            id,
+            uuid: [id as i32, 0, 0, 1],
+            join: horizon_client::join_seq::JoinSeq::UNJOINED,
+            type_slot: 0,
+            position: Vec3::ZERO,
+            previous: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            rotation: [0.0, 0.0],
+            fall_distance: 0.0,
+            payload_version: 1,
+            payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
+            mount: None,
+            attachment_lifetime: Default::default(),
+            base: Default::default(),
+        };
+
+        let styled = Text::colored("Clank", 0xFFAA00);
+        let mut server_named = make_row(10);
+        server_named.custom_name = Some(styled.clone());
+        server_named.custom_name_visible = true;
+
+        let (mut meta, mut defaults) = (Vec::new(), Vec::new());
+        super::general_row_meta(&server_named, &mut meta, &mut defaults);
+        assert!(meta.contains(&(
+            2,
+            serializer::OPTIONAL_COMPONENT,
+            Value::OptText(Some(horizon_client::scoreboard::component_tag(
+                &styled.component()
+            )))
+        )));
+        assert!(meta.contains(&(3, serializer::BOOLEAN, Value::Bool(true))));
+        assert!(defaults.contains(&(2, serializer::OPTIONAL_COMPONENT, Value::OptText(None))));
+        assert!(defaults.contains(&(3, serializer::BOOLEAN, Value::Bool(false))));
+
+        let mut client_named = make_row(10);
+        for (index, _, value) in &meta {
+            apply_general_row_data_entry(&mut client_named, *index, value);
+        }
+        assert_eq!(client_named.custom_name.as_ref(), Some(&styled));
+        assert!(client_named.custom_name_visible);
+
+        // Clearing via defaults resets both fields on the client.
+        for (index, _, value) in &defaults {
+            apply_general_row_data_entry(&mut client_named, *index, value);
+        }
+        assert_eq!(client_named.custom_name, None);
+        assert!(!client_named.custom_name_visible);
+
+        // An unnamed row emits neither DATA_CUSTOM_NAME nor DATA_CUSTOM_NAME_VISIBLE.
+        let server_unnamed = make_row(11);
+        let mut unnamed_meta = Vec::new();
+        super::general_row_meta(&server_unnamed, &mut unnamed_meta, &mut Vec::new());
+        assert!(unnamed_meta.is_empty(), "{unnamed_meta:?}");
+        let mut client_unnamed = make_row(11);
+        for (index, _, value) in &unnamed_meta {
+            apply_general_row_data_entry(&mut client_unnamed, *index, value);
+        }
+        assert_eq!(client_unnamed.custom_name, None);
+        assert!(!client_unnamed.custom_name_visible);
     }
 }

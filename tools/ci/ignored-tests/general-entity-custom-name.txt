@@ -1,0 +1,2 @@
+horizon-client game::general::save_load_tests::general_entity_custom_name_and_visibility_save_reload_and_sync lib daily resources
+horizon-client game::general::save_load_tests::general_entity_custom_name_too_deep_to_reload_is_refused lib daily resources

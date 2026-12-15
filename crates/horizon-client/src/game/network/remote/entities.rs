@@ -369,6 +369,20 @@ impl Game<'_> {
                 );
                 return;
             }
+            // General rows have Entity's immediate interpolation handler.
+            let rows = &mut self.resident_entities.general.rows;
+            if let Some(i) = rows.iter().position(|row| row.id == id as u32) {
+                rows.update(i, |row| {
+                    if path.is_some() {
+                        row.position = at;
+                        row.previous = at;
+                    }
+                    if let Some((yaw, pitch)) = rotation {
+                        row.rotation = [yaw, pitch];
+                    }
+                });
+                return;
+            }
             if r.cart_lerps.contains_key(&id) {
                 // A minecart on NewMinecartBehavior keeps Entity's NO_OP
                 // InterpolationHandler: a teleport puts it there at once.

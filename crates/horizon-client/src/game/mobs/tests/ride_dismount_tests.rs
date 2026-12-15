@@ -428,6 +428,8 @@ fn a_general_row_aboard_a_ghast_blocks_both_goggles_edges() {
         fall_distance: 0.0,
         payload_version: 1,
         payload_bytes: Vec::new(),
+        custom_name: None,
+        custom_name_visible: false,
         mount: Some(id),
         attachment_lifetime: Default::default(),
         base: Default::default(),

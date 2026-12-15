@@ -74,6 +74,8 @@ fn load(game: &mut Game<'_>, path: &str, count: i32, first_uuid: i32) -> Vec<u32
                 velocity: [0.0; 3],
                 rotation: [0.0, 0.0],
                 uuid,
+                custom_name: None,
+                custom_name_visible: false,
                 envelope: GeneralTypeEnvelope {
                     type_key: kind.clone(),
                     payload_version: 1,
