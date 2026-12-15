@@ -287,6 +287,40 @@ printf 'ok a::slow <7.500s>\\nok a::fast <0.001s>\\n' > "$log"
             code, _ = self.run_main("--jobs", "1", "--no-data-skips", "--", str(cargo), "test")
             self.assertEqual(code, 0)
 
+    def test_auto_jobs_is_capped_by_the_cpus_and_by_the_memory(self):
+        gib = 1 << 30
+        self.assertEqual(runner.auto_jobs(8, 8 * gib), 8)
+        self.assertEqual(runner.auto_jobs(16, 8 * gib), 8)  # 8 GiB holds 8 binaries of 1 GiB, not 16
+        self.assertEqual(runner.auto_jobs(16, 32 * gib), 16)
+        self.assertEqual(runner.auto_jobs(16, 32 * gib, 4096), 8)
+        self.assertEqual(runner.auto_jobs(4, 256 << 20), 1)  # never fewer than one
+        with self.assertRaises(ValueError):
+            runner.auto_jobs(4, 8 * gib, 0)
+
+    def test_runner_limits_are_positive_on_any_host(self):
+        cpus, memory = runner.runner_limits()
+        self.assertGreaterEqual(cpus, 1)
+        self.assertGreater(memory, 0)
+
+    @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
+    def test_jobs_zero_is_auto_from_the_runner_limits_and_an_explicit_count_is_kept(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "crates/horizon-world").mkdir(parents=True)
+            binary = root / "passing"
+            binary.write_text("#!/bin/sh\nexit 0\n")
+            binary.chmod(0o755)
+            cargo = self.fake_toolchain(root, [binary])
+            with unittest.mock.patch.object(runner, "runner_limits", return_value=(16, 8 << 30)):
+                code, output = self.run_main("--jobs", "0", "--", str(cargo), "test")
+            self.assertEqual(code, 0)
+            self.assertIn("--jobs 0: 16 CPUs, 8192 MiB memory, 1024 MiB per test binary -> 8 at once", output)
+            self.assertIn("running 1 test binaries, 8 at a time", output)
+            code, output = self.run_main("--jobs", "3", "--", str(cargo), "test")
+            self.assertEqual(code, 0)
+            self.assertNotIn("--jobs 0:", output)
+            self.assertIn("running 1 test binaries, 3 at a time", output)
+
     @unittest.skipUnless(os.name == "posix" and shutil.which("sh"), "requires a POSIX shell")
     def test_a_listing_without_test_binaries_fails(self):
         with tempfile.TemporaryDirectory() as directory:

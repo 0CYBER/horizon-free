@@ -31,5 +31,18 @@ class TimeLimitsArgumentTests(unittest.TestCase):
                 self.assert_bad_limits(value)
 
 
+class JobsArgumentTests(unittest.TestCase):
+    def assert_bad(self, argv, flag):
+        with contextlib.redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(SystemExit) as raised:
+                runner.main([*argv, "--", "cargo", "test"])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn(flag, errors.getvalue())
+
+    def test_negative_jobs_and_non_positive_job_mib_are_clean_argparse_errors(self):
+        self.assert_bad(["--jobs", "-1"], "--jobs")
+        self.assert_bad(["--jobs", "2", "--job-mib", "0"], "--job-mib")
+
+
 if __name__ == "__main__":
     unittest.main()

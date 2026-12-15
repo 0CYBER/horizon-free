@@ -2,6 +2,9 @@
 
     python3 tools/ci/run_test_binaries.py --jobs 3 -- cargo test $JOBS --profile test --workspace --lib --bins --tests
 
+--jobs 0 picks the count from the runner's CPUs and memory: min(CPUs, memory // --job-mib), at least one, where
+--job-mib is the memory one concurrent test binary may need (1 GiB by default). An explicit --jobs is used as given.
+
 The cargo command (without anything after its own `--`) is run once more with `--no-run
 --message-format=json-render-diagnostics` to list the test executables, already built, so nothing compiles. Each
 binary runs from its package's directory with the arguments after `--`, the package's main CARGO_* variables
@@ -49,7 +52,35 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import cargo_jobs
 import network_guard
+
+# Memory one concurrent test binary may need, in MiB, when --jobs 0 picks the count. A binary's peak is its
+# libtest threads' fixtures plus its child processes; 1 GiB leaves room for the usual ones and is a flag's
+# value away from the heavy ones.
+JOB_MIB = 1024
+
+
+def runner_limits() -> tuple[int, int]:
+    """(CPUs, memory bytes) this runner may use: its cgroup's quota on Linux, else the machine's own.
+
+    On the CI runner the job's cgroup, not the host, is the size that matters: nproc there reports every core
+    of the host, and the memory limit is what bounds how many test binaries fit."""
+    if sys.platform == "linux":
+        return cargo_jobs.limits(Path("/sys/fs/cgroup"))
+    cpus = os.cpu_count() or 1
+    if hasattr(os, "sched_getaffinity"):
+        cpus = len(os.sched_getaffinity(0))
+    return cpus, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+
+
+def auto_jobs(cpus: int, memory: int, job_mib: int = JOB_MIB) -> int:
+    """--jobs 0's count: no more binaries at once than CPUs, nor than the memory holds at job_mib each.
+
+    At least one always runs, so a tiny limit still makes progress; job_mib must be positive."""
+    if job_mib <= 0:
+        raise ValueError(f"job_mib must be positive, got {job_mib}")
+    return max(1, min(cpus, memory // (job_mib << 20)))
 
 
 def package_identity(package_id: str) -> tuple[str, str]:
@@ -269,7 +300,10 @@ def confirm_slow_tests(times: list[tuple[float, str, str]], binaries: list[dict]
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--network-guard", type=Path, help="Linux preload library; fail recorded inet and resolver calls, rerunning only a violating binary test by test")
-    parser.add_argument("--jobs", type=int, required=True, help="test binaries running at once")
+    parser.add_argument("--jobs", type=int, default=0, help="test binaries running at once; 0 = auto, "
+                        "min(CPUs, memory // --job-mib)")
+    parser.add_argument("--job-mib", type=int, default=JOB_MIB, help="memory one concurrent test binary may need, "
+                        "in MiB, for --jobs 0 (default: %(default)s)")
     parser.add_argument("--time-limits", metavar="WARN,FAIL", help="seconds: warn about a test over WARN, fail one "
                         "over FAIL (adds libtest's --report-time)")
     parser.add_argument("--no-data-skips", action="store_true", help="fail the run when a test prints the missing-"
@@ -277,6 +311,16 @@ def main(argv: list[str]) -> int:
     parser.add_argument("cargo", nargs=argparse.REMAINDER,
                         help="the cargo test command, after --; arguments after its own -- go to every test binary")
     args = parser.parse_args(argv)
+    if args.jobs < 0:
+        parser.error("--jobs must be 0 (auto) or more")
+    if args.job_mib <= 0:
+        parser.error("--job-mib must be positive")
+    jobs = args.jobs
+    if jobs == 0:
+        cpus, memory = runner_limits()
+        jobs = auto_jobs(cpus, memory, args.job_mib)
+        print(f"--jobs 0: {cpus} CPUs, {memory >> 20} MiB memory, {args.job_mib} MiB per test binary -> {jobs} at once",
+              flush=True)
     command = args.cargo[1:] if args.cargo[:1] == ["--"] else args.cargo
     command, test_args = (command[:command.index("--")], command[command.index("--") + 1:]) if "--" in command \
         else (command, [])
@@ -324,10 +368,10 @@ def main(argv: list[str]) -> int:
                  "CARGO": str(toolchain_cargo) if toolchain_cargo.is_file() else os.environ.get("CARGO", "cargo")}
     if limits:
         extra_env["RUSTC_BOOTSTRAP"] = "1"
-    print(f"running {len(binaries)} test binaries, {args.jobs} at a time", flush=True)
+    print(f"running {len(binaries)} test binaries, {jobs} at a time", flush=True)
     failures, peaks, times, missing, data_skips, started = [], [], [], [], [], time.monotonic()
     def results():
-        with ThreadPoolExecutor(args.jobs) as pool:
+        with ThreadPoolExecutor(jobs) as pool:
             if not args.network_guard:
                 yield from pool.map(lambda b: run_one(b, extra_env, test_args, timed=bool(limits)), binaries)
                 return
