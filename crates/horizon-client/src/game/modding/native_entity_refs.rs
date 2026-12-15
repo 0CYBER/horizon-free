@@ -3218,6 +3218,7 @@ pub(super) mod tests {
                         food_exhaustion: 0.0,
                         food_tick_timer: 0,
                         ticks_frozen: 0,
+                        tick_count: 0,
                         invulnerable: false,
                         invulnerable_time: 0,
                         impulse: Default::default(),

@@ -385,6 +385,7 @@ pub fn apply(guest: &mut Guest, level: &Level, prototypes: &crate::item_data::It
         food_exhaustion: level.food_exhaustion,
         food_tick_timer: level.food_tick_timer,
         ticks_frozen: short("TicksFrozen", 0),
+        tick_count: 0,
         // The `Invulnerable` flag and its window, as the host's own load
         // reads them (arismoko/horizon#916).
         invulnerable: extra

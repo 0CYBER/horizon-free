@@ -5,7 +5,7 @@
 //! keeps for them (an armor stand's fire and invisibility, an item's fire),
 //! and `None` for the rest, as for a stale handle. Secondary use also reads
 //! the local client's live semantic sneak state; the other flags are server-only.
-//! Ticks lived (`Entity.tickCount`) are read for mobs, items, orbs and minecarts.
+//! Ticks lived (`Entity.tickCount`) are read for players, mobs, items, orbs and minecarts.
 use super::{Game, commands::Target};
 use horizon_client::mobs::{Mob, Species, sync};
 use horizon_client::motion::PlayerMotion;
@@ -450,10 +450,25 @@ impl Game<'_> {
             _ => None,
         }
     }
-    /// Ticks the entity has lived (`Entity.tickCount`): mobs, item entities,
-    /// experience orbs and minecarts. Wraps as vanilla's `int` does.
+    /// Ticks the entity has lived (`Entity.tickCount`): players, mobs, item
+    /// entities, experience orbs and minecarts. Wraps as vanilla's `int` does.
     pub(super) fn entity_tick_count(&self, entity: EntityRef) -> Option<i32> {
         Some(match self.native_entity_target(entity)? {
+            Target::Player => self.player.as_ref()?.health.tick_count,
+            Target::Guest(conn) => {
+                let guest = self.command_guest(conn)?;
+                // The next body's count, in `guest_body::initialize`'s order: the
+                // loaded body first, then a carried count overwriting it. A guest
+                // with none of these gets its fresh body's 0 (`new_body(false)`
+                // clears the carried count, so a respawned body starts at 0 too).
+                guest
+                    .motion
+                    .as_deref()
+                    .map(|m| m.health.tick_count)
+                    .or(guest.carried_ticks)
+                    .or_else(|| guest.loaded_body.map(|b| b.tick_count))
+                    .unwrap_or(0)
+            }
             Target::Mob(id) => self.mobs.iter().find(|m| m.id == id)?.age as i32,
             Target::Item(id) => self.dropped.iter().find(|i| i.id == id)?.ticks as i32,
             Target::Orb(id) => self.orbs.iter().find(|o| o.id == id)?.ticks as i32,
@@ -755,13 +770,78 @@ mod tests {
     #[ignore = "daily"]
     fn tick_count_reads_supported_entities_and_refuses_others() {
         use super::super::minecarts::{CartKind, Minecart};
+        use super::super::native_guest_turn_tests::with_guests;
         use horizon_client::entities::ExperienceOrb;
         use horizon_client::items::ItemStack;
+        use horizon_client::lan::guest::SavedBody;
         use horizon_core::geometry::Vec3;
         use mod_api::WorldEpoch;
 
-        with_player(|game, player| {
-            assert_eq!(player.tick_count(game), None);
+        with_guests(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
+            let player = game.entity(20).unwrap();
+            game.player.as_mut().unwrap().health.tick_count = 314;
+            assert_eq!(player.tick_count(game), Some(314));
+
+            let (acting, parked) = (game.entity(12).unwrap(), game.entity(13).unwrap());
+            // Acting guest reads its live body's tick_count during its turn and after leaving.
+            game.as_guest(12, |game| {
+                game.player.as_mut().unwrap().health.tick_count = 88;
+                assert_eq!(acting.tick_count(game), Some(88));
+            })
+            .unwrap();
+            assert_eq!(acting.tick_count(game), Some(88));
+            assert_eq!(player.tick_count(game), Some(314));
+
+            // Parking a guest into SavedBody preserves tick_count while parked and after swap-in.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| {
+                    let mut motion = PlayerMotion::new(game.motion, Vec3::ZERO).unwrap();
+                    motion.health.tick_count = 512;
+                    g.loaded_body = Some(SavedBody::of(&motion));
+                    g.motion = None;
+                })
+                .unwrap();
+            assert_eq!(parked.tick_count(game), Some(512));
+            game.as_guest(13, |game| {
+                assert_eq!(parked.tick_count(game), Some(512));
+                game.player.as_mut().unwrap().health.tick_count = 513;
+                assert_eq!(parked.tick_count(game), Some(513));
+            })
+            .unwrap();
+            assert_eq!(parked.tick_count(game), Some(513));
+
+            // With no live body, a carried count wins over the loaded body (the
+            // order `guest_body::initialize` applies them in), and a guest with
+            // neither reads its fresh body's 0.
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| {
+                    let mut motion = PlayerMotion::new(game.motion, Vec3::ZERO).unwrap();
+                    motion.health.tick_count = 512;
+                    g.loaded_body = Some(SavedBody::of(&motion));
+                    g.carried_ticks = Some(600);
+                    g.motion = None;
+                })
+                .unwrap();
+            assert_eq!(parked.tick_count(game), Some(600));
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(13, |g| {
+                    g.loaded_body = None;
+                    g.carried_ticks = None;
+                    g.motion = None;
+                })
+                .unwrap();
+            assert_eq!(parked.tick_count(game), Some(0));
 
             let kind = game
                 .res
