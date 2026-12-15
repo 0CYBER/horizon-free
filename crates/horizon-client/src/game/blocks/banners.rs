@@ -16,7 +16,7 @@ impl Game<'_> {
         else {
             return;
         };
-        let banners = &self.stations().banners;
+        let banners = self.active_banners();
         for layer in b.layers.iter().take(16) {
             let texture = banners.layer_texture_cow(layer);
             visit(&texture, banner::dye_rgb(&layer.color));

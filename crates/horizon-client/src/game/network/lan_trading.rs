@@ -331,7 +331,7 @@ impl Game<'_> {
             items: self.items(),
             recipes: self.recipes(),
             brewing: &self.stations().brewing,
-            banners: &self.stations().banners,
+            banners: self.active_banners(),
             station_recipes: &self.stations().recipes,
             stonecutting: None,
             enchantments: &self.stations().enchantments,

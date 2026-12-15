@@ -424,7 +424,7 @@ impl Game<'_> {
     }
     pub(super) fn item_host(&self) -> Host<'_> {
         Host {
-            banners: &self.stations().banners,
+            banners: self.active_banners(),
             sprites: &self.gui.atlas.sprites,
             skins: &self.skin_downloads,
             profiles: &self.skin_profiles,

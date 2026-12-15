@@ -21,6 +21,16 @@ impl Game<'_> {
         }
         if let Some(r) = self.remote.as_ref() {
             let items = self.server_items(&r.registries);
+            if tags
+                .registries
+                .iter()
+                .any(|r| r.registry == "minecraft:banner_pattern")
+            {
+                let banners = self.stations().banners.synced(&r.registries).map(Arc::new);
+                if let Some(r) = self.remote.as_mut() {
+                    r.banners = banners;
+                }
+            }
             self.set_server_items(items);
         }
         self.refresh_server_stonecutting();

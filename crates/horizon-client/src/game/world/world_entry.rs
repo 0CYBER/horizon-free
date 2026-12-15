@@ -861,6 +861,13 @@ impl Game<'_> {
             None => &self.stations().enchantments,
         }
     }
+    /// The host's synchronized loom choices and textures, otherwise the local table.
+    pub(super) fn active_banners(&self) -> &horizon_client::banner::Banners {
+        match self.remote.as_ref().and_then(|r| r.banners.as_ref()) {
+            Some(b) => b,
+            None => &self.stations().banners,
+        }
+    }
     /// Build and publish one server snapshot for this world load or reload.
     pub(super) fn load_server_loot(&mut self) {
         self.set_server_items(None);

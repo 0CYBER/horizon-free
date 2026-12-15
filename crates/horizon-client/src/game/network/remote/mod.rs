@@ -592,6 +592,8 @@ pub(super) struct Remote {
     /// The game's enchantments and the server's that it lacks (a data
     /// pack's), from their synced data; `None` when the server has none.
     pub(super) enchantments: Option<Arc<horizon_client::enchant::Enchantments>>,
+    /// The host's banner patterns and ordered loom tags, when synchronized.
+    pub(super) banners: Option<Arc<horizon_client::banner::Banners>>,
     pub(super) joined: bool,
     /// The connection follows a `/transfer` (`ConnectScreen.startConnecting` with a
     /// `TransferState`): a failed join is titled `connect.failed.transfer`.

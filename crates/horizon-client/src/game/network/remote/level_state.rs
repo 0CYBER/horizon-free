@@ -27,6 +27,7 @@ impl Game<'_> {
                 return;
             }
         };
+        let banners = self.stations().banners.synced(&registries).map(Arc::new);
         // The server's biomes the game lacks (a world data pack's) join the
         // game's table, from the data it sent: colours, meshing and the
         // chunk format all go through that table. The window's own server
@@ -57,6 +58,7 @@ impl Game<'_> {
         self.set_server_items(items);
         if let Some(r) = self.remote.as_mut() {
             r.enchantments = enchantments;
+            r.banners = banners;
             let bits = ceil_log2(biomes.len());
             let column = r.chunk_format.layout();
             r.chunk_format =

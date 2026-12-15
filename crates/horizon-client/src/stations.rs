@@ -67,7 +67,7 @@ impl StationData {
             },
             trades: crate::merchant::Trades::load(root, overlay),
             professions: Arc::new(crate::mobs::villager::ResolvedProfessions::vanilla()),
-            banners: crate::banner::Banners::load(root, defaults),
+            banners: crate::banner::Banners::load_with_overlay(root, overlay, defaults),
             recipe_index: crate::recipe_book::RecipeIndex::from_recipes(recipes),
         }
     }

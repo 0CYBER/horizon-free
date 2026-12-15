@@ -201,7 +201,7 @@ impl Game<'_> {
         base: &str,
         layers: &[BannerLayer],
     ) {
-        let banners = &self.stations().banners;
+        let banners = self.active_banners();
         let layers: Vec<(String, String)> = layers
             .iter()
             .map(|l| (banners.layer_texture(l), l.color.to_string()))
@@ -354,7 +354,7 @@ impl Game<'_> {
             dye: &dye,
             mouse: local,
         };
-        let draws = screen_layout::loom(&view, &self.stations().banners);
+        let draws = screen_layout::loom(&view, self.active_banners());
         self.paint_screen(batch, ox, oy, &draws, false)
     }
 }
