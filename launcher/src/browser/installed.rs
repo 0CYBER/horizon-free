@@ -467,7 +467,10 @@ pub(super) fn put(
     for step in steps {
         let p = &step.project;
         let old = installed.find(p.source, &p.id).cloned();
-        if old.as_ref().is_some_and(|o| o.version == step.version.id) {
+        if old
+            .as_ref()
+            .is_some_and(|o| o.version == step.version.id && still_there(home, o))
+        {
             done.push(old.expect("checked"));
             continue;
         }
@@ -573,6 +576,13 @@ pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
         .retain(|e| !(e.source == entry.source && e.project == entry.project));
     installed.publish(home, Some(&entry.file), None, settings, directory)?;
     Ok(entry)
+}
+
+/// Whether `entry`'s file is still where the list says: an entry whose file
+/// was deleted (or trashed) must be installed again, not reported as done. A
+/// turned-off Java mod keeps its file under `.disabled`.
+fn still_there(home: &Path, entry: &Entry) -> bool {
+    !super::java_instance::is_on(home, entry) || !file_missing(home, entry)
 }
 
 /// Whether `entry`'s file is not found. Any other error reading it is not this.
