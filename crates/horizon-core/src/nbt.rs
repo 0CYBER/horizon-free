@@ -528,17 +528,22 @@ impl<'a> Reader<'a, '_> {
         if matches!(id, 9 | 10) && depth >= self.limits.max_depth {
             return Err(self.error("depth limit exceeded"));
         }
-        self.charge(match id {
-            0 => 8,
-            1 => 9,
-            2 => 10,
-            3 | 5 => 12,
-            4 | 6 => 16,
-            7 | 11 | 12 => 24,
-            8 | 9 => 36,
-            10 => 48,
-            _ => 0,
-        })?;
+        // `charge` is a no-op without a heap quota (every disk reader), so
+        // skip the per-tag size match there instead of computing it only to
+        // discard it; with a quota the charge, and its error, are unchanged.
+        if self.heap.is_some() {
+            self.charge(match id {
+                0 => 8,
+                1 => 9,
+                2 => 10,
+                3 | 5 => 12,
+                4 | 6 => 16,
+                7 | 11 | 12 => 24,
+                8 | 9 => 36,
+                10 => 48,
+                _ => 0,
+            })?;
+        }
         Ok(())
     }
     fn list_header(&mut self) -> Result<(u8, usize), Error> {
