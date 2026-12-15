@@ -328,9 +328,61 @@ fn list(words: impl Iterator<Item = String>) -> String {
     }
 }
 
-/// The changed items of `misfits`, at most [`SHOWN_ITEMS`], then how many more.
+/// [`change`] as the card says it: what changed, without where the mod builds
+/// it. The locations stay in the build log, where the full [`change`] text
+/// already goes (#24312).
+pub fn change_summary(misfit: &Misfit) -> String {
+    let what = item(&misfit.id);
+    let leaf = |id: &str| mod_surface::leaf(id).to_owned();
+    match &misfit.change {
+        Change::Removed => trf("{item} (removed)", &[("item", &what)]),
+        Change::Changed => trf("{item} (changed)", &[("item", &what)]),
+        Change::LostImpl(name) => trf(
+            "{item} no longer implements {trait}",
+            &[("item", &what), ("trait", name)],
+        ),
+        Change::Fields { gained, .. } if gained.is_empty() => {
+            trf("the fields of {item} changed", &[("item", &what)])
+        }
+        Change::Fields { gained, .. } => trf(
+            "{item} gained {fields}",
+            &[("item", &what), ("fields", &list(gained.iter().cloned()))],
+        ),
+        Change::Version { named, now } => trf(
+            "{item} is now version {now}; this mod names version {named}",
+            &[
+                ("item", &what),
+                ("now", &now.to_string()),
+                ("named", &named.to_string()),
+            ],
+        ),
+        Change::NotBuildable { .. } => trf(
+            "{item} can no longer be built with a literal",
+            &[("item", &what)],
+        ),
+        Change::Path(path) => trf(
+            "mod_api::{path} is no longer exported under that path",
+            &[("path", path)],
+        ),
+        Change::Route { from, owner } => trf(
+            "{from} no longer includes {owner}, which this mod calls {member} on",
+            &[
+                ("from", &leaf(from)),
+                ("owner", &leaf(owner)),
+                ("member", &leaf(&misfit.id)),
+            ],
+        ),
+    }
+}
+
+/// The changed items of `misfits` as the card says them, at most
+/// [`SHOWN_ITEMS`], then how many more.
 pub fn changes(misfits: &[Misfit]) -> String {
-    let shown: Vec<String> = misfits.iter().take(SHOWN_ITEMS).map(change).collect();
+    let shown: Vec<String> = misfits
+        .iter()
+        .take(SHOWN_ITEMS)
+        .map(change_summary)
+        .collect();
     let more = misfits.len().saturating_sub(SHOWN_ITEMS);
     let shown = shown.join("; ");
     match more {
