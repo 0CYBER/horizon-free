@@ -90,6 +90,7 @@ fn setup(game: &mut Game<'_>) -> &'static ModMenuType {
         slots: 37,
         data_slots: 0,
         results: vec![],
+        inputs: vec![],
         links: Some(ModLinks {
             from: 10,
             count: 27,

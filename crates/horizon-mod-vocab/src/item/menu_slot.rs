@@ -69,4 +69,7 @@ pub enum MenuSlotKind {
     /// A role the client layout cannot classify.
     #[default]
     Other,
+    /// A machine feed slot, including fuel and brewing stand slots, or a content
+    /// menu slot declared in `inputs`.
+    Input,
 }

@@ -1078,6 +1078,9 @@ pub struct MenuType {
     /// slots a player takes from but never puts into, each below `slots`.
     #[serde(default)]
     pub results: Vec<u16>,
+    /// machine feed slots, each below `slots`, unique, and not a result or crafting slot.
+    #[serde(default)]
+    pub inputs: Vec<u16>,
     /// a crafting grid over some of the slots, which crafts as vanilla's
     /// crafting table does (`CraftingMenu`).
     #[serde(default)]
@@ -1825,6 +1828,21 @@ impl Content {
                     return Err(format!("{name}: result {r} is listed twice"));
                 }
             }
+            let mut seen_inputs = BTreeSet::new();
+            for &i in &file.inputs {
+                if i >= file.slots {
+                    return Err(format!(
+                        "{name}: input {i} is past the last slot, {}",
+                        file.slots - 1
+                    ));
+                }
+                if !seen_inputs.insert(i) {
+                    return Err(format!("{name}: input {i} is listed twice"));
+                }
+                if seen.contains(&i) {
+                    return Err(format!("{name}: input {i} is also a result"));
+                }
+            }
             if let Some(c) = file.crafting {
                 let end = u32::from(c.grid) + u32::from(c.size) * u32::from(c.size);
                 if !matches!(c.size, 2 | 3) {
@@ -1847,6 +1865,13 @@ impl Content {
                     return Err(format!(
                         "{name}: results lists a crafting slot (the result is take-only already)"
                     ));
+                }
+                if file
+                    .inputs
+                    .iter()
+                    .any(|&i| i == c.result || (u32::from(c.grid)..end).contains(&u32::from(i)))
+                {
+                    return Err(format!("{name}: inputs lists a crafting slot"));
                 }
             }
             if let Some(l) = file.links {
@@ -3055,26 +3080,34 @@ capabilities = ["registries"]
         let files: &[(&str, &[u8])] = &[
             (
                 "data/ruby/horizon/menu/press.json",
-                br#"{"slots": 9, "data_slots": 2, "results": [7, 8]}"#,
+                br#"{"slots": 9, "data_slots": 2, "results": [7, 8], "inputs": [0, 1]}"#,
             ),
             ("data/ruby/horizon/menu/bag.json", br#"{"slots": 4}"#),
             (
                 "data/ruby/horizon/menu/station.json",
-                br#"{"slots": 16, "results": [11], "crafting": {"grid": 1, "result": 0}, "links": {"from": 12, "count": 4}}"#,
+                br#"{"slots": 16, "results": [11], "inputs": [10, 12], "crafting": {"grid": 1, "result": 0}, "links": {"from": 12, "count": 4}}"#,
             ),
         ];
         let content = hmod("menus", MANIFEST_TEXT, files).unwrap();
         let menus: Vec<_> = content
             .menu_types
             .iter()
-            .map(|m| (m.id.as_str(), m.slots, m.data_slots, m.results.clone()))
+            .map(|m| {
+                (
+                    m.id.as_str(),
+                    m.slots,
+                    m.data_slots,
+                    m.results.clone(),
+                    m.inputs.clone(),
+                )
+            })
             .collect();
         assert_eq!(
             menus,
             [
-                ("ruby:bag", 4, 0, vec![]),
-                ("ruby:press", 9, 2, vec![7, 8]),
-                ("ruby:station", 16, 0, vec![11])
+                ("ruby:bag", 4, 0, vec![], vec![]),
+                ("ruby:press", 9, 2, vec![7, 8], vec![0, 1]),
+                ("ruby:station", 16, 0, vec![11], vec![10, 12])
             ]
         );
         let links: Vec<_> = content.menu_types.iter().map(|m| m.links).collect();
@@ -3112,6 +3145,31 @@ capabilities = ["registries"]
                 "menu-twice",
                 r#"{"slots": 3, "results": [1, 1]}"#,
                 "result 1 is listed twice",
+            ),
+            (
+                "menu-input-past",
+                r#"{"slots": 3, "inputs": [3]}"#,
+                "input 3 is past the last slot, 2",
+            ),
+            (
+                "menu-input-twice",
+                r#"{"slots": 3, "inputs": [1, 1]}"#,
+                "input 1 is listed twice",
+            ),
+            (
+                "menu-input-result",
+                r#"{"slots": 3, "results": [2], "inputs": [2]}"#,
+                "input 2 is also a result",
+            ),
+            (
+                "craft-inputs-grid",
+                r#"{"slots": 10, "inputs": [2], "crafting": {"grid": 0, "result": 9}}"#,
+                "inputs lists a crafting slot",
+            ),
+            (
+                "craft-inputs-result",
+                r#"{"slots": 10, "inputs": [9], "crafting": {"grid": 0, "result": 9}}"#,
+                "inputs lists a crafting slot",
             ),
             ("menu-key", r#"{"slots": 3, "rows": 1}"#, "unknown field"),
             (

@@ -20,6 +20,8 @@ pub struct ModMenuType {
     pub slots: usize,
     pub data_slots: usize,
     pub results: Vec<usize>,
+    /// machine feed slots declared in `inputs`.
+    pub inputs: Vec<usize>,
     /// its crafting grid, if it has one (`crafting`).
     pub crafting: Option<ModCrafting>,
     /// its linked slots, if it has any (`links`).
@@ -62,11 +64,12 @@ impl ModCrafting {
 static MOD_MENU_TYPES: std::sync::OnceLock<Vec<ModMenuType>> = std::sync::OnceLock::new();
 
 /// One menu type as [`register_mod_menu_types`] takes it: `(id, slots, data
-/// slots, results, crafting, links)`.
+/// slots, results, inputs, crafting, links)`.
 pub type ModMenuTypeEntry = (
     String,
     usize,
     usize,
+    Vec<usize>,
     Vec<usize>,
     Option<ModCrafting>,
     Option<ModLinks>,
@@ -78,17 +81,17 @@ pub fn register_mod_menu_types(menus: impl IntoIterator<Item = ModMenuTypeEntry>
     if MOD_MENU_TYPES.get().is_some() {
         return false;
     }
-    let menus =
-        menus.into_iter().map(
-            |(id, slots, data_slots, results, crafting, links)| ModMenuType {
-                id: Box::leak(id.into_boxed_str()),
-                slots,
-                data_slots,
-                results,
-                crafting,
-                links,
-            },
-        );
+    let menus = menus.into_iter().map(
+        |(id, slots, data_slots, results, inputs, crafting, links)| ModMenuType {
+            id: Box::leak(id.into_boxed_str()),
+            slots,
+            data_slots,
+            results,
+            inputs,
+            crafting,
+            links,
+        },
+    );
     MOD_MENU_TYPES.set(menus.collect()).is_ok()
 }
 

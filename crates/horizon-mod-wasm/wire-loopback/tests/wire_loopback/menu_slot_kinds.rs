@@ -24,6 +24,7 @@ impl MenusClientBackend for Client {
             Result,
             Equipment,
             Other,
+            Input,
         ])
     }
 

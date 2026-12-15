@@ -75,6 +75,7 @@ fn a_mod_menu_part_decides_whether_its_menu_stays_open() {
         slots: 27,
         data_slots: 0,
         results: Vec::new(),
+        inputs: Vec::new(),
         crafting: None,
         links: None,
     }));

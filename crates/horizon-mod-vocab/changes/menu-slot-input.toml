@@ -1,0 +1,6 @@
+ids = [
+    "type:MenuSlotKind",
+    "call:Backend::menu_slot_kinds",
+]
+why = "Append the Input role for machine feeds without renumbering existing Wire tags. The enum's Wire layout hash changes, as does the compiled layout of Backend::menu_slot_kinds, which carries it."
+migrate = "Existing MenuSlotKind matches keep their non_exhaustive fallback. Rebuild wasm mods against this SDK for the changed wire layout."

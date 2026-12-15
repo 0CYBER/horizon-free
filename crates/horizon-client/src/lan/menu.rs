@@ -2044,6 +2044,7 @@ pub(crate) mod tests {
             slots: 5,
             data_slots: 0,
             results: vec![],
+            inputs: vec![],
             links: None,
             crafting: Some(ModCrafting {
                 grid: 1,
@@ -2175,6 +2176,7 @@ pub(crate) mod tests {
             slots: 6,
             data_slots: 0,
             results: vec![],
+            inputs: vec![],
             crafting: None,
             links: Some(ModLinks { from: 2, count: 4 }),
         }));

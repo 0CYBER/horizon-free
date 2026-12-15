@@ -349,6 +349,7 @@ fn an_explicit_mod_type_settles_a_colliding_menu_kind() {
         slots: 9,
         data_slots: 2,
         results: Vec::new(),
+        inputs: Vec::new(),
         crafting: None,
         links: None,
     }));
@@ -406,7 +407,8 @@ fn an_explicit_none_ignores_the_registered_type_for_its_kind() {
     use crate::containers::{BlockEntity, register_mod_menu_types};
     use horizon_core::nbt::Tag;
     const KIND: &str = "test:explicit_none_collision";
-    let registered = register_mod_menu_types([(KIND.into(), 9, 2, Vec::new(), None, None)]);
+    let registered =
+        register_mod_menu_types([(KIND.into(), 9, 2, Vec::new(), Vec::new(), None, None)]);
     assert!(
         registered || crate::containers::mod_menu_type(KIND).is_some(),
         "the colliding type must be registered (here or by an earlier call in this process)"
