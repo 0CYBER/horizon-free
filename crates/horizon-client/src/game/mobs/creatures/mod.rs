@@ -2351,6 +2351,19 @@ impl Game<'_> {
                 victim,
                 super::combat::PlayerCredit(horizon_client::lan::playerdata::ints_uuid(uuid)),
             );
+            // The hit that just landed queues its attacker as a bare
+            // `Who::Player`; stamp this player's UUID onto it now, before a
+            // later hit by someone else replaces the victim-keyed credit
+            // above. The reputation tick drains each hit against its own
+            // stamped player (`Villager.setLastHurtByMob`).
+            if let Some(m) = self
+                .mobs
+                .iter_mut()
+                .find(|m| m.id == victim && m.species() == Species::Villager)
+            {
+                horizon_client::mobs::villager::ext_mut(m)
+                    .stamp_pending_hurt_by_player(uuid);
+            }
         }
     }
 

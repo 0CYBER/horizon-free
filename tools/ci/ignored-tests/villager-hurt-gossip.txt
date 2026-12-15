@@ -1,0 +1,2 @@
+# Per-hit hurt gossip needs game resources for with_guests.
+horizon-client game::villagers::hurt_gossip_tests::two_guests_hits_on_one_villager_gossip_against_each_guest lib daily resources

@@ -9,7 +9,7 @@ use horizon_client::items::ItemStack;
 use horizon_client::{
     gossip::{self, GossipType},
     items::Items,
-    mobs::{Mob, MobType, MobWorld, Seen, spawning::BiomeFacts, villager, villager_brain},
+    mobs::{Mob, MobType, MobWorld, Seen, Who, spawning::BiomeFacts, villager, villager_brain},
     stations::StationData,
 };
 use horizon_core::geometry::Vec3;
@@ -381,11 +381,14 @@ impl VillagerLevel for Game<'_> {
     fn compost_items(&mut self, mob: usize, pos: [i32; 3]) {
         self.villager_compost_items(mob, pos);
     }
-    fn hurt_by_player_uuid(&self, id: u32) -> Option<[i32; 4]> {
-        self.last_hurt_by_player.get(&id).and_then(|credit| {
-            self.resolve_player_credit(*credit)
-                .and_then(|who| self.player_uuid_of(who))
-        })
+    fn hurt_by_uuid(&mut self, id: u32, attacker: Who) -> Option<[i32; 4]> {
+        match attacker {
+            Who::Player => self.last_hurt_by_player.get(&id).and_then(|credit| {
+                self.resolve_player_credit(*credit)
+                    .and_then(|who| self.player_uuid_of(who))
+            }),
+            Who::Mob(mob_id) => Some(self.mob_uuid(mob_id)),
+        }
     }
     fn player_uuid_of(&self, who: Option<u32>) -> Option<[i32; 4]> {
         Game::player_uuid_of(self, who)
@@ -511,6 +514,10 @@ mod off_level_tests {
 #[cfg(test)]
 #[path = "tests/villager_witness_tests.rs"]
 mod witness_tests;
+
+#[cfg(test)]
+#[path = "tests/villager_hurt_gossip_tests.rs"]
+mod hurt_gossip_tests;
 
 #[cfg(test)]
 mod birth_tests {
