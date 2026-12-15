@@ -957,6 +957,9 @@ impl Game<'_> {
         }
         if let Ok(key) = LevelKey::parse(id) {
             DimensionFacts::remove_level(key);
+            // The sea level this opening registered leaves with it, so reopening the same
+            // id (say, as flat) does not inherit the previous generator's sea level.
+            horizon_world::level::remove_sea_level(key);
         }
     }
 

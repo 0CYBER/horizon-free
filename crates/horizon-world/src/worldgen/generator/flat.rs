@@ -45,20 +45,39 @@ impl OverworldGenerator {
             flat,
             structures,
             &Value::from("minecraft:overworld"),
+            None,
         )
     }
+    /// A flat level from a `minecraft:flat` level stem, preserving an explicit mod sea level
+    /// when `dimension` registered one.
+    pub(super) fn flat_of_stem(
+        data: Arc<GeneratorData>,
+        seed: i64,
+        dimension: &str,
+        stem: &Value,
+        with_structures: bool,
+    ) -> Result<Self, GeneratorError> {
+        let flat = Self::flat_settings_of(&stem["generator"]["settings"])?;
+        let sea_level = overrides::mod_dimensions()
+            .iter()
+            .find(|d| d.id == dimension)
+            .and_then(|d| d.sea_level);
+        Self::flat_of_type(data, seed, &flat, with_structures, &stem["type"], sea_level)
+    }
     /// A flat level of dimension type `level_type` (a level stem's `type`, a name or inline),
-    /// built over that type's build range.
+    /// built over that type's build range. An explicit `sea_level` (for example from a mod's
+    /// `ModDimension::sea_level`) overrides the `-63` flat default when supplied.
     pub(super) fn flat_of_type(
         data: Arc<GeneratorData>,
         seed: i64,
         flat: &FlatSettings,
         structures: bool,
         level_type: &Value,
+        sea_level: Option<i32>,
     ) -> Result<Self, GeneratorError> {
         Ok(Self {
             pipeline: Arc::new(Self::flat_pipeline_of_type(
-                data, seed, flat, structures, level_type,
+                data, seed, flat, structures, level_type, sea_level,
             )?),
             noise_clamped: None,
             chunk_shaper: None,
@@ -127,7 +146,7 @@ impl OverworldGenerator {
         structures: bool,
     ) -> Result<Pipeline<XoroshiroRandom>, GeneratorError> {
         let overworld = Value::from("minecraft:overworld");
-        Self::flat_pipeline_of_type(data, seed, flat, structures, &overworld)
+        Self::flat_pipeline_of_type(data, seed, flat, structures, &overworld, None)
     }
     fn flat_pipeline_of_type(
         data: Arc<GeneratorData>,
@@ -135,6 +154,7 @@ impl OverworldGenerator {
         flat: &FlatSettings,
         structures: bool,
         level_type: &Value,
+        sea_level: Option<i32>,
     ) -> Result<Pipeline<XoroshiroRandom>, GeneratorError> {
         let registry = data.registry;
         let (level_min_y, level_height) =
@@ -207,7 +227,8 @@ impl OverworldGenerator {
         states.truncate(level_height.max(0) as usize);
         null.truncate(states.len());
         // `FlatLevelSource.getSeaLevel`; its minimum Y and depth are in `generation`.
-        pipeline.settings.sea_level = -63;
+        // Preserve an explicit mod sea level when supplied; otherwise use the flat default.
+        pipeline.settings.sea_level = sea_level.unwrap_or(-63);
         let top_layers: Vec<(i32, BlockStateId)> = null
             .iter()
             .zip(&states)
@@ -245,5 +266,52 @@ impl OverworldGenerator {
             state.ring_seed = Some(0);
         }
         Ok(pipeline)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flat_generator_preserves_explicit_sea_level_and_defaults_to_minus_63() {
+        let mut fixture = super::super::tests::build_synthetic_reuse_data();
+        let synthetic = fixture.data.settings["minecraft:synthetic_overworld"].clone();
+        Arc::get_mut(&mut fixture.data)
+            .expect("unique fixture data")
+            .settings
+            .insert("minecraft:overworld".into(), synthetic);
+        let settings = FlatSettings {
+            layers: vec![
+                ("minecraft:bedrock".into(), 1),
+                ("minecraft:stone".into(), 3),
+            ],
+            biome: "minecraft:plains".into(),
+            structure_overrides: None,
+            features: false,
+            lakes: false,
+        };
+        let level_type = Value::from("minecraft:overworld");
+        let with_explicit = OverworldGenerator::flat_of_type(
+            fixture.data.clone(),
+            0,
+            &settings,
+            false,
+            &level_type,
+            Some(42),
+        )
+        .expect("flat generator with explicit sea level");
+        assert_eq!(with_explicit.sea_level(), 42);
+
+        let with_default = OverworldGenerator::flat_of_type(
+            fixture.data.clone(),
+            0,
+            &settings,
+            false,
+            &level_type,
+            None,
+        )
+        .expect("flat generator with default sea level");
+        assert_eq!(with_default.sea_level(), -63);
     }
 }

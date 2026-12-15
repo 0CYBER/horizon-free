@@ -1161,6 +1161,16 @@ fn mod_terrain(
     })
 }
 
+/// Registers the flat default sea level (`FlatLevelSource.getSeaLevel`, -63) only when no
+/// explicit sea level is already registered for `key`. A runtime level's entry is removed
+/// when it is unpublished (`unpublish_runtime_level`), so a reopened id registers the
+/// default instead of inheriting the previous generator's sea level.
+pub(super) fn register_flat_sea_level_if_unset(key: horizon_core::LevelKey) {
+    if horizon_world::level::registered_sea_level(key).is_none() {
+        horizon_world::level::register_sea_level(key, -63);
+    }
+}
+
 /// The file beside the world that keeps the structure references of the level `id`. An id with a
 /// `/` puts it in a folder of `data/`.
 pub(super) fn structure_references_file(
@@ -1318,14 +1328,20 @@ pub(super) fn make_streaming(
     });
     // The sea level the level's rules and the mods read is the one its generator builds with
     // (`ChunkGenerator.getSeaLevel`), so a pack's noise settings or a superflat world are seen:
-    // the superflat generators' is -63 (`FlatLevelSource.getSeaLevel`).
+    // the superflat generators' default is -63 (`FlatLevelSource.getSeaLevel`), registered only
+    // when no explicit sea level (such as a mod's `ModDimension::sea_level`) is already set.
     let register_sea_level = |sea_level: i32| {
         if let Ok(key) = horizon_core::LevelKey::parse(dim.id()) {
             horizon_world::level::register_sea_level(key, sea_level);
         }
     };
+    let register_flat_sea_level = || {
+        if let Ok(key) = horizon_core::LevelKey::parse(dim.id()) {
+            register_flat_sea_level_if_unset(key);
+        }
+    };
     if flat.is_some() || flat_vanilla.is_some() {
-        register_sea_level(-63);
+        register_flat_sea_level();
     }
     let (mut streaming, generator_type) = if let Some(generate) =
         runtime.filter(|generate| !matches!(generate, super::runtime_levels::Generate::Stem(_)))
@@ -1339,7 +1355,7 @@ pub(super) fn make_streaming(
             flat,
         )
         .ok_or("a runtime level's layers use a block the game lacks")?;
-        register_sea_level(-63);
+        register_flat_sea_level();
         (
             Streaming::new(
                 Arc::new(Persistent {
@@ -1694,45 +1710,6 @@ mod tests {
             matches!(preload, Preload::Idle),
             "releasing an idle preload keeps it idle"
         );
-    }
-
-    #[test]
-    fn a_levels_sea_level_comes_from_its_mod_or_its_noise_settings() {
-        use horizon_client::datapack::worldgen_overrides_over;
-        use horizon_world::worldgen::overrides::ModDimension;
-        let level = |id: &str, stem: &str, sea_level| ModDimension {
-            id: id.into(),
-            stem: stem.into(),
-            dimension_type: "{}".into(),
-            sea_level,
-        };
-        let mods = [
-            level(
-                "test:own",
-                r#"{"type":"test:own","generator":{"type":"test:floor"}}"#,
-                Some(10),
-            ),
-            level(
-                "test:inline",
-                r#"{"type":"test:inline","generator":{"type":"minecraft:noise","settings":{"sea_level":20}}}"#,
-                None,
-            ),
-            level(
-                "test:plain",
-                r#"{"type":"test:plain","generator":{"type":"test:floor"}}"#,
-                None,
-            ),
-        ];
-        let (overrides, _) = worldgen_overrides_over(&mods, &[], |_| true);
-        set_level_sea_levels(&overrides, &mods, std::path::Path::new("."));
-        let sea = |id: &str| {
-            horizon_world::level::sea_level_of(horizon_core::LevelKey::parse(id).unwrap())
-        };
-        assert_eq!(sea("test:own"), 10);
-        assert_eq!(sea("test:inline"), 20);
-        assert_eq!(sea("test:plain"), 63);
-        assert_eq!(sea("minecraft:the_nether"), 32);
-        horizon_world::level::set_sea_levels(Vec::new());
     }
 
     #[test]

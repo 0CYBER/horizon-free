@@ -3371,10 +3371,9 @@ impl OverworldGenerator {
         };
         match stem["generator"]["type"].as_str() {
             Some("minecraft:noise") => {}
-            // `FlatLevelSource`: a data pack's level stem may be superflat too.
+            // `FlatLevelSource`: a data pack's or mod's level stem may be superflat too.
             Some("minecraft:flat") => {
-                let flat = Self::flat_settings_of(&stem["generator"]["settings"])?;
-                return Self::flat_of_type(data, seed, &flat, with_structures, &stem["type"]);
+                return Self::flat_of_stem(data, seed, dimension, &stem, with_structures);
             }
             other => {
                 return Err(resource(format!(
@@ -6038,13 +6037,13 @@ mod tests {
         }
     }
 
-    struct SyntheticReuseFixture {
-        data: Arc<GeneratorData>,
+    pub(super) struct SyntheticReuseFixture {
+        pub(super) data: Arc<GeneratorData>,
         registry: &'static BlockRegistry,
         _dir: TempDirGuard,
     }
 
-    fn build_synthetic_reuse_data() -> SyntheticReuseFixture {
+    pub(super) fn build_synthetic_reuse_data() -> SyntheticReuseFixture {
         use horizon_core::geometry::{Axis, VoxelShape};
         use horizon_core::nbt::{JavaString, Limits, NamedTag, Tag, write_named};
         static REGISTRY: OnceLock<&'static BlockRegistry> = OnceLock::new();
