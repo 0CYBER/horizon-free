@@ -911,7 +911,7 @@ impl ClientSession {
                 }
                 // 1.21.5's indexes go back to 1.21.4's last.
                 if self.version.at_most(ServerVersion::V1_21_4) {
-                    step_1_21_4::entity_data(kind, d);
+                    step_1_21_4::entity_data(kind, d, self.version.ids());
                 }
                 // A horse's saddle is a bit of its flags: keep the other bits and set that one while it is saddled.
                 if self.version.at_most(ServerVersion::V1_21_4)
@@ -1857,6 +1857,42 @@ fn entity_value(ids: &Ids, kind: i32, value: &mut Value) -> bool {
 mod tests {
     use super::*;
     use crate::buf::Codec;
+
+    #[test]
+    fn a_minecarts_display_block_takes_the_clients_state_id() {
+        use crate::entity_data::{Value, serializer};
+        let s = ClientSession::new(ServerVersion::V1_21_4);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        let add = play::Clientbound::AddEntity(play::AddEntity {
+            id: 42,
+            uuid: 7,
+            kind: crate::adapter::pinned_ids::entity_type::MINECART,
+            position: [0.0; 3],
+            velocity: [0.0; 3],
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        });
+        s.clientbound(&add.encode()).unwrap();
+        let packet = play::Clientbound::SetEntityData(play::SetEntityData {
+            id: 42,
+            values: vec![(11, serializer::OPTIONAL_BLOCK_STATE, Value::Id(100))],
+        });
+        let sent = s.clientbound(&packet.encode()).unwrap().unwrap();
+        let mut r = Reader::new(&sent);
+        r.varint().unwrap();
+        let out = play::SetEntityData::read(&mut r).unwrap();
+        assert!(
+            out.values.contains(&(8, serializer::INT, Value::Int(97))),
+            "{:?}",
+            out.values
+        );
+        assert!(
+            out.values
+                .contains(&(10, serializer::BOOLEAN, Value::Bool(true)))
+        );
+    }
 
     #[test]
     fn a_cow_variant_id_is_the_identity_until_a_map_exists_then_renumbered() {
