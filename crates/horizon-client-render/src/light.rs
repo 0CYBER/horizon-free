@@ -594,13 +594,25 @@ fn states_of(
         // A section of one state (the caller has skipped the air ones): a row
         // of the region is that state's info.
         let info = tables.info[section.blocks.get(0) as usize];
+        // Without `dynamic_light` every cell emits the state's own light, so
+        // a row fills at once instead of asking per cell; a dynamic state's
+        // cells can differ, so those still go through `at.emission`.
+        let uniform_emission =
+            (info > 0xFFFF && info & DYNAMIC == 0).then_some(((info >> 16) & 15) as u8);
         for ly in 0..16 {
             let mut p = at.row(ly << 4);
             let y = at.y + ly;
             for lz in 0..16 {
                 let z = at.z + lz;
                 states[p..p + 16].fill(info as u16);
-                if info > 0xFFFF {
+                if let Some(em) = uniform_emission {
+                    light[p..p + 16].fill(em);
+                    if em > 1 {
+                        for x in 0..16 {
+                            buckets[(em - 2) as usize].push(pack_pos(at.x + x, y, z));
+                        }
+                    }
+                } else if info > 0xFFFF {
                     for x in 0..16 {
                         let em = at.emission(info, ly << 8 | lz << 4 | x).min(15);
                         light[p + x] = em;
@@ -620,15 +632,25 @@ fn states_of(
     // states included) needs the emission of each cell.
     let (info, packed, emits) = match section.blocks.palette() {
         Some(list) => {
+            // One pass over the palette fills both maps and the emits flag;
+            // three passes (extend, truncate-extend, any) read every entry
+            // of a section's palette again for nothing.
             scratch.info.clear();
-            scratch
-                .info
-                .extend(list.iter().map(|&id| tables.info[id as usize]));
             scratch.packed.clear();
-            scratch
-                .packed
-                .extend(scratch.info.iter().map(|&i| i as u16));
-            let emits = scratch.info.iter().any(|&i| i > 0xFFFF);
+            scratch.info.resize(list.len(), 0);
+            scratch.packed.resize(list.len(), 0);
+            let mut emits = false;
+            for ((info, packed), &id) in scratch
+                .info
+                .iter_mut()
+                .zip(scratch.packed.iter_mut())
+                .zip(list.iter())
+            {
+                let cell_info = tables.info[id as usize];
+                *info = cell_info;
+                *packed = cell_info as u16;
+                emits |= cell_info > 0xFFFF;
+            }
             (&scratch.info[..], &scratch.packed[..], emits)
         }
         None => (&tables.info[..], &tables.packed[..], true),
@@ -637,17 +659,22 @@ fn states_of(
         section
             .blocks
             .unpack_ids_mapped(&mut scratch.stage32[..], info);
+        // Fixed-size rows on both sides: the stage rows and the region row
+        // slices carry their length, so the per-cell indexing needs no
+        // bounds checks against the whole region or stage.
         for ly in 0..16 {
             let mut p = at.row(ly << 4);
             let y = at.y + ly;
-            for lz in 0..16 {
+            let (rows, _) = scratch.stage32[(ly << 8)..(ly << 8) + 256].as_chunks::<16>();
+            for (lz, row) in rows.iter().enumerate() {
                 let z = at.z + lz;
                 let i = (ly << 8) | (lz << 4);
+                let dest = &mut states[p..p + 16];
                 for x in 0..16 {
-                    let info = scratch.stage32[i + x];
-                    states[p + x] = info as u16;
-                    if info > 0xFFFF {
-                        let em = at.emission(info, i + x).min(15);
+                    let cell_info = row[x];
+                    dest[x] = cell_info as u16;
+                    if cell_info > 0xFFFF {
+                        let em = at.emission(cell_info, i + x).min(15);
                         light[p + x] = em;
                         if em > 1 {
                             buckets[(em - 2) as usize].push(pack_pos(at.x + x, y, z));
