@@ -402,6 +402,9 @@ pub fn clientbound(
             | cb::SOUND_ENTITY
             | cb::RECIPE_BOOK_ADD
             | cb::PLACE_GHOST_RECIPE
+            // Property sets, inputs and displays carry item ids in the
+            // server's numbering (the <=1.21.1 form has its own arm above).
+            | cb::UPDATE_RECIPES
             | cb::COMMANDS
             | cb::AWARD_STATS,
         ) => redecode(ids, id, payload)?,
@@ -1397,6 +1400,37 @@ pub(crate) mod v1_21_11 {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        /// A 1.21.4 server's recipe-book update names items in its own
+        /// numbering: after the translate step the property set and the
+        /// stonecutter display carry the pinned ids.
+        #[test]
+        fn a_1_21_4_recipe_update_takes_pinned_item_ids() {
+            use crate::packets::recipes::{HolderSet, SlotDisplay, UpdateRecipes};
+            // 1.21.4's own bytes: diamond is 836 there (1012 pinned), and its
+            // slot display type for a bare item is 2 (4 pinned).
+            let mut w = Writer::new();
+            w.varint(1);
+            w.string("minecraft:furnace_input");
+            w.varint(1);
+            w.varint(836);
+            w.varint(1);
+            w.varint(2); // holder set: one item
+            w.varint(836);
+            w.varint(2); // slot display: item
+            w.varint(836);
+            let session = Session::new(ServerVersion::V1_21_4);
+            let id = packet_ids::play::clientbound::UPDATE_RECIPES;
+            let out = crate::adapter::translate::clientbound(&session, State::Play, id, &w.data)
+                .unwrap()
+                .expect("the recipe update is renumbered")
+                .1
+                .expect("rewritten");
+            let update = UpdateRecipes::read(&mut Reader::new(&out)).unwrap();
+            assert_eq!(update.properties[0].1, [1012]);
+            assert_eq!(update.stonecutter[0].0, HolderSet::Items(vec![1012]));
+            assert_eq!(update.stonecutter[0].1, SlotDisplay::Item(1012));
+        }
 
         #[test]
         fn a_slimes_size_moves_to_18_with_its_new_flags() {
