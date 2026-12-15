@@ -962,8 +962,9 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
                 Older::Dropped
             }
         }
-        // TagKey.streamCodec: the tag's id. A HolderSet names a tag behind a 0.
-        DAMAGE_RESISTANT if quirks.either_holders_and_tag_resistance => {
+        // TagKey.streamCodec: the tag's id. A HolderSet names a tag behind a 0. provides_banner_patterns
+        // is a bare tag too until 26.1 (1.21.5 to 1.21.11 clients).
+        DAMAGE_RESISTANT | PROVIDES_BANNER_PATTERNS if quirks.either_holders_and_tag_resistance => {
             let tag = r.string(32767)?;
             let mut w = Writer::new();
             w.varint(0);
@@ -1174,6 +1175,8 @@ pub(crate) fn write_value(kind: i32, c: &Component, w: &mut Writer) {
         POT_DECORATIONS | USE_REMAINDER | SULFUR_CUBE_CONTENT => true,
         // Before 26.1 these hold ItemStacks, written by another codec.
         CONTAINER => !quirks.stacks_in_components,
+        // Before 26.1 a bare tag (see older_layout), without the HolderSet's 0.
+        PROVIDES_BANNER_PATTERNS => quirks.either_holders_and_tag_resistance,
         _ => false,
     };
     // These are EitherHolders until 26.1 (the codecs go through EitherHolder.streamCodec in the 1.21.4, 1.21.5,
@@ -1268,6 +1271,13 @@ fn value_down(kind: i32, quirks: ids::Quirks, pinned: &[u8]) -> Result<Vec<u8>> 
                     Template::write(s, &mut w);
                 }
             }
+        }
+        // Only held (see write_value) before 26.1: the tag's id, without the HolderSet's 0 in front.
+        PROVIDES_BANNER_PATTERNS => {
+            if r.varint()? != 0 {
+                return Err(crate::Error::new("provides_banner_patterns is not a tag"));
+            }
+            w.string(&r.string(32767)?);
         }
         _ => {
             let stack = read_pinned(&mut r)?;
@@ -2553,6 +2563,32 @@ mod tests {
             [1, 0x9e, 0x07, 1, 0, 8, 5]
         );
     }
+    /// Until 26.1 provides_banner_patterns is a bare TagKey, not a HolderSet with a 0 in front: a 1.21.5
+    /// client read the HolderSet form as a tag id. Diamond 845 (0xcd 0x06), the tag as raw id 56.
+    #[test]
+    fn banner_pattern_tags_are_bare_for_1_21_5() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        let version = ServerVersion::V1_21_5;
+        let tag = vec![0, 3, b'a', b':', b'b'];
+        let mut stack = Stack::new(1012, 1);
+        stack.added = vec![(
+            component::PROVIDES_BANNER_PATTERNS,
+            Component::Raw(tag.clone()),
+        )];
+        let mut w = Writer::new();
+        {
+            let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
+            Slot::write(&Some(stack), &mut w);
+        }
+        assert_eq!(w.data, [1, 0xcd, 0x06, 1, 0, 56, 3, b'a', b':', b'b']);
+        let _up = ids::renumbering(version.ids().unwrap(), Way::Up);
+        let read = Slot::read(&mut Reader::new(&w.data)).unwrap().unwrap();
+        assert_eq!(
+            read.component(component::PROVIDES_BANNER_PATTERNS),
+            Some(&Component::Raw(tag))
+        );
+    }
+
     /// Until 26.1 every stack nested in a component is ItemStack.STREAM_CODEC, the count before the item
     /// (a 1.21.11 client threw "Invalid tag id" on bundle_contents and container written item-first).
     #[test]
