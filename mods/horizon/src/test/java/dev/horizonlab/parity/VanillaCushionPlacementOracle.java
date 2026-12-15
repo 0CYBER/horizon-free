@@ -7,15 +7,21 @@ import java.util.*;
 import java.util.function.*;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.nbt.TagParser;
 import net.minecraft.resources.*;
 import net.minecraft.util.Continuation;
+import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.decoration.Cushion;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.*;
 import net.minecraft.world.level.blockscan.*;
+import net.minecraft.world.level.storage.TagValueInput;
+import net.minecraft.world.level.storage.TagValueOutput;
 import net.minecraft.world.phys.*;
 import net.minecraft.world.phys.shapes.*;
 
@@ -78,6 +84,16 @@ public final class VanillaCushionPlacementOracle {
             for (var line : (Iterable<String>)lines::iterator) {
                 var row = JsonParser.parseString(line).getAsJsonObject();
                 var world = (World)allocate.invoke(unsafe, World.class); world.cells = new HashMap<>();
+                if (row.has("snbt")) {
+                    var cushion = new Cushion(EntityTypes.CUSHION, world);
+                    var tag = TagParser.parseCompoundFully(row.get("snbt").getAsString());
+                    cushion.load(TagValueInput.create(ProblemReporter.DISCARDING, RegistryAccess.EMPTY, tag));
+                    var output = TagValueOutput.createWithContext(ProblemReporter.DISCARDING, RegistryAccess.EMPTY);
+                    cushion.saveWithoutId(output);
+                    var saved = output.buildResult();
+                    out.println(saved.get("Motion") + " " + saved.get("Rotation"));
+                    continue;
+                }
                 for (var e : row.getAsJsonArray("cells")) {
                     var c = e.getAsJsonArray();
                     world.cells.put(new BlockPos(c.get(0).getAsInt(), c.get(1).getAsInt(), c.get(2).getAsInt()), new Cell(shape(c.get(3)), shape(c.get(4)), c.get(5).getAsBoolean()));

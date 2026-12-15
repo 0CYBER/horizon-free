@@ -45,10 +45,10 @@ fn cushion_save_preserves_color_anchor_rotation_and_unknown_data() {
 }
 
 #[test]
-fn a_summoned_cushion_keeps_its_yaw_and_pitch_through_a_save() {
-    // summon ... {Rotation:[75f,20f]}: the saved yaw 75 and pitch 20 come back.
+fn a_summoned_cushion_keeps_its_loaded_motion_yaw_and_pitch_through_a_save() {
     let raw = Tag::compound([
         ("Pos", Tag::List(vec![Tag::Double(0.5f64.to_bits()); 3])),
+        ("Motion", doubles(&[0.25, -0.5, 1.5])),
         (
             "Rotation",
             Tag::List(vec![
@@ -61,4 +61,16 @@ fn a_summoned_cushion_keeps_its_yaw_and_pitch_through_a_save() {
     assert_eq!(cushion.yaw, 75.0);
     let saved = cushion_to_nbt(&cushion, [1, 2, 3, 4], Some(&raw));
     assert_eq!(rotation(&saved), [75.0, 20.0]);
+    assert_eq!(motion(&saved), Vec3::new(0.25, -0.5, 1.5));
+}
+
+#[test]
+fn cushion_motion_discards_only_components_above_the_load_limit() {
+    let raw = Tag::compound([
+        ("Pos", doubles(&[0.5; 3])),
+        ("Motion", doubles(&[-10.0, 10.5, 10.0])),
+    ]);
+    let cushion = cushion_from_nbt(&raw, 1).unwrap();
+    let saved = cushion_to_nbt(&cushion, [1, 2, 3, 4], Some(&raw));
+    assert_eq!(motion(&saved), Vec3::new(-10.0, 0.0, 10.0));
 }

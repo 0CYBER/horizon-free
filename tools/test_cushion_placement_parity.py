@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare cushion support, burial and coverage against vanilla's real checks."""
+"""Compare cushion placement and saved motion and rotation against vanilla."""
 import json
 import random
 
@@ -31,6 +31,11 @@ def make_input(build):
                     if rng.random() < .3:
                         cells.append([x, y, z, rng.choice(shapes), rng.choice(shapes), bool(rng.randrange(2))])
         rows.append(dict(pos=[rng.choice((0, .5, 1)), rng.choice((0, .5, 1, 1.125)), rng.choice((0, .5, 1))], cells=cells))
+    for motion in (None, '0.25d,-0.5d,1.5d', '-10d,10.5d,10d', '-10.5d,1d,-0.25d'):
+        fields = 'Pos:[0.5d,0.5d,0.5d],block_pos:[I;0,0,0],Rotation:[75f,20f]'
+        if motion is not None:
+            fields += f',Motion:[{motion}]'
+        rows.append(dict(snbt='{' + fields + '}'))
     path = build / 'inputs.jsonl'
     path.write_text(''.join(json.dumps(row) + '\n' for row in rows))
     return path, len(rows)
@@ -42,9 +47,11 @@ def main():
         'cushion_placement_probe', make_input,
         'Actual Cushion.canBePlacedAt and wouldSurviveAt, with controlled outline, collision '
         'and suffocation queries. Includes partial supports, burial, complete coverage, '
-        'overhanging outlines, negative coordinates and boundary heights. Item use, '
-        'entity tracking, interaction and persistence are checked separately.',
-        sources=[lab.ROOT / 'crates/horizon-client/src/cushion.rs'])
+        'overhanging outlines, negative coordinates and boundary heights. Also compares '
+        'Motion and Rotation after loading and saving cushions with absent, valid, '
+        'boundary and out-of-range motion components.',
+        sources=[lab.ROOT / 'crates/horizon-client/src/cushion.rs',
+                 lab.ROOT / 'crates/horizon-client/src/entity_nbt.rs'])
 
 
 if __name__ == '__main__':

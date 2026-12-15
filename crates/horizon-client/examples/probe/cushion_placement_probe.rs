@@ -1,6 +1,8 @@
 use horizon_client::{
     Result,
     cushion::{self, World},
+    entity_nbt::{cushion_from_nbt, cushion_to_nbt},
+    snbt::to_snbt,
 };
 use horizon_core::geometry::{Aabb, ShapeOp, Vec3, VoxelShape};
 use serde_json::Value;
@@ -56,6 +58,18 @@ pub fn main() -> Result<()> {
     let mut out = BufWriter::new(File::create(&args[2])?);
     for line in BufReader::new(File::open(&args[1])?).lines() {
         let row: Value = serde_json::from_str(&line?)?;
+        if let Some(snbt) = row["snbt"].as_str() {
+            let (raw, _) = horizon_core::nbt::parse_snbt(snbt)?;
+            let cushion = cushion_from_nbt(&raw, 1).unwrap();
+            let saved = cushion_to_nbt(&cushion, [1, 2, 3, 4], Some(&raw));
+            writeln!(
+                out,
+                "{} {}",
+                to_snbt(saved.get("Motion").unwrap()),
+                to_snbt(saved.get("Rotation").unwrap())
+            )?;
+            continue;
+        }
         let mut world = Fixture(HashMap::new());
         for c in row["cells"].as_array().unwrap() {
             let p = std::array::from_fn(|i| c[i].as_i64().unwrap() as i32);
