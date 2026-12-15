@@ -101,6 +101,15 @@ public final class VanillaPackSelectionOracle {
                 var committed = new JsonArray();
                 for (var p : repository.getSelectedPacks()) committed.add(p.getId());
                 result.add("committed", committed);
+                // Options.updateResourcePacks' second list, recomputed exactly as
+                // there: the selected packs that are neither fixed nor compatible.
+                var incompatible = new JsonArray();
+                for (var pack : repository.getSelectedPacks()) {
+                    if (!pack.isFixedPosition() && !pack.getCompatibility().isCompatible()) {
+                        incompatible.add(pack.getId());
+                    }
+                }
+                result.add("incompatible", incompatible);
             } catch (Throwable error) {
                 result.addProperty("error", String.valueOf(error));
             }

@@ -1987,6 +1987,19 @@ impl SelectionModel {
         let ids: Vec<String> = self.selected.iter().rev().map(|p| p.id.clone()).collect();
         player_pack_ids(self.rebuild(&ids).into_iter().map(|p| p.id))
     }
+    /// `Options.updateResourcePacks`' second list: the committed selection's
+    /// non-fixed packs that are not compatible, in the same order `commit`
+    /// writes them. Vanilla keeps a selected incompatible pack only while it
+    /// is listed here, and drops it from `resourcePacks` at startup otherwise.
+    pub fn incompatible_committed(&self) -> Vec<String> {
+        let ids: Vec<String> = self.selected.iter().rev().map(|p| p.id.clone()).collect();
+        player_pack_ids(
+            self.rebuild(&ids)
+                .into_iter()
+                .filter(|p| !p.fixed && !p.compatible)
+                .map(|p| p.id),
+        )
+    }
 }
 
 #[cfg(test)]
@@ -2234,6 +2247,38 @@ mod tests {
         );
         assert!(is_downloaded_pack_id(server));
         assert!(!is_downloaded_pack_id("file/Mine"));
+    }
+
+    /// `updateResourcePacks`: an incompatible pack the player confirmed stays
+    /// in `resourcePacks` and is also listed in `incompatibleResourcePacks`;
+    /// a fixed downloaded one is in neither.
+    #[test]
+    fn an_incompatible_selection_is_committed_beside_the_compatible_ones() {
+        let server = "server/00000000000000000000000000000001/hash.zip";
+        let available = vec![
+            Selectable::optional("file/Old", false),
+            Selectable::optional("file/New", true),
+            Selectable::downloaded(server, false),
+            Selectable::vanilla(),
+        ];
+        let model = SelectionModel::new(available, &["file/Old".into(), "file/New".into()]);
+        assert_eq!(
+            model.commit(),
+            vec![
+                "vanilla".to_owned(),
+                "file/Old".to_owned(),
+                "file/New".to_owned()
+            ]
+        );
+        assert_eq!(model.incompatible_committed(), ["file/Old"]);
+        // The saved file carries the list (and keeps it across a round-trip).
+        let mut s = crate::settings::Settings::default();
+        s.file.set(
+            "incompatibleResourcePacks",
+            crate::options_file::V::List(model.incompatible_committed()),
+        );
+        let back = crate::settings::Settings::parse(&s.serialize());
+        assert_eq!(back.file.list("incompatibleResourcePacks"), ["file/Old"]);
     }
 
     #[test]

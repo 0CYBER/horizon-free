@@ -3773,6 +3773,14 @@ impl OptionsUi {
                 // opens: the next one starts from this selection.
                 self.pack_selection = s.resource_packs.clone();
                 self.pack_screen = None;
+                // The built-in pack is compatible: it never belongs on the
+                // incompatible list, in either direction of the switch.
+                let mut incompatible = s.file.list("incompatibleResourcePacks");
+                incompatible.retain(|id| id != "high_contrast");
+                s.file.set(
+                    "incompatibleResourcePacks",
+                    crate::options_file::V::List(incompatible),
+                );
                 events.push(Event::Packs(s.resource_packs.clone()));
             }
         }
@@ -4112,6 +4120,13 @@ impl OptionsUi {
                         // The High Contrast option follows this list: a pack
                         // removed here must not leave the option reading on.
                         s.set_resource_packs(ids.clone());
+                        // `Options.updateResourcePacks`' second list, so vanilla
+                        // keeps a confirmed incompatible pack on the next launch
+                        // instead of stripping it from `resourcePacks`.
+                        s.file.set(
+                            "incompatibleResourcePacks",
+                            crate::options_file::V::List(p.model.incompatible_committed()),
+                        );
                         self.pack_selection = ids.clone();
                         events.push(Event::Packs(ids));
                     }

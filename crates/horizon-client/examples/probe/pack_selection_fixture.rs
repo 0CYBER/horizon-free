@@ -94,7 +94,11 @@ pub fn main() -> Result<()> {
             }
             steps.push(lists(&m));
         }
-        writeln!(out, "{}", json!({"steps": steps, "committed": m.commit()}))?;
+        writeln!(
+            out,
+            "{}",
+            json!({"steps": steps, "committed": m.commit(), "incompatible": m.incompatible_committed()})
+        )?;
     }
     Ok(())
 }

@@ -11,7 +11,8 @@ PackSelectionModel; examples/probe/pack_selection_fixture runs
 horizon_client::packs::SelectionModel, which the game's pack screen uses.
 After every action both lists, in order, with each entry's canSelect,
 canUnselect, canMoveUp and canMoveDown, and the selection committed at the
-end must agree.
+end must agree, including `incompatibleResourcePacks` (the selected non-fixed
+packs that are not compatible, as `Options.updateResourcePacks` writes it).
 
   test_pack_selection_parity.py [--count N] [--detail N]
 """
