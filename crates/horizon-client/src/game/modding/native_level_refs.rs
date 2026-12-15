@@ -886,6 +886,12 @@ impl Game<'_> {
     /// the server sent for a column the client holds, of its own level or a viewed one.
     pub(super) fn level_block_state(&self, level: LevelRef, pos: [i32; 3]) -> Option<BlockStateId> {
         let world = self.native_level_view_world(level)?;
+        if let Some((at, state)) = self.client_block_notice.get()
+            && at == pos
+            && std::ptr::eq(world, &self.world)
+        {
+            return Some(state);
+        }
         let [x, y, z] = pos;
         world.is_loaded_at(x, y, z).then(|| world.block(x, y, z))
     }

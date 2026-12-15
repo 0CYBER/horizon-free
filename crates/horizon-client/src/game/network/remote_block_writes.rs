@@ -1,6 +1,6 @@
 //! What follows a block a client writes from the server or a prediction (vanilla's
 //! `Level.setBlock` on a `ClientLevel`), out of remote.rs, which may not grow: the moving piston
-//! it replaces stops, and the block parts hear `on_block_state_change`.
+//! it replaces stops, then client listeners and block parts hear the change.
 use super::Game;
 use horizon_core::position::BlockPos;
 use horizon_world::registry::BlockStateId;
@@ -14,6 +14,9 @@ impl Game<'_> {
         state: BlockStateId,
         predicted: bool,
     ) {
+        if previous == state {
+            return;
+        }
         let at = BlockPos::new(pos[0], pos[1], pos[2]);
         // LevelChunk.setBlockState removes the block entity of a block
         // that changes: the moving piston the client's moveBlocks made
@@ -24,7 +27,8 @@ impl Game<'_> {
             self.forget_moving_piston(at);
             self.moving_pistons_stale = true;
         }
-        // No event values or level adapter while no part listens: one flag check.
+        self.client_block_changed(at, previous, state, predicted);
+        // Only a scoped listener needs a level adapter.
         if !mod_api::__private::has_scoped_hook(mod_api::HookId::OnBlockStateChange) {
             return;
         }
@@ -34,7 +38,7 @@ impl Game<'_> {
                 s,
             )
         };
-        if previous != state && (listens(previous) || listens(state)) {
+        if listens(previous) || listens(state) {
             self.with_level(|_, level, _| level.block_state_change(at, previous, state, predicted));
         }
     }

@@ -1,0 +1,2 @@
+horizon-client game::native_hooks::client_chunk_hooks_tests::a_client_reports_the_piston_replay_before_the_matching_update lib daily resources
+horizon-client game::native_hooks::client_chunk_hooks_tests::block_changes_follow_loaded_columns_and_predictions lib daily resources

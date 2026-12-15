@@ -939,6 +939,12 @@ impl LevelAccess for GameLevel<'_> {
         self.world
             .set_with_notification(pos.x, pos.y, pos.z, state, false)
             .ok()?;
+        if self.client_side
+            && previous != state
+            && mod_api::__private::listened(mod_api::HookId::ClientBlockChanged)
+        {
+            self.client_block_changes.push((pos, previous, state));
+        }
         Some(previous)
     }
     fn send_block_updated(&mut self, pos: BlockPos) {
