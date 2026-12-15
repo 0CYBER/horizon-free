@@ -95,7 +95,27 @@ enum Children {
 #[derive(Debug)]
 struct Node {
     space: [Parameter; 7],
+    /// The centres of `space`, repeated so that `centers[axis..axis + 7]` is
+    /// the coordinate order `compare_space` reads from `axis`: comparing two
+    /// nodes during a split is then one slice compare rather than seven
+    /// `center` calls per comparison.
+    centers: [i64; 14],
     children: Children,
+}
+impl Node {
+    fn new(space: [Parameter; 7], children: Children) -> Self {
+        let centers: [i64; 14] = std::array::from_fn(|i| space[i % 7].center());
+        Self {
+            space,
+            centers,
+            children,
+        }
+    }
+    /// `compare_space` on this node's centres.
+    #[inline]
+    fn compare(&self, other: &Self, axis: usize) -> Ordering {
+        self.centers[axis..axis + 7].cmp(&other.centers[axis..axis + 7])
+    }
 }
 /// A node's box as the search reads it: the six climate intervals pre-ordered
 /// in [`AXES`] order for sequential scans, and the squared distance of its
@@ -175,11 +195,6 @@ fn compare_space(a: &[Parameter; 7], b: &[Parameter; 7], axis: usize, absolute: 
     }
     Ordering::Equal
 }
-#[derive(Debug)]
-struct Bucket {
-    space: [Parameter; 7],
-    children: Vec<usize>,
-}
 fn space(nodes: &[Node], children: &[usize]) -> [Parameter; 7] {
     let mut space = nodes[children[0]].space;
     for child in &children[1..] {
@@ -214,39 +229,42 @@ fn build(
             bucket_size *= branching;
         }
         let mut best_cost = i64::MAX;
-        let mut best = None;
+        // The best axis' sorted children and its buckets as (space, run)
+        // over them: one copy per level, not one per axis.
+        let mut best: Option<(
+            usize,
+            Vec<usize>,
+            Vec<([Parameter; 7], std::ops::Range<usize>)>,
+        )> = None;
+        let mut buckets = Vec::new();
         for axis in 0..7 {
-            children.sort_by(|a, b| compare_space(&nodes[*a].space, &nodes[*b].space, axis, false));
-            let buckets: Vec<_> = children
-                .chunks(bucket_size)
-                .map(|children| Bucket {
-                    space: space(nodes, children),
-                    children: children.to_vec(),
-                })
-                .collect();
-            let cost = buckets.iter().fold(0i64, |sum, bucket| {
-                bucket.space.iter().fold(sum, |sum, p| {
+            children.sort_by(|a, b| nodes[*a].compare(&nodes[*b], axis));
+            buckets.clear();
+            let mut start = 0;
+            for run in children.chunks(bucket_size) {
+                buckets.push((space(nodes, run), start..start + run.len()));
+                start += run.len();
+            }
+            let cost = buckets.iter().fold(0i64, |sum, (space, _)| {
+                space.iter().fold(sum, |sum, p| {
                     sum.wrapping_add(p.max.wrapping_sub(p.min).wrapping_abs())
                 })
             });
             if best_cost > cost {
                 best_cost = cost;
-                best = Some((axis, buckets));
+                best = Some((axis, children.clone(), buckets.clone()));
             }
         }
-        let (axis, mut buckets) = best.ok_or(IndexError::NoSplit)?;
-        buckets.sort_by(|a, b| compare_space(&a.space, &b.space, axis, true));
-        children = buckets
-            .into_iter()
-            .map(|bucket| build(nodes, bucket.children, branching))
-            .collect::<Result<_, _>>()?;
+        let (axis, sorted, mut buckets) = best.ok_or(IndexError::NoSplit)?;
+        buckets.sort_by(|a, b| compare_space(&a.0, &b.0, axis, true));
+        children = Vec::with_capacity(buckets.len());
+        for (_, run) in buckets {
+            children.push(build(nodes, sorted[run].to_vec(), branching)?);
+        }
     }
     let space = space(nodes, &children);
     let id = nodes.len();
-    nodes.push(Node {
-        space,
-        children: Children::Branch(children),
-    });
+    nodes.push(Node::new(space, Children::Branch(children)));
     Ok(id)
 }
 
@@ -283,10 +301,7 @@ impl<T> ClimateIndex<T> {
         let mut nodes: Vec<_> = entries
             .iter()
             .enumerate()
-            .map(|(id, (point, _))| Node {
-                space: point.parameter_space(),
-                children: Children::Leaf(id),
-            })
+            .map(|(id, (point, _))| Node::new(point.parameter_space(), Children::Leaf(id)))
             .collect();
         let children = (0..nodes.len()).collect();
         let root = build(&mut nodes, children, branching)?;
@@ -472,10 +487,7 @@ mod tests {
             let mut nodes: Vec<_> = entries
                 .iter()
                 .enumerate()
-                .map(|(id, (point, _))| Node {
-                    space: point.parameter_space(),
-                    children: Children::Leaf(id),
-                })
+                .map(|(id, (point, _))| Node::new(point.parameter_space(), Children::Leaf(id)))
                 .collect();
             let children = (0..nodes.len()).collect();
             let root = build(&mut nodes, children, branching).unwrap();
@@ -663,6 +675,51 @@ mod tests {
             };
             let targets = walk(&mut Rng(name.len() as u64), &entries, count, 25_000);
             assert!(compare(entries, 19, &targets));
+        }
+    }
+
+    /// The split's exact layout: the axis cost and the stable sorts decide
+    /// which entry a tie reaches first, so a rebuild of `build` must keep this
+    /// order. Entries mix tied centres (asymmetric spans), duplicated boxes,
+    /// offsets and axes of different spans.
+    #[test]
+    fn split_layout_stays_in_order() {
+        let point = |coordinates: [i64; 6], offset: i64| ParameterPoint {
+            coordinates: coordinates.map(|v| Parameter::new(v, v)),
+            offset,
+        };
+        let tied = ParameterPoint {
+            coordinates: [
+                Parameter::new(-10, 10),
+                Parameter::new(0, 0),
+                Parameter::new(0, 0),
+                Parameter::new(0, 0),
+                Parameter::new(0, 0),
+                Parameter::new(0, 0),
+            ],
+            offset: 0,
+        };
+        let entries: Vec<(ParameterPoint, usize)> = vec![
+            (tied, 0),
+            (point([0, 0, 0, 0, 0, 0], 0), 1),
+            (point([100, 0, 0, 0, 0, 0], 5), 2),
+            (point([0, 100, 0, 0, 0, 0], -5), 3),
+            (point([0, 0, 100, 0, 0, 0], 0), 4),
+            (point([0, 0, 0, 100, 0, 0], 7), 5),
+            (point([0, 0, 0, 0, 100, 0], 0), 6),
+            (point([0, 0, 0, 0, 0, 100], -7), 7),
+            (point([50, 50, 50, 50, 50, 50], 0), 8),
+            (point([-50, -50, -50, -50, -50, -50], 0), 9),
+            (point([0, 0, 0, 0, 0, 0], 100), 10),
+            (point([0, 0, 0, 0, 0, 0], -100), 11),
+        ];
+        for (branching, layout) in [
+            (2usize, vec![3, 9, 11, 7, 0, 1, 10, 2, 6, 5, 4, 8]),
+            (3, vec![0, 1, 9, 6, 4, 8, 11, 3, 7, 10, 2, 5]),
+            (19, vec![0, 1, 4, 6, 10, 11, 2, 3, 5, 7, 8, 9]),
+        ] {
+            let index = ClimateIndex::with_branching(entries.clone(), branching).unwrap();
+            assert_eq!(index.leaf_order(), layout, "branching {branching}");
         }
     }
 
