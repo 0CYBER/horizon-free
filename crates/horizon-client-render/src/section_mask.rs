@@ -55,6 +55,23 @@ impl SectionMask {
     pub fn from(self, i: usize) -> Self {
         self & !Self::below(i)
     }
+    /// The lowest index from `i` up, without building the `from(i)` mask.
+    #[inline]
+    pub fn next_from(self, i: usize) -> Option<usize> {
+        let first = i >> 6;
+        let mut word = first;
+        while word < 4 {
+            let mut w = self.0[word];
+            if word == first {
+                w &= u64::MAX << (i & 63);
+            }
+            if w != 0 {
+                return Some(word * 64 + w.trailing_zeros() as usize);
+            }
+            word += 1;
+        }
+        None
+    }
     /// The indexes, lowest first.
     pub fn iter(self) -> Indexes {
         Indexes(self)

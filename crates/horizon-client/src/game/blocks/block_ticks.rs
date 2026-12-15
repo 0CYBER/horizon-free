@@ -315,7 +315,7 @@ impl Game<'_> {
                         let chunks = &level.world.chunks;
                         level.random_tick_sections.prepare_masks(
                             &scratch.ticking,
-                            |key| chunks.get(&key).cloned(),
+                            |key| chunks.get(&key),
                             level.facts,
                             &|id| b.random_tick_candidate(BlockStateId(id)),
                         );
@@ -323,6 +323,11 @@ impl Game<'_> {
                 }
                 horizon_client::spans::time("random_ticks", || {
                     for (x, z) in scratch.ticking.drain(..) {
+                        // The chunk's cached sections, out of the map for this
+                        // tick: asking it for the next section (below) is then
+                        // no map lookup, and no chunk fetch while no block has
+                        // changed anywhere (the world revision stands).
+                        let mut cursor = level.random_tick_sections.take_cursor((x, z));
                         // The last answer, asked from Y `from` at a world revision:
                         // the next ticking section. It stands for a later Y up to
                         // that section's until a block changes; the mask itself is
@@ -331,17 +336,28 @@ impl Game<'_> {
                         let pos = horizon_core::position::ChunkPos::new(x, z);
                         b.tick_chunk_random_masked(level, ticks, pos, |level, from| {
                             let revision = level.world.revision;
-                            let stands = last.as_ref().is_some_and(|(r, f, next_y)| {
-                                *r == revision && *f <= from && next_y.is_none_or(|y| from <= y)
-                            });
-                            if stands {
-                                return last.as_ref().and_then(|(_, _, next_y)| {
-                                    next_y.map(|y| (y, RandomTickMaskUpdate::Keep))
+                            if let Some((r, f, next_y)) = last
+                                && r == revision
+                            {
+                                if f <= from && next_y.is_none_or(|y| from <= y) {
+                                    return next_y
+                                        .map(|y| (y, RandomTickMaskUpdate::Keep));
+                                }
+                                // The next section up in a chunk no block has
+                                // changed in since it was read: the cursor's
+                                // sections and masks stand as they are.
+                                let next = cursor.next_masked_unchanged(
+                                    |id| b.random_tick_candidate(BlockStateId(id)),
+                                    from,
+                                );
+                                let next_y = next.as_ref().map(|(y, _)| *y);
+                                last = Some((revision, from, next_y));
+                                return next.map(|(y, mask)| {
+                                    (y, RandomTickMaskUpdate::Replace(Some(mask)))
                                 });
                             }
                             let next = level.world.chunks.get(&(x, z)).and_then(|chunk| {
-                                level.random_tick_sections.next_masked(
-                                    (x, z),
+                                cursor.next_masked(
                                     chunk,
                                     level.facts,
                                     |id| b.random_tick_candidate(BlockStateId(id)),
@@ -352,6 +368,7 @@ impl Game<'_> {
                             last = Some((revision, from, next_y));
                             next.map(|(y, mask)| (y, RandomTickMaskUpdate::Replace(Some(mask))))
                         });
+                        level.random_tick_sections.put_back((x, z), cursor);
                     }
                 });
             });
