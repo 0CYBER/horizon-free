@@ -5,11 +5,25 @@ pub use crate::chunk::block_entity::{SavedLine, SignData, SignText};
 use crate::{scoreboard, text::Text};
 use horizon_core::nbt::Tag;
 
-/// `getBooleanOr(key, false)` and `Codec.BOOL`: any numeric tag's nonzero byte.
+/// `getBooleanOr(key, false)`: any numeric tag's nonzero byte.
 fn nbt_flag(tag: &Tag, key: &str) -> bool {
     tag.get(key)
         .and_then(horizon_client_core::nbt_path::int_value)
         .is_some_and(|value| value as i8 != 0)
+}
+
+/// `Codec.BOOL` through `NbtOps.getBooleanValue`: any numeric tag, read
+/// by its whole double value.
+fn codec_number(tag: &Tag) -> Option<f64> {
+    Some(match tag {
+        Tag::Byte(v) => f64::from(*v),
+        Tag::Short(v) => f64::from(*v),
+        Tag::Int(v) => f64::from(*v),
+        Tag::Long(v) => *v as f64,
+        Tag::Float(v) => f64::from(f32::from_bits(*v)),
+        Tag::Double(v) => f64::from_bits(*v),
+        _ => return None,
+    })
 }
 
 /// `DyeColor` names and `getTextColor` values by id.
@@ -256,7 +270,15 @@ impl SignData {
                     out.color = i as u8;
                 }
             }
-            out.glowing = nbt_flag(t, "has_glowing_text");
+            // `SignText.CODEC` reads the glow through `Codec.BOOL`: any
+            // numeric tag glows when its whole value is not 0, and a
+            // non-numeric value fails the whole side, like a bad messages list.
+            if let Some(glow) = t.get("has_glowing_text") {
+                let Some(value) = codec_number(glow) else {
+                    return SignText::default();
+                };
+                out.glowing = value != 0.0;
+            }
             out
         };
         self.front = side(tag.get("front_text"));
@@ -388,17 +410,42 @@ mod tests {
     }
 
     #[test]
-    fn waxed_and_glowing_text_take_any_number() {
+    fn waxed_and_glowing_text_each_take_any_number_their_own_way() {
         let tag = Tag::compound([
             ("is_waxed", Tag::Int(1)),
             (
                 "front_text",
-                Tag::compound([("has_glowing_text", Tag::Short(1))]),
+                Tag::compound([("has_glowing_text", Tag::Byte(1))]),
             ),
         ]);
         let mut decoded = SignData::default();
         decoded.decode(&tag);
         assert!(decoded.waxed && decoded.front.glowing);
+        // Codec.BOOL reads any number by its whole value: an int glow of
+        // 200 glows and keeps its messages (vanilla replay-verified).
+        let tag = Tag::compound([(
+            "front_text",
+            Tag::compound([
+                ("messages", Tag::List(vec![Tag::String("a".into())])),
+                ("has_glowing_text", Tag::Int(200)),
+            ]),
+        )]);
+        let mut decoded = SignData::default();
+        decoded.decode(&tag);
+        assert!(decoded.front.glowing);
+        assert_eq!(decoded.front.lines[0], "a");
+        // A non-numeric glow is not a number for Codec.BOOL: the whole
+        // side fails, like a bad messages list.
+        let tag = Tag::compound([(
+            "front_text",
+            Tag::compound([
+                ("messages", Tag::List(vec![Tag::String("a".into())])),
+                ("has_glowing_text", Tag::String("yes".into())),
+            ]),
+        )]);
+        let mut decoded = SignData::default();
+        decoded.decode(&tag);
+        assert_eq!(decoded.front, SignText::default());
     }
     #[test]
     fn round_trips_nbt() {

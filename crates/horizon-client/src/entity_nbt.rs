@@ -285,6 +285,18 @@ struct Base<'a> {
     on_ground: bool,
     fall_distance: f64,
 }
+fn numeric_i64(t: &Tag) -> Option<i64> {
+    match t {
+        Tag::Byte(v) => Some(i64::from(*v)),
+        Tag::Short(v) => Some(i64::from(*v)),
+        Tag::Int(v) => Some(i64::from(*v)),
+        Tag::Long(v) => Some(*v),
+        // `FloatTag`/`DoubleTag` intValue floors before narrowing.
+        Tag::Float(v) => Some(i64::from(f32::from_bits(*v).floor() as i32)),
+        Tag::Double(v) => Some(i64::from(f64::from_bits(*v).floor() as i32)),
+        _ => None,
+    }
+}
 impl Base<'_> {
     fn tag(&self, raw: Option<&Tag>) -> Tag {
         let mut tag = match raw {
@@ -321,6 +333,21 @@ impl Base<'_> {
                 ("PortalCooldown", Tag::Int(0)),
             ] {
                 map.entry(key.into()).or_insert(value);
+            }
+            // Vanilla saves these from typed fields (getShortOr/getIntOr on
+            // load): a raw value of another numeric type is rewritten in
+            // the field's own type, wrapping on narrowing.
+            for key in ["Fire", "Air"] {
+                if let Some(v) = map.get_mut(&horizon_core::nbt::JavaString::from(key))
+                    && let Some(n) = numeric_i64(v)
+                {
+                    *v = Tag::Short(n as i16);
+                }
+            }
+            if let Some(v) = map.get_mut(&horizon_core::nbt::JavaString::from("PortalCooldown"))
+                && let Some(n) = numeric_i64(v)
+            {
+                *v = Tag::Int(n as i32);
             }
         }
         let no_gravity = flag(&tag, "NoGravity");
@@ -5101,6 +5128,33 @@ mod mob_hidden_speed_tests {
             Some(&Tag::Int(200)),
             "real decoder must retain weaker duration without raw input"
         );
+    }
+    #[test]
+    fn base_fields_save_with_their_vanilla_tag_types() {
+        let raw = horizon_core::nbt::parse_snbt("{Fire:40000,Air:-1,PortalCooldown:0b}")
+            .unwrap()
+            .0;
+        let base = Base {
+            id: "minecraft:pig",
+            uuid: [202, 0, 0, 1],
+            position: horizon_core::geometry::Vec3::new(2.5, 200.0, 4.5),
+            motion: horizon_core::geometry::Vec3::ZERO,
+            rotation: [0.0, 0.0],
+            on_ground: false,
+            fall_distance: 0.0,
+        };
+        let tag = base.tag(Some(&raw));
+        assert_eq!(tag.get("Fire"), Some(&Tag::Short(-25536)));
+        assert_eq!(tag.get("Air"), Some(&Tag::Short(-1)));
+        assert_eq!(tag.get("PortalCooldown"), Some(&Tag::Int(0)));
+        // A negative fractional float floors (FloatTag.intValue), it does
+        // not round toward zero.
+        let raw = horizon_core::nbt::parse_snbt("{Fire:-1.5f,PortalCooldown:-1.5}")
+            .unwrap()
+            .0;
+        let tag = base.tag(Some(&raw));
+        assert_eq!(tag.get("Fire"), Some(&Tag::Short(-2)));
+        assert_eq!(tag.get("PortalCooldown"), Some(&Tag::Int(-2)));
     }
     // Added after the frozen old proof: modeled mutation and stale raw controls.
     #[test]
