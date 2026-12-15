@@ -455,6 +455,17 @@ fn loot_replace_uses_live_world_pack_tables() {
 
 #[test]
 #[ignore = "daily"]
+fn loot_mine_air_names_the_block_not_its_id() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 12 200 4 chest"));
+        assert!(!game.run_command("loot replace block 12 200 4 container.0 mine 4 200 4"));
+        let lines = game.ui.chat.recent_lines(4);
+        assert!(lines.iter().any(|l| l == "Block Air has no loot table"), "{lines:?}");
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn block_container_takes_hotbar_and_inventory_slot_names() {
     with_game(|game| {
         assert!(game.run_command("setblock 4 200 4 chest"));
