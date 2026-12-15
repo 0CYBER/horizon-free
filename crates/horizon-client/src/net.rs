@@ -2462,7 +2462,7 @@ fn configure(
                     if silent {
                         payloads.accept_from_silent_server(accepted)
                     } else {
-                        payloads.accept(accepted)
+                        payloads.accept_negotiated(accepted, false)
                     }
                     .map_err(Reason::plain)?;
                 }

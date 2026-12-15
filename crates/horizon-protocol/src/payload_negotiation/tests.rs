@@ -350,3 +350,28 @@ fn another_typed_schema_is_refused_when_required_and_absent_when_optional() {
         })
     ));
 }
+#[test]
+fn peer_negotiated_is_true_only_after_matching_offer() {
+    let local = manifest(true, "v", Flow::ToServer);
+
+    // Matched offer (including empty manifest offer): peer_negotiated is true.
+    let mut matched = Negotiation::new(local.clone());
+    assert!(!matched.peer_negotiated());
+    matched.receive(Control::Query).unwrap();
+    assert!(!matched.peer_negotiated());
+    matched
+        .receive(Control::Offer(Manifest::default()))
+        .unwrap();
+    assert!(matched.peer_negotiated());
+
+    // Vanilla peer finishing without offer: peer_negotiated stays false.
+    let mut vanilla = Negotiation::new(local.clone());
+    vanilla.finish_without_offer().unwrap();
+    assert!(!vanilla.peer_negotiated());
+
+    // Silent pre-negotiation server: peer_negotiated stays false.
+    let mut silent = Negotiation::new(local);
+    silent.require_protocol();
+    assert_eq!(silent.finish_allowing_silent_peer(), Ok(true));
+    assert!(!silent.peer_negotiated());
+}

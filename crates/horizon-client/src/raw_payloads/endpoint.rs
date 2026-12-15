@@ -51,12 +51,14 @@ impl Observation {
 pub enum Prepared {
     Client(PreparedPayload),
     Server(crate::lan::conn::PreparedPayload),
+    ServerBundle(crate::lan::conn::PreparedBundle),
 }
 impl Prepared {
     pub fn publish(self) -> Result<(), PayloadSendError> {
         match self {
             Self::Client(send) => send.publish(),
             Self::Server(send) => send.publish(),
+            Self::ServerBundle(send) => send.publish(),
         }
     }
 }
@@ -185,6 +187,66 @@ impl Endpoint {
                     .map(Prepared::Client)
             }
         }
+    }
+    /// Validate every entry of a clientbound play bundle before encoding or reserving any bytes,
+    /// then prepare `[BundleDelimiter, entries..., BundleDelimiter]` under one atomic reservation.
+    pub fn prepare_bundle(
+        &self,
+        epoch: &Arc<Epoch>,
+        payloads: &[(PayloadId, PayloadBytes)],
+    ) -> Result<Prepared, PayloadSendError> {
+        if payloads.len() > mod_api::PAYLOAD_BUNDLE_LIMIT {
+            return Err(PayloadSendError::BundleTooLarge {
+                count: payloads.len() as u64,
+                limit: mod_api::PAYLOAD_BUNDLE_LIMIT as u64,
+            });
+        }
+        if !epoch.active() {
+            return Err(PayloadSendError::StaleEpoch);
+        }
+        let first_id = || {
+            payloads
+                .first()
+                .map(|(id, _)| id.clone())
+                .unwrap_or_else(|| PayloadId(String::new()))
+        };
+        if epoch.phase != Phase::Play {
+            return Err(PayloadSendError::WrongProtocol(first_id()));
+        }
+        let Target::Server(sender) = &self.0 else {
+            return Err(PayloadSendError::WrongDirection(first_id()));
+        };
+        let framing = sender.payload_framing();
+        let capacity = sender.payload_capacity();
+        let raw_limit = horizon_protocol::packets::custom_payload::CLIENTBOUND_LIMIT;
+        let mut total_len = 0usize;
+        for (id, bytes) in payloads {
+            epoch.peer.can_send(Phase::Play, id)?;
+            if epoch.peer.local.is_raw(&id.0) && bytes.0.len() > raw_limit {
+                return Err(PayloadSendError::PayloadTooLarge {
+                    id: id.clone(),
+                    size: bytes.0.len() as u64,
+                    limit: raw_limit as u64,
+                });
+            }
+            let len = encoded_len(Phase::Play, Side::Server, id, bytes.0.len());
+            preflight(framing, capacity, len, id)?;
+            total_len = total_len.saturating_add(len);
+        }
+        if total_len > capacity {
+            return Err(PayloadSendError::Backpressure);
+        }
+        let mut bodies = Vec::with_capacity(payloads.len());
+        for (id, bytes) in payloads {
+            let body = sender
+                .body_for_client(
+                    horizon_protocol::State::Play,
+                    encode(Phase::Play, Side::Server, id, bytes.clone()),
+                )
+                .ok_or_else(|| PayloadSendError::DroppableInBundle(id.clone()))?;
+            bodies.push((body, id.clone()));
+        }
+        sender.prepare_bundle(bodies).map(Prepared::ServerBundle)
     }
     /// A failure closes this physical connection only; a client reason joins its ordered events.
     pub fn disconnect(&self, reason: Text) {

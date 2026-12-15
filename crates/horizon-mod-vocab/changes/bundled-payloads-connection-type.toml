@@ -1,0 +1,22 @@
+ids = [
+    "type:ConnectionType",
+    "type:PayloadBundle",
+    "type:PayloadSendError",
+    "call:BackendMut::player_send_payload",
+    "call:ClientHost::queue_payload_to_server",
+    "call:ClientHost::send_payload_to_server",
+    "call:Host::check_payload_token",
+    "call:ServerHost::send_payload_to_players",
+    "method:IPayloadContext::check_payload_token",
+    "method:IPayloadContext::reply",
+    "method:IPayloadContext::connection_type",
+    "trait:prelude::PayloadsBackend",
+    "method:prelude::PayloadsBackend::player_connection_type",
+    "method:prelude::PayloadsBackendMut::player_send_bundled_payloads",
+    "method:prelude::PayloadsServerHost::players_send_bundled_payloads",
+    "method:prelude::PayloadsClientHost::server_connection_type",
+    "handle:PlayerRef::connection_type",
+    "handle:PlayerRef::send_bundled_payloads",
+]
+why = "Expose negotiated peer connection type (ConnectionType on PlayerRef, ClientHost, and IPayloadContext) and reusable atomic clientbound play payload bundles (PayloadBundle, PAYLOAD_BUNDLE_LIMIT, PlayerRef::send_bundled_payloads, PayloadsServerHost::players_send_bundled_payloads). PayloadSendError appends BundleTooLarge and DroppableInBundle (breaking Wire layout change) and IPayloadContext adds required connection_type() for custom doubles. Affected WebAssembly mods must rebuild for the updated layouts."
+migrate = "Add PayloadSendError::BundleTooLarge { .. } and PayloadSendError::DroppableInBundle(_) to exhaustive matches on PayloadSendError and implement IPayloadContext::connection_type(&self) -> ConnectionType on custom test doubles."

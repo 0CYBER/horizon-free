@@ -338,6 +338,8 @@ pub struct Negotiation {
     protocol_required: bool,
     /// Whether the peer sent any control message.
     heard: bool,
+    /// Whether the peer actually completed `horizon:payloads` negotiation via `Control::Offer`.
+    peer_negotiated: bool,
     frozen: Option<Vec<Entry>>,
 }
 impl Negotiation {
@@ -348,6 +350,7 @@ impl Negotiation {
             queried: false,
             protocol_required: false,
             heard: false,
+            peer_negotiated: false,
             frozen: None,
         }
     }
@@ -370,6 +373,11 @@ impl Negotiation {
     pub fn accepted(&self) -> Option<&[Entry]> {
         self.frozen.as_deref()
     }
+    /// True only when the peer completed `horizon:payloads` negotiation with a matching `Offer`,
+    /// never when negotiation fell back via `finish_without_offer` or `finish_allowing_silent_peer`.
+    pub fn peer_negotiated(&self) -> bool {
+        self.peer_negotiated
+    }
     pub fn receive(&mut self, control: Control) -> Result<Option<Control>, Error> {
         self.heard = true;
         if self.frozen.is_some() {
@@ -383,6 +391,7 @@ impl Negotiation {
             Control::Offer(peer) => {
                 let accepted = intersect(&self.local, &peer)?;
                 let reply = self.offer();
+                self.peer_negotiated = true;
                 self.frozen = Some(accepted);
                 Ok(reply)
             }

@@ -202,3 +202,58 @@ fn game_bound_player_can_be_replaced_but_not_revived_after_close() {
     connection.bind_player(player(3));
     assert!(connection.player().is_none());
 }
+
+#[test]
+fn connection_type_tracks_negotiation_clears_on_reconfigure_and_survives_close() {
+    let mut manifest = Manifest::builder();
+    manifest
+        .register(
+            RegistrationPhase::Play,
+            "test:raw",
+            Flow::ToServer,
+            "1",
+            true,
+        )
+        .unwrap();
+    let local = Arc::new(Local::new(manifest.finish().unwrap(), None));
+    let conn = Connection::new(local.clone(), Side::Client);
+
+    // Before negotiation finishes, connection_type is None.
+    assert_eq!(conn.connection_type(), None);
+
+    // Negotiated Horizon peer reports Horizon in Configuration and Play.
+    conn.accept_negotiated(local.manifest.entries(), true)
+        .unwrap();
+    assert_eq!(
+        conn.connection_type(),
+        Some(mod_api::ConnectionType::Horizon)
+    );
+    assert_eq!(
+        conn.epoch().unwrap().peer.connection_type(),
+        mod_api::ConnectionType::Horizon
+    );
+    conn.finish_configuration().unwrap();
+    assert_eq!(
+        conn.connection_type(),
+        Some(mod_api::ConnectionType::Horizon)
+    );
+    assert_eq!(
+        conn.epoch().unwrap().peer.connection_type(),
+        mod_api::ConnectionType::Horizon
+    );
+
+    // Reconfiguration clears the previous connection type until the new negotiation completes.
+    conn.begin_configuration();
+    assert_eq!(conn.connection_type(), None);
+
+    // Non-negotiated (vanilla) peer reports Other, and close() preserves it for disconnect hooks.
+    conn.accept_negotiated(&[], false).unwrap();
+    assert_eq!(conn.connection_type(), Some(mod_api::ConnectionType::Other));
+    assert_eq!(
+        conn.epoch().unwrap().peer.connection_type(),
+        mod_api::ConnectionType::Other
+    );
+    conn.close();
+    assert!(conn.epoch().is_none());
+    assert_eq!(conn.connection_type(), Some(mod_api::ConnectionType::Other));
+}

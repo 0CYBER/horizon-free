@@ -71,6 +71,32 @@ fn register(r: &mut dyn Registrar) {
   handler does not run. A handler that panics is disabled: its transaction rolls back, nothing it
   staged is sent, the session closes, and it is not called again.
 
+## Negotiated connection type (`ConnectionType`)
+
+Query whether a peer actually negotiated Horizon's `horizon:payloads` protocol rather than
+inferring capabilities from the self-declared `minecraft:brand` string (`PlayerRef::client_brand`):
+
+- **`PlayerRef::connection_type(host) -> Option<ConnectionType>`** (server): `Some(ConnectionType::Horizon)` only when `horizon:payloads` negotiation ran and matched, `Some(ConnectionType::Other)` when the peer did not negotiate, and `None` on a client, for a stale/offline player, or for a connectionless fake player. Available in `player_leaving`, but not in `player_logged_out` after removal from the online list; cleared while reconfiguring.
+- **`ClientHost::server_connection_type() -> Option<ConnectionType>`** (client): `None` when disconnected or before configuration negotiation finishes; `Some(ConnectionType::Horizon)` or `Some(ConnectionType::Other)` once negotiation completes.
+- **`IPayloadContext::connection_type() -> ConnectionType`** (both sides, main and network threads, configuration and play): the negotiated connection type for the receiving connection.
+
+## Bundled clientbound play payloads (`PayloadBundle`)
+
+Use `PayloadBundle` to queue multiple clientbound play payloads (typed via `push(&token, &value)`
+or raw via `push_raw(id, bytes)`) and send them atomically inside one vanilla `BundleDelimiter`
+pair so the client handles them in order without interleaving:
+
+- **Single and group sends:** `send(host, player)`, `send_to_all(host)`, `send_in_level(host, level)`,
+  `send_near(host, level, center, radius, exclude)`, `send_tracking_chunk(host, chunk)`, and
+  `send_tracking_entity(host, entity)`. A `PayloadBundle` is reusable across targets and sends.
+- **Direct raw host calls:** `PlayerRef::send_bundled_payloads(host, &entries)` and
+  `ServerHost::players_send_bundled_payloads(&players, &entries)`.
+- **Limits and atomicity:** If the target protocol would drop a packet, the whole bundle is refused with `DroppableInBundle`. Empty bundles are allowed and emit an empty vanilla bundle. Bundles
+  with more than `PAYLOAD_BUNDLE_LIMIT` (4,096) entries fail with `PayloadSendError::BundleTooLarge`.
+  Every entry's token, declaration, negotiation, direction, size, and framing checks run before any
+  budget is reserved; a bundle is never sent in part, and aborting the root transaction publishes
+  nothing.
+
 ## Raw play packets
 
 On the server, `host.player_send_packet(player, ClientboundPlayPacket::new(id, body))` sends one clientbound play packet to one player as it is: `body` is the vanilla packet body, without the packet id, length prefix or compression framing. The body must decode whole as the named packet, or the call returns `Result<(), SendPacketError>` with `InvalidBody` and nothing is sent. `UnknownPacket` names a packet that is not clientbound play, `PayloadTooLarge` a custom payload past vanilla's limit, and `NotConnected` a stale, offline or fake player and any call from a client. Nothing on the server changes; a custom payload on a `horizon:` channel is refused.

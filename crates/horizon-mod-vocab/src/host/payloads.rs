@@ -2,7 +2,20 @@
 #![allow(unused_variables)]
 use crate::*;
 
-/// Player-targeted sends, exposed naturally through [`PlayerRef::send_payload`].
+/// Player-targeted payload reads, exposed naturally through [`PlayerRef::connection_type`].
+#[horizon_mod_api_macros::host_area]
+pub trait PayloadsBackend {
+    /// Side: server.
+    /// The negotiated connection type for this player's live connection: `Some(Horizon)` only
+    /// when `horizon:payloads` negotiation actually ran and matched, `Some(Other)` for a peer
+    /// that did not negotiate, and `None` on a client, for a stale/offline player, or for a
+    /// connectionless fake player. Never inferred from `minecraft:brand`.
+    #[access(WorldOnly)]
+    fn player_connection_type(&self, player: PlayerRef) -> Option<ConnectionType>;
+}
+
+/// Player-targeted sends, exposed naturally through [`PlayerRef::send_payload`] and
+/// [`PlayerRef::send_bundled_payloads`].
 #[horizon_mod_api_macros::host_area]
 pub trait PayloadsBackendMut {
     /// Side: server.
@@ -17,10 +30,21 @@ pub trait PayloadsBackendMut {
         id: &PayloadId,
         bytes: PayloadBytes,
     ) -> Result<PayloadAccepted, PayloadSendError>;
+    /// Side: server.
+    /// Queue a bundle of clientbound play payloads for this live player's connection in one
+    /// atomic vanilla bundle (`BundleDelimiter` ... `BundleDelimiter`). Every entry is validated
+    /// before any budget is reserved; a bundle is never sent in part. Publication waits for root
+    /// commit; abort publishes nothing.
+    #[access(WorldOnly)]
+    fn player_send_bundled_payloads(
+        &mut self,
+        player: PlayerRef,
+        payloads: &[(PayloadId, PayloadBytes)],
+    ) -> Result<PayloadAccepted, PayloadSendError>;
 }
 
-/// Server group payload sends, used by [`ToClient`]'s group-send helpers and available
-/// directly for raw payloads.
+/// Server group payload sends, used by [`ToClient`] and [`PayloadBundle`]'s group-send helpers
+/// and available directly for raw payloads.
 #[horizon_mod_api_macros::host_area]
 pub trait PayloadsServerHost {
     /// Side: server.
@@ -33,6 +57,17 @@ pub trait PayloadsServerHost {
         players: &[PlayerRef],
         id: &PayloadId,
         bytes: PayloadBytes,
+    ) -> Vec<Result<PayloadAccepted, PayloadSendError>>;
+    /// Side: server.
+    /// Queue a bundle of clientbound play payloads to every live player in `players` in one host
+    /// call, returning each player's send outcome in the same order. Each player receives either
+    /// the whole bundle atomically or nothing. Publication waits for root commit; abort publishes
+    /// nothing.
+    #[access(WorldOnly)]
+    fn players_send_bundled_payloads(
+        &mut self,
+        players: &[PlayerRef],
+        payloads: &[(PayloadId, PayloadBytes)],
     ) -> Vec<Result<PayloadAccepted, PayloadSendError>>;
 }
 
@@ -64,4 +99,9 @@ pub trait PayloadsClientHost {
         id: &PayloadId,
         bytes: PayloadBytes,
     ) -> Result<PayloadAccepted, PayloadSendError>;
+    /// Side: client.
+    /// The negotiated connection type of the connected server: `None` when disconnected or
+    /// before configuration negotiation finishes. Never inferred from `minecraft:brand`.
+    #[access(ClientSetup)]
+    fn server_connection_type(&self) -> Option<ConnectionType>;
 }

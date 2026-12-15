@@ -268,6 +268,7 @@ impl Local {
             local: self.clone(),
             side,
             phases,
+            connection_type: mod_api::ConnectionType::Other,
             silent: false,
             skip_logged: AtomicBool::new(false),
             credit: None,
@@ -280,6 +281,8 @@ pub struct Peer {
     pub local: Arc<Local>,
     side: Side,
     phases: [HashMap<String, Option<PayloadReceiver>>; 2],
+    /// Whether this peer actually negotiated `horizon:payloads`.
+    connection_type: mod_api::ConnectionType,
     /// A Horizon server from before the negotiation: it never sent on `horizon:payloads`.
     silent: bool,
     skip_logged: AtomicBool,
@@ -290,6 +293,10 @@ pub struct Peer {
     )>,
 }
 impl Peer {
+    /// The negotiated connection type for this peer.
+    pub fn connection_type(&self) -> mod_api::ConnectionType {
+        self.connection_type
+    }
     /// Whether this table came from a Horizon server that never negotiated
     /// ([`Transport::accept_from_silent_server`]).
     pub fn silent(&self) -> bool {

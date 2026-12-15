@@ -19,6 +19,9 @@ impl IPayloadContext for UnusedContext {
     fn protocol(&self) -> mod_api::PayloadProtocol {
         panic!("busy payload accessed its protocol")
     }
+    fn connection_type(&self) -> mod_api::ConnectionType {
+        panic!("busy payload accessed its connection type")
+    }
     fn server_host(
         &mut self,
     ) -> Result<&mut dyn mod_api::ServerHost, mod_api::PayloadContextError> {

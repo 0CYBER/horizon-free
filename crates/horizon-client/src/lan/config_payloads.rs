@@ -342,7 +342,7 @@ pub(super) fn receive_configuration(
         }
         if let Some(accepted) = negotiation.accepted() {
             transport
-                .accept(accepted)
+                .accept_negotiated(accepted, negotiation.peer_negotiated())
                 .map_err(|e| payload_disconnect(c, e))?;
         }
         return Ok(None);

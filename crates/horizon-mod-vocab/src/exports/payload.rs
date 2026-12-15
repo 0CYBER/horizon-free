@@ -6,6 +6,7 @@ pub mod __private {
         };
     }
 }
+pub use payload::{ConnectionType, PAYLOAD_BUNDLE_LIMIT, PayloadBundle};
 pub use payload::{
     HandlerThread, IPayloadContext, IPayloadHandler, PayloadAccepted, PayloadBytes,
     PayloadContextError, PayloadDeclaration, PayloadDirection, PayloadFrameStage, PayloadId,

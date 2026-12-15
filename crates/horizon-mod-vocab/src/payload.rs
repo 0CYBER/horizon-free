@@ -1,4 +1,7 @@
 //! Registered raw custom-payload vocabulary shared by native and wasm mods.
+#[path = "payload/bundle.rs"]
+mod bundle;
+pub use bundle::PayloadBundle;
 #[path = "payload/registrar.rs"]
 mod registrar;
 pub use registrar::{
@@ -7,6 +10,23 @@ pub use registrar::{
 #[path = "payload/typed.rs"]
 mod typed;
 pub use typed::{PayloadToken, ToClient, ToServer};
+
+/// Vanilla's maximum number of packets inside a single clientbound bundle
+/// (`BundlerInfo.BUNDLE_SIZE_LIMIT`).
+pub const PAYLOAD_BUNDLE_LIMIT: usize = 4096;
+
+/// Negotiated peer kind reported by the payload transport.
+///
+/// `Horizon` is reported only when the `horizon:payloads` configuration negotiation actually ran
+/// and matched — never inferred from the self-declared `minecraft:brand` string.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+// exhaustive: a peer either completed Horizon's payload negotiation or did not.
+pub enum ConnectionType {
+    /// The peer completed Horizon's `horizon:payloads` negotiation.
+    Horizon,
+    /// The peer did not negotiate Horizon's payload protocol (vanilla or another implementation).
+    Other,
+}
 
 use crate::wire::{Reader, Wire, WireError, Writer};
 use crate::{ClientHost, PlayerRef, ServerHost, Text};
@@ -162,6 +182,16 @@ pub enum PayloadSendError {
     /// declaration, direction and value type it claims: forged, from another load, of another
     /// type, or its owner is off. Nothing is sent.
     StaleToken(PayloadId),
+    /// A payload bundle exceeds vanilla's per-bundle packet limit
+    /// (`BundlerInfo.BUNDLE_SIZE_LIMIT`, [`PAYLOAD_BUNDLE_LIMIT`]). Nothing is sent.
+    BundleTooLarge {
+        /// Number of payloads in the bundle.
+        count: u64,
+        /// Inclusive vanilla limit.
+        limit: u64,
+    },
+    /// A packet the target protocol would drop cannot be part of an atomic bundle.
+    DroppableInBundle(PayloadId),
 }
 
 impl crate::NoBackend for PayloadSendError {
@@ -288,6 +318,8 @@ pub trait IPayloadContext {
     fn flow(&self) -> PayloadDirection;
     /// The current protocol, never Common.
     fn protocol(&self) -> PayloadProtocol;
+    /// The negotiated connection type of this peer, available during both configuration and play.
+    fn connection_type(&self) -> ConnectionType;
     /// The server host on the server main thread.
     fn server_host(&mut self) -> Result<&mut dyn ServerHost, PayloadContextError>;
     /// The client host on the client main thread.

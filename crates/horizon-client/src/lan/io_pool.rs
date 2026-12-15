@@ -277,6 +277,35 @@ impl Outbox {
         }
         true
     }
+    /// Publish every packet of a prepared bundle under one queue lock so no concurrent send can
+    /// interleave inside `[BundleDelimiter, entries..., BundleDelimiter]`.
+    pub(super) fn publish_many(&self, packets: Vec<(Vec<u8>, usize)>) -> bool {
+        let queued: Vec<Queued> = packets
+            .into_iter()
+            .map(|(body, cost)| Queued {
+                body: body.into(),
+                cost,
+                prepared: true,
+                pending: self.pending.clone(),
+            })
+            .collect();
+        let mut q = self.queue();
+        if matches!(q.at, At::Closed) || q.end.is_some() {
+            return false;
+        }
+        q.bodies.extend(queued);
+        let At::Slot(slot) = q.at else {
+            return true;
+        };
+        if std::mem::replace(&mut q.listed, true) {
+            return true;
+        }
+        drop(q);
+        if self.worker.post(|i| i.serve.push(slot)) {
+            self.worker.wake();
+        }
+        true
+    }
     /// What waits, for the thread.
     /// What waits, for the thread: the bodies and the end after them with
     /// `room` for them, else only a close. An end stays, so that nothing is

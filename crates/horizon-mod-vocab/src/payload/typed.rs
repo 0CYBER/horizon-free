@@ -56,7 +56,7 @@ impl PayloadToken {
     }
     /// `Ok` when `value_schema`, the schema of the value type the token is held as, is the one
     /// it was handed out for and `direction` its own: two compares, no schema walk.
-    fn claims(
+    pub(super) fn claims(
         &self,
         value_schema: u64,
         direction: PayloadDirection,
@@ -68,7 +68,10 @@ impl PayloadToken {
         }
     }
     /// The checked body of `value`: what the peer's decoder accepts, or nothing is queued.
-    fn body<T: PayloadCodec>(&self, value: &T) -> Result<PayloadBytes, PayloadSendError> {
+    pub(super) fn body<T: PayloadCodec>(
+        &self,
+        value: &T,
+    ) -> Result<PayloadBytes, PayloadSendError> {
         encode_payload(value, PAYLOAD_DECODE_BUDGET)
             .map(PayloadBytes)
             .map_err(|error| {
@@ -183,6 +186,12 @@ impl<T: PayloadCodec> ToServer<T> {
         host.check_payload_token(&self.token)?;
         let body = self.token.body(value)?;
         host.send_payload_to_server(&self.token.id, body)
+    }
+}
+
+impl<T> ToClient<T> {
+    pub(super) fn value_schema(&self) -> u64 {
+        self.value_schema
     }
 }
 

@@ -151,6 +151,9 @@ impl IPayloadContext for Unreached {
     fn protocol(&self) -> PayloadProtocol {
         unreachable!()
     }
+    fn connection_type(&self) -> crate::ConnectionType {
+        unreachable!()
+    }
     fn server_host(&mut self) -> Result<&mut dyn crate::ServerHost, PayloadContextError> {
         unreachable!()
     }
