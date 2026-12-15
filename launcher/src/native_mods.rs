@@ -1766,6 +1766,9 @@ fn source_pin(revision: &str) -> Result<String, String> {
 /// The file in a cache folder naming the list's digest of what the folder was made from.
 const PIN: &str = ".pin";
 
+/// The pin recorded in a source folder unpacked from a developer install's own snapshot.
+const DEVELOPER_PIN: &str = "developer-source";
+
 /// Whether the cache folder `dir` was made from what the current list pins at `pin`: one made
 /// before the lists, or under another pin, is made again, never reused.
 fn made_under(dir: &Path, pin: &str) -> bool {
@@ -1826,6 +1829,28 @@ fn source(revision: &str) -> Result<PathBuf, String> {
 /// [`check_cancelled`]; internals sync, outside a build, never stops).
 fn source_until(revision: &str, stop: &dyn Fn() -> Result<(), String>) -> Result<PathBuf, String> {
     let dir = root().join("source").join(revision);
+    // A developer install's commit is in no releases list: its own snapshot is the source.
+    if let Some(snapshot) = crate::developer_install::source_snapshot(revision) {
+        if !made_under(&dir, DEVELOPER_PIN) {
+            let partial = root().join("source").join(format!(".{revision}.partial"));
+            let _ = fs::remove_dir_all(&partial);
+            let made = (|| {
+                fs::create_dir_all(&partial).map_err(|e| e.to_string())?;
+                let file = fs::File::open(&snapshot)
+                    .map_err(|e| format!("{}: {e}", snapshot.display()))?;
+                unpack_source(file, &partial, stop)?;
+                fs::write(partial.join(PIN), DEVELOPER_PIN).map_err(|e| e.to_string())?;
+                let _ = fs::remove_dir_all(&dir);
+                fs::rename(&partial, &dir).map_err(|e| e.to_string())
+            })();
+            if made.is_err() {
+                let _ = fs::remove_dir_all(&partial);
+            }
+            made?;
+        }
+        crate::storage::mark_used(&dir).map_err(cache_error)?;
+        return Ok(dir);
+    }
     let key = format!("horizon@{revision}");
     let pin = source_pin(revision)?;
     if made_under(&dir, &pin) {

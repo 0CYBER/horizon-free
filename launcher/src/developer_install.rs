@@ -61,6 +61,26 @@ pub(crate) fn revision_in(directory: &Path) -> Result<String, String> {
     Ok(record.revision)
 }
 
+/// The committed-source snapshot (`developer-source.tar`) of an installed developer build made at
+/// `revision`: no releases list pins a developer commit, so a native build's mixins read this.
+pub(crate) fn source_snapshot(revision: &str) -> Option<std::path::PathBuf> {
+    source_snapshot_in(&backend::version_dir(""), revision)
+}
+
+fn source_snapshot_in(versions: &Path, revision: &str) -> Option<std::path::PathBuf> {
+    fs::read_dir(versions)
+        .ok()?
+        .flatten()
+        .filter(|entry| is_developer(&entry.file_name().to_string_lossy()))
+        .map(|entry| entry.path())
+        .find(|dir| {
+            dir.join(backend::COMPLETE).is_file()
+                && revision_in(dir).is_ok_and(|found| found == revision)
+        })
+        .map(|dir| dir.join("developer-source.tar"))
+        .filter(|tar| tar.is_file())
+}
+
 // Do not follow symlinks: only the regular files the packager produced are installable.
 fn digest_tree(root: &Path, hash: &mut Sha256) -> Result<(), String> {
     let mut entries = fs::read_dir(root)
@@ -227,6 +247,34 @@ mod tests {
         let mut hash = Sha256::new();
         digest_tree(root, &mut hash).unwrap();
         hash.finalize().to_vec()
+    }
+    #[test]
+    fn a_developer_install_offers_the_snapshot_of_its_own_revision() {
+        let versions = tempfile::tempdir().unwrap();
+        let revision = "1c0926e9ff56000000000000000000000000abcd";
+        let install = |tag: &str, revision: &str, complete: bool| {
+            let dir = versions.path().join(tag);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("developer.json"),
+                serde_json::json!({ "revision": revision }).to_string(),
+            )
+            .unwrap();
+            fs::write(dir.join("developer-source.tar"), "tar").unwrap();
+            if complete {
+                fs::write(dir.join(backend::COMPLETE), "").unwrap();
+            }
+            dir
+        };
+        install("developer-other", &"b".repeat(40), true);
+        install("developer-unfinished", revision, false);
+        assert_eq!(source_snapshot_in(versions.path(), revision), None);
+        let ours = install("developer-ours", revision, true);
+        assert_eq!(
+            source_snapshot_in(versions.path(), revision),
+            Some(ours.join("developer-source.tar"))
+        );
+        assert_eq!(source_snapshot_in(versions.path(), &"c".repeat(40)), None);
     }
     #[test]
     fn dirty_tracked_checkout_is_refused_but_local_commit_is_snapshotted() {
