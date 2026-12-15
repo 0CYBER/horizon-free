@@ -25,6 +25,7 @@ pub enum Value {
     Pos([i32; 3]),
     OptPos(Option<[i32; 3]>),
     OptUuid(Option<u128>),
+    OptGlobalPos(Option<crate::packets::play::GlobalPos>),
     /// Any VarInt-valued serializer (direction, block state, pose, variants ...).
     Id(i32),
     /// Several VarInts (VillagerData).
@@ -507,6 +508,11 @@ fn read_value(kind: i32, r: &mut Reader) -> Result<Option<Value>> {
         OPTIONAL_LIVING_ENTITY_REFERENCE => {
             Value::OptUuid(if r.bool()? { Some(r.uuid()?) } else { None })
         }
+        OPTIONAL_GLOBAL_POS => Value::OptGlobalPos(if r.bool()? {
+            Some(crate::packets::play::GlobalPos::read(r)?)
+        } else {
+            None
+        }),
         // VillagerData: type, profession and level.
         VILLAGER_DATA => Value::Ids(vec![r.varint()?, r.varint()?, r.varint()?]),
         WOLF_VARIANT if ids::quirks().wolf_variant_holder => {
@@ -624,6 +630,12 @@ fn write_value(kind: i32, v: &Value, w: &mut Writer) {
             w.bool(u.is_some());
             if let Some(u) = u {
                 w.uuid(*u);
+            }
+        }
+        Value::OptGlobalPos(g) => {
+            w.bool(g.is_some());
+            if let Some(g) = g {
+                crate::packets::play::GlobalPos::write(g, w);
             }
         }
         Value::Particle(p) => p.write(w),
@@ -783,6 +795,9 @@ impl crate::retained::OwnedHeap for Value {
             Self::OptUuid(field_0) => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
             }
+            Self::OptGlobalPos(field_0) => {
+                0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
+            }
             Self::Id(field_0) => {
                 0usize.saturating_add(crate::retained::OwnedHeap::owned_heap_bytes(field_0))
             }
@@ -900,6 +915,30 @@ impl crate::retained::OwnedHeap for EntityData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_optional_global_pos_round_trips_without_truncating_the_rest() {
+        let values = vec![
+            (
+                5,
+                serializer::OPTIONAL_GLOBAL_POS,
+                Value::OptGlobalPos(Some(crate::packets::play::GlobalPos {
+                    dimension: "minecraft:overworld".into(),
+                    pos: [1, 2, 3],
+                })),
+            ),
+            (
+                6,
+                serializer::OPTIONAL_GLOBAL_POS,
+                Value::OptGlobalPos(None),
+            ),
+            (7, serializer::INT, Value::Int(42)),
+        ];
+        let mut w = Writer::new();
+        EntityData::write(&values, &mut w);
+        let back = EntityData::read(&mut Reader::new(&w.data)).unwrap();
+        assert_eq!(back, values);
+    }
 
     #[test]
     fn an_old_particle_with_no_pinned_counterpart_is_refused() {
