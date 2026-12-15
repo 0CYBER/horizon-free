@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod convert;
 mod factory;
 mod gate;
 
@@ -121,17 +122,27 @@ impl NativeBackend {
         shape: LevelShape,
         health: Arc<WorldHealth>,
     ) -> io::Result<Self> {
+        let store = SectorStore::open(
+            vfs,
+            root,
+            SectorOptions {
+                commit_each_flush: true,
+                recover_whole_regions: true,
+                ..SectorOptions::default()
+            },
+        )?;
+        Ok(Self::from_store(store, root, shape, health))
+    }
+
+    fn from_store(
+        store: SectorStore,
+        root: &Path,
+        shape: LevelShape,
+        health: Arc<WorldHealth>,
+    ) -> Self {
         let tracker = DeltaCodec::new(Codec::default());
-        Ok(Self {
-            store: SectorStore::open(
-                vfs,
-                root,
-                SectorOptions {
-                    commit_each_flush: true,
-                    recover_whole_regions: true,
-                    ..SectorOptions::default()
-                },
-            )?,
+        Self {
+            store,
             root: root.into(),
             shape,
             decoder: tracker.codec(),
@@ -140,7 +151,7 @@ impl NativeBackend {
             writer: Mutex::default(),
             health,
             lease: None,
-        })
+        }
     }
 
     fn check_shape(&self, shape: LevelShape) -> io::Result<()> {

@@ -864,3 +864,27 @@ fn delayed_batch_cannot_overwrite_a_completed_write() {
         assert_eq!(save.pending_writes(), 0);
     }
 }
+
+#[test]
+fn no_factory_refuses_either_pending_dimension_conversion() {
+    let world = tempfile::tempdir().unwrap();
+    let dimension = "minecraft:overworld";
+    let shape = super::LevelShape::OVERWORLD;
+    let root = super::dimension_dir(world.path(), dimension);
+    std::fs::create_dir_all(&root).unwrap();
+    for journal in horizon_world::world_storage::DIMENSION_CONVERT_JOURNALS {
+        let marker = root.join(journal);
+        std::fs::create_dir(&marker).unwrap();
+        let result = super::SaveDir::for_world_with_factory(world.path(), dimension, shape, None);
+        let error = result
+            .err()
+            .expect("opened an unfinished conversion without a factory");
+        assert!(
+            error
+                .to_string()
+                .contains("unfinished chunk storage conversion")
+        );
+        std::fs::remove_dir(marker).unwrap();
+    }
+    assert!(super::SaveDir::for_world_with_factory(world.path(), dimension, shape, None).is_ok());
+}

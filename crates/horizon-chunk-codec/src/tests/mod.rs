@@ -612,18 +612,83 @@ fn ticks_outside_the_chunk_are_dropped() {
     assert_eq!(nbt_bytes(&export(&full(&codec, &record))), expected);
 }
 
-#[test]
-fn rest_nbt_that_is_not_a_full_chunk_rejected() {
-    let codec = ChunkCodec::new(Codec::None);
+fn record_with_rest_status(codec: &ChunkCodec, status: Tag) -> Vec<u8> {
+    record_with_rest_field(codec, "Status", status)
+}
+
+fn record_with_rest_field(codec: &ChunkCodec, name: &str, value: Tag) -> Vec<u8> {
     let record = codec.encode_chunk(&empty(), None, &context()).unwrap();
     let mut rest = read_tag(&record).unwrap();
     let old = nbt_bytes(&rest);
     let start = record.len() - 8 - old.len();
     assert_eq!(&record[start..record.len() - 8], old);
-    *rest.tag.get_mut("Status").unwrap() = Tag::String("minecraft:features".into());
+    let Tag::Compound(fields) = &mut rest.tag else {
+        panic!("expected compound rest data");
+    };
+    fields.insert(name.into(), value);
     let new = nbt_bytes(&rest);
     let mut damaged = record[..start - 4].to_vec();
     damaged.extend((new.len() as u32).to_le_bytes());
     damaged.extend(new);
-    assert_error(&codec, &with_checksum(damaged), "not a full chunk");
+    with_checksum(damaged)
+}
+
+#[test]
+fn strict_decode_refuses_inline_entities_in_native_rest() {
+    let codec = ChunkCodec::new(Codec::None);
+    let record = record_with_rest_field(
+        &codec,
+        "entities",
+        Tag::List(vec![Tag::compound([(
+            "id",
+            Tag::String("minecraft:pig".into()),
+        )])]),
+    );
+    let error = codec
+        .decode_with_delta_strict(&record, None, &context())
+        .err()
+        .expect("strict export would discard inline entities");
+    assert!(error.to_string().contains("legacy inline entities"));
+    let empty = record_with_rest_field(&codec, "entities", Tag::List(vec![]));
+    assert!(
+        codec
+            .decode_with_delta_strict(&empty, None, &context())
+            .is_ok()
+    );
+}
+
+#[test]
+fn strict_decode_refuses_non_integer_last_update() {
+    let codec = ChunkCodec::new(Codec::None);
+    let bad = record_with_rest_field(&codec, "LastUpdate", Tag::String("bad".into()));
+    let error = codec
+        .decode_with_delta_strict(&bad, None, &context())
+        .err()
+        .expect("strict decode should reject non-integer LastUpdate");
+    assert!(error.to_string().contains("LastUpdate"), "{error}");
+    let good = record_with_rest_field(&codec, "LastUpdate", Tag::Long(42));
+    assert!(
+        codec
+            .decode_with_delta_strict(&good, None, &context())
+            .is_ok()
+    );
+}
+
+#[test]
+fn rest_nbt_that_is_not_a_full_chunk_rejected() {
+    let codec = ChunkCodec::new(Codec::None);
+    let record = record_with_rest_status(&codec, Tag::String("minecraft:features".into()));
+    assert_error(&codec, &record, "not a full chunk");
+}
+
+#[test]
+fn strict_decode_rejects_non_string_rest_status() {
+    let codec = ChunkCodec::new(Codec::None);
+    let record = record_with_rest_status(&codec, Tag::Int(1));
+    let error = codec
+        .decode_with_delta_strict(&record, None, &context())
+        .err()
+        .expect("strict decoding should reject a numeric Status");
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+    assert!(error.to_string().contains("Status must be a string"));
 }

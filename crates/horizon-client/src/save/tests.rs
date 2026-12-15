@@ -35,6 +35,52 @@ fn dedicated_startup_refuses_incomplete_native_worlds_before_creation() {
 }
 
 #[test]
+fn dedicated_startup_ignores_converter_backup_and_staging_native_stores() {
+    use super::*;
+    let temp = tempfile::tempdir().unwrap();
+
+    // Anvil world converted back from native (keeping chunks.horizon.backup) and with a kept staging dir.
+    let anvil = temp.path().join("anvil");
+    Level::default().write(&anvil).unwrap();
+    let overworld = dimension_dir(&anvil, "minecraft:overworld");
+    let nested = dimension_dir(&anvil, "pack:nested/level");
+    fs::create_dir_all(overworld.join("chunks.horizon.backup").join(NATIVE_STORE)).unwrap();
+    fs::create_dir_all(
+        overworld
+            .join(".chunk-convert-staging-kept")
+            .join(NATIVE_STORE),
+    )
+    .unwrap();
+    fs::create_dir_all(nested.join("chunks.horizon.backup").join(NATIVE_STORE)).unwrap();
+    assert!(!dedicated_world_needs_creation(&anvil).unwrap());
+
+    // Dangling level.horizon.dat with only backup, staging, or non-dimension stores must be refused.
+    let dangling = temp.path().join("dangling");
+    Level::default().write_new_native(&dangling).unwrap();
+    finish_native_creation(&dangling).unwrap();
+    let dangling_overworld = dimension_dir(&dangling, "minecraft:overworld");
+    fs::create_dir_all(
+        dangling_overworld
+            .join("chunks.horizon.backup")
+            .join(NATIVE_STORE),
+    )
+    .unwrap();
+    fs::create_dir_all(
+        dangling_overworld
+            .join(".chunk-convert-staging-kept")
+            .join(NATIVE_STORE),
+    )
+    .unwrap();
+    fs::create_dir_all(dangling.join("dimensions").join(NATIVE_STORE)).unwrap();
+    fs::create_dir_all(dangling.join("dimensions/minecraft").join(NATIVE_STORE)).unwrap();
+    assert!(dedicated_world_needs_creation(&dangling).is_err());
+
+    // Once a real dimension store exists, dedicated startup accepts the native world.
+    fs::create_dir_all(dimension_dir(&dangling, "pack:nested/level").join(NATIVE_STORE)).unwrap();
+    assert!(!dedicated_world_needs_creation(&dangling).unwrap());
+}
+
+#[test]
 fn dedicated_startup_accepts_anvil_dimension_named_like_a_native_store() {
     use super::*;
     let world = tempfile::tempdir().unwrap();
@@ -174,6 +220,76 @@ fn native_world_missing_guard_or_old_candidate_refuses_recovery() {
 #[test]
 fn a_bare_file_name_syncs_the_working_directory() {
     super::sync_folder(std::path::Path::new("level-not-written.json")).unwrap();
+}
+
+#[test]
+fn anvil_record_is_decoded_without_the_region_lock() {
+    use super::*;
+    let directory = tempfile::tempdir().unwrap();
+    let position = ChunkPos::new(0, 0);
+    let tag = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([("marker", Tag::Int(7))]),
+    };
+    let record = ChunkRecord::from_nbt(&tag, Compression::Zlib, 0, Limits::saved()).unwrap();
+    let mut file = RegionFile::open_writable(directory.path().join("r.0.0.mca"), true).unwrap();
+    file.write(position, &record).unwrap();
+    file.sync().unwrap();
+    let region = Mutex::new(file);
+
+    let loaded = read_anvil_record(&region, position, |record| {
+        assert!(region.try_lock().is_ok());
+        record.nbt(Limits::saved())
+    })
+    .unwrap();
+    assert_eq!(loaded, Some(tag));
+}
+
+#[test]
+fn strict_import_accepts_only_empty_known_unpacked_entities_at_non_entity_blocks() {
+    use super::*;
+    let directory = tempfile::tempdir().unwrap();
+    let biomes = directory.path().join("data/minecraft/worldgen/biome");
+    fs::create_dir_all(&biomes).unwrap();
+    fs::write(biomes.join("plains.json"), "{}").unwrap();
+    let biomes = Biomes::load_for_server(
+        &horizon_assets::resource_source::ResourceRoot::directory(directory.path().to_owned()),
+    )
+    .unwrap();
+    let (registry, _) = BlockRegistry::from_facts_json_bytes(
+        br#"{"states":[["minecraft:air",true,false,"",{"id":"minecraft:air"}]],"defaults":{"minecraft:air":0}}"#,
+    )
+    .unwrap();
+    let mut tables = SaveTables::for_heightmaps(crate::assets::Properties::for_tests(&[(
+        true, false, false, false,
+    )]));
+    tables.block_entity = vec![false];
+    let context = BackendContext {
+        registry: &registry,
+        biomes: &biomes,
+        tables: Some(&tables),
+        shape: LevelShape::OVERWORLD,
+    };
+    for (id, packed, payload, valid) in [
+        ("minecraft:comparator", 0, "", true),
+        ("minecraft:comparator", 0, ",OutputSignal:0", false),
+        ("minecraft:comparator", 1, "", false),
+        ("test:unknown", 0, "", false),
+    ] {
+        let tag = horizon_core::nbt::parse_snbt(&format!(
+            r#"{{xPos:0,zPos:0,sections:[],block_entities:[{{id:"{id}",x:1,y:2,z:3,keepPacked:{packed}b{payload}}}]}}"#,
+        ))
+        .unwrap()
+        .0;
+        let result = decode_saved_full_strict(
+            &NamedTag {
+                name: "".into(),
+                tag,
+            },
+            &context,
+        );
+        assert_eq!(result.is_ok(), valid, "{id}, keepPacked={packed}{payload}");
+    }
 }
 
 #[test]

@@ -32,6 +32,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod conversion;
 mod probe;
 use probe::Probe;
 
@@ -50,8 +51,10 @@ fn fixture_tables() -> &'static (BlockRegistry, Arc<Biomes>) {
         let facts = br#"{"states":[
             ["minecraft:air",true,false,"",{"id":"minecraft:air"}],
             ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}],
-            ["minecraft:chest",false,false,"",{"id":"minecraft:chest"}]
-        ],"defaults":{"minecraft:air":0,"minecraft:stone":1,"minecraft:chest":2}}"#;
+            ["minecraft:chest",false,false,"",{"id":"minecraft:chest"}],
+            ["minecraft:comparator",false,false,"",{"id":"minecraft:comparator"}],
+            ["minecraft:trial_spawner",false,false,"",{"id":"minecraft:trial_spawner"}]
+        ],"defaults":{"minecraft:air":0,"minecraft:stone":1,"minecraft:chest":2,"minecraft:comparator":3,"minecraft:trial_spawner":4}}"#;
         let (registry, _) = BlockRegistry::from_facts_json_bytes(facts).unwrap();
         set_block_states(registry.len());
         let directory = tempfile::tempdir().unwrap();

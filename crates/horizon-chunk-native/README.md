@@ -55,3 +55,48 @@ entity and POI keys. A listing is not a durable snapshot: it can include a recor
 batch has not synced yet, or miss one being written. `SavedOldWorld` caches the old-chunk
 bits it builds from a listing; no save path adds old records at absent positions today,
 so a future import into a live folder has to invalidate that cache.
+
+## Converting a dimension
+
+Use the example on a detached dimension copied from a closed world:
+
+```sh
+cargo run --release -p horizon-chunk-native --example convert_dimension -- \
+  --resources /path/to/prepared/26.3 --dimension /path/to/dimension-copy --into native --shape overworld
+```
+
+Use `--into anvil` to export back. The example infers the shape from an installed vanilla dimension's
+ID. For detached copies or custom IDs, pass `--shape overworld|nether|end` if a vanilla shape fits;
+otherwise use `convert::convert_dimension` with the correct `BackendContext`.
+This changes neither world metadata nor the dimension's location. Converting a dimension in
+place inside an existing world leaves its storage incompatible with that world's metadata, in
+either direction. Do not copy the result back into the original world or edit the metadata by
+hand. Use the whole-world `convert` command (added in the next part of this stack) to convert a
+playable world. For a legacy world with storage at the world root, `DIM-1/` or `DIM1/`, open the
+world copy in Horizon once to migrate its layout before using either converter.
+If the dimension is inside a world, keep the world's `session.lock` in the copy so the
+converter can hold it without writing outside the dimension. Symlinks below the world root are not
+supported. If an archive omitted the lock, create an empty
+`session.lock` in the closed copy's world root first.
+
+The converter opens native input without repairing it. If the store needs recovery,
+open a separate writable copy in Horizon, close it cleanly and convert that copy.
+The converter compares the reopened staging output against Horizon's vanilla NBT export,
+including a check for missing or extra positions. It applies SaveDir's record fixes before
+comparison, including to older proto chunks, which stay NBT. It does not compare raw Anvil
+bytes, timestamps, or the original heightmap cache; the export recomputes heightmaps. Light is
+recomputable and Horizon relights chunks when needed. A damaged Anvil header, unreadable record,
+malformed legacy biome array, or full chunk with unknown palette entries or invalid packed
+sections stops the conversion. Normal load/save changes, such as block entity order and removal
+of the obsolete full-chunk `CarvingMask`, are allowed. Anvil exports must also match after being
+loaded as a game save.
+Use `--keep-staging` to retain unfinished output for inspection.
+Empty region files are not records and remain in the backup. The native codec checks all
+three registry hashes on native full records; NBT-only stores have no numeric IDs to remap.
+
+The verified stage becomes a journal before any source move. The converter or the native
+factory finishes that journal on reopen: it syncs the backup moves, installs the output,
+then removes the journal. Staging without a journal is ignored. Keep vanilla and older
+Horizon builds closed until a converter retry or a journal-aware Horizon open finishes;
+those builds do not replay the journal. The old directories stay under `chunks.anvil.backup`
+or `chunks.horizon.backup`. A conversion never overwrites an existing backup.

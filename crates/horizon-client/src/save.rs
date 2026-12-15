@@ -19,6 +19,8 @@ use backpressure::compress_records;
 pub mod biome_regions;
 pub mod block_entity_encode;
 mod block_entity_order;
+mod conversion;
+pub use conversion::{decode_rest_strict, decode_saved_full_strict};
 pub mod far_changes;
 mod far_lod;
 mod far_summaries;
@@ -3116,12 +3118,8 @@ fn resolve_poi(
         .and_then(|old| {
             old.map(|mut old| {
                 upgrade_record(Folder::Poi, &mut old, || None)?;
-                if backend.is_some()
-                    && !matches!(old.tag.get("Sections"), Some(Tag::Compound(sections))
-                        if sections.values().all(|section| matches!(section, Tag::Compound(_))
-                            && matches!(section.get("Records"), None | Some(Tag::List(_)))))
-                {
-                    return Err("invalid saved POI sections".into());
+                if backend.is_some() {
+                    validate_saved_poi_sections(&old)?;
                 }
                 Ok(old)
             })
@@ -3170,20 +3168,71 @@ fn read_region_record(
     let Some(region) = cached_region(cache, key, &path, false)? else {
         return Ok(None);
     };
+    read_anvil_record(&region, ChunkPos::new(x, z), |record| {
+        record.nbt(Limits::saved())
+    })
+}
+
+fn read_anvil_record(
+    region: &Mutex<RegionFile>,
+    position: ChunkPos,
+    decode: impl FnOnce(ChunkRecord) -> std::io::Result<NamedTag>,
+) -> Result<Option<NamedTag>> {
     let record = region
         .lock()
         .map_err(|_| "region file poisoned")?
-        .read(ChunkPos::new(x, z))?;
-    Ok(match record {
-        Some(r) => Some(r.nbt(Limits::saved())?),
-        None => None,
-    })
+        .read(position)?;
+    Ok(record.map(decode).transpose()?)
 }
 /// The `__context` the chunk fixes read: the dimension and its generator type
 /// (`ChunkMap.getChunkDataFixContextTag`).
 struct DatafixContext {
     dimension: String,
     generator: Option<String>,
+}
+
+/// Apply SaveDir's read-time data fixes to records read by an offline tool.
+pub struct RecordUpgrader(DatafixContext);
+
+impl RecordUpgrader {
+    pub fn new(world: &Path, dimension: &str) -> Self {
+        let generator = world_gen_settings(world).and_then(|settings| {
+            text(
+                settings
+                    .get("dimensions")?
+                    .get(dimension)?
+                    .get("generator")?
+                    .get("type"),
+            )
+        });
+        Self(DatafixContext {
+            dimension: dimension.to_owned(),
+            generator,
+        })
+    }
+
+    pub fn has_generator_context(&self) -> bool {
+        self.0.generator.is_some()
+    }
+
+    /// `folder` is one of `region`, `entities` or `poi`.
+    pub fn upgrade(&self, folder: &str, record: &mut NamedTag) -> Result<()> {
+        upgrade_record(Folder::of(folder), record, || Some(&self.0))
+    }
+}
+
+/// Decode a full saved column, including the light and legacy entities SaveDir loads.
+pub fn decode_saved_full(root: &NamedTag, context: &BackendContext<'_>) -> Option<Chunk> {
+    let mut chunk = decode_with(
+        root,
+        context.registry,
+        context.biomes,
+        context.tables,
+        context.shape.column(),
+    )?;
+    load_light(&root.tag, &mut chunk, context.shape.sky_light);
+    chunk.entities = horizon_world::chunk::legacy_entities(&root.tag);
+    Some(chunk)
 }
 impl DatafixContext {
     /// From a dimension folder made by [`dimension_dir`] and the world's
@@ -3470,7 +3519,10 @@ impl SaveDir {
             None if is_native_world(world) || root.join(NATIVE_STORE).exists() => {
                 return Err("This Horizon executable has no native chunk backend".into());
             }
-            None => None,
+            None => {
+                horizon_world::world_storage::require_no_dimension_conversion(&root)?;
+                None
+            }
         };
         if backend.is_some() && root.join(NATIVE_STORE).is_dir() && is_native_world(world) {
             finish_native_creation(world)?;
@@ -3856,21 +3908,7 @@ impl SaveDir {
                 .as_ref()
         })?;
         if self.backend.is_some() && folder == Folder::Region {
-            ChunkStatus::from_nbt(
-                record
-                    .tag
-                    .get("Status")
-                    .ok_or("missing saved chunk status")?,
-            )?;
-            if !matches!(
-                record
-                    .tag
-                    .get("structures")
-                    .and_then(|tag| tag.get("starts")),
-                Some(Tag::Compound(_))
-            ) {
-                return Err("invalid saved structure starts".into());
-            }
+            validate_saved_chunk_header(record)?;
         }
         Ok(())
     }
@@ -3947,13 +3985,17 @@ impl SaveDir {
         registry: &BlockRegistry,
         biomes: &Biomes,
     ) -> Option<Chunk> {
-        let tables = self.tables.get().map(|t| &**t);
-        let mut chunk = crate::lan::provenance::maybe_disk_codec(self.provenance_on(), || {
-            decode_with(root, registry, biomes, tables, self.shape.column())
-        })?;
-        load_light(&root.tag, &mut chunk, self.shape.sky_light);
-        chunk.entities = horizon_world::chunk::legacy_entities(&root.tag);
-        Some(chunk)
+        crate::lan::provenance::maybe_disk_codec(self.provenance_on(), || {
+            decode_saved_full(
+                root,
+                &BackendContext {
+                    registry,
+                    biomes,
+                    tables: self.tables.get().map(|tables| &**tables),
+                    shape: self.shape,
+                },
+            )
+        })
     }
     /// Read a pending snapshot instead of consulting the backend if a write is queued.
     fn backend_chunk(
@@ -4538,6 +4580,37 @@ const NATIVE_GUARD_SERIES: &str = "horizon:native";
 const NATIVE_GUARD_VERSION: i32 = 0;
 const NATIVE_INITIALIZING: &str = "HorizonNativeInitializing";
 
+/// Validate the POI schema shared by native loading and offline conversion.
+pub fn validate_saved_poi_sections(record: &NamedTag) -> Result<()> {
+    if !matches!(record.tag.get("Sections"), Some(Tag::Compound(sections))
+        if sections.values().all(|section| matches!(section, Tag::Compound(_))
+            && matches!(section.get("Records"), None | Some(Tag::List(_)))))
+    {
+        return Err("invalid saved POI sections".into());
+    }
+    Ok(())
+}
+
+/// Validate the terrain fields shared by native loading and offline conversion.
+pub fn validate_saved_chunk_header(record: &NamedTag) -> Result<ChunkStatus> {
+    let status = ChunkStatus::from_nbt(
+        record
+            .tag
+            .get("Status")
+            .ok_or("missing saved chunk status")?,
+    )?;
+    if !matches!(
+        record
+            .tag
+            .get("structures")
+            .and_then(|tag| tag.get("starts")),
+        Some(Tag::Compound(_))
+    ) {
+        return Err("invalid saved structure starts".into());
+    }
+    Ok(status)
+}
+
 pub fn level_dat_path(world: &Path) -> PathBuf {
     world.join(if is_native_world(world) {
         NATIVE_LEVEL
@@ -4595,6 +4668,12 @@ fn has_native_store(path: &Path, native_world: bool) -> std::io::Result<bool> {
     scan_dimension_storage(path, 0, false, native_world)
 }
 
+fn is_converter_sidecar(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|name| {
+        name == "chunks.horizon.backup" || name.starts_with(".chunk-convert-staging-")
+    })
+}
+
 fn scan_dimension_storage(
     path: &Path,
     depth: usize,
@@ -4635,7 +4714,7 @@ fn scan_dimension_storage(
                     found |= scan_dimension_storage(&path, depth + 1, journals, native_world)?;
                 }
             }
-        } else if kind.is_dir() && !(depth >= 2 && name == "chunks.horizon.backup") {
+        } else if kind.is_dir() && !(depth >= 2 && is_converter_sidecar(&name)) {
             found |= scan_dimension_storage(&path, depth + 1, journals, native_world)?;
         }
     }

@@ -46,6 +46,11 @@ pub const CURRENT: i32 = crate::DATA_VERSION;
 /// server fix is, down to the saves of 1.8, which have no DataVersion (read as -1).
 pub const OLDEST_SUPPORTED: i32 = -1;
 
+/// Whether the chunk biome fixer recognizes this numeric id without falling back to plains.
+pub fn is_legacy_biome_id(id: i32) -> bool {
+    fixes_cliffs::biome_by_id(id).is_some()
+}
+
 /// `Identifier.tryParse` validity, as `NamespacedSchema.ensureNamespaced` uses it.
 pub fn identifier(id: &str) -> Option<(String, String)> {
     let (ns, path) = match id.split_once(':') {

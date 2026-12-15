@@ -893,8 +893,8 @@ const HEIGHTMAP_TYPES: &[&str] = &[
 ];
 
 /// `ChunkHeightAndBiomeFix.BIOMES_BY_ID`.
-fn biome_by_id(id: i32) -> &'static str {
-    match id {
+pub(super) fn biome_by_id(id: i32) -> Option<&'static str> {
+    Some(match id {
         0 => "minecraft:ocean",
         1 => "minecraft:plains",
         2 => "minecraft:desert",
@@ -982,8 +982,8 @@ fn biome_by_id(id: i32) -> &'static str {
         180 => "minecraft:snowcapped_peaks",
         181 => "minecraft:lofty_peaks",
         182 => "minecraft:stony_peaks",
-        _ => "minecraft:plains",
-    }
+        _ => return None,
+    })
 }
 
 fn paletted(palette: Tag, data: Option<Tag>) -> Tag {
@@ -1003,7 +1003,11 @@ fn biome_container(source: impl Fn(usize) -> i32) -> Tag {
             ids.push(id);
         }
     }
-    let palette = Tag::List(ids.iter().map(|&id| string(biome_by_id(id))).collect());
+    let palette = Tag::List(
+        ids.iter()
+            .map(|&id| string(biome_by_id(id).unwrap_or("minecraft:plains")))
+            .collect(),
+    );
     let bits = ceillog2(ids.len()) as usize;
     if bits == 0 {
         return paletted(palette, None);
