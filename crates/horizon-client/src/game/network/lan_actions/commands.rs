@@ -52,13 +52,14 @@ impl Game<'_> {
         // access on, this shortcut answers them, where the queued dispatcher
         // would syntax-error on the extra separator.)
         let words: Vec<&str> = command.split_whitespace().collect();
-        let Some(host) = self.lan.as_ref() else {
-            return;
-        };
         if words.first() == Some(&"list")
             && (words.len() == 1 || words[1..] == ["uuids"])
             && self.native_commands.taken("list").is_none()
         {
+            self.sync_shared_player_visibility();
+            let Some(host) = self.lan.as_ref() else {
+                return;
+            };
             let allowed = self.options.dedicated.is_some() || self.allow_commands();
             // Operators keep `list` even at permission level zero (an ops.json
             // entry, `admin_feedback::is_op`), and so do local splitscreen
@@ -85,7 +86,10 @@ impl Game<'_> {
                 );
                 return;
             }
-            let content = host.hub.list_reply(words.len() == 2);
+            let Some(viewer) = host.hub.guest(conn) else {
+                return;
+            };
+            let content = host.hub.list_reply_for(Some(viewer), words.len() == 2);
             host.hub.send_to(
                 conn,
                 &C::SystemChat(play::SystemChat {
@@ -93,6 +97,9 @@ impl Game<'_> {
                     overlay: false,
                 }),
             );
+            return;
+        }
+        if self.lan.is_none() {
             return;
         }
         // A native mod's command, for every player its level allows,
@@ -338,6 +345,7 @@ impl Game<'_> {
     }
 
     pub(in crate::game) fn guest_suggestions(&mut self, conn: u32, payload: &[u8]) {
+        self.sync_shared_player_visibility();
         let Some(host) = self.lan.as_ref() else {
             return;
         };
@@ -376,9 +384,14 @@ impl Game<'_> {
         } else {
             self.ui.registries.players.clone()
         };
-        players.extend(host.hub.online_players().map(|g| g.name.clone()));
-        // The players in the server's other regions are online too.
+        // The players this viewer may see (local and in the server's other regions).
         if let Some(viewer) = host.hub.guest(conn) {
+            players.extend(
+                host.hub
+                    .online_players()
+                    .filter(|g| g.uuid == viewer.uuid || host.hub.sees_from(viewer, g.uuid))
+                    .map(|g| g.name.clone()),
+            );
             players.extend(host.hub.roster_player_names(viewer));
         }
         let (ops, banned_players, banned_ips, whitelisted) = match &self.server_lists {

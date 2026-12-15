@@ -29,6 +29,26 @@ mod passenger_graph;
 #[path = "persist/save_index.rs"]
 mod save_index;
 
+/// Returned when a terminal entity save skips one or more unheld limbo chunks because their
+/// existing on-disk entity records could not be read for merging. Healthy chunks in the same
+/// save pass are still persisted, and independent shutdown saves (parked levels, `level.dat`,
+/// player files) must still complete before surfacing this error.
+#[derive(Debug)]
+pub(super) struct LimboEntityReadError(pub Vec<(i32, i32)>);
+
+impl std::fmt::Display for LimboEntityReadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "failed to merge terminal limbo entities for {} chunk(s): {:?}",
+            self.0.len(),
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for LimboEntityReadError {}
+
 use super::{FallingBlock, Game};
 use horizon_client::{
     Result,
@@ -2104,15 +2124,16 @@ impl Game<'_> {
         self.entity_chunks_inner(keys, remove, false).0
     }
 
-    /// Like [`Game::entity_chunks`], also returning the exact set of entity ids serialized into
-    /// the returned chunk records (including passengers inside their root vehicles).
+    /// Like [`Game::entity_chunks`], also returning each entity id serialized into the returned
+    /// chunk records (including passengers inside their root vehicles) mapped to its serialized
+    /// root chunk.
     pub(super) fn entity_chunks_with_ids(
         &mut self,
         keys: &HashSet<(i32, i32)>,
         remove: bool,
     ) -> (
         Vec<((i32, i32), Vec<Tag>)>,
-        horizon_client::fast_hash::FxHashSet<u32>,
+        horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
     ) {
         self.entity_chunks_inner(keys, remove, true)
     }
@@ -2124,7 +2145,7 @@ impl Game<'_> {
         collect_written_ids: bool,
     ) -> (
         Vec<((i32, i32), Vec<Tag>)>,
-        horizon_client::fast_hash::FxHashSet<u32>,
+        horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
     ) {
         // Gate by live-region ownership (not `world.chunks` presence): a chunk owned by another
         // resident region has its entities there, so writing from here would clobber them.
@@ -2171,7 +2192,7 @@ impl Game<'_> {
         collect_written_ids: bool,
     ) -> (
         HashMap<ChunkKey, Vec<Tag>>,
-        horizon_client::fast_hash::FxHashSet<u32>,
+        horizon_client::fast_hash::FxHashMap<u32, ChunkKey>,
     ) {
         use horizon_client::join_seq::{JoinSeq, Joined};
         // Nothing leaves the level until the trees of the vehicles leaving are found: what rides what, and who has
@@ -2366,12 +2387,12 @@ impl Game<'_> {
                 });
             }
         }
-        let mut written_roots: Vec<u32> = Vec::new();
+        let mut written_roots: Vec<(ChunkKey, u32)> = Vec::new();
         for (key, mut tags) in roots {
             if collect_written_ids {
                 for (id, _, tag) in &tags {
                     if self.saved_entity_is_root(tag) {
-                        written_roots.push(*id);
+                        written_roots.push((key, *id));
                     }
                 }
             }
@@ -2432,12 +2453,14 @@ impl Game<'_> {
                 }
             }
         }
-        let mut written_ids: horizon_client::fast_hash::FxHashSet<u32> =
-            horizon_client::fast_hash::FxHashSet::default();
+        let mut written_ids: horizon_client::fast_hash::FxHashMap<u32, ChunkKey> =
+            horizon_client::fast_hash::FxHashMap::default();
         if collect_written_ids {
-            for root_id in written_roots {
-                written_ids.insert(root_id);
-                written_ids.extend(self.passenger_tree(root_id));
+            for (root_chunk, root_id) in written_roots {
+                written_ids.insert(root_id, root_chunk);
+                for passenger_id in self.passenger_tree(root_id) {
+                    written_ids.insert(passenger_id, root_chunk);
+                }
             }
         }
         self.end_save_index(indexed);
@@ -2500,8 +2523,9 @@ impl Game<'_> {
             }
         }
         let census = self.collect_entity_provenance(&keys);
-        let (mut chunks, written_ids) = self.entity_chunks_with_ids(&keys, false);
+        let (mut chunks, mut written_ids) = self.entity_chunks_with_ids(&keys, false);
         self.end_save_index(indexed);
+        let mut limbo_read_failures: Vec<(i32, i32)> = Vec::new();
         if !extra_unheld.is_empty() {
             // Never delete or clobber existing on-disk entities in chunks that were not loaded in
             // `world.chunks`: drop empty unheld chunks, and merge non-duplicate existing on-disk
@@ -2511,7 +2535,18 @@ impl Game<'_> {
                 if !extra_unheld.contains(key) {
                     continue;
                 }
-                let existing = self.save.load_entities(key.0, key.1);
+                let existing = match self.save.try_load_entities(key.0, key.1) {
+                    Ok(existing) => existing,
+                    Err(e) => {
+                        log::warn!(
+                            "regions: failed to read existing entities for limbo merge in chunk ({}, {}): {e}",
+                            key.0,
+                            key.1
+                        );
+                        limbo_read_failures.push(*key);
+                        continue;
+                    }
+                };
                 if existing.is_empty() {
                     continue;
                 }
@@ -2526,6 +2561,13 @@ impl Game<'_> {
                     .collect();
                 merged.append(tags);
                 *tags = merged;
+            }
+            if !limbo_read_failures.is_empty() {
+                // Keep the stored record on disk protected (`try_load_entities` recorded the read
+                // failure) and drop the failed limbo chunks from this write batch; healthy chunks
+                // still save below before returning an error for the unpersisted limbo chunks.
+                chunks.retain(|(key, _)| !limbo_read_failures.contains(key));
+                written_ids.retain(|_, root_chunk| !limbo_read_failures.contains(root_chunk));
             }
         }
         let audit = self.reconcile_entity_save(&inventory, &held_keys, &written_ids, terminal);
@@ -2561,6 +2603,9 @@ impl Game<'_> {
             .save_entities_fenced(chunks, wait || census.is_some(), fence)?;
         if let Some(census) = census {
             self.publish_provenance_census(horizon_core::provenance::Pass::Save, &census);
+        }
+        if !limbo_read_failures.is_empty() {
+            return Err(LimboEntityReadError(limbo_read_failures).into());
         }
         Ok(())
     }
@@ -2792,16 +2837,16 @@ impl Game<'_> {
         i: usize,
         keys: &HashSet<ChunkKey>,
     ) -> Option<(ChunkKey, Tag)> {
-        let o = &self.orbs[i];
-        keys.contains(&chunk_of(o.position)).then(|| {
-            let raw = anon_raw(&self.persist, "minecraft:experience_orb", o.position);
-            let uuid = saved_uuid(&self.persist, o.id);
+        let (id, at) = (self.orbs[i].id, self.orbs[i].position);
+        keys.contains(&chunk_of(at)).then(|| {
+            let uuid = self.uuid_for(id);
+            let raw = anon_raw(&self.persist, "minecraft:experience_orb", at);
             let mut tag = with_raw(
-                with_raw(entity_nbt::orb_to_nbt(o, uuid), raw.as_ref()),
-                self.persist.raw.get(&o.id),
+                with_raw(entity_nbt::orb_to_nbt(&self.orbs[i], uuid), raw.as_ref()),
+                self.persist.raw.get(&id),
             );
-            self.save_portal_cooldown(o.id, &mut tag);
-            (chunk_of(o.position), tag)
+            self.save_portal_cooldown(id, &mut tag);
+            (chunk_of(at), tag)
         })
     }
     /// `Projectile.addAdditionalSaveData`'s `Owner`: the reference the projectile was loaded

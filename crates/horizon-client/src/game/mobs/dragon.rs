@@ -1460,7 +1460,7 @@ fn dragon_node_column(i: usize) -> (i32, i32) {
     )
 }
 impl Game<'_> {
-    fn fight_path(&self) -> std::path::PathBuf {
+    pub(super) fn fight_path(&self) -> std::path::PathBuf {
         horizon_client::save::dimension_dir(&self.world_root, "minecraft:the_end").join(FIGHT_FILE)
     }
     /// The saved fight, or `createDefault` with the gateways shuffled by the seed.
@@ -1552,7 +1552,11 @@ impl Game<'_> {
         })
     }
     pub(super) fn save_fight(&mut self) {
-        if !self.fight.loaded || !self.fight.dirty || self.fight.elsewhere {
+        if !self.fight.loaded
+            || !self.fight.dirty
+            || self.fight.elsewhere
+            || !self.region_write_allowed()
+        {
             return;
         }
         // A crystal found where an older file put one is saved by its UUID.
@@ -1602,7 +1606,13 @@ impl Game<'_> {
             ("data", Tag::compound(data)),
             ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
         ]);
-        if horizon_client::save::write_dat(&self.fight_path(), tag).is_ok() {
+        let path = self.fight_path();
+        let ok = if self.shares_level_data() {
+            self.write_shared_fight(&path, tag)
+        } else {
+            self.region_write_allowed() && horizon_client::save::write_dat(&path, tag).is_ok()
+        };
+        if ok {
             self.fight.dirty = false;
         }
     }

@@ -1939,7 +1939,7 @@ impl Game<'_> {
         &self,
         inventory: &[SaveEntityEntry],
         held_keys: &HashSet<(i32, i32)>,
-        written_ids: &horizon_client::fast_hash::FxHashSet<u32>,
+        written_ids: &horizon_client::fast_hash::FxHashMap<u32, (i32, i32)>,
         terminal: bool,
     ) -> EntitySaveAudit {
         const SAMPLE_LIMIT: usize = 8;
@@ -1973,7 +1973,7 @@ impl Game<'_> {
                 }
             }
             audit.expected += 1;
-            if written_ids.contains(&e.id) {
+            if written_ids.contains_key(&e.id) {
                 audit.written += 1;
             } else {
                 audit.missing += 1;

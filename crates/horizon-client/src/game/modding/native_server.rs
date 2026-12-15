@@ -1873,10 +1873,16 @@ impl Game<'_> {
         let Some(host) = &mut self.lan else {
             return false;
         };
+        // Pull any cross-region node hide first so replacing it refreshes local sight too.
+        let synced = host.hub.sync_shared_names();
+        let had_node = host.hub.take_node_sight_dirty()
+            | synced
+            | host.hub.node_hidden.contains_key(&uuid);
         // Every hub of the server takes it (with regions on, the other regions at their next tick).
+        // A level replaces any hide by a permission node (`player_hide_node`).
         host.hub.set_hidden(uuid, level);
-        // A level replaces a hide by a permission node (`player_hide_node`).
-        if self.node_hidden.remove(&uuid).is_some() {
+        self.node_hidden.clone_from(&host.hub.node_hidden);
+        if had_node {
             self.refresh_node_sight();
         }
         true
@@ -2000,6 +2006,7 @@ impl Game<'_> {
             ..base
         };
         let outer = self.command_source.replace(server);
+        let outer_remote = self.regions.remote_source.take();
         let filter = std::mem::replace(&mut self.native_command_filter, true);
         let outer_capture = capture.then(|| self.chat_capture.replace(Vec::new()));
         // With regions on, a command whose targets another region holds is sent there (region_scatter.rs) and
@@ -2020,6 +2027,7 @@ impl Game<'_> {
             None => Vec::new(),
         };
         self.native_command_filter = filter;
+        self.regions.remote_source = outer_remote;
         self.command_source = outer;
         (
             result.unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
@@ -2327,7 +2335,9 @@ impl Game<'_> {
     /// see): only while a node gates a mod command path or hides a player. Otherwise the hub
     /// sends the tree where vanilla does.
     pub(super) fn defers_command_tree(&self) -> bool {
-        !self.node_hidden.is_empty()
+        self.lan
+            .as_ref()
+            .is_some_and(|host| !host.hub.node_hidden.is_empty())
             || self
                 .native_commands
                 .registered

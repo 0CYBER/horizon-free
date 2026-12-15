@@ -12,7 +12,7 @@ impl Game<'_> {
         let host = self.lan.as_ref()?;
         // A node hide is kept in the hub at `Hub::NODE_HIDDEN` (254); it reads as 255, nobody by
         // level, so a real level-254 hide still reads 254.
-        if self.node_hidden.contains_key(&player.uuid()) {
+        if host.hub.node_hidden.contains_key(&player.uuid()) {
             return Some(Some(u8::MAX));
         }
         Some(host.hub.hidden.get(&player.uuid()).copied())

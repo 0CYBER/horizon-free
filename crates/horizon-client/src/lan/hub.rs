@@ -419,6 +419,9 @@ pub struct Hub {
     /// only players of at least that permission level see them, in the
     /// player list, the world and their joining and leaving.
     pub hidden: crate::fast_hash::FxHashMap<u128, u8>,
+    /// Players `player_hide_node` hid, by UUID, and the node that lets a viewer see them. Kept in
+    /// sync across hubs through `SharedNames::node_hidden`.
+    pub node_hidden: std::collections::HashMap<u128, mod_api::PermissionNode>,
     /// Players `refresh_player` hid from everyone: the level a mod hid them
     /// at before (`hidden`), and the tick it began.
     refreshing: Vec<(u128, u64)>,
@@ -572,6 +575,9 @@ pub struct Hub {
     /// taken in (`sync_shared_names`).
     hub_number: u64,
     names_seen: u64,
+    /// Whether `sync_shared_names` pulled a `node_hidden` change whose local viewer `sees_hidden`
+    /// sets still need `Game::refresh_node_sight`.
+    node_sight_dirty: bool,
     /// Chat lines said by players of this hub that players away in resident regions have to be sent too: the
     /// server's thread carries them there ([`RegionChat`]). Only filled while regions are resident.
     pub region_chat_out: Vec<chat::RegionChat>,
@@ -1283,6 +1289,7 @@ impl Hub {
             region_shell: false,
             hub_number,
             names_seen: 0,
+            node_sight_dirty: false,
             region_chat_out: Vec::new(),
             replay: Vec::new(),
             entities: Default::default(),
@@ -1317,6 +1324,7 @@ impl Hub {
             mods_loaded: false,
             pong_listened: false,
             hidden: Default::default(),
+            node_hidden: std::collections::HashMap::new(),
             refreshing: Vec::new(),
             disguises: Default::default(),
             disguise_dirty: Vec::new(),
@@ -1439,17 +1447,23 @@ impl Hub {
             .map(|e| e.uuid)
             .collect()
     }
-    /// The roster entries of the players in other hubs, as list entries for a newcomer (those it may see).
-    fn roster_infos(&self, permission: u8, except_uuid: u128) -> Vec<play::PlayerInfo> {
+    /// The roster entries of the players in other hubs, as list entries for a newcomer (those it
+    /// may see). Players hidden from the newcomer are appended to `hidden` so `tab_hidden` tracks
+    /// them until they become visible (e.g. once `sees_hidden` is granted or they unvanish).
+    fn roster_infos(&self, viewer: &Guest, hidden: &mut Vec<u128>) -> Vec<play::PlayerInfo> {
         self.lan
             .shared
             .roster_others(|c| self.guest(c).is_some())
             .into_iter()
-            .filter(|e| e.uuid != except_uuid && self.sees(permission, e.uuid))
-            .map(|e| {
+            .filter(|e| e.uuid != viewer.uuid)
+            .filter_map(|e| {
+                if !self.sees_from(viewer, e.uuid) {
+                    hidden.push(e.uuid);
+                    return None;
+                }
                 let mut info = e.info;
                 info.latency = Some(e.latency.load(Ordering::Relaxed));
-                info
+                Some(info)
             })
             .collect()
     }
@@ -1521,6 +1535,7 @@ impl Hub {
         self.lan.shared.roster_set(super::RosterEntry {
             conn: g.conn,
             uuid: g.uuid,
+            name: g.name.clone(),
             entity_id: g.entity_id as u32,
             sender: g.sender.clone(),
             info: self.player_info(g.uuid, &g.name, g.game_mode, 0),
@@ -1987,16 +2002,36 @@ impl Hub {
             },
         }));
     }
+    /// Every online player visible to `viewer` (this hub's placed players and the other hubs'
+    /// players from the shared roster). When `viewer` is `None` (a privileged source such as the
+    /// server console), every online player is returned.
+    pub fn visible_online_players(&self, viewer: Option<&Guest>) -> Vec<(u128, String)> {
+        let mut players: Vec<(u128, String)> = self
+            .online_players()
+            .filter(|g| viewer.is_none_or(|v| g.uuid == v.uuid || self.sees_from(v, g.uuid)))
+            .map(|g| (g.uuid, g.name.clone()))
+            .collect();
+        for far in self.far_players() {
+            if viewer.is_none_or(|v| far.uuid == v.uuid || self.sees_from(v, far.uuid))
+                && !players.iter().any(|(uuid, _)| *uuid == far.uuid)
+            {
+                players.push((far.uuid, far.name));
+            }
+        }
+        players
+    }
     /// ListPlayersCommand's reply: the players in join order (the host of a
     /// LAN world first), as display names (Player.getDisplayName, with the
     /// team's colour and affixes) or names with ids, joined by
     /// gray commas (ComponentUtils.formatList).
     pub fn list_reply(&self, uuids: bool) -> Tag {
-        let players: Vec<(u128, &str)> = self
-            .online_players()
-            .map(|g| (g.uuid, g.name.as_str()))
-            .collect();
-        let format = |(uuid, name): (u128, &str)| {
+        self.list_reply_for(None, uuids)
+    }
+    /// [`Self::list_reply`] scoped to `viewer` when given (hiding vanished players the viewer
+    /// cannot see), and including players held by other hubs when regions are enabled.
+    pub fn list_reply_for(&self, viewer: Option<&Guest>, uuids: bool) -> Tag {
+        let players = self.visible_online_players(viewer);
+        let format = |(uuid, name): &(u128, String)| {
             if uuids {
                 Tag::compound([
                     ("translate", string("commands.list.nameAndId")),
@@ -2004,17 +2039,17 @@ impl Hub {
                         "with",
                         Tag::List(vec![
                             string(name),
-                            string(&horizon_protocol::crypto::uuid_string(uuid)),
+                            string(&horizon_protocol::crypto::uuid_string(*uuid)),
                         ]),
                     ),
                 ])
             } else {
-                self.player_display_name(uuid, name)
+                self.player_display_name(*uuid, name)
             }
         };
         let names = match players.len() {
             0 => string(""),
-            1 => format(players[0]),
+            1 => format(&players[0]),
             _ => {
                 let mut extra = Vec::new();
                 for (k, p) in players.iter().enumerate() {
@@ -2024,7 +2059,7 @@ impl Hub {
                             ("color", string("gray")),
                         ]));
                     }
-                    extra.push(format(*p));
+                    extra.push(format(p));
                 }
                 Tag::compound([("text", string("")), ("extra", Tag::List(extra))])
             }
@@ -2179,7 +2214,9 @@ impl Hub {
     /// viewers the game found it grants (`Tracker::sees_hidden`).
     pub fn sees_from(&self, viewer: &Guest, uuid: u128) -> bool {
         self.sees(viewer.permission, uuid)
-            || (viewer.tracker.sees_hidden(uuid) && !self.is_refreshing(uuid))
+            || (self.node_hidden.contains_key(&uuid)
+                && viewer.tracker.sees_hidden(uuid)
+                && !self.is_refreshing(uuid))
     }
 
     /// Whether `viewer` can see `target` as a live entity (neither hidden by vanish level/node
@@ -2350,7 +2387,7 @@ impl Hub {
             }
             for &uuid in &far {
                 let viewer = &self.guests[i];
-                let hide = !self.sees(viewer.permission, uuid);
+                let hide = !self.sees_from(viewer, uuid);
                 if hide == viewer.tab_hidden.contains(&uuid) {
                     continue;
                 }
@@ -2583,7 +2620,6 @@ impl Hub {
         let mut entries = Vec::new();
         // Players a native mod hid from the newcomer stay out of its list,
         // and a hidden newcomer out of theirs.
-        let permission = self.guests[i].permission;
         let mut hidden = Vec::new();
         for o in self
             .guests
@@ -2601,7 +2637,7 @@ impl Hub {
                 o.latency.load(Ordering::Relaxed),
             ));
         }
-        entries.extend(self.roster_infos(permission, uuid));
+        entries.extend(self.roster_infos(&self.guests[i], &mut hidden));
         self.guests.update(i, |g| g.tab_hidden.extend(hidden));
         self.send_player_list(i, entries);
         let newcomer = C::PlayerInfoUpdate(play::PlayerInfoUpdate {
@@ -2614,6 +2650,7 @@ impl Hub {
             self.guests[i].sender.send(newcomer);
         } else {
             let level = self.hidden.get(&uuid).copied();
+            let node_hidden = self.node_hidden.contains_key(&uuid);
             if level.is_none() {
                 self.send_to_roster_others(&newcomer);
             }
@@ -2623,7 +2660,9 @@ impl Hub {
             // adds a player only with its list entry).
             self.guests.update_all(|g| {
                 if (g.placed || g.held) && g.participates_online() {
-                    if level.is_some_and(|l| g.permission < l && !g.tracker.sees_hidden(uuid)) {
+                    if level.is_some_and(|l| {
+                        g.permission < l && !(node_hidden && g.tracker.sees_hidden(uuid))
+                    }) {
                         g.tab_hidden.insert(uuid);
                     } else {
                         g.sender.send(newcomer.clone());
@@ -2776,9 +2815,12 @@ impl Hub {
         })
         .encode();
         let level = self.hidden.get(&uuid).copied();
+        let node_hidden = self.node_hidden.contains_key(&uuid);
         self.guests.update_all(|g| {
             if g.participates_online() && (g.placed || g.held) {
-                if level.is_some_and(|l| g.permission < l && !g.tracker.sees_hidden(uuid)) {
+                if level.is_some_and(|l| {
+                    g.permission < l && !(node_hidden && g.tracker.sees_hidden(uuid))
+                }) {
                     g.tab_hidden.insert(uuid);
                 } else {
                     g.sender.send(newcomer.clone());
@@ -3713,7 +3755,7 @@ impl Hub {
             }
         }
         crate::spans::time("lan_containers", || self.sync_containers(ctx.world));
-        self.sync_shared_names();
+        self.node_sight_dirty |= self.sync_shared_names();
         self.sync_hidden();
         crate::spans::time("lan_track_entities", || self.track_entities(ctx));
         crate::spans::time("lan_player_state", || {
@@ -6975,12 +7017,7 @@ impl Hub {
     pub fn far_player_named(&self, name: &str) -> Option<super::FarPlayer> {
         self.lan.shared.roster_far(
             |c| self.guest(c).is_some(),
-            |e| {
-                e.info
-                    .name
-                    .as_deref()
-                    .is_some_and(|n| n.eq_ignore_ascii_case(name))
-            },
+            |e| e.name.eq_ignore_ascii_case(name),
         )
     }
 
@@ -6991,39 +7028,123 @@ impl Hub {
 
     /// Hides `uuid` from the players below `level` (None: shows them again), for every hub of the server: this
     /// hub's lists follow at its tick (`sync_hidden`), the others' at theirs (`sync_shared_names`).
+    /// Replaces any permission-node hide on `uuid` across every hub.
     pub fn set_hidden(&mut self, uuid: u128, level: Option<u8>) {
-        self.lan
-            .shared
-            .change_names(self.hub_number, uuid, |n| match level {
+        self.lan.shared.change_names(self.hub_number, uuid, |n| {
+            n.node_hidden.remove(&uuid);
+            match level {
                 Some(l) => {
                     n.hidden.insert(uuid, l);
                 }
                 None => {
                     n.hidden.remove(&uuid);
                 }
-            });
+            }
+        });
+        self.node_hidden.remove(&uuid);
         match level {
             Some(level) => self.hidden.insert(uuid, level),
             None => self.hidden.remove(&uuid),
         };
     }
 
-    /// Takes in the nicknames, Tab list names and hides another hub of the server set since this one last looked
-    /// (`Shared::names_since`), and tells this hub's players: a new name in their lists at once, a hide or a show
-    /// by `sync_hidden`. A load of an atomic while nothing changed, so with regions off it costs nothing.
-    fn sync_shared_names(&mut self) {
+    /// Hides `uuid` behind a permission node (`Some(node)` at [`Self::NODE_HIDDEN`]) or clears a
+    /// node hide (`None`, leaving any plain level hide from [`Self::set_hidden`] intact), for
+    /// every hub of the server.
+    pub fn set_node_hidden(&mut self, uuid: u128, node: Option<mod_api::PermissionNode>) -> bool {
+        match node {
+            Some(node) => {
+                let shared_node = node.clone();
+                self.lan.shared.change_names(self.hub_number, uuid, |n| {
+                    n.hidden.insert(uuid, Self::NODE_HIDDEN);
+                    n.node_hidden.insert(uuid, shared_node);
+                });
+                self.hidden.insert(uuid, Self::NODE_HIDDEN);
+                self.node_hidden.insert(uuid, node);
+                true
+            }
+            None => {
+                // Pull any node hide another hub set earlier in this tick before checking.
+                self.node_sight_dirty |= self.sync_shared_names();
+                // Only a node hide is cleared: a level a mod set with `player_hide` is its own.
+                if self.node_hidden.remove(&uuid).is_some() {
+                    if self.hidden.get(&uuid) == Some(&Self::NODE_HIDDEN) {
+                        self.hidden.remove(&uuid);
+                    }
+                    self.lan.shared.change_names(self.hub_number, uuid, |n| {
+                        if n.node_hidden.remove(&uuid).is_some()
+                            && n.hidden.get(&uuid) == Some(&Self::NODE_HIDDEN)
+                        {
+                            n.hidden.remove(&uuid);
+                        }
+                    });
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Whether a shared `node_hidden` change was synced since the last
+    /// [`Self::take_node_sight_dirty`].
+    pub fn node_sight_dirty(&self) -> bool {
+        self.node_sight_dirty
+    }
+
+    /// Returns and clears whether a shared `node_hidden` change requires refreshing local viewers'
+    /// `sees_hidden` sets (`Game::refresh_node_sight`).
+    pub fn take_node_sight_dirty(&mut self) -> bool {
+        std::mem::replace(&mut self.node_sight_dirty, false)
+    }
+
+    /// Clears every node hide kept on this hub (when the server closes its permission service).
+    pub fn clear_node_hidden(&mut self) {
+        self.node_sight_dirty |= self.sync_shared_names();
+        let uuids: Vec<u128> = self.node_hidden.keys().copied().collect();
+        for uuid in uuids {
+            if self.node_hidden.remove(&uuid).is_some() {
+                self.node_sight_dirty = true;
+                if self.hidden.get(&uuid) == Some(&Self::NODE_HIDDEN) {
+                    self.hidden.remove(&uuid);
+                }
+                self.lan.shared.change_names(self.hub_number, uuid, |n| {
+                    if n.node_hidden.remove(&uuid).is_some()
+                        && n.hidden.get(&uuid) == Some(&Self::NODE_HIDDEN)
+                    {
+                        n.hidden.remove(&uuid);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Takes in the nicknames, Tab list names, hides and node hides another hub of the server set
+    /// since this one last looked (`Shared::names_since`), and tells this hub's players: a new
+    /// name in their lists at once, a hide or a show by `sync_hidden`. Returns whether
+    /// `node_hidden` changed (so the game refreshes local viewers' `sees_hidden` sets before
+    /// `sync_hidden` sends player-list updates). A load of an atomic while nothing changed, so
+    /// with regions off it costs nothing.
+    pub fn sync_shared_names(&mut self) -> bool {
         let shared = Arc::clone(&self.lan.shared);
         if shared.names_revision() == self.names_seen {
-            return;
+            return false;
         }
         let local: Vec<u128> = self
             .nicknames
             .keys()
             .chain(self.list_names.keys())
             .chain(self.hidden.keys())
+            .chain(self.node_hidden.keys())
             .copied()
             .collect();
-        type Entry = (u128, Option<String>, Option<crate::text::Text>, Option<u8>);
+        type Entry = (
+            u128,
+            Option<String>,
+            Option<crate::text::Text>,
+            Option<u8>,
+            Option<mod_api::PermissionNode>,
+        );
         let (changed, now): (Vec<Entry>, u64) =
             shared.names_since(self.hub_number, self.names_seen, |names, since| {
                 let mut players: Vec<u128> = match since {
@@ -7034,6 +7155,7 @@ impl Hub {
                         .keys()
                         .chain(names.list_names.keys())
                         .chain(names.hidden.keys())
+                        .chain(names.node_hidden.keys())
                         .copied()
                         .chain(local)
                         .collect(),
@@ -7048,12 +7170,14 @@ impl Hub {
                             names.nicknames.get(&u).cloned(),
                             names.list_names.get(&u).cloned(),
                             names.hidden.get(&u).copied(),
+                            names.node_hidden.get(&u).cloned(),
                         )
                     })
                     .collect()
             });
         self.names_seen = now;
-        for (uuid, nickname, list_name, hidden) in changed {
+        let mut node_hidden_changed = false;
+        for (uuid, nickname, list_name, hidden, node_hidden) in changed {
             let shown = (self.nicknames.get(&uuid), self.list_names.get(&uuid))
                 != (nickname.as_ref(), list_name.as_ref());
             match nickname {
@@ -7068,10 +7192,25 @@ impl Hub {
                 Some(l) => self.hidden.insert(uuid, l),
                 None => self.hidden.remove(&uuid),
             };
+            if self.node_hidden.get(&uuid) != node_hidden.as_ref() {
+                node_hidden_changed = true;
+                match node_hidden {
+                    Some(node) => {
+                        self.node_hidden.insert(uuid, node);
+                    }
+                    None => {
+                        self.node_hidden.remove(&uuid);
+                    }
+                }
+            }
             if shown && let Some(name) = self.online_name(uuid) {
                 self.send_display_name(uuid, &name);
             }
         }
+        if node_hidden_changed {
+            self.node_sight_dirty = true;
+        }
+        node_hidden_changed
     }
 
     /// The player's Tab list name as it is now, to this hub's players who list them.
@@ -7090,7 +7229,7 @@ impl Hub {
                 g.participates_online()
                     && (g.placed || g.held)
                     && (g.uuid == uuid
-                        || (self.sees(g.permission, uuid) && !g.tab_hidden.contains(&uuid)))
+                        || (self.sees_from(g, uuid) && !g.tab_hidden.contains(&uuid)))
             }),
         );
     }

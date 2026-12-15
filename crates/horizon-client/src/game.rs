@@ -2316,7 +2316,8 @@ struct Game<'a> {
     /// Boolean node answers kept per player for their command tree and what they see of players
     /// hidden by a node, until a resend or an operator change drops them.
     node_answers: node_answers::NodeAnswerCache,
-    /// Players `player_hide_node` hid, by UUID, and the node that lets a viewer see them.
+    /// Players `player_hide_node` hid, by UUID, and the node that lets a viewer see them. Mirrored
+    /// from `Hub::node_hidden` (shared across hubs via `SharedNames`).
     node_hidden: std::collections::HashMap<u128, mod_api::PermissionNode>,
     /// State of `/spectate`, `/posteffect`, `/debug`, `/waypoint` and friends.
     cmds: commands::extra::CommandExtras,

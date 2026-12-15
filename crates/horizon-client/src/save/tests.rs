@@ -6508,3 +6508,76 @@ fn a_failed_upgrade_leaves_the_tag_as_read() {
     super::upgrade_tag(&mut tag, -1, "player file", |_| panic!("fix failed"));
     assert_eq!(tag, before);
 }
+
+/// `try_load_entities` distinguishes a genuinely absent record (`Ok(vec![])`) from a corrupt or
+/// unreadable stored record (`Err`), keeps the corrupt record protected in `failed_entity_reads`,
+/// and clears the failure mark once a subsequent read succeeds.
+#[test]
+fn try_load_entities_distinguishes_missing_from_read_failure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(tmp.path().to_path_buf(), LevelShape::OVERWORLD);
+
+    // Absent chunk in a separate region file returns Ok(empty).
+    assert!(save.try_load_entities(32, 0).unwrap().is_empty());
+
+    // Write a corrupt entity region file for chunk (0, 0) before reading r.0.0.mca: valid
+    // location header pointing to sector 2 with invalid zlib payload.
+    let entities_dir = tmp.path().join("entities");
+    std::fs::create_dir_all(&entities_dir).unwrap();
+    let region_path = entities_dir.join("r.0.0.mca");
+    let mut corrupt = vec![0u8; 3 * 4096];
+    // Chunk (0, 0) at offset 2 sectors, length 1 sector.
+    corrupt[0..4].copy_from_slice(&((2u32 << 8) | 1u32).to_be_bytes());
+    // Sector 2: length 16 bytes, compression type 2 (zlib), invalid zlib payload.
+    let s2 = 2 * 4096;
+    corrupt[s2..s2 + 4].copy_from_slice(&16u32.to_be_bytes());
+    corrupt[s2 + 4] = 2;
+    corrupt[s2 + 5..s2 + 20].fill(0xFF);
+    std::fs::write(&region_path, &corrupt).unwrap();
+
+    assert!(
+        save.try_load_entities(0, 0).is_err(),
+        "corrupt entity record must return Err, not Ok(empty)"
+    );
+    // Writing an empty list must not clobber the protected corrupt file.
+    save.save_entities(vec![((0, 0), Vec::new())]).unwrap();
+    assert_eq!(std::fs::read(&region_path).unwrap(), corrupt);
+
+    // Once the corrupt file is removed and its cached handle evicted, a fresh read succeeds
+    // and clears `failed_entity_reads`, allowing subsequent writes to persist.
+    std::fs::remove_file(&region_path).unwrap();
+    save.entity_regions.lock().unwrap().regions.clear();
+    assert!(save.try_load_entities(0, 0).unwrap().is_empty());
+    let cow = Tag::compound([
+        ("id", Tag::String("minecraft:cow".into())),
+        ("UUID", Tag::IntArray(vec![7, 7, 7, 7])),
+    ]);
+    save.save_entities(vec![((0, 0), vec![cow.clone()])])
+        .unwrap();
+    assert_eq!(save.try_load_entities(0, 0).unwrap(), vec![cow]);
+}
+
+#[test]
+fn write_dat_fenced_aborts_before_rename_and_cleans_staged_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("ender_dragon_fight.dat");
+    let newer = Tag::compound([("dragon_killed", Tag::Byte(1))]);
+    let stale = Tag::compound([("dragon_killed", Tag::Byte(0))]);
+    write_dat(&path, newer.clone()).unwrap();
+
+    // First check passes (staging runs), second check right before rename rejects.
+    let calls = std::cell::Cell::new(0usize);
+    let committed = write_dat_fenced(&path, stale, || {
+        let n = calls.get();
+        calls.set(n + 1);
+        n == 0
+    })
+    .unwrap();
+    assert!(!committed);
+    assert_eq!(calls.get(), 2);
+    assert_eq!(read_saved_dat(&path), Some(newer));
+    assert!(
+        !tmp.path().join("ender_dragon_fight.dat_new").exists(),
+        "rejected fenced commit must remove its staged temporary file"
+    );
+}

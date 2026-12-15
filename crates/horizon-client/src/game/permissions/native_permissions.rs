@@ -243,10 +243,12 @@ impl PermissionHost for Game<'_> {
             .iter()
             .find(|guest| guest.uuid == uuid && guest.participates_online())
             .map(|guest| guest.permission);
-        guest.or_else(|| {
-            (host.hub.singleplayer_owner == Some(uuid))
-                .then(|| if self.allow_commands() { 4 } else { 0 })
-        })
+        guest
+            .or_else(|| host.hub.far_player(uuid).map(|far| far.permission))
+            .or_else(|| {
+                (host.hub.singleplayer_owner == Some(uuid))
+                    .then(|| if self.allow_commands() { 4 } else { 0 })
+            })
     }
 
     /// The live level, then `ops.json`, then the world's operators of a LAN or single-player
@@ -333,6 +335,9 @@ impl Game<'_> {
         self.permission_query_state = QueryState::default();
         self.node_answers.clear();
         self.node_hidden.clear();
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.clear_node_hidden();
+        }
     }
 
     /// Answers `node` for `uuid` through this server's selected handler. Online and offline UUIDs

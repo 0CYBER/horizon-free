@@ -4348,14 +4348,81 @@ impl Game<'_> {
         out
     }
     /// ListPlayersCommand: every online player in join order (a single-player
-    /// owner is one of them), with the count and the max.
-    fn cmd_list(&mut self, ctx: &Context) -> R<i32> {
-        let players: Vec<(u128, String)> = self
-            .lan
-            .iter()
-            .flat_map(|h| h.hub.online_players())
-            .map(|g| (g.uuid, g.name.clone()))
-            .collect();
+    /// owner is one of them), including players held by worker regions, with the
+    /// count and the max. Non-privileged player callers do not see vanished
+    /// players they lack permission to see.
+    pub(in crate::game) fn cmd_list(&mut self, ctx: &Context) -> R<i32> {
+        self.sync_shared_player_visibility();
+        let source_is_player = self
+            .command_source
+            .map_or(self.lan_acting.is_some() || self.player.is_some(), |s| {
+                s.origin_player
+            });
+        let players: Vec<(u128, String)> = if source_is_player
+            && let Some(acting) = self.lan_acting
+        {
+            self.lan
+                .as_ref()
+                .and_then(|h| {
+                    h.hub
+                        .guest(acting)
+                        .map(|viewer| h.hub.visible_online_players(Some(viewer)))
+                })
+                .unwrap_or_default()
+        } else if let Some((remote_conn, permission)) = self
+            .regions
+            .remote_source
+            .as_ref()
+            .and_then(|s| s.conn.map(|conn| (conn, s.permission)))
+        {
+            let candidates = self
+                .lan
+                .as_ref()
+                .map(|h| h.hub.visible_online_players(None))
+                .unwrap_or_default();
+            let viewer_uuid = self.lan.as_ref().and_then(|h| {
+                h.hub.guest(remote_conn).map(|g| g.uuid).or_else(|| {
+                    h.hub
+                        .far_players()
+                        .into_iter()
+                        .find(|f| f.conn == remote_conn)
+                        .map(|f| f.uuid)
+                })
+            });
+            let mut visible = Vec::with_capacity(candidates.len());
+            for (uuid, name) in candidates {
+                let can_see = if viewer_uuid == Some(uuid)
+                    || self
+                        .lan
+                        .as_ref()
+                        .is_some_and(|h| h.hub.sees(permission, uuid))
+                {
+                    true
+                } else if let Some(viewer) = viewer_uuid
+                    && let Some(node) = self
+                        .lan
+                        .as_ref()
+                        .and_then(|h| h.hub.node_hidden.get(&uuid).cloned())
+                {
+                    self.kept_node_answer(&node, viewer)
+                        && !self
+                            .lan
+                            .as_ref()
+                            .is_some_and(|h| h.hub.is_refreshing(uuid))
+                } else {
+                    false
+                };
+                if can_see {
+                    visible.push((uuid, name));
+                }
+            }
+            visible
+        } else {
+            self.lan
+                .as_ref()
+                .map(|h| h.hub.visible_online_players(None))
+                .unwrap_or_default()
+        };
         let max = self
             .lan
             .as_ref()

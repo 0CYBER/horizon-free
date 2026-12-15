@@ -201,11 +201,14 @@ impl Game<'_> {
         }
         // A target hidden by a permission node is shown to the viewers it grants; not while it
         // is being sent again.
-        let refreshing = self
-            .lan
-            .as_ref()
-            .is_some_and(|lan| lan.hub.is_refreshing(t.uuid));
-        let hidden = hidden.filter(|_| refreshing || !v.tracker.sees_hidden(t.uuid));
+        let (refreshing, node_hidden) = self.lan.as_ref().map_or((false, false), |lan| {
+            (
+                lan.hub.is_refreshing(t.uuid),
+                lan.hub.node_hidden.contains_key(&t.uuid),
+            )
+        });
+        let hidden =
+            hidden.filter(|_| refreshing || !(node_hidden && v.tracker.sees_hidden(t.uuid)));
         Ok(player_shown(
             v.spectator(),
             v.permission,

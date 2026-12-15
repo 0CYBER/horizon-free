@@ -209,10 +209,30 @@ impl Game<'_> {
         // The chunk bytes are written first, as vanilla does. Keep their ledger seals pending
         // until save_game_metadata has durably written the matching player files, so a crash in
         // between cannot make an older player file look authoritative without an alert.
-        self.save_level_pass_inner(wait, wait, false, false, terminal_shutdown)?;
-        self.save_parked_levels_inner(wait, false, false, terminal_shutdown)?;
-        // Only after all server-side level writes succeed, advance the save round once and post
-        // it to every active resident region so regions can save in parallel with metadata/players.
+        let mut limbo_error = None;
+        if let Err(error) =
+            self.save_level_pass_inner(wait, wait, false, false, terminal_shutdown)
+        {
+            if error.is::<super::persist::LimboEntityReadError>() {
+                limbo_error = Some(error);
+            } else {
+                return Err(error);
+            }
+        }
+        if let Err(error) =
+            self.save_parked_levels_inner(wait, false, false, terminal_shutdown)
+        {
+            if error.is::<super::persist::LimboEntityReadError>() {
+                if limbo_error.is_none() {
+                    limbo_error = Some(error);
+                }
+            } else {
+                return Err(error);
+            }
+        }
+        // Only after all server-side level writes succeed (or report only protected unreadable
+        // limbo chunks), advance the save round once and post it to every active resident region
+        // so regions can save in parallel with metadata/players.
         let region_round = if self.has_active_resident_regions() {
             let round = self.ask_regions_to_save(wait);
             self.dispatch_region_save_ask(false);
@@ -235,6 +255,9 @@ impl Game<'_> {
             );
         }
         self.save.check_storage()?;
+        if let Some(error) = limbo_error {
+            return Err(error);
+        }
         self.native_world_saved(wait);
         if players_finished
             && let Some(sink) = self.lan.as_ref().and_then(|host| host.hub.provenance())

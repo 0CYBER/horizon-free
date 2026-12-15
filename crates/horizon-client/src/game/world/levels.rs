@@ -2313,6 +2313,7 @@ impl Game<'_> {
         }
         let back = self.dim;
         let dims: Vec<Dim> = self.levels.parked.keys().copied().collect();
+        let mut limbo_error = None;
         for dim in dims {
             // A level whose close is queued is saved here like any other, and the close goes
             // with `enter_level`: this path cannot tell whether the level came back into use
@@ -2326,13 +2327,27 @@ impl Game<'_> {
                 notify_regions,
                 terminal_shutdown,
             ) {
+                if error.is::<super::persist::LimboEntityReadError>() {
+                    log::warn!(
+                        "regions: parked level {} had unreadable limbo entity chunks: {error}",
+                        dim.id()
+                    );
+                    if limbo_error.is_none() {
+                        limbo_error = Some(error);
+                    }
+                    continue;
+                }
                 if error.is::<horizon_client::save::StorageFailed>() {
                     self.enter_level(back)?;
                 }
                 return Err(error);
             }
         }
-        self.enter_level(back)
+        self.enter_level(back)?;
+        if let Some(error) = limbo_error {
+            return Err(error);
+        }
+        Ok(())
     }
 }
 

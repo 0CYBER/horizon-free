@@ -804,7 +804,14 @@ impl Game<'_> {
         if !drain {
             self.world.modified.autosaved(&keys, Instant::now());
         }
-        self.save_entities_with(false, terminal_shutdown)?;
+        let mut limbo_error = None;
+        if let Err(error) = self.save_entities_with(false, terminal_shutdown) {
+            if error.is::<super::persist::LimboEntityReadError>() {
+                limbo_error = Some(error);
+            } else {
+                return Err(error);
+            }
+        }
         if !region {
             self.save_raids();
         }
@@ -829,6 +836,9 @@ impl Game<'_> {
         if notify_regions && !region && self.has_active_resident_regions() {
             self.ask_regions_to_save(durable);
             self.dispatch_region_save_ask(durable);
+        }
+        if let Some(error) = limbo_error {
+            return Err(error);
         }
         Ok(())
     }
