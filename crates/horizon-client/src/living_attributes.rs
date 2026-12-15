@@ -379,6 +379,21 @@ impl LivingAttributes {
         self.map.get().map(|map| &**map)
     }
 
+    /// Whether an instance of `name` exists without building the map: a
+    /// loaded saved entry for it, or one in the built map.
+    pub fn has_instance(&self, name: &str) -> bool {
+        if self
+            .saved
+            .iter()
+            .flat_map(|s| s.iter())
+            .any(|e| text(e.get("id")).as_deref() == Some(name))
+        {
+            return true;
+        }
+        self.built()
+            .is_some_and(|map| map.instances().any(|(_, key, _)| key.name() == name))
+    }
+
     fn build(&self, catalog: &Arc<Catalog>, entity: &str, seed: Vec<Tag>) -> Result<Live> {
         let mut live = new_live(catalog, entity)?;
         apply_saved(&mut live, Some(&Tag::List(seed)))?;

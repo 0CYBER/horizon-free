@@ -422,7 +422,16 @@ impl AttributeWrite {
             }
             Self::ResetBase => {
                 let default = finalize::default_value(m, a).unwrap_or_default();
-                finalize::set_base(m, a, default);
+                // Vanilla `resetBaseValue` touches only an existing
+                // instance: with no stored base or modifier for the
+                // attribute, nothing is recorded (and nothing saves).
+                let recorded = m.extra.attributes.as_ref().is_some_and(|s| {
+                    s.bases.iter().any(|(x, _)| *x == a)
+                        || s.modifiers.iter().any(|x| x.attr == a)
+                });
+                if recorded {
+                    finalize::set_base(m, a, default);
+                }
                 true
             }
         }
@@ -493,7 +502,15 @@ impl Game<'_> {
             Target::Player | Target::Guest(_) => self
                 .for_player(t, |g| {
                     let live = &mut g.player.as_mut()?.attributes;
-                    let handle = live.get_instance(Some(live.key(name)?)).ok()??;
+                    let key = live.key(name)?;
+                    // Vanilla `resetBaseValue` creates nothing: an absent
+                    // instance makes the reset a successful no-op.
+                    if matches!(write, AttributeWrite::ResetBase)
+                        && !live.instances().any(|(_, k, _)| k.name() == name)
+                    {
+                        return Some(true);
+                    }
+                    let handle = live.get_instance(Some(key)).ok()??;
                     live.edit(&handle, |value, observer| {
                         write.apply(value, observer, default)
                     })
@@ -569,9 +586,17 @@ impl Game<'_> {
         write: AttributeWrite,
         default: f64,
     ) -> Option<bool> {
+        // Vanilla `resetBaseValue` touches only an existing instance:
+        // with none in the generic map or the live map's loaded entries,
+        // the reset succeeds but creates nothing (and so saves nothing).
+        let reset_absent =
+            matches!(write, AttributeWrite::ResetBase) && !self.live_has_instance(t, name);
         let map = self.generic_attributes(t, name)?;
         if !map.has(id) {
             return None;
+        }
+        if reset_absent && map.instance(id).is_none() {
+            return Some(true);
         }
         let done = map
             .edit(id, |value, observer| {
@@ -582,6 +607,24 @@ impl Game<'_> {
             self.write_live_attributes(t, name, write, default);
         }
         Some(done)
+    }
+
+    /// Whether the target's live map already holds an instance of `name`
+    /// (a loaded saved entry or a built one), without building it.
+    fn live_has_instance(&self, t: Target, name: &str) -> bool {
+        match t {
+            Target::Stand(id) => self
+                .armor_stands
+                .iter()
+                .find(|a| a.id == id)
+                .is_some_and(|a| a.live.has_instance(name)),
+            Target::Mob(id) => self
+                .mobs
+                .iter()
+                .find(|m| m.id == id && !m.removed)
+                .is_some_and(|m| m.extra.live.has_instance(name)),
+            _ => false,
+        }
     }
 
     /// The same write on a mob's or a stand's live map: its base and

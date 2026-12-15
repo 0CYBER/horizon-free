@@ -107,6 +107,51 @@ fn modifier_remove_on_an_attribute_the_player_lacks_is_the_no_attribute_error() 
 
 #[test]
 #[ignore = "daily"]
+fn base_reset_on_an_absent_instance_saves_nothing() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        "summon minecraft:armor_stand 0.5 100 0.5 {NoAI:1b,Tags:[\"attrstand\"]}"
+    ));
+    // Resetting an attribute the stand holds no instance of succeeds but
+    // creates none: vanilla resetBaseValue only touches an existing
+    // instance, so the save still packs no waypoint_transmit_range.
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrstand,limit=1] minecraft:waypoint_transmit_range base reset",
+    );
+    assert!(ok, "{said:?}");
+    let (ok, said) = run(
+        &mut game,
+        "data get entity @e[tag=attrstand,limit=1] attributes",
+    );
+    assert!(ok, "{said:?}");
+    assert!(
+        !only(&said).contains("waypoint_transmit_range"),
+        "{said:?}"
+    );
+    // Materializing the instance (base set) makes the reset land: the entry
+    // stays saved, back at the type default.
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrstand,limit=1] minecraft:waypoint_transmit_range base set 4",
+    );
+    assert!(ok, "{said:?}");
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrstand,limit=1] minecraft:waypoint_transmit_range base reset",
+    );
+    assert!(ok, "{said:?}");
+    let (ok, said) = run(
+        &mut game,
+        "data get entity @e[tag=attrstand,limit=1] attributes",
+    );
+    assert!(ok, "{said:?}");
+    assert!(only(&said).contains("waypoint_transmit_range"), "{said:?}");
+}
+
+#[test]
+#[ignore = "daily"]
 fn a_failed_modifier_remove_leaves_the_attribute_saved() {
     let mut resources = None;
     let mut game = game(&mut resources);
