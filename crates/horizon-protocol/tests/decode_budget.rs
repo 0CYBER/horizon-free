@@ -142,23 +142,49 @@ fn container_content_is_refused_past_the_budget() {
     assert!(play::Clientbound::decode(id, &flood).is_err_and(over_budget));
 }
 
-/// Any player may send ServerboundSetGameRulePacket before its permission is checked.
+/// ServerboundSetGameRulePacket is capped to `MAX_SET_GAME_RULE_ENTRIES`, while the
+/// clientbound `GameRuleValues` list stays bounded by `MAX_PACKET_HEAP`.
 #[test]
 fn game_rules_are_refused_past_the_budget() {
-    let id = ids::play::serverbound::SET_GAME_RULE;
+    let serverbound = ids::play::serverbound::SET_GAME_RULE;
+    let clientbound = ids::play::clientbound::GAME_RULE_VALUES;
     let mut one = Writer::new();
     one.varint(1);
     one.string("minecraft:keep_inventory");
     one.string("true");
-    match play::Serverbound::decode(id, &one.data).unwrap() {
+    match play::Serverbound::decode(serverbound, &one.data).unwrap() {
         play::Serverbound::SetGameRule(p) => {
             assert_eq!(p.entries[0].name, "minecraft:keep_inventory");
             assert_eq!(p.entries[0].value, "true");
         }
         other => panic!("{other:?}"),
     }
+
+    let cap = play::MAX_SET_GAME_RULE_ENTRIES;
+    let entry = || play::GameRuleEntry {
+        name: "minecraft:keep_inventory".into(),
+        value: "true".into(),
+    };
+    let at_cap = play::Serverbound::SetGameRule(play::SetGameRule {
+        entries: (0..cap).map(|_| entry()).collect(),
+    });
+    let at_cap_wire = at_cap.try_encode().unwrap();
+    let prefix = varint_size(serverbound);
+    match play::Serverbound::decode(serverbound, &at_cap_wire[prefix..]).unwrap() {
+        play::Serverbound::SetGameRule(p) => assert_eq!(p.entries.len(), cap),
+        other => panic!("{other:?}"),
+    }
+
+    let over_cap = play::Serverbound::SetGameRule(play::SetGameRule {
+        entries: (0..=cap).map(|_| entry()).collect(),
+    });
+    assert!(over_cap.try_encode().is_err());
+    let over_cap_wire = counted(&[], cap + 1, 2, &[]);
+    assert!(play::Serverbound::decode(serverbound, &over_cap_wire).is_err());
+
     let flood = counted(&[], 4_194_301, 2, &[]);
-    assert!(play::Serverbound::decode(id, &flood).is_err_and(over_budget));
+    assert!(play::Serverbound::decode(serverbound, &flood).is_err());
+    assert!(play::Clientbound::decode(clientbound, &flood).is_err_and(over_budget));
 }
 
 /// Nested lists share the packet's budget: two halves that each fit do not fit together.

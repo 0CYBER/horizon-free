@@ -31,6 +31,12 @@ const SWEEP: Duration = Duration::from_millis(100);
 const AHEAD: usize = 256 << 10;
 /// How long a disconnect's last bytes are given before the socket closes.
 const LINGER: Duration = Duration::from_millis(50);
+/// Maximum packets a single [`Conn::read`] turn handles before yielding back to
+/// the worker loop so peer connections and scheduled sweeps cannot be starved.
+const MAX_PACKETS_PER_TURN: usize = 64;
+/// Maximum non-blocking socket reads per [`Conn::read`] turn before yielding,
+/// bounding turns that receive large partial frames or empty frames.
+const MAX_READS_PER_TURN: usize = 16;
 const WAKER: Token = Token(usize::MAX);
 
 /// The play state's side of a connection (conn.rs's `PlayConn`).
@@ -403,91 +409,158 @@ pub(super) fn adopt(
     }
 }
 
-fn run(mut poll: Poll, worker: &Arc<Worker>) {
-    let mut events = Events::with_capacity(1024);
-    let mut conns: Vec<Option<Conn>> = Vec::new();
-    let mut free: Vec<usize> = Vec::new();
-    let mut touched: Vec<usize> = Vec::new();
-    let mut sweep_at = Instant::now() + SWEEP;
-    let mut release_seen = horizon_threads::release_seen();
-    loop {
-        let wait = sweep_at.saturating_duration_since(Instant::now());
-        if let Err(e) = poll.poll(&mut events, Some(wait))
+struct WorkerLoop {
+    events: Events,
+    conns: Vec<Option<Conn>>,
+    free: Vec<usize>,
+    touched: Vec<usize>,
+    /// Connections whose previous [`Conn::read`] hit its per-turn budget and must
+    /// be polled again without waiting for a new edge-triggered readiness event.
+    pending_reads: Vec<usize>,
+    read_scratch: Vec<usize>,
+    sweep_at: Instant,
+    release_seen: u64,
+}
+impl WorkerLoop {
+    fn new(now: Instant) -> Self {
+        Self {
+            events: Events::with_capacity(1024),
+            conns: Vec::new(),
+            free: Vec::new(),
+            touched: Vec::new(),
+            pending_reads: Vec::new(),
+            read_scratch: Vec::new(),
+            sweep_at: now + SWEEP,
+            release_seen: horizon_threads::release_seen(),
+        }
+    }
+
+    fn step(&mut self, poll: &mut Poll, worker: &Arc<Worker>) {
+        let wait = if self.pending_reads.is_empty() {
+            self.sweep_at.saturating_duration_since(Instant::now())
+        } else {
+            Duration::ZERO
+        };
+        if let Err(e) = poll.poll(&mut self.events, Some(wait))
             && e.kind() != ErrorKind::Interrupted
         {
             log::warn!("[lan] network poll: {e}");
             std::thread::sleep(SWEEP);
         }
         let now = Instant::now();
-        for event in &events {
+        self.read_scratch.clear();
+        std::mem::swap(&mut self.pending_reads, &mut self.read_scratch);
+        for &i in &self.read_scratch {
+            if let Some(Some(c)) = self.conns.get_mut(i) {
+                c.read_queued = false;
+            }
+        }
+        for event in &self.events {
             let i = event.token().0;
-            let Some(Some(c)) = conns.get_mut(i) else {
+            let Some(Some(c)) = self.conns.get_mut(i) else {
                 continue;
             };
-            if event.is_readable() || event.is_read_closed() || event.is_error() {
-                c.read(now);
+            if (event.is_readable() || event.is_read_closed() || event.is_error())
+                && !c.read_queued
+                && c.read(now)
+            {
+                c.read_queued = true;
+                self.pending_reads.push(i);
             }
             if event.is_writable() || event.is_write_closed() || event.is_error() {
                 c.serve(now);
             }
-            touched.push(i);
+            self.touched.push(i);
+        }
+        for i in self.read_scratch.drain(..) {
+            let Some(Some(c)) = self.conns.get_mut(i) else {
+                continue;
+            };
+            if !c.read_queued && c.read(now) {
+                c.read_queued = true;
+                self.pending_reads.push(i);
+            }
+            self.touched.push(i);
         }
         let inbox =
             std::mem::take(&mut *worker.inbox.lock().unwrap_or_else(PoisonError::into_inner));
         for adopted in inbox.adopt {
-            let i = free.pop().unwrap_or(conns.len());
-            if i == conns.len() {
-                conns.push(None);
+            let i = self.free.pop().unwrap_or(self.conns.len());
+            if i == self.conns.len() {
+                self.conns.push(None);
             }
             match Conn::register(adopted, poll.registry(), worker, i, now) {
                 Ok(mut c) => {
                     c.outbox.attach(i);
-                    c.read(now);
+                    if c.read(now) {
+                        c.read_queued = true;
+                        self.pending_reads.push(i);
+                    }
                     c.serve(now);
-                    conns[i] = Some(c);
-                    touched.push(i);
+                    self.conns[i] = Some(c);
+                    self.touched.push(i);
                 }
-                Err(()) => free.push(i),
+                Err(()) => self.free.push(i),
             }
         }
         for i in inbox.read {
-            if let Some(Some(c)) = conns.get_mut(i) {
-                c.memory_ready(now);
-                touched.push(i);
+            if let Some(Some(c)) = self.conns.get_mut(i) {
+                if c.read_queued {
+                    c.serve(now);
+                } else if c.memory_ready(now) {
+                    c.read_queued = true;
+                    self.pending_reads.push(i);
+                }
+                self.touched.push(i);
             }
         }
         for i in inbox.serve {
-            if let Some(Some(c)) = conns.get_mut(i) {
+            if let Some(Some(c)) = self.conns.get_mut(i) {
                 c.serve(now);
-                touched.push(i);
+                self.touched.push(i);
             }
         }
-        if now >= sweep_at {
-            sweep_at = now + SWEEP;
+        if now >= self.sweep_at {
+            self.sweep_at = now + SWEEP;
             // Give back what was freed into this thread's heap (the packets it
             // read, the buffers of connections gone) when the server asks.
-            if horizon_threads::release_asked(&mut release_seen) {
-                if conns.iter().all(Option::is_none) {
-                    conns = Vec::new();
-                    free = Vec::new();
+            if horizon_threads::release_asked(&mut self.release_seen) {
+                if self.conns.iter().all(Option::is_none) {
+                    self.conns = Vec::new();
+                    self.free = Vec::new();
+                    self.pending_reads = Vec::new();
+                    self.read_scratch = Vec::new();
                 }
                 horizon_threads::release_free_memory();
             }
-            touched.clear();
-            for (i, slot) in conns.iter_mut().enumerate() {
+            self.touched.clear();
+            for (i, slot) in self.conns.iter_mut().enumerate() {
                 if let Some(c) = slot {
-                    c.sweep(now);
-                    touched.push(i);
+                    if c.sweep(now) && !c.read_queued {
+                        c.read_queued = true;
+                        self.pending_reads.push(i);
+                    }
+                    self.touched.push(i);
                 }
             }
         }
-        for i in touched.drain(..) {
-            if conns[i].as_ref().is_some_and(|c| c.done(now)) {
-                let c = conns[i].take().expect("checked");
+        for i in self.touched.drain(..) {
+            if self.conns[i].as_ref().is_some_and(|c| c.done(now)) {
+                let c = self.conns[i].take().expect("checked");
+                if c.read_queued {
+                    self.pending_reads.retain(|&s| s != i);
+                }
                 c.close(poll.registry(), worker);
-                free.push(i);
+                self.free.push(i);
             }
         }
+    }
+}
+
+fn run(mut poll: Poll, worker: &Arc<Worker>) {
+    let mut state = WorkerLoop::new(Instant::now());
+    loop {
+        state.step(&mut poll, worker);
     }
 }
 
@@ -543,6 +616,8 @@ struct Conn {
     left: bool,
     /// Session holds an already-decoded packet deferred by ingress backpressure.
     deferred: bool,
+    /// Queued in the worker's `pending_reads` list after hitting the per-turn read budget.
+    read_queued: bool,
     /// A disconnect is in `out`: nothing more is taken from the outbox.
     draining: bool,
     close_at: Option<Instant>,
@@ -551,9 +626,10 @@ struct Conn {
 }
 impl Conn {
     /// Pipe readiness covers incoming data and capacity returned by peer reads.
-    fn memory_ready(&mut self, now: Instant) {
-        self.read(now);
+    fn memory_ready(&mut self, now: Instant) -> bool {
+        let more = self.read(now);
         self.serve(now);
+        more && self.close_at.is_none()
     }
 
     fn register(
@@ -607,6 +683,7 @@ impl Conn {
             stalled: None,
             left: false,
             deferred: false,
+            read_queued: false,
             draining: false,
             close_at: None,
             serve_buf: Vec::new(),
@@ -627,56 +704,94 @@ impl Conn {
         self.close_at.is_some_and(|at| now >= at)
     }
 
-    /// Read and hand over every packet that arrived.
-    fn read(&mut self, now: Instant) {
+    /// Read and hand over up to [`MAX_PACKETS_PER_TURN`] packets that arrived.
+    /// Returns `true` when the per-turn budget was reached and unread data may
+    /// remain, so the worker schedules another read pass without waiting for a
+    /// new edge-triggered readiness event.
+    fn read(&mut self, now: Instant) -> bool {
+        let mut packets = 0usize;
+        let mut reads = 0usize;
         loop {
             if self.deferred {
                 if !self.left {
                     match self.session.flush_deferred() {
-                        Verdict::Go => self.deferred = false,
+                        Verdict::Go => {
+                            self.deferred = false;
+                            packets += 1;
+                        }
                         Verdict::Defer => {
                             self.last_read = now;
-                            return;
+                            return false;
                         }
-                        Verdict::Close(reason) => return self.end(now, reason),
+                        Verdict::Close(reason) => {
+                            self.end(now, reason);
+                            return false;
+                        }
                         Verdict::Kick(reason, body) => {
                             self.deferred = false;
                             self.kick(now, reason, &body);
+                            packets += 1;
                         }
                     }
                 } else {
                     self.deferred = false;
                 }
+                if packets >= MAX_PACKETS_PER_TURN {
+                    return self.close_at.is_none();
+                }
                 continue;
+            }
+            if packets >= MAX_PACKETS_PER_TURN {
+                return self.close_at.is_none();
             }
             match self.reader.buffered() {
                 Ok(Some((id, payload))) => {
+                    self.last_read = now;
+                    packets += 1;
                     if !self.left {
                         match self.session.packet(id, payload) {
                             Verdict::Go => {}
                             Verdict::Defer => {
                                 self.deferred = true;
                                 self.last_read = now;
-                                return;
+                                return false;
                             }
-                            Verdict::Close(reason) => return self.end(now, reason),
+                            Verdict::Close(reason) => {
+                                self.end(now, reason);
+                                return false;
+                            }
                             Verdict::Kick(reason, body) => self.kick(now, reason, &body),
                         }
                     }
                     continue;
                 }
                 Ok(None) => {}
-                Err(e) => return self.end(now, e.to_string()),
+                Err(e) => {
+                    self.end(now, e.to_string());
+                    return false;
+                }
             }
             if self.close_at.is_some() {
-                return;
+                return false;
+            }
+            if reads >= MAX_READS_PER_TURN {
+                return true;
             }
             match self.reader.read_from(&mut self.io) {
-                Ok(0) => return self.end(now, "Disconnected"),
-                Ok(_) => self.last_read = now,
-                Err(e) if e.kind() == ErrorKind::WouldBlock => return,
+                Ok(0) => {
+                    self.end(now, "Disconnected");
+                    return false;
+                }
+                Ok(_) => {
+                    self.last_read = now;
+                    reads += 1;
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => return false,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}
-                Err(e) => return self.end(now, read_error(e)),
+                Err(e) => {
+                    self.end(now, read_error(e));
+                    return false;
+                }
             }
         }
     }
@@ -864,25 +979,29 @@ impl Conn {
     }
 
     /// The connection's clocks: a keep-alive due, a client that sent nothing
-    /// or took nothing for too long.
-    fn sweep(&mut self, now: Instant) {
+    /// or took nothing for too long. Returns `true` if un-deferring hit the
+    /// per-turn read budget and needs another read pass.
+    fn sweep(&mut self, now: Instant) -> bool {
         if self.close_at.is_some() {
-            return;
+            return false;
         }
+        let mut more_to_read = false;
         if !self.left && self.deferred {
-            self.read(now);
+            more_to_read = self.read(now);
             if self.close_at.is_some() {
-                return;
+                return false;
             }
         }
         if self
             .stalled
             .is_some_and(|t| now.duration_since(t) > self.timeout)
         {
-            return self.end(now, "Disconnected");
+            self.end(now, "Disconnected");
+            return false;
         }
         if !self.left && now.duration_since(self.last_read) > self.timeout {
-            return self.end(now, horizon_protocol::Error::timed_out().to_string());
+            self.end(now, horizon_protocol::Error::timed_out().to_string());
+            return false;
         }
         if !self.draining
             && let Some(body) = self.session.tick(now)
@@ -899,6 +1018,7 @@ impl Conn {
         {
             self.serve(now);
         }
+        more_to_read && self.close_at.is_none()
     }
 
     fn close(mut self, registry: &Registry, worker: &Worker) {
@@ -1331,6 +1451,211 @@ mod tests {
         served.send(vec![body(3, 10)], None);
         assert_eq!(client.recv().unwrap().0, 3);
         assert!(served.seen.try_recv().is_err());
+    }
+
+    #[test]
+    fn read_budget_yields_to_peer_and_sweeps_then_drains_without_stall() {
+        struct RecordingSession {
+            packets: Arc<Mutex<Vec<i32>>>,
+            ticks: Arc<AtomicUsize>,
+            disconnected: Arc<AtomicUsize>,
+        }
+        impl Session for RecordingSession {
+            fn packet(&mut self, id: i32, _: Vec<u8>) -> Verdict {
+                self.packets.lock().unwrap().push(id);
+                Verdict::Go
+            }
+            fn tick(&mut self, _: Instant) -> Option<Vec<u8>> {
+                self.ticks.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+            fn left(&mut self, _: String) {
+                self.disconnected.fetch_add(1, Ordering::Relaxed);
+            }
+            fn closed(&mut self) {}
+        }
+
+        enum ClientEnd {
+            Tcp(std::net::TcpStream),
+            Memory(Connection),
+        }
+        impl ClientEnd {
+            fn send_burst(&mut self, ids: &[i32]) {
+                match self {
+                    Self::Tcp(stream) => {
+                        let mut framed = Vec::new();
+                        for &id in ids {
+                            framed.extend_from_slice(
+                                &horizon_protocol::frame::encode(&body(id as u8, 4), None).unwrap(),
+                            );
+                        }
+                        stream.write_all(&framed).unwrap();
+                    }
+                    Self::Memory(conn) => {
+                        for &id in ids {
+                            conn.send(&body(id as u8, 4)).unwrap();
+                        }
+                    }
+                }
+            }
+        }
+
+        const TOTAL: usize = MAX_PACKETS_PER_TURN * 3 + 15;
+        let expected_a: Vec<i32> = (0..TOTAL).map(|i| (i % 120) as i32).collect();
+
+        for use_tcp in [true, false] {
+            let mut poll = Poll::new().unwrap();
+            let worker = Arc::new(Worker {
+                waker: Waker::new(poll.registry(), WAKER).unwrap(),
+                inbox: Mutex::default(),
+                load: AtomicUsize::new(0),
+            });
+            let mut state = WorkerLoop::new(Instant::now());
+
+            let make_pair = || -> (ClientEnd, Connection) {
+                if use_tcp {
+                    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                    let client =
+                        std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                    client.set_nodelay(true).unwrap();
+                    let server = Connection::from_stream(listener.accept().unwrap().0).unwrap();
+                    (ClientEnd::Tcp(client), server)
+                } else {
+                    let (a, b) = Pipe::pair();
+                    (
+                        ClientEnd::Memory(Connection::local(a)),
+                        Connection::local(b),
+                    )
+                }
+            };
+
+            let (mut client_a, server_a) = make_pair();
+            let (mut client_b, server_b) = make_pair();
+
+            let packets_a = Arc::new(Mutex::new(Vec::new()));
+            let ticks_a = Arc::new(AtomicUsize::new(0));
+            let disconnected_a = Arc::new(AtomicUsize::new(0));
+            let packets_b = Arc::new(Mutex::new(Vec::new()));
+            let ticks_b = Arc::new(AtomicUsize::new(0));
+            let disconnected_b = Arc::new(AtomicUsize::new(0));
+
+            for (server, packets, ticks, disconnected) in [
+                (
+                    server_a,
+                    packets_a.clone(),
+                    ticks_a.clone(),
+                    disconnected_a.clone(),
+                ),
+                (
+                    server_b,
+                    packets_b.clone(),
+                    ticks_b.clone(),
+                    disconnected_b.clone(),
+                ),
+            ] {
+                let (socket, reader, writer) = server.detach();
+                let outbox = Arc::new(Outbox {
+                    #[cfg(any(test, feature = "test-payload-probe"))]
+                    probe: std::array::from_fn(|_| AtomicUsize::new(0)),
+                    queue: Mutex::default(),
+                    pending: Arc::default(),
+                    capped: true,
+                    worker: worker.clone(),
+                });
+                worker.load.fetch_add(1, Ordering::Relaxed);
+                let adopted = Adopted {
+                    socket,
+                    reader,
+                    writer,
+                    outbox,
+                    session: Box::new(RecordingSession {
+                        packets,
+                        ticks,
+                        disconnected,
+                    }),
+                    timeout: Duration::from_secs(30),
+                };
+                if worker.post(|i| i.adopt.push(adopted)) {
+                    worker.wake();
+                }
+            }
+
+            // Adopt and register both connections on this single worker.
+            state.step(&mut poll, &worker);
+            assert_eq!(state.conns.len(), 2);
+
+            // Send a single burst exceeding MAX_PACKETS_PER_TURN on A, plus one packet on B.
+            client_a.send_burst(&expected_a);
+            client_b.send_burst(&[0x55]);
+
+            let mut prev_a = 0usize;
+            let mut b_seen_while_a_pending = false;
+            let mut sweep_ran_while_a_pending = false;
+            let mut triggered_sweep = false;
+            let started = Instant::now();
+
+            for _ in 0..32 {
+                state.step(&mut poll, &worker);
+                let count_a = packets_a.lock().unwrap().len();
+                let delta_a = count_a - prev_a;
+                assert!(
+                    delta_a <= MAX_PACKETS_PER_TURN,
+                    "use_tcp={use_tcp}: single turn delivered {delta_a} > {MAX_PACKETS_PER_TURN}"
+                );
+                prev_a = count_a;
+
+                if count_a > 0 && count_a < TOTAL {
+                    if !packets_b.lock().unwrap().is_empty() {
+                        b_seen_while_a_pending = true;
+                    }
+                    if ticks_a.load(Ordering::Relaxed) > 0 && ticks_b.load(Ordering::Relaxed) > 0 {
+                        sweep_ran_while_a_pending = true;
+                    }
+                    if !triggered_sweep {
+                        assert!(
+                            !state.pending_reads.is_empty(),
+                            "use_tcp={use_tcp}: budget yield must queue a re-poll"
+                        );
+                        // Trigger a sweep on the next turn while A still has buffered packets.
+                        state.sweep_at = Instant::now();
+                        triggered_sweep = true;
+                    } else {
+                        // Push sweep_at far ahead so draining the rest of A proves zero-timeout
+                        // re-poll continuation with no new edge event and no sweep wake.
+                        state.sweep_at = Instant::now() + Duration::from_secs(60);
+                    }
+                }
+
+                if count_a == TOTAL
+                    && packets_b.lock().unwrap().len() == 1
+                    && state.pending_reads.is_empty()
+                {
+                    break;
+                }
+            }
+
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "use_tcp={use_tcp}: draining remaining buffered bytes stalled"
+            );
+            assert_eq!(disconnected_a.load(Ordering::Relaxed), 0);
+            assert_eq!(disconnected_b.load(Ordering::Relaxed), 0);
+            assert!(
+                b_seen_while_a_pending,
+                "use_tcp={use_tcp}: peer connection B was starved until A finished"
+            );
+            assert!(
+                sweep_ran_while_a_pending,
+                "use_tcp={use_tcp}: sweeps were starved until A finished"
+            );
+            assert_eq!(*packets_a.lock().unwrap(), expected_a);
+            assert_eq!(*packets_b.lock().unwrap(), vec![0x55]);
+            assert!(state.pending_reads.is_empty());
+
+            for c in state.conns.drain(..).flatten() {
+                c.close(poll.registry(), &worker);
+            }
+        }
     }
 }
 
