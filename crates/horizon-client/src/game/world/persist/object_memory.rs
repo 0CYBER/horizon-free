@@ -459,6 +459,7 @@ impl Game<'_> {
             b.fire_ticks = crate::game::boats::saved_fire(&tag);
             b.ticks_frozen = crate::game::boats::saved_ticks_frozen(&tag);
             b.pitch = entity_nbt::rotation(&tag)[1];
+            b.previous_pitch = b.pitch;
             // Entity.load: OnGround and fall_distance, as saved.
             (b.on_ground, b.fall_distance) = entity_nbt::ground_from_nbt(&tag);
             if chest {

@@ -479,6 +479,7 @@ impl Game<'_> {
                 let from = b.position;
                 b.previous = b.position;
                 b.previous_yaw = b.yaw;
+                b.previous_pitch = b.pitch;
                 // `LinearInterpolationHandler.interpolate`: the rotation moves a
                 // step toward the server's with the position.
                 b.yaw = turn(b.id, b.yaw);

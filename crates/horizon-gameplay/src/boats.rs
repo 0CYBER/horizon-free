@@ -45,6 +45,9 @@ pub struct Boat {
     pub velocity: Vec3,
     pub yaw: f32,
     pub previous_yaw: f32,
+    /// `Entity.xRotO`: the pitch at the start of the tick, snapped with
+    /// `previous_yaw` so a previous rotation never mixes two poses.
+    pub previous_pitch: f32,
     pub delta_rotation: f32,
     pub status: Status,
     pub old_status: Status,
@@ -177,6 +180,7 @@ impl Boat {
             velocity: Vec3::ZERO,
             yaw,
             previous_yaw: yaw,
+            previous_pitch: 0.0,
             delta_rotation: 0.0,
             status: Status::InAir,
             old_status: Status::InAir,

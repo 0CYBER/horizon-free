@@ -1,0 +1,5 @@
+horizon-client game::native_entity_refs::tests::mob_previous_pose_interpolated_position_and_is_alive lib daily resources
+horizon-client game::native_entity_refs::tests::kinds_without_stored_previous_rotation_return_none lib daily resources
+horizon-client game::native_entity_refs::tests::client_previous_pose_and_is_alive lib daily resources
+horizon-client game::native_entity_refs::tests::boat_and_stand_previous_rotation_uses_stored_previous_pitch lib daily resources
+horizon-client game::native_entity_refs::tests::acting_guest_previous_pose_reads_the_guest_record_not_the_outer_player lib daily resources

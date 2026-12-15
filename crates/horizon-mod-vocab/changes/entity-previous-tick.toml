@@ -1,0 +1,7 @@
+ids = [
+    "handle:EntityRef::is_alive",
+    "handle:EntityRef::position_at",
+    "handle:EntityRef::previous_position",
+    "handle:EntityRef::previous_rotation",
+]
+why = "Mods doing interpolation and liveness checks can read an entity's previous-tick position, previous-tick rotation, interpolated position at a partial tick, and aliveness (#22552). Existing entity reads are unchanged."

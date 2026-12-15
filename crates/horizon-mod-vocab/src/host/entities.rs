@@ -215,6 +215,13 @@ pub trait EntitiesBackend {
     /// current interpolation tick's position.
     #[access(WorldOnly)]
     fn entity_position(&self, entity: EntityRef) -> Option<[f64; 3]>;
+    /// Side: both.
+    /// The entity's position at the start of the current tick (`Entity.xo`,
+    /// `yo`, `zo`). For stationary kinds that never move on their own, equals
+    /// the current position; on a client, tracked entities without a local
+    /// body answer the same position as `position`.
+    #[access(WorldOnly)]
+    fn entity_previous_position(&self, entity: EntityRef) -> Option<[f64; 3]>;
     /// Side: server.
     /// The block the entity's position is in (`Entity.blockPosition`). API
     /// 373.
@@ -225,6 +232,18 @@ pub trait EntitiesBackend {
     /// for the kinds that don't turn. API 373.
     #[access(WorldOnly)]
     fn entity_rotation(&self, entity: EntityRef) -> Option<[f32; 2]>;
+    /// Side: both.
+    /// The entity's yaw and pitch in degrees at the start of the current tick
+    /// (`Entity.yRotO`, `xRotO`, in `rotation`'s order). `None` for a stale
+    /// handle or a kind that does not store a previous rotation.
+    #[access(WorldOnly)]
+    fn entity_previous_rotation(&self, entity: EntityRef) -> Option<[f32; 2]>;
+    /// Side: both.
+    /// Whether the entity is alive (`Entity.isAlive` / `LivingEntity.isAlive`):
+    /// not removed, and for living entities with health above zero. `None` for
+    /// a stale handle or an entity whose body the client does not keep.
+    #[access(WorldOnly)]
+    fn entity_is_alive(&self, entity: EntityRef) -> Option<bool>;
     /// Side: both.
     /// The entity's resolved type key (`Entity.getType`). Compare keys directly;
     /// request `key.id(host)` explicitly when its canonical name is needed.

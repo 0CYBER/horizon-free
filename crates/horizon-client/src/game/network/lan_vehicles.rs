@@ -813,6 +813,7 @@ impl Game<'_> {
             b.velocity = Vec3::ZERO;
             b.position = target;
             b.previous_yaw = b.yaw;
+            b.previous_pitch = b.pitch;
             b.yaw = p.yaw;
             b.on_ground = p.on_ground;
         });

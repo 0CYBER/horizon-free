@@ -745,6 +745,7 @@ impl Game<'_> {
                     b.previous = b.position;
                     (b.yaw, b.previous_yaw) = (yaw, yaw);
                     b.pitch = pitch;
+                    b.previous_pitch = pitch;
                 });
             }
             let b = &self.boats[i];

@@ -11,9 +11,12 @@ use std::fmt::Write as _;
 /// entity reads not supported by the scoped context remain typed refusals.
 pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_position",
+    "entity_previous_position",
     "entity_block_position",
     "entity_velocity",
     "entity_rotation",
+    "entity_previous_rotation",
+    "entity_is_alive",
     "entity_head_yaw",
     "entity_bounding_box",
     "entity_eye_height",

@@ -215,6 +215,14 @@ impl GoalCx<'_, '_> {
         self.position(entity).map(|p| [p.x, p.y, p.z])
     }
 
+    fn r_entity_previous_position(&self, entity: EntityRef) -> Option<[f64; 3]> {
+        match self.resolve(entity)? {
+            Resolved::Own => Some([self.m.previous.x, self.m.previous.y, self.m.previous.z]),
+            Resolved::Live(mob) => Some([mob.previous.x, mob.previous.y, mob.previous.z]),
+            _ => None,
+        }
+    }
+
     fn r_entity_block_position(&self, entity: EntityRef) -> Option<[i32; 3]> {
         self.position(entity)
             .map(|p| [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32])
@@ -239,6 +247,25 @@ impl GoalCx<'_, '_> {
             Resolved::Own => Some([self.m.yaw, self.m.head_pitch]),
             Resolved::Live(mob) => Some([mob.yaw, mob.head_pitch]),
             _ => None,
+        }
+    }
+
+    fn r_entity_previous_rotation(&self, entity: EntityRef) -> Option<[f32; 2]> {
+        match self.resolve(entity)? {
+            Resolved::Own => Some([self.m.previous_yaw, self.m.previous_head_pitch]),
+            Resolved::Live(mob) => Some([mob.previous_yaw, mob.previous_head_pitch]),
+            _ => None,
+        }
+    }
+
+    fn r_entity_is_alive(&self, entity: EntityRef) -> Option<bool> {
+        match self.resolve(entity)? {
+            Resolved::Own => Some(!self.m.removed && self.m.alive()),
+            Resolved::Live(mob) => Some(!mob.removed && mob.alive()),
+            Resolved::Player => self.w.selected_player().map(|p| p.alive),
+            Resolved::Seen(seen) => Some(seen.alive),
+            Resolved::Dragon(info) => Some(info.alive),
+            Resolved::Unavailable => None,
         }
     }
 

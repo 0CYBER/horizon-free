@@ -172,6 +172,21 @@ impl EntityRef {
     pub fn epoch(self) -> WorldEpoch {
         self.epoch
     }
+    /// Side: both.
+    /// The entity's position interpolated between the start of the current tick
+    /// and now by `partial` (`Entity.getPosition(float)`:
+    /// `Mth.lerp(partial, xo, x)` per axis). Returns `None` if either position
+    /// read returns `None`.
+    pub fn position_at(self, host: &dyn crate::Host, partial: f32) -> Option<[f64; 3]> {
+        let prev = self.previous_position(host)?;
+        let curr = self.position(host)?;
+        let t = f64::from(partial);
+        Some([
+            prev[0] + t * (curr[0] - prev[0]),
+            prev[1] + t * (curr[1] - prev[1]),
+            prev[2] + t * (curr[2] - prev[2]),
+        ])
+    }
 }
 
 /// The resolved holder of a mob's or a boat's leash, or its absence.

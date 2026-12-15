@@ -247,6 +247,110 @@ impl Game<'_> {
                 .map(|row| [row.position.x, row.position.y, row.position.z]),
         }
     }
+    /// The target's position at the start of the current tick (`Entity.xo`,
+    /// `yo`, `zo`). Stationary kinds that never move on their own report their
+    /// current position.
+    pub(in crate::game) fn target_previous_position(&self, t: Target) -> Option<[f64; 3]> {
+        match t {
+            // During a guest's turn `Target::Player` is that guest; the turn
+            // installs the guest as `player` but not as `previous_position`
+            // (the outer player's), so read the guest's own record there.
+            Target::Player => match self.lan_acting {
+                Some(conn) => self.command_guest(conn).map(|g| g.previous_position),
+                None => self.player.as_ref().map(|_| {
+                    [
+                        self.previous_position.x,
+                        self.previous_position.y,
+                        self.previous_position.z,
+                    ]
+                }),
+            },
+            Target::Guest(conn) => self.command_guest(conn).map(|g| g.previous_position),
+            Target::Mob(id) => self
+                .mob_by_id(id)
+                .map(|m| [m.previous.x, m.previous.y, m.previous.z]),
+            Target::Item(id) => self
+                .dropped
+                .iter()
+                .find(|i| i.id == id)
+                .map(|i| [i.previous.x, i.previous.y, i.previous.z]),
+            Target::Orb(id) => self
+                .orbs
+                .iter()
+                .find(|o| o.id == id)
+                .map(|o| [o.previous.x, o.previous.y, o.previous.z]),
+            Target::Projectile(id) => self
+                .creatures
+                .projectiles
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| [a.previous.x, a.previous.y, a.previous.z]),
+            Target::Stand(id) => self
+                .armor_stands
+                .iter()
+                .find(|a| a.id == id)
+                .map(|a| [a.previous.x, a.previous.y, a.previous.z]),
+            Target::Boat(id) => self
+                .boats
+                .iter()
+                .find(|b| b.id == id)
+                .map(|b| [b.previous.x, b.previous.y, b.previous.z]),
+            Target::Cart(id) => self
+                .carts
+                .iter()
+                .find(|c| c.id == id)
+                .map(|c| [c.previous.x, c.previous.y, c.previous.z]),
+            Target::Dragon(id) => self
+                .dragon
+                .as_ref()
+                .filter(|d| d.id == id)
+                .map(|d| [d.previous.x, d.previous.y, d.previous.z]),
+            Target::DragonPart(id) => self.resident_dragon_part(id).map(|(d, i)| {
+                let p = d.parts[i].1;
+                [p.x, p.y, p.z]
+            }),
+            Target::Tnt(id) => self
+                .tnts
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| [t.previous.x, t.previous.y, t.previous.z]),
+            Target::Falling(id) => self
+                .falling
+                .iter()
+                .find(|f| f.id == id)
+                .map(|f| [f.previous.x, f.previous.y, f.previous.z]),
+            Target::Rocket(id) => self
+                .rockets
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| [r.previous.x, r.previous.y, r.previous.z]),
+            Target::Hook(id) => self.fishing_hook_by_id(id).map(|(h, _)| {
+                let p = h.previous;
+                [p.x, p.y, p.z]
+            }),
+            Target::Trident(id) => self
+                .tridents
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| [t.previous.x, t.previous.y, t.previous.z]),
+            Target::General(id) => self
+                .resident_entities
+                .general
+                .rows
+                .iter()
+                .find(|row| row.id == id)
+                .map(|row| [row.previous.x, row.previous.y, row.previous.z]),
+            Target::Frame(_)
+            | Target::Painting(_)
+            | Target::Other(_)
+            | Target::Crystal(_)
+            | Target::Cushion(_)
+            | Target::Cloud(_)
+            | Target::Fangs(_)
+            | Target::Spawner(_)
+            | Target::Knot(_) => self.target_position(t),
+        }
+    }
     pub(in crate::game) fn target_type(&self, t: Target) -> String {
         match t {
             Target::Player | Target::Guest(_) => "minecraft:player".into(),

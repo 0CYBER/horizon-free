@@ -790,6 +790,8 @@ impl Game<'_> {
                     if let Some(pitch) = pitch {
                         a.pitch = pitch;
                     }
+                    a.previous_yaw = yaw;
+                    a.previous_pitch = a.pitch;
                 }
             }
             Target::Boat(id) if yaw.is_finite() => {
@@ -799,6 +801,8 @@ impl Game<'_> {
                         if let Some(pitch) = pitch {
                             b.pitch = pitch;
                         }
+                        b.previous_yaw = yaw;
+                        b.previous_pitch = b.pitch;
                     });
                 }
             }
