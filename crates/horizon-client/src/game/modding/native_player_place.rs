@@ -34,7 +34,9 @@ impl Game<'_> {
         if !self.level_set_block(level, pos, state, flags)? {
             return Ok(false);
         }
-        self.run_set_placed_by(BlockPos::new(pos[0], pos[1], pos[2]), state);
+        let at = BlockPos::new(pos[0], pos[1], pos[2]);
+        self.run_set_placed_by(at, state);
+        self.block_set_placed_by(level, at, None, None);
         Ok(true)
     }
 
@@ -94,6 +96,7 @@ impl Game<'_> {
         let at = BlockPos::new(x, y, z);
         let ran = self.native_as_player_handle(player, |game| {
             game.run_set_placed_by(at, state);
+            game.block_set_placed_by_at(at, None, None);
         });
         if ran { Ok(()) } else { Err(Refusal::Stale) }
     }

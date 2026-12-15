@@ -1279,6 +1279,22 @@ pub trait LevelsBackendMut {
         flags: BlockUpdateFlags,
     ) -> Result<bool, LevelWriteError>;
     /// Side: server.
+    /// Run `Block.setPlacedBy` for the block standing at `pos`, with no placer and an optional
+    /// read-only `stack`: runs vanilla's `setPlacedBy` work (such as companion blocks, scheduled
+    /// ticks, command-block defaults, the dried ghast place sound, or jukebox record state) and
+    /// then dispatches `BlockPart::set_placed_by` for the
+    /// block at `pos`. Does not notify `ItemPart::on_block_placed_by`. Writes the block part
+    /// makes through the `ServerHost` join the active transaction, if any. Returns `Ok(true)`
+    /// when `setPlacedBy` ran; `Ok(false)` for a stale or parked handle, a client, or an
+    /// unloaded or out-of-height position.
+    #[access(WorldOnly)]
+    fn level_set_placed_by(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        stack: Option<&ItemStack>,
+    ) -> Result<bool, StackWriteError>;
+    /// Side: server.
     /// Writes `state` at `pos` on the level in place with a placement's flags
     /// (`NEIGHBORS | CLIENTS`, plus `KNOWN_SHAPE` when `update_neighbour_shapes` is false;
     /// without it the neighbours' shapes update, so fences, walls and stairs connect) and then

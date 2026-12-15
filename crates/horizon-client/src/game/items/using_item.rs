@@ -113,6 +113,44 @@ impl Game<'_> {
             }
         });
     }
+
+    /// [`Self::consume_held`] on a captured slot: a placement callback may have
+    /// changed the selected slot after the placement started.
+    pub(super) fn consume_slot(&mut self, slot: usize) {
+        let gone = if !self.creative && self.provenance_player_destruction_on() {
+            self.stack_in(slot)
+                .filter(|stack| stack.count == 1)
+                .cloned()
+        } else {
+            None
+        };
+        self.consume_slot_for_transfer(slot);
+        if let Some(stack) = gone {
+            self.provenance_record_gone(
+                if slot == shield::OFFHAND_SLOT {
+                    150
+                } else {
+                    slot as u16
+                },
+                stack,
+                horizon_core::provenance::Destroy::Used,
+            );
+        }
+    }
+
+    /// [`Self::consume_held_for_transfer`] on a captured slot.
+    pub(super) fn consume_slot_for_transfer(&mut self, slot: usize) {
+        if self.creative {
+            return;
+        }
+        let cell = self.stack_in_mut(slot);
+        if let Some(s) = cell.as_mut() {
+            s.count = s.count.saturating_sub(1);
+            if s.count == 0 {
+                *cell = None;
+            }
+        }
+    }
     pub(super) fn tick_using(&mut self) {
         let Some(hand) = self.used_hand() else {
             return;

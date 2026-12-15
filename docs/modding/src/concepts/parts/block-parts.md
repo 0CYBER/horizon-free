@@ -12,6 +12,17 @@ unless a block part's `clone_item_stack` replaces it (run with that player as th
 without copying block-entity data onto the stack, and returns `None` for air, an unloaded position,
 a level other than the one in place, a stale or dead player, or a client.
 
+## Placement callback (`set_placed_by`)
+
+`BlockPart::set_placed_by` is the server-side `Block.setPlacedBy` callback for the block standing at
+`event.pos`. It runs after the block write, block-entity creation, stack block-entity data and
+vanilla `Block.setPlacedBy` work complete, and before `ItemPart::on_block_placed_by` on block-item
+placements. The event carries `level`, `pos`, final `state`, optional `placer` (`EntityRef`) and
+optional read-only `stack`. Direct code placements via `LevelRef::set_placed_by` or
+`PlayerRef::place_block` also notify the placed block's part with `placer: None` and without
+notifying any item part. Writes made through the `ServerHost` join the active transaction, if any.
+Unsubscribed blocks cost one routing lookup with no event construction or stack conversion.
+
 ## Light emission
 
 `BlockPart::light_emission` supplies positional light for blocks that declare
