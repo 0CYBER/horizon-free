@@ -1,0 +1,1 @@
+horizon-client-lib mobs::armadillo::tests::an_armadillo_walks_toward_the_player_it_looks_at lib daily resources
