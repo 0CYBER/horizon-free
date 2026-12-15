@@ -125,7 +125,11 @@ impl Modpack {
             .read_to_string(&mut text)
             .map_err(|e| format!("{MANIFEST}: {e}"))?;
         let manifest = Manifest::parse(&text)?;
+        if zip.has_duplicate_names() {
+            return Err("a modpack holds duplicate entries".to_owned());
+        }
         let (mut overrides, mut total) = (Vec::new(), 0u64);
+        let mut seen = std::collections::HashSet::new();
         for i in 0..zip.len() {
             let entry = zip.by_index_raw(i).map_err(|e| e.to_string())?;
             let name = entry.name().map_err(|e| e.to_string())?.into_owned();
@@ -138,6 +142,9 @@ impl Modpack {
                 ));
             };
             check_override(rest, &manifest)?;
+            if !seen.insert(rest.to_ascii_lowercase()) {
+                return Err(format!("{OVERRIDES}{rest}: listed twice"));
+            }
             if entry.size() > MAX_OVERRIDE {
                 return Err(format!("{name} is over {} MiB", MAX_OVERRIDE >> 20));
             }
@@ -159,6 +166,15 @@ impl Modpack {
     /// refuses the pack, and what was written of it goes again, so nothing
     /// it didn't write is touched.
     pub fn extract_overrides(path: &Path, home: &Path) -> Result<Vec<PathBuf>, String> {
+        Self::extract_overrides_with_limits(path, home, MAX_OVERRIDE, MAX_OVERRIDES)
+    }
+
+    fn extract_overrides_with_limits(
+        path: &Path,
+        home: &Path,
+        max_override: u64,
+        max_overrides: u64,
+    ) -> Result<Vec<PathBuf>, String> {
         let pack = Modpack::read(path)?;
         let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
@@ -167,7 +183,14 @@ impl Modpack {
         for name in &pack.overrides {
             // A zip's declared sizes are the pack's own claim, so the limits
             // are counted again on the bytes actually inflated.
-            let result = Self::extract_one(&mut zip, name, home, &mut total);
+            let result = Self::extract_one(
+                &mut zip,
+                name,
+                home,
+                &mut total,
+                max_override,
+                max_overrides,
+            );
             match result {
                 Ok(target) => written.push(target),
                 Err(e) => {
@@ -186,6 +209,8 @@ impl Modpack {
         name: &str,
         home: &Path,
         total: &mut u64,
+        max_override: u64,
+        max_overrides: u64,
     ) -> Result<PathBuf, String> {
         let mut entry = zip
             .by_name(&format!("{OVERRIDES}{name}"))
@@ -199,12 +224,20 @@ impl Modpack {
             .create_new(true)
             .open(&target)
             .map_err(|e| format!("{}: {e}", target.display()))?;
-        let copied = std::io::copy(&mut (&mut entry).take(MAX_OVERRIDE + 1), &mut out)
-            .map_err(|e| format!("{}: {e}", target.display()))?;
-        *total += copied;
-        if copied > MAX_OVERRIDE || *total > MAX_OVERRIDES {
+        let copied = std::io::copy(&mut (&mut entry).take(max_override + 1), &mut out);
+        // Close the file handle before removing it on failure (required on Windows).
+        drop(out);
+        let copied = match copied {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = std::fs::remove_file(&target);
+                return Err(format!("{}: {e}", target.display()));
+            }
+        };
+        *total = total.saturating_add(copied);
+        if copied > max_override || *total > max_overrides {
             let _ = std::fs::remove_file(&target);
-            return Err(if copied > MAX_OVERRIDE {
+            return Err(if copied > max_override {
                 format!("{name} is over {} MiB", MAX_OVERRIDE >> 20)
             } else {
                 format!("overrides are over {} MiB", MAX_OVERRIDES >> 20)
@@ -348,6 +381,103 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
         assert!(Manifest::parse(&newer).unwrap_err().contains("format 2"));
         let short = PACK.replace("0000000000000000", "00");
         assert!(Manifest::parse(&short).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn read_refuses_duplicate_override_entries() {
+        let dir = scratch("dup");
+        let case_dup = write_pack(
+            &dir,
+            PACK,
+            &[
+                ("overrides/resourcepacks/Pack.zip", b"a"),
+                ("overrides/resourcepacks/pack.zip", b"b"),
+            ],
+        );
+        assert!(
+            Modpack::read(&case_dup)
+                .unwrap_err()
+                .contains("listed twice"),
+            "case-colliding duplicate should be rejected"
+        );
+        let exact_dup = write_pack(
+            &dir,
+            PACK,
+            &[
+                ("overrides/options.txt", b"a"),
+                ("overrides/options.uxt", b"b"),
+            ],
+        );
+        let mut raw = std::fs::read(&exact_dup).unwrap();
+        let needle = b"overrides/options.uxt";
+        let replacement = b"overrides/options.txt";
+        for start in 0..=raw.len() - needle.len() {
+            if &raw[start..start + needle.len()] == needle {
+                raw[start..start + needle.len()].copy_from_slice(replacement);
+            }
+        }
+        std::fs::write(&exact_dup, &raw).unwrap();
+        assert!(
+            Modpack::read(&exact_dup)
+                .unwrap_err()
+                .contains("duplicate entries"),
+            "exact duplicate ZIP entries should be rejected"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extract_overrides_removes_oversized_file_on_limit_refusal() {
+        let dir = scratch("oversized");
+        let path = write_pack(
+            &dir,
+            PACK,
+            &[
+                ("overrides/horizon-graphics.txt", b"small"),
+                ("overrides/options.txt", &[b'x'; 64]),
+            ],
+        );
+        let home = dir.join("home");
+        assert!(Modpack::extract_overrides_with_limits(&path, &home, 16, 128).is_err());
+        assert!(!home.join("horizon-graphics.txt").exists());
+        assert!(!home.join("options.txt").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn extract_overrides_removes_partial_file_on_corrupt_entry() {
+        let dir = scratch("corrupt");
+        let path = dir.join("corrupt.hpack");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let deflated = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            zip.start_file(MANIFEST, deflated).unwrap();
+            zip.write_all(PACK.as_bytes()).unwrap();
+            // Sorted order extracts `horizon-graphics.txt` first, then `options.txt`.
+            zip.start_file("overrides/horizon-graphics.txt", deflated)
+                .unwrap();
+            zip.write_all(b"ok\n").unwrap();
+            zip.start_file("overrides/options.txt", deflated).unwrap();
+            zip.write_all(&b"renderDistance:8\n".repeat(32)).unwrap();
+            zip.finish().unwrap();
+        }
+        // Corrupt a byte inside the deflated payload of `overrides/options.txt`.
+        let mut raw = std::fs::read(&path).unwrap();
+        let needle = b"overrides/options.txt";
+        let local_name_pos = raw
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .expect("local header for options.txt");
+        let payload_byte = local_name_pos + needle.len() + 4;
+        raw[payload_byte] ^= 0xff;
+        std::fs::write(&path, &raw).unwrap();
+
+        let home = dir.join("home");
+        assert!(Modpack::extract_overrides(&path, &home).is_err());
+        assert!(!home.join("horizon-graphics.txt").exists());
+        assert!(!home.join("options.txt").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
