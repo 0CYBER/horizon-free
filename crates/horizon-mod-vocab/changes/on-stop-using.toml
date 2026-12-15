@@ -1,0 +1,2 @@
+ids = ["hook:on_stop_using", "type:OnStopUsingEvent"]
+why = "Item parts can observe every ending of their item's use (release, slot or item change, hand swap, natural finish) once the use state is cleared, on both sides (#22423). Existing hooks are unchanged."

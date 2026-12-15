@@ -207,6 +207,9 @@ impl Game<'_> {
                     *self.stack_in_mut(slot) = updated;
                     if let Some(broken) = broken {
                         self.using = None;
+                        // The use ends silently with the broken shield: drop
+                        // its start snapshot so no later stop can notify it.
+                        self.use_start = Default::default();
                         // ItemStack.hurtAndBreak: onEquippedItemBroken for the hand it was used from.
                         let hand = if slot == OFFHAND_SLOT {
                             horizon_core::equipment_slot::EquipmentSlot::OffHand
@@ -382,8 +385,9 @@ mod durability_tests {
             game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
             let mut shield = ItemStack::new("minecraft:shield", 1);
             shield.damage = game.items().get(&shield.item).unwrap().max_damage - 1;
-            game.offhand = Some(shield);
+            game.offhand = Some(shield.clone());
             game.using = Some((OFFHAND_SLOT, 20));
+            game.use_start = super::super::using_item::UseStart::of(shield);
             game.after_block(
                 BlockOutcome {
                     blocking_item_used: true,
@@ -407,6 +411,9 @@ mod durability_tests {
             );
             assert!(game.offhand.is_none());
             assert!(game.using.is_none());
+            // The broken shield's use ended silently: its start snapshot is
+            // gone, so a later stop cannot notify the broken shield.
+            assert!(game.use_start.item.is_none());
         });
     }
 

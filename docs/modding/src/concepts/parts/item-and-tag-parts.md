@@ -225,3 +225,14 @@ the part may set either way, and an item with no such part costs one table looku
 
 Global events cover the rest of these menus: `grindstone_place` and `grindstone_take` change a grindstone's result
 after it is made, and `MenuPart::menu_slot_rules` answers per menu type and slot.
+
+## Stopping a use
+
+`ItemPart::on_stop_using` is `IItemExtension.onStopUsing`: it fires once on both sides (`HostSide`) whenever a use of
+the part's item ends — whether the player released the button, switched hotbar slots, had the stack replaced, swapped
+hands, finished using the item naturally, or a mob released its use. `event.stack` is the stack that was being used,
+`event.entity` is `None` for a player or `Some(id)` for a mob, `event.hand` is the hand that held it, and
+`event.time_left` is the remaining ticks (`0` when the use finished naturally). It fires after the active use state is
+cleared (and after `release_using`, `living_entity_use_item_finish`, and the finish interaction vibration), so a
+listener sees no use in progress. An emptied hand (such as `/clear` or a broken shield) ends silently without firing
+`on_stop_using`.

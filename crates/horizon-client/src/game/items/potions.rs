@@ -1096,7 +1096,9 @@ impl Game<'_> {
             return true;
         }
         self.finish_drinking(slot, stack);
+        self.use_start = Default::default();
         self.use_item_finished(stack);
+        self.stopped_using(stack, None, self.hand, 0);
         true
     }
     /// `PotionItem.finishUsingItem` (and `OminousBottleItem`'s) of `stack` in

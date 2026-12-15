@@ -394,7 +394,7 @@ impl Game<'_> {
         };
         self.player_on_equip("offhand", old_off, offhand.as_ref());
         self.player_on_equip("mainhand", old_main, main.as_ref());
-        self.using = None;
+        self.stop_active_item_use();
     }
 }
 

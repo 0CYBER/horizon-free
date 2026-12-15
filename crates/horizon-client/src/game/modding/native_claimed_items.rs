@@ -206,8 +206,23 @@ impl Game<'_> {
                 .is_some_and(|s| self.native_input.claimant(&s.item) == Some(u.mod_id.as_str()))
         });
         if released || !still_claimed {
+            // A claimed item can also carry an `ItemPart`: its stop is
+            // heard here, once the claimed use has ended, unless the hand
+            // emptied (the documented silent ending).
+            let notify = self.stack_in(slot).is_some().then(|| {
+                self.use_start
+                    .item
+                    .clone()
+                    .or_else(|| self.stack_in(slot).cloned())
+            });
+            let hand = self.used_hand().unwrap_or(self.hand);
+            let time_left = crate::game::item_use::ticks_left(self.use_duration, ticks);
             self.native_input.end();
             self.using = None;
+            self.use_start = Default::default();
+            if let Some(Some(stack)) = notify {
+                self.stopped_using(&stack, None, hand, time_left);
+            }
         } else {
             self.native_input.tick();
             self.using = Some((slot, ticks + 1));

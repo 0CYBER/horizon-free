@@ -3635,6 +3635,19 @@ impl Game<'_> {
     ) {
         self.fire_release_using(stack, entity, time_left, used);
     }
+    /// NeoForge's `IItemExtension.onStopUsing`: `entity` (`None` for a
+    /// player) stopped using `stack` in `hand` with `time_left` ticks
+    /// remaining (`0` when the use finished naturally). Fires once per
+    /// stop on both sides after the use state is cleared.
+    pub(in crate::game) fn native_on_stop_using(
+        &mut self,
+        stack: &ItemStack,
+        entity: Option<i32>,
+        hand: Hand,
+        time_left: i32,
+    ) {
+        self.fire_on_stop_using(stack, entity, hand, time_left);
+    }
     /// A player breaks the block `state` at `pos`, once the game allowed it
     /// (the held item can break blocks, the debug stick didn't take the
     /// click): where `ServerPlayerGameMode.destroyBlock` starts. Set

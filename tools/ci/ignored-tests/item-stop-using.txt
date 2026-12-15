@@ -1,0 +1,2 @@
+horizon-client game::stop_using_tests::a_part_hears_each_stop_of_its_items_use_once lib daily resources
+horizon-client game::stop_using_tests::a_stale_use_start_notifies_nothing lib daily resources

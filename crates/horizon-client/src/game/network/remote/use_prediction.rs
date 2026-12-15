@@ -593,13 +593,26 @@ impl Game<'_> {
         let stack = self.stack_in(slot).cloned();
         // The use stops when the hand no longer holds the item it began with
         // (ItemStack.isSameItem).
-        let item = stack.as_ref().map(|s| Arc::clone(&s.item));
+        // Start tracking from the stack the use began with (the snapshot
+        // `start_using_item` or the server's start packet left), not from
+        // whatever the slot holds on the first tick: a slot update in
+        // between must stop the original stack's use, checked below too.
+        let started = self.use_start.item.clone();
         if let Some(r) = self.remote.as_mut() {
             if ticks == 0 {
-                r.use_item = item;
-            } else if r.use_item != item {
+                r.use_item = started.or_else(|| stack.clone());
+            }
+            if r.use_item.as_ref().map(|s| &s.item) != stack.as_ref().map(|s| &s.item) {
+                let prev = r.use_item.take();
+                let hand = self.used_hand().unwrap_or(self.hand);
+                let time_left = super::super::item_use::ticks_left(self.use_duration, ticks);
                 self.using = None;
                 self.end_mod_use();
+                if let Some(prev) = prev
+                    && stack.is_some()
+                {
+                    self.stopped_using(&prev, None, hand, time_left);
+                }
                 return;
             }
         }
@@ -608,6 +621,20 @@ impl Game<'_> {
         let in_hand = slot == self.selected || slot == super::super::shield::OFFHAND_SLOT;
         // A mod's item: held until the button lets go, counted for the mod.
         if self.mod_use_tick(slot, ticks, !self.right || !in_hand) {
+            return;
+        }
+        if !in_hand {
+            let prev = self
+                .remote
+                .as_mut()
+                .and_then(|r| r.use_item.take())
+                .or(stack);
+            let hand = self.used_hand().unwrap_or(self.hand);
+            let time_left = super::super::item_use::ticks_left(self.use_duration, ticks);
+            self.using = None;
+            if let Some(prev) = prev {
+                self.stopped_using(&prev, None, hand, time_left);
+            }
             return;
         }
         // updatingUsingItem runs here too: a use a mod's tick ran out stays
@@ -633,7 +660,22 @@ impl Game<'_> {
             if hit.is_none() && in_hand {
                 self.send_action(6);
             }
+            // Losing the target (or running out the 200 ticks) ends the
+            // use here, as the player's own server ends it: notify the
+            // brush's part instead of clearing `using` silently.
+            let ended = hit.is_none() || elapsed >= 200;
+            let hand = self.used_hand().unwrap_or(self.hand);
+            let time_left = super::super::item_use::ticks_left(self.use_duration, ticks);
+            let prev = ended.then(|| {
+                self.remote
+                    .as_mut()
+                    .and_then(|r| r.use_item.take())
+                    .or_else(|| stack.clone())
+            });
             self.using = hit.and(Some((slot, elapsed))).filter(|_| elapsed < 200);
+            if let Some(prev) = prev.flatten() {
+                self.stopped_using(&prev, None, hand, time_left);
+            }
             return;
         }
         // A bundle's 200-tick use ends with the server's entity event 9, not here.
@@ -659,7 +701,23 @@ impl Game<'_> {
             .and_then(|s| self.items().instrument(s))
             .map(|i| i.use_ticks().max(0) as u32)
         {
-            self.using = (in_hand && ticks + 1 < duration).then_some((slot, ticks + 1));
+            if in_hand && ticks + 1 >= duration {
+                // Natural completion, as on the player's own server: the
+                // server's completion handler needs an active use, so
+                // notify here, once, instead of clearing silently.
+                let hand = self.used_hand().unwrap_or(self.hand);
+                let prev = self
+                    .remote
+                    .as_mut()
+                    .and_then(|r| r.use_item.take())
+                    .or_else(|| stack.clone());
+                self.using = None;
+                if let Some(prev) = prev {
+                    self.stopped_using(&prev, None, hand, 0);
+                }
+            } else {
+                self.using = (in_hand && ticks + 1 < duration).then_some((slot, ticks + 1));
+            }
             return;
         }
         let consumable = stack.as_ref().and_then(|s| self.consumable(s));
@@ -703,6 +761,9 @@ impl Game<'_> {
         let Some((slot, _)) = self.using.take() else {
             return;
         };
+        if let Some(r) = self.remote.as_mut() {
+            r.use_item = None;
+        }
         let Some(stack) = self.stack_in(slot).cloned() else {
             return;
         };
