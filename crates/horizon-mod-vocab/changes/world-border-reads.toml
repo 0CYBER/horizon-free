@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::world_border_damage", "handle:LevelRef::world_border_warning"]
+why = "Additive reads mirroring setters: LevelRef::world_border_damage reads back what set_world_border_damage sets (damage_per_block, safe_zone), and LevelRef::world_border_warning reads back what set_world_border_warning sets (warning_distance, warning_time)."
+migrate = "Additive. Read world_border_damage and world_border_warning on a server host; both return None for a stale handle, an unopened level, or a client."

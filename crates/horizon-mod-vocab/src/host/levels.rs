@@ -207,10 +207,24 @@ pub trait LevelsBackend {
     fn level_logical_height(&self, level: LevelRef) -> Option<i32>;
     /// Side: server.
     /// The level's world border as [min_x, min_z, max_x, max_z], using the
-    /// previous size while it moves. Horizon currently shares one border
-    /// across its dimensions. None for a stale handle or a closed level.
+    /// previous size while it moves. Each level keeps its own border. None for a
+    /// stale handle or a closed level.
     #[access(WorldOnly)]
     fn level_world_border(&self, level: LevelRef) -> Option<[f64; 4]>;
+    /// Side: server.
+    /// `getDamagePerBlock` / `getSafeZone`: how strongly the border damages players past
+    /// the safe zone, and how far outside they are safe. Reads active and parked levels, loads
+    /// no chunks, and calls no mod predicates. None for a stale handle, unopened level, or
+    /// client. Returns `(per_block, safe_zone)`.
+    #[access(WorldOnly)]
+    fn level_world_border_damage(&self, level: LevelRef) -> Option<(f64, f64)>;
+    /// Side: server.
+    /// `getWarningBlocks` / `getWarningTime`: how near the border, in blocks, and how soon a
+    /// shrinking border reaches the player, in ticks, before their screen tints red. Reads
+    /// active and parked levels, loads no chunks, and calls no mod predicates. None for a
+    /// stale handle, unopened level, or client. Returns `(distance, ticks)`.
+    #[access(WorldOnly)]
+    fn level_world_border_warning(&self, level: LevelRef) -> Option<(i32, i32)>;
     /// Side: both.
     /// The name of a dimension's key.
     #[access(Metadata)]
@@ -1507,7 +1521,7 @@ pub trait LevelsBackendMut {
     fn level_request_save(&mut self, level: LevelRef) -> bool;
     /// Side: server.
     /// Moves the world border's centre (`WorldBorder.setCenter`), as `/worldborder center`
-    /// does. Horizon keeps one border for every level, so this moves it everywhere; the
+    /// does. Each level keeps its own border, so this moves it for that level; the
     /// players see it after the next sync. The centre it already has is true, with nothing
     /// heard. False for a centre that isn't finite or lies past 2.9999984E7 on x or z, a call
     /// from inside `world_border_center_changed`, a stale handle, a level the server has not
@@ -1517,7 +1531,7 @@ pub trait LevelsBackendMut {
     /// Side: server.
     /// Sets the world border's size, as `/worldborder set`: at once when `ticks` is 0
     /// (`setSize`), otherwise growing or shrinking in a straight line over `ticks` game ticks
-    /// from its size now (`lerpSizeBetween`). The one border every level shares. A still
+    /// from its size now (`lerpSizeBetween`). The handle level's own border. A still
     /// border set to the size it has at once is true, with nothing heard. False for a size
     /// outside 1 to 5.9999968E7, a negative `ticks`, a call from inside
     /// `world_border_bounds_changed`, a stale handle, a level the server has not opened or a

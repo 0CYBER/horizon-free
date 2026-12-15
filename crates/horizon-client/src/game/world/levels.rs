@@ -703,6 +703,14 @@ impl Levels {
         Some(level)
     }
 
+    /// A parked level's world border, mutable. Cancels a queued close like
+    /// `parked_mut` does.
+    pub(super) fn parked_border_mut(&mut self, dim: Dim) -> Option<&mut horizon_client::worldborder::WorldBorder> {
+        let level = self.parked.get_mut(&dim)?;
+        level.not_closing();
+        Some(&mut level.border)
+    }
+
     /// A parked level by its exact dimension identity, without swapping it in.
     pub(super) fn parked_of(&self, dimension: &str) -> Option<&Parked> {
         self.parked

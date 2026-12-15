@@ -886,6 +886,8 @@ fn level_world_controls_take_a_server_host(server: &mut dyn ServerHost, level: L
     let _ = level.set_world_border_size(server, 100.0, 20);
     let _ = level.set_world_border_damage(server, 0.2, 5.0);
     let _ = level.set_world_border_warning(server, 5, 300);
+    let _: Option<(f64, f64)> = level.world_border_damage(server);
+    let _: Option<(i32, i32)> = level.world_border_warning(server);
     let _ = level.set_weather(server, 0, 6000, true, false);
     let _ = level.set_weather_levels(server, 1.0, 0.0);
     let _ = server.set_tick_rate(40.0);

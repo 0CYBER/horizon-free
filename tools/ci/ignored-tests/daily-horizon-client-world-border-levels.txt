@@ -1,0 +1,2 @@
+# Per-level world border reads and writes through a level handle (#23771), prepared vanilla resources
+horizon-client game::native_level_border::tests::level_borders_are_independent lib daily resources
