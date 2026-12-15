@@ -2266,10 +2266,20 @@ impl Game<'_> {
             .raw
             .get(horizon_client::lan::ACCEPT_OLDER_CLIENTS)
             .is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
+        // `server-ip` goes through vanilla's `InetAddress.getByName`: a name
+        // binds the address it names, and one that names nothing fails the
+        // start instead of quietly listening on every interface.
+        let bind = match bind_address(&props.server_ip) {
+            Ok(bind) => bind,
+            Err(e) => {
+                log("WARN", "**** FAILED TO BIND TO PORT!");
+                log("WARN", &format!("The exception was: {e}"));
+                log("WARN", "Perhaps a server is already running on that port?");
+                return Ok(());
+            }
+        };
         let net = NetConfig {
-            bind: (!props.server_ip.is_empty())
-                .then(|| props.server_ip.parse().ok())
-                .flatten(),
+            bind,
             port,
             motd: props.motd.clone(),
             max_players: props.max_players.max(0) as usize,
@@ -3838,6 +3848,38 @@ fn streaming_radius(dedicated: bool, has_guest: bool, render_distance: i32) -> i
     }
 }
 
+/// `server-ip` as the address to listen on: empty means every address, a
+/// literal is itself, and a name resolves as vanilla's `InetAddress.getByName`
+/// does (so `localhost` is loopback). A name that resolves to nothing is an
+/// error: vanilla fails the start rather than listening everywhere.
+fn bind_address(server_ip: &str) -> std::result::Result<Option<std::net::IpAddr>, String> {
+    use std::net::ToSocketAddrs;
+    if server_ip.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(ip) = server_ip.parse() {
+        return Ok(Some(ip));
+    }
+    let addresses = (server_ip, 0)
+        .to_socket_addrs()
+        .map_err(|e| format!("server-ip {server_ip:?}: {e}"))?;
+    preferred_address(addresses)
+        .map(Some)
+        .ok_or_else(|| format!("server-ip {server_ip:?}: no address"))
+}
+
+/// The address vanilla would pick from a name's resolved addresses: Java's
+/// `InetAddress.getByName` prefers IPv4 (`java.net.preferIPv6Addresses` defaults
+/// to false), so a `localhost` that resolves to `[::1, 127.0.0.1]` is `127.0.0.1`
+/// there and clients that dial it first still reach the server.
+fn preferred_address(
+    addresses: impl Iterator<Item = std::net::SocketAddr>,
+) -> Option<std::net::IpAddr> {
+    let mut addresses: Vec<std::net::SocketAddr> = addresses.collect();
+    addresses.sort_by_key(std::net::SocketAddr::is_ipv6);
+    addresses.first().map(|address| address.ip())
+}
+
 #[cfg(test)]
 mod tests {
     /// A cache-miss legacy owner name on an offline-mode dedicated server:
@@ -3887,6 +3929,40 @@ mod tests {
         );
         assert!(cache.find_by_name("nobodyhere").is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `server-ip` is resolved like vanilla's `InetAddress.getByName`: a name
+    /// binds the address it names instead of silently listening everywhere.
+    #[test]
+    fn a_named_bind_address_is_resolved_not_ignored() {
+        use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+        assert_eq!(super::bind_address(""), Ok(None), "every address");
+        assert_eq!(
+            super::bind_address("127.0.0.1"),
+            Ok(Some(IpAddr::V4(Ipv4Addr::LOCALHOST)))
+        );
+        assert_eq!(
+            super::bind_address("::1"),
+            Ok(Some(IpAddr::V6(Ipv6Addr::LOCALHOST)))
+        );
+        let named = super::bind_address("localhost").expect("localhost resolves");
+        assert!(
+            named.is_some_and(|ip| ip.is_loopback()),
+            "localhost is loopback, not every address: {named:?}"
+        );
+        // Java prefers IPv4 among a name's addresses; so does the pick.
+        use std::net::{SocketAddr, SocketAddrV6};
+        let v6 = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 0, 0, 0));
+        let v4 = SocketAddr::V4(std::net::SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0));
+        assert_eq!(
+            super::preferred_address(vec![v6, v4].into_iter()),
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+            "an IPv6-first resolver still binds IPv4, as vanilla does"
+        );
+        assert_eq!(
+            super::preferred_address(vec![v6].into_iter()),
+            Some(IpAddr::V6(Ipv6Addr::LOCALHOST))
+        );
     }
 
     /// `[antidupe]` enabled but unable to run stops the start with the reason, where it used to
