@@ -144,7 +144,7 @@ impl ModsState {
         }
     }
 
-    pub(super) fn code_owner_enabled(&self, owner: &str) -> bool {
+    pub(in crate::game) fn code_owner_enabled(&self, owner: &str) -> bool {
         let initially_disabled = self.code_switches.as_ref().is_some_and(|switches| {
             !switches.applied.load(std::sync::atomic::Ordering::Acquire)
                 && switches.disabled.contains(owner)

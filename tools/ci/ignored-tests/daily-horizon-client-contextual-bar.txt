@@ -1,0 +1,2 @@
+# The contextual-bar read and pin test boots a client Game with prepared resources.
+horizon-client game::native_hooks::contextual_bar::tests::the_contextual_bar_read_and_experience_bar_pins lib daily resources

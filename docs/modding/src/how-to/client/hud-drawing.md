@@ -207,6 +207,24 @@ cannot start, for example when a real reload is underway. Its lifetime is
 bounded; Escape or the controller's Back action dismisses it and returns to the
 underlying settings screen. A preview does not reload resources or save settings.
 
+## Which contextual bar is up
+
+The bar above the hotbar is one of the jump bar, the locator bar, the experience bar, or none
+(`Hud.nextContextualInfoState`). `host.current_contextual_bar()` reads that choice as a
+`ContextualBar` (`Empty`, `Experience`, `Locator`, `JumpableVehicle`), the same value the
+`minecraft:contextual_info_bar` layer body branches on. A mod painting in `gui_layer_post` gates
+on it instead of re-deriving the choice from the waypoint, mount and experience reads, which
+cannot see the jump recharge or the experience window's exceptions. It reports the choice, not
+whether the HUD is drawn: F1 still hides the drawing. Outside a client world it is `Empty`.
+
+`host.set_experience_bar_pinned(true)` pins vanilla's own experience bar as the contextual bar for
+your mod, so it stays up over the locator bar with your layer painted over it; `false` releases
+your mod's pin. Each mod holds its own pin, and the bar stays pinned while any enabled mod holds
+one. The pin never beats the jump bar: while the player controls a jumpable mount it is
+suppressed, the vanilla choice stands, and it takes effect again on dismount. In creative and
+spectator there is no experience bar to pin. Set it from a tick or setup when a setting changes,
+not from a draw hook; it returns `false`, recording nothing, when the call is not a mod's.
+
 ## Where vanilla's layers drew
 
 A widget that keeps clear of vanilla's HUD reads where a layer drew with

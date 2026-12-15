@@ -351,6 +351,7 @@ impl Game<'_> {
                 self.mount_jumping(),
                 has_experience,
                 self.experience_recent(),
+                self.experience_bar_pinned(),
             );
             use horizon_client::locator_bar::ContextualBar;
             // The mount's hearts.
