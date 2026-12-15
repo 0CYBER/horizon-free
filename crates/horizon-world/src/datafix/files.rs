@@ -785,6 +785,7 @@ const ADOPTING_MARKER: &str = ".adopting";
 /// files before the first copy, so an open after a stop part way copies the missing ones
 /// and leaves the others as they are. Returns the file names copied.
 pub fn adopt_dimension_saved_data(base: &Path) -> io::Result<Vec<&'static str>> {
+    crate::world_storage::require_no_conversion_journal(base)?;
     let root = base.join("data/minecraft");
     let overworld = base.join("dimensions/minecraft/overworld/data/minecraft");
     let marker = root.join(ADOPTING_MARKER);

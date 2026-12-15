@@ -12650,7 +12650,10 @@ pub(crate) fn run_with(
     let mut options = Options::read(options)?;
     options.mods.native = Arc::new(native);
     options.mods.startup_packages = Some(Arc::new(packages));
+    // `convert --server` takes the dedicated server's mod side but runs no server: no EULA or
+    // server.properties step.
     if options.execution_role == execution_role::ExecutionRole::DedicatedServer
+        && options.convert.is_none()
         && !dedicated::preflight(&mut options)?
     {
         return Ok(());
@@ -12670,11 +12673,12 @@ pub(crate) fn run_with(
     }
     // A dedicated server too: vanilla's "Server Shutdown Thread" (`DedicatedServer.initServer`'s
     // shutdown hook) halts the server and saves its players and levels on SIGTERM, SIGINT or SIGHUP.
-    // A cache-only run (`--warm-cache`) never enters an event loop that would consume the counted
-    // request, so it keeps the default handling: one Ctrl-C or SIGTERM stops the preparation.
+    // Neither `convert` nor `--warm-cache` runs the event loop that consumes stop
+    // requests. Keep the default signal handling for both one-shot commands.
     if (options.execution_role.is_client()
         || options.execution_role == execution_role::ExecutionRole::DedicatedServer)
         && !options.prepare_caches
+        && options.convert.is_none()
     {
         horizon_threads::catch_stop_signals();
     }
@@ -12714,7 +12718,7 @@ pub(crate) fn run_with(
     // (`gfx::safe_start`); held in memory too, for a hold its settings file didn't keep.
     let marker_dir = Game::options_path()
         .parent()
-        .filter(|_| owns_device_loss_marker(&options))
+        .filter(|_| options.convert.is_none() && owns_device_loss_marker(&options))
         .map(std::path::Path::to_path_buf);
     if let Some(dir) = &marker_dir {
         horizon_client::gfx::safe_start::arm_watchdog_dir(dir);
@@ -12790,6 +12794,9 @@ pub(crate) fn run_with(
     mods::register_particles(options.execution_role);
     mods::freeze_declarations()?;
     mod_phase.advance(mod_api::__private::ModPhase::Setup)?;
+    if let Some(convert) = options.convert.as_ref() {
+        return world_convert::run(&vanilla_root, &options, convert);
+    }
     // Only the caches: before the start's own marks in options.txt, so the player's first
     // launch still is one.
     if options.prepare_caches {

@@ -39,31 +39,14 @@ impl Game<'_> {
         &mut self,
         features: &[String],
     ) -> horizon_client::Result<Option<horizon_assets::resource_source::ResourceRoot>> {
-        self.protect_condition_root();
-        self.mods.load_condition_candidate = None;
-        let inventory = horizon_mod_package::enabled::EnabledMods::read(&self.options.resources)?;
-        self.mods.load_condition_candidate =
-            Some(conditions_for_mods(&self.mods, &inventory, Some(features))?);
-        self.stage_enabled_inventory()
+        let current = self.options.resources.clone();
+        let vanilla = self.vanilla_root();
+        self.mods
+            .stage_condition_inventory(&current, &vanilla, features)
     }
 
     pub(super) fn protect_condition_root(&mut self) {
-        self.mods.active_condition_root = Some(horizon_client::mod_content::retain_root(
-            &self.options.resources,
-        ));
-    }
-
-    pub(super) fn condition_root_needs_reload(&self) -> bool {
-        self.mods
-            .load_condition_candidate
-            .as_ref()
-            .is_some_and(|view| {
-                view.has_registered()
-                    || self.mods.root_feature_flags.as_ref() != view.feature_flags()
-            })
-            && (!self.mods.selected.is_empty()
-                || !self.mods.dev.is_empty()
-                || !self.mods.native.packages().is_empty())
+        self.mods.protect_condition_root(&self.options.resources);
     }
 
     pub(super) fn registered_load_conditions(
@@ -76,6 +59,33 @@ impl Game<'_> {
 }
 
 impl super::mods::ModsState {
+    pub(super) fn stage_condition_inventory(
+        &mut self,
+        current_resources: &std::path::Path,
+        vanilla_root: &std::path::Path,
+        features: &[String],
+    ) -> horizon_client::Result<Option<horizon_assets::resource_source::ResourceRoot>> {
+        self.protect_condition_root(current_resources);
+        self.load_condition_candidate = None;
+        let inventory = horizon_mod_package::enabled::EnabledMods::read(current_resources)?;
+        self.load_condition_candidate =
+            Some(conditions_for_mods(self, &inventory, Some(features))?);
+        self.stage_enabled_inventory(current_resources, vanilla_root)
+    }
+
+    pub(super) fn protect_condition_root(&mut self, current_resources: &std::path::Path) {
+        self.active_condition_root =
+            Some(horizon_client::mod_content::retain_root(current_resources));
+    }
+
+    pub(super) fn condition_root_needs_reload(&self) -> bool {
+        self.load_condition_candidate.as_ref().is_some_and(|view| {
+            view.has_registered() || self.root_feature_flags.as_ref() != view.feature_flags()
+        }) && (!self.selected.is_empty()
+            || !self.dev.is_empty()
+            || !self.native.packages().is_empty())
+    }
+
     pub(super) fn candidate_feature_flags(&self) -> Option<Arc<[String]>> {
         self.load_condition_candidate
             .as_ref()

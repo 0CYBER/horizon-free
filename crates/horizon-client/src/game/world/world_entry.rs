@@ -35,6 +35,44 @@ fn same_enchantment_damage_tags(
         })
 }
 
+/// Owned inputs for [`horizon_world::loot::PackOverlay`], assembled the same way for world open,
+/// `/reload`, and offline world conversion.
+pub(super) struct PackOverlayData {
+    pub(super) files: Vec<(String, Vec<Vec<u8>>)>,
+    pub(super) conditions: horizon_world::conditions::LoadConditions,
+    pub(super) hidden: Vec<horizon_world::pack_filter::PackFilter>,
+}
+
+impl PackOverlayData {
+    pub(super) fn as_overlay(&self) -> horizon_world::loot::PackOverlay<'_> {
+        horizon_world::loot::PackOverlay {
+            conditions: &self.conditions,
+            files: &self.files,
+            hidden: &self.hidden,
+        }
+    }
+}
+
+/// Build the world's pack overlay files (mod content, native `data_pack_files` contributions, and
+/// enabled world datapacks) together with feature- and mod-conditioned [`LoadConditions`].
+pub(super) fn build_pack_overlay(
+    mods: &mods::ModsState,
+    stack: &functions::PackStack,
+    root: &std::path::Path,
+    contributed: Vec<(String, Vec<u8>)>,
+) -> Result<PackOverlayData> {
+    let files = functions::overlay_files(stack, contributed);
+    let hidden = functions::pack_filters(stack);
+    let inventory = horizon_mod_package::enabled::EnabledMods::read(root)?;
+    let conditions =
+        load_conditions::conditions_for_mods(mods, &inventory, Some(&stack.feature_flags))?;
+    Ok(PackOverlayData {
+        files,
+        conditions,
+        hidden,
+    })
+}
+
 impl Game<'_> {
     /// The server's data-pack enchantments, or the local world's registry.
     pub(super) fn item_enchantments(&self) -> &Arc<horizon_client::enchant::Enchantments> {
@@ -419,10 +457,11 @@ impl Game<'_> {
         let mut contributed = Vec::new();
         self.native_data_pack_files(&mut contributed);
         let has_native_files = !contributed.is_empty();
-        let files = functions::overlay_files(stack, contributed);
-        let filters = functions::pack_filters(stack);
-        let inventory = horizon_mod_package::enabled::EnabledMods::read(root)?;
-        let conditions = self.registered_load_conditions(&inventory, stack)?;
+        let PackOverlayData {
+            files,
+            conditions,
+            hidden: filters,
+        } = build_pack_overlay(&self.mods, stack, root, contributed)?;
         let overlay = horizon_world::loot::PackOverlay {
             conditions: &conditions,
             files: &files,

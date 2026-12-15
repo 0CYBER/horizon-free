@@ -15,6 +15,9 @@ impl Options {
             o.control = o.control.map(std::path::absolute).transpose()?;
             o.resources = std::path::absolute(&o.resources)?;
             o.report = o.report.map(std::path::absolute).transpose()?;
+            if let Some(convert) = &mut o.convert {
+                convert.world = std::path::absolute(&convert.world)?;
+            }
         }
         // Refused here, before the account's file is used up or anything loads.
         if let Some(path) = &o.control {

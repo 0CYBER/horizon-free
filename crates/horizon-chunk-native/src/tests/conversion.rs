@@ -27,16 +27,16 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-const FULL_FILE: &str = "region/r.-1.0.mca";
-const PROTO_FILE: &str = "region/r.0.0.mca";
-const ENTITY_FILE: &str = "entities/r.1.0.mca";
-const POI_FILE: &str = "poi/r.-2.0.mca";
+pub(super) const FULL_FILE: &str = "region/r.-1.0.mca";
+pub(super) const PROTO_FILE: &str = "region/r.0.0.mca";
+pub(super) const ENTITY_FILE: &str = "entities/r.1.0.mca";
+pub(super) const POI_FILE: &str = "poi/r.-2.0.mca";
 const EMPTY_FILE: &str = "region/r.10.10.mca";
-const PROTO: (i32, i32) = (4, 4);
-const ENTITY: (i32, i32) = (33, 4);
-const POI: (i32, i32) = (-33, 4);
+pub(super) const PROTO: (i32, i32) = (4, 4);
+pub(super) const ENTITY: (i32, i32) = (33, 4);
+pub(super) const POI: (i32, i32) = (-33, 4);
 
-fn tables() -> BackendContext<'static> {
+pub(super) fn tables() -> BackendContext<'static> {
     static TABLES: OnceLock<SaveTables> = OnceLock::new();
     let mut context = context();
     context.tables = Some(TABLES.get_or_init(|| save_tables(context.registry)));
@@ -58,7 +58,7 @@ fn save_tables(registry: &'static BlockRegistry) -> SaveTables {
     })
 }
 
-fn write(root: &Path, name: &str, pos: (i32, i32), tag: &NamedTag) {
+pub(super) fn write(root: &Path, name: &str, pos: (i32, i32), tag: &NamedTag) {
     let mut writer = RegionWriter::create(root.join(name)).unwrap();
     writer
         .write(ChunkPos::new(pos.0, pos.1), &compressed(tag))
@@ -70,7 +70,7 @@ fn compressed(tag: &NamedTag) -> ChunkRecord {
     ChunkRecord::from_nbt(tag, Compression::Zlib, 0, Limits::saved()).unwrap()
 }
 
-fn read(root: &Path, name: &str, pos: (i32, i32)) -> NamedTag {
+pub(super) fn read(root: &Path, name: &str, pos: (i32, i32)) -> NamedTag {
     read_at(root, name, pos).unwrap()
 }
 
@@ -81,7 +81,7 @@ fn read_at(root: &Path, name: &str, pos: (i32, i32)) -> Option<NamedTag> {
         .unwrap()
 }
 
-fn tag(fields: impl IntoIterator<Item = (&'static str, Tag)>) -> NamedTag {
+pub(super) fn tag(fields: impl IntoIterator<Item = (&'static str, Tag)>) -> NamedTag {
     NamedTag {
         name: "".into(),
         tag: Tag::compound(fields),

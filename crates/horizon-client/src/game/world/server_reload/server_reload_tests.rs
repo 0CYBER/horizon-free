@@ -134,7 +134,12 @@ fn install_mod_resources(
     game.pack.source = root.source().clone();
     game.pack.data_source = root.data().clone();
     game.pack.data_changes = root.data_changes().clone();
-    assert!(game.stage_enabled_inventory().unwrap().is_none());
+    assert!(
+        game.mods
+            .stage_enabled_inventory(&game.options.resources, &game.vanilla_root())
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -38,6 +38,7 @@ pub enum Argument {
     Switch(String),
     Value(String, String),
     Dedicated(Vec<String>),
+    Convert(Vec<String>),
 }
 
 #[derive(Clone, Debug)]
@@ -58,13 +59,14 @@ impl std::error::Error for MissingValue {}
 
 impl LaunchArguments {
     /// The installation receiving dependency declarations: an integrated server
-    /// belongs to the client installation; `--dedicated` selects the server one.
+    /// belongs to the client installation; `--dedicated` and `convert --server`
+    /// select the server one.
     pub fn installation_side(&self) -> crate::manifest::Side {
-        if self
-            .rest
-            .iter()
-            .any(|argument| matches!(argument, Argument::Dedicated(_)))
-        {
+        if self.rest.iter().any(|argument| match argument {
+            Argument::Dedicated(_) => true,
+            Argument::Convert(args) => convert_has_server_flag(args),
+            _ => false,
+        }) {
             crate::manifest::Side::Server
         } else {
             crate::manifest::Side::Client
@@ -76,10 +78,10 @@ impl LaunchArguments {
     /// `--headless` run, which load no client assets, so a jar taking no `data/` is neither
     /// fetched nor opened; [`Side::Client`](crate::manifest::Side::Client) otherwise.
     pub fn jar_side(&self) -> crate::manifest::Side {
-        let headless = self
-            .rest
-            .iter()
-            .any(|argument| matches!(argument, Argument::Switch(name) if name == "--headless"));
+        let headless = self.rest.iter().any(|argument| {
+            matches!(argument, Argument::Switch(name) if name == "--headless")
+                || matches!(argument, Argument::Convert(_))
+        });
         if headless {
             crate::manifest::Side::Server
         } else {
@@ -123,8 +125,15 @@ impl LaunchArguments {
 
     /// Help and capability replies do not read mod packages or prepare jar data.
     pub fn is_information_request(&self) -> bool {
-        self.rest.iter().any(|arg| {
-            matches!(arg, Argument::Switch(name) if matches!(name.as_str(), "--help" | "-h" | "--launch-api" | "--gpu-diag"))
+        self.rest.iter().any(|arg| match arg {
+            Argument::Switch(name) => matches!(
+                name.as_str(),
+                "--help" | "-h" | "--launch-api" | "--gpu-diag"
+            ),
+            Argument::Convert(args) => {
+                convert_switches(args).any(|arg| matches!(arg, "--help" | "-h"))
+            }
+            _ => false,
         })
     }
 
@@ -166,6 +175,38 @@ impl LaunchArguments {
                     rest.push(Argument::Dedicated(server));
                     break;
                 }
+                "convert" => {
+                    let mut convert_args = Vec::new();
+                    while let Some(next) = args.next() {
+                        match next.as_str() {
+                            flag if convert_option_takes_value(flag) => {
+                                let value =
+                                    args.next().ok_or_else(|| MissingValue(next.clone()))?;
+                                convert_args.extend([next, value]);
+                            }
+                            // Help needs nothing that follows, complete or not.
+                            "--help" | "-h" => {
+                                convert_args.push(next);
+                                break;
+                            }
+                            "--game-dir" | "--gameDir" => {
+                                let value = args.next().ok_or(MissingValue(next))?;
+                                context.game_dir = cwd.join(value);
+                            }
+                            "--home" => {
+                                let value = args.next().ok_or(MissingValue(next))?;
+                                context.home = cwd.join(value);
+                            }
+                            "--dev-mod" => {
+                                let value = args.next().ok_or(MissingValue(next))?;
+                                context.dev_mods.push(cwd.join(value));
+                            }
+                            _ => convert_args.push(next),
+                        }
+                    }
+                    rest.push(Argument::Convert(convert_args));
+                    break;
+                }
                 "--help" | "-h" | "--launch-api" | "--gpu-diag" => {
                     rest.push(Argument::Switch(arg));
                     break;
@@ -201,6 +242,28 @@ impl LaunchArguments {
         }
         Ok(Self { context, rest })
     }
+}
+
+fn convert_has_server_flag(args: &[String]) -> bool {
+    convert_switches(args).any(|arg| arg == "--server")
+}
+
+fn convert_option_takes_value(arg: &str) -> bool {
+    matches!(arg, "--into" | "--resources")
+}
+
+fn convert_switches(args: &[String]) -> impl Iterator<Item = &str> {
+    let mut iter = args.iter();
+    std::iter::from_fn(move || {
+        while let Some(arg) = iter.next() {
+            if convert_option_takes_value(arg) {
+                let _ = iter.next();
+            } else {
+                return Some(arg.as_str());
+            }
+        }
+        None
+    })
 }
 
 #[cfg(test)]
@@ -451,5 +514,95 @@ mod tests {
             parse(&["--world", "--headless"], None).jar_side(),
             Side::Client
         );
+    }
+
+    #[test]
+    fn convert_values_do_not_change_selection_or_request_help() {
+        let parsed = parse(
+            &[
+                "convert",
+                "copy",
+                "--resources",
+                "--help",
+                "--into",
+                "--home",
+            ],
+            None,
+        );
+        assert!(!parsed.is_information_request());
+        assert!(
+            matches!(&parsed.rest[..], [Argument::Convert(args)] if args == &["copy", "--resources", "--help", "--into", "--home"])
+        );
+        assert!(
+            parse(&["convert", "--resources", "--home", "--help"], None).is_information_request()
+        );
+    }
+
+    #[test]
+    fn convert_help_stops_parsing_before_an_option_without_its_value() {
+        assert!(parse(&["convert", "--help", "--into"], None).is_information_request());
+        assert!(parse(&["convert", "-h", "--game-dir"], None).is_information_request());
+    }
+
+    #[test]
+    fn convert_subcommand_parses_selection_options_and_uses_server_jars() {
+        use crate::manifest::Side;
+        let parsed = parse(
+            &[
+                "--resources",
+                "res",
+                "convert",
+                "world-copy",
+                "--into",
+                "native",
+                "--game-dir",
+                "game",
+                "--home",
+                "cache",
+                "--dev-mod",
+                "pack.hmod",
+                "--verify",
+            ],
+            None,
+        );
+        assert_eq!(parsed.context.game_dir, Path::new("/start/game"));
+        assert_eq!(parsed.context.home, Path::new("/start/cache"));
+        assert_eq!(parsed.context.dev_mods, [PathBuf::from("/start/pack.hmod")]);
+        assert_eq!(parsed.installation_side(), Side::Client);
+        assert_eq!(parsed.jar_side(), Side::Server);
+        assert!(!parsed.is_information_request());
+        assert_eq!(
+            parsed.rest,
+            [
+                Argument::Value("--resources".into(), "res".into()),
+                Argument::Convert(vec![
+                    "world-copy".into(),
+                    "--into".into(),
+                    "native".into(),
+                    "--verify".into(),
+                ]),
+            ]
+        );
+        assert!(parse(&["convert", "--help"], None).is_information_request());
+
+        let server = parse(
+            &["convert", "world-copy", "--into", "native", "--server"],
+            None,
+        );
+        assert_eq!(server.installation_side(), Side::Server);
+        assert_eq!(server.jar_side(), Side::Server);
+
+        let value_named_server = parse(
+            &[
+                "convert",
+                "world-copy",
+                "--resources",
+                "--server",
+                "--into",
+                "native",
+            ],
+            None,
+        );
+        assert_eq!(value_named_server.installation_side(), Side::Client);
     }
 }

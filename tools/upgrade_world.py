@@ -56,6 +56,9 @@ def main():
     if len(sys.argv) != 3:
         sys.exit(__doc__)
     source, dest = Path(sys.argv[1]), Path(sys.argv[2])
+    journal = source / '.chunk-convert-world'
+    if journal.exists() or journal.is_symlink():
+        sys.exit(f'{source} has an unfinished chunk storage conversion; finish it before running vanilla')
     if uses_native_storage(source):
         sys.exit(f'{source} uses native Horizon chunk storage; vanilla cannot upgrade it')
     if not (source / 'level.dat').is_file():

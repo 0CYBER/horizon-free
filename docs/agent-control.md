@@ -500,6 +500,23 @@ storage, including worlds created by the dedicated game. This is a developer swi
 player saves. The default is Anvil. Existing worlds keep their format in every dimension,
 regardless of the switch. Native worlds are not playable in vanilla and cannot be uploaded to Realms.
 
+To convert a copy of a **closed** world between Anvil and native storage (experimental), run the
+game binary's `convert` subcommand so it loads the same registries, mods and world datapacks the
+game itself uses. Pass the world's game directory with `--game-dir`: mods are selected from it, and
+without it the current directory is used.
+
+```sh
+horizon-client --game-dir /path/to/instance --resources /path/to/prepared/26.3 convert /path/to/world-copy --into native
+horizon-client --game-dir /path/to/instance --resources /path/to/prepared/26.3 convert /path/to/world-copy --into anvil
+```
+
+For a stopped `horizon-server` instance, `horizon-server [--dir DIR] convert --into native|anvil`
+delegates to the server's configured game binary and resources. The converter always stages and
+verifies every record before switching, keeps per-dimension backups (`chunks.anvil.backup` /
+`chunks.horizon.backup`) and a metadata backup (`level.dat.anvil.backup` /
+`level.horizon.dat.backup`), and records a `.chunk-convert-world` journal while in progress so
+Horizon refuses to open a half-converted world until the same conversion command is re-run.
+
 ### Repeatable screenshots
 
 `HORIZON_STILL=1` (a dev switch, off by default) makes a frozen scene draw the same frame in every

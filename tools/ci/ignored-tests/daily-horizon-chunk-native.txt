@@ -2,4 +2,5 @@
 # where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted; tools/ci/move_to_daily.py writes them.
 horizon-chunk-native tests::conversion::process_abort_at_every_switch_boundary_recovers_both_ways lib daily child-process
 horizon-chunk-native tests::conversion::refuses_a_native_store_written_with_a_different_registry lib daily child-process
+horizon-chunk-native tests::world_conversion::process_abort_at_every_world_and_dimension_boundary_recovers_both_ways lib daily child-process
 horizon-chunk-native tests::seeded_power_cuts_preserve_acknowledged_records_and_never_mix_versions lib daily slow

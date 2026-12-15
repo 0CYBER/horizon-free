@@ -220,6 +220,25 @@ impl ModsState {
         true
     }
 
+    pub(super) fn stage_enabled_inventory(
+        &self,
+        current_resources: &std::path::Path,
+        vanilla_root: &std::path::Path,
+    ) -> horizon_client::Result<Option<horizon_assets::resource_source::ResourceRoot>> {
+        let previous = horizon_mod_package::enabled::EnabledMods::read(current_resources)?;
+        let next = self.enabled_inventory(|id| previous.client_ids().any(|loaded| loaded == id));
+        if previous == next && !self.condition_root_needs_reload() {
+            return Ok(None);
+        }
+        let base = self
+            .content_base
+            .get()
+            .cloned()
+            .unwrap_or_else(|| vanilla_root.to_path_buf());
+        let jars = horizon_client::logging::game_home().join("jars");
+        Ok(Some(content_overlay(&base, self, &jars)?.root))
+    }
+
     fn report_refusals(&self, rows: &mut [Installed]) {
         let refused = self.refused.lock().unwrap();
         for row in rows {
@@ -1807,28 +1826,6 @@ impl Game<'_> {
         if let Some(worldgen) = context.worldgen {
             horizon_world::native_worldgen_hooks::publish_context(Arc::new(worldgen));
         }
-    }
-
-    /// Stage a fresh root when admission changes or registered conditions need reevaluation.
-    /// The caller publishes it after every server reload listener prepared.
-    pub(super) fn stage_enabled_inventory(
-        &self,
-    ) -> horizon_client::Result<Option<horizon_assets::resource_source::ResourceRoot>> {
-        let previous = horizon_mod_package::enabled::EnabledMods::read(&self.options.resources)?;
-        let next = self
-            .mods
-            .enabled_inventory(|id| previous.client_ids().any(|loaded| loaded == id));
-        if previous == next && !self.condition_root_needs_reload() {
-            return Ok(None);
-        }
-        let base = self
-            .mods
-            .content_base
-            .get()
-            .cloned()
-            .unwrap_or_else(|| self.vanilla_root());
-        let jars = horizon_client::logging::game_home().join("jars");
-        Ok(Some(content_overlay(&base, &self.mods, &jars)?.root))
     }
 
     /// Lists the installed mods on the Mods page. Content mods load with the resources

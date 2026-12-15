@@ -125,3 +125,36 @@ fn confirm_refuses_a_record_changed_since_the_prompt_was_drawn() {
         if matches!(&**return_to, Mode::AdoptBiomeRegions { .. })));
     assert_eq!(std::fs::read(&file).unwrap(), b"changed since drawing");
 }
+
+#[test]
+fn conversion_journal_refuses_biome_region_adoption() {
+    let mut f = Fixture::new();
+    f.world("Moor", "Moor");
+    let file = record(&f, "Moor", false);
+    let before = std::fs::read(&file).unwrap();
+    let world_dir = f.title.saves.join("Moor");
+    std::fs::write(world_dir.join(crate::save::CONVERT_JOURNAL), b"native\n").unwrap();
+    let world = super::super::tests::only_world(&f);
+    f.title.edit_world("Typed name".into(), world);
+    f.click(&lang::get("horizon.biome_regions.adopt.button"));
+    assert_eq!(
+        f.click(&lang::get("horizon.biome_regions.adopt.confirm")),
+        Action::None
+    );
+    assert!(
+        matches!(&f.title.mode, Mode::Error { message, return_to, .. }
+        if message.starts_with(
+            lang::get("horizon.biome_regions.save_failed")
+                .split("%s")
+                .next()
+                .unwrap_or_default()
+        ) && (!lang::has("horizon.biome_regions.save_failed")
+            || message.contains("re-run the conversion"))
+            && matches!(&**return_to, Mode::AdoptBiomeRegions { .. }))
+    );
+    let err = crate::save::biome_regions::choose(&world_dir, false, true)
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("re-run the conversion"), "{err}");
+    assert_eq!(std::fs::read(&file).unwrap(), before);
+}

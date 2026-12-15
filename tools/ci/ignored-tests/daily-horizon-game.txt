@@ -8,3 +8,5 @@ horizon-game launch_api::a_refused_command_line_exits_2_without_a_crash_report t
 horizon-game launch_api::an_error_exits_1_and_names_the_crash_report_under_home test:it daily child-process
 horizon-game launch_api::documented_switches_do_not_consume_the_following_option test:it daily child-process
 horizon-game launch_api::launch_api_prints_json_and_runs_nothing_else test:it daily child-process
+horizon-game world_convert::convert_command_preserves_feature_gated_mod_and_datapack_item_tags_both_ways test:it daily child-process
+horizon-game world_convert::convert_command_round_trips_synthetic_world_and_refuses_invalid_worlds test:it daily child-process

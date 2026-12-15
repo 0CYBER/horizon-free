@@ -167,7 +167,11 @@ fn back_up_and_open_copies_the_world_first() {
         copied.insert(name, bytes);
     }
     assert_eq!(copied, before);
-    assert_eq!(files(&dir), before);
+    // The backup holds the world's session lock, as vanilla's does through an open
+    // `LevelStorageAccess`, so `session.lock` stays behind; nothing else changes.
+    let mut after = files(&dir);
+    after.remove("session.lock");
+    assert_eq!(after, before);
     level_mods::forget_answer();
 }
 

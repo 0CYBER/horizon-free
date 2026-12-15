@@ -4,7 +4,8 @@ use horizon_client_lib::{
     Result,
     save::{
         Backend, BackendChunk, BackendContext, BackendFactory, LevelShape, is_native_store_dir,
-        is_native_world, set_backend_factory, validate_native_guard,
+        is_native_world, require_no_conversion_journal, set_backend_factory, set_world_converter,
+        validate_native_guard,
     },
 };
 use horizon_core::nbt::NamedTag;
@@ -19,10 +20,12 @@ use std::{
 
 pub use horizon_client_lib::save::NATIVE_STORE as STORE_DIR;
 
-/// Register native storage selection before constructing a SaveDir. Returns false if a factory
-/// is already installed.
+/// Register native storage selection and the offline world converter before constructing a SaveDir.
+/// Returns false if a factory is already installed.
 pub fn install() -> bool {
-    set_backend_factory(factory())
+    let backend = set_backend_factory(factory());
+    let _ = set_world_converter(convert::world_converter());
+    backend
 }
 
 /// Build a SaveDir factory with the given policy. Factories share one registry of open folders.
@@ -97,6 +100,38 @@ impl Backend for DisabledDimension {
     }
 }
 
+pub(super) fn reserve_world_conversion(world: &Path) -> Result<Lease> {
+    let dimensions = dimensions();
+    let mut open = dimensions.open.lock().unwrap();
+    open.worlds.retain(|_, health| health.strong_count() > 0);
+    if let Some(health) = open.worlds.get(world).and_then(Weak::upgrade) {
+        if health.failure.get().is_some() {
+            return Err(format!(
+                "{} has a latched native storage failure; close the world before converting",
+                world.display()
+            )
+            .into());
+        }
+        return Err(format!("{} is already open", world.display()).into());
+    }
+    if open.dimensions.contains_key(world)
+        || open.dimensions.values().any(|entry| entry.world() == world)
+    {
+        return Err(format!("{} is already open or converting", world.display()).into());
+    }
+    open.dimensions.insert(
+        world.to_owned(),
+        Entry::Converting {
+            world: world.to_owned(),
+        },
+    );
+    Ok(Lease {
+        dimensions: Arc::clone(dimensions),
+        world: None,
+        root: world.to_owned(),
+    })
+}
+
 pub(super) fn reserve_conversion(world: &Path, root: &Path) -> Result<Lease> {
     let dimensions = dimensions();
     let mut open = dimensions.open.lock().unwrap();
@@ -158,6 +193,7 @@ impl Dimensions {
         root: &Path,
         shape: LevelShape,
     ) -> Result<Option<Arc<dyn Backend>>> {
+        require_no_conversion_journal(world)?;
         if !is_native_world(world) {
             let canonical_world = match fs::canonicalize(world) {
                 Ok(path) => path,

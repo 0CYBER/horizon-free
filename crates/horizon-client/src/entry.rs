@@ -139,6 +139,10 @@ pub fn start<G>(
     horizon_client::lang::install_crate_files(horizon_hooks::lang::engine::all());
     horizon_client::spans::startup::init(started);
     logging::set_game_home(launch.context.home.clone());
+    let is_convert = launch
+        .rest
+        .iter()
+        .any(|arg| matches!(arg, Argument::Convert(_)));
     // The dedicated server logs in its own folder, as vanilla's does; the game in its home.
     let (home, side, thread) = if launch
         .rest
@@ -146,6 +150,8 @@ pub fn start<G>(
         .any(|arg| matches!(arg, Argument::Dedicated(_)))
     {
         (launch.context.game_dir.clone(), "server", "Server thread")
+    } else if is_convert {
+        (launch.context.home.clone(), "server", "Convert thread")
     } else {
         // A player's own log stays separate; crash reports follow the shared home.
         if let Some(dir) = launch.rest.iter().find_map(|arg| match arg {
@@ -156,10 +162,12 @@ pub fn start<G>(
         }
         (launch.context.home.clone(), "client", "Render thread")
     };
-    logging::init(
-        logging::player_dir_override().unwrap_or(home.as_path()),
-        thread,
-    );
+    if !is_convert {
+        logging::init(
+            logging::player_dir_override().unwrap_or(home.as_path()),
+            thread,
+        );
+    }
     // The log's first line names the build, so a bug report that carries the log says which one it was.
     log::info!("Horizon {}", crash::version());
     // The machine's power state, on its own thread at 1 Hz and never in the frame loop: the
@@ -174,7 +182,9 @@ pub fn start<G>(
     game::startup_progress::install(side == "server");
     // Mod loading emits refusals; both client and dedicated logs must exist first.
     let (packages, _loaded_code) = load(&native, &launch);
-    crash::install(home.clone(), side);
+    if !is_convert {
+        crash::install(home.clone(), side);
+    }
     if horizon_world::native_load_hooks::install(
         horizon_world::native_load_hooks::NativeLoadHooks {
             item_ability_default: horizon_items::item_abilities::vanilla_can_perform,
@@ -241,12 +251,14 @@ pub fn start<G>(
         // A bad command line is the caller's mistake, not a crash: no report.
         let missing_mods = game::dedicated::is_missing_mods_refusal(error.as_ref());
         let usage = error.is::<game::UsageError>() || missing_mods;
-        if !missing_mods {
+        if is_convert {
+            eprintln!("Horizon: {error}");
+        } else if !missing_mods {
             log::error!("Horizon: {error}");
         }
         logging::flush();
         // The report's path is the last line on stderr (crash::SAVED_LINE).
-        if !usage {
+        if !usage && !is_convert {
             crash::report_error(&home, side, &*error);
         }
         // Started from Explorer, the console window closes with the game:

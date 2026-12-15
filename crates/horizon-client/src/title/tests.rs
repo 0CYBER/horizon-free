@@ -2741,6 +2741,7 @@ fn optimizing_after_a_backup_starts_when_the_backup_is_done() {
     let mut f = Fixture::new();
     f.world("World", "World");
     let file = old_entity_chunk(&f, "World");
+    let before = fs::read(&file).unwrap();
     f.select();
     f.click("Edit");
     f.click("Optimize World");
@@ -2751,7 +2752,26 @@ fn optimizing_after_a_backup_starts_when_the_backup_is_done() {
     f.finish_backup();
     assert!(matches!(f.title.mode, Mode::Optimize { .. }));
     assert!(crate::save::SessionLock::is_locked(&dir));
-    assert!(f.title.pending_toast.is_some());
+    assert!(matches!(
+        f.title.pending_toast,
+        Some(WorldToast::Created { .. })
+    ));
+    let archive = fs::read_dir(f.root.join("backups"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let mut zip = zip::ZipArchive::new(fs::File::open(archive).unwrap()).unwrap();
+    let mut saved = Vec::new();
+    std::io::Read::read_to_end(
+        &mut zip
+            .by_name("World/dimensions/minecraft/overworld/entities/r.0.0.mca")
+            .unwrap(),
+        &mut saved,
+    )
+    .unwrap();
+    assert_eq!(saved, before);
     wait_while_optimizing(&mut f);
     assert!(!crate::save::SessionLock::is_locked(&dir));
     assert_eq!(chunk_version(&file), horizon_world::DATA_VERSION);
@@ -3538,6 +3558,77 @@ fn native_world_list_and_rename_use_real_metadata() {
 }
 
 #[test]
+fn native_world_conversion_journal_refuses_title_open() {
+    let saves = tempfile::tempdir().unwrap();
+    let world = saves.path().join("converting");
+    let mut level = crate::save::Level {
+        name: "Converting world".into(),
+        ..Default::default()
+    };
+    level.write(&world).unwrap();
+    std::fs::write(world.join(crate::save::CONVERT_JOURNAL), b"native\n").unwrap();
+
+    let mut title = super::Title::new(saves.path().to_path_buf(), saves.path(), "");
+    assert!(title.open_recover("converting"));
+    assert!(matches!(
+        &title.mode,
+        super::Mode::Error { message, .. } if message.contains("re-run the conversion")
+    ));
+
+    let entry = super::list_worlds(saves.path()).pop().unwrap();
+    let action = title.play(entry);
+    assert!(matches!(action, super::Action::None));
+    assert!(matches!(
+        &title.mode,
+        super::Mode::Error { message, .. } if message.contains("re-run the conversion")
+    ));
+}
+
+#[test]
+fn conversion_journal_refuses_world_backup_rename_and_icon_reset() {
+    let saves = tempfile::tempdir().unwrap();
+    let world = saves.path().join("converting");
+    let mut level = crate::save::Level {
+        name: "Converting world".into(),
+        ..Default::default()
+    };
+    level.write(&world).unwrap();
+    let before_level = std::fs::read(world.join("level.dat")).unwrap();
+    std::fs::write(world.join("icon.png"), b"png").unwrap();
+    std::fs::write(world.join(crate::save::CONVERT_JOURNAL), b"native\n").unwrap();
+
+    let backup_err = super::world_management::backup(saves.path(), "converting")
+        .unwrap_err()
+        .to_string();
+    assert!(backup_err.contains("re-run the conversion"), "{backup_err}");
+    assert!(!super::world_management::backups_path(saves.path()).exists());
+
+    let rename_err = super::world_management::rename(saves.path(), "converting", "Renamed")
+        .unwrap_err()
+        .to_string();
+    assert!(rename_err.contains("re-run the conversion"), "{rename_err}");
+    assert_eq!(
+        std::fs::read(world.join("level.dat")).unwrap(),
+        before_level
+    );
+
+    let icon_err = super::world_management::reset_icon(saves.path(), "converting")
+        .unwrap_err()
+        .to_string();
+    assert!(icon_err.contains("re-run the conversion"), "{icon_err}");
+    assert_eq!(std::fs::read(world.join("icon.png")).unwrap(), b"png");
+
+    let _lock = crate::save::SessionLock::acquire(&world).unwrap();
+    for error in [
+        super::world_management::backup(saves.path(), "converting").unwrap_err(),
+        super::world_management::rename(saves.path(), "converting", "Renamed").unwrap_err(),
+        super::world_management::reset_icon(saves.path(), "converting").unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("already open"), "{error}");
+    }
+}
+
+#[test]
 fn native_world_optimize_is_refused_before_its_backup() {
     let mut f = Fixture::new();
     crate::save::Level {
@@ -3585,6 +3676,49 @@ fn corrupted_native_world_shows_whole_world_backup_guidance() {
     let _ = title.play_from(worlds[0].clone(), Mode::Main);
     assert!(matches!(title.mode, Mode::Error { message, .. }
         if message.contains("Restore a whole-world backup")));
+}
+
+#[test]
+fn open_refusal_names_refused_worlds_but_not_ones_the_recovery_screen_takes() {
+    let saves = tempfile::tempdir().unwrap();
+    let anvil = |name: &str| {
+        let mut level = crate::save::Level {
+            name: name.into(),
+            ..Default::default()
+        };
+        level.write(&saves.path().join(name)).unwrap();
+    };
+    anvil("fine");
+    anvil("broken");
+    std::fs::write(saves.path().join("broken/level.dat"), b"truncated").unwrap();
+    anvil("converting");
+    std::fs::write(
+        saves
+            .path()
+            .join("converting")
+            .join(crate::save::CONVERT_JOURNAL),
+        b"native\n",
+    )
+    .unwrap();
+    let native = saves.path().join("native");
+    crate::save::Level::default()
+        .write_new_native(&native)
+        .unwrap();
+    std::fs::write(native.join(crate::save::NATIVE_LEVEL), b"not gzip").unwrap();
+
+    let title = Title::new(saves.path().to_path_buf(), saves.path(), "");
+    assert_eq!(title.open_refusal("fine"), None);
+    assert_eq!(title.open_refusal("broken"), None);
+    assert!(
+        title
+            .open_refusal("converting")
+            .is_some_and(|why| why.contains("re-run the conversion"))
+    );
+    assert!(
+        title
+            .open_refusal("native")
+            .is_some_and(|why| why.contains("Restore a whole-world backup"))
+    );
 }
 
 /// A world opened by its path (a dedicated server's `level-name`, a world named on the command

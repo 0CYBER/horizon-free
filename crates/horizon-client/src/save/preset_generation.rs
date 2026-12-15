@@ -78,6 +78,7 @@ pub(crate) fn write_world_gen_settings_for_preset(
     dimensions: Option<Tag>,
     preset: Option<&str>,
 ) -> Result<()> {
+    require_no_conversion_journal(dir)?;
     let mut settings = new_world_gen_settings(seed, options, flat_settings, single_biome);
     if let Some(dimensions) = dimensions {
         if !valid_world_gen_dimensions(&dimensions) {

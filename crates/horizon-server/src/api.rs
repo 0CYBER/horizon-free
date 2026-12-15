@@ -574,13 +574,13 @@ impl Shared {
         let config = Config::load(&self.dir)?;
         let world = self.dir.join(&config.world.name);
         let phase = self.phase();
-        if horizon_platform::world::world_storage::is_native(&world) {
-            if phase != Phase::Stopped {
-                return Err(
-                    "Native Horizon worlds can only be backed up with the server stopped".into(),
-                );
-            }
+        if phase == Phase::Stopped {
             return backup::create(&self.dir, &config, file_name);
+        }
+        if horizon_platform::world::world_storage::is_native(&world) {
+            return Err(
+                "Native Horizon worlds can only be backed up with the server stopped".into(),
+            );
         }
         let mut game = match phase {
             Phase::Running => Some(
@@ -616,12 +616,12 @@ impl Shared {
                 save_on(&self.dir, None);
                 return Err(format!("the game didn't save: {e}"));
             }
-        }
-        let result = backup::create(&self.dir, &config, file_name);
-        if let Some(game) = game.as_mut() {
+            let result = backup::create_live_anvil(&self.dir, &config, file_name);
             save_on(&self.dir, Some(game));
+            result
+        } else {
+            backup::create(&self.dir, &config, file_name)
         }
-        result
     }
 }
 
@@ -1559,6 +1559,14 @@ mod tests {
             assert!(!dir.join(backup::DIR).exists());
         }
         shared.set_phase(Phase::Stopped);
+        let world = dir.join("world");
+        let converter =
+            horizon_platform::world::session_lock::SessionLock::acquire(&world).unwrap();
+        let err = shared.back_up("native.zip").unwrap_err();
+        assert!(err.contains("already open"), "{err}");
+        assert!(!dir.join(backup::DIR).join("native.zip").exists());
+        assert!(!dir.join(backup::DIR).join("native.zip.part").exists());
+        drop(converter);
         let backup = shared.back_up("native.zip").unwrap();
         let mut archive = zip::ZipArchive::new(std::fs::File::open(backup).unwrap()).unwrap();
         assert_eq!(

@@ -8,6 +8,20 @@ from tools import upgrade_world
 
 
 class UpgradeWorldTest(unittest.TestCase):
+    def test_pending_conversion_is_rejected_before_vanilla_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, dest = root / 'source', root / 'dest'
+            source.mkdir()
+            (source / 'level.dat').touch()
+            (source / '.chunk-convert-world').write_text('native\n', encoding='utf-8')
+            with patch.object(sys, 'argv', ['upgrade_world.py', str(source), str(dest)]), \
+                    patch.object(upgrade_world.subprocess, 'Popen') as vanilla:
+                with self.assertRaisesRegex(SystemExit, 'unfinished chunk storage conversion'):
+                    upgrade_world.main()
+            vanilla.assert_not_called()
+            self.assertFalse(dest.exists())
+
     def test_native_dimension_is_rejected_before_vanilla_runs(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

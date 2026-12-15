@@ -1,6 +1,15 @@
-//! Offline, verified conversion of a single dimension's chunk storage.
+//! Offline, verified conversion of chunk storage for a single dimension or a whole world.
 
 mod switch;
+mod world;
+
+#[cfg(test)]
+pub(crate) use world::convert_world_inner;
+pub(crate) use world::world_converter;
+pub use world::{
+    DimensionOutcome, DimensionReport, LEVEL_ANVIL_BACKUP, LEVEL_NATIVE_BACKUP, WorldContext,
+    WorldProgress, WorldReport, convert_world,
+};
 
 use crate::{NativeBackend, STORE_DIR, factory};
 use horizon_chunk_codec::{is_native_record, read_tag};
@@ -131,7 +140,7 @@ pub(crate) fn convert_inner(
     into: Format,
     context: &BackendContext<'_>,
     options: Options,
-    mut progress: impl FnMut(Progress),
+    progress: impl FnMut(Progress),
     staged_output: impl FnOnce(&Path) -> Result<()>,
     mut switch_step: impl FnMut(),
 ) -> Result<Outcome> {
@@ -150,6 +159,7 @@ pub(crate) fn convert_inner(
     });
     let _lease = factory::reserve_conversion(&world, &root)?;
     let _session = lock_session(&root, &world)?;
+    save::require_no_conversion_journal(&world)?;
     horizon_world::world_storage::require_no_prune_transaction(&root)?;
     if let Some(target) = switch::journal_format(&root)? {
         if target != into {
@@ -163,6 +173,75 @@ pub(crate) fn convert_inner(
         switch::finish(&root, into, &mut || {})?;
         return Ok(Outcome::Recovered);
     }
+    let staged = stage_dimension(
+        &root,
+        &world,
+        dimension_id,
+        into,
+        context,
+        options,
+        progress,
+        staged_output,
+    )?;
+    Ok(Outcome::Converted(staged.install(
+        &root,
+        into,
+        &mut switch_step,
+    )?))
+}
+
+pub(super) struct StagedDimension {
+    stage: tempfile::TempDir,
+    report: Report,
+    keep_staging: bool,
+}
+
+impl StagedDimension {
+    /// Keeps the uninstalled staging folder on disk, for inspection: its path.
+    pub(super) fn keep(self) -> PathBuf {
+        self.stage.keep()
+    }
+
+    pub(super) fn install(
+        self,
+        root: &Path,
+        into: Format,
+        step: &mut impl FnMut(),
+    ) -> Result<Report> {
+        preserve_failed_stage(self.stage, self.keep_staging, |path| {
+            switch::publish_journal(root, path, into, step)?;
+            Ok(())
+        })?;
+        switch::finish(root, into, step)?;
+        Ok(self.report)
+    }
+}
+
+fn preserve_failed_stage(
+    stage: tempfile::TempDir,
+    keep: bool,
+    operation: impl FnOnce(&Path) -> Result<()>,
+) -> Result<tempfile::TempDir> {
+    match operation(stage.path()) {
+        Ok(()) => Ok(stage),
+        Err(error) if keep => {
+            Err(format!("{error}; staging retained at {}", stage.keep().display()).into())
+        }
+        Err(error) => Err(error),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stage_dimension(
+    root: &Path,
+    world: &Path,
+    dimension_id: &str,
+    into: Format,
+    context: &BackendContext<'_>,
+    options: Options,
+    mut progress: impl FnMut(Progress),
+    staged_output: impl FnOnce(&Path) -> Result<()>,
+) -> Result<StagedDimension> {
     let native = exists_dir(&root.join(STORE_DIR))?;
     if native {
         for folder in ANVIL_DIRS {
@@ -186,16 +265,17 @@ pub(crate) fn convert_inner(
     context.biomes.ensure_saveable()?;
 
     let mut report = Report {
-        bytes_before: storage_bytes(&root, into.other(), true)?,
+        bytes_before: storage_bytes(root, into.other(), true)?,
         ..Report::default()
     };
-    let upgrader = RecordUpgrader::new(&world, dimension_id);
-    let source = Source::open(&root, into.other(), context.shape)?;
+    let upgrader = RecordUpgrader::new(world, dimension_id);
+    let source = Source::open(root, into.other(), context.shape)?;
     let stage = tempfile::Builder::new()
-        .prefix(".chunk-convert-staging-")
-        .tempdir_in(&root)?;
-    let build = (|| {
-        let stage = stage.path();
+        // '+' cannot occur in a dimension ID. A crash may leave this folder
+        // behind even before we can write anything into it.
+        .prefix(".chunk-convert-staging-+")
+        .tempdir_in(root)?;
+    let stage = preserve_failed_stage(stage, options.keep_staging, |stage| {
         let inventory = source.inventory()?;
         let total = inventory.values().map(Vec::len).sum();
         let mut done = 0;
@@ -291,20 +371,12 @@ pub(crate) fn convert_inner(
             }
         }
         Ok(())
-    })();
-    drop(source);
-    let publish = build.and_then(|()| {
-        switch::publish_journal(&root, stage.path(), into, &mut switch_step)?;
-        Ok(())
-    });
-    if let Err(error) = publish {
-        if options.keep_staging {
-            return Err(format!("{error}; staging retained at {}", stage.keep().display()).into());
-        }
-        return Err(error);
-    }
-    switch::finish(&root, into, &mut switch_step)?;
-    Ok(Outcome::Converted(report))
+    })?;
+    Ok(StagedDimension {
+        stage,
+        report,
+        keep_staging: options.keep_staging,
+    })
 }
 
 /// The installed dimension's ID, or `None` for a detached dimension copy.

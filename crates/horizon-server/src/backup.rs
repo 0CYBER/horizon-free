@@ -3,6 +3,7 @@
 //! (`save-off`, `save-all`), and writes again once the zip is done (`save-on`), so players stay online.
 //! A restore puts the backup's world in place of the current one, which is moved aside, never deleted.
 
+use horizon_platform::world::{session_lock::SessionLock, world_storage};
 use horizon_server_launch::config::Config;
 use std::{
     fs::File,
@@ -108,10 +109,44 @@ fn add_dir(zip: &mut ZipWriter<BufWriter<File>>, dir: &Path, prefix: &str) -> Re
 /// and renamed when complete, so a backup that looks finished is one. Existing finished or partial
 /// backups with this name are left intact. The output directory must resolve outside the world.
 pub fn create(dir: &Path, config: &Config, file_name: &str) -> Result<PathBuf, String> {
+    let world = dir.join(&config.world.name);
+    // The standalone converter does not participate in the supervisor's backup gate.
+    // A settings-only backup must not start copying a world that appears later.
+    let session = if world.try_exists().map_err(|e| e.to_string())? {
+        Some(
+            match SessionLock::acquire_existing(&world).map_err(|e| e.to_string())? {
+                Some(lock) => lock,
+                None => SessionLock::acquire(&world).map_err(|e| e.to_string())?,
+            },
+        )
+    } else {
+        None
+    };
+    create_archive(dir, config, file_name, session.is_some())
+}
+
+/// Only after the running game, which owns session.lock, has paused and flushed Anvil.
+pub(crate) fn create_live_anvil(
+    dir: &Path,
+    config: &Config,
+    file_name: &str,
+) -> Result<PathBuf, String> {
+    let world = dir.join(&config.world.name);
+    world_storage::require_anvil(&world, "back up a running world").map_err(|e| e.to_string())?;
+    create_archive(dir, config, file_name, world.is_dir())
+}
+
+fn create_archive(
+    dir: &Path,
+    config: &Config,
+    file_name: &str,
+    include_world: bool,
+) -> Result<PathBuf, String> {
     let backups = dir.join(DIR);
     std::fs::create_dir_all(&backups).map_err(|e| format!("{}: {e}", backups.display()))?;
     let world = dir.join(&config.world.name);
-    if world.is_dir() {
+    world_storage::require_no_conversion_journal(&world).map_err(|e| e.to_string())?;
+    if include_world {
         let source = world
             .canonicalize()
             .map_err(|e| format!("{}: {e}", world.display()))?;
@@ -149,7 +184,7 @@ pub fn create(dir: &Path, config: &Config, file_name: &str) -> Result<PathBuf, S
             ));
         }
         let mut zip = ZipWriter::new(BufWriter::new(file));
-        if world.is_dir() {
+        if include_world {
             add_dir(&mut zip, &world, &config.world.name)?;
         }
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -365,7 +400,10 @@ pub fn restore_dimension(
     let result = (|| {
         let file = File::open(&zip_path).map_err(|e| format!("{}: {e}", zip_path.display()))?;
         let mut zip = ZipArchive::new(file).map_err(|e| format!("{name}: {e}"))?;
-        use horizon_platform::world::world_storage::{NATIVE_LEVEL, is_native};
+        use horizon_platform::world::world_storage::{
+            NATIVE_LEVEL, is_native, require_no_conversion_journal,
+        };
+        require_no_conversion_journal(&dir.join(world)).map_err(|e| e.to_string())?;
         let native_backup = zip
             .index_for_name(&format!("{world}/{NATIVE_LEVEL}"))
             .is_some();
@@ -611,6 +649,25 @@ mod tests {
             accepted_overlaps.is_empty(),
             "backup accepted overlapping paths: {accepted_overlaps:?}"
         );
+    }
+
+    #[test]
+    fn only_a_flushed_live_anvil_backup_can_run_under_the_game_lock() {
+        let dir = std::env::temp_dir().join(format!("horizon-backup-lock-{}", std::process::id()));
+        let world = dir.join("world");
+        let config = Config::default();
+        let session = SessionLock::acquire(&world).unwrap();
+        std::fs::write(world.join("level.dat"), b"anvil").unwrap();
+        let error = create(&dir, &config, "offline.zip").unwrap_err();
+        assert!(error.contains("already open"), "{error}");
+        create_live_anvil(&dir, &config, "live.zip").unwrap();
+        assert!(SessionLock::is_locked(&world));
+        std::fs::write(world.join(world_storage::NATIVE_LEVEL), b"native").unwrap();
+        assert!(create_live_anvil(&dir, &config, "live-native.zip").is_err());
+        drop(session);
+        create(&dir, &config, "offline.zip").unwrap();
+        assert!(!SessionLock::is_locked(&world));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

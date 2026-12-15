@@ -425,6 +425,17 @@ enum PackLoad {
     Reload,
 }
 
+pub(super) fn sorted_tag_ids(
+    ids: &std::collections::HashMap<String, std::collections::HashSet<String>>,
+) -> Vec<String> {
+    let mut out: Vec<String> = ids
+        .keys()
+        .map(|k| horizon_client::command::args::normalize(k))
+        .collect();
+    out.sort();
+    out
+}
+
 impl Game<'_> {
     // ---- loading -----------------------------------------------------------
 
@@ -667,16 +678,8 @@ impl Game<'_> {
     /// block arguments' `#tag` and the completions read them. Recomputed from
     /// the content tables, so a tag a pack no longer defines leaves again.
     pub(in crate::game) fn sync_pack_tag_ids(&mut self) {
-        let tags = |ids: &std::collections::HashMap<String, std::collections::HashSet<String>>| {
-            let mut out: Vec<String> = ids
-                .keys()
-                .map(|k| horizon_client::command::args::normalize(k))
-                .collect();
-            out.sort();
-            out
-        };
-        let item_tags = tags(&self.items().item_tags);
-        let block_tags = tags(&self.items().block_tags);
+        let item_tags = sorted_tag_ids(&self.items().item_tags);
+        let block_tags = sorted_tag_ids(&self.items().block_tags);
         if self.world_adopted
             && self.remote.is_none()
             && let Some(tables) = self.save.tables.get()

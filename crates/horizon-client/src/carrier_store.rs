@@ -28,7 +28,9 @@
 //! This is the storage layer only: nothing here is wired into gameplay,
 //! `Game` or any public API (that is part B and slice 9).
 
-use crate::save::{is_native_world, read_current_level_dat, read_dat, write_dat};
+use crate::save::{
+    has_conversion_journal, is_native_world, read_current_level_dat, read_dat, write_dat,
+};
 use horizon_core::nbt::{self, JavaString, Limits, NamedTag, Tag};
 use horizon_server_files::durable;
 use horizon_world::compression::Compression;
@@ -253,6 +255,12 @@ impl Store {
             }
             return Ok(Opened::NeverUsed);
         };
+        if has_conversion_journal(world_root) {
+            return Err(Refusal::Io(
+                "world has an unfinished chunk storage conversion; re-run the conversion to finish it"
+                    .into(),
+            ));
+        }
         if is_native_world(world_root) {
             return Err(Refusal::Io(
                 "carrier recovery requires Anvil chunk storage".into(),
@@ -306,6 +314,12 @@ impl Store {
         data_existed_at_open: bool,
         capacity: usize,
     ) -> Result<Self, FirstUseError> {
+        if has_conversion_journal(world_root) {
+            return Err(FirstUseError::Flag(
+                "world has an unfinished chunk storage conversion; re-run the conversion to finish it"
+                    .into(),
+            ));
+        }
         if is_native_world(world_root) {
             return Err(FirstUseError::Flag(
                 "carrier transfers require Anvil chunk storage".into(),

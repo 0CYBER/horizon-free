@@ -215,6 +215,59 @@ fn native_world_missing_guard_or_old_candidate_refuses_recovery() {
     assert!(!path.join("level.dat").exists());
 }
 
+#[test]
+fn conversion_journal_refuses_open_save_recovery_and_migration() {
+    use super::*;
+    let world = tempfile::tempdir().unwrap();
+    let path = world.path();
+    let mut level = Level::default();
+    level.write(path).unwrap();
+    level.write(path).unwrap();
+    assert!(path.join("level.dat_old").exists());
+
+    fs::write(path.join(CONVERT_JOURNAL), b"native\n").unwrap();
+    assert!(has_conversion_journal(path));
+    assert_eq!(
+        conversion_journal_target(path).unwrap().as_deref(),
+        Some("native")
+    );
+    assert!(
+        require_no_conversion_journal(path)
+            .unwrap_err()
+            .to_string()
+            .contains("re-run the conversion")
+    );
+    assert!(dedicated_world_needs_creation(path).is_err());
+    assert!(prepare_world_storage(path, &mut level, true, true).is_err());
+    assert!(SaveDir::for_world(path, "minecraft:overworld", LevelShape::OVERWORLD).is_err());
+    assert!(level.write(path).is_err());
+    assert!(write_level_dat(path, Tag::compound([("Data", Tag::Int(0))])).is_err());
+    assert!(matches!(
+        level_data_needs_recovery(path),
+        Some(DatIssue::Unreadable(msg)) if msg.contains("re-run the conversion")
+    ));
+    assert!(!fall_back_to_level_dat_old(path));
+    assert!(!restore_level_data_from_old(path));
+    assert!(migrate_legacy(path).is_err());
+    assert!(upgrade_older_world(path).is_err());
+    assert!(write_world_seed(path, 99).is_err());
+    assert!(write_world_gen_settings(path, 99, WorldGen::default()).is_err());
+    assert!(biome_regions::choose(path, true, true).is_err());
+    assert!(biome_regions::create(path).is_err());
+    assert!(biome_regions::open(path).is_err());
+    assert!(horizon_world::datafix::files::adopt_dimension_saved_data(path).is_err());
+    assert!(horizon_world::world_storage::require_anvil(path, "upgrade").is_err());
+
+    // Corrupt and non-file journals are also refused.
+    fs::write(path.join(CONVERT_JOURNAL), b"invalid\n").unwrap();
+    assert!(require_no_conversion_journal(path).is_err());
+    fs::remove_file(path.join(CONVERT_JOURNAL)).unwrap();
+    fs::create_dir(path.join(CONVERT_JOURNAL)).unwrap();
+    assert!(require_no_conversion_journal(path).is_err());
+    fs::remove_dir(path.join(CONVERT_JOURNAL)).unwrap();
+    assert!(require_no_conversion_journal(path).is_ok());
+}
+
 /// A bare file name lives in the working directory: syncing its folder syncs `.`, not the
 /// empty path, so a durable write there that renamed its file into place also succeeds.
 #[test]

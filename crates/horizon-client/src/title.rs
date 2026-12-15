@@ -1826,22 +1826,33 @@ impl Title {
             self.return_to_list(Some(folder));
         }
     }
+    /// Why [`Self::open_recover`] refuses `folder` with an error instead of opening it or
+    /// offering RecoverWorldDataScreen: an unfinished chunk storage conversion, or native level
+    /// data that does not read.
+    pub fn open_refusal(&self, folder: &str) -> Option<String> {
+        let dir = self.saves.join(folder);
+        if let Err(error) = crate::save::require_no_conversion_journal(&dir) {
+            return Some(error.to_string());
+        }
+        let issue = crate::save::level_data_needs_recovery(&dir)?;
+        crate::save::is_native_world(&dir).then(|| native_recovery_message(folder, &issue))
+    }
     /// `WorldOpenFlows.openWorldLoadLevelData` for a world opened without the list (the control
     /// socket): level data that does not read shows RecoverWorldDataScreen. False when the world
     /// reads and opens as usual.
     pub fn open_recover(&mut self, folder: &str) -> bool {
-        let dir = self.saves.join(folder);
-        let Some(issue) = crate::save::level_data_needs_recovery(&dir) else {
-            return false;
-        };
-        if crate::save::is_native_world(&dir) {
+        if let Some(message) = self.open_refusal(folder) {
             self.set_mode(Mode::Error {
-                message: native_recovery_message(folder, &issue),
+                message,
                 return_to: Box::new(Mode::Main),
                 alert: None,
             });
             return true;
         }
+        let dir = self.saves.join(folder);
+        let Some(issue) = crate::save::level_data_needs_recovery(&dir) else {
+            return false;
+        };
         let world = list_worlds(&self.saves)
             .into_iter()
             .find(|w| w.folder == folder)
@@ -1893,6 +1904,16 @@ impl Title {
                 self.pending_toast = Some(WorldToast::AccessFailure(world.folder));
                 return Action::None;
             }
+        }
+        if let Err(error) =
+            crate::save::require_no_conversion_journal(&self.saves.join(&world.folder))
+        {
+            self.set_mode(Mode::Error {
+                message: error.to_string(),
+                return_to: Box::new(return_to),
+                alert: None,
+            });
+            return Action::None;
         }
         if crate::save::SessionLock::acquire(&self.saves.join(&world.folder)).is_err() {
             self.pending_toast = Some(WorldToast::AccessFailure(world.folder));
@@ -2197,8 +2218,8 @@ impl Title {
             .as_ref()
             .map(|(_, lock)| lock.clone());
         std::thread::spawn(move || {
-            let result = world_management::backup(&saves, &folder).map_err(|e| e.to_string());
-            drop(lock);
+            let result = world_management::backup_with_session(&saves, &folder, lock)
+                .map_err(|e| e.to_string());
             let _ = send.send(result);
         });
         self.backup_shown.set(false);
