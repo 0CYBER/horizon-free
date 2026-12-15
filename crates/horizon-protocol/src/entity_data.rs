@@ -533,6 +533,16 @@ fn read_value(kind: i32, r: &mut Reader) -> Result<Option<Value>> {
                     .ok_or_else(|| crate::Error::new("invalid legacy variant id"))?,
             )
         }
+        PAINTING_VARIANT if !ids::quirks().components_before_1_21 => {
+            // A holder (id + 1); 0 is a direct variant whose inline payload this
+            // reader does not model — refuse it like the legacy wolf case instead
+            // of misreading the payload as further entries.
+            let holder = r.varint()?;
+            if holder <= 0 {
+                return Err(crate::Error::new("inline painting variant is unsupported"));
+            }
+            Value::Id(holder)
+        }
         // VarInt-encoded: direction, block states, optional ints, pose, the
         // holder-registry variants (cat to zombie nautilus, painting) and the
         // enum states (sniffer to weathering copper), arm, dye.
@@ -915,6 +925,28 @@ impl crate::retained::OwnedHeap for EntityData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_direct_painting_holder_is_refused_not_misread() {
+        let mut w = Writer::new();
+        w.u8(5);
+        w.varint(serializer::PAINTING_VARIANT);
+        w.varint(6);
+        w.u8(0xFF);
+        let values = EntityData::read(&mut Reader::new(&w.data)).unwrap();
+        assert_eq!(values, [(5, serializer::PAINTING_VARIANT, Value::Id(6))]);
+        let mut w = Writer::new();
+        w.u8(5);
+        w.varint(serializer::PAINTING_VARIANT);
+        w.varint(0);
+        w.varint(3);
+        w.u8(0xFF);
+        let mut r = Reader::new(&w.data);
+        assert!(EntityData::read(&mut r).is_err());
+        // Rejected at the holder itself (the old path read on into the payload):
+        // the trailing bytes are still unread.
+        assert_eq!(r.remaining(), 2);
+    }
 
     #[test]
     fn an_optional_global_pos_round_trips_without_truncating_the_rest() {
