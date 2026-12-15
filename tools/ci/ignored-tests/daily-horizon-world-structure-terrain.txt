@@ -1,0 +1,2 @@
+horizon-world worldgen::generator::tests::mutually_excluding_rings_keep_all_candidates lib daily resources
+horizon-world structure_terrain::stronghold_rings_keep_the_first_terrain test:it daily resources

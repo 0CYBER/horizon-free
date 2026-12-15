@@ -933,12 +933,12 @@ impl VanillaTerrain {
     /// (at the latest a minute after the world opens) and in the idle
     /// class: on a laptop's few cores, sharing them with the first chunks,
     /// which don't need the rings, made those 3 s slower. An eye of ender
-    /// thrown later finds the rings ready, and a chunk or a query that
-    /// needs them first shares the remaining searches with this thread.
+    /// thrown later finds the rings ready. Chunks can resolve individual
+    /// searches in the meantime. Stop warming a world that has closed.
     pub fn search_rings_behind(self: &Arc<Self>) {
         const QUIET: u64 = 2_000;
         const LATEST: u64 = 60_000;
-        let terrain = Arc::downgrade(self);
+        let world = Arc::downgrade(self);
         let spawned = horizon_guest_stack::builder()
             .name("Ring search".into())
             .spawn(move || {
@@ -946,7 +946,7 @@ impl VanillaTerrain {
                 loop {
                     std::thread::sleep(std::time::Duration::from_millis(500));
                     // The world closed: nothing to search for.
-                    let Some(terrain) = terrain.upgrade() else {
+                    let Some(terrain) = world.upgrade() else {
                         return;
                     };
                     let now = terrain.elapsed_ms();
@@ -954,10 +954,11 @@ impl VanillaTerrain {
                         .last_proto
                         .load(std::sync::atomic::Ordering::Relaxed);
                     if now >= LATEST || (last > 0 && now - last >= QUIET) {
-                        let _ = terrain
-                            .generator
-                            .worker()
-                            .ring_positions("minecraft:strongholds");
+                        let mut worker = terrain.generator.worker();
+                        drop(terrain);
+                        let _ = worker.ring_positions_while("minecraft:strongholds", &|| {
+                            world.strong_count() != 0
+                        });
                         return;
                     }
                 }

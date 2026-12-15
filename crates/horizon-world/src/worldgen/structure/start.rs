@@ -638,9 +638,31 @@ impl StructureRegistry {
             })
             .collect()
     }
+    /// Keep the original full search trigger when a rule targets a ring.
+    /// Vanilla's outpost-to-village exclusion cannot reach a stronghold.
+    pub(crate) fn ring_zone_reach(&self) -> Option<i32> {
+        let is_ring = |name: &str| {
+            self.sets.iter().any(|set| {
+                set.name == name && matches!(set.placement, Placement::ConcentricRings { .. })
+            })
+        };
+        self.sets
+            .iter()
+            .any(|set| {
+                set.exclusion
+                    .as_ref()
+                    .is_some_and(|(name, _)| is_ring(name))
+                    || set
+                        .avoid
+                        .as_ref()
+                        .is_some_and(|a| a.sets.iter().any(|name| is_ring(name)))
+            })
+            .then(|| self.zone_reach())
+    }
+
     /// How far from a chunk, in chunks, deciding its starts can look at
     /// other sets' start chunks through exclusion zones: every set's zones
-    /// summed, a bound on any chain of them.
+    /// summed, a bound on chains that never revisit a set.
     pub fn zone_reach(&self) -> i32 {
         self.sets
             .iter()
@@ -2202,6 +2224,47 @@ mod tests {
         assert!(r.is_structure_chunk(&r.sets[set(&r, "t:other")], 0, 2, 2, &Rings::new()));
         assert!(r.is_structure_chunk(&r.sets[set(&r, "t:origin")], 0, 2, 2, &Rings::new()));
         assert!(!r.is_structure_chunk(&r.sets[set(&r, "t:origin")], 0, 3, 2, &Rings::new()));
+    }
+
+    #[test]
+    fn only_exclusions_that_can_reach_rings_extend_the_search() {
+        let spread = |extra: Value| {
+            let mut placement = json!({"type": "minecraft:random_spread",
+                "spacing": 2, "separation": 1, "salt": 0});
+            placement
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            json!({"structures": [{"structure": "t:s", "weight": 1}], "placement": placement})
+        };
+        let reach = |rule: Value| {
+            registry(
+                &[("t:s", json!({"type": "minecraft:igloo", "biomes": []}))],
+                &[
+                    (
+                        "t:rings",
+                        json!({"structures": [{"structure": "t:s", "weight": 1}],
+                        "placement": {"type": "minecraft:concentric_rings", "distance": 32,
+                            "spread": 3, "count": 128, "preferred_biomes": "#t:one", "salt": 0}}),
+                    ),
+                    (
+                        "t:a",
+                        spread(json!({"exclusion_zone": {"other_set": "t:b", "chunk_count": 10}})),
+                    ),
+                    ("t:b", spread(rule)),
+                ],
+            )
+            .ring_zone_reach()
+        };
+        assert_eq!(reach(json!({})), None);
+        assert_eq!(
+            reach(json!({"exclusion_zone": {"other_set": "t:rings", "chunk_count": 2}})),
+            Some(12)
+        );
+        assert_eq!(
+            reach(json!({"horizon:exclusion_zone": {"other_sets": ["t:rings"], "chunk_count": 3}})),
+            Some(13)
+        );
     }
 
     #[test]
