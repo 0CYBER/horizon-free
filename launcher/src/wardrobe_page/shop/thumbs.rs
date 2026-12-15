@@ -29,11 +29,30 @@ pub(super) struct Ask {
     pub size: (f32, f32),
 }
 
+/// What the baked pictures may take together, unless more than that is on screen at once: a
+/// tile is ~0.43 MiB at scale 2, a look ~1.9 MiB, so this bounds a catalogue browser's retained
+/// pictures (they were kept for the life of the launcher) without touching the front page's
+/// working set, which the grace below protects.
+const BUDGET: u64 = 32 << 20;
+/// A picture drawn this recently is on screen: it stays even over the budget, as in
+/// `picture_cache` (`pictures::Lru`, whose semantics this mirrors for `Thumbs`'s scale drain).
+const GRACE: Duration = Duration::from_secs(2);
+
+/// One baked picture, with the hash it was drawn from, its size and when it was last shown.
+struct Baked {
+    hash: String,
+    image: Arc<RenderImage>,
+    bytes: u64,
+    drawn: Instant,
+}
+
 /// The pictures drawn so far, by key, each with the hash of what it was drawn from.
-#[derive(Default)]
 pub(crate) struct Thumbs {
     scale: f32,
-    baked: HashMap<String, (String, Arc<RenderImage>)>,
+    baked: HashMap<String, Baked>,
+    used: u64,
+    budget: u64,
+    grace: Duration,
     /// Being drawn: key → hash.
     drawing: HashMap<String, String>,
     /// Pictures no longer shown, the atlas's to free.
@@ -42,19 +61,39 @@ pub(crate) struct Thumbs {
     asks: Vec<Ask>,
 }
 
+impl Default for Thumbs {
+    fn default() -> Self {
+        Thumbs {
+            scale: 0.,
+            baked: HashMap::new(),
+            used: 0,
+            budget: BUDGET,
+            grace: GRACE,
+            drawing: HashMap::new(),
+            replaced: Vec::new(),
+            asks: Vec::new(),
+        }
+    }
+}
+
 impl Thumbs {
     /// The picture for `key` drawn from `hash`, or the last one drawn under `key` while the new
     /// one is on its way; None (and asked for) the first time.
     pub(super) fn get(&mut self, ask: Ask, scale: f32) -> Option<Arc<RenderImage>> {
         if self.scale != scale {
             self.scale = scale;
+            self.used = 0;
             self.replaced
-                .extend(self.baked.drain().map(|(_, (_, i))| i));
+                .extend(self.baked.drain().map(|(_, b)| b.image));
             self.drawing.clear();
         }
-        let have = self.baked.get(&ask.key);
-        let fresh = have.is_some_and(|(h, _)| *h == ask.hash);
-        let image = have.map(|(_, i)| i.clone());
+        let now = Instant::now();
+        let have = self.baked.get_mut(&ask.key);
+        let fresh = matches!(have.as_ref(), Some(b) if b.hash == ask.hash);
+        let image = have.map(|b| {
+            b.drawn = now;
+            b.image.clone()
+        });
         if !fresh && self.drawing.get(&ask.key) != Some(&ask.hash) {
             self.drawing.insert(ask.key.clone(), ask.hash.clone());
             self.asks.push(ask);
@@ -66,15 +105,44 @@ impl Thumbs {
         std::mem::take(&mut self.asks)
     }
 
-    /// A drawn picture is back (dropped if the screen changed since it was asked for).
+    /// A drawn picture is back (dropped if the screen changed since it was asked for). Kept
+    /// under the budget: past it, the least recently shown go first, except those shown within
+    /// the grace (they are on screen, and drawing them again would blank the tile); what goes
+    /// is handed to `replaced` so the atlas frees it next frame. A picture that goes asks
+    /// afresh the next time it is shown, exactly as a first visit does.
     pub(super) fn put(&mut self, key: String, hash: String, scale: f32, image: Arc<RenderImage>) {
         if scale != self.scale || self.drawing.get(&key) != Some(&hash) {
             self.replaced.push(image);
             return;
         }
         self.drawing.remove(&key);
-        if let Some((_, old)) = self.baked.insert(key, (hash, image)) {
-            self.replaced.push(old);
+        let bytes = image.as_bytes(0).map_or(0, |b| b.len() as u64);
+        if let Some(old) = self.baked.insert(
+            key,
+            Baked {
+                hash,
+                image,
+                bytes,
+                drawn: Instant::now(),
+            },
+        ) {
+            self.used -= old.bytes;
+            self.replaced.push(old.image);
+        }
+        self.used += bytes;
+        let now = Instant::now();
+        while self.used > self.budget {
+            let oldest = self
+                .baked
+                .iter()
+                .filter(|(_, b)| now.saturating_duration_since(b.drawn) >= self.grace)
+                .min_by_key(|(_, b)| b.drawn)
+                .map(|(k, _)| k.clone());
+            let Some(entry) = oldest.and_then(|k| self.baked.remove(&k)) else {
+                break;
+            };
+            self.used -= entry.bytes;
+            self.replaced.push(entry.image);
         }
     }
 
@@ -450,5 +518,54 @@ mod tests {
         );
         thumbs.put("fox_kit".into(), "b".into(), 2., late);
         assert!(thumbs.get(ask("b"), 1.).is_none());
+    }
+
+    #[test]
+    fn pictures_over_budget_go_once_not_shown_recently() {
+        // A 128pt square at scale 2 is 256x256 RGBA pixels: 256 KiB a picture.
+        let pic = || {
+            bake(
+                &Subject::Look(Vec::new()),
+                &super::super::super::plain(),
+                false,
+                (128., 128.),
+                2.,
+            )
+        };
+        let shown = |thumbs: &mut Thumbs, key: &str| {
+            thumbs.get(
+                Ask {
+                    key: key.into(),
+                    hash: "a".into(),
+                    subject: Subject::Look(Vec::new()),
+                    size: (128., 128.),
+                },
+                2.,
+            )
+        };
+        let mut thumbs = Thumbs {
+            budget: 600 << 10,
+            grace: Duration::from_secs(60),
+            ..Default::default()
+        };
+        for key in ["a", "b", "c"] {
+            assert!(shown(&mut thumbs, key).is_none());
+            thumbs.put(key.into(), "a".into(), 2., pic());
+        }
+        thumbs.take_asks();
+        // Over budget together (768 KiB > 600 KiB) but all shown within the grace: all stay.
+        for key in ["a", "b", "c"] {
+            assert!(
+                shown(&mut thumbs, key).is_some(),
+                "{key} dropped while on screen"
+            );
+        }
+        assert!(thumbs.take_asks().is_empty());
+        // Past the grace, the least recently shown go to make room, and ask afresh.
+        thumbs.grace = Duration::ZERO;
+        assert!(shown(&mut thumbs, "d").is_none());
+        thumbs.put("d".into(), "a".into(), 2., pic());
+        assert!(shown(&mut thumbs, "a").is_none(), "oldest not evicted");
+        assert!(shown(&mut thumbs, "d").is_some());
     }
 }
