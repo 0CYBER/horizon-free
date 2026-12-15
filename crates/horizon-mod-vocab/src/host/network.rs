@@ -52,6 +52,23 @@ pub trait NetworkClientHost {
     #[access(WorldOnly)]
     fn chat_line(&mut self, line: Text) -> Result<(), TextFormError>;
     /// Side: client.
+    /// Adds `line` to this client's chat HUD and history under `tag`, scoped to
+    /// the calling mod. If this mod already has a line under `tag` in chat, its
+    /// text is replaced in place (keeping its position, refreshing its fade tick,
+    /// and rewrapping). Otherwise it is added as `chat_line` adds it. Outside a
+    /// mod call it falls back to `chat_line`. Returns an error if the text
+    /// exceeds the boundary's size or nesting limits; rejected text is not added
+    /// or applied.
+    #[access(WorldOnly)]
+    fn chat_line_tagged(&mut self, tag: &str, line: Text) -> Result<(), TextFormError>;
+    /// Side: client.
+    /// Removes the calling mod's lines under `tag` from the HUD and its scrollback,
+    /// returning the number removed (0 if none or outside a mod call). Lines added
+    /// with `chat_line` and other mods' lines are never removed. Replacement and
+    /// removal do not erase earlier receipts from logs or control events.
+    #[access(WorldOnly)]
+    fn chat_remove_tagged(&mut self, tag: &str) -> usize;
+    /// Side: client.
     /// A mod's chat line or command (`/` first), sent as `send_chat` sends
     /// it (ClientPacketListener.sendChat / sendCommand), to any server: no
     /// chat history, and no client chat event (vanilla's `ClientChatEvent`

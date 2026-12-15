@@ -1,0 +1,3 @@
+# Mod API tagged chat lines (replace and remove a calling mod's own chat lines).
+horizon-client game::remote::tests::a_mods_tagged_chat_line_replaces_and_removes_on_the_windows_own_chat lib daily resources
+horizon-client game::remote::tests::a_mods_tagged_chat_line_replaces_and_removes_on_a_connections_chat lib daily resources

@@ -1159,6 +1159,142 @@ fn a_mod_chat_line_shows_locally_and_sends_nothing() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn a_mods_tagged_chat_line_replaces_and_removes_on_the_windows_own_chat() {
+    use super::super::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use horizon_client::{
+        chat::{ChatAbilities, ChatVisibility},
+        crash::{ModCall, enter_native_mod},
+    };
+    use mod_api::prelude::NetworkClientHost;
+
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        game.ui.chat.clear();
+        // Hidden chat visibility still lets a client mod's own lines through.
+        game.ui.chat.set_abilities(
+            &game.gui.atlas.font,
+            ChatAbilities::new(ChatVisibility::Hidden),
+        );
+        let received_before = game.ui.chat.received;
+
+        // Outside a mod call: chat_line_tagged adds an untagged line; chat_remove_tagged returns 0.
+        NetworkClientHost::chat_line_tagged(game, "status", mod_api::Text::literal("outside"))
+            .unwrap();
+        assert_eq!(NetworkClientHost::chat_remove_tagged(game, "status"), 0);
+
+        {
+            let _a = enter_native_mod(ModCall {
+                id: "mod_a",
+                hook: "client_tick_post",
+                part: None,
+            });
+            NetworkClientHost::chat_line(game, mod_api::Text::literal("untagged")).unwrap();
+            NetworkClientHost::chat_line_tagged(game, "status", mod_api::Text::literal("a 1"))
+                .unwrap();
+        }
+        {
+            let _b = enter_native_mod(ModCall {
+                id: "mod_b",
+                hook: "client_tick_post",
+                part: None,
+            });
+            NetworkClientHost::chat_line_tagged(game, "status", mod_api::Text::literal("b 1"))
+                .unwrap();
+        }
+        {
+            let _a = enter_native_mod(ModCall {
+                id: "mod_a",
+                hook: "client_tick_post",
+                part: None,
+            });
+            NetworkClientHost::chat_line_tagged(game, "status", mod_api::Text::literal("a 2"))
+                .unwrap();
+        }
+
+        assert_eq!(
+            game.ui.chat.recent_lines(10),
+            ["b 1", "a 2", "untagged", "outside"]
+        );
+        assert_eq!(game.ui.chat.received - received_before, 5);
+
+        {
+            let _a = enter_native_mod(ModCall {
+                id: "mod_a",
+                hook: "client_tick_post",
+                part: None,
+            });
+            assert_eq!(NetworkClientHost::chat_remove_tagged(game, "status"), 1);
+            assert_eq!(NetworkClientHost::chat_remove_tagged(game, "status"), 0);
+        }
+
+        assert_eq!(game.ui.chat.recent_lines(10), ["b 1", "untagged", "outside"]);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_mods_tagged_chat_line_replaces_and_removes_on_a_connections_chat() {
+    use super::super::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use horizon_client::crash::{ModCall, enter_native_mod};
+    use horizon_protocol::connection::Pipe;
+    use mod_api::prelude::NetworkClientHost;
+
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = Pipe::pair();
+        game.connect_local(client, "TaggedChatTest").unwrap();
+        let received_before = game.ui.chat.received;
+        let remote_before = game.remote.as_ref().unwrap().chat_received;
+
+        {
+            let _a = enter_native_mod(ModCall {
+                id: "mod_a",
+                hook: "client_tick_post",
+                part: None,
+            });
+            NetworkClientHost::chat_line_tagged(game, "altar", mod_api::Text::literal("LP 10"))
+                .unwrap();
+        }
+        {
+            let _b = enter_native_mod(ModCall {
+                id: "mod_b",
+                hook: "client_tick_post",
+                part: None,
+            });
+            NetworkClientHost::chat_line_tagged(game, "altar", mod_api::Text::literal("B 1"))
+                .unwrap();
+        }
+        {
+            let _a = enter_native_mod(ModCall {
+                id: "mod_a",
+                hook: "client_tick_post",
+                part: None,
+            });
+            NetworkClientHost::chat_line_tagged(game, "altar", mod_api::Text::literal("LP 20"))
+                .unwrap();
+        }
+
+        assert_eq!(game.ui.chat.recent_lines(10), ["B 1", "LP 20"]);
+        assert_eq!(game.ui.chat.received - received_before, 3);
+        let remote = game.remote.as_ref().unwrap();
+        assert_eq!(remote.chat_received - remote_before, 3);
+        let recorded: Vec<_> = remote.chat.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(recorded, ["LP 10", "B 1", "LP 20"]);
+
+        {
+            let _a = enter_native_mod(ModCall {
+                id: "mod_a",
+                hook: "client_tick_post",
+                part: None,
+            });
+            assert_eq!(NetworkClientHost::chat_remove_tagged(game, "altar"), 1);
+        }
+        assert_eq!(game.ui.chat.recent_lines(10), ["B 1"]);
+    });
+}
+
 /// `ClientPacketListener.handleGameEvent`'s DEMO_EVENT: parameter 0 opens the
 /// demo intro popup, 103 adds the inventory help line with the player's own key.
 #[test]

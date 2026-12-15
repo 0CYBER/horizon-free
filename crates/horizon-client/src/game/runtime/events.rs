@@ -305,7 +305,7 @@ impl Game<'_> {
                     .take(new_chat)
                     .map(|(t, _)| t.clone())
                     .collect(),
-                None => self.ui.chat.recent_lines(new_chat),
+                None => self.ui.chat.take_receipts(new_chat),
             };
             let at = self
                 .player

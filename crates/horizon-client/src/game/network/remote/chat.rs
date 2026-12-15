@@ -49,6 +49,11 @@ impl Game<'_> {
                 focused,
             );
         }
+        self.record_received_chat(text);
+        true
+    }
+
+    pub(in crate::game) fn record_received_chat(&mut self, text: String) {
         if let Some(r) = self.remote.as_mut() {
             r.chat.push((text, Instant::now()));
             r.chat_received += 1;
@@ -56,7 +61,6 @@ impl Game<'_> {
                 r.chat.remove(0);
             }
         }
-        true
     }
 
     /// `ChatListener.handleMessage` for player and disguised chat: held in the
@@ -223,7 +227,8 @@ impl Game<'_> {
         // Delay is dropped and one unblocked during it shows. Disguised
         // chat (`sender` 0, never an error line) has neither check in
         // vanilla; an error line keeps them even for a nil sender.
-        if (sender != 0 || error) && (self.social_hides(sender) || self.friend_only_restricted(sender))
+        if (sender != 0 || error)
+            && (self.social_hides(sender) || self.friend_only_restricted(sender))
         {
             return false;
         }

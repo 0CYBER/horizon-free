@@ -1290,6 +1290,43 @@ impl Game<'_> {
             self.local_chat_line(text, Some(SYSTEM_INDICATOR), ChatSource::Client);
         }
     }
+    /// Adds or replaces a calling mod's tagged client chat line in place.
+    /// Outside a mod call it behaves like [`Self::chat_line`].
+    pub(super) fn chat_line_tagged(&mut self, tag: &str, text: Text) {
+        let Some(owner) = mod_api::content::crash::current_native_mod() else {
+            self.chat_line(text);
+            return;
+        };
+        let focused = self.screen == Screen::Chat;
+        let plain = self.remote.is_some().then(|| text.plain());
+        if self.ui.chat.replace_keyed(
+            &self.gui.atlas,
+            owner,
+            tag,
+            text.clone(),
+            self.visual_ticks(),
+            focused,
+        ) {
+            if let Some(plain) = plain {
+                self.record_received_chat(plain);
+            }
+            return;
+        }
+        self.ui.chat.set_next_key(owner, tag);
+        self.chat_line(text);
+        self.ui.chat.clear_next_key();
+    }
+    /// Removes the calling mod's chat lines under `tag` and rewraps chat.
+    /// Returns how many messages were removed (0 outside a mod call).
+    pub(super) fn chat_remove_tagged(&mut self, tag: &str) -> usize {
+        let Some(owner) = mod_api::content::crash::current_native_mod() else {
+            return 0;
+        };
+        let focused = self.screen == Screen::Chat;
+        self.ui
+            .chat
+            .remove_keyed(&self.gui.atlas, owner, tag, focused)
+    }
     /// A player's chat line on the window's own chat: a guest's message on
     /// the server's own chat (`HostEvent::Chat`). `ChatListener`
     /// checks `canReceivePlayerMessages` for these, so Commands Only and

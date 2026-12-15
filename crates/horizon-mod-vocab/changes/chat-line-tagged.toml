@@ -1,0 +1,3 @@
+ids = ["method:prelude::NetworkClientHost::chat_line_tagged", "method:prelude::NetworkClientHost::chat_remove_tagged"]
+why = "Adds NetworkClientHost::chat_line_tagged and NetworkClientHost::chat_remove_tagged so a client mod can replace or remove its own tagged chat lines in place without stacking repeated status messages, scoped strictly to the calling mod and tag."
+migrate = "Additive. Call chat_line_tagged(tag, line) to add or replace a mod's own tagged line, and chat_remove_tagged(tag) to remove it. Existing chat_line is unchanged."

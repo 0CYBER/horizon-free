@@ -24,6 +24,11 @@ the local chat HUD and history. It sends no packet and does not fire
 `client_chat_received`. Handle its `Result<(), mod_api::TextFormError>`: text
 exceeding the boundary's size or nesting limits is refused before reaching the HUD.
 
+For a changing status, use `host.chat_line_tagged("status", line)?` to add a
+line or update it in place. `host.chat_remove_tagged("status")` removes it
+from the HUD and scrollback. Tags are private to the calling mod. Earlier
+messages remain in logs and control events.
+
 ### Client chat history
 
 Implement `Hooks::chat_history_capacity` to extend the local chat's history. The
