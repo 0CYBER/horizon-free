@@ -2645,6 +2645,24 @@ mod tests {
     }
 
     #[test]
+    fn a_1_21_11_client_gets_pinned_game_event_reasons() {
+        let s = ClientSession::new(ServerVersion::V1_21_11);
+        s.reading.store(to_u8(State::Play), Ordering::Release);
+        s.writing.store(to_u8(State::Play), Ordering::Release);
+        // Reasons 9, 10 (elder guardian) and 11 (immediate respawn) are enum ids, not
+        // registry ids: they reach the older client unchanged.
+        for event in [9u8, 10, 11] {
+            let packet = play::Clientbound::GameEvent(play::GameEvent { event, param: 1.5 });
+            let sent = s.clientbound(&packet.encode()).unwrap().unwrap();
+            let mut r = Reader::new(&sent);
+            r.varint().unwrap(); // the packet id, in 1.21.11's numbering
+            let e = play::GameEvent::read(&mut r).unwrap();
+            assert_eq!(e.event, event);
+            assert_eq!(e.param, 1.5);
+        }
+    }
+
+    #[test]
     fn a_cooldown_for_a_1_21_1_client_takes_its_item_id_or_is_omitted() {
         let s = ClientSession::new(ServerVersion::V1_21_1);
         s.reading.store(to_u8(State::Play), Ordering::Release);

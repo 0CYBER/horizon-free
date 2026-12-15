@@ -2766,6 +2766,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn game_event_reasons_pass_through_translate_unchanged() {
+        let session = Session::new(ServerVersion::V1_21_11);
+        // The packet's event byte is a reason enum id (10 elder guardian, 11 immediate
+        // respawn), not a `minecraft:game_event` registry id: it passes through as-is.
+        for event in [9u8, 10, 11] {
+            let packet = play::Clientbound::GameEvent(play::GameEvent { event, param: 1.5 });
+            let body = strip_id(packet.encode());
+            let (id, out) = clientbound(
+                &session,
+                State::Play,
+                packet_ids::play::clientbound::GAME_EVENT,
+                &body,
+            )
+            .unwrap()
+            .unwrap();
+            let p = play::Clientbound::decode(id, out.as_deref().unwrap_or(&body)).unwrap();
+            let play::Clientbound::GameEvent(e) = p else {
+                panic!("{p:?}");
+            };
+            assert_eq!(e.event, event);
+            assert_eq!(e.param, 1.5);
+        }
+    }
+
+    #[test]
     fn legacy_registries_synthesize_builtin_cats_and_frogs_until_1_21_4() {
         let names = |version: ServerVersion, registry: &str| {
             legacy_registries(&Session::new(version))
