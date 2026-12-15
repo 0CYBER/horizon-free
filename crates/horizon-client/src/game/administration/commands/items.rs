@@ -169,8 +169,22 @@ impl Game<'_> {
         match owner {
             Owner::Block(p) => {
                 let size = self.block_container_size(*p).unwrap_or(0);
+                // Vanilla's one global slot-id space (SlotRanges): contents
+                // is id 0, hotbar.<i> is id i (0..9), inventory.<i> is id
+                // 9+i (0..27); Container.getSlot bounds-checks the id
+                // against the container size.
+                if size > 0 && matches_name(name, "contents") {
+                    add(Slot::Block(*p, 0));
+                }
                 for i in 0..size {
-                    if matches_name(name, &format!("container.{i}")) {
+                    if matches_name(name, &format!("container.{i}"))
+                        || matches_name(name, &format!("hotbar.{i}")) && i < 9
+                    {
+                        add(Slot::Block(*p, i));
+                    }
+                    if (9..36).contains(&i)
+                        && matches_name(name, &format!("inventory.{}", i - 9))
+                    {
                         add(Slot::Block(*p, i));
                     }
                 }

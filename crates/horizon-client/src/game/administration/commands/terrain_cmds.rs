@@ -661,7 +661,8 @@ impl Game<'_> {
                 _ => drops.len(),
             };
             for o in owners {
-                // `prefix.N` continues as `prefix.N+1`, ...
+                // `prefix.N` continues by slot id (`prefix.N+1` within one
+                // alias, `container.<id>` across the hotbar/inventory seam), ...
                 let (prefix, start) = match slot_name.rsplit_once('.') {
                     Some((p, n)) if n.parse::<usize>().is_ok() => {
                         (Some(p.to_owned()), n.parse::<usize>().unwrap_or(0))
@@ -680,10 +681,26 @@ impl Game<'_> {
                 }
                 for i in 0..count {
                     let slot = match &prefix {
-                        Some(p) => self
-                            .slots_named(&o, &format!("{p}.{}", start + i))
-                            .first()
-                            .cloned(),
+                        Some(p) => {
+                            // LootCommand advances the slot id (`slot + i`),
+                            // not the alias name: a counted `hotbar.8` reaches
+                            // id 9 (`inventory.0`). A block or player owner
+                            // resolves that id by its canonical container name.
+                            let name = match (p.as_str(), &o) {
+                                (
+                                    "hotbar",
+                                    Owner::Block(_)
+                                    | Owner::Entity(Target::Player | Target::Guest(_)),
+                                ) => format!("container.{}", start + i),
+                                (
+                                    "inventory",
+                                    Owner::Block(_)
+                                    | Owner::Entity(Target::Player | Target::Guest(_)),
+                                ) => format!("container.{}", 9 + start + i),
+                                _ => format!("{p}.{}", start + i),
+                            };
+                            self.slots_named(&o, &name).first().cloned()
+                        }
                         None => first.first().cloned().filter(|_| i == 0),
                     };
                     let Some(slot) = slot else { continue };

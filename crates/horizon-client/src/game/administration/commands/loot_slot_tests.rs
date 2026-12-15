@@ -455,6 +455,54 @@ fn loot_replace_uses_live_world_pack_tables() {
 
 #[test]
 #[ignore = "daily"]
+fn block_container_takes_hotbar_and_inventory_slot_names() {
+    with_game(|game| {
+        assert!(game.run_command("setblock 4 200 4 chest"));
+        assert!(game.run_command(
+            "item replace block 4 200 4 inventory.9 with minecraft:warped_planks"
+        ));
+        assert_eq!(
+            game.slot_get(&Slot::Block([4, 200, 4], 18))
+                .map(|s| (s.item.to_string(), s.count)),
+            Some(("minecraft:warped_planks".into(), 1))
+        );
+        assert!(game.run_command(
+            "item replace block 4 200 4 hotbar.0 with minecraft:stone"
+        ));
+        assert_eq!(
+            game.slot_get(&Slot::Block([4, 200, 4], 0))
+                .map(|s| (s.item.to_string(), s.count)),
+            Some(("minecraft:stone".into(), 1))
+        );
+        assert!(game.run_command(
+            "loot replace block 4 200 4 hotbar.1 loot minecraft:entities/pig"
+        ));
+        assert_eq!(
+            game.slot_get(&Slot::Block([4, 200, 4], 1)).map(|s| s.item.to_string()),
+            Some("minecraft:porkchop".into())
+        );
+        // A counted `hotbar.8` continues by slot id into id 9, clearing the
+        // stone there (the pig table yields one stack).
+        assert!(game.run_command(
+            "item replace block 4 200 4 container.9 with minecraft:stone"
+        ));
+        assert!(game.run_command(
+            "loot replace block 4 200 4 hotbar.8 2 loot minecraft:entities/pig"
+        ));
+        assert_eq!(
+            game.slot_get(&Slot::Block([4, 200, 4], 8)).map(|s| s.item.to_string()),
+            Some("minecraft:porkchop".into())
+        );
+        assert_ne!(
+            game.slot_get(&Slot::Block([4, 200, 4], 9))
+                .map(|s| s.item.to_string()),
+            Some("minecraft:stone".into())
+        );
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn decorated_pot_is_a_one_slot_container_for_commands() {
     with_game(|game| {
         assert!(game.run_command("setblock 4 200 4 decorated_pot"));
