@@ -81,10 +81,14 @@ class DatafixPaths(unittest.TestCase):
         self.assertEqual(list(self.shared.iterdir()), [])
 
     def test_subprocess_receives_canonical_root(self):
+        # The cwd really changes: Windows Path.resolve() reads the process cwd directly,
+        # so a mocked os.getcwd would resolve against the real cwd there.
         os.environ['HORIZON_DATAFIX_ROOT'] = 'private-datafix'
         step = pr_ready.Step('Parity', 'true')
         step.datafix_selected = True
-        with mock.patch.object(datafix_paths.os, 'getcwd', return_value=str(self.checkout)), mock.patch.object(pr_ready.subprocess, 'Popen', side_effect=RuntimeError('intercepted')) as runner:
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.checkout)
+        with mock.patch.object(pr_ready.subprocess, 'Popen', side_effect=RuntimeError('intercepted')) as runner:
             with self.assertRaisesRegex(RuntimeError, 'intercepted'):
                 pr_ready.run_script([step], 'local', False)
         self.assertEqual(runner.call_args.kwargs['env']['HORIZON_DATAFIX_ROOT'], str(self.checkout / 'private-datafix'))
