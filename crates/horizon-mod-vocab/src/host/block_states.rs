@@ -308,6 +308,11 @@ pub trait BlockStatesBackend {
         stack: &ItemStack,
     ) -> Option<bool>;
     /// Side: both.
+    /// Whether `state`'s block belongs to `class` (`block instanceof ...`), read from the game's
+    /// exported block-behaviour tables (including mod blocks inheriting a vanilla template).
+    /// None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_block_class(&self, state: BlockState, class: BlockClass) -> Option<bool>;
     /// `PoiTypes.forState(state)`: the point-of-interest type identifier `state` belongs to
     /// (`minecraft:home` for a bed head, `minecraft:meeting` for a bell, `minecraft:librarian`
     /// for a lectern), including states mods added via `extend_poi_types`. None for a state

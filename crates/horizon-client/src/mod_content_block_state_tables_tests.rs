@@ -128,3 +128,137 @@ fn a_shape_and_the_state_count_cover_every_combination() {
     fs::remove_dir_all(&base).unwrap();
     fs::remove_dir_all(base.parent().unwrap().join("mod0")).ok();
 }
+
+#[test]
+fn fallable_interface_is_inherited_by_template_mod_blocks() {
+    use horizon_mod_package::content::Block;
+    use horizon_world::level::classes::Interface;
+
+    let scratch = std::env::temp_dir().join(format!(
+        "horizon-mod-fallable-inherit-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(
+        base.join("facts.json"),
+        r#"{"states":[
+            ["minecraft:sand",false,false,"",{"id":"minecraft:sand"}],
+            ["minecraft:suspicious_sand",false,false,"",{"id":"minecraft:suspicious_sand"}],
+            ["minecraft:pointed_dripstone",false,false,"",{"id":"minecraft:pointed_dripstone"}],
+            ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}]
+        ],"defaults":{
+            "minecraft:sand":0,
+            "minecraft:suspicious_sand":1,
+            "minecraft:pointed_dripstone":2,
+            "minecraft:stone":3
+        }}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states":[
+            {"item":"minecraft:sand"},
+            {"item":"minecraft:suspicious_sand"},
+            {"item":"minecraft:pointed_dripstone"},
+            {"item":"minecraft:stone"}
+        ]}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("items.json"),
+        r#"{"minecraft:sand":{},"minecraft:suspicious_sand":{},"minecraft:pointed_dripstone":{},"minecraft:stone":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        r#"{"minecraft:item":{"entries":{
+            "minecraft:sand":{"protocol_id":0},
+            "minecraft:suspicious_sand":{"protocol_id":1},
+            "minecraft:pointed_dripstone":{"protocol_id":2},
+            "minecraft:stone":{"protocol_id":3}
+        }},"minecraft:block":{"entries":{
+            "minecraft:sand":{"protocol_id":0},
+            "minecraft:suspicious_sand":{"protocol_id":1},
+            "minecraft:pointed_dripstone":{"protocol_id":2},
+            "minecraft:stone":{"protocol_id":3}
+        }}}"#,
+    )
+    .unwrap();
+
+    let mut content = Content::declared("testmod");
+    content
+        .declare(
+            &[
+                Block {
+                    id: "testmod:falling_ore".into(),
+                    template: "minecraft:sand".into(),
+                    item: false,
+                    ..Default::default()
+                },
+                Block {
+                    id: "testmod:ancient_sand".into(),
+                    template: "minecraft:suspicious_sand".into(),
+                    item: false,
+                    ..Default::default()
+                },
+                Block {
+                    id: "testmod:crystal_spike".into(),
+                    template: "minecraft:pointed_dripstone".into(),
+                    item: false,
+                    ..Default::default()
+                },
+                Block {
+                    id: "testmod:marble".into(),
+                    template: "minecraft:stone".into(),
+                    item: false,
+                    ..Default::default()
+                },
+            ],
+            &[],
+        )
+        .unwrap();
+    let mods = [ContentMod {
+        id: "testmod".into(),
+        content,
+        jars: Vec::new(),
+    }];
+    let plan = Plan::new(&base, &mods).unwrap();
+    let mut behaviours: J = serde_json::from_str(
+        r#"{"states":[{},{},{},{}],"blocks":[
+            {"name":"minecraft:sand","class":["ColoredFallingBlock","FallingBlock","Block"],"interfaces":["Fallable"],"fields":{}},
+            {"name":"minecraft:suspicious_sand","class":["BrushableBlock","BaseEntityBlock","Block"],"interfaces":["EntityBlock","Fallable"],"fields":{}},
+            {"name":"minecraft:pointed_dripstone","class":["PointedDripstoneBlock","Block"],"interfaces":["Fallable","SimpleWaterloggedBlock"],"fields":{}},
+            {"name":"minecraft:stone","class":["Block"],"interfaces":[],"fields":{}}
+        ],"items":{}}"#,
+    )
+    .unwrap();
+    plan.json("block-behaviours.json", &mut behaviours).unwrap();
+    let behaviours = serde_json::to_value(behaviours).unwrap();
+    let blocks = behaviours["blocks"].as_array().unwrap();
+    let is_fallable = |name: &str| {
+        let entry = blocks.iter().find(|b| b["name"] == name).unwrap();
+        entry["interfaces"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str())
+            .filter_map(Interface::from_java)
+            .any(|i| i == Interface::Fallable)
+    };
+    for name in [
+        "minecraft:sand",
+        "minecraft:suspicious_sand",
+        "minecraft:pointed_dripstone",
+        "testmod:falling_ore",
+        "testmod:ancient_sand",
+        "testmod:crystal_spike",
+    ] {
+        assert!(is_fallable(name), "{name} should implement Fallable");
+    }
+    for name in ["minecraft:stone", "testmod:marble"] {
+        assert!(!is_fallable(name), "{name} should not implement Fallable");
+    }
+    fs::remove_dir_all(scratch).unwrap();
+}

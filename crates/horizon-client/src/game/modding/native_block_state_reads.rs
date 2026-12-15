@@ -136,6 +136,19 @@ impl Game<'_> {
         let name = &self.res.facts().get(state).name;
         Some(self.items().correct_for_drops(Some(stack), name))
     }
+    /// Whether `state`'s block belongs to `class` (`block instanceof ...`), read from the game's
+    /// exported block-behaviour tables. None for an unknown state.
+    pub(super) fn block_state_block_class(
+        &self,
+        state: BlockStateId,
+        class: mod_api::BlockClass,
+    ) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        Some(block_matches_class(
+            self.res.behaviours().data(state),
+            class,
+        ))
+    }
     /// `PoiTypes.forState(state)`: the POI type identifier `state` belongs to,
     /// including states mods added via `extend_poi_types` and custom profession
     /// workstations. None for an unclassified or unknown state.
@@ -215,12 +228,24 @@ impl Game<'_> {
     }
 }
 
+fn block_matches_class(
+    block: &horizon_world::level::data::BlockData,
+    class: mod_api::BlockClass,
+) -> bool {
+    match class {
+        mod_api::BlockClass::Fallable => {
+            block.implements(horizon_world::level::classes::Interface::Fallable)
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::native_guest_turn_tests::with_guests;
     use crate::game::api_values::TryIntoApi;
     use horizon_client::items::ItemStack;
-    use mod_api::{BlockState, HostBlockStates};
+    use mod_api::{BlockClass, BlockState, HostBlockStates};
 
     /// Each read answers from vanilla's tables for a block whose answer is known.
     #[test]
@@ -327,6 +352,37 @@ mod tests {
                 facts.is_correct_tool_for_drops(obsidian, &wooden),
                 Some(false)
             );
+            for fallable in [
+                "minecraft:sand",
+                "minecraft:red_sand",
+                "minecraft:gravel",
+                "minecraft:red_concrete_powder",
+                "minecraft:anvil",
+                "minecraft:chipped_anvil",
+                "minecraft:damaged_anvil",
+                "minecraft:dragon_egg",
+                "minecraft:suspicious_sand",
+                "minecraft:suspicious_gravel",
+                "minecraft:pointed_dripstone",
+            ] {
+                assert_eq!(
+                    facts.block_class(state(fallable), BlockClass::Fallable),
+                    Some(true),
+                    "{fallable} should be Fallable"
+                );
+            }
+            for non_fallable in [
+                "minecraft:stone",
+                "minecraft:air",
+                "minecraft:dirt",
+                "minecraft:red_concrete",
+            ] {
+                assert_eq!(
+                    facts.block_class(state(non_fallable), BlockClass::Fallable),
+                    Some(false),
+                    "{non_fallable} should not be Fallable"
+                );
+            }
             assert_eq!(
                 facts.push_reaction(stone),
                 Some(mod_api::PushReaction::PushPull)

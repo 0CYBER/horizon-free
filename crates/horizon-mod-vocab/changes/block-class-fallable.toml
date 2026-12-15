@@ -1,0 +1,5 @@
+ids = [
+    "type:BlockClass",
+    "handle:BlockStates::block_class",
+]
+why = "Adds BlockClass::Fallable and BlockStates::block_class(state, class) so mods can query vanilla's block instanceof Fallable from the exported block-behaviour tables (covering FallingBlock, BrushableBlock, PointedDripstoneBlock, and template-inheriting mod blocks) without hardcoding vanilla falling-block ids."
