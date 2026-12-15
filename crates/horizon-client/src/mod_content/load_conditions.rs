@@ -94,7 +94,6 @@ pub(super) fn merge_tag(
             values.push(removal);
         }
     }
-    doc.remove("remove");
     if replaced {
         doc.set("replace", J::Bool(true));
     }
