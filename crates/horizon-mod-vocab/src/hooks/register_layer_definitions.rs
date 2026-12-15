@@ -35,7 +35,14 @@ Draw the tree with `BlockEntityDrawContext::model_part`, using the same draw con
 or block entity submit hook received. There is no separate Host drawing helper. Positions
 are texels, +y down and the front towards -z; convert the mob's frame with scale
 `[1.0, -1.0, -1.0]` then translation `[0.0, -1.501, 0.0]`, as `LivingEntityRenderer` does.
-The sprite is the entity texture ID and the tint is `0xRRGGBB`."#]
+The sprite is the entity texture ID and the tint is `0xRRGGBB`.
+
+A tree drawn every frame can be kept by the game instead: `ClientHost::keep_model(id, &tree)`
+keeps a copy under an id in the mod's namespace and answers a `KeptModel` handle, and
+`BlockEntityDrawContext::kept_model(model, parts, sprite, tint)` draws it as `model_part` draws
+the tree, each `PartOverride` giving one part (by `ModelPart::part_index`) its pose and
+visibility for that draw. A wasm mod then sends a handle and the poses, not the tree as JSON.
+The model lasts through resource reloads until `free_model` or the game's end."#]
     #[hook(
         side = "client",
         contract = "collect",

@@ -220,6 +220,69 @@ Canceling only `render_living_pre` of a player still asks its `render_player_pos
 frame culls gets neither hook. The game asks once a frame whether any mod listens to the four (and
 to `render_worn_equipment`), and with none builds nothing for them.
 
+## Models the game keeps
+
+`draw.model_part(&tree, sprite, tint)` sends the whole tree with each call. A native mod pays
+little for it, but a wasm mod sends the tree as JSON each time: a humanoid's tree is about
+15 KB, and a mob drawn in three texture passes sends it three times a frame. Hand the tree to
+the game once instead, and draw it by its handle with the poses of this frame:
+
+```rust,ignore
+static BODY_TREE: OnceLock<ModelPart> = OnceLock::new();
+static BODY: OnceLock<KeptModel> = OnceLock::new();
+
+fn client_tick_post(&self, host: &mut dyn ClientHost) {
+    if BODY_TREE.get().is_none() {
+        let tree = build_body(); // a MeshDefinition baked, or host.bake_layer(..)
+        let id = Identifier::parse("mymod:guard_body").unwrap();
+        // Keep the source tree whatever keep_model answers, so a refusal (say a tree past
+        // the part limit) still leaves something to draw with model_part below.
+        let _ = BODY_TREE.set(tree.clone());
+        match host.keep_model(&id, &tree) {
+            Ok(model) => { let _ = BODY.set(model); }
+            Err(e) => log::warn!("keep_model refused: {e}"), // draw with model_part then
+        }
+    }
+}
+
+// In the mob's draw:
+if let (Some(model), Some(tree)) = (BODY.get(), BODY_TREE.get()) {
+    let parts = [
+        PartOverride::new(tree.part_index("head").unwrap(), head_pose, true),
+        PartOverride::new(tree.part_index("body/quiver").unwrap(), PartPose::ZERO, has_bow),
+    ];
+    draw.kept_model(*model, &parts, "entity/villager/villager", 0xFFFFFF);
+    draw.kept_model(*model, &parts, "mymod:entity/guard/clothing", 0xFFFFFF);
+} else if let Some(tree) = BODY_TREE.get() {
+    // keep_model refused the tree (or it has not been kept yet): draw the source tree.
+    draw.model_part(tree, "entity/villager/villager", 0xFFFFFF);
+}
+```
+
+- `host.keep_model(id, &tree)` keeps a copy of the tree under `id`, in a namespace of the mod
+  (not `minecraft`). It keeps each part's pose at that moment, `visible`, `skip_draw`, the faces
+  and the children. The same id again replaces the tree and answers the same handle;
+  `host.free_model(id)` frees it, and its handle draws nothing from then on. A handle is never
+  given to another tree. Keep from a hook with a client host, such as `client_tick_post`.
+- `draw.kept_model(model, parts, sprite, tint)` draws exactly what `model_part` draws for the
+  same tree: the same faces, sprite, tint, glint, light and pose. Each `PartOverride`
+  gives one part a pose (as `load_pose` sets it) and whether it shows, for this draw only; a part
+  that does not show hides the parts under it. Parts not listed draw as kept. A part's index is
+  `tree.part_index("body/arm")`: the root is 0, then each part depth first in the order of
+  `children()`, so read it from the same tree you kept.
+- Limits: `KEPT_MODEL_MAX_PARTS` (256) parts and `KEPT_MODEL_MAX_POLYGONS` (8192) faces a tree;
+  `KEPT_MODEL_MOD_MODELS` (256) trees and `KEPT_MODEL_MOD_POLYGONS` (65 536) faces a mod.
+  `keep_model` refuses with `KeptModelError` (`NotOwned`, `TooManyParts`, `TooManyPolygons`,
+  `NotFinite`, `OverBudget`) and keeps nothing; `free_model` with `NotOwned` or `Unknown`. A draw
+  answers false and draws nothing for an unknown handle or sprite, an index not below
+  `model.parts`, more than 256 overrides, or a pose that is not finite. Keeping the same id
+  again replaces the tree under the same handle, so an earlier `KeptModel` can carry a stale
+  part count: draw with the handle the latest `keep_model` answered.
+- Lifetime: until `free_model` or the game's end. A resource reload, a new renderer, and leaving
+  or joining a world keep the model: it holds no texture, and the sprite is looked up by name
+  at each draw.
+- An engine without these calls refuses a wasm mod that imports them, whole, when it loads.
+
 ## A player's or humanoid's parts
 
 `render_living_post` and `render_player_post` get a humanoid's parts as vanilla posed them this frame (`parts`,

@@ -495,6 +495,16 @@ impl BlockEntityDrawContext for GameBlockEntityDrawContext<'_, '_> {
         self.game
             .native_draw_model_part(&mut *self.surface, part, sprite, tint)
     }
+    fn kept_model(
+        &mut self,
+        model: KeptModel,
+        parts: &[PartOverride],
+        sprite: &str,
+        tint: u32,
+    ) -> bool {
+        self.game
+            .native_draw_kept_model(&mut *self.surface, model, parts, sprite, tint)
+    }
     fn fluid_box(
         &mut self,
         stack: &FluidStack,

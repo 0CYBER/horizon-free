@@ -707,6 +707,37 @@ impl ModelPart {
         }
         Some(part)
     }
+    /// How many parts it has, itself and every part under it.
+    pub fn part_count(&self) -> u32 {
+        1 + self
+            .children
+            .iter()
+            .map(|(_, c)| c.part_count())
+            .sum::<u32>()
+    }
+
+    /// The index of the part at `path` (`head/hat`, names joined by `/`; empty is this part) in
+    /// a model the game keeps (`DrawClientHost::keep_model`): this part is 0, then each part
+    /// in depth-first order of [`children`](Self::children), a part before the parts under it.
+    /// A `kept_model` draw names its parts by this index. None when no part has that path.
+    pub fn part_index(&self, path: &str) -> Option<u32> {
+        let mut part = self;
+        let mut index = 0;
+        for name in path.split('/').filter(|name| !name.is_empty()) {
+            index += 1;
+            let mut found = None;
+            for (child_name, child) in &part.children {
+                if child_name == name {
+                    found = Some(child);
+                    break;
+                }
+                index += child.part_count();
+            }
+            part = found?;
+        }
+        Some(index)
+    }
+
     /// Puts it and every part under it back at their initial poses, as
     /// `Model.resetPose` does before each frame's `setupAnim`.
     pub fn reset_all_poses(&mut self) {
@@ -966,5 +997,23 @@ mod tests {
         let mut empty = value;
         empty["parts"] = serde_json::json!([]);
         assert!(serde_json::from_value::<MeshDefinition>(empty).is_err());
+    }
+
+    /// A tree `a(b, c(d))` under the root: indices go depth first, a part before its children.
+    #[test]
+    fn part_indices_go_depth_first_in_child_order() {
+        let leaf = |children| ModelPart::new(Vec::new(), children, PartPose::ZERO);
+        let c = leaf(vec![("d".into(), leaf(Vec::new()))]);
+        let a = leaf(vec![("b".into(), leaf(Vec::new())), ("c".into(), c)]);
+        let root = leaf(vec![("a".into(), a), ("e".into(), leaf(Vec::new()))]);
+        assert_eq!(root.part_index(""), Some(0));
+        assert_eq!(root.part_index("a"), Some(1));
+        assert_eq!(root.part_index("a/b"), Some(2));
+        assert_eq!(root.part_index("a/c"), Some(3));
+        assert_eq!(root.part_index("a/c/d"), Some(4));
+        assert_eq!(root.part_index("e"), Some(5));
+        assert_eq!(root.part_index("a/x"), None);
+        assert_eq!(root.part_index("d"), None);
+        assert_eq!(root.part_count(), 6);
     }
 }

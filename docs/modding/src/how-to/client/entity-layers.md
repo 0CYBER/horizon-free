@@ -42,6 +42,9 @@ the game time and the entity's light. Every entity of a target shares the one la
 per-entity values out of it. A layer has no `Host`; one that needs the world reads it in a hook and
 keeps what it read.
 
+A wasm mod that draws a big tree of its own in each frame can keep it in the game once and draw it
+by handle, with the poses as overrides: see [Models the game keeps](model-drawing.md#models-the-game-keeps).
+
 ## 2. Add it
 
 ```rust,ignore

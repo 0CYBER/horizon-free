@@ -22,6 +22,35 @@ pub trait DrawClientHost {
     #[access(ClientSetup)]
     fn bake_layer(&self, layer: &str) -> Option<ModelPart>;
     /// Side: client.
+    /// The game keeps a copy of `part` (each part's pose at this moment, `visible`, `skip_draw`,
+    /// faces and children) under `id`, owned by the calling mod, and answers a small handle that
+    /// [`BlockEntityDrawContext::kept_model`] draws, with a pose for each part. So a mod sends
+    /// its tree once, not in each draw (on wasm a tree crosses as JSON, many kilobytes). Keeping
+    /// the same id again replaces the tree and answers the same handle. A handle is never given
+    /// to another tree in the session. The model lasts until [`free_model`](Self::free_model) or
+    /// the game's end: a resource reload, a new renderer, and leaving or joining a world keep it
+    /// (it holds no texture; a draw names its sprite).
+    ///
+    /// Refused by name, with nothing kept, as [`KeptModelError`] lists: `NotOwned` for an id
+    /// outside the mod's namespaces, in `minecraft`, or with no mod calling; `TooManyParts`
+    /// past [`KEPT_MODEL_MAX_PARTS`]; `TooManyPolygons` past [`KEPT_MODEL_MAX_POLYGONS`];
+    /// `NotFinite` for a pose or vertex number that is not finite; `OverBudget` past the mod's
+    /// [`KEPT_MODEL_MOD_MODELS`] trees or [`KEPT_MODEL_MOD_POLYGONS`] faces. An engine without
+    /// this call refuses a wasm mod that imports it, whole, when it loads. API @API:model_layers@.
+    #[access(WorldOnly)]
+    fn keep_model(
+        &mut self,
+        id: &Identifier,
+        part: &ModelPart,
+    ) -> Result<KeptModel, KeptModelError>;
+    /// Side: client.
+    /// Frees the calling mod's kept model `id`: draws by its handle draw nothing from now on,
+    /// and the handle never comes back. Refused, with nothing changed: `NotOwned` for an id
+    /// outside the mod's namespaces or another mod's model, `Unknown` for an id that names no
+    /// kept model. API @API:model_layers@.
+    #[access(WorldOnly)]
+    fn free_model(&mut self, id: &Identifier) -> Result<(), KeptModelError>;
+    /// Side: client.
     /// The local player's first-person arm appearance: `(sprite, slim)`.
     /// Pass `sprite` directly to [`BlockEntityDrawContext::model_part`]; use
     /// `minecraft:player_slim#main` when `slim` is true, `minecraft:player#main`
@@ -624,6 +653,24 @@ pub trait BlockEntityDrawContext {
     /// sprite. API @API:model_layers@.
     fn model_part(&mut self, part: &ModelPart, sprite: &str, tint: u32) -> bool {
         unimplemented!("BlockEntityDrawContext::draw_model_part")
+    }
+    /// Draws the kept model `model` (from [`DrawClientHost::keep_model`]) as
+    /// [`model_part`](Self::model_part) draws the same tree: the same faces, sprite, tint,
+    /// glint, light and pose. Each entry of `parts` gives one part, by its index
+    /// ([`ModelPart::part_index`]), a pose (as `load_pose` sets it) and whether it shows, for
+    /// this draw only; the kept tree does not change, and parts not listed draw as kept. A part
+    /// listed twice takes the last entry. False, with nothing drawn, for an unknown or freed
+    /// handle, an unknown sprite, an index not below `model.parts`, more than
+    /// [`KEPT_MODEL_MAX_PARTS`] entries, or a pose number that is not finite.
+    /// API @API:model_layers@.
+    fn kept_model(
+        &mut self,
+        model: KeptModel,
+        parts: &[PartOverride],
+        sprite: &str,
+        tint: u32,
+    ) -> bool {
+        unimplemented!("BlockEntityDrawContext::draw_kept_model")
     }
     /// Draws `stack` as a still fluid filling `bounds` (`[x0, y0, z0, x1, y1, z1]` in blocks
     /// under `draw`'s pose), as a tank's contents: `minecraft:water` or `minecraft:lava` with no

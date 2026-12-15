@@ -1,0 +1,2 @@
+# horizon-mod-wasm-wire-loopback's ignored tests that never run in the daily shards, and who runs them (README.md: `manual`).
+horizon-mod-wasm-wire-loopback kept_models::measure_kept_model_against_model_part_over_the_wire by-hand manual # timing-only measurement of model_part against kept_model over the wire; run with --ignored --nocapture on an idle machine

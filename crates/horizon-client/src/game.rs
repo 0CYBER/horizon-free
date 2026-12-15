@@ -1734,6 +1734,9 @@ struct Game<'a> {
     /// Client mods' dynamic textures (`native_dynamic_textures`): their places in the GUI atlas's
     /// page and their last pixels, kept through resource reloads.
     dynamic_textures: horizon_client::hud::dynamic_textures::DynamicTextures,
+    /// Client mods' kept models (`native_kept_models`): `ModelPart` trees drawn by handle. They
+    /// hold no texture, so they outlive resource reloads, renderers and worlds.
+    kept_models: kept_models::KeptModels,
     name_tag_layouts: names::NameTagLayouts,
     text_displays: std::collections::HashMap<i32, text_displays::RemoteTextDisplay>,
     interactions: std::collections::HashMap<i32, interactions::RemoteInteraction>,
@@ -12264,6 +12267,7 @@ impl<'a> Game<'a> {
             dragon_model: prepared.dragon_model,
             map_patches: Vec::new(),
             dynamic_textures: Default::default(),
+            kept_models: Default::default(),
             name_tag_layouts: Default::default(),
             text_displays: Default::default(),
             interactions: Default::default(),

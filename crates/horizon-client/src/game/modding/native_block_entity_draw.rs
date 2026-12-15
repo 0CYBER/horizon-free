@@ -499,12 +499,12 @@ impl BlockEntityDraw {
         (self.vertices, self.spins)
     }
     /// `PoseStack.pushPose`: `pop` comes back to the pose as it is now.
-    fn push(&mut self) {
+    pub(super) fn push(&mut self) {
         let pose = self.pose();
         self.poses.push(pose);
     }
     /// `PoseStack.popPose`; the block's own pose is never popped.
-    fn pop(&mut self) {
+    pub(super) fn pop(&mut self) {
         if self.poses.len() > 1 {
             self.poses.pop();
         }
@@ -575,7 +575,7 @@ impl BlockEntityDraw {
     pub fn still(&mut self) {
         self.spins.push((self.vertices.len(), None));
     }
-    fn apply(&mut self, m: Mat4) {
+    pub(super) fn apply(&mut self, m: Mat4) {
         if let Some(pose) = self.poses.last_mut() {
             *pose *= m;
         }
@@ -593,7 +593,7 @@ impl BlockEntityDraw {
     /// The vertices from `start` on show the enchanted armour glint when it is on
     /// (`native_draw_set_glint`): `ARMOR_GLINT` at their own texture coordinates, as
     /// `armorCutoutNoCullGlint` draws over a model on its atlas.
-    fn glint_from(&mut self, start: usize) {
+    pub(super) fn glint_from(&mut self, start: usize) {
         if !self.glint {
             return;
         }
@@ -623,7 +623,13 @@ impl BlockEntityDraw {
     }
     /// A quad of `corners` (blocks, under the pose) with unit UVs, shaded as
     /// vanilla's block entity models are (`Lighting`'s two lights), or by none when unlit.
-    fn quad(&mut self, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], sprite: Rect, tint: u32) {
+    pub(super) fn quad(
+        &mut self,
+        corners: [[f32; 3]; 4],
+        uv: [[f32; 2]; 4],
+        sprite: Rect,
+        tint: u32,
+    ) {
         let pose = self.pose();
         let at = corners.map(|c| pose.transform_point3(Vec3::from_array(c)));
         if !super::draw_boundary::quad_allowed(
@@ -1504,7 +1510,12 @@ impl Game<'_> {
 
 /// `ModelPart.render`: `part`'s faces under its own pose
 /// (`translateAndRotate`), then its children under theirs.
-fn draw_model_part(draw: &mut BlockEntityDraw, part: &ModelPart, sprite: Rect, tint: u32) {
+pub(super) fn draw_model_part(
+    draw: &mut BlockEntityDraw,
+    part: &ModelPart,
+    sprite: Rect,
+    tint: u32,
+) {
     if !part.visible || (part.is_empty() && part.children().next().is_none()) {
         return;
     }
