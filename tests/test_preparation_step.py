@@ -102,12 +102,14 @@ class PreparationStepTests(unittest.TestCase):
             self.assertEqual(result.stdout, self.diagnostic("resource-export", 1, "missing-file") + "preparation diagnostic sidecar unavailable\n")
             self.assertEqual(result.stderr, "")
 
+    @unittest.skipUnless(os.name == "posix", "runs POSIX shell scripts/signals")
     def test_signal_and_step_identity(self):
         with tempfile.TemporaryDirectory() as folder:
             result = self.invoke(Path(folder), "import os, signal; os.kill(os.getpid(), signal.SIGTERM)", "preparer-build")
             self.assertEqual(result.returncode, 143)
             self.assertEqual(result.stdout, self.diagnostic("preparer-build", -15, "unclassified"))
 
+    @unittest.skipUnless(os.name == "posix", "runs POSIX shell scripts/signals")
     def test_shell_cleanup_preserves_failure(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -148,6 +150,7 @@ class PreparationStepTests(unittest.TestCase):
             self.assertNotIn('SECRET', again.stdout + again.stderr)
             self.assertTrue((root / 'source/minecraft/26.3/prepared.json').exists())
 
+    @unittest.skipUnless(os.name == "posix", "runs POSIX shell scripts/signals")
     def test_a_given_preparer_is_run_and_cargo_is_not(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -181,6 +184,7 @@ class PreparationStepTests(unittest.TestCase):
             self.assertIn("HORIZON_PREPARE_BINARY is not a program", missing.stdout)
             self.assertFalse((root / "cargo-ran").exists())
 
+    @unittest.skipUnless(os.name == "posix", "runs POSIX shell scripts/signals")
     def test_a_kept_preparation_is_reused_only_unchanged_and_each_job_gets_its_own_copy(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
