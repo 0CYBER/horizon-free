@@ -8,7 +8,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
 };
 use {
     crate::compression::{Compression, invalid},
@@ -25,6 +25,19 @@ const MAX_COMPRESSED: usize = 64 * 1024 * 1024;
 thread_local! {
     /// Decompression storage retained by each region-reading worker.
     static NBT_DECODE_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether `sync_data()` calls are skipped in `RegionFile::sync()`.
+/// Set once at server startup from `ServerProperties.sync_chunk_writes`.
+/// When false, `sync_data()` is skipped: writes occur in order but without
+/// durability guarantees (crash may lose recent chunks without header
+/// corruption). When true or unset, keep current two-sync behaviour.
+static SYNC_CHUNK_WRITES: AtomicBool = AtomicBool::new(true);
+
+/// Set the `sync_chunk_writes` value from server properties.
+/// Must be called once before any `RegionFile::sync()` calls.
+pub fn set_sync_chunk_writes(writes: bool) {
+    SYNC_CHUNK_WRITES.store(writes, Ordering::SeqCst);
 }
 
 /// The most decode buffer a region-reading worker retains between chunks: a
@@ -800,14 +813,21 @@ impl RegionFile {
     /// chunks. Sectors that could not be synced drop the batch
     /// ([`discard_staged`](Self::discard_staged)) rather than being synced
     /// again.
+    ///
+    /// When `sync_chunk_writes` is false, `sync_data()` calls are skipped
+    /// so writes go through the page cache: order is kept but a crash can
+    /// lose recent chunks without corrupting the header's view.
     pub fn sync(&mut self) -> io::Result<()> {
+        let writes = SYNC_CHUNK_WRITES.load(Ordering::SeqCst);
         if !self.header_staged {
-            self.file.sync_data()?;
+            if writes {
+                self.file.sync_data()?;
+            }
             self.sync_folder()?;
             return self.remove_unused_externals();
         }
         if self.sectors_written {
-            if let Err(e) = self.file.sync_data() {
+            if writes && let Err(e) = self.file.sync_data() {
                 // A retried sync could report written pages the kernel
                 // dropped after this failure as on the disk, and the header
                 // would then name sectors that are not there.
@@ -821,7 +841,9 @@ impl RegionFile {
         self.sync_folder()?;
         self.commit_unfinished = Some(Commit::Sync);
         self.write_header()?;
-        self.file.sync_data()?;
+        if writes {
+            self.file.sync_data()?;
+        }
         self.header_written();
         self.remove_unused_externals()
     }

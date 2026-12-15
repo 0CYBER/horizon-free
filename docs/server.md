@@ -26,6 +26,9 @@ The dedicated server is the game itself, run headless:
 - **Network.** Players join through the play-state hub that Open to LAN uses (`crates/horizon-client/src/lan`).
   Status ping, legacy ping, compression, login gate (bans, whitelist, IP bans), operator permission levels,
   the player limit with `bypassesPlayerLimit`, MOTD and `server-icon.png` all follow `server.properties`.
+  `sync-chunk-writes=false` is honoured: region batch commits skip `sync_data` and write through the
+  page cache. `enable-jmx-monitoring`, `use-native-transport` and `text-filtering-config` are parsed
+  for file compatibility and deliberately unhonoured; they name Java-only machinery.
 - **Main loop.** It ticks at 20 TPS on one thread, with chunk generation and lighting on the worker pool.
   Chunks stay loaded around every player (`lan_update_streaming`), or around the spawn while nobody is
   online. It supports `pause-when-empty-seconds`, `player-idle-timeout` and the autosave.
