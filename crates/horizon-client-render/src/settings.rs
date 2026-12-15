@@ -358,6 +358,16 @@ fn put_f(f: &mut OptionsFile, key: &str, v: f32) {
         f.set(key, V::Double(f64::from(v)));
     }
 }
+/// A `Scaled` option's `f32` typed value, snapped to its step in `f64` before
+/// writing: writing the raw `f32` conversion lets the validator's truncation
+/// drop a step whenever the `f32` sits just below the exact decimal
+/// (`0.35f32 * 20` is `6.9999…`, saved back as `0.30`).
+fn put_scaled(f: &mut OptionsFile, key: &str, v: f32, k: f64) {
+    let snapped = (f64::from(v) * k).round() / k;
+    if snapped != f.double(key) {
+        f.set(key, V::Double(snapped));
+    }
+}
 fn put_i(f: &mut OptionsFile, key: &str, v: i32) {
     if v != f.int(key) {
         f.set(key, V::Int(v));
@@ -679,7 +689,7 @@ impl Settings {
         put_name(&mut f, "renderClouds", &self.clouds);
         put_i(&mut f, "cloudRange", self.cloud_range);
         put_i(&mut f, "particles", i32::from(self.particles));
-        put_f(&mut f, "entityDistanceScaling", self.entity_distance);
+        put_scaled(&mut f, "entityDistanceScaling", self.entity_distance, 4.0);
         put_b(&mut f, "entityShadows", self.entity_shadows);
         put_name(
             &mut f,
@@ -704,7 +714,7 @@ impl Settings {
         );
         put_i(&mut f, "mipmapLevels", self.mipmap_levels);
         put_i(&mut f, "weatherRadius", self.weather_radius);
-        put_f(&mut f, "chunkSectionFadeInTime", self.chunk_fade);
+        put_scaled(&mut f, "chunkSectionFadeInTime", self.chunk_fade, 20.0);
         put_b(&mut f, "vignette", self.vignette);
         put_b(&mut f, "showAutosaveIndicator", self.autosave_indicator);
         put_b(&mut f, "cutoutLeaves", self.cutout_leaves);
@@ -764,10 +774,11 @@ impl Settings {
         put_b(&mut f, "reducedDebugInfo", self.reduced_debug_info);
         put_b(&mut f, "highContrast", self.high_contrast);
         put_b(&mut f, "showSubtitles", self.show_subtitles);
-        put_f(
+        put_scaled(
             &mut f,
             "notificationDisplayTime",
             self.notification_display_time,
+            10.0,
         );
         put_name(
             &mut f,
@@ -1394,6 +1405,44 @@ mod tests {
         assert!(s.high_contrast);
         let saved = Settings::parse(&s.serialize());
         assert!(saved.high_contrast);
+    }
+
+    /// A scaled slider's step survives a save: the typed `f32` (`step / k`) must
+    /// be snapped before writing, or the validator's truncation drops a step
+    /// whenever the `f32` sits just below the exact decimal (`0.35f32 * 20` is
+    /// `6.9999…` and used to save back as `0.30`).
+    #[test]
+    fn scaled_slider_steps_survive_a_save() {
+        for step in 0..=40 {
+            let s = Settings {
+                chunk_fade: step as f32 / 20.0,
+                ..Settings::default()
+            };
+            let back = Settings::parse(&s.serialize());
+            assert_eq!(back.chunk_fade, s.chunk_fade, "chunk fade step {step}");
+        }
+        for step in 5..=100 {
+            let s = Settings {
+                notification_display_time: step as f32 / 10.0,
+                ..Settings::default()
+            };
+            let back = Settings::parse(&s.serialize());
+            assert_eq!(
+                back.notification_display_time, s.notification_display_time,
+                "notification step {step}"
+            );
+        }
+        for step in 2..=20 {
+            let s = Settings {
+                entity_distance: step as f32 / 4.0,
+                ..Settings::default()
+            };
+            let back = Settings::parse(&s.serialize());
+            assert_eq!(
+                back.entity_distance, s.entity_distance,
+                "entity step {step}"
+            );
+        }
     }
 
     #[test]
