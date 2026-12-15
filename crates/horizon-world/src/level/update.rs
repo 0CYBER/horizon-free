@@ -520,6 +520,18 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
     }
     /// `Level.destroyBlock(pos, dropResources, null, limit)`.
     pub fn destroy_block(&mut self, pos: BlockPos, drop: bool, limit: i32) -> bool {
+        self.destroy_block_with_entity(pos, drop, false, limit)
+    }
+    /// `Level.destroyBlock(pos, dropResources, entity, limit)`: when `has_entity` is true,
+    /// the `minecraft:block_destroy` game event is emitted with the caller's actor rather
+    /// than sourceless.
+    pub fn destroy_block_with_entity(
+        &mut self,
+        pos: BlockPos,
+        drop: bool,
+        has_entity: bool,
+        limit: i32,
+    ) -> bool {
         let state = self.state(pos);
         if self.b.is_air(state) {
             return false;
@@ -532,8 +544,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let legacy = self.b.legacy_block(fluid);
         let destroyed = self.set_block_limit(pos, legacy, 3, limit);
         if destroyed {
-            // `Context.of(null, state)`: a torch that loses its support blames nobody.
-            self.sourceless(|sim| sim.game_event_state(pos, "minecraft:block_destroy", state));
+            if has_entity {
+                self.game_event_state(pos, "minecraft:block_destroy", state);
+            } else {
+                // `Context.of(null, state)`: a torch that loses its support blames nobody.
+                self.sourceless(|sim| sim.game_event_state(pos, "minecraft:block_destroy", state));
+            }
         }
         destroyed
     }

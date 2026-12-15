@@ -1381,6 +1381,24 @@ pub trait LevelsBackendMut {
         collect: bool,
     ) -> Result<Option<Vec<ItemStack>>, StackWriteError>;
     /// Side: server.
+    /// `level_destroy_block` with `breaker` as the breaking entity
+    /// (`Level.destroyBlock(pos, dropResources, entity)`): when given, `breaker` reaches
+    /// `block_drops` (`breaker_entity`), the enchanted block loot hook (`entity`, the
+    /// roll's `THIS_ENTITY`) and the `minecraft:block_destroy` game event (neighbour
+    /// updates it cascades stay sourceless, as in vanilla). Loot tables themselves see
+    /// `THIS_ENTITY` only as set, never which entity it is. A stale breaker, or one not
+    /// resident in this level, refuses with None and changes nothing.
+    #[access(WorldOnly)]
+    fn level_destroy_block_with_entity(
+        &mut self,
+        level: LevelRef,
+        pos: [i32; 3],
+        drop: bool,
+        breaker: Option<EntityRef>,
+        tool: Option<&ItemStack>,
+        collect: bool,
+    ) -> Result<Option<Vec<ItemStack>>, StackWriteError>;
+    /// Side: server.
     /// `LevelData.setRespawnData(RespawnData.of(..))`, as `/setworldspawn` does: the world spawn
     /// moves to `pos`, facing `yaw` (wrapped to -180..180) and `pitch` (clamped to -90..90), a
     /// player whose own respawn point was the old world spawn follows it, and `spawn_change`

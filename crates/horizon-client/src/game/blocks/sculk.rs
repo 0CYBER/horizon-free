@@ -144,8 +144,9 @@ pub(super) struct SculkState {
     last_health: Option<f32>,
     /// The darkness effect's blend factor, previous and current tick.
     pub darkness: (f32, f32),
-    /// Who causes the block changes being processed (the player's actions).
-    pub actor: Option<Who>,
+    /// Who causes the block changes being processed (the player's actions, or a
+    /// breaking entity a mod named, living or not).
+    pub actor: Option<EventSource>,
     ticks: u32,
     pub tracker_loaded: bool,
     /// Who sets off the shrieker `try_shriek` is trying, whose tracker
@@ -378,7 +379,15 @@ fn dist_sqr(a: [i32; 3], b: (i32, i32, i32)) -> i64 {
 impl Game<'_> {
     /// Run `f` with the player as the cause of the block changes it makes.
     pub(super) fn with_player_actor<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        let prior = self.sculk.actor.replace(Who::Player);
+        self.with_sculk_actor(Some(Who::Player.into()), f)
+    }
+    /// Run `f` with `actor` as the cause of the block changes it makes.
+    pub(super) fn with_sculk_actor<T>(
+        &mut self,
+        actor: Option<EventSource>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let prior = std::mem::replace(&mut self.sculk.actor, actor);
         let out = f(self);
         self.sculk.actor = prior;
         out
@@ -498,9 +507,10 @@ impl Game<'_> {
             map.insert("warden_spawn_tracker".into(), tag);
         }
     }
-    /// Who is causing the block changes being processed.
+    /// Who is causing the block changes being processed, when it is a living
+    /// actor (a non-living cause has no `Who`).
     pub(super) fn sculk_actor(&self) -> Option<Who> {
-        self.sculk.actor
+        self.sculk.actor.and_then(EventSource::actor)
     }
 
     // ---- setup and the block entity index ----
@@ -1103,8 +1113,21 @@ impl Game<'_> {
         state: Option<BlockStateId>,
         sourceless: bool,
     ) {
-        let who = if sourceless { None } else { self.sculk.actor };
-        self.post_block_game_event(event, [pos.x, pos.y, pos.z], who, state);
+        let source = if sourceless { None } else { self.sculk.actor };
+        match source {
+            // A non-living cause (an item or projectile a mod named as breaker)
+            // keeps its full entity source, as `post_contextual_game_event` posts it.
+            Some(EventSource::Entity(id)) => {
+                let ctx = self.entity_event_context(id, state);
+                self.post_game_event(event, center((pos.x, pos.y, pos.z)), ctx);
+            }
+            living => self.post_block_game_event(
+                event,
+                [pos.x, pos.y, pos.z],
+                living.and_then(EventSource::actor),
+                state,
+            ),
+        }
     }
 
     fn occluded(&self, origin: [f64; 3], dest: [f64; 3]) -> bool {

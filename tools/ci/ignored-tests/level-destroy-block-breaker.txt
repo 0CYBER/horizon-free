@@ -1,0 +1,2 @@
+# LevelRef::destroy_block breaker attribution tests need prepared resources.
+horizon-client game::native_entity_refs::tests::destroy_block_passes_breaker_to_loot_and_game_event lib daily resources

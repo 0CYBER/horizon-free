@@ -1702,6 +1702,19 @@ impl Behaviours {
         self.sim(level, ticks)
             .destroy_block(pos, drop, flags::UPDATE_LIMIT)
     }
+    /// `Level.destroyBlock(pos, dropResources, entity)`: [`Self::destroy_block`]
+    /// with an optional breaking entity attributed on the `minecraft:block_destroy` game event.
+    pub fn destroy_block_with_entity<L: LevelAccess + ?Sized>(
+        &self,
+        level: &mut L,
+        ticks: &mut Ticks,
+        pos: BlockPos,
+        drop: bool,
+        has_entity: bool,
+    ) -> bool {
+        self.sim(level, ticks)
+            .destroy_block_with_entity(pos, drop, has_entity, flags::UPDATE_LIMIT)
+    }
     /// `Block.dropResources(state, level, pos)`: the loot of `state` at `pos`, with what the
     /// block entity there copies into it, as `destroy_block` drops it (nothing under
     /// `doTileDrops` false), without touching the block.
