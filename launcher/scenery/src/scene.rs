@@ -1304,20 +1304,32 @@ impl Backdrop {
         blur: f64,
         fast: bool,
     ) -> Backdrop {
-        let blurred = |sigma: f64| -> Vec<[f32; 3]> {
-            let texels = if fast {
+        let float_blur = if blur <= 0. { 0. } else { blur + 24. };
+        let (glass, float) = if fast {
+            let blurred = |sigma: f64| -> Vec<[f32; 3]> {
                 box_blur_rgb(base, w, h, sigma / px)
-            } else {
-                gaussian_blur_rgb(base, w, h, sigma / px)
+                    .into_iter()
+                    .map(|c| c.map(|v| v as f32))
+                    .collect()
             };
-            texels.into_iter().map(|c| c.map(|v| v as f32)).collect()
+            (blurred(blur), blurred(float_blur))
+        } else {
+            // One scratch pair serves both blurs and is dropped on return: the passes write
+            // the same sums as the f64 buffers they replace (the last pass casts each
+            // finished sum to f32 exactly as storing then converting it did), so the texels
+            // are unchanged.
+            let mut scratch: Vec<[f64; 3]> = Vec::new();
+            let mut kernel: Vec<f64> = Vec::new();
+            let glass = gaussian_blur_f32(base, w, h, blur / px, &mut scratch, &mut kernel);
+            let float = gaussian_blur_f32(base, w, h, float_blur / px, &mut scratch, &mut kernel);
+            (glass, float)
         };
         Backdrop {
             w,
             h,
             px,
-            glass: blurred(blur),
-            float: blurred(if blur <= 0. { 0. } else { blur + 24. }),
+            glass,
+            float,
             tint: None,
             sharp: blur <= 0.,
         }
@@ -1397,39 +1409,53 @@ fn tinted_u32(c: u32, tint: Option<u32>) -> u32 {
 }
 
 /// A Gaussian blur of standard deviation `sigma` texels, its edges held (CSS blurs a backdrop
-/// with its edge pixels repeated).
-fn gaussian_blur_rgb(src: &[[f64; 3]], w: usize, h: usize, sigma: f64) -> Vec<[f64; 3]> {
+/// with its edge pixels repeated), written straight to f32 texels. `horiz` is the horizontal
+/// pass's scratch (its length set here, its capacity kept for the caller's next blur) and
+/// `kernel` the weights' scratch, filled in the same order as a fresh kernel was.
+fn gaussian_blur_f32(
+    src: &[[f64; 3]],
+    w: usize,
+    h: usize,
+    sigma: f64,
+    horiz: &mut Vec<[f64; 3]>,
+    kernel: &mut Vec<f64>,
+) -> Vec<[f32; 3]> {
     if sigma <= 0. {
-        return src.to_vec();
+        return src.iter().map(|c| c.map(|v| v as f32)).collect();
     }
     let radius = (sigma * 3.).ceil() as i64;
-    let kernel: Vec<f64> = (-radius..=radius)
-        .map(|i| (-(i * i) as f64 / (2. * sigma * sigma)).exp())
-        .collect();
+    kernel.clear();
+    kernel.extend((-radius..=radius).map(|i| (-(i * i) as f64 / (2. * sigma * sigma)).exp()));
     let sum: f64 = kernel.iter().sum();
-    let pass = |src: &[[f64; 3]], horizontal: bool| -> Vec<[f64; 3]> {
-        let mut out = vec![[0.; 3]; w * h];
-        for y in 0..h {
-            for x in 0..w {
-                let mut acc = [0.; 3];
-                for (k, wgt) in kernel.iter().enumerate() {
-                    let d = k as i64 - radius;
-                    let (sx, sy) = if horizontal {
-                        ((x as i64 + d).clamp(0, w as i64 - 1) as usize, y)
-                    } else {
-                        (x, (y as i64 + d).clamp(0, h as i64 - 1) as usize)
-                    };
-                    let c = src[sy * w + sx];
-                    for i in 0..3 {
-                        acc[i] += c[i] * wgt;
-                    }
+    horiz.resize(w * h, [0.; 3]);
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0.; 3];
+            for (k, wgt) in kernel.iter().enumerate() {
+                let sx = (x as i64 + k as i64 - radius).clamp(0, w as i64 - 1) as usize;
+                let c = src[y * w + sx];
+                for i in 0..3 {
+                    acc[i] += c[i] * wgt;
                 }
-                out[y * w + x] = acc.map(|v| v / sum);
             }
+            horiz[y * w + x] = acc.map(|v| v / sum);
         }
-        out
-    };
-    pass(&pass(src, true), false)
+    }
+    let mut out = vec![[0f32; 3]; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let mut acc = [0.; 3];
+            for (k, wgt) in kernel.iter().enumerate() {
+                let sy = (y as i64 + k as i64 - radius).clamp(0, h as i64 - 1) as usize;
+                let c = horiz[sy * w + x];
+                for i in 0..3 {
+                    acc[i] += c[i] * wgt;
+                }
+            }
+            out[y * w + x] = acc.map(|v| (v / sum) as f32);
+        }
+    }
+    out
 }
 
 /// A Gaussian blur of standard deviation `sigma` texels, as three box blurs (their widths add
