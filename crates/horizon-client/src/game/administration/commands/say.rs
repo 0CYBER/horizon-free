@@ -25,6 +25,12 @@ impl Game<'_> {
             ("emote_command", "chat.type.emote")
         };
         let line = Text::translate(key, &[name.clone(), message.clone()]);
+        let hidden = if self.lan.is_some() {
+            let sender = self.source_chat_sender();
+            self.chat_hidden_from(sender, &name.plain(), &message.plain())
+        } else {
+            Vec::new()
+        };
         if let Some(host) = &self.lan {
             use horizon_client::lan::data::component_nbt;
             host.hub.broadcast_source_chat(
@@ -32,6 +38,7 @@ impl Game<'_> {
                 component_nbt(&name.component()),
                 component_nbt(&message.component()),
                 captured_for,
+                &hidden,
             );
         }
         if self.lan.is_some() && self.is_dedicated_server() {
@@ -42,9 +49,22 @@ impl Game<'_> {
         }
         if self.lan.is_some() && self.chat_capture.is_some() {
             // The broadcast skipped the acting player: their copy goes with
-            // the captured output. Without one (the console), the broadcast
-            // reached everyone and the console logged it above.
+            // the captured output, unless `chat_recipient` hid the line from
+            // them. Without one (the console), the broadcast reached everyone
+            // and the console logged it above.
+            let acting_hidden = self
+                .lan_acting_uuid
+                .is_some_and(|uuid| hidden.contains(&uuid))
+                || captured_for.is_some_and(|conn| {
+                    self.lan.as_ref().is_some_and(|host| {
+                        host.hub
+                            .guests
+                            .iter()
+                            .any(|g| g.conn == conn && hidden.contains(&g.uuid))
+                    })
+                });
             if captured_for.is_some()
+                && !acting_hidden
                 && let Some(capture) = self.chat_capture.as_mut()
             {
                 capture.push(line);

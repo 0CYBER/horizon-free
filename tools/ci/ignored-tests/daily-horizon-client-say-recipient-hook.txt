@@ -1,0 +1,2 @@
+horizon-client game::native_chat_recipients_tests::non_player_say_and_me_ask_recipient_hook_with_nil_sender lib daily resources
+horizon-client game::native_chat_recipients_tests::captured_say_hidden_from_the_acting_guest_is_not_replayed_to_them lib daily resources

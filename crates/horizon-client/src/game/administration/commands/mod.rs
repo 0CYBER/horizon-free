@@ -4365,6 +4365,32 @@ impl Game<'_> {
         ));
         Ok(count as i32)
     }
+    /// The player UUID for `chat_recipient` on a command source's broadcast:
+    /// the executing player's UUID when the source is a player (guest or host),
+    /// or `0` (nil) when the source is not a player (console, command block, function).
+    fn source_chat_sender(&mut self) -> u128 {
+        match self.command_source {
+            Some(source) => match source.entity {
+                Some(Target::Guest(conn)) => {
+                    self.command_guest(conn).map_or(0, |guest| guest.uuid)
+                }
+                Some(Target::Player) => self.acting_chat_sender(),
+                _ => 0,
+            },
+            None => self.acting_chat_sender(),
+        }
+    }
+
+    fn acting_chat_sender(&mut self) -> u128 {
+        if let Some(uuid) = self.lan_acting_uuid {
+            uuid
+        } else if self.player.is_some() {
+            horizon_client::lan::playerdata::ints_uuid(self.level.ensure_player_uuid())
+        } else {
+            0
+        }
+    }
+
     /// `SayCommand.register`: resolve the source name and broadcast unsigned announcements.
     /// `/me` and `/msg` go through it too; `say.rs` has the lines they send.
     fn cmd_say(&mut self, id: &str, ctx: &Context) -> R<i32> {

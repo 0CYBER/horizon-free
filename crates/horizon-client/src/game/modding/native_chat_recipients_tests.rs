@@ -198,3 +198,97 @@ fn say_and_me_are_asked_per_receiver_and_a_whisper_is_not() {
         });
     });
 }
+
+/// `/say` and `/me` from a non-player source (console, command block) ask `chat_recipient` with
+/// sender `0` and skip any guest the hook hides while still delivering to the rest.
+#[test]
+#[ignore = "daily"]
+fn non_player_say_and_me_ask_recipient_hook_with_nil_sender() {
+    let asked = Asked::default();
+    let mods = vec![mod_api::ModEntry::new(
+        "ignorer",
+        Box::new(Ignorer(asked.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let (first, second) = two_guests(game);
+            lines(&first);
+            lines(&second);
+            game.build_registries();
+            let outer = game.command_source.replace(game.server_source());
+            assert!(game.as_console(|g| g.run_command("say a secret")));
+            assert_eq!(lines(&first), 1, "unhidden guest still receives /say");
+            assert_eq!(lines(&second), 0, "hidden guest receives nothing");
+            assert_eq!(
+                std::mem::take(&mut *asked.lock().unwrap()),
+                [
+                    (0, "Server".to_owned(), "a secret".to_owned(), 12),
+                    (0, "Server".to_owned(), "a secret".to_owned(), 13),
+                ],
+                "non-player /say asks with nil sender 0"
+            );
+            assert!(game.as_console(|g| g.run_command("me a secret")));
+            assert_eq!(lines(&first), 1, "unhidden guest still receives /me");
+            assert_eq!(lines(&second), 0, "hidden guest receives nothing");
+            assert_eq!(
+                std::mem::take(&mut *asked.lock().unwrap()),
+                [
+                    (0, "Server".to_owned(), "a secret".to_owned(), 12),
+                    (0, "Server".to_owned(), "a secret".to_owned(), 13),
+                ],
+                "non-player /me asks with nil sender 0"
+            );
+            assert!(game.as_console(|g| g.run_command("say hello")));
+            assert_eq!(lines(&first), 1);
+            assert_eq!(lines(&second), 1, "unhidden line reaches both guests");
+            game.command_source = outer;
+        });
+    });
+}
+
+/// A captured announcement (a guest running a function containing `/say`) is
+/// guest 13's only copy, so hiding it from 13 must suppress the capture too;
+/// an unhidden line still arrives with the captured output.
+#[test]
+#[ignore = "daily"]
+fn captured_say_hidden_from_the_acting_guest_is_not_replayed_to_them() {
+    let asked = Asked::default();
+    let mods = vec![mod_api::ModEntry::new(
+        "ignorer",
+        Box::new(Ignorer(asked.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_game(|game| {
+            let (first, second) = two_guests(game);
+            lines(&first);
+            lines(&second);
+            game.build_registries();
+            let outer = game.command_source.replace(game.server_source());
+            game.lan_acting = Some(13);
+            game.lan_acting_uuid = Some(13);
+            game.chat_capture = Some(Vec::new());
+            assert!(game.as_console(|g| g.run_command("say a secret")));
+            assert_eq!(lines(&first), 1, "unhidden guest still receives /say");
+            assert_eq!(lines(&second), 0, "hidden guest receives nothing");
+            assert_eq!(
+                game.chat_capture.take().unwrap().len(),
+                0,
+                "the captured copy is not replayed to the hidden acting guest"
+            );
+            game.chat_capture = Some(Vec::new());
+            assert!(game.as_console(|g| g.run_command("say hello")));
+            assert_eq!(lines(&first), 1);
+            assert_eq!(lines(&second), 0, "the acting guest is skipped by the broadcast");
+            assert_eq!(
+                game.chat_capture.take().unwrap().len(),
+                1,
+                "an unhidden line still arrives with the captured output"
+            );
+            game.lan_acting = None;
+            game.lan_acting_uuid = None;
+            game.command_source = outer;
+        });
+    });
+}
