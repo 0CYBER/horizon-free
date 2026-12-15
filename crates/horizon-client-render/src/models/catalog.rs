@@ -28,21 +28,24 @@ use std::{
     sync::OnceLock,
 };
 
-/// `prepareQuadShape`: the quad's bounds, whether it is partial (smaller than
-/// the block face) and whether it is cubic (flush with the block boundary, or
-/// flat on a full collision shape). A function of the quad's positions and the
-/// block's `isCollisionShapeFullBlock` only, so it is baked per face, once for
-/// each.
+/// The geometry-only part of `prepareQuadShape`, shared by every block state
+/// that uses this face, regardless of its collision shape.
 #[derive(Clone, Copy)]
 pub struct QuadShape {
     /// The quad's bounds by face index (`mesher::lighting`'s `SizeInfo`
     /// order: down, up, north, south, west, east), and `1.0 - the bound`.
     pub bounds: [f32; 12],
     pub partial: bool,
-    pub cubic: bool,
+    /// Only this decision depends on `isCollisionShapeFullBlock`.
+    cubic: [bool; 2],
 }
 impl QuadShape {
-    pub fn new(positions: &[[f32; 3]; 4], face: Direction, full: bool) -> Self {
+    /// An inset plane also samples the neighbour on a full collision shape.
+    pub fn cubic(&self, full: bool) -> bool {
+        self.cubic[usize::from(full)]
+    }
+
+    pub fn new(positions: &[[f32; 3]; 4], face: Direction) -> Self {
         // `SizeInfo` indices into the face shape.
         const DOWN: usize = 0;
         const UP: usize = 1;
@@ -72,18 +75,19 @@ impl QuadShape {
         let (lo, hi) = (1.0e-4f32, 0.9999f32);
         let partial =
             |a: usize, b: usize| min[a] >= lo || min[b] >= lo || max[a] <= hi || max[b] <= hi;
-        let (partial, cubic) = match face {
-            Direction::Down => (partial(0, 2), min[1] == max[1] && (min[1] < lo || full)),
-            Direction::Up => (partial(0, 2), min[1] == max[1] && (max[1] > hi || full)),
-            Direction::North => (partial(0, 1), min[2] == max[2] && (min[2] < lo || full)),
-            Direction::South => (partial(0, 1), min[2] == max[2] && (max[2] > hi || full)),
-            Direction::West => (partial(1, 2), min[0] == max[0] && (min[0] < lo || full)),
-            Direction::East => (partial(1, 2), min[0] == max[0] && (max[0] > hi || full)),
+        let (partial, axis, at_boundary) = match face {
+            Direction::Down => (partial(0, 2), 1, min[1] < lo),
+            Direction::Up => (partial(0, 2), 1, max[1] > hi),
+            Direction::North => (partial(0, 1), 2, min[2] < lo),
+            Direction::South => (partial(0, 1), 2, max[2] > hi),
+            Direction::West => (partial(1, 2), 0, min[0] < lo),
+            Direction::East => (partial(1, 2), 0, max[0] > hi),
         };
+        let flat = min[axis] == max[axis];
         QuadShape {
             bounds,
             partial,
-            cubic,
+            cubic: [flat && at_boundary, flat],
         }
     }
 }
@@ -98,9 +102,7 @@ pub struct BakedFace {
     /// The Fusion connecting texture rule its sprite joins by ([`crate::fusion`]), plus one:
     /// two bytes, within the padding every face already has.
     pub fusion: Option<std::num::NonZeroU16>,
-    /// `prepareQuadShape` of the quad, indexed by the block's `full` flag: the
-    /// mesher would otherwise recompute it for every face of every block.
-    pub shapes: [QuadShape; 2],
+    pub shape: QuadShape,
     /// The quad's own UVs in `TerrainVertex` fixed point, which the mesh
     /// otherwise recomputes for every face of every block.
     pub uv_fixed: [[u16; 2]; 4],
@@ -113,7 +115,7 @@ impl BakedFace {
         translucent: bool,
         fusion: Option<std::num::NonZeroU16>,
     ) -> Self {
-        let shapes = [false, true].map(|full| QuadShape::new(&quad.positions, quad.facing, full));
+        let shape = QuadShape::new(&quad.positions, quad.facing);
         let uv_fixed = crate::mesher::baked_uv(quad.uv);
         Self {
             quad,
@@ -121,7 +123,7 @@ impl BakedFace {
             opaque,
             translucent,
             fusion,
-            shapes,
+            shape,
             uv_fixed,
         }
     }

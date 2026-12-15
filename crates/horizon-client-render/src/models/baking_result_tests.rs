@@ -308,6 +308,9 @@ fn check_draw_model(render: &RenderAssets, state: BlockStateId, height: f32, spr
         [[4096, 4096], [4096, 12288], [20480, 12288], [20480, 4096]]
     );
     assert_eq!(q.cull, None);
+    // Moving the east face inward changes where non-full blocks take light.
+    assert!(!face.shape.cubic(false));
+    assert!(face.shape.cubic(true));
     assert_eq!(q.tint_index, 2);
     assert_eq!(face.layer, render.sprite_layers[sprite]);
 }

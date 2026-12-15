@@ -91,7 +91,7 @@ PlayerModel.setupAnim	port	crates/horizon-client/src/mobs/anim.rs::setup	the hat
 PlayerModel.translateToHand	port	crates/horizon-client/src/mobs/render.rs::hand_base	gap: minor: slim-arm 0.5 pixel hand offset not applied
 BlockModelLighter.prepareQuadAmbientOcclusion	port	crates/horizon-client-render/src/mesher/lighting.rs::ambient_occlusion	per-vertex AO brightness and smooth light from the corner samples
 BlockModelLighter.prepareQuadFlat	port	crates/horizon-client-render/src/mesher/lighting.rs::flat_shaped	light only; the directional colour is applied in Mesher::face
-BlockModelLighter.prepareQuadShape	port	crates/horizon-client-render/src/mesher/lighting.rs::shape	face bounds, partial and cubic flags
+BlockModelLighter.prepareQuadShape	port	crates/horizon-client-render/src/models/catalog.rs::QuadShape::new	face bounds, partial and cubic flags
 BlockModelLighter.getDirectionalBrightness	port	crates/horizon-client-render/src/mesher/lighting.rs::cardinal	face shade; the shade direction override is read in Mesher::face
 BlockModelLighter.Cache.getLightCoords	port	crates/horizon-client-render/src/mesher/lighting.rs::coords	packed light for a position
 BlockModelLighter.Cache.getShadeBrightness	port	crates/horizon-client-render/src/mesher.rs::MeshTables::new	shade per block state (Info.shade), not cached per position

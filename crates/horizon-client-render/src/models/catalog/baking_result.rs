@@ -164,7 +164,7 @@ impl BakedModelsAccess for Candidate<'_> {
             if quad.positions != positions {
                 quad.positions = positions;
                 quad.facing = facing;
-                face.shapes = [false, true].map(|full| QuadShape::new(&positions, facing, full));
+                face.shape = QuadShape::new(&positions, facing);
             }
             if quad.uv != uvs {
                 quad.uv = uvs;
