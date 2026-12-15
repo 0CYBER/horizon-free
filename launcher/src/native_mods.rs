@@ -3042,7 +3042,7 @@ pub fn build_then<R>(
 }
 
 /// The release or Nightly `instance` plays now (the one a native build of it started from).
-fn playing(instance: &Instance) -> String {
+pub fn playing(instance: &Instance) -> String {
     let Ok(version) = instance.resolve_version(None) else {
         return String::new();
     };

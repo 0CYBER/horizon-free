@@ -442,6 +442,12 @@ impl Launcher {
                     if let (Err(e), false) = (result, cancelled || no_consent) {
                         if let native_mods::Failed::Worlds(stake) = &e {
                             self.keep_stop(stake);
+                            // Build and play stopped on the worlds choice: keep the
+                            // launch intent for the backup-and-rebuild continuation,
+                            // which runs the same build again (#24311).
+                            if wanted.is_some() {
+                                self.play_after_build = wanted.clone();
+                            }
                         }
                         if let native_mods::Failed::Mods { left, .. } = &e {
                             self.native_failed_mods = left.iter().map(|l| l.id.clone()).collect();
