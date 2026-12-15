@@ -1274,6 +1274,14 @@ impl Game<'_> {
                 return Err(ActionRefused::OutOfReach);
             }
         }
+        // `handleAttack`, next: a main hand with a `PIERCING_WEAPON` ends
+        // the attack here, before the invalid-target disconnect in
+        // `guest_attack_stops` — a spear only jabs, through the Stab
+        // player action (`guest_jab`), so a raw Attack packet naming a
+        // mob, a player or a fireball lands nothing.
+        if self.as_guest_at(gi, conn, |g| g.holds_piercing_weapon()) == Ok(true) {
+            return Ok(false);
+        }
         if self.guest_attack_stops(gi, id) {
             return Ok(false);
         }

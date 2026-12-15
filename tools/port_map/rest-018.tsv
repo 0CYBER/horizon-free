@@ -45,7 +45,7 @@ ServerGamePacketListenerImpl.isChatMessageIllegal	port	crates/horizon-client/src
 ServerGamePacketListenerImpl.getSignedMessage	port	crates/horizon-client/src/lan/hub/chat.rs::Hub::handle_chat	the body is unpacked in handle_chat
 ServerGamePacketListenerImpl.detectRateSpam	port	crates/horizon-client/src/game/network/lan_chat.rs::Game::detect_rate_spam	20 per chat message or command against the chat and command thresholds, and a guest over one that is not an operator is kicked with disconnect.spam
 ServerGamePacketListenerImpl.switchToConfig	skip:other		the host never starts a configuration phase mid-play
-ServerGamePacketListenerImpl.handleAttack	port	crates/horizon-client/src/game/network/lan_actions/interaction.rs::Game::guest_attack	gap: minor: no kick for attacking an item, XP orb, self or a non-attackable arrow; the piercing-weapon skip is not in this fn
+ServerGamePacketListenerImpl.handleAttack	port	crates/horizon-client/src/game/network/lan_actions/interaction.rs::Game::guest_attack	border, range and the piercing-weapon skip here; the invalid-target disconnect in guest_attack_stops
 ServerGamePacketListenerImpl.handleSpectatorAction	port	crates/horizon-client/src/game/network/lan_camera.rs::Game::guest_spectator_action	a spectator's camera target is taken from SPECTATOR_ACTION
 ServerGamePacketListenerImpl.sendGameRuleValues	port	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	ClientCommand action 2 arm: the game rule list for ops
 ServerGamePacketListenerImpl.addGameRuleValue	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	the value list is built in the same arm
