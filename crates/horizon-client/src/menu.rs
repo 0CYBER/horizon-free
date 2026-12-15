@@ -5045,6 +5045,7 @@ pub(crate) mod tests {
             // The take waits for the mods, and the click moved the result.
             let craft = menu.anvil_craft.take().expect("the take is deferred");
             assert_eq!(craft.output, before.2.clone().unwrap());
+            assert_eq!(craft.xp_cost, 3);
             assert_eq!(menu.slot(2), None);
             assert_eq!(menu.data[0], 3);
             menu.anvil_craft = Some(craft);
@@ -5063,6 +5064,66 @@ pub(crate) mod tests {
             assert!((0..36).all(|i| menu.player_item(i).is_none()));
             assert!(menu.anvil_craft.is_none() && menu.dropped.is_empty());
         }
+    }
+
+    /// Taking an anvil result with `anvil_hook` enabled captures the menu's
+    /// experience level cost before `anvil_take` clears `data[0]`, so both
+    /// `anvil_craft_pre` and `anvil_craft_post` see the same pre-take `xp_cost`.
+    #[test]
+    fn an_anvil_craft_captures_xp_cost_before_take_clears_it() {
+        let root = std::env::temp_dir().join(format!("horizon-anvil-cost-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("data/minecraft/recipe")).unwrap();
+        let items = Items::for_tests(Default::default());
+        let recipes = Recipes::load(
+            &root,
+            &items,
+            &PackOverlay::NONE,
+            &crate::test_resources::server_load(),
+        )
+        .unwrap();
+        let brewing = Brewing::load(&root, &items, &PackOverlay::NONE);
+        let _ = std::fs::remove_dir_all(&root);
+        let (banners, station_recipes) = (Banners::default(), Default::default());
+        let (enchantments, names) = (Default::default(), Default::default());
+        let env = &Env {
+            crafting_remainder: None,
+            player: None,
+            player_entity_id: None,
+            loop_context: &crate::test_resources::loop_context(LoopSide::Server),
+            items: &items,
+            recipes: &recipes,
+            brewing: &brewing,
+            banners: &banners,
+            station_recipes: &station_recipes,
+            stonecutting: None,
+            enchantments: &enchantments,
+            names: &names,
+            trade: None,
+            maps: None,
+            limited_crafting: false,
+            can_equip: None,
+            known_recipes: None,
+            slot_rules: None,
+            item_names: None,
+        };
+        let mut menu = Menu::new(Kind::Anvil);
+        menu.creative = false;
+        menu.levels = 20;
+        menu.anvil_hook = true;
+        menu.set_slot(env, 0, stack("iron_sword", 1));
+        menu.set_slot(env, 1, stack("iron_ingot", 2));
+        menu.set_slot(env, 2, stack("iron_sword", 1));
+        menu.data[0] = 7;
+
+        menu.click(env, 2, 0, Input::Pickup).unwrap();
+        let craft = menu.anvil_craft.take().expect("the take is deferred");
+        assert_eq!(craft.xp_cost, 7);
+        assert_eq!(menu.data[0], 7);
+
+        menu.anvil_take(env);
+        assert_eq!(menu.data[0], 0);
+        assert_eq!(menu.level_change, -7);
+        assert_eq!(craft.xp_cost, 7);
     }
 
     /// A mod menu type: three slots, then a result (slot 3).

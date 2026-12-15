@@ -681,6 +681,7 @@ impl TryIntoApi for horizon_client::menu::AnvilCraft {
             left: self.left.try_into_api()?,
             right: self.right.try_into_api()?,
             output: self.output.try_into_api()?,
+            xp_cost: self.xp_cost,
         })
     }
 }
@@ -692,6 +693,7 @@ impl TryIntoEngine for mod_api::item::menu::AnvilCraft {
             left: self.left.try_into_engine(items)?,
             right: self.right.try_into_engine(items)?,
             output: self.output.try_into_engine(items)?,
+            xp_cost: self.xp_cost,
         })
     }
 }

@@ -1,0 +1,2 @@
+ids = ["type:item::menu::AnvilCraft", "type:item::menu::AnvilCraft.xp_cost", "method:Hooks::anvil_craft_pre", "method:Hooks::anvil_craft_post"]
+why = "Adds xp_cost: i32 to AnvilCraft so both anvil_craft_pre and anvil_craft_post receive the anvil menu's experience level cost captured before the take, letting a cancelling pre listener charge the right number of levels itself. Existing wasm mods using anvil_craft_pre or anvil_craft_post must rebuild against the new wire layout."

@@ -285,8 +285,10 @@ pub struct GrindstoneTake {
     pub new_top: Option<ItemStack>,
     pub new_bottom: Option<ItemStack>,
 }
-/// An anvil craft as `AnvilCraftEvent` reports it: the inputs and the result
-/// taken, before the crafting changed anything.
+/// An anvil craft as `AnvilCraftEvent` reports it: the inputs, the result
+/// taken, and the menu's experience level cost (`xp_cost`), captured before
+/// the take changes anything and shared identically by `anvil_craft_pre` and
+/// `anvil_craft_post`.
 #[derive(Clone, Debug, PartialEq)]
 // exhaustive: the game builds it with a literal; mods only read it
 #[derive(horizon_mod_api_macros::Wire)]
@@ -294,6 +296,9 @@ pub struct AnvilCraft {
     pub left: Option<ItemStack>,
     pub right: Option<ItemStack>,
     pub output: ItemStack,
+    /// The anvil menu's experience level cost (`AnvilMenu.getCost()`) captured
+    /// before the take clears it.
+    pub xp_cost: i32,
 }
 
 /// One of a menu's own (non-player) containers: the key a `menu_slot_rules` ask names its slot's
