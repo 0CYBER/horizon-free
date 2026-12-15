@@ -1,5 +1,5 @@
-//! The client ticks of one frame (`Minecraft.runTick`'s tick loop), after the frame has handled
-//! what the server sent (`update_world`).
+//! The client ticks of one frame (`Minecraft.runTick`'s tick loop). Finish
+//! packet processing before each tick, including catch-up ticks.
 use super::*;
 
 impl Game<'_> {
@@ -14,6 +14,7 @@ impl Game<'_> {
     ) -> Result<()> {
         for _ in 0..steps {
             let started = Instant::now();
+            self.poll_before_client_tick()?;
             horizon_client::social::set_presence_status(self.presence_status());
             horizon_client::social::tick();
             // Minecraft.tick: every client tick, paused or not, in menus too.

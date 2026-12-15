@@ -42,6 +42,10 @@ impl Game<'_> {
         let mut error = None;
         while Instant::now() < deadline {
             self.update_world();
+            let tick = Instant::now() >= next;
+            if tick {
+                self.poll_before_client_tick()?;
+            }
             if self.remote.is_none() {
                 error = Some(match self.title.as_ref().map(|t| &t.mode) {
                     Some(horizon_client::title::Mode::Multiplayer(
@@ -51,7 +55,7 @@ impl Game<'_> {
                 });
                 break;
             }
-            if Instant::now() >= next {
+            if tick {
                 next += Duration::from_millis(50);
                 self.tick()?;
                 // Gui.tick: ChatListener.tick, which the frame runs in play.

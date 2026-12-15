@@ -90,19 +90,30 @@ impl Game<'_> {
         Ok(())
     }
 
-    /// Process what the network thread received (once per frame, like the
-    /// client's packet processor), in order. Chunk packets get
-    /// `CHUNK_PACKETS_PER_FRAME`: once a frame has spent it, the events from
-    /// the next chunk packet on wait for the next frame, unless they have
-    /// already waited `BACKLOG_LIMIT`. A chunk packet still decoding holds
-    /// back what follows it.
+    /// Between ticks, insert ready columns within the frame budget. Even
+    /// while paused the oldest packets make progress after `BACKLOG_LIMIT`.
     pub(super) fn poll_remote_body(&mut self) -> Result<()> {
+        self.poll_remote_turn(Ingress::Frame)
+    }
+
+    /// `Minecraft.runTick`: process scheduled packets before the client tick.
+    /// Live export already ran its own turn through the server's fence.
+    pub(in crate::game) fn poll_before_client_tick(&mut self) -> Result<()> {
+        if self.remote.is_some() && self.export.is_none() {
+            self.poll_remote_turn(Ingress::Tick)?;
+        }
+        Ok(())
+    }
+
+    /// `PacketProcessor.processQueuedPackets`: drain in FIFO order, then
+    /// publish the resulting collision and render changes together.
+    fn poll_remote_turn(&mut self, phase: Ingress) -> Result<()> {
         // The account fetch may land while any screen is up (Options returns
         // from the HUD draw before `settle_title_toasts` runs): its chat
         // restriction must be in force before the first packet below shows,
         // whatever the active screen. Idempotent, like the title's own poll.
         crate::title::apply_fetched_account_properties();
-        let polled = self.poll_remote_events();
+        let polled = self.poll_remote_events(phase);
         // The block events and block changes of a piston clock start and end
         // thousands of moves at once: the collision view and the renderer
         // take them all in one sync, before the tick or frame reads them.

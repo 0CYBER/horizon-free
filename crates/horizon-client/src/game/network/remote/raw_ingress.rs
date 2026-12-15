@@ -109,7 +109,11 @@ impl Game<'_> {
         horizon_client::last_server::offer(self.title.as_mut(), plan);
         Ok(())
     }
-    pub(super) fn poll_remote_events(&mut self) -> Result<()> {
+    /// `PacketProcessor.ListenerAndPacket.handle`: dispatch each event to
+    /// the current connection, disconnecting on a handler error. Take one
+    /// receiving turn so releasing credit or waiting for a decode cannot
+    /// extend this batch with new arrivals.
+    pub(super) fn poll_remote_events(&mut self, phase: Ingress) -> Result<()> {
         let gate = self.export_ingress();
         let Some(r) = self.remote.as_mut() else {
             return Ok(());
@@ -144,7 +148,7 @@ impl Game<'_> {
                     let ready = self
                         .remote
                         .as_ref()
-                        .map_or(0, |r| r.decoder.ready_run(chunk_count));
+                        .map_or(0, |r| r.decoder.ready_run(chunk_count, phase));
                     if ready < chunk_count {
                         events.push_front((Received::Bundle(parts, credit), queued_at));
                         break;
@@ -180,8 +184,8 @@ impl Game<'_> {
                 self.forget_remote_columns(&mut forgotten, true)
             });
             forgotten_credits.clear();
-            let chunk = matches!(item, Received::Chunk(_, _));
-            if chunk
+            let budgeted = phase == Ingress::Frame && matches!(item, Received::Chunk(_, _));
+            if budgeted
                 && !in_bundle
                 && chunks >= CHUNK_PACKETS_PER_FRAME
                 && !backlog_item_overdue(queued_at, Instant::now())
@@ -196,21 +200,19 @@ impl Game<'_> {
                 }
                 continue;
             }
-            let started = chunk.then(Instant::now);
+            let started = budgeted.then(Instant::now);
             let (event, _credit) = match item {
                 Received::Event(event, credit) => (event, credit),
                 Received::Chunk(format, credit) => {
-                    // A column still decoding waits for the next frame, with
-                    // what came after it, overdue or not.
-                    let Some(next) = self.remote.as_ref().map(|r| r.decoder.next()) else {
+                    let Some(next) = self.remote.as_ref().map(|r| r.decoder.next(phase)) else {
                         break;
                     };
                     let (packet, column) = match next {
                         Next::Ready(decoded) => decoded,
                         Next::Decoding => {
                             debug_assert!(
-                                !in_bundle,
-                                "a bundle was released before all its chunks could decode"
+                                phase == Ingress::Frame && !in_bundle,
+                                "a tick or bundle cannot pass an unfinished column"
                             );
                             events.push_front((Received::Chunk(format, credit), queued_at));
                             break;
@@ -449,7 +451,6 @@ impl Game<'_> {
                     unreachable!("bundles are not transported inside bundles")
                 }
             }
-            chunks += started.map_or(Duration::ZERO, |t| t.elapsed());
             if self.remote.is_none() {
                 break;
             }

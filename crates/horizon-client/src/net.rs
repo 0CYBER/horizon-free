@@ -678,6 +678,11 @@ impl Session {
             .ok_or(SendPacketError::NotConnected)?;
         writer.prepare_packet(encoded.data)
     }
+    /// Publish clientbound events into a fixture session without a socket.
+    #[cfg(feature = "test-payload-probe")]
+    pub fn ingress_for_test(&self) -> ingress::Producer<Event> {
+        self.payload_events.clone()
+    }
     /// The frozen receiving turn, retaining every input credit through its actor.
     #[horizon_mod_api_macros::replaceable]
     pub fn poll(&self) -> Vec<ingress::OwnedReceipt<Event>> {
