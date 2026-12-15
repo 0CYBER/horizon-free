@@ -307,6 +307,24 @@ fn render_worn_equipment(&self, _: &dyn ClientHost, event: &mut RenderWornEquipm
 It is a hook of its own rather than a field of `RenderLivingPreEvent` so that wasm mods built
 before it keep loading.
 
+## Unlit drawing
+
+`BlockEntityDrawContext::unlit(true)` makes what is drawn next full bright with no directional
+shading, until `unlit(false)` or the end of the draw (each draw starts with it off). It is vanilla's
+`eyes` render type (`RenderTypes.eyes`: a spider's or an enderman's eyes) and NeoForge's unlit render
+types: every face shows its texture times its tint, whichever way it faces and however dark it is
+around it. It covers `quad`, `cube`, `block`, `model`, `model_part` and `item`, lit at full light
+(15 block, 15 sky, through the lightmap) whatever `set_light` says. Text keeps its own `glowing`;
+terrain models and fluids are unchanged. A model drawn unlit is drawn on the CPU, not as a prepared
+copy. It works alike in block entities, entity renderers and entity layers, which all draw through
+this context:
+
+```rust,ignore
+draw.unlit(true);
+draw.model_part(&self.eyes, "mymod:entity/golem_eyes", 0xFFFFFF);
+draw.unlit(false);
+```
+
 ## Text and animation in block entities
 
 `BlockEntityDrawContext::text` draws a component under the current pose in font pixels,

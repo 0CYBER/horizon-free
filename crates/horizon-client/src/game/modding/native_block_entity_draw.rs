@@ -236,6 +236,8 @@ pub struct BlockEntityDraw {
     records: Vec<PreparedRecord>,
     /// What is drawn shows the enchanted armour glint (`native_draw_set_glint`).
     glint: bool,
+    /// What is drawn is full bright with no directional shading (`native_draw_unlit`).
+    unlit: bool,
     /// In an entity layer's draw: the step from its first pose to vanilla's model frame of the
     /// entity (`native_draw_model_frame`). None in every other draw.
     model_frame: Option<Mat4>,
@@ -380,6 +382,7 @@ impl BlockEntityDraw {
             prepared: false,
             records: Vec::new(),
             glint: false,
+            unlit: false,
             model_frame: None,
         }
     }
@@ -417,9 +420,9 @@ impl BlockEntityDraw {
     }
 
     /// Record a prepared copy at the current vertex, unless this draw is CPU-only, spinning or
-    /// glinting (the glint is the CPU vertices' own).
+    /// glinting or unlit (both are the CPU vertices' own).
     fn defer_model(&mut self, slot: u32, generation: u64, tint: u32) -> bool {
-        if !self.prepared || self.spinning() || self.glint {
+        if !self.prepared || self.spinning() || self.glint || self.unlit {
             return false;
         }
         self.records.push(PreparedRecord {
@@ -599,8 +602,27 @@ impl BlockEntityDraw {
             v.glint_uv = v.uv;
         }
     }
+    /// The vertices from `start` on are full bright with no directional shading when unlit is on
+    /// (`native_draw_unlit`), as vanilla's `eyes` render type draws (`EMISSIVE`,
+    /// `NO_CARDINAL_LIGHTING`): full light, and a normal the shader shades by is dropped, so the
+    /// colour is the tint alone. A face's back-culling mark stays: a baked one (a small `w`) as
+    /// it is, and a shaded culled face (`SHADED_CULL_W`: the decorated pot, the bat) becomes the
+    /// baked `CULL_BACK`, which culls without shading.
+    fn unlit_from(&mut self, start: usize) {
+        if !self.unlit {
+            return;
+        }
+        for v in self.vertices.iter_mut().skip(start) {
+            v.light = horizon_client::mobs::render::FULL_BRIGHT;
+            if v.normal[3] == horizon_client::mesher::SHADED_CULL_W {
+                v.normal = horizon_client::mesher::CULL_BACK;
+            } else if v.normal[3].unsigned_abs() >= 64 {
+                v.normal = [0; 4];
+            }
+        }
+    }
     /// A quad of `corners` (blocks, under the pose) with unit UVs, shaded as
-    /// vanilla's block entity models are (`Lighting`'s two lights).
+    /// vanilla's block entity models are (`Lighting`'s two lights), or by none when unlit.
     fn quad(&mut self, corners: [[f32; 3]; 4], uv: [[f32; 2]; 4], sprite: Rect, tint: u32) {
         let pose = self.pose();
         let at = corners.map(|c| pose.transform_point3(Vec3::from_array(c)));
@@ -621,7 +643,14 @@ impl BlockEntityDraw {
         // A turning part is lit where it turns to (`place_turning` turns the
         // normal, the shader lights it, as `draw_block`'s faces are lit);
         // a part standing still keeps its light in its colour.
-        let (color, normal) = if self.spinning() {
+        let light = if self.unlit {
+            horizon_client::mobs::render::FULL_BRIGHT
+        } else {
+            self.light
+        };
+        let (color, normal) = if self.unlit {
+            (shaded(tint, 1.0), [0; 4])
+        } else if self.spinning() {
             let n = (normal * 127.0).round();
             (shaded(tint, 1.0), [n.x as i8, n.y as i8, n.z as i8, 127])
         } else {
@@ -636,7 +665,7 @@ impl BlockEntityDraw {
                 ],
                 layer: 0,
                 color,
-                light: self.light,
+                light,
                 normal,
                 glint_uv: [0.0, 0.0],
             });
@@ -859,6 +888,7 @@ impl Game<'_> {
             ),
             records: Vec::new(),
             glint: false,
+            unlit: false,
             model_frame: None,
         };
         let now = self.world.game_time;
@@ -934,6 +964,7 @@ impl Game<'_> {
             draw.spins.clear();
             draw.records.clear();
             draw.glint = false;
+            draw.unlit = false;
             self.api_block_entity_submit(pos, block, id, entity, &mut draw);
             self.finish_prepared_draw(&mut draw, corner, camera);
             // The turning parts, from the start of this block's vertices.
@@ -1095,6 +1126,15 @@ impl Game<'_> {
     pub(super) fn native_draw_set_glint(&self, draw: &mut BlockEntityDraw, glint: bool) {
         draw.glint = glint;
     }
+    /// What is drawn next is full bright with no directional shading while `on`, until
+    /// `native_draw_unlit(false)` or the end of the draw: vanilla's `RenderTypes.eyes`
+    /// (`EMISSIVE`, `NO_CARDINAL_LIGHTING`: every face the texture times the tint) and
+    /// NeoForge's unlit render types. Quads, boxes, blocks, models, model parts and items, lit
+    /// at full light (15 block, 15 sky) whatever `native_draw_light` says; text keeps its own
+    /// `glowing`, and terrain models and fluids are unchanged.
+    pub(super) fn native_draw_unlit(&self, draw: &mut BlockEntityDraw, on: bool) {
+        draw.unlit = on;
+    }
     /// In an entity layer's draw, multiplies the current pose by the step to vanilla's model
     /// frame of the entity (`LivingEntityRenderer`'s pose for the model and its layers): true.
     /// False, with the pose unchanged, in a draw that has no such step.
@@ -1127,6 +1167,7 @@ impl Game<'_> {
             tint,
         );
         draw.glint_from(start);
+        draw.unlit_from(start);
         true
     }
 
@@ -1249,6 +1290,7 @@ impl Game<'_> {
             }
         }
         draw.glint_from(start);
+        draw.unlit_from(start);
         all
     }
 
@@ -1300,6 +1342,7 @@ impl Game<'_> {
             );
         }
         draw.glint_from(start);
+        draw.unlit_from(start);
         true
     }
 
@@ -1346,6 +1389,7 @@ impl Game<'_> {
         );
         super::minecarts::scale_tint_alpha(&mut draw.vertices[start..], faces, tint);
         draw.glint_from(start);
+        draw.unlit_from(start);
         Ok(())
     }
 
@@ -1374,6 +1418,7 @@ impl Game<'_> {
         let start = draw.vertices.len();
         draw_model_part(draw, part, rect, tint);
         draw.glint_from(start);
+        draw.unlit_from(start);
         true
     }
 
@@ -1429,7 +1474,12 @@ impl Game<'_> {
             return false;
         }
         let pose = draw.pose();
-        self.submit_item_world(&item, pose, draw.light, &mut draw.vertices);
+        if draw.unlit {
+            let full = horizon_client::mobs::render::FULL_BRIGHT;
+            self.submit_item_unlit(&item, pose, full, &mut draw.vertices);
+        } else {
+            self.submit_item_world(&item, pose, draw.light, &mut draw.vertices);
+        }
         true
     }
 
@@ -1511,6 +1561,7 @@ mod tests {
             prepared: false,
             records: Vec::new(),
             glint: false,
+            unlit: false,
             model_frame: None,
         }
     }
@@ -1627,6 +1678,93 @@ mod tests {
             !draw.defer_model(0, 1, u32::MAX),
             "a glinting one is drawn on the CPU"
         );
+    }
+
+    /// `unlit` draws a quad as vanilla's `eyes` render type does: in a dark spot (light 0) and
+    /// facing sideways, it is its tint at full light (15 block, 15 sky) with no normal for the
+    /// shader to shade by, where the same quad lit is shaded below its tint and keeps the dark
+    /// light; turned off again, the next quad is lit as before.
+    #[test]
+    fn an_unlit_quad_is_its_tint_at_full_light_whichever_way_it_faces() {
+        let mut draw = draw();
+        draw.light = 0;
+        // Facing +x: neither of the level's two lights reaches it at full strength.
+        let east = [
+            [1.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+        ];
+        let tint = 0x40_80_C0;
+        // The tint as an opaque ABGR vertex colour at brightness 1.
+        let full = 0xFF_C0_80_40;
+        draw.quad(east, [[0.0; 2]; 4], sprite(), tint);
+        draw.unlit = true;
+        draw.quad(east, [[0.0; 2]; 4], sprite(), tint);
+        draw.unlit = false;
+        draw.quad(east, [[0.0; 2]; 4], sprite(), tint);
+        let (lit, rest) = draw.vertices.split_at(4);
+        let (unlit, after) = rest.split_at(4);
+        for v in lit.iter().chain(after) {
+            assert_ne!(v.color, full, "a lit side face is shaded below its tint");
+            assert_eq!(v.light, 0);
+        }
+        for v in unlit {
+            assert_eq!(v.color, full);
+            assert_eq!(v.light, 0xF0F0, "15 block light, 15 sky light");
+            assert_eq!(v.normal, [0; 4], "nothing for the shader to shade by");
+        }
+    }
+
+    /// What `block`, `model` and special-renderer geometry draw carries a normal the shader
+    /// shades by (`w = 127`) over an unshaded colour; drawn unlit, that normal is dropped and
+    /// the light is full, while a face's back-culling mark (`w = 1`) stays and what was drawn
+    /// before is untouched. An unlit model is drawn on the CPU, as the prepared copies are lit.
+    #[test]
+    fn unlit_drops_shader_shading_from_models_and_keeps_them_on_the_cpu() {
+        let mut draw = draw();
+        let vertex = |normal: [i8; 4]| Vertex {
+            pos: [0.0; 3],
+            uv: [0.0; 2],
+            layer: 0,
+            color: u32::MAX,
+            light: 0x0030_0050,
+            normal,
+            glint_uv: [0.0, 0.0],
+        };
+        draw.vertices.push(vertex([0, 127, 0, 127]));
+        draw.unlit = true;
+        draw.vertices.push(vertex([0, 127, 0, 127]));
+        draw.vertices.push(vertex([127, 0, 0, -127]));
+        draw.vertices.push(vertex([0, 0, 0, 1]));
+        draw.vertices.push(vertex([127, 0, 0, -126]));
+        draw.unlit_from(1);
+        let before = draw.vertices[0];
+        assert!(
+            before.normal == [0, 127, 0, 127] && before.light == 0x0030_0050,
+            "drawn before"
+        );
+        let unlit = |v: &Vertex, normal: [i8; 4]| {
+            v.normal == normal && v.light == 0xF0F0 && v.color == u32::MAX
+        };
+        assert!(unlit(&draw.vertices[1], [0; 4]));
+        assert!(unlit(&draw.vertices[2], [0; 4]));
+        assert!(
+            unlit(&draw.vertices[3], [0, 0, 0, 1]),
+            "the cull mark stays"
+        );
+        assert!(
+            unlit(&draw.vertices[4], [0, 0, 0, 1]),
+            "a shaded culled face keeps its culling, unshaded"
+        );
+
+        draw.prepared = true;
+        assert!(
+            !draw.defer_model(0, 1, u32::MAX),
+            "an unlit model is drawn on the CPU"
+        );
+        draw.unlit = false;
+        assert!(draw.defer_model(0, 1, u32::MAX), "a lit one is prepared");
     }
 
     #[test]
@@ -3273,6 +3411,48 @@ mod tests {
         for plain in ["stone", "oak_planks", "piston_head", "air", "furnace"] {
             assert!(!has_special_model(plain), "{plain} should not be special");
         }
+    }
+
+    /// `item` drawn unlit is the item's own colours at full light: no face shaded by the level's
+    /// lights (a lit block item's side faces are), whatever light the draw has.
+    #[test]
+    #[ignore = "daily"]
+    fn an_unlit_item_is_unshaded_at_full_light() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            game.gui.atlas = horizon_client::hud::HudAtlas::build(
+                &horizon_assets::resource_source::ResourceSource::directory(
+                    game.options.resources.to_path_buf(),
+                ),
+            )
+            .unwrap();
+            let stack = ItemStack::new("minecraft:white_concrete", 1);
+            let drawn = |unlit: bool| {
+                let mut surface = draw();
+                surface.light = 0;
+                game.native_draw_unlit(&mut surface, unlit);
+                assert!(game.native_draw_item(
+                    &mut surface,
+                    &stack,
+                    DisplayContext::Ground,
+                    None,
+                    0
+                ));
+                surface.vertices
+            };
+            let lit = drawn(false);
+            assert!(!lit.is_empty());
+            assert!(lit.iter().all(|v| v.light == 0));
+            assert!(
+                lit.iter().any(|v| v.color != u32::MAX),
+                "a lit cube's side faces are shaded"
+            );
+            let unlit = drawn(true);
+            assert_eq!(unlit.len(), lit.len());
+            for v in &unlit {
+                assert_eq!(v.color, u32::MAX, "white, opaque, unshaded");
+                assert_eq!(v.light, 0xF0F0);
+            }
+        });
     }
 
     #[test]

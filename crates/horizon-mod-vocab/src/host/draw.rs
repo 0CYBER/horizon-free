@@ -455,6 +455,16 @@ pub trait BlockEntityDrawContext {
     fn set_glint(&mut self, glint: bool) {
         unimplemented!("BlockEntityDrawContext::draw_set_glint")
     }
+    /// What is drawn next is full bright with no directional shading while `on`, until
+    /// `unlit(false)` or the end of the draw: vanilla's `eyes` render type (`RenderTypes.eyes`,
+    /// the look of a spider's or an enderman's eyes: every face the texture times the tint,
+    /// whatever way it faces and however dark it is around it) and NeoForge's unlit render
+    /// types. It covers quads, boxes, blocks, models, model parts and items, lit at full light
+    /// (15 block, 15 sky) whatever `set_light` says; text keeps its own `glowing`, and terrain
+    /// models and fluids are unchanged. Off when a draw starts.
+    fn unlit(&mut self, on: bool) {
+        unimplemented!("BlockEntityDrawContext::draw_unlit")
+    }
     /// In an entity layer (`EntityRenderLayer::submit`), moves what is drawn next into vanilla's
     /// model frame of the entity: the pose `LivingEntityRenderer` draws the model and its layers
     /// in, after the bed offset, the entity's scale, `setupRotations` (lying in a bed, the swim
