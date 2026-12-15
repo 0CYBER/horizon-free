@@ -396,6 +396,52 @@ impl Game<'_> {
         self.server_trips.iter().any(|t| t.conn == conn)
     }
 
+    /// Moves any in-flight `server_trips` belonging to `conns` from this game into `dest`:
+    /// called when players move from the server thread into a region (`place_in_set`,
+    /// `new_region_for`, initial region split) or between regions (`carve_into`), so a
+    /// portal, respawn, gateway or command-hold trip finishes where the player now lives
+    /// instead of being dropped by the sender's `arrive_server_trips`.
+    pub(super) fn lend_server_trips(&mut self, dest: &mut Game<'_>, conns: &[u32]) {
+        if self.server_trips.is_empty() || conns.is_empty() {
+            return;
+        }
+        let mut kept = Vec::with_capacity(self.server_trips.len());
+        for trip in self.server_trips.drain(..) {
+            if conns.contains(&trip.conn) {
+                dest.server_trips.push(trip);
+            } else {
+                kept.push(trip);
+            }
+        }
+        self.server_trips = kept;
+    }
+
+    /// The 5x5 arrival areas of in-flight trips into the level in place, for region topology
+    /// to keep claimed until those trips land.
+    pub(super) fn server_trip_anchors(&self) -> Vec<((i32, i32), i32)> {
+        self.server_trips
+            .iter()
+            .filter(|t| t.dim == self.dim)
+            .map(|t| {
+                (
+                    (
+                        (t.target.x.floor() as i32) >> 4,
+                        (t.target.z.floor() as i32) >> 4,
+                    ),
+                    2,
+                )
+            })
+            .collect()
+    }
+
+    /// Whether a trip into `dim` still expects a vehicle parked in its source level on the
+    /// server thread (`arrive_vehicle`): an initial split waits for it to land first.
+    pub(super) fn has_parked_vehicle_trip(&self, dim: Dim) -> bool {
+        self.server_trips
+            .iter()
+            .any(|t| t.dim == dim && t.vehicle.is_some())
+    }
+
     /// Whether a vehicle waits in `dim` for its rider to arrive elsewhere:
     /// that level stays open until it has moved.
     pub(super) fn vehicle_waits_in(&self, dim: Dim) -> bool {
@@ -1326,6 +1372,7 @@ impl Game<'_> {
                 }
             }
         });
+        self.server_trips.retain(|t| !t.is(conn));
         self.server_trips.push(Trip {
             conn,
             dim: target,
@@ -1496,6 +1543,19 @@ impl Game<'_> {
         // default of its own.
         let s = super::end::fallback_spawn(self.spawn, self.level.world_spawn);
         let at = [s.x, s.y, s.z];
+        // A resident region handing the player off to another level (or another region of the
+        // Overworld) loses the guest in `run_level_teleports` below; carry the world-spawn
+        // search on the guest (`AfterArrival::WorldSpawnTrip`) so the game that ends up holding
+        // them runs it instead of stranding a trip here.
+        let in_region = self.regions.link.is_some();
+        if in_region
+            && let Some(host) = self.lan.as_mut()
+            && let Some(i) = host.hub.guests.iter().position(|g| g.conn == conn)
+        {
+            host.hub.guests.update(i, |g| {
+                g.after_arrival = Some(horizon_client::lan::guest::AfterArrival::WorldSpawnTrip);
+            });
+        }
         self.level_teleports.push(LevelTeleport {
             conn,
             dim: Dim::Overworld,
@@ -1506,7 +1566,15 @@ impl Game<'_> {
             hurt: None,
         });
         self.run_level_teleports();
-        self.world_spawn_trip(conn, Some(missing));
+        if !in_region || self.lan.as_ref().is_some_and(|h| h.hub.guest(conn).is_some()) {
+            if in_region
+                && let Some(host) = self.lan.as_mut()
+                && let Some(i) = host.hub.guests.iter().position(|g| g.conn == conn)
+            {
+                host.hub.guests.update(i, |g| g.after_arrival = None);
+            }
+            self.world_spawn_trip(conn, Some(missing));
+        }
     }
 
     /// `TheEndGatewayBlockEntity.getPortalPosition` and the teleport within

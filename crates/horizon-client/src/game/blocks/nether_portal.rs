@@ -2459,6 +2459,11 @@ impl Game<'_> {
         self.portals.dirty = true;
     }
 
+    /// Whether any entity portal arrivals are still waiting to land in this game.
+    pub(super) fn has_portal_arrivals(&self) -> bool {
+        !self.portals.arrivals.is_empty()
+    }
+
     /// How many arrivals wait for the level in place.
     pub(super) fn arrivals_waiting_here(&self) -> usize {
         self.portals
@@ -2475,14 +2480,21 @@ impl Game<'_> {
             && self.regions.crossing.arrivals_stuck > super::region_entities::ARRIVAL_STUCK_TICKS
     }
 
-    /// Whether this is a region's game and chunk `chunk` is not its own ground.
+    /// Whether chunk `chunk` belongs to another game of this level (not this region's ground, or
+    /// owned by a resident region when this is the server's game): this game's streamer will never
+    /// load or light it.
     pub(super) fn region_lacks_chunk(&self, chunk: (i32, i32)) -> bool {
-        self.regions.link.as_ref().is_some_and(|l| {
-            l.shared
+        if let Some(l) = self.regions.link.as_ref() {
+            return l
+                .shared
                 .map
                 .owner_of_chunk(chunk)
-                .is_none_or(|o| o.id != l.id)
-        })
+                .is_none_or(|o| o.id != l.id);
+        }
+        self.regions
+            .resident
+            .get(&self.dim)
+            .is_some_and(|set| !set.shared.server_owns(chunk))
     }
 
     /// Mob `id` on its way through a Nether portal into the level in place, its exit near `approximate`

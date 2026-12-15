@@ -43,6 +43,8 @@ struct Seen {
     /// How many times it was shown the death screen, and was sent a respawn.
     deaths: u32,
     respawns: u32,
+    /// How many times the server sent `LEVEL_CHUNKS_LOAD_START` (game event 13), closing the loading screen.
+    load_starts: u32,
     /// The private messages it was sent (`/msg`), as `ClientboundDisguisedChatPacket` text.
     whispers: Vec<String>,
     /// The scores it was sent: holder, objective, value, in order.
@@ -184,6 +186,7 @@ impl Bot {
                         s.lock().unwrap().teams.push((p.name, p.method, p.players))
                     }
                     C::ChangeDifficulty(p) => s.lock().unwrap().difficulty = Some(p.difficulty),
+                    C::GameEvent(g) if g.event == 13 => s.lock().unwrap().load_starts += 1,
                     C::PlayerCombatKill(_) => s.lock().unwrap().deaths += 1,
                     C::PlayerPosition(p) => {
                         s.lock().unwrap().position = Some(p.position);
@@ -380,7 +383,7 @@ fn find(game: &mut Game<'_>, name: &str) -> Option<Held> {
 }
 
 fn takes_moves(g: &horizon_client::lan::guest::Guest) -> bool {
-    g.client_loaded() && !g.landing && g.awaiting_teleport.is_none()
+    g.client_loaded() && !g.landing && !g.tp_held && g.awaiting_teleport.is_none()
 }
 
 /// How many resident regions the Overworld has.
@@ -3232,6 +3235,9 @@ mod block_entities;
 
 #[path = "region_teleport_tests/region_pearls.rs"]
 mod region_pearls;
+
+#[path = "region_teleport_tests/portals.rs"]
+mod portals;
 
 #[path = "incoming_tests/region_players_tests.rs"]
 mod region_players_tests;

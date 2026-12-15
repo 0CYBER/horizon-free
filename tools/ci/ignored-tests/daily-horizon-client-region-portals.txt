@@ -1,0 +1,4 @@
+horizon-client game::region_landing_tests::server_trips_survive_region_split_and_merge lib daily resources
+horizon-client game::region_landing_tests::a_region_with_pending_portal_arrivals_or_trips_is_not_spent lib daily resources
+horizon-client game::region_teleport_tests::portals::nether_portals_complete_into_resident_nether_regions_for_existing_and_new_areas_and_mobs lib daily resources
+horizon-client game::region_teleport_tests::portals::end_portal_builds_obsidian_platform_and_lands_player_in_resident_end lib daily resources

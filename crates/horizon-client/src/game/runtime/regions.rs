@@ -521,6 +521,7 @@ impl Spares {
         game.regions.saves = super::region_saves::SaveRounds::default();
         game.regions.abandoned = None;
         game.regions.entities_before_save = None;
+        game.server_trips.clear();
         self.lock().push(game);
     }
     fn len(&self) -> usize {
@@ -898,8 +899,9 @@ const SHRINK_SLACK: usize = 24;
 /// Region games kept ready for a region to split off into.
 const SPARE_GAMES: usize = 1;
 
-/// Whether region game `w` has nothing left to tick: no player, no chunk, no entity, no held or
-/// waiting crossing parcels, and its streamer has nothing in flight (the unloaded chunks are written).
+/// Whether region game `w` has nothing left to tick: no player, no chunk, no entity, no pending
+/// portal arrivals or player trips, no held or waiting crossing parcels, and its streamer has
+/// nothing in flight (the unloaded chunks are written).
 pub(super) fn region_is_spent(w: &Game<'_>) -> bool {
     let has_queued_parcels = w
         .regions
@@ -911,6 +913,8 @@ pub(super) fn region_is_spent(w: &Game<'_>) -> bool {
         .is_none_or(|h| h.hub.guests.iter().all(|g| !h.hub.here(g)))
         && w.world.chunks.is_empty()
         && w.entity_count() == 0
+        && !w.has_portal_arrivals()
+        && w.server_trips.is_empty()
         && !w.regions.crossing.has_parcels()
         && !has_queued_parcels
         && !w.streaming.busy()
@@ -1457,8 +1461,9 @@ impl Game<'_> {
         }
         // A player a command or a native mod just sent to another level waits for the server's hand to move them
         // (`run_level_teleports`, later in this tick): lent to a region now, they would not be found and the
-        // teleport would be lost. The level is split again once it has run.
-        if !self.level_teleports.is_empty() {
+        // teleport would be lost. The same for a portal trip whose vehicle waits in a parked level on this
+        // thread (`arrive_vehicle`). The level is split again once they have run.
+        if !self.level_teleports.is_empty() || self.has_parked_vehicle_trip(dim) {
             return Ok(());
         }
         let Some(host) = self.lan.as_ref() else {
@@ -1605,6 +1610,12 @@ impl Game<'_> {
             }
             w.lan = Some(shell);
             w.bind_lan_residents();
+            self.lend_server_trips(&mut w, &conns);
+            for (_, parcel) in self
+                .take_arrivals_by(|d, c| (d == dim && regions.of_chunk(c) == Some(k)).then_some(()))
+            {
+                w.give_arrivals(parcel);
+            }
             laps.lap("hub");
             // The region claims its sections in the level's map: from here on it owns them.
             let id = self.regions.ids.fetch_add(1, Ordering::Relaxed) + 1;
@@ -2039,7 +2050,12 @@ impl Game<'_> {
             // Its waiting pearls are its host shell's, not the level's: they go back to the game
             // that owns their chunk (here, this one) before the shell rides into the spares.
             self.take_waiting_pearls_back(&mut w);
-            // Defence in depth: absorb any remaining crossing/save state before recycling the game.
+            // Defence in depth: absorb any remaining portal arrivals, trips and crossing/save
+            // state before recycling the game.
+            for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
+                self.give_arrivals(parcel);
+            }
+            self.server_trips.append(&mut w.server_trips);
             self.regions.crossing.absorb(&mut w.regions.crossing);
             self.regions.saves.absorb(&mut w.regions.saves, false);
             self.adopt_parcels_for_landing();
@@ -2399,6 +2415,9 @@ impl Game<'_> {
             }
             for slot in &mut set.games {
                 if let Some(w) = slot.game.as_deref_mut() {
+                    for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
+                        self.give_arrivals(parcel);
+                    }
                     w.stop_region();
                 }
                 slot.stopped = true;
@@ -2668,8 +2687,13 @@ impl Game<'_> {
             count += 1;
         }
         seen = seen.wrapping_add(count.rotate_left(32));
-        // The raids and the fight it holds keep their areas whole (game/runtime/region_level_data.rs).
-        let anchors = self.level_anchors();
+        // The raids and the fight it holds keep their areas whole (game/runtime/region_level_data.rs),
+        // along with any portal tickets, spawn-search chunks, and in-flight trip targets so portal
+        // exit searches and landings can claim and load the sections they wait on.
+        let mut anchors = self.level_anchors();
+        anchors.extend(self.portal_ticket_areas());
+        anchors.extend(self.spawn_wait.iter().map(|&c| (c, 1)));
+        anchors.extend(self.server_trip_anchors());
         for &((x, z), r) in &anchors {
             seen = seen.wrapping_add(mix(x, z).rotate_left(23) ^ u64::from(r as u32));
         }
@@ -2937,6 +2961,12 @@ impl Game<'_> {
         self.lan = Some(host);
         dest.bind_lan_residents();
         self.bind_lan_residents();
+        self.lend_server_trips(&mut dest, &conns);
+        for (_, parcel) in self
+            .take_arrivals_by(|d, c| (d == dim && layout.of_chunk(c).is_some()).then_some(()))
+        {
+            dest.give_arrivals(parcel);
+        }
         for (&section, &kind) in &area {
             if !link.shared.map.hand(link.id, id, section, kind) {
                 link.shared.map.claim(id, section, kind);
@@ -2958,7 +2988,7 @@ impl Game<'_> {
     /// Region game `b`, merged into this one: everything it holds (its part of the level, its entities, its
     /// players and what is kept for them) and its sections. The existing take-back primitive does it, with this
     /// game as the one that takes: nothing passes through the server's game.
-    fn absorb_region(&mut self, b: &mut Game<'_>) {
+    pub(super) fn absorb_region(&mut self, b: &mut Game<'_>) {
         let chunks = chunks_of(b);
         let drawn = self.take_region_back(b, &chunks);
         self.rand_sequences.absorb(drawn);
