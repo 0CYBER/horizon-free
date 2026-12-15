@@ -179,7 +179,7 @@ pub trait BeehiveExt: Sized {
 }
 impl BeehiveExt for Beehive {
     fn full(&self) -> bool {
-        self.bees.len() == MAX_OCCUPANTS
+        self.bees.len() == crate::gameplay_knobs::hive_occupant_limit(MAX_OCCUPANTS)
     }
     fn from_nbt(tag: &Tag) -> Self {
         let bees = match tag.get("bees") {
@@ -212,7 +212,7 @@ impl BeehiveExt for Beehive {
         bee_flower: Option<[i32; 3]>,
         host: &mut impl HiveHost,
     ) -> bool {
-        if self.bees.len() >= MAX_OCCUPANTS {
+        if self.bees.len() >= crate::gameplay_knobs::hive_occupant_limit(MAX_OCCUPANTS) {
             return false;
         }
         self.bees.push(Occupant::of(tag));

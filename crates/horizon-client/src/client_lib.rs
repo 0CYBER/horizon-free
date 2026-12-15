@@ -110,6 +110,7 @@ pub mod fluid_tooltip;
 pub mod furnace;
 pub mod game_mode_switcher;
 pub mod game_rules_screen;
+pub mod gameplay_knobs;
 pub mod gizmos;
 pub mod gossip;
 pub mod gui_layers;

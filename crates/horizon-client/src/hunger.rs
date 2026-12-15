@@ -47,7 +47,9 @@ impl PlayerMotion {
         context: &LoopContext,
         rules: HealthRules,
     ) -> Result<()> {
-        if rules.difficulty != Difficulty::Peaceful || !rules.natural_regeneration {
+        if !crate::gameplay_knobs::peaceful_regeneration_applies(rules.difficulty)
+            || !rules.natural_regeneration
+        {
             return Ok(());
         }
         if self.health.tick_count % 20 == 0 {
@@ -210,7 +212,9 @@ impl FoodWorld for TickWorld<'_> {
         Ok(())
     }
     fn difficulty(&mut self, _: (), _: &mut FoodData) -> Result<Difficulty> {
-        Ok(self.rules.difficulty)
+        Ok(crate::gameplay_knobs::food_difficulty(
+            self.rules.difficulty,
+        ))
     }
     fn natural_regeneration(&mut self, _: (), _: &mut FoodData) -> Result<bool> {
         Ok(self.rules.natural_regeneration)

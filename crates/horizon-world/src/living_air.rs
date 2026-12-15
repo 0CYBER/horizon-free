@@ -39,6 +39,34 @@ pub trait LivingAirWorld {
     fn discard_friction(&mut self) -> Result<bool, Self::Error>;
     fn air_drag_modifier(&mut self) -> Result<f64, Self::Error>;
     fn omnidirectional_air_mover(&mut self) -> Result<bool, Self::Error>;
+    /// The numbers `LivingEntity.handleOnClimbable` and
+    /// `handleRelativeFrictionAndCalculateMovement` use on a climbable block. Vanilla's by
+    /// default; the player's impl is `#[replaceable]` so a native mod can change them.
+    fn climb_motion(&mut self) -> Result<ClimbMotion, Self::Error> {
+        Ok(ClimbMotion::VANILLA)
+    }
+}
+
+/// What a climbable block does to the velocity of an entity in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClimbMotion {
+    /// Horizontal speed limit (vanilla 0.15); infinite means no clamp.
+    pub horizontal_limit: f64,
+    /// Fastest descent, as a positive speed (vanilla 0.15).
+    pub max_fall_speed: f64,
+    /// Upward speed while jumping or pushing into a wall (vanilla 0.2).
+    pub climb_up_speed: f64,
+    /// Whether a horizontal collision alone climbs up (vanilla true; false needs `jumping`).
+    pub climb_on_collision: bool,
+}
+
+impl ClimbMotion {
+    pub const VANILLA: Self = Self {
+        horizontal_limit: 0.15f32 as f64,
+        max_fall_speed: 0.15f32 as f64,
+        climb_up_speed: 0.2,
+        climb_on_collision: true,
+    };
 }
 
 pub fn modified_friction(friction: f32, modifier: f32) -> f32 {
@@ -77,16 +105,24 @@ pub fn move_relative<W: LivingAirWorld>(
 }
 pub fn handle_on_climbable<W: LivingAirWorld>(
     world: &mut W,
+    velocity: Vec3,
+) -> Result<Vec3, W::Error> {
+    let motion = world.climb_motion()?;
+    handle_on_climbable_with(world, velocity, &motion)
+}
+fn handle_on_climbable_with<W: LivingAirWorld>(
+    world: &mut W,
     mut velocity: Vec3,
+    motion: &ClimbMotion,
 ) -> Result<Vec3, W::Error> {
     if world.on_climbable()? {
         world.reset_fall_distance()?;
-        let limit = f64::from(0.15f32);
+        let limit = motion.horizontal_limit;
         velocity.x = velocity.x.clamp(-limit, limit);
         velocity.z = velocity.z.clamp(-limit, limit);
         // Math.max must propagate NaN.
         if !velocity.y.is_nan() {
-            velocity.y = velocity.y.max(-limit);
+            velocity.y = velocity.y.max(-motion.max_fall_speed);
         }
         if velocity.y < 0.0
             && !world.in_scaffolding()?
@@ -121,15 +157,20 @@ pub fn relative_friction_movement<W: LivingAirWorld>(
 ) -> Result<Vec3, W::Error> {
     let speed = friction_influenced_speed(world, friction)?;
     move_relative(world, input, speed)?;
-    let velocity = handle_on_climbable(world, world.velocity())?;
+    let motion = world.climb_motion()?;
+    let velocity = handle_on_climbable_with(world, world.velocity(), &motion)?;
     world.set_velocity(velocity)?;
     world.move_self(gate, world.velocity())?;
     let mut velocity = world.velocity();
-    if (world.horizontal_collision() || world.jumping())
-        && (world.on_climbable()?
-            || (world.was_in_powder_snow() && world.can_walk_powder_snow()?))
-    {
-        velocity.y = 0.2;
+    if world.horizontal_collision() || world.jumping() {
+        if world.on_climbable()? {
+            if (motion.climb_on_collision && world.horizontal_collision()) || world.jumping() {
+                velocity.y = motion.climb_up_speed;
+            }
+        } else if world.was_in_powder_snow() && world.can_walk_powder_snow()? {
+            // Powder snow lifts like vanilla; the climbing numbers are for climbable blocks only.
+            velocity.y = ClimbMotion::VANILLA.climb_up_speed;
+        }
     }
     Ok(velocity)
 }
@@ -176,4 +217,173 @@ pub fn travel_in_air<W: LivingAirWorld>(
         );
     }
     world.set_velocity(velocity)
+}
+
+#[cfg(test)]
+mod climb_tests {
+    use super::*;
+
+    struct Climber {
+        velocity: Vec3,
+        climbable: bool,
+        collided: bool,
+        jumping: bool,
+        powder: bool,
+        motion: ClimbMotion,
+    }
+
+    impl Climber {
+        fn new(motion: ClimbMotion) -> Self {
+            Self {
+                velocity: Vec3::new(0.0, 0.0, 0.0),
+                climbable: true,
+                collided: false,
+                jumping: false,
+                powder: false,
+                motion,
+            }
+        }
+    }
+
+    impl LivingAirWorld for Climber {
+        type Error = ();
+        fn movement_support_position(&mut self) -> Result<BlockPos, ()> {
+            Ok(BlockPos::new(0, 0, 0))
+        }
+        fn on_ground(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn block_friction(&mut self, _: BlockPos) -> Result<f32, ()> {
+            Ok(0.6)
+        }
+        fn friction_modifier(&mut self) -> Result<f64, ()> {
+            Ok(1.0)
+        }
+        fn speed(&mut self) -> Result<f32, ()> {
+            Ok(0.1)
+        }
+        fn flying_speed(&mut self) -> Result<f32, ()> {
+            Ok(0.02)
+        }
+        fn yaw(&mut self) -> Result<f32, ()> {
+            Ok(0.0)
+        }
+        fn velocity(&self) -> Vec3 {
+            self.velocity
+        }
+        fn set_velocity(&mut self, velocity: Vec3) -> Result<(), ()> {
+            self.velocity = velocity;
+            Ok(())
+        }
+        fn on_climbable(&mut self) -> Result<bool, ()> {
+            Ok(self.climbable)
+        }
+        fn reset_fall_distance(&mut self) -> Result<(), ()> {
+            Ok(())
+        }
+        fn in_scaffolding(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn suppressing_ladder_slide(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn is_player_class(&self) -> bool {
+            true
+        }
+        fn move_self(&mut self, _: &mut MoveGate, _: Vec3) -> Result<(), ()> {
+            Ok(())
+        }
+        fn horizontal_collision(&self) -> bool {
+            self.collided
+        }
+        fn jumping(&self) -> bool {
+            self.jumping
+        }
+        fn was_in_powder_snow(&self) -> bool {
+            self.powder
+        }
+        fn can_walk_powder_snow(&mut self) -> Result<bool, ()> {
+            Ok(true)
+        }
+        fn levitation_amplifier(&mut self) -> Result<Option<i32>, ()> {
+            Ok(None)
+        }
+        fn is_client_side(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn has_chunk_at(&mut self, _: BlockPos) -> Result<bool, ()> {
+            Ok(true)
+        }
+        fn effective_gravity(&mut self) -> Result<f64, ()> {
+            Ok(0.08)
+        }
+        fn y(&self) -> f64 {
+            0.0
+        }
+        fn minimum_y(&mut self) -> Result<i32, ()> {
+            Ok(-64)
+        }
+        fn discard_friction(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn air_drag_modifier(&mut self) -> Result<f64, ()> {
+            Ok(1.0)
+        }
+        fn omnidirectional_air_mover(&mut self) -> Result<bool, ()> {
+            Ok(false)
+        }
+        fn climb_motion(&mut self) -> Result<ClimbMotion, ()> {
+            Ok(self.motion)
+        }
+    }
+
+    fn lift(world: &mut Climber) -> f64 {
+        relative_friction_movement(
+            world,
+            &mut MoveGate::default(),
+            Vec3::new(0.0, 0.0, 0.0),
+            0.6,
+        )
+        .unwrap()
+        .y
+    }
+
+    #[test]
+    fn a_replaced_climb_motion_changes_the_clamps_and_the_climb_speed() {
+        let motion = ClimbMotion {
+            horizontal_limit: 0.5,
+            max_fall_speed: 1.0,
+            climb_up_speed: 0.4,
+            climb_on_collision: false,
+        };
+        let mut world = Climber::new(motion);
+        let v = handle_on_climbable(&mut world, Vec3::new(0.3, -0.8, -0.7)).unwrap();
+        assert_eq!((v.x, v.y, v.z), (0.3, -0.8, -0.5));
+        let vanilla = handle_on_climbable(
+            &mut Climber::new(ClimbMotion::VANILLA),
+            Vec3::new(0.3, -0.8, -0.7),
+        )
+        .unwrap();
+        assert_eq!(vanilla.x, f64::from(0.15f32));
+        assert_eq!(vanilla.y, -f64::from(0.15f32));
+        // Pushing into a wall alone no longer climbs; jumping climbs at the replaced speed.
+        world.collided = true;
+        assert_eq!(lift(&mut world), 0.0);
+        world.jumping = true;
+        assert_eq!(lift(&mut world), 0.4);
+    }
+
+    #[test]
+    fn powder_snow_lift_ignores_the_climb_motion() {
+        let motion = ClimbMotion {
+            climb_up_speed: 0.0,
+            climb_on_collision: false,
+            ..ClimbMotion::VANILLA
+        };
+        let mut world = Climber::new(motion);
+        world.climbable = false;
+        world.powder = true;
+        world.jumping = true;
+        assert_eq!(lift(&mut world), 0.2);
+    }
 }
