@@ -301,9 +301,10 @@ class Result:
     dry_run: list[dict] | None = None  # the set a dry run builds; the saved set stays
 
 
-def plain(text: str) -> str:
-    """A title fit for a comment or the notes: no mention, no markdown that spans lines."""
-    return text.replace("@", "@\u200b").replace("\n", " ").strip()[:200]
+def plain(text: str, limit: int | None = 200) -> str:
+    """A title fit for a comment or the notes: no mention, no markdown that spans lines, at most `limit` characters
+    (None: no limit, for a line whose untrusted parts were already made plain)."""
+    return text.replace("@", "@\u200b").replace("\n", " ").strip()[:limit]
 
 
 def describe(prs: list[dict], heading: str = "The set") -> str:

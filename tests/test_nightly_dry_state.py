@@ -69,3 +69,35 @@ class DryStateTests(unittest.TestCase):
             nightly.pick(True)
             update.assert_not_called()
             self.assertIs(build.call_args.args[-1], True)
+
+
+class GuardedPickTests(unittest.TestCase):
+    def test_a_pick_that_changes_a_guarded_file_is_left_out_naming_the_council(self):
+        # The council reviews CODEOWNERS' files since 2026-11-09 (#23678); nightly_set.refusal says the same.
+        picked = {"number": 7, "head": "b" * 40, "title": "Touch CI", "author": "dev", "asked_by": "rev"}
+        with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), \
+                mock.patch.dict(os.environ, {"GITHUB_RUN_ID": "1", "GITHUB_RUN_ATTEMPT": "1"}, clear=True), \
+                mock.patch.object(nightly.ns, "guarded_patterns", return_value=["/tools/ci/"]), \
+                mock.patch.object(nightly.ns, "fetch_heads", return_value=[]), \
+                mock.patch.object(nightly.ns, "changed_files", return_value=["tools/ci/nightly.py"]), \
+                mock.patch.object(nightly.ns, "assemble", return_value="a" * 40), \
+                mock.patch.object(nightly.ns, "push", return_value=True), \
+                mock.patch.object(nightly, "git", return_value=""), \
+                mock.patch.object(nightly, "merged_since", return_value=[]), \
+                mock.patch.object(nightly.train, "known_issues", return_value=[]), \
+                mock.patch.object(nightly, "output"):
+            left_out = []
+            nightly.build_set(nightly.Ref("main", "a" * 40, dt.datetime.now(dt.timezone.utc)),
+                              [picked], left_out, "2026-11-10", True, True)
+        self.assertEqual(left_out, ["#7 Touch CI: changes `tools/ci/nightly.py`, which only the council merges "
+                                    "(CODEOWNERS)"])
+
+    def test_a_long_title_never_cuts_the_reason_in_the_notes(self):
+        # A 125-character title used to push the reason past ns.plain's 200 characters ("(CODE"): only the title is cut.
+        title = "T" * 250
+        why = f"#7 {nightly.ns.plain(title)}: changes `tools/ci/nightly.py`, which only the council merges (CODEOWNERS)"
+        text = nightly.notes("2026-11-10", nightly.Ref("main", "a" * 40, dt.datetime.now(dt.timezone.utc)),
+                             nightly.Ref("main", "a" * 40, dt.datetime.now(dt.timezone.utc)), [], [why], [], [])
+        self.assertIn("which only the council merges (CODEOWNERS)\n", text)
+        self.assertIn("#7 " + "T" * 200 + ": changes", text)
+        self.assertNotIn("T" * 201, text)

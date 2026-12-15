@@ -122,7 +122,8 @@ def notes(today: str, chosen: Ref, main: Ref, picked: list[dict], left_out: list
             f"- {ns.plain(e['title'])} (#{e['number']}) by {e['author']}, at {e['head'][:7]}, picked by {e['asked_by']}"
             for e in picked))
     if left_out:
-        parts.append(f"### Left out ({len(left_out)})\n" + "\n".join(f"- {ns.plain(why)}" for why in left_out))
+        # Each reason's title is already cut (build_set), so a long one never cuts the reason itself.
+        parts.append(f"### Left out ({len(left_out)})\n" + "\n".join(f"- {ns.plain(why, None)}" for why in left_out))
     if issues:
         parts.append("### Known issues\n" + "\n".join(issues))
     contributors = sorted({pr["author"] for pr in shown if pr["author"] and pr["author"] != train.MAINTAINER})
@@ -146,7 +147,7 @@ def refresh(entries: list[dict], get, patterns: list[str]) -> tuple[list[dict], 
     for e in entries:
         pr = get(e["number"])
         if pr is not None and pr.state == "merged":
-            left_out.append(f"#{e['number']} {e['title']}: merged, so it's in main")
+            left_out.append(f"#{e['number']} {ns.plain(e['title'])}: merged, so it's in main")
         elif why := ns.check(pr, e["number"], patterns):
             left_out.append(f"{why}: left out")
         else:
@@ -181,10 +182,11 @@ def build_set(main: Ref, prs: list[dict], left_out: list[str], today: str, force
     gone = set(ns.fetch_heads([(e["number"], e["head"]) for e in prs]))
     kept = []
     for e in prs:
+        title = ns.plain(e["title"])
         if e["number"] in gone:
-            left_out.append(f"#{e['number']} {e['title']}: its head {e['head'][:7]} is gone; ask for it again")
+            left_out.append(f"#{e['number']} {title}: its head {e['head'][:7]} is gone; ask for it again")
         elif bad := [f for f in ns.changed_files(main.sha, e["head"]) if ns.guarded(f, patterns)]:
-            left_out.append(f"#{e['number']} {e['title']}: changes `{bad[0]}`, which only Ludovic merges")
+            left_out.append(f"#{e['number']} {title}: changes `{bad[0]}`, which only the council merges (CODEOWNERS)")
         else:
             kept.append(e)
     try:
