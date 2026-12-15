@@ -190,7 +190,11 @@ impl Game<'_> {
                 // rides nothing: the server pairs a vehicle again with its
                 // passengers. A dimension change keeps the vehicle it travels in.
                 if p.keep & 2 == 0 {
-                    self.riding = None;
+                    if let Some((old_id, _)) = old_player {
+                        self.detach_replaced_rider(old_id);
+                    } else {
+                        self.riding = None;
+                    }
                     // KEEP_ENTITY_DATA copies the old player's synched data
                     // (its shared flags, its score) to the new one; without it they reset.
                     self.experience.score = 0;

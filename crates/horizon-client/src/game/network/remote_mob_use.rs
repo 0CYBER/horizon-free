@@ -226,7 +226,7 @@ impl Game<'_> {
             .remote
             .as_ref()
             .into_iter()
-            .flat_map(|r| r.passenger_vehicles.values().copied());
+            .flat_map(|r| r.passenger_vehicles.values().map(|seat| seat.vehicle));
         mob_has_remote_passenger(
             m.id,
             self.riding,

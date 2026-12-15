@@ -238,26 +238,184 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
     );
     assert_eq!(game.entity_vehicle(me), None);
     assert_eq!(game.entity_vehicle(stand), None);
+    assert_eq!(game.entity_is_passenger(me), Some(false));
+    assert_eq!(game.entity_is_passenger(stand), Some(false));
+    assert_eq!(game.entity_is_vehicle(boat), Some(false));
+    assert_eq!(game.entity_passengers(boat), Some(Vec::new()));
+    assert_eq!(game.entity_root_vehicle(me), Some(me));
     game.remote_set_passengers(22, &[7, 20]);
     assert_eq!(game.entity_vehicle(me), Some(boat));
     assert_eq!(game.entity_vehicle(stand), Some(boat));
+    assert_eq!(game.entity_is_passenger(me), Some(true));
+    assert_eq!(game.entity_is_passenger(stand), Some(true));
+    assert_eq!(game.entity_is_vehicle(boat), Some(true));
+    assert_eq!(game.entity_passengers(boat), Some(vec![me, stand]));
+    assert_eq!(game.entity_root_vehicle(me), Some(boat));
+    assert_eq!(game.entity_root_vehicle(stand), Some(boat));
+    assert_eq!(game.entity_root_vehicle(boat), Some(boat));
+    // Reversing packet order updates passenger order.
+    game.remote_set_passengers(22, &[20, 7]);
+    assert_eq!(game.entity_passengers(boat), Some(vec![stand, me]));
     // The client's own vehicle motion, pose and speed are already exposed
     // through the generic entity reads, without a boat-specific API.
     assert!(game.entity_position(boat).is_some());
     assert!(game.entity_rotation(boat).is_some());
     assert!(game.entity_velocity(boat).is_some());
 
+    // Nested riding tree: display rides boat, me rides display.
+    game.remote_set_passengers(22, &[21, 20]);
+    game.remote_set_passengers(21, &[7]);
+    assert_eq!(game.entity_vehicle(me), Some(display));
+    assert_eq!(game.entity_vehicle(display), Some(boat));
+    assert_eq!(game.entity_root_vehicle(me), Some(boat));
+    assert_eq!(game.entity_root_vehicle(display), Some(boat));
+    assert_eq!(game.entity_passengers(boat), Some(vec![display, stand]));
+    assert_eq!(game.entity_passengers(display), Some(vec![me]));
+    assert_eq!(game.entity_is_vehicle(display), Some(true));
+
+    // Unknown vehicle, marker, ominous item spawner, unknown passenger, and cycles
+    // leave existing rides untouched and never board invalid links.
+    game.handle_packet(add(23, 23, "minecraft:marker", [0.0, 64.0, 0.0]))
+        .unwrap();
+    game.handle_packet(add(
+        24,
+        24,
+        "minecraft:ominous_item_spawner",
+        [0.0, 64.0, 0.0],
+    ))
+    .unwrap();
+    let marker = game.entity(23).expect("marker is tracked");
+    let spawner = game.entity(24).expect("spawner is tracked");
+    game.remote_set_passengers(999, &[7]);
+    game.remote_set_passengers(23, &[7]);
+    game.remote_set_passengers(24, &[7]);
+    assert_eq!(game.entity_vehicle(me), Some(display));
+    assert_eq!(game.entity_is_vehicle(marker), Some(false));
+    assert_eq!(game.entity_is_vehicle(spawner), Some(false));
+    assert_eq!(game.entity_passengers(marker), Some(Vec::new()));
+    assert_eq!(game.entity_passengers(spawner), Some(Vec::new()));
+
+    // Cycle attempts (boat riding me or display, or self) are ignored.
+    game.remote_set_passengers(7, &[22, 21, 7]);
+    assert_eq!(game.entity_is_vehicle(me), Some(false));
+    assert_eq!(game.entity_passengers(me), Some(Vec::new()));
+    assert_eq!(game.entity_vehicle(boat), None);
+    assert_eq!(game.entity_vehicle(display), Some(boat));
+
+    // Unknown passenger 998 is ignored and does not retroactively board when added later.
+    game.remote_set_passengers(22, &[998, 20]);
+    assert_eq!(game.entity_passengers(boat), Some(vec![stand]));
+    game.handle_packet(add(998, 998, "minecraft:pig", [1.0, 64.0, 1.0]))
+        .unwrap();
+    let late = game.entity(998).expect("late entity is tracked");
+    assert_eq!(game.entity_vehicle(late), None);
+    assert_eq!(game.entity_is_passenger(late), Some(false));
+    assert_eq!(game.entity_passengers(boat), Some(vec![stand]));
+
     game.remote_set_passengers(22, &[]);
+    game.remote_set_passengers(21, &[]);
     assert_eq!(game.entity_vehicle(me), None);
     assert_eq!(game.entity_vehicle(stand), None);
-    // A retained relationship cannot resolve a vehicle the client lacks.
-    game.remote
-        .as_mut()
-        .unwrap()
-        .passenger_vehicles
-        .insert(20, 999);
+    assert_eq!(game.entity_is_vehicle(boat), Some(false));
+    // Reusing a vehicle id discards the old seats, not an unrelated ride.
+    game.remote_set_passengers(22, &[7, 20, 21]);
+    game.remote_set_passengers(998, &[24]);
+    game.handle_packet(add(22, 222, "minecraft:oak_boat", [3.5, 64.0, 3.5]))
+        .unwrap();
+    assert_eq!(game.riding, None);
+    assert_eq!(
+        game.armor_stands
+            .iter()
+            .find(|a| a.id == 20)
+            .unwrap()
+            .vehicle,
+        None
+    );
+    assert_eq!(game.text_displays[&21].vehicle, None);
+    assert_eq!(game.entity_vehicle(spawner), Some(late));
+    game.remote_set_passengers(998, &[]);
+    // A retained stale link cannot resolve a vehicle the client lacks, and a
+    // manually injected cycle returns None for root_vehicle without looping.
+    game.remote.as_mut().unwrap().passenger_vehicles.insert(
+        20,
+        super::PassengerSeat {
+            vehicle: 999,
+            index: 0,
+        },
+    );
     assert_eq!(game.entity_vehicle(stand), None);
+    assert_eq!(game.entity_is_passenger(stand), Some(false));
+    assert_eq!(game.entity_root_vehicle(stand), Some(stand));
+    game.remote.as_mut().unwrap().passenger_vehicles.insert(
+        20,
+        super::PassengerSeat {
+            vehicle: 21,
+            index: 0,
+        },
+    );
+    game.remote.as_mut().unwrap().passenger_vehicles.insert(
+        21,
+        super::PassengerSeat {
+            vehicle: 20,
+            index: 0,
+        },
+    );
+    assert_eq!(game.entity_root_vehicle(stand), None);
+    assert_eq!(game.entity_root_vehicle(display), None);
     game.remote.as_mut().unwrap().passenger_vehicles.remove(&20);
+    game.remote.as_mut().unwrap().passenger_vehicles.remove(&21);
+
+    // Client Ender Dragon parts resolve as handles, report empty riding state,
+    // and never become SetPassengers endpoints.
+    game.handle_packet(add(50, 50, "minecraft:ender_dragon", [0.0, 80.0, 0.0]))
+        .unwrap();
+    let dragon_part = game.entity(51).expect("dragon part handle");
+    game.remote_set_passengers(51, &[20]);
+    game.remote_set_passengers(22, &[51]);
+    assert_eq!(game.entity_vehicle(dragon_part), None);
+    assert_eq!(game.entity_is_passenger(dragon_part), Some(false));
+    assert_eq!(game.entity_root_vehicle(dragon_part), Some(dragon_part));
+    assert_eq!(game.entity_passengers(dragon_part), Some(Vec::new()));
+    assert_eq!(game.entity_is_vehicle(dragon_part), Some(false));
+
+    // Same-level death respawn while riding a Happy Ghast detaches the local player
+    // as both rider and vehicle without detaching unrelated passengers or triggering
+    // voluntary Happy Ghast dismount state.
+    game.handle_packet(add(60, 60, "minecraft:happy_ghast", [0.0, 70.0, 0.0]))
+        .unwrap();
+    let ghast = game.entity(60).expect("happy ghast is tracked");
+    game.remote_set_passengers(60, &[7, 20]);
+    game.remote_set_passengers(7, &[21]);
+    assert_eq!(game.entity_passengers(ghast), Some(vec![me, stand]));
+    assert_eq!(game.entity_passengers(me), Some(vec![display]));
+    game.handle_packet(C::Respawn(play::Respawn {
+        spawn: spawn("minecraft:overworld"),
+        keep: 0,
+    }))
+    .unwrap();
+    assert_eq!(game.entity_passengers(ghast), Some(vec![stand]));
+    assert_eq!(game.entity_is_vehicle(ghast), Some(true));
+    assert_eq!(game.entity_vehicle(stand), Some(ghast));
+    assert_eq!(game.entity_vehicle(display), None);
+    assert_eq!(game.entity_is_passenger(display), Some(false));
+    assert_eq!(game.remote.as_ref().unwrap().ghast_dismount, None);
+    assert_eq!(
+        game.mobs.iter().find(|m| m.id == 60).unwrap().extra.counter,
+        0
+    );
+    // Restore local player body for the rest of the test.
+    game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+        teleport: 2,
+        position: [0.5, 65.0, 0.5],
+        delta: [0.0; 3],
+        yaw: 45.0,
+        pitch: 10.0,
+        relatives: 0,
+    }))
+    .unwrap();
+    assert_eq!(game.entity_vehicle(me), None);
+    assert_eq!(game.entity_is_passenger(me), Some(false));
+    assert_eq!(game.entity_is_vehicle(me), Some(false));
 
     // Before the chest opens, the player's inventory menu is current.
     let player = game.local_player().unwrap();
@@ -382,6 +540,10 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
     assert_eq!(game.entity_position(stand), None);
     assert_eq!(game.entity_kind(display), None);
     assert_eq!(game.entity_vehicle(me), None);
+    assert_eq!(game.entity_is_passenger(stand), None);
+    assert_eq!(game.entity_root_vehicle(stand), None);
+    assert_eq!(game.entity_passengers(boat), None);
+    assert_eq!(game.entity_is_vehicle(boat), None);
 }
 
 /// #8589: the server sends entity event 42 (the raid sweat) for a villager;

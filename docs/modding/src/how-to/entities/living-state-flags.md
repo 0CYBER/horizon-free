@@ -139,6 +139,12 @@ its handle can be returned. An off-level first passenger means `None`, not a lat
 resident rider. All these reads refuse stale input handles; none loads a retained
 object into the level or exposes a handle for it.
 
+On a client, `vehicle`, `is_passenger`, `passengers`, `root_vehicle`, and
+`is_vehicle` also answer from applied `SetPassengers` packets for tracked entities
+and the local player, with passenger handles in packet order and stale, untracked,
+or cyclic links safely ignored. Ender Dragon parts resolve as live client handles
+with empty riding relationships and never become packet graph endpoints.
+
 During boat or cart destruction, mob dismount notifications run, but remaining
 riding relationships are unlinked even when a listener cancels. Each mob keeps its
 resident or off-level classification, and descendant state remains frozen.

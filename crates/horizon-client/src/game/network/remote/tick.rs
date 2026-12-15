@@ -463,7 +463,7 @@ impl Game<'_> {
         // the full pass only when something rides this player.
         if self.remote.as_ref().is_some_and(|r| {
             let me = r.entity_id as u32;
-            r.passenger_vehicles.values().any(|&v| v == me)
+            r.passenger_vehicles.values().any(|seat| seat.vehicle == me)
         }) {
             self.position_riders();
         }

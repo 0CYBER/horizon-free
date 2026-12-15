@@ -944,8 +944,9 @@ impl Game<'_> {
         // its feet for exactly that.
         let remote = self.remote.as_ref()?;
         let (kind, position) = remote.tracked(vehicle as i32)?;
-        let position = if let Some(&parent) = remote.passenger_vehicles.get(&vehicle) {
-            let at = self.passenger_riding_position_inner(parent, me, own_seat, index, path)?;
+        let position = if let Some(seat) = remote.passenger_vehicles.get(&vehicle) {
+            let at =
+                self.passenger_riding_position_inner(seat.vehicle, me, own_seat, index, path)?;
             [at.x, at.y, at.z]
         } else {
             position

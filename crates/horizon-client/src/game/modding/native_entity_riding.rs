@@ -1,8 +1,9 @@
-//! Vehicles and passengers for native server mods, through an `EntityRef`
+//! Vehicles and passengers for native mods, through an `EntityRef`
 //! (docs/modding/src/how-to/native-mods.md, "Entity and level handles", #7387): what an entity
 //! rides, who rides it, getting off, and who holds its lead. Players ride
-//! boats, minecarts and mounts; mobs ride mobs, boats and minecarts. Reads
-//! return `None` for a stale handle or on a client.
+//! boats, minecarts and mounts; mobs ride mobs, boats and minecarts. Vehicle,
+//! passenger and root queries answer on both sides; other reads return `None`
+//! for a stale handle or on a client.
 use super::{Game, commands::Target, mounts::steering_item};
 use horizon_client::{
     lan::playerdata::ints_uuid,
@@ -78,39 +79,94 @@ impl Game<'_> {
         let t = self.native_entity_target(entity)?;
         Some(self.native_vehicle_id(t).and_then(|v| self.entity(v)))
     }
+    /// Whether `entity` resolves to a live entity in the current client level,
+    /// matching `Game::entity` (local player, dragon parts, tracked entities).
+    fn client_entity_exists(&self, entity: EntityRef) -> bool {
+        self.native_client_entity_target(entity).is_some()
+            || self.native_client_tracked(entity).is_some()
+    }
+
+    /// Direct vehicle id of a live client entity, ignoring stale, dragon-part,
+    /// and self-referential links.
+    fn client_direct_vehicle_id(&self, entity_id: u32) -> Option<u32> {
+        let remote = self.remote.as_ref().filter(|remote| remote.logged_in)?;
+        let id = i32::try_from(entity_id).ok()?;
+        if self.level_dragon_part(entity_id).is_some() {
+            return None;
+        }
+        let vehicle_id = if id == remote.entity_id {
+            self.riding
+        } else {
+            remote
+                .passenger_vehicles
+                .get(&entity_id)
+                .map(|seat| seat.vehicle)
+        }?;
+        if vehicle_id == entity_id || self.level_dragon_part(vehicle_id).is_some() {
+            return None;
+        }
+        self.entity(vehicle_id).map(EntityRef::id)
+    }
+
+    /// Walk applied client parent links to the root vehicle, returning `None` on a cycle.
+    fn client_root_vehicle_id(&self, entity_id: u32) -> Option<u32> {
+        let mut slow = entity_id;
+        let mut fast = entity_id;
+        loop {
+            let Some(next) = self.client_direct_vehicle_id(fast) else {
+                return Some(fast);
+            };
+            if let Some(next2) = self.client_direct_vehicle_id(next) {
+                fast = next2;
+                slow = self.client_direct_vehicle_id(slow)?;
+                if slow == fast {
+                    return None;
+                }
+            } else {
+                return Some(next);
+            }
+        }
+    }
+
     /// What the entity rides (`Entity.getVehicle`): `None` when it rides
     /// nothing, its actual vehicle is off-level, or the input handle is stale.
-    /// Client-side reads use passenger packets and the local player's predicted ride.
+    /// Client-side reads use applied passenger packets and the local player's ride.
     pub(super) fn entity_vehicle(&self, entity: EntityRef) -> Option<EntityRef> {
         if !self.is_logical_server() {
-            // A remembered passenger relationship must not resurrect an entity
-            // that left this client level, or an old level's entity handle.
-            if self.native_client_entity_target(entity).is_none()
-                && self.native_client_tracked(entity).is_none()
-            {
+            if !self.client_entity_exists(entity) {
                 return None;
             }
-            let remote = self.remote.as_ref().filter(|remote| remote.logged_in)?;
-            let vehicle_id = if super::entity_id_to_wire(entity.id()) == remote.entity_id {
-                self.riding
-            } else {
-                remote.passenger_vehicles.get(&entity.id()).copied()
-            }?;
-            return self.entity(vehicle_id);
+            return self
+                .client_direct_vehicle_id(entity.id())
+                .and_then(|vehicle_id| self.entity(vehicle_id));
         }
         self.native_vehicle(entity).flatten()
     }
-    /// Whether the entity rides another object, including a retained off-level vehicle.
+    /// Whether the entity rides another object, including a retained off-level vehicle
+    /// on the server. On a client, reads applied `SetPassengers` relationships.
     pub(super) fn entity_is_passenger(&self, entity: EntityRef) -> Option<bool> {
+        if !self.is_logical_server() {
+            if !self.client_entity_exists(entity) {
+                return None;
+            }
+            return Some(self.client_direct_vehicle_id(entity.id()).is_some());
+        }
         Some(
             self.native_vehicle_id(self.native_entity_target(entity)?)
                 .is_some(),
         )
     }
     /// The lowest vehicle under the entity (`Entity.getRootVehicle`): the
-    /// entity itself when it rides nothing. Off-level intermediaries are traversed;
-    /// an off-level root or a cycle returns no handle, never a descendant substitute.
+    /// entity itself when it rides nothing. Off-level intermediaries are traversed on
+    /// the server; an off-level root or a cycle returns no handle, never a descendant substitute.
     pub(super) fn entity_root_vehicle(&self, entity: EntityRef) -> Option<EntityRef> {
+        if !self.is_logical_server() {
+            if !self.client_entity_exists(entity) {
+                return None;
+            }
+            let root = self.client_root_vehicle_id(entity.id())?;
+            return self.entity(root);
+        }
         let target = self.native_entity_target(entity)?;
         self.entity(self.native_root_vehicle_id(entity.id(), target)?)
     }
@@ -138,14 +194,68 @@ impl Game<'_> {
             && self.native_root_vehicle_id(mount, Target::Mob(mount)) == Some(root)
     }
 
-    /// The entities riding this one (`Entity.getPassengers`), in `addPassenger`'s order.
+    /// The entities riding this one (`Entity.getPassengers`), in `addPassenger`'s order
+    /// on the server or packet order on a client.
     pub(super) fn entity_passengers(&self, entity: EntityRef) -> Option<Vec<EntityRef>> {
+        if !self.is_logical_server() {
+            if !self.client_entity_exists(entity) {
+                return None;
+            }
+            if self.level_dragon_part(entity.id()).is_some() {
+                return Some(Vec::new());
+            }
+            let remote = self.remote.as_ref().filter(|remote| remote.logged_in)?;
+            let vehicle_id = entity.id();
+            let me = u32::try_from(remote.entity_id).ok();
+            let mut seated: Vec<(usize, u32, EntityRef)> = remote
+                .passenger_vehicles
+                .iter()
+                .filter_map(|(&passenger_id, &seat)| {
+                    if seat.vehicle != vehicle_id
+                        || passenger_id == vehicle_id
+                        || self.level_dragon_part(passenger_id).is_some()
+                    {
+                        return None;
+                    }
+                    if me == Some(passenger_id) && self.riding != Some(vehicle_id) {
+                        return None;
+                    }
+                    let handle = self.entity(passenger_id)?;
+                    Some((seat.index, passenger_id, handle))
+                })
+                .collect();
+            seated.sort_unstable_by_key(|&(index, id, _)| (index, id));
+            return Some(seated.into_iter().map(|(_, _, handle)| handle).collect());
+        }
         self.native_entity_target(entity)?;
         let seats = self.seated_passengers(entity.id()).into_iter();
         Some(seats.filter_map(|(_, id, _)| self.entity(id)).collect())
     }
-    /// Whether any object rides the entity, including retained off-level passengers.
+    /// Whether any object rides the entity, including retained off-level passengers
+    /// on the server. On a client, reads applied `SetPassengers` relationships.
     pub(super) fn entity_is_vehicle(&self, entity: EntityRef) -> Option<bool> {
+        if !self.is_logical_server() {
+            if !self.client_entity_exists(entity) {
+                return None;
+            }
+            if self.level_dragon_part(entity.id()).is_some() {
+                return Some(false);
+            }
+            let remote = self.remote.as_ref().filter(|remote| remote.logged_in)?;
+            let vehicle_id = entity.id();
+            let me = u32::try_from(remote.entity_id).ok();
+            let has_passenger = remote
+                .passenger_vehicles
+                .iter()
+                .any(|(&passenger_id, &seat)| {
+                    seat.vehicle == vehicle_id
+                        && passenger_id != vehicle_id
+                        && self.level_dragon_part(passenger_id).is_none()
+                        && (me != Some(passenger_id) || self.riding == Some(vehicle_id))
+                        && self.entity(passenger_id).is_some()
+                });
+            return Some(has_passenger);
+        }
         self.native_entity_target(entity)?;
         Some(!self.seated_passengers(entity.id()).is_empty())
     }

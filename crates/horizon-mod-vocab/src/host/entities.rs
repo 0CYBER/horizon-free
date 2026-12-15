@@ -450,34 +450,42 @@ pub trait EntitiesBackend {
     /// Side: both.
     /// What the entity rides (`Entity.getVehicle`): `None` when it rides
     /// nothing, its actual vehicle is retained off-level and has no resident handle,
-    /// or the supplied handle is stale. On a client, reads the server's latest
-    /// passenger relationships (or the local player's ride), and returns `None`
+    /// or the supplied handle is stale. On a client, reads the applied
+    /// `SetPassengers` relationships (or the local player's ride), returning `None`
     /// when the vehicle is not tracked in the current client level.
-    /// `is_passenger` remains server-only.
     #[access(WorldOnly)]
     fn entity_vehicle(&self, entity: EntityRef) -> Option<EntityRef>;
-    /// Side: server.
+    /// Side: both.
     /// Whether the entity rides another (`Entity.isPassenger`), including a retained
-    /// off-level vehicle that cannot be returned by `vehicle`. Stale handles return `None`.
+    /// off-level vehicle on the server that cannot be returned by `vehicle`. On a
+    /// client, reads the applied `SetPassengers` relationships for entities in the
+    /// current client level. Stale or untracked handles return `None`.
     #[access(WorldOnly)]
     fn entity_is_passenger(&self, entity: EntityRef) -> Option<bool>;
-    /// Side: server.
+    /// Side: both.
     /// The lowest vehicle under the entity (`Entity.getRootVehicle`): the
-    /// entity itself when it rides nothing. Traverses retained off-level intermediaries,
-    /// but returns `None` if the actual root has no resident handle, the supplied handle
-    /// is stale, or the relationship contains a cycle. Never substitutes a descendant.
+    /// entity itself when it rides nothing. On the server, traverses retained off-level
+    /// intermediaries, returning `None` if the actual root has no resident handle. On
+    /// a client, walks applied `SetPassengers` parent links in the current client level,
+    /// ignoring stale links. Returns `None` for a stale or untracked handle, or when
+    /// the relationship contains a cycle. Never substitutes a descendant.
     #[access(WorldOnly)]
     fn entity_root_vehicle(&self, entity: EntityRef) -> Option<EntityRef>;
-    /// Side: server.
-    /// The entities riding this one (`Entity.getPassengers`), in `addPassenger`'s order: each
-    /// behind those aboard, except that a player goes first when the first is no player.
-    /// Only resident handles are returned; retained off-level passengers are omitted.
-    /// Dying passengers stay aboard until removed.
+    /// Side: both.
+    /// The entities riding this one (`Entity.getPassengers`): on the server, in
+    /// `addPassenger`'s order (each behind those aboard, except that a player goes
+    /// first when the first is no player; retained off-level passengers are omitted
+    /// and dying passengers stay aboard until removed). On a client, returns applied
+    /// passenger handles in packet order for entities tracked in the current client
+    /// level, ignoring stale links. `None` for a stale or untracked handle.
     #[access(WorldOnly)]
     fn entity_passengers(&self, entity: EntityRef) -> Option<Vec<EntityRef>>;
-    /// Side: server.
-    /// Whether anything rides the entity (`Entity.isVehicle`), including retained
-    /// off-level passengers omitted from `passengers`. Dying is not removal.
+    /// Side: both.
+    /// Whether anything rides the entity (`Entity.isVehicle`): on the server,
+    /// includes retained off-level passengers omitted from `passengers` (dying is not
+    /// removal). On a client, whether any tracked entity in the current client level
+    /// currently rides it from applied `SetPassengers` packets. `None` for a stale or
+    /// untracked handle.
     #[access(WorldOnly)]
     fn entity_is_vehicle(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.

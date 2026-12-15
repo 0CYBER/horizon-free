@@ -6,6 +6,13 @@ import java.lang.reflect.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.function.Predicate;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.network.PacketProcessor;
+import net.minecraft.world.entity.animal.happyghast.HappyGhast;
+import net.minecraft.world.level.entity.EntityInLevelCallback;
+import net.minecraft.world.level.gameevent.GameEvent;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.player.*;
 import net.minecraft.core.*;
@@ -33,6 +40,7 @@ public final class VanillaBoatRiderOracle {
     }
     static class Lvl extends ServerLevel {
         int next, paddles;
+        @Override public void gameEvent(Holder<GameEvent> event, Vec3 pos, GameEvent.Context context) {}
         Lvl(){super(null,null,null,null,null,null,false,0L,List.of(),false);}
         @Override public boolean isClientSide(){return true;}
         @Override public int getNextEntityId(){return next++;}
@@ -64,6 +72,77 @@ public final class VanillaBoatRiderOracle {
         Sink(){super(null,null,null);}
         @Override public boolean hasClientLoaded(){return true;}
         @Override public void send(Packet<?> p){if(p instanceof ServerboundMoveVehiclePacket)moves++;}
+    }
+    static class PacketLevel extends ClientLevel {
+        Map<Integer,Entity> byId;
+        PacketLevel(){super(null,null,null,null,0,0,null,false,0L,0);}
+        @Override public boolean isClientSide(){return true;}
+        @Override public Entity getEntity(int id){return byId.get(id);}
+    }
+    static void passengers(Sink sink, int vehicle, int... ids) {
+        var buf = new net.minecraft.network.FriendlyByteBuf(io.netty.buffer.Unpooled.buffer());
+        try {
+            buf.writeVarInt(vehicle);
+            buf.writeVarIntArray(ids);
+            ClientboundSetPassengersPacket.STREAM_CODEC.decode(buf).handle(sink);
+        } finally {
+            buf.release();
+        }
+    }
+    static JsonArray riders(Entity vehicle) {
+        JsonArray ids = new JsonArray();
+        for (Entity rider : vehicle.getPassengers()) ids.add(rider.getId());
+        return ids;
+    }
+    static JsonObject packetTrace(Lvl l) throws Exception {
+        PacketLevel level = make(PacketLevel.class);
+        Rider player = make(Rider.class);
+        player.setId(1);
+        player.setLevelCallback(EntityInLevelCallback.NULL);
+        field(Entity.class,"level").set(player,level);
+        field(Entity.class,"position").set(player,Vec3.ZERO);
+        field(Entity.class,"passengers").set(player,ImmutableList.of());
+        Minecraft client = make(Minecraft.class);
+        client.player = player;
+        field(Minecraft.class,"packetProcessor").set(client,new PacketProcessor(Thread.currentThread()));
+        Sink sink = make(Sink.class);
+        field(ClientCommonPacketListenerImpl.class,"minecraft").set(sink,client);
+        field(ClientPacketListener.class,"level").set(sink,level);
+        Vessel first = new Vessel(l), boat = new Vessel(l), other = new Vessel(l);
+        first.setId(2); boat.setId(3); other.setId(4);
+        HappyGhast ghast = make(HappyGhast.class);
+        ghast.setId(5);
+        field(Entity.class,"level").set(ghast,level);
+        field(Entity.class,"position").set(ghast,Vec3.ZERO);
+        level.byId = Map.of(1,player,2,first,3,boat,4,other,5,ghast);
+        JsonObject trace = new JsonObject();
+        passengers(sink,3,2);
+        passengers(sink,999,2);
+        trace.add("unknown",riders(boat));
+        passengers(sink,3,999,4,4);
+        trace.add("replacement",riders(boat));
+        trace.addProperty("ejected",!first.isPassenger());
+
+        // Same-level handleRespawn creates a new LocalPlayer with the old id.
+        // ClientLevel.addEntity removes the old one with DISCARDED. Exercise
+        // that entity lifecycle directly, without the loading screen and HUD.
+        field(Entity.class,"passengers").set(ghast,ImmutableList.of(player,first));
+        field(Entity.class,"vehicle").set(player,ghast);
+        field(Entity.class,"vehicle").set(first,ghast);
+        boat.startRiding(player,true,false);
+        var spawn = new CommonPlayerSpawnInfo(null,Level.OVERWORLD,1L,GameType.SURVIVAL,
+                Optional.empty(),false,false,Optional.empty(),0,63);
+        var respawn = new ClientboundRespawnPacket(spawn,(byte)0);
+        if (respawn.shouldKeep(ClientboundRespawnPacket.KEEP_ENTITY_DATA)) throw new AssertionError();
+        player.setRemoved(Entity.RemovalReason.DISCARDED);
+        player.onClientRemoval();
+        trace.addProperty("detached",!player.isPassenger() && !ghast.getPassengers().contains(player));
+        trace.addProperty("carried_detached",!boat.isPassenger());
+        trace.addProperty("remaining",first.getVehicle().getId());
+        trace.addProperty("unrelated",other.getVehicle().getId());
+        trace.addProperty("ghast_timeout",field(HappyGhast.class,"serverStillTimeout").getInt(ghast));
+        trace.addProperty("dismount",!player.position().equals(Vec3.ZERO));
+        return trace;
     }
     public static void main(String[] args)throws Exception {
         ParityData.init(); VanillaVehicleContainerOracle.reflect();
@@ -106,5 +185,6 @@ public final class VanillaBoatRiderOracle {
             JsonObject row=new JsonObject();row.add("name",c.get("name"));row.add("steps",steps);out.add(row);
         }
         Files.writeString(Path.of(args[1]),out.toString());
+        Files.writeString(Path.of(args[1]).resolveSibling("vanilla-packets.json"),packetTrace(l).toString());
     }
 }

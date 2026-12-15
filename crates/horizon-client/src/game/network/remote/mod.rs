@@ -322,6 +322,14 @@ pub(super) fn tracked_kind(kind: &str) -> TrackedKind {
 pub(super) fn passenger_set(passengers: &[i32]) -> std::collections::HashSet<i32> {
     passengers.iter().copied().collect()
 }
+/// One applied edge in the client's riding graph (`SetPassengers`): the
+/// vehicle entity id and the passenger's seat index in packet order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::game) struct PassengerSeat {
+    pub(in crate::game) vehicle: u32,
+    pub(in crate::game) index: usize,
+}
+
 /// Smooth an entity toward a new position over three ticks (InterpolationHandler).
 #[derive(Clone, Copy)]
 /// `LinearInterpolationHandler`'s target: a position and rotation (yRot,
@@ -724,7 +732,7 @@ pub(super) struct Remote {
     tick_standings: Vec<Option<String>>,
     tick_water_fx: Vec<horizon_client::mobs::MobEvent>,
     /// Complete network riding graph, including invisible plugin seat entities.
-    pub(super) passenger_vehicles: HashMap<u32, u32>,
+    pub(super) passenger_vehicles: HashMap<u32, PassengerSeat>,
     pub(super) lerps: HashMap<i32, Lerp>,
     /// The minecarts the server moves with `ClientboundMoveMinecartPacket`
     /// (`NewMinecartBehavior`), which have no interpolation handler.

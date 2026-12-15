@@ -34,6 +34,8 @@ SOURCES = [
     'crates/horizon-client/src/game.rs',
     'crates/horizon-client/src/game/entities/boat_rider_fixture.rs',
     'crates/horizon-client/src/game/network/remote_vehicles.rs',
+    'crates/horizon-client/src/game/network/remote/apply_packet.rs',
+    'crates/horizon-client/src/game/network/remote/entities.rs',
     'crates/horizon-client/src/game/entities/boats/mod.rs',
     'crates/horizon-client/src/game/network/remote_objects.rs',
     'crates/horizon-client/src/game/items/hand.rs',
@@ -100,6 +102,10 @@ def main():
            ('ParityData', 'VanillaVehicleContainerOracle', 'VanillaBoatRiderOracle'))], 'compile-java')
     run(['java', '-cp', str(classes) + os.pathsep + dependencies,
          'dev.horizonlab.parity.VanillaBoatRiderOracle', work / 'inputs.json', work / 'vanilla.json'], 'vanilla')
+    packet_trace = json.loads((work / 'vanilla-packets.json').read_text(encoding='utf-8'))
+    assert packet_trace == dict(unknown=[2], replacement=[4], ejected=True, detached=True,
+                                carried_detached=True, remaining=5, unrelated=3,
+                                ghast_timeout=0, dismount=False), packet_trace
     if args.java_only:
         print(f'actual Java passenger methods: {len(inputs)} cases')
         return
@@ -116,6 +122,8 @@ def main():
                      stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
     native = json.loads((work / 'vanilla.json').read_text(encoding='utf-8'))
     rust = json.loads((work / 'rust.json').read_text(encoding='utf-8'))
+    received = json.loads((work / 'rust-packets.json').read_text(encoding='utf-8'))
+    assert received == packet_trace, (packet_trace, received)
     errors = compare_outputs(inputs, native, rust)
     if errors:
         raise AssertionError(f'{len(errors)}/{len(inputs)} boat rider cases differ: {errors[:2]}')

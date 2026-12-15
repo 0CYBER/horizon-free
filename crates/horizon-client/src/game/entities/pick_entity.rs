@@ -119,10 +119,10 @@ impl Game<'_> {
             if r.entity_id > 0 && r.entity_id as u32 == id {
                 return self
                     .riding
-                    .or_else(|| r.passenger_vehicles.get(&id).copied());
+                    .or_else(|| r.passenger_vehicles.get(&id).map(|seat| seat.vehicle));
             }
-            if let Some(&vehicle) = r.passenger_vehicles.get(&id) {
-                return Some(vehicle);
+            if let Some(seat) = r.passenger_vehicles.get(&id) {
+                return Some(seat.vehicle);
             }
         }
         if let Some(m) = self.mobs.iter().find(|m| m.id == id) {
@@ -174,8 +174,8 @@ impl Game<'_> {
             {
                 link(&mut parents, r.entity_id as u32, vehicle);
             }
-            for (&child, &vehicle) in &r.passenger_vehicles {
-                link(&mut parents, child, vehicle);
+            for (&child, seat) in &r.passenger_vehicles {
+                link(&mut parents, child, seat.vehicle);
             }
         }
         for m in &self.mobs {

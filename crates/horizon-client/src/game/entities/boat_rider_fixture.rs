@@ -18,6 +18,67 @@ struct Case {
     event: i8,
 }
 impl Game<'_> {
+    fn passenger_packet_fixture(&mut self, directory: &Path) -> Result<()> {
+        use horizon_protocol::packets::play::{self, Clientbound as C};
+        let at = [0.0, 100.0, 0.0];
+        self.spawn_entity(4, 4, "minecraft:armor_stand", at, [0.0; 3]);
+        self.spawn_entity(5, 5, "minecraft:happy_ghast", at, [0.0; 3]);
+        let mut seat = |vehicle, passengers| {
+            self.handle_packet(C::SetPassengers(play::SetPassengers {
+                vehicle,
+                passengers,
+            }))
+        };
+        seat(3, vec![2])?;
+        seat(999, vec![2])?;
+        let after_unknown = self.boats[0].listed_passengers.clone();
+        self.handle_packet(C::SetPassengers(play::SetPassengers {
+            vehicle: 3,
+            passengers: vec![999, 4, 4],
+        }))?;
+        let after_rejected = self.boats[0].listed_passengers.clone();
+        let ejected = self.remote.as_ref().unwrap().entities[&2].vehicle.is_none();
+        for (vehicle, passengers) in [(5, vec![1, 2]), (1, vec![3])] {
+            self.handle_packet(C::SetPassengers(play::SetPassengers {
+                vehicle,
+                passengers,
+            }))?;
+        }
+        self.handle_packet(C::Respawn(play::Respawn {
+            spawn: play::SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 1,
+                game_type: 0,
+                previous_game_type: None,
+                debug: false,
+                flat: false,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            },
+            keep: 0,
+        }))?;
+        let remote = self.remote.as_ref().unwrap();
+        let ghast = self.mobs.iter().find(|mob| mob.id == 5).unwrap();
+        let trace = json!({
+            "unknown": after_unknown,
+            "replacement": after_rejected,
+            "ejected": ejected,
+            "detached": self.riding.is_none() && !remote.passenger_vehicles.contains_key(&1),
+            "carried_detached": remote.entities[&3].vehicle.is_none(),
+            "remaining": remote.entities[&2].vehicle,
+            "unrelated": remote.entities[&4].vehicle,
+            "ghast_timeout": ghast.extra.counter,
+            "dismount": remote.ghast_dismount.is_some(),
+        });
+        std::fs::write(
+            directory.join("rust-packets.json"),
+            serde_json::to_vec(&trace)?,
+        )?;
+        Ok(())
+    }
+
     pub(super) fn run_boat_rider_fixture(&mut self, directory: &Path) -> Result<()> {
         let cases: Vec<Case> =
             serde_json::from_str(&std::fs::read_to_string(directory.join("inputs.json"))?)?;
@@ -25,6 +86,8 @@ impl Game<'_> {
         self.connect_local(client, "BoatSeatFixture")?;
         self.remote.as_mut().unwrap().entity_id = 1;
         self.player = Some(PlayerMotion::new(self.motion, Vec3::new(0.0, 100.0, 0.0))?);
+        self.spawn_entity(2, 2, "minecraft:armor_stand", [0.0, 100.0, 0.0], [0.0; 3]);
+        self.spawn_entity(3, 3, "minecraft:oak_boat", [0.0, 100.0, 0.0], [0.0; 3]);
 
         let mut output = Vec::new();
         for case in cases {
@@ -82,6 +145,7 @@ impl Game<'_> {
             }
             output.push(json!({"name": case.name, "steps": steps}));
         }
+        self.passenger_packet_fixture(directory)?;
         peer.shutdown();
         self.remote = None;
         std::fs::write(directory.join("rust.json"), serde_json::to_vec(&output)?)?;
