@@ -680,13 +680,13 @@ impl Game<'_> {
 impl Game<'_> {
     /// Save the level in place: its changed chunks, its entities and its raids.
     pub(super) fn save_level(&mut self, wait: bool) -> Result<()> {
-        self.save_level_pass(wait, wait)
+        self.save_level_pass(wait, wait, true)
     }
 
     /// Queue the level's snapshots for the writer and drain its generation, without waiting for
     /// the disk: what an idle close needs before it drops the level.
     pub(super) fn save_level_queued(&mut self) -> Result<()> {
-        self.save_level_pass(true, false)
+        self.save_level_pass(true, false, true)
     }
 
     /// Publish the tickets the living villagers hold, so the POI records a
@@ -708,7 +708,12 @@ impl Game<'_> {
     /// With resident regions, none is brought home: each saves its own part on its own thread
     /// (region_saves.rs), and this writes what this game holds. A region's game writes its
     /// chunks and entities only; the level's own files are the server's.
-    pub(super) fn save_level_pass(&mut self, drain: bool, durable: bool) -> Result<()> {
+    pub(super) fn save_level_pass(
+        &mut self,
+        drain: bool,
+        durable: bool,
+        publish_provenance: bool,
+    ) -> Result<()> {
         let region = self.regions.worker;
         if region || self.regions_hold_levels() {
             self.regions.entities_before_save = Some(self.live_entity_ids().len());
@@ -773,7 +778,11 @@ impl Game<'_> {
             self.save.flush()?;
         }
         if let Some(census) = census {
-            self.publish_provenance_census(Pass::Save, &census);
+            if publish_provenance {
+                self.publish_provenance_census(Pass::Save, &census);
+            } else {
+                self.pending_provenance_saves.extend(census);
+            }
         }
         if !region && mod_api::__private::listened(mod_api::HookId::LevelSave) {
             self.native_level_save(self.dim.id());

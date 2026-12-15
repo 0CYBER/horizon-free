@@ -2291,7 +2291,11 @@ impl Game<'_> {
 
     /// Save every parked level (`MinecraftServer.saveAllChunks`); the level
     /// in place is the caller's to save.
-    pub(super) fn save_parked_levels(&mut self, wait: bool) -> Result<()> {
+    pub(super) fn save_parked_levels(
+        &mut self,
+        wait: bool,
+        publish_provenance: bool,
+    ) -> Result<()> {
         if self.levels.parked.is_empty() {
             return Ok(());
         }
@@ -2303,7 +2307,7 @@ impl Game<'_> {
             // (a ticket from another level's save hook, a viewed area), so the drop stays with
             // `close_idle_levels`, which checks. It re-saves and re-closes at its next pass.
             self.enter_level(dim)?;
-            if let Err(error) = self.save_level(wait) {
+            if let Err(error) = self.save_level_pass(wait, wait, publish_provenance) {
                 if error.is::<horizon_client::save::StorageFailed>() {
                     self.enter_level(back)?;
                 }

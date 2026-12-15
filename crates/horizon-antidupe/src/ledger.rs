@@ -547,6 +547,31 @@ impl Ledger {
 }
 
 impl Ledger {
+    #[cfg(test)]
+    pub(crate) fn synthetic_missing_snapshot(&self, count: u64) -> (usize, usize) {
+        let mut inner = self.inner.lock().unwrap();
+        for seq in 1..=count {
+            inner.state.set_active(
+                StackId::new(0, seq).raw(),
+                ActiveEntry {
+                    item: "minecraft:totem_of_undying".into(),
+                    count: 1,
+                    home: LocationKey::PlayerSlot(1, 0),
+                    place: PlaceKey::Player(1),
+                    parent: 0,
+                    missing_since_tick: Some(0),
+                },
+            );
+        }
+        inner.last_tick = LOST_AFTER;
+        inner.retire_lost();
+        let snapshot = inner.state.for_checkpoint();
+        let active = snapshot.active.len();
+        let terminal = snapshot.terminal.len();
+        inner.stopped = true;
+        (active, terminal)
+    }
+
     pub(crate) fn open(config: Config, world: &Path) -> io::Result<Self> {
         let dir = world.join("horizon-antidupe");
         // Before the open writes anything: the files as the last shutdown left them, and the
@@ -732,9 +757,9 @@ const MAX_HELD: usize = 65_536;
 /// `the_pending_bound_holds_many_saves_of_the_worlds_scale`).
 pub(crate) const MAX_PENDING_BYTES: usize = 64 << 20;
 
-/// An hour of ticks: how long an ID an entity held may go unseen by every save before
-/// [`Inner::retire_lost`] retires it. A mob or an item that went on living is in some chunk, and
-/// that chunk's save shows it within an autosave or two.
+/// An hour of ticks: how long an ID may go unseen by every save before [`Inner::retire_lost`]
+/// retires it. A live stack remains in a saved holder, and that holder's save shows it within an
+/// autosave or two.
 pub(crate) const LOST_AFTER: u64 = 72_000;
 
 impl Inner {
@@ -1457,19 +1482,14 @@ impl Inner {
         self.stopped = shutdown;
     }
 
-    /// Retires the IDs an entity held (a mob's gear, an item on the ground) that its chunk's save
-    /// stopped showing [`LOST_AFTER`] ticks ago, and that no place has shown since. A mob that dies
-    /// without dropping its gear, or despawns, takes it with it and reports nothing: on the live
-    /// store of 2026-12-07, 106,437 of the 107,513 missing IDs were such gear (bows, golden swords,
-    /// crossbows, golden armour), kept active for good. An ID one comes back with later is a
-    /// Resurrection, as for any other ended ID.
+    /// Retires IDs whose last confirmed home stopped showing them [`LOST_AFTER`] ticks ago and
+    /// that no place has shown since. An ID that comes back later is a Resurrection, as for any
+    /// other ended ID.
     fn retire_lost(&mut self) {
         let now = self.last_tick;
         let lost: Vec<u64> = (self.state.active.iter())
             .filter(|(_, entry)| {
-                matches!(entry.home, LocationKey::Entity(..))
-                    && matches!(entry.place, PlaceKey::EntityChunk(..) | PlaceKey::Entity(_))
-                    && entry.missed()
+                entry.missed()
                     // Ticks count from 0 in each process: a miss ahead of the clock is an
                     // earlier run's, missing at least since this one began.
                     && entry.missing_since_tick.is_some_and(|since| {
@@ -1486,7 +1506,7 @@ impl Inner {
             self.record(now, &mut records, RecordKind::Retire { id });
         }
         log::info!(
-            "anti-dupe: retired {} IDs no save has shown an entity holding for an hour",
+            "anti-dupe: retired {} IDs no save has shown holding for an hour",
             lost.len()
         );
         self.retired_lost += lost.len() as u64;
@@ -1937,7 +1957,7 @@ impl Sink for Ledger {
                 ));
                 if inner.retired_lost > 0 {
                     lines.push(format!(
-                        "retired {} IDs no save showed an entity holding for an hour",
+                        "retired {} IDs no save showed holding for an hour",
                         inner.retired_lost
                     ));
                 }

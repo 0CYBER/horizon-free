@@ -1,0 +1,66 @@
+diff -ruN '--exclude=__pycache__' DEPLOY-main.md DEPLOY-main.md
+--- a/DEPLOY-main.md	2026-12-11 00:11:25.069406794 +0000
++++ b/DEPLOY-main.md	2026-12-11 18:03:52.499193026 +0000
+@@ -71,7 +71,10 @@
+    - Do this **after** the swap. rc14's smp 0.36.1 drops `free_axis_width` whenever it rewrites the file (seen
+      in the carry-over); 0.38.0 knows the key and keeps it.
+    - The world border is vanilla's (±29,999,984), so 50,000 is far inside it.
+-7. Start the server.
++7. Before the first start of a fresh world, copy `reset-world/rc2-stronghold-count/` into the world's `datapacks/` directory. It overrides only `data/minecraft/worldgen/structure_set/strongholds.json`, keeping vanilla's concentric-ring distance 32, spread 3, preferred-biome tag and salt 0.
++   - The count is the largest legal value, 4,095. Vanilla caps this field at 4,095. With the ring formula `radius_chunks = distance * (4 + 6 * ring)`, the last generated ring reaches 5,312 chunks, or 84,992 blocks. That passes the kit's 50,000-block operational range. The vanilla world border is ±29,999,984, which cannot be reached by changing only `count` while keeping distance 32 because the codec cap is 4,095.
++   - Install it before world creation. Structure placement is part of world generation, so adding it after chunks have generated cannot retroactively add strongholds to those chunks.
++8. Start the server.
+ 
+ ## Startup lines that prove it's on
+ 
+diff -ruN '--exclude=__pycache__' WORLD-CARRYOVER.md WORLD-CARRYOVER.md
+--- a/WORLD-CARRYOVER.md	2026-12-10 21:15:13.205454124 +0000
++++ b/WORLD-CARRYOVER.md	2026-12-11 18:03:52.499311653 +0000
+@@ -31,6 +31,16 @@
+ A load-only step boots, reads `antidupe status`, runs `save-all flush` and stops: the carry-over proper, with no
+ play in between, so any census difference is the engine's doing.
+ 
++## RC2 fresh-world datapack
++
++Before the first start of the new world, install `reset-world/rc2-stronghold-count/` under the
++world's `datapacks/` directory. It replaces only vanilla's `minecraft:strongholds` structure set. The
++pack keeps `distance = 32`, `spread = 3`, `salt = 0`, the `#minecraft:stronghold_biased_to` preferred
++biome tag and the stronghold entry, while changing `count` to 4,095, the largest legal value.
++With the ring formula `radius_chunks = distance * (4 + 6 * ring)`, the last generated ring reaches
++5,312 chunks, or 84,992 blocks. This pack must be present before world creation because generated
++chunks do not regenerate when a structure-set override is added later.
++
+ ## Stage 1: rc14-ac-r3 ↔ plain main 1878df80 (smp 0.36.1 without the AH patch, anti_xray 0.1.0)
+ 
+ Run 2026-12-10 19:10–19:29Z. Engines:
+diff -ruN '--exclude=__pycache__' reset-world/rc2-stronghold-count/data/minecraft/worldgen/structure_set/strongholds.json reset-world/rc2-stronghold-count/data/minecraft/worldgen/structure_set/strongholds.json
+--- /dev/null	1970-01-01 00:00:00.000000000 +0000
++++ b/reset-world/rc2-stronghold-count/data/minecraft/worldgen/structure_set/strongholds.json	2026-12-11 18:03:52.470109168 +0000
+@@ -0,0 +1,16 @@
++{
++  "placement": {
++    "type": "minecraft:concentric_rings",
++    "count": 4095,
++    "distance": 32,
++    "preferred_biomes": "#minecraft:stronghold_biased_to",
++    "salt": 0,
++    "spread": 3
++  },
++  "structures": [
++    {
++      "structure": "minecraft:stronghold",
++      "weight": 1
++    }
++  ]
++}
+diff -ruN '--exclude=__pycache__' reset-world/rc2-stronghold-count/pack.mcmeta reset-world/rc2-stronghold-count/pack.mcmeta
+--- /dev/null	1970-01-01 00:00:00.000000000 +0000
++++ b/reset-world/rc2-stronghold-count/pack.mcmeta	2026-12-11 18:03:52.464109082 +0000
+@@ -0,0 +1,7 @@
++{
++  "pack": {
++    "description": "RC2 world reset: strongholds extended past the operational range",
++    "min_format": 121,
++    "max_format": 121
++  }
++}

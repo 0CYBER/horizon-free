@@ -148,7 +148,7 @@ impl Game<'_> {
                 );
             }
         }
-        if let Err(e) = self.save_level_pass(true, true) {
+        if let Err(e) = self.save_level_pass(true, true, true) {
             log::error!(
                 "a region of {} did not save at the stop: {e}",
                 self.dim.id()
@@ -160,7 +160,7 @@ impl Game<'_> {
     /// A region's own save: its chunks and entities (`save_level_pass`, which leaves the level's data to the
     /// server), the raids and the dragon fight it owns, and the players it holds.
     fn save_region(&mut self, flush: bool) -> Result<()> {
-        self.save_level_pass(false, flush)?;
+        self.save_level_pass(false, flush, true)?;
         self.save_region_level_data();
         self.save_region_players();
         Ok(())

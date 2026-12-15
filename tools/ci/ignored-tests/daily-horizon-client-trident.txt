@@ -1,0 +1,2 @@
+horizon-client game::trident::tests::a_full_inventory_does_not_take_a_trident lib daily resources
+horizon-client game::trident::tests::a_partial_survival_pickup_does_not_duplicate_a_stacked_trident lib daily resources

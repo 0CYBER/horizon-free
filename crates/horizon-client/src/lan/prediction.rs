@@ -85,6 +85,11 @@ pub struct Over {
 pub(crate) const SLIDE: f64 = 6.0;
 pub(crate) const SLIDE_BACK: f64 = 0.05;
 
+/// Airborne ticks with almost no vertical movement and a replay that is already well below the
+/// client indicate a flight client hovering at normal speed. A short run avoids treating a jump
+/// apex or one knockback tick as flight.
+const AIR_HOVER_TICKS: u8 = 10;
+
 /// Ticks within the tolerance in a row after which a replay that lands off takes the client's
 /// velocity ([`Replay::meet`]): half a second.
 const STEADY: u8 = 10;
@@ -405,6 +410,8 @@ pub struct Replay {
     boundaries: ReplayBoundaries,
     /// Ticks since the last gross ground-speed tick (clears `gross_from` at 20).
     gross_quiet: u8,
+    /// Consecutive airborne hover candidates, for the blatant flight check.
+    air_hover_ticks: u8,
     /// What is left of the backlog ticks it may excuse, in [`LAG_COST`]s.
     pub(crate) lag_credit: u32,
     /// The excuse in force (`drift`) is a backlog's: the ticks it covers are paid from the credit.
@@ -465,6 +472,7 @@ impl Replay {
             gross_from: None,
             boundaries: ReplayBoundaries::default(),
             gross_quiet: 0,
+            air_hover_ticks: 0,
             lag_credit: LAG_CREDIT,
             lag_drift: false,
             launch: None,
@@ -555,6 +563,7 @@ impl Replay {
         self.steady = STEADY;
         self.gross_from = None;
         self.gross_quiet = 0;
+        self.air_hover_ticks = 0;
     }
 
     /// Plays the record's ticks it hasn't, each after what the server had changed by then (the
@@ -659,6 +668,16 @@ impl Replay {
             let release_ahead = record.released_at().is_some_and(|at| at > self.played);
             let played = self.play(tick, server, before_use, release_ahead, tolerance, &mut run)?;
             let offset = played.offset;
+            // Only effects already applied to this replay tick can excuse it. Future effect
+            // packets remain queued until the corresponding client tick has seen them.
+            let hover_exempt = self.body.status.slow_falling
+                || self.body.status.levitation.is_some()
+                || self.body.on_climbable
+                || self.body.in_powder_snow
+                || self.body.stuck_multiplier != Vec3::ZERO
+                || self.body.is_in_lava();
+            let hover_candidate = is_air_hover_candidate(&played, hover_exempt);
+            self.air_hover_ticks = air_hover_streak(self.air_hover_ticks, hover_candidate);
             // A tick the client ended a second or more of pings behind the server: a lag spike's
             // backlog, heard and played at once. What the server sent meanwhile reached the client
             // late and all together, so the tick says nothing of a cheat: it is excused, and the
@@ -766,6 +785,10 @@ impl Replay {
             if self.drift == 0 {
                 self.lag_drift = false;
             }
+            if exempted {
+                self.air_hover_ticks = 0;
+            }
+            let hover_fly = self.air_hover_ticks >= AIR_HOVER_TICKS;
             if !behind && offset <= AGREED {
                 self.lag_credit = (self.lag_credit + 1).min(LAG_CREDIT);
             }
@@ -776,7 +799,7 @@ impl Replay {
                 && !is_slide(&played, &mut self.slid);
             let gross_air = !gross_ground
                 && blatant_speed.is_finite()
-                && is_gross_air_fly(&played, blatant_speed);
+                && (is_gross_air_fly(&played, blatant_speed) || hover_fly);
             if !exempted
                 && self.drift == 0
                 && tick.position.is_some()
@@ -1309,6 +1332,33 @@ pub(crate) fn is_gross_air_fly(played: &Played, min_excess: f64) -> bool {
     horiz_fly || vertical_fly
 }
 
+/// Whether one airborne tick looks like a player holding altitude after the replay has fallen.
+/// The caller requires a short consecutive run before treating it as blatant flight.
+fn is_air_hover_candidate(played: &Played, exempt: bool) -> bool {
+    !exempt
+        && played.state
+            & (Played::WATER
+                | Played::GLIDING
+                | Played::SWIMMING
+                | Played::FLYING
+                | Played::RIDING)
+            == 0
+        // The replay may have landed while the client is still airborne. The move's ground flag
+        // distinguishes that case from a player who is actually standing on the replay's floor.
+        && !played.ground
+        && played.client[1] >= -0.02
+        && played.client[1] <= 0.10
+        && played.off[1] >= 0.55
+}
+
+fn air_hover_streak(previous: u8, candidate: bool) -> u8 {
+    if candidate {
+        previous.saturating_add(1)
+    } else {
+        previous.saturating_sub(1)
+    }
+}
+
 /// How many times its limit a gross tick went over by, from 1 to 5: what blatant's shadow score
 /// (`horizon_anticheat::shadow`) weighs it. On the ground the limit is `min_excess` faster than the
 /// replay; in the air, [`is_gross_air_fly`]'s speed across, or 0.65 blocks up.
@@ -1397,6 +1447,27 @@ mod tests {
         ticks.extend((0..12).map(|i| (1 | 4, 3.0 * i as f32)));
         ticks.extend((0..6).map(|_| (0, 36.0)));
         ticks
+    }
+
+    #[test]
+    fn replay_keyframes_keep_the_air_hover_streak() {
+        let Some(fixture) = crate::test_fixtures::vanilla() else {
+            return;
+        };
+        let at = Vec3::new(20.5, 5.0, 20.5);
+        let body = PlayerMotion::new(&fixture.motion, at).unwrap();
+        let mut record = Record::default();
+        record.teleported([at.x, at.y, at.z], false);
+        let mut replay = Replay::new(&body, &record.take_restart().unwrap());
+        replay.air_hover_ticks = AIR_HOVER_TICKS - 1;
+        let mut encoded = window::codec::W::default();
+        window::codec::put_replay(&mut encoded, &replay);
+        let restored = window::codec::get_replay(
+            &mut window::codec::R::new(&encoded.0),
+            PlayerMotion::new(&fixture.motion, Vec3::ZERO).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(restored.air_hover_ticks, AIR_HOVER_TICKS - 1);
     }
 
     /// A velocity the client gets on a tick of the script: whether the server sent it (`heard`),
@@ -2719,6 +2790,16 @@ mod tests {
             velocity: [0.04, -0.08, 0.0],
         };
         assert!(is_gross_air_fly(&air, 0.25));
+        // The real-client trace rose at roughly flight speed while remaining airborne. Its
+        // vertical movement is already gross even before the sustained-hover rule is needed.
+        assert!(is_gross_air_fly(
+            &Played {
+                client: [0.0, 1.5, 1.5],
+                off: [0.0, 1.4, 1.4],
+                ..air
+            },
+            0.25
+        ));
         // Upward air fly (+1.0 b/t with +0.9 offset, even with no direction keys).
         assert!(is_gross_air_fly(
             &Played {
@@ -2749,6 +2830,97 @@ mod tests {
         ] {
             assert!(!is_gross_air_fly(&Played { state: bit, ..air }, 0.25));
         }
+
+        // A normal-speed hover is caught once its replay has fallen far enough. A jump apex,
+        // supported states and movement effects stay outside the candidate set.
+        let hover = Played {
+            client: [0.0, 0.0, 0.0],
+            off: [0.0, 0.60, 0.0],
+            ..air
+        };
+        assert!(is_air_hover_candidate(&hover, false));
+        assert!(!is_air_hover_candidate(
+            &Played {
+                client: [0.0, 0.42, 0.0],
+                ..hover
+            },
+            false
+        ));
+        assert!(!is_air_hover_candidate(&hover, true));
+        assert!(is_air_hover_candidate(
+            &Played {
+                ground: false,
+                state: Played::GROUND,
+                ..hover
+            },
+            false
+        ));
+        for bit in [
+            Played::WATER,
+            Played::GLIDING,
+            Played::SWIMMING,
+            Played::FLYING,
+            Played::RIDING,
+        ] {
+            assert!(!is_air_hover_candidate(
+                &Played {
+                    state: bit,
+                    ..hover
+                },
+                false
+            ));
+        }
+        assert!(!is_air_hover_candidate(
+            &Played {
+                ground: true,
+                state: Played::GROUND,
+                ..hover
+            },
+            false
+        ));
+
+        let mut hover_ticks = 0;
+        for _ in 0..AIR_HOVER_TICKS - 1 {
+            hover_ticks = air_hover_streak(hover_ticks, true);
+            assert!(hover_ticks < AIR_HOVER_TICKS);
+        }
+        hover_ticks = air_hover_streak(hover_ticks, true);
+        assert_eq!(hover_ticks, AIR_HOVER_TICKS);
+        hover_ticks = air_hover_streak(hover_ticks, false);
+        assert_eq!(hover_ticks, AIR_HOVER_TICKS - 1);
+        for _ in 0..8 {
+            hover_ticks = air_hover_streak(hover_ticks, true);
+        }
+        hover_ticks = air_hover_streak(hover_ticks, false);
+        assert_eq!(hover_ticks, AIR_HOVER_TICKS + 6);
+    }
+
+    #[test]
+    fn normal_speed_air_hover_becomes_gross_after_a_short_run() {
+        let Some(steps) = steps_in(
+            Run {
+                script: vec![(16, 0.0); 40],
+                ..Run::walk()
+            },
+            |i, _, honest| {
+                if i >= 10 {
+                    Vec3::new(honest.x, 8.0, honest.z)
+                } else {
+                    honest
+                }
+            },
+            None,
+        ) else {
+            return;
+        };
+
+        let first = steps.iter().position(|step| step.over.gross > 0);
+        assert!(first.is_some_and(|tick| tick >= 10));
+        assert!(
+            steps[first.unwrap_or(0)..]
+                .iter()
+                .any(|step| step.over.gross_air)
+        );
     }
 
     #[test]
