@@ -113,10 +113,7 @@ pub struct EntityState {
 }
 
 impl EntityState {
-    /// The entity `id` of type `kind` as a fresh state has it: at the origin,
-    /// at rest, with no data, equipment or attributes. Keeps the allocations
-    /// of the strings and vectors it held.
-    pub fn reset(&mut self, id: i32, uuid: u128, kind: &str) {
+    fn reset_fields(&mut self, id: i32, uuid: u128, kind: &str) {
         self.id = id;
         self.uuid = uuid;
         self.kind.clear();
@@ -128,11 +125,7 @@ impl EntityState {
         self.acceleration_power = None;
         self.minecart_steps = None;
         self.data = 0;
-        self.meta.clear();
         self.forced_meta = [0; 4];
-        self.defaults.clear();
-        self.equipment.clear();
-        self.attributes.clear();
         self.precise = false;
         self.vertical_collision = false;
         self.horizontal_collision = false;
@@ -146,6 +139,30 @@ impl EntityState {
         self.watching = false;
         self.hidden = None;
         self.tracking_range = None;
+    }
+
+    /// The entity `id` of type `kind` as a fresh state has it: at the origin,
+    /// at rest, with no data, equipment or attributes. Keeps the allocations
+    /// of the strings and vectors it held.
+    pub fn reset(&mut self, id: i32, uuid: u128, kind: &str) {
+        self.reset_fields(id, uuid, kind);
+        self.meta.clear();
+        self.defaults.clear();
+        self.equipment.clear();
+        self.attributes.clear();
+    }
+
+    /// Reset a state whose equipment and attributes will be overwritten in place.
+    /// Their existing entries stay alive so their nested allocations can be reused.
+    pub(crate) fn reset_reusing_equipment_and_attributes(
+        &mut self,
+        id: i32,
+        uuid: u128,
+        kind: &str,
+    ) {
+        self.reset_fields(id, uuid, kind);
+        self.meta.clear();
+        self.defaults.clear();
     }
 }
 
@@ -172,6 +189,22 @@ impl States {
         let e = &mut self.list[self.len];
         self.len += 1;
         e.reset(id, uuid, kind);
+        e
+    }
+    /// The next state, retaining equipment and attribute entries for in-place replacement.
+    #[allow(dead_code)]
+    pub(crate) fn add_reusing_equipment_and_attributes(
+        &mut self,
+        id: i32,
+        uuid: u128,
+        kind: &str,
+    ) -> &mut EntityState {
+        if self.len == self.list.len() {
+            self.list.push(EntityState::default());
+        }
+        let e = &mut self.list[self.len];
+        self.len += 1;
+        e.reset_reusing_equipment_and_attributes(id, uuid, kind);
         e
     }
     pub fn push(&mut self, e: EntityState) {
@@ -2137,6 +2170,50 @@ mod tests {
         assert_eq!(states.as_slice(), std::slice::from_ref(&fresh));
         states.extend([state(5.0), state(6.0)]);
         assert_eq!(states.as_slice(), [fresh, state(5.0), state(6.0)]);
+    }
+
+    /// `add_reusing_equipment_and_attributes`: the slot's equipment and attribute entries stay
+    /// alive for the next guest's in-place rewrite (and their allocations with them), while its
+    /// meta and everything else is reset; the plain `add` still clears them.
+    #[test]
+    fn reusing_reset_keeps_equipment_and_attributes_for_the_next_guest() {
+        let mut states = States::default();
+        let e = states.add(1, 1, "minecraft:player");
+        e.equipment.push((0, None));
+        e.attributes.push(AttributeSnapshot {
+            attribute: 1,
+            base: 20.0,
+            modifiers: Vec::new(),
+        });
+        e.meta.push((9, serializer::FLOAT, Value::Float(20.0)));
+        let (equipment, attributes) = (e.equipment.as_ptr(), e.attributes.as_ptr());
+        states.clear();
+        let e = states.add_reusing_equipment_and_attributes(2, 7, "minecraft:player");
+        assert_eq!((e.id, e.uuid, e.kind.as_str()), (2, 7, "minecraft:player"));
+        assert_eq!(
+            e.equipment,
+            [(0, None)],
+            "the entries the next fill rewrites in place"
+        );
+        assert_eq!(e.attributes.len(), 1);
+        assert_eq!(e.attributes[0].attribute, 1);
+        assert!(e.meta.is_empty(), "meta is still reset");
+        assert_eq!(
+            (e.equipment.as_ptr(), e.attributes.as_ptr()),
+            (equipment, attributes),
+            "their allocations are kept"
+        );
+        states.clear();
+        let e = states.add(3, 3, "minecraft:zombie");
+        assert!(
+            e.equipment.is_empty() && e.attributes.is_empty(),
+            "the plain reset clears them"
+        );
+        assert_eq!(
+            e.equipment.as_ptr(),
+            equipment,
+            "clearing keeps the allocation"
+        );
     }
 
     /// The entity as added this tick, then its updates (one a tick).

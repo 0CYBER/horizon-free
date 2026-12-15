@@ -47,11 +47,49 @@ pub fn snapshot(attribute: AttributeId, instance: &Instance) -> AttributeSnapsho
 
 /// `AttributeMap.getSyncableAttributes` of a live map (a player's).
 pub fn syncable<G: FnMut() -> i32>(map: &LiveAttributes<G>) -> Vec<AttributeSnapshot> {
+    let mut out = Vec::new();
+    syncable_into(map, &mut out);
+    out
+}
+
+/// The syncable attributes of `map`, written over `out` while keeping its allocation.
+pub fn syncable_into<G: FnMut() -> i32>(map: &LiveAttributes<G>, out: &mut Vec<AttributeSnapshot>) {
     let catalog = map.catalog();
-    map.instances()
+    let mut len = 0;
+    for (_, key, instance) in map
+        .instances()
         .filter(|(_, key, _)| catalog.attribute(key.attribute()).syncable)
-        .map(|(_, key, instance)| snapshot(key.attribute(), instance))
-        .collect()
+    {
+        if let Some(old) = out.get_mut(len) {
+            old.attribute = key.attribute().registry_id();
+            old.base = instance.base_value();
+            sync_modifiers(instance, &mut old.modifiers);
+        } else {
+            out.push(snapshot(key.attribute(), instance));
+        }
+        len += 1;
+    }
+    out.truncate(len);
+}
+
+fn sync_modifiers(instance: &Instance, out: &mut Vec<AttributeModifier>) {
+    let mut len = 0;
+    for modifier in instance.modifiers() {
+        if let Some(old) = out.get_mut(len) {
+            old.id.clear();
+            old.id.push_str(modifier.id());
+            old.amount = modifier.amount();
+            old.operation = operation_id(modifier.operation());
+        } else {
+            out.push(AttributeModifier {
+                id: modifier.id().to_owned(),
+                amount: modifier.amount(),
+                operation: operation_id(modifier.operation()),
+            });
+        }
+        len += 1;
+    }
+    out.truncate(len);
 }
 
 /// `getAttributesToSync`, cleared once read (`ServerEntity.sendDirtyEntityData`).
@@ -210,5 +248,112 @@ mod tests {
         );
         instance(&mut out, 26, 0.7);
         assert_eq!(out.len(), 2);
+    }
+
+    /// `syncable_into` writes over the vec it is given: warmed snapshots keep their allocation,
+    /// and their modifiers keep theirs (the vec and each id's string), when a modifier is
+    /// replaced, another removed, and a second attribute's modifier removed.
+    #[test]
+    fn syncable_into_reuses_the_buffers_it_is_given() {
+        use horizon_world::attributes::entity::Catalog;
+        use std::sync::Arc;
+        let bits = |n: f64| format!("{:016x}", n.to_bits());
+        let catalog = Arc::new(
+            Catalog::from_json(&serde_json::json!({
+                "data_version": horizon_world::DATA_VERSION,
+                "attributes": [
+                    {"id": "minecraft:max_health", "default": bits(20.0), "syncable": true},
+                    {"id": "minecraft:movement_speed", "default": bits(0.1), "syncable": true}
+                ],
+                "entities": {"minecraft:player": {
+                    "minecraft:max_health": bits(20.0),
+                    "minecraft:movement_speed": bits(0.1)
+                }}
+            }))
+            .unwrap(),
+        );
+        let mut player = LiveAttributes::new(catalog, "minecraft:player", &[17, 18], || 1).unwrap();
+        let health = player.key("minecraft:max_health").unwrap();
+        let speed = player.key("minecraft:movement_speed").unwrap();
+        let health_id = health.attribute().registry_id();
+        let health_handle = player.get_instance(Some(health.clone())).unwrap().unwrap();
+        let speed_handle = player.get_instance(Some(speed.clone())).unwrap().unwrap();
+        player
+            .edit(&health_handle, |instance, observer| {
+                instance.add_transient(
+                    Modifier::new("test:health", 4.0, Operation::AddValue).unwrap(),
+                    observer,
+                )?;
+                instance.add_transient(
+                    Modifier::new("test:regen", 1.0, Operation::AddValue).unwrap(),
+                    observer,
+                )
+            })
+            .unwrap();
+        player
+            .edit(&speed_handle, |instance, observer| {
+                instance.add_transient(
+                    Modifier::new("test:speed", 0.02, Operation::AddValue).unwrap(),
+                    observer,
+                )
+            })
+            .unwrap();
+        let mut out = Vec::new();
+        syncable_into(&player, &mut out);
+        assert_eq!(out, syncable(&player));
+        assert_eq!(out.len(), 2);
+        let at = out.iter().position(|s| s.attribute == health_id).unwrap();
+        assert_eq!(out[at].modifiers.len(), 2);
+        let (ptr, capacity) = (out.as_ptr(), out.capacity());
+        let (modifiers_ptr, modifiers_capacity) =
+            (out[at].modifiers.as_ptr(), out[at].modifiers.capacity());
+        let id_ptr = out[at].modifiers[0].id.as_ptr();
+
+        // One modifier renamed (same length, so its string buffer suffices) and re-amounted, the
+        // other removed, and the second attribute's modifier removed.
+        player
+            .edit(&health_handle, |instance, observer| {
+                instance.remove("test:regen", observer)?;
+                instance.remove("test:health", observer)?;
+                instance.add_transient(
+                    Modifier::new("test:healtz", 6.0, Operation::AddValue).unwrap(),
+                    observer,
+                )
+            })
+            .unwrap();
+        player
+            .edit(&speed_handle, |instance, observer| {
+                instance.remove_all(observer)
+            })
+            .unwrap();
+        syncable_into(&player, &mut out);
+        assert_eq!(out, syncable(&player));
+        assert_eq!(out.len(), 2);
+        assert_eq!(
+            out[at].modifiers,
+            [AttributeModifier {
+                id: "test:healtz".into(),
+                amount: 6.0,
+                operation: 0,
+            }]
+        );
+        let other = 1 - at;
+        assert!(
+            out[other].modifiers.is_empty(),
+            "the removed modifier's tail entry is gone"
+        );
+        assert_eq!(out.as_ptr(), ptr, "the outer allocation is kept");
+        assert_eq!(out.capacity(), capacity);
+        assert_eq!(
+            out[at].modifiers.as_ptr(),
+            modifiers_ptr,
+            "the nested allocation is kept"
+        );
+        assert_eq!(out[at].modifiers.capacity(), modifiers_capacity);
+        assert_eq!(
+            out[at].modifiers[0].id.as_ptr(),
+            id_ptr,
+            "the modifier id buffer is kept"
+        );
     }
 }

@@ -93,22 +93,55 @@ impl EquipmentCache {
 
     /// `(wire slot, stack)` for each equipment slot that holds an item.
     pub fn equipment(&self) -> Vec<(u8, Option<Stack>)> {
-        // Asked for every player every tick: one allocation of the right size.
+        let mut out = Vec::new();
+        self.equipment_into(&mut out);
+        out
+    }
+
+    /// The equipment slots that hold an item, written over `out` while keeping its allocation.
+    pub fn equipment_into(&self, out: &mut Vec<(u8, Option<Stack>)>) {
         let held = self
             .slots
             .iter()
             .filter(|slot| slot.source.is_some())
             .count();
-        let mut out = Vec::with_capacity(held);
-        out.extend(
-            WIRE_SLOTS
-                .iter()
-                .zip(&self.slots)
-                .filter(|(_, slot)| slot.source.is_some())
-                .map(|(&wire, slot)| (wire, slot.converted.clone())),
-        );
-        out
+        out.reserve(held.saturating_sub(out.len()));
+        let mut len = 0;
+        for (&wire, slot) in WIRE_SLOTS.iter().zip(&self.slots) {
+            if slot.source.is_none() {
+                continue;
+            }
+            if let Some((old_wire, old_stack)) = out.get_mut(len) {
+                *old_wire = wire;
+                match (&mut *old_stack, &slot.converted) {
+                    (Some(old), Some(new)) => stack_clone_from(old, new),
+                    (old, new) => old.clone_from(new),
+                }
+            } else {
+                out.push((wire, slot.converted.clone()));
+            }
+            len += 1;
+        }
+        out.truncate(len);
     }
+}
+
+fn stack_clone_from(old: &mut Stack, new: &Stack) {
+    old.item = new.item;
+    old.count = new.count;
+    old.wire.clone_from(&new.wire);
+
+    old.added.truncate(new.added.len());
+    for (index, (kind, component)) in new.added.iter().enumerate() {
+        if let Some((old_kind, old_component)) = old.added.get_mut(index) {
+            *old_kind = *kind;
+            old_component.clone_from(component);
+        } else {
+            old.added.push((*kind, component.clone()));
+        }
+    }
+
+    old.removed.clone_from(&new.removed);
 }
 
 #[cfg(test)]
@@ -251,5 +284,49 @@ mod tests {
                 .push((format!("!{name}"), horizon_core::nbt::Tag::Byte(0)));
             assert!(strict(&stack).removed.contains(&kind), "{name} is removed");
         }
+    }
+
+    /// `equipment_into` writes over the vec it is given: a warmed vec keeps its allocation, and
+    /// its stacks keep theirs, when the equipment changes and shrinks, and then holds what a
+    /// fresh `equipment()` gives.
+    #[test]
+    fn equipment_into_reuses_the_buffers_it_is_given() {
+        let mut plain = ItemStack::new("minecraft:diamond_sword", 1);
+        plain.enchant("minecraft:sharpness", 5);
+        let mut chest = ItemStack::new("minecraft:iron_chestplate", 1);
+        chest.enchant("minecraft:protection", 4);
+        let mut cache = EquipmentCache::default();
+        for (index, stack) in [(0, &plain), (2, &chest), (5, &plain)] {
+            cache.store(index, Some(stack.clone()), Some(convert(stack)));
+        }
+        let mut out = Vec::new();
+        cache.equipment_into(&mut out);
+        assert_eq!(out, cache.equipment());
+        assert_eq!(out.len(), 3);
+        let (ptr, capacity) = (out.as_ptr(), out.capacity());
+        let nested = |out: &Vec<(u8, Option<Stack>)>| {
+            let added = &out[1].1.as_ref().unwrap().added;
+            (added.as_ptr(), added.capacity())
+        };
+        let (nested_ptr, nested_capacity) = nested(&out);
+        assert!(
+            nested_capacity > 0,
+            "the enchantment is a nested allocation"
+        );
+
+        // The main hand changes item and count, the head slot empties: the vec shrinks in place.
+        let changed = ItemStack::new("minecraft:iron_axe", 3);
+        cache.store(0, Some(changed.clone()), Some(convert(&changed)));
+        cache.store(5, None, None);
+        cache.equipment_into(&mut out);
+        assert_eq!(out, cache.equipment());
+        assert_eq!(out.len(), 2, "the emptied slot's tail entry is gone");
+        assert_eq!(out.as_ptr(), ptr, "the outer allocation is kept");
+        assert_eq!(out.capacity(), capacity);
+        assert_eq!(
+            nested(&out),
+            (nested_ptr, nested_capacity),
+            "the surviving stack's nested allocation is kept"
+        );
     }
 }
