@@ -404,7 +404,7 @@ impl Game<'_> {
     }
     /// `DebugEntryFps`.
     pub(super) fn debug_fps_line(&self, d: &mut debug_overlay::Displayer) {
-        let limit = self.framerate_limit();
+        let limit = self.framerate_limit_and_cap();
         let present = self
             .renderer
             .as_ref()
@@ -430,13 +430,8 @@ impl Game<'_> {
                 )
             });
         d.priority(format!(
-            "{} fps{generated} T: {}{present} @{refresh}Hz",
+            "{} fps{generated} T: {limit}{present} @{refresh}Hz",
             self.fps.round() as i32,
-            if limit == 260 {
-                "inf".into()
-            } else {
-                limit.to_string()
-            },
         ));
     }
     /// `DebugEntrySimplePerformanceImpactors`.

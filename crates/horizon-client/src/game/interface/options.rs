@@ -20,6 +20,85 @@ pub(super) const CONTROL_HELP: &[&str] = &[
     "options-set KEY VALUE          set an option (enums by name, keys as key.keyboard.w, lists as JSON; pickedShaderPack: a pack file or id; horizon-graphics.txt keys as that file writes them), apply and save it",
 ];
 
+pub(super) struct FrameLimit {
+    value: i32,
+    #[cfg(feature = "horizon-extras")]
+    cap: Option<frame_cap::Source>,
+}
+
+/// `DebugEntryFps.display`: 260 means unlimited.
+impl std::fmt::Display for FrameLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.value == 260 {
+            return f.write_str("inf");
+        }
+        write!(f, "{}", self.value)?;
+        #[cfg(feature = "horizon-extras")]
+        if let Some(cap) = self.cap {
+            write!(f, " ({cap})")?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(feature = "horizon-extras")]
+mod frame_cap {
+    #[derive(Clone, Copy)]
+    pub(super) enum Source {
+        Battery,
+        Mod,
+    }
+
+    /// The last strict reduction wins. Temporary graphics tuning stays plain.
+    pub(super) fn source(vanilla: i32, battery: i32, tuned: i32, effective: i32) -> Option<Source> {
+        if effective < tuned {
+            Some(Source::Mod)
+        } else if tuned == battery && battery < vanilla {
+            Some(Source::Battery)
+        } else {
+            None
+        }
+    }
+
+    impl std::fmt::Display for Source {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            let key = match self {
+                Self::Battery => "Battery Mode",
+                Self::Mod => "horizon.mods.browse.project",
+            };
+            f.write_str(&horizon_client::lang::get(key))
+        }
+    }
+}
+
+/// Apply battery mode, title-screen graphics tuning and the native hook in order.
+fn resolve_framerate_limit(
+    vanilla: i32,
+    battery_limit: impl FnOnce(i32) -> i32,
+    tuning_active: bool,
+    apply_mod: impl FnOnce(&mut i32),
+) -> FrameLimit {
+    let battery = battery_limit(vanilla);
+    let tuned = if tuning_active {
+        battery.min(8)
+    } else {
+        battery
+    };
+    // A native mod may only lower it (`native_framerate_limit`).
+    let mut hooked = tuned;
+    apply_mod(&mut hooked);
+    let value = if hooked >= 1 {
+        hooked.min(tuned)
+    } else {
+        tuned
+    };
+    FrameLimit {
+        value,
+        #[cfg(feature = "horizon-extras")]
+        cap: frame_cap::source(vanilla, battery, tuned, value),
+    }
+}
+
 impl Game<'_> {
     pub(super) fn save_title_options(&mut self) {
         if let Some(title) = &self.title
@@ -824,7 +903,7 @@ impl Game<'_> {
     }
     /// `FramerateLimitTracker.getFramerateLimit`: the Max Framerate option,
     /// throttled when minimised, idle, or in a menu without a world.
-    pub(super) fn framerate_limit(&self) -> i32 {
+    pub(super) fn framerate_limit_and_cap(&self) -> FrameLimit {
         let context = FrameContext {
             inactivity: if self.settings.inactivity_fps_limit == "minimized" {
                 InactivityFpsLimit::Minimized
@@ -847,29 +926,28 @@ impl Game<'_> {
             has_screen: self.title.is_some() || self.screen != super::Screen::Playing,
             has_overlay: false,
         };
-        let limit = framerate_limit(self.settings.max_fps as i32, context);
-        let limit = self
-            .settings
-            .horizon
-            .battery_limit(limit, self.title.is_none(), self.focused);
-        let limit = if self.title.is_some() && super::graphics_tuning::running() {
-            limit.min(8)
-        } else {
-            limit
-        };
-        // A native mod may only lower it (`native_framerate_limit`).
-        let mut hooked = limit;
-        self.native_framerate_limit(
-            self.focused,
-            context.iconified,
-            self.title.is_none(),
-            &mut hooked,
-        );
-        if hooked >= 1 {
-            hooked.min(limit)
-        } else {
-            limit
-        }
+        resolve_framerate_limit(
+            framerate_limit(self.settings.max_fps as i32, context),
+            |limit| {
+                self.settings
+                    .horizon
+                    .battery_limit(limit, context.has_level, self.focused)
+            },
+            self.title.is_some() && super::graphics_tuning::running(),
+            |hooked| {
+                self.native_framerate_limit(
+                    self.focused,
+                    context.iconified,
+                    self.title.is_none(),
+                    hooked,
+                );
+            },
+        )
+    }
+    /// `FramerateLimitTracker.getFramerateLimit`: the Max Framerate option,
+    /// throttled when minimised, idle, or in a menu without a world.
+    pub(super) fn framerate_limit(&self) -> i32 {
+        self.framerate_limit_and_cap().value
     }
     /// `Minecraft.runTick`'s frame limiter: `FramerateLimiter.limitDisplayFPS`
     /// below 260 frames per second, sleeping then spin-waiting until the
@@ -1163,5 +1241,80 @@ mod controller_context_tests {
             detected_controller_style(None, GlyphStyle::PlayStation),
             GlyphStyle::PlayStation
         );
+    }
+}
+
+#[cfg(test)]
+mod frame_cap_tests {
+    use super::{FrameLimit, resolve_framerate_limit};
+    use horizon_client::graphics::Graphics;
+    use horizon_client::lang::{self, Language};
+
+    fn assert_limit(limit: FrameLimit, expected: i32, label: &str) {
+        assert_eq!(limit.value, expected);
+        if cfg!(feature = "horizon-extras") {
+            assert_eq!(limit.to_string(), label);
+        } else {
+            assert_eq!(limit.to_string(), expected.to_string());
+        }
+    }
+
+    #[test]
+    fn frame_cap_tracks_only_strict_reductions() {
+        let graphics = Graphics {
+            battery: true,
+            ..Default::default()
+        };
+        let language = Language::of(
+            "ru_ru",
+            [
+                ("Battery Mode".into(), "Энергосбережение".into()),
+                ("horizon.mods.browse.project".into(), "Мод".into()),
+            ],
+        );
+        let (_, missed) = lang::scoped(language, || {
+            for (vanilla, focused, expected, label) in [
+                (260, true, 60, "60 (Энергосбережение)"),
+                (260, false, 30, "30 (Энергосбережение)"),
+                (60, true, 60, "60"),
+                (30, false, 30, "30"),
+                (10, true, 10, "10"),
+            ] {
+                let limit = resolve_framerate_limit(
+                    vanilla,
+                    |fps| graphics.battery_limit(fps, true, focused),
+                    false,
+                    |_| {},
+                );
+                assert_limit(limit, expected, label);
+            }
+            let unlimited = resolve_framerate_limit(260, |fps| fps, false, |_| {});
+            assert_eq!(unlimited.to_string(), "inf");
+
+            for (vanilla, battery, tuning, input, request, expected, label) in [
+                (260, 260, false, 260, 45, 45, "45 (Мод)"),
+                (260, 60, false, 60, 30, 30, "30 (Мод)"),
+                (260, 60, false, 60, 60, 60, "60 (Энергосбережение)"),
+                (260, 60, false, 60, 120, 60, "60 (Энергосбережение)"),
+                (120, 120, false, 120, 0, 120, "120"),
+                (60, 30, true, 8, 8, 8, "8"),
+                (60, 30, true, 8, 5, 5, "5 (Мод)"),
+            ] {
+                let mut calls = 0;
+                let limit = resolve_framerate_limit(
+                    vanilla,
+                    |_| battery,
+                    tuning,
+                    |limit| {
+                        calls += 1;
+                        assert_eq!(*limit, input);
+                        *limit = request;
+                    },
+                );
+                assert_eq!(calls, 1);
+                assert_limit(limit, expected, label);
+            }
+        });
+        assert!(missed.is_empty());
     }
 }
