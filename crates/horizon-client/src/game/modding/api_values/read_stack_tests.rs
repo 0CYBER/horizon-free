@@ -29,6 +29,21 @@ fn provenance_bridge_round_trips_nested_identity_and_refuses_changed_shape() {
 }
 
 #[test]
+fn bundle_selected_survives_the_api_round_trip() {
+    prepare_stack_boundary_tests();
+    let mut bundle = EngineStack::new("minecraft:bundle", 1);
+    bundle.data_mut().bundle_contents = vec![
+        EngineStack::new("minecraft:stone", 3),
+        EngineStack::new("minecraft:dirt", 2),
+    ];
+    bundle.data_mut().bundle_selected = horizon_items::item_data::BundleSelected(1);
+    let api = bundle.try_into_api().unwrap();
+    assert_eq!(api.bundle_selected(), 1);
+    let back = stack_value(&api).unwrap();
+    assert_eq!(back.data().map(|d| d.bundle_selected.0), Some(1));
+}
+
+#[test]
 fn read_encoding_keeps_nonresident_stack_limits() {
     let items = super::stack_limit_tests::catalog();
     let key = mod_api::__private::item_key("minecraft:iron_sword").unwrap();

@@ -68,6 +68,7 @@ pub struct ItemStack {
     origin: StackId,
     nested: Vec<StackId>,
     flagged: bool,
+    bundle_selected: i32,
 }
 
 impl PartialEq for ItemStack {
@@ -195,6 +196,7 @@ impl ItemStack {
             origin: StackId::NONE,
             nested: Vec::new(),
             flagged: false,
+            bundle_selected: -1,
         })
     }
     /// Construct a single item without a component patch.
@@ -207,10 +209,22 @@ impl ItemStack {
             origin: StackId::NONE,
             nested: Vec::new(),
             flagged: false,
+            bundle_selected: -1,
         }
     }
     pub(crate) fn origin(&self) -> StackId {
         self.origin
+    }
+
+    /// The runtime bundle selection index; -1 means none. Carried
+    /// separately from the component patch, as vanilla carries it on the
+    /// stack snapshot rather than in saved components.
+    pub fn bundle_selected(&self) -> i32 {
+        self.bundle_selected
+    }
+    /// Set the runtime bundle selection index.
+    pub fn set_bundle_selected(&mut self, selected: i32) {
+        self.bundle_selected = selected;
     }
 
     pub(crate) fn set_origin(&mut self, origin: StackId) {
