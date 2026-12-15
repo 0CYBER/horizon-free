@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::enchantments::tests::server_hover_name_text_returns_vanilla_components_and_client_string_stays_intact lib daily resources

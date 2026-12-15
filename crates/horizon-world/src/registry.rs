@@ -301,6 +301,10 @@ impl BlockRegistry {
     pub fn default_state(&self, name: &str) -> Option<BlockStateId> {
         self.data.defaults.get(name).copied()
     }
+    /// Every registered block id (`minecraft:stone`, ...).
+    pub fn block_names(&self) -> impl Iterator<Item = &str> {
+        self.data.defaults.keys().map(String::as_str)
+    }
 
     /// Resolve `name` with a supplied property set the way vanilla 26.3's
     /// tolerant block-state readers do (`NbtUtils.readBlockState` and

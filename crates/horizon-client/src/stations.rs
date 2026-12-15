@@ -296,46 +296,86 @@ fn can_store_enchantments(stack: &ItemStack) -> bool {
 pub fn increased_repair_cost(cost: u32) -> u32 {
     (u64::from(cost) * 2 + 1).min(i32::MAX as u64) as u32
 }
-/// `ItemStack.getHoverName`: the custom name, a potion's or tipped arrow's
-/// contents, a written book's title, the `item_name` component, else the
-/// item's or head owner's name.
-pub fn hover_name(names: &crate::creative::Names, stack: &ItemStack) -> String {
-    if let Some(name) = stack.custom_name() {
-        return name;
+/// A written name component (`custom_name` / `item_name`) as text, retaining
+/// the component as written: selector, score and nbt contents keep their form
+/// (the source `Text::from` retains) instead of decoding to a literal or to
+/// empty, as `component::name_text`'s renderer decode does. A plain string
+/// keeps its legacy formatting, as `name_text` reads it.
+fn written_name_text(component: &horizon_core::nbt::Tag) -> crate::text::Text {
+    match component {
+        horizon_core::nbt::Tag::String(s) => {
+            crate::text::Text::untrusted_legacy(&s.to_string_lossy())
+        }
+        t => crate::text::Text::from(crate::scoreboard::tag_to_json(t)),
     }
-    if let Some(key) = crate::brewing::contents_name_key(stack) {
-        return names
-            .display_get(&key)
-            .unwrap_or_else(|| names.display_item(&stack.item));
+}
+/// `ItemStack.getHoverName` as a text component, in vanilla order:
+/// 1. `minecraft:custom_name` as written (no rarity colour or italics),
+/// 2. `WrittenBookItem.getName`: a non-blank written book title,
+/// 3. `Item.getName` overrides: potion/tipped-arrow contents, shield base colour,
+///    lodestone compass, player head owner,
+/// 4. `minecraft:item_name` (or empty when removed with `!minecraft:item_name`),
+/// 5. ominous banner's name,
+/// 6. the item's default `minecraft:item_name` / description key as a translatable.
+pub fn hover_name_text(names: &crate::creative::Names, stack: &ItemStack) -> crate::text::Text {
+    if let Some(component) = stack.data().and_then(|d| d.custom_name.as_ref()) {
+        return written_name_text(component);
     }
+    // `WrittenBookItem.getName`: a non-blank title beats `item_name`.
     if let Some(title) = stack
         .data()
         .and_then(|d| d.written.as_ref())
         .map(|w| w.title.as_str())
         .filter(|t| !horizon_core::java_character::is_blank(t))
     {
-        return title.to_owned();
+        return crate::text::Text::literal(title);
     }
+    // `PotionItem.getName` / `TippedArrowItem.getName`: contents name beats `item_name`.
+    if let Some(key) = crate::brewing::contents_name_key(stack) {
+        return crate::text::Text::translate(&key, &[]);
+    }
+    // `ShieldItem.getName`: a shield's base colour names it over `item_name`.
+    if &*stack.item == "minecraft:shield"
+        && let Some(color) = stack.data().and_then(|d| d.base_color.as_deref())
+    {
+        return crate::text::Text::translate(&format!("item.minecraft.shield.{color}"), &[]);
+    }
+    // `CompassItem.getName`: a lodestone tracker names it over `item_name`.
+    if &*stack.item == "minecraft:compass"
+        && stack
+            .data()
+            .is_some_and(|d| d.other("minecraft:lodestone_tracker").is_some())
+    {
+        return crate::text::Text::translate("item.minecraft.lodestone_compass", &[]);
+    }
+    // `PlayerHeadItem.getName`: a profile's name, else the item name.
     if let Some(head) = crate::item_tooltip::player_head_name(stack) {
-        // `PlayerHeadItem.getName`: a profile's name, else the item name.
-        return head.title(&|key| names.display_get(key));
+        return head.text();
     }
-    if let Some(name) = stack.item_name() {
-        return name;
+    // `Item.getName`: `getOrDefault(ITEM_NAME, EMPTY)`.
+    if let Some(component) = stack.data().and_then(|d| d.other("minecraft:item_name")) {
+        return written_name_text(component);
     }
     if stack
         .data()
         .is_some_and(|d| d.other("!minecraft:item_name").is_some())
     {
-        // `Item.getName` is `getOrDefault(ITEM_NAME, EMPTY)`.
-        return String::new();
+        return crate::text::Text::empty();
     }
     if stack.data().is_some_and(|d| d.ominous_banner) {
-        return names
-            .display_get("block.minecraft.ominous_banner")
-            .unwrap_or_else(|| "Ominous Banner".to_owned());
+        return crate::text::Text::translate("block.minecraft.ominous_banner", &[]);
     }
-    names.display_item(&stack.item)
+    names.default_item_text(&stack.item)
+}
+/// `ItemStack.getHoverName`: plain text rendered from [`hover_name_text`].
+pub fn hover_name(names: &crate::creative::Names, stack: &ItemStack) -> String {
+    if crate::lang::current().is_some() {
+        hover_name_text(names, stack).plain()
+    } else if let Some(lang) = names.fallback_language() {
+        crate::lang::scoped_arc(lang, || hover_name_text(names, stack).plain())
+    } else {
+        hover_name_text(names, stack).plain()
+    }
 }
 /// `AnvilMenu.createResult`. `name` is the rename box text (None = untouched).
 pub fn anvil_result(
@@ -1780,6 +1820,91 @@ mod tests {
             Some(Tag::compound(Vec::<(&str, Tag)>::new())),
         );
         assert_eq!(hover_name(&crate::creative::Names::default(), &sword), "");
+        assert_eq!(
+            hover_name_text(&crate::creative::Names::default(), &sword).plain(),
+            ""
+        );
+    }
+
+    /// `hover_name_text` returns vanilla components in vanilla order, choosing
+    /// `block.*` vs `item.*` without consulting any language file.
+    #[test]
+    fn hover_name_text_returns_vanilla_components_language_independently() {
+        let names = crate::creative::Names::default()
+            .with_item_defaults(std::iter::empty(), ["minecraft:stone"]);
+        let stack = |snbt: &str| item_data::parse_stack(snbt).unwrap().unwrap();
+        let json = |s: &ItemStack| hover_name_text(&names, s).component();
+
+        let renamed = stack(
+            r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:custom_name":{text:"Blade",color:"gold"}}}"#,
+        );
+        assert_eq!(
+            json(&renamed),
+            serde_json::json!({"text": "Blade", "color": "gold"}),
+            "custom name keeps its style with no italic added"
+        );
+
+        let potion = stack(
+            r#"{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:strong_healing"}}}"#,
+        );
+        assert_eq!(
+            json(&potion),
+            serde_json::json!({"translate": "item.minecraft.potion.effect.healing"}),
+            "potion returns a translatable key, not a resolved string"
+        );
+
+        let book = stack(
+            r#"{id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:"Log",author:"A"}}}"#,
+        );
+        assert_eq!(json(&book), serde_json::json!({"text": "Log"}));
+
+        let blank_book = stack(
+            r#"{id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:"  ",author:"A"}}}"#,
+        );
+        assert_eq!(
+            json(&blank_book),
+            serde_json::json!({"translate": "item.minecraft.written_book"})
+        );
+
+        let stone = stack(r#"{id:"minecraft:stone",count:1}"#);
+        assert_eq!(
+            json(&stone),
+            serde_json::json!({"translate": "block.minecraft.stone"}),
+            "block item uses block.* from block registry even with empty language map"
+        );
+
+        let diamond = stack(r#"{id:"minecraft:diamond",count:1}"#);
+        assert_eq!(
+            json(&diamond),
+            serde_json::json!({"translate": "item.minecraft.diamond"})
+        );
+
+        // Selector and score contents keep their written form instead of
+        // decoding to a literal or to empty.
+        let selector = stack(
+            r#"{id:"minecraft:stick",count:1,components:{"minecraft:custom_name":{selector:"@a"}}}"#,
+        );
+        assert_eq!(json(&selector), serde_json::json!({"selector": "@a"}));
+
+        let scored = stack(
+            r##"{id:"minecraft:stick",count:1,components:{"minecraft:item_name":{score:{name:"#hover",objective:"points"}}}}"##,
+        );
+        assert_eq!(
+            json(&scored),
+            serde_json::json!({"score": {"name": "#hover", "objective": "points"}})
+        );
+
+        // A known prototype whose `item_name` was removed reads empty, not
+        // the description-key fallback (which serves callers with no
+        // prototype data, as `diamond` above shows).
+        let diamond_id = "minecraft:diamond".to_owned();
+        let diamond_proto = serde_json::json!({"minecraft:max_stack_size": 64});
+        let unnamed = crate::creative::Names::default()
+            .with_item_defaults([(&diamond_id, &diamond_proto)], std::iter::empty::<&str>());
+        assert_eq!(
+            hover_name_text(&unnamed, &diamond).component(),
+            serde_json::json!({"text": ""})
+        );
     }
 
     /// Grindstone: transmuting an empty enchanted book to a book drops the

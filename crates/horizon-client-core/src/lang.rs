@@ -978,6 +978,26 @@ pub fn scoped<R>(language: Language, f: impl FnOnce() -> R) -> (R, Vec<String>) 
     });
     (result, missed.unwrap_or_default())
 }
+
+/// Run `f` with a shared language active on this thread, without cloning its table.
+pub fn scoped_arc<R>(language: Arc<Language>, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Scope>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            SCOPE.with(|s| *s.borrow_mut() = self.0.take());
+            scope_changed();
+        }
+    }
+    let outer = SCOPE.with(|s| {
+        s.borrow_mut().replace(Scope {
+            language,
+            missed: Vec::new(),
+        })
+    });
+    let _restore = Restore(outer);
+    scope_changed();
+    f()
+}
 /// `key` was asked for in a `scoped` language that has no text for it.
 fn missed(key: &str) {
     SCOPE.with(|s| {

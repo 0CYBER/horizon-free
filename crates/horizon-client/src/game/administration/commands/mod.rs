@@ -1362,54 +1362,19 @@ impl Game<'_> {
         }
     }
     /// `ItemStack.getHoverName` as `Text`: the custom name, a part's
-    /// `item_name`, else vanilla's hover name (potion contents, lodestone
-    /// compass, `item_name` component, written book title, shield color,
-    /// player head, ominous banner, or the item's translated name).
+    /// `item_name`, else vanilla's hover name (see
+    /// `stations::hover_name_text` for the vanilla order).
     pub(in crate::game) fn stack_hover_name_text(&self, s: &ItemStack) -> Text {
-        let item = &*s.item;
-        if let Some(c) = s.data().and_then(|data| data.custom_name.as_ref()) {
-            return horizon_client::component::name_text(c);
-        }
-        if let Some(name) = self.part_item_name(s) {
+        // A part's `item_name` sits between the custom name and vanilla's
+        // hover chain; `hover_name_text` itself reads the custom name first.
+        if s.data()
+            .and_then(|data| data.custom_name.as_ref())
+            .is_none()
+            && let Some(name) = self.part_item_name(s)
+        {
             return name;
         }
-        if let Some(key) = horizon_client::brewing::contents_name_key(s) {
-            // A potion's or tipped arrow's own name, over its `item_name`.
-            Text::translate(&key, &[])
-        } else if item == "minecraft:compass"
-            && s.data()
-                .is_some_and(|d| d.other("minecraft:lodestone_tracker").is_some())
-        {
-            // `CompassItem.getName`: a lodestone tracker names it, over `item_name`.
-            Text::translate("item.minecraft.lodestone_compass", &[])
-        } else if let Some(name) = s.item_name_text() {
-            // `ItemStack.getItemName`: the `item_name` component wins over the
-            // item's own name (`Item.getName`), so a datapack's or a server's
-            // renaming shows here as it does on the tooltip's first line, and
-            // a content mod's default name for its item as well.
-            name
-        } else if s
-            .data()
-            .is_some_and(|d| d.other("!minecraft:item_name").is_some())
-        {
-            Text::empty()
-        } else if let Some(title) = s
-            .data()
-            .and_then(|d| d.written.as_ref())
-            .map(|w| w.title.clone())
-            .filter(|t| !horizon_core::java_character::is_blank(t))
-        {
-            Text::literal(title)
-        } else if item == "minecraft:shield"
-            && let Some(color) = s.data().and_then(|d| d.base_color.as_deref())
-        {
-            // `ShieldItem.getName`: the banner's base colour names the shield.
-            Text::translate(&format!("item.minecraft.shield.{color}"), &[])
-        } else if let Some(head) = horizon_client::item_tooltip::player_head_name(s) {
-            head.text()
-        } else {
-            Text::translate(&self.item_description_key(item), &[])
-        }
+        horizon_client::stations::hover_name_text(&self.pack.names, s)
     }
     /// `ItemStack.getDisplayName`: the hover name (custom name in italics,
     /// a part's `item_name`, a written book's title, a potion's effect name,

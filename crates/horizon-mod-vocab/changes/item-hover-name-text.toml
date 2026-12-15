@@ -1,0 +1,2 @@
+ids = ["method:prelude::ItemsHost::hover_name_text"]
+why = "Additive: ItemsHost::hover_name_text(stack) returns ItemStack.getHoverName() as a Text component on both sides in vanilla order so server mods can embed item names that render in each viewer's language, while keeping ItemsClientHost::hover_name unchanged for API 0.2 compatibility. Available to native and WebAssembly mods."

@@ -238,6 +238,7 @@ impl PackResources {
             item_renderer,
             biomes,
             light,
+            item_data.defaults(),
             true,
         ))
     }
@@ -271,6 +272,7 @@ impl PackResources {
         item_renderer: horizon_client::item_render::ItemRenderer,
         biomes: Arc<Biomes>,
         light: Arc<LightTables>,
+        item_defaults: &horizon_world::item_defaults::ItemDefaults,
         draws: bool,
     ) -> Self {
         // These pack-local resources do not depend on one another. Decode the
@@ -278,7 +280,10 @@ impl PackResources {
         // of the pack assembly on the critical path behind its own files.
         let (names, clouds, forcefield, custom_sky, environments, polytone_particles) =
             std::thread::scope(|scope| {
-                let names = named_scope(scope, "pack.names", || Names::load(root.source()));
+                let names = named_scope(scope, "pack.names", || {
+                    Names::load(root.source())
+                        .with_item_defaults(item_defaults.entries(), assets.registry.block_names())
+                });
                 let clouds = named_scope(scope, "pack.clouds", || load_clouds(root.source()));
                 let forcefield =
                     named_scope(scope, "pack.forcefield", || load_forcefield(root.source()));

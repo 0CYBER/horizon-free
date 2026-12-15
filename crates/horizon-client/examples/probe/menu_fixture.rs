@@ -114,7 +114,8 @@ pub fn main() -> horizon_client::Result<()> {
     let enchantments = horizon_client::enchant::Enchantments::load(root, &defaults)?;
     let names = horizon_client::creative::Names::load(
         &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
-    );
+    )
+    .with_item_defaults(defaults.entries(), std::iter::empty());
     let case_maps = CaseMaps::default();
     let env = Env {
         crafting_remainder: None,

@@ -64,11 +64,96 @@ impl Game<'_> {
     pub(in crate::game) fn hover_name(&self, stack: &ItemStack) -> String {
         self.stack_hover_name(stack)
     }
+    /// `ItemStack.getHoverName()` as a text component: the custom name, a
+    /// part's `item_name`, else vanilla's hover name (see
+    /// `stations::hover_name_text` for the vanilla order).
+    pub(in crate::game) fn hover_name_text(&self, stack: &ItemStack) -> horizon_client::text::Text {
+        if stack
+            .data()
+            .and_then(|data| data.custom_name.as_ref())
+            .is_none()
+            && let Some(name) = self.part_item_name(stack)
+        {
+            return name;
+        }
+        horizon_client::stations::hover_name_text(&self.pack.names, stack)
+    }
     /// Whether enchantment `id` can go on `item` (`Enchantment.isSupportedItem`).
     pub(in crate::game) fn enchantment_supports(&self, id: &str, item: mod_api::ItemKey) -> bool {
         let Some(item) = mod_api::__private::item_key_id(item) else {
             return false;
         };
         self.item_enchantments().can_enchant(self.items(), id, item)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use mod_api::{ClientHost, ServerHost, Text, text::TextContent};
+
+    /// `ItemsHost::hover_name_text` works on the server host, returns components
+    /// in vanilla order (keeping translatable keys unresolved so each viewer
+    /// sees their own language), and leaves `ItemsClientHost::hover_name` intact.
+    #[test]
+    #[ignore = "daily"]
+    fn server_hover_name_text_returns_vanilla_components_and_client_string_stays_intact() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let server: &dyn ServerHost = game;
+            let client: &dyn ClientHost = game;
+            let stack = |snbt: &str| server.item_from_snbt(snbt).unwrap();
+
+            let renamed = stack(
+                r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:custom_name":"Blade"}}"#,
+            );
+            let renamed_name = server.hover_name_text(&renamed).unwrap();
+            assert_eq!(renamed_name, Text::literal("Blade"));
+            assert_eq!(renamed_name.style.italic, None);
+            assert_eq!(client.hover_name(&renamed), "Blade");
+
+            let potion = stack(
+                r#"{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:strong_healing"}}}"#,
+            );
+            assert_eq!(
+                server.hover_name_text(&potion).unwrap(),
+                Text::translate("item.minecraft.potion.effect.healing", vec![])
+            );
+
+            let book = stack(
+                r#"{id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:{raw:"Log"},author:"A",pages:[{raw:"p"}]}}}"#,
+            );
+            assert_eq!(server.hover_name_text(&book).unwrap(), Text::literal("Log"));
+
+            let stone = stack(r#"{id:"minecraft:stone",count:1}"#);
+            let stone_name = server.hover_name_text(&stone).unwrap();
+            assert_eq!(
+                stone_name.content,
+                TextContent::Translatable {
+                    key: "block.minecraft.stone".into(),
+                    fallback: None,
+                    arguments: vec![],
+                }
+            );
+
+            let diamond = stack(r#"{id:"minecraft:diamond",count:1}"#);
+            assert_eq!(
+                server.hover_name_text(&diamond).unwrap().content,
+                TextContent::Translatable {
+                    key: "item.minecraft.diamond".into(),
+                    fallback: None,
+                    arguments: vec![],
+                }
+            );
+
+            horizon_client::lang::scoped(
+                horizon_client::lang::Language::of(
+                    "es_es",
+                    [("block.minecraft.stone".into(), "Piedra".into())],
+                ),
+                || {
+                    assert_eq!(server.text_string(&stone_name).unwrap(), "Piedra");
+                    assert_eq!(server.text_string(&renamed_name).unwrap(), "Blade");
+                },
+            );
+        });
     }
 }

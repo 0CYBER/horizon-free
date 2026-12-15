@@ -1571,9 +1571,7 @@ impl Game<'_> {
         name
     }
     /// `ItemStack.getHoverName` as plain text: the custom name, a part's
-    /// `item_name`, else vanilla's hover name (potion/tipped arrow contents,
-    /// written book title, player head, `item_name` component, ominous banner,
-    /// or the item's name).
+    /// `item_name`, else vanilla's hover name (see `stations::hover_name`).
     pub(in crate::game) fn stack_hover_name(&self, stack: &ItemStack) -> String {
         if let Some(n) = stack.custom_name() {
             return n;

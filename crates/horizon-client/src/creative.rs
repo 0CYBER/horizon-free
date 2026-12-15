@@ -4,7 +4,7 @@
 use crate::{Result, enchant::Enchantments, items::ItemStack, lang, ui::EditBox};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     hash::{BuildHasher, Hasher, RandomState},
     path::Path,
@@ -190,13 +190,20 @@ struct Shown {
     language_generation: u64,
     items: Arc<[ItemStack]>,
 }
-
 mod display_window;
 pub use display_window::DisplayWindow;
-/// Display names from the pinned en_us language file.
+/// Display names from the pinned en_us language file, plus each item's
+/// default `minecraft:item_name` component from its prototype and the set of
+/// registered block ids so hover-name keys are chosen language-independently.
 #[derive(Default)]
 pub struct Names {
-    map: HashMap<String, String>,
+    lang: Option<Arc<lang::Language>>,
+    /// Each known item's prototype `minecraft:item_name` component (`items.json`);
+    /// `None` for a known prototype that carries none (its name then reads empty,
+    /// as `Item.getName`'s `getOrDefault(ITEM_NAME, EMPTY)` does).
+    item_names: HashMap<String, Option<Value>>,
+    /// Registered block ids (for items whose prototype carries no `minecraft:item_name`).
+    blocks: HashSet<String>,
 }
 impl Names {
     pub fn load(root: &horizon_assets::resource_source::ResourceSource) -> Self {
@@ -212,17 +219,65 @@ impl Names {
                 load(&ns);
             }
         }
-        Self { map }
+        let lang = (!map.is_empty()).then(|| Arc::new(lang::Language::of("en_us", map)));
+        Self {
+            lang,
+            item_names: HashMap::new(),
+            blocks: HashSet::new(),
+        }
+    }
+    /// Attach each item's prototype `minecraft:item_name` component and the
+    /// registered block ids, so [`Self::default_item_text`] never guesses keys
+    /// from a language file.
+    pub fn with_item_defaults<'a>(
+        mut self,
+        defaults: impl IntoIterator<Item = (&'a String, &'a Value)>,
+        blocks: impl IntoIterator<Item = &'a str>,
+    ) -> Self {
+        self.item_names = defaults
+            .into_iter()
+            .map(|(id, components)| (id.clone(), components.get("minecraft:item_name").cloned()))
+            .collect();
+        self.blocks = blocks.into_iter().map(str::to_owned).collect();
+        self
+    }
+    /// An item's default `minecraft:item_name` component: its prototype's own
+    /// component (which in 26.3 is `Item.getDescriptionId` as a translatable),
+    /// empty for a known prototype that carries none, else a content mod's
+    /// declared default name, else `block.<ns>.<path>` when `id` is a registered
+    /// block, else `item.<ns>.<path>` (`Util.makeDescriptionId`). The key
+    /// fallback only serves callers with no prototype data for `id`.
+    pub fn default_item_text(&self, id: &str) -> crate::text::Text {
+        if let Some(value) = self.item_names.get(id) {
+            return match value {
+                Some(value) => horizon_client_core::scoreboard::comp_text(value),
+                None => crate::text::Text::empty(),
+            };
+        }
+        if let Some(name) = crate::item_data::default_names::of(id) {
+            return name;
+        }
+        let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
+        let key_path = path.replace('/', ".");
+        let prefix = if self.blocks.contains(id) {
+            "block"
+        } else {
+            "item"
+        };
+        crate::text::Text::translate(&format!("{prefix}.{namespace}.{key_path}"), &[])
+    }
+    /// The pinned English language table when loaded from assets.
+    pub fn fallback_language(&self) -> Option<Arc<lang::Language>> {
+        self.lang.clone()
     }
     pub fn item(&self, id: &str) -> String {
         if let Some(name) = crate::item_data::default_names::of(id) {
             return name.plain();
         }
         let (namespace, path) = id.split_once(':').unwrap_or(("minecraft", id));
-        self.map
-            .get(&format!("item.{namespace}.{path}"))
-            .or_else(|| self.map.get(&format!("block.{namespace}.{path}")))
-            .cloned()
+        self.get(&format!("item.{namespace}.{path}"))
+            .or_else(|| self.get(&format!("block.{namespace}.{path}")))
+            .map(str::to_owned)
             .unwrap_or_else(|| path.replace('_', " "))
     }
     /// An item's display name in the selected language: `item.*` then
@@ -249,7 +304,7 @@ impl Names {
             .or_else(|| self.get(key).map(str::to_owned))
     }
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.map.get(key).map(String::as_str)
+        self.lang.as_deref().and_then(|l| l.get(key))
     }
 }
 
@@ -1575,9 +1630,7 @@ mod tests {
         let mut c = creative(90);
         c.select(2);
         assert!(c.tab().inventory);
-        assert!(!c.can_scroll(&Names {
-            map: HashMap::new()
-        }));
+        assert!(!c.can_scroll(&Names::default()));
     }
 
     #[test]
@@ -1918,9 +1971,7 @@ mod tests {
         );
         // A saved sword in slot 0, an empty slot, then the hint.
         c.set_saved_hotbars(vec![stack("diamond_sword", 1), stack("air", 0), hint]);
-        let names = Names {
-            map: HashMap::new(),
-        };
+        let names = Names::default();
         let window = c.display_window(&names);
         assert_eq!(
             window.stack(Creative::DISPLAY).cloned(),
@@ -1970,9 +2021,7 @@ mod tests {
     #[test]
     fn search_matches_vanilla_trees() {
         let c = creative(0);
-        let names = Names {
-            map: HashMap::new(),
-        };
+        let names = Names::default();
         let q = |s: &str| c.search_results(s, &names);
         assert_eq!(q(""), [0, 1, 2]);
         assert_eq!(q("ANVIL"), [0]);
@@ -1998,10 +2047,14 @@ mod tests {
     fn search_matches_the_display_name_in_the_selected_language() {
         let c = creative(0);
         let names = Names {
-            map: HashMap::from([
-                ("item.minecraft.anvil".to_owned(), "铁砧".to_owned()),
-                ("item.minecraft.wooden_hoe".to_owned(), "木锄".to_owned()),
-            ]),
+            lang: Some(Arc::new(lang::Language::of(
+                "en_us",
+                [
+                    ("item.minecraft.anvil".to_owned(), "铁砧".to_owned()),
+                    ("item.minecraft.wooden_hoe".to_owned(), "木锄".to_owned()),
+                ],
+            ))),
+            ..Default::default()
         };
         let tr = |k: &str| names.get(k).map(str::to_owned);
         let local = c.localized_lines(&tr);
@@ -2033,9 +2086,7 @@ mod tests {
     #[test]
     fn scrollbar_drag_follows_the_mouse_while_held() {
         let mut c = creative(90);
-        let names = Names {
-            map: HashMap::new(),
-        };
+        let names = Names::default();
         c.selected = 1;
         // Pressing the track holds the scrollbar without moving it.
         assert!(c.press_scrollbar(180.0, 60.0, &names));
@@ -2068,9 +2119,7 @@ mod tests {
     #[test]
     fn scrollbar_asks_for_the_cursor_its_state_calls_for() {
         use crate::widgets::Cursor;
-        let names = Names {
-            map: HashMap::new(),
-        };
+        let names = Names::default();
         let mut c = creative(90);
         c.selected = 1;
         // Over the track: the hand. Beside it: no request at all.
@@ -2135,9 +2184,7 @@ mod tests {
     #[test]
     fn wheel_moves_one_row_per_notch() {
         let mut c = creative(90);
-        let names = Names {
-            map: HashMap::new(),
-        };
+        let names = Names::default();
         c.selected = 1;
         let rows = (93usize.div_ceil(9) - 5) as f32;
         c.wheel(-1.0, &names);
@@ -2218,9 +2265,7 @@ mod tests {
         // Fallback tab: no panic, empty id, not search.
         assert_eq!(c.tab().id, "");
         assert!(!c.tab().search);
-        let names = Names {
-            map: HashMap::new(),
-        };
+        let names = Names::default();
         assert!(c.items(&names).is_empty());
         assert!(c.tab_headers().is_empty());
         assert_eq!(c.search_tab(), None);
