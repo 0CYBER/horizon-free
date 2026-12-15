@@ -23,8 +23,12 @@ The game puts this before your file:
 | `input.uv` | `vec2<f32>` | The quad's texture coordinate at this fragment, as its corners gave it. |
 | `input.color` | `vec4<f32>` | The quad's colour in linear light; alpha is coverage. |
 | `input.position` | `vec3<f32>` | This point in blocks, relative to the camera. |
+| `input.pixel` | `vec2<f32>` | This fragment's pixel in the world picture, from the top left; a pixel's centre is at `.5`. |
+| `input.screen` | `vec2<f32>` | This fragment's place in the view: -1 to 1 from left to right and from bottom to top. |
+| `input.front_facing` | `bool` | Whether this is the quad's front: its corners run top left, bottom left, bottom right, top right as seen. |
 | `frame.time` | `f32` | Seconds of game time, smooth between ticks, wrapping to 0 every hour. |
 | `frame.viewport` | `vec2<f32>` | The world picture's size in pixels. |
+| `frame.eye` | `vec3<f32>` | Where the view's rays start, in blocks relative to the camera: the camera, moved a little by the view bob. A fragment's ray runs from here through `input.position`. |
 
 The function reads and returns linear light: 1.0 is paper white, and more is brighter where the frame can hold it. The
 alpha you return is coverage. The game supplies the vertex stage, the bindings and the conversion
@@ -50,7 +54,8 @@ fn register_render_pipelines(
 
 `PipelineBlend::Translucent` lays the result over the frame by its alpha, and `Additive` adds it,
 scaled by its alpha. `WorldDepth::Tested` hides the quads behind nearer world surfaces, and
-`ThroughWalls` draws them over everything. No pipeline writes depth.
+`ThroughWalls` draws them over everything. A pipeline writes depth only when it asks to
+([Writing depth](#writing-depth)).
 
 The id must be in a namespace your mod owns. There is no per-mod pipeline count cap. A registration
 with an unowned namespace or a duplicate id is logged with the mod's id and dropped.
@@ -101,7 +106,8 @@ reload answers `Stale`.
 | `RenderPipelineError::Invalid` | The pipeline is optional and its shader file is missing, was refused or was rejected by the GPU. The log has a line `render pipeline <id> from mod <owner> refused: <file>: <reason>`, with the file's line number for a syntax or type error, or `render pipeline <id> from mod <owner> refused by the GPU: <reason>`. |
 | `RenderPipelineError::Stale` | The handle is from before a resource reload. |
 | `PipelineDrawError::NonFinite` | A corner or texture coordinate is not finite, or a camera-relative coordinate overflows `f32`. |
-| `PipelineDrawError::CapacityExceeded` | The view's 4,096 quads, shared with `WorldDrawContext::quads`, are used up. |
+| `PipelineDrawError::CapacityExceeded` | The view's 4,096 quads, shared with `WorldDrawContext::quads`, are used up; or a buffer write would pass what the view may write into it ([Your own data](#your-own-data)). |
+| `PipelineDrawError::BufferRange` | A buffer write names no buffer, reaches past its end, or has an offset or length that isn't a multiple of 4. |
 
 A refused batch draws nothing. An `Invalid` pipeline never stops the game from starting; a required
 pipeline that cannot be built does.
@@ -113,6 +119,103 @@ pipeline that cannot be built does.
 lines, in the order submitted. Under a shader pack every stage draws over the pack's finished
 picture, before the hand, depth tested against the pack's depth; pipeline quads still follow
 each stage's plain quads.
+
+## Your own data
+
+A pipeline can read buffers of the mod's own data: the shapes a ray marcher traces, a grid of
+densities, the state of each thing it draws. Name each buffer and give its size in bytes when you
+register the pipeline:
+
+```rust,ignore
+event.pipelines.push(
+    RenderPipeline::new(id.clone(), id, PipelineBlend::Translucent, WorldDepth::Tested)
+        .reads_buffer("blasts", 256)
+        .optional(),
+);
+```
+
+The shader reads it by that name as an `array<vec4<f32>>`; `bitcast` a component for integers:
+
+```wgsl
+fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+    let blast = blasts[0];
+    let count = bitcast<u32>(blasts[arrayLength(&blasts) - 1u].w);
+    return vec4(blast.rgb, f32(count) * 0.1);
+}
+```
+
+Write it from any hook that is given a `WorldDrawContext`, by the buffer's place among the
+pipeline's (the first is 0) and a byte offset:
+
+```rust,ignore
+let data: [[f32; 4]; 4] = blasts_this_frame();
+draw.write_pipeline_buffer(pipeline, 0, 0, bytemuck::cast_slice(&data))?;
+```
+
+A buffer starts as zeros and keeps what you wrote, across frames and resource reloads: write only
+what changes. Every write of a frame lands before its first draw, in the order written.
+
+| Limit | Value |
+| --- | --- |
+| Buffers per pipeline | 4 |
+| Size of one buffer | 16 bytes to 16 MiB, in steps of 16 |
+| A mod's buffers together | 64 MiB |
+| Written into one buffer per view | its size |
+| Offset and length of a write | multiples of 4 |
+
+A buffer's name starts with a letter and has only letters, digits and `_`; `frame` and names
+starting with `horizon_`, `pipeline_` or `Pipeline` are the game's. A registration past these
+limits is logged with its mod and dropped. A write is refused whole: `PipelineDrawError::BufferRange`
+for no buffer at that place, a range past its end or an offset or length that isn't a multiple of
+4, and `PipelineDrawError::CapacityExceeded` past what the view may write into it.
+
+Some GPUs, old ones through OpenGL, can't read buffers in a fragment shader. There a pipeline with
+buffers is refused as the GPU refuses a shader, so register it `.optional()` unless the mod can't
+run without it.
+
+## Reading the scene depth
+
+A pipeline can read how far the opaque world is at its pixel: for shapes it traces itself (a ray
+marched cloud or volume, a surface found inside a proxy box) and for decals laid on the terrain.
+Ask for it when you register the pipeline:
+
+```rust,ignore
+event.pipelines.push(
+    RenderPipeline::new(id.clone(), id, PipelineBlend::Translucent, WorldDepth::Tested)
+        .reads_scene_depth(),
+);
+```
+
+The shader then has three more functions, each reading the scene behind the fragment it is given
+(`input`):
+
+| Function | Returns |
+| --- | --- |
+| `pipeline_scene_depth(input)` | The depth buffer's value there: reversed, so nearer is greater, and `0.0` where nothing opaque is (the sky). |
+| `pipeline_scene_position(input)` | The opaque surface there, in blocks relative to the camera. Over the sky, the point where the view's depth range ends. |
+| `pipeline_scene_distance(input)` | How far that surface is along the fragment's ray from `frame.eye`, in blocks, and `3.0e38` over the sky. |
+
+```wgsl
+fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+    // How much of the ray through this fragment runs before the terrain stops it.
+    let to_terrain = pipeline_scene_distance(input) - distance(input.position, frame.eye);
+    return vec4(input.color.rgb, input.color.a * clamp(to_terrain / 8.0, 0.0, 1.0));
+}
+```
+
+The depth is the opaque world only: solid and cutout terrain, as the frame holds it after them
+(`AfterOpaqueBlocks`). The game copies it once a frame at that point, and only when a pipeline that
+reads it has quads queued. Pipeline quads at `AfterSky` read sky everywhere; from
+`AfterOpaqueBlocks` on, every stage reads the same copy, so neither translucent terrain, entities,
+particles nor pipeline quads from `AfterOpaqueBlocks` on are in it. The one exception is a pipeline
+that [writes depth](#writing-depth) at `AfterSky`: what it wrote is part of the world's depth before
+the terrain draws, so the copy holds it. Under a shader pack that draws the terrain itself, there is
+no such point in the frame and the depth reads as sky. On a frame where the GPU has no room for the
+copy, the depth also reads as sky everywhere, and the game tries again on the next frame.
+
+The depth is read at the fragment's own pixel, at the world's draw resolution, and the position
+and distance come from the same jittered projection the world is drawn with, so a traced surface
+meets the terrain without a seam under any render scale or anti-aliasing.
 
 ## Sampling a texture
 
@@ -163,6 +266,55 @@ naming `RenderPipeline::textured`.
 
 A pipeline cannot take values of its own from the mod, sample more than one texture, or replace the
 vertex stage.
+
+## Writing depth
+
+A pipeline can write depth as solid geometry does, so what draws after it (entities, translucent
+terrain, particles, weather) is hidden behind it or blends over it. This is for a surface the
+shader finds itself: a ray marched shape, a voxel or organic surface traced inside a proxy box.
+Ask for it when you register the pipeline, which must test depth:
+
+```rust,ignore
+event.pipelines.push(
+    RenderPipeline::new(id.clone(), id, PipelineBlend::Translucent, WorldDepth::Tested)
+        .writes_depth()
+        .reads_scene_depth(),
+);
+```
+
+Its `pipeline_fragment` then returns a `PipelineSurface` in place of a colour:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `color` | `vec4<f32>` | The surface's colour in linear light; alpha is coverage. |
+| `position` | `vec3<f32>` | Where the surface is, in blocks relative to the camera. |
+
+```wgsl
+fn pipeline_fragment(input: PipelineInput) -> PipelineSurface {
+    // The fragment's ray, from where the view's rays start.
+    let ray = normalize(input.position - frame.eye);
+    let hit = trace(frame.eye, ray, pipeline_scene_distance(input)); // the mod's own: < 0 for a miss
+    if hit < 0.0 {
+        discard;
+    }
+    let surface = frame.eye + ray * hit;
+    return PipelineSurface(vec4(shade(surface), 1.0), surface);
+}
+```
+
+The game writes the depth of `position` as the world's own view projects it, with its jitter, so
+the surface meets the terrain and later draws without a seam; a mod never handles the depth
+buffer's reversed values. A fragment whose `position` is behind the camera, nearer than the view's
+near plane or not finite draws nothing, and `discard` draws nothing too. The depth is tested
+against what is already drawn, then written: two traced surfaces hide each other as solid blocks
+do. Writing depth turns off the GPU's early depth test for the pipeline's fragments, so keep its
+quads to the parts of the view the surface can cover.
+
+The scene depth a pipeline reads is copied before any pipeline draws at `AfterOpaqueBlocks`, so it
+holds no depth written from that stage on (what a pipeline wrote at `AfterSky` is in it, under
+the terrain). A registration with `writes_depth` and
+`WorldDepth::ThroughWalls` is logged with its mod and dropped, and a file whose
+`pipeline_fragment` returns a colour is refused with a note naming `PipelineSurface`.
 
 ## Celestial sky geometry
 

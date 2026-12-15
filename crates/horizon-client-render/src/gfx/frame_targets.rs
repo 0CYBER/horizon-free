@@ -25,6 +25,7 @@ pub(crate) enum Kind {
     FrameGeneration,
     ShadowDraws,
     Buffers,
+    SceneDepth,
     PackAtlas,
     Pack,
 }
@@ -46,6 +47,9 @@ impl Kind {
                  is room for its indirect draws"
             }
             Kind::Buffers => "a frame that needs a larger buffer is skipped",
+            Kind::SceneDepth => {
+                "mod pipelines read the scene depth as sky until there is room for it"
+            }
             Kind::PackAtlas => "no room for the shader pack's block atlas; the pack is not loaded",
             Kind::Pack => {
                 "no room for what the shader pack draws into; frames are skipped until there is"

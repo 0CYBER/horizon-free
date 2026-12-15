@@ -11,8 +11,8 @@
 //! from the quad's vanilla-space colour and to the frame, which stores vanilla's 2.2 encoding
 //! in every format the renderer draws today.
 use mod_api::{
-    Identifier, PipelineBlend, PipelineTexture, PipelineTextureError, RenderPipeline,
-    RenderPipelineError, RenderPipelineRef, WorldDepth,
+    Identifier, PipelineBlend, PipelineBuffer, PipelineTexture, PipelineTextureError,
+    RenderPipeline, RenderPipelineError, RenderPipelineRef, WorldDepth,
 };
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use std::sync::OnceLock;
@@ -34,6 +34,13 @@ struct PipelineInput {
     color: vec4<f32>,
     // This point in blocks, relative to the camera.
     position: vec3<f32>,
+    // This fragment's pixel in the world picture, from the top left; a pixel's centre is at .5.
+    pixel: vec2<f32>,
+    // This fragment's place in the view: -1 to 1 from left to right and from bottom to top.
+    screen: vec2<f32>,
+    // Whether this is the quad's front: its corners run top left, bottom left, bottom right,
+    // top right as seen.
+    front_facing: bool,
 }
 // The frame's values, the same for every fragment.
 struct PipelineFrame {
@@ -41,18 +48,21 @@ struct PipelineFrame {
     viewport: vec2<f32>,
     // Seconds of game time, smooth between ticks, wrapping to 0 every hour.
     time: f32,
+    // Where the view's rays start, in blocks relative to the camera: the camera, moved by the
+    // view bob. A fragment's ray runs from here through its position.
+    eye: vec3<f32>,
 }
 @group(0) @binding(0) var<uniform> horizon_pipeline_view: mat4x4<f32>;
 @group(0) @binding(1) var<uniform> frame: PipelineFrame;
 ";
 
 /// What a textured pipeline's file can use as well ([`RenderPipeline::textured`]): its texture,
-/// bound by the renderer in group 1, and the function that samples it.
+/// bound by the renderer in group 2, and the function that samples it.
 const TEXTURE_PRELUDE: &str = "\
-@group(1) @binding(0) var horizon_pipeline_texture: texture_2d<f32>;
-@group(1) @binding(1) var horizon_pipeline_sampler: sampler;
+@group(2) @binding(0) var horizon_pipeline_texture: texture_2d<f32>;
+@group(2) @binding(1) var horizon_pipeline_sampler: sampler;
 // Where the sprite lies in the atlas: [u0, v0, u1, v1].
-@group(1) @binding(2) var<uniform> horizon_pipeline_rect: vec4<f32>;
+@group(2) @binding(2) var<uniform> horizon_pipeline_rect: vec4<f32>;
 // The pipeline's sprite at `uv`: 0 to 1 spans it once and beyond that it repeats. One texel by
 // integer coordinates inside the sprite's rect at mip 0 (`repeat_texel` is the same arithmetic),
 // in linear light, with its alpha.
@@ -63,6 +73,38 @@ fn pipeline_texture(uv: vec2<f32>) -> vec4<f32> {
     let local = clamp(floor((uv - floor(uv)) * extent), vec2<f32>(0.0), extent - 1.0);
     let texel = textureLoad(horizon_pipeline_texture, vec2<i32>(origin + local), 0);
     return vec4<f32>(horizon_decode(texel.rgb), texel.a);
+}
+";
+
+/// What a pipeline that reads the scene depth can use as well
+/// ([`RenderPipeline::reads_scene_depth`]): the opaque world's depth, copied by the renderer and
+/// bound in group 1, the inverse of the view it was drawn with, and the functions that read them.
+/// Group 1 is the same for every pipeline that reads it, so a switch between them keeps it bound;
+/// what differs from pipeline to pipeline comes after it, in group 2.
+const SCENE_DEPTH_PRELUDE: &str = "\
+@group(1) @binding(0) var horizon_pipeline_scene_depth: texture_depth_2d;
+// From the view's clip space back to blocks relative to the camera: the inverse of the jittered
+// view the world is drawn with.
+@group(1) @binding(1) var<uniform> horizon_pipeline_scene_inverse: mat4x4<f32>;
+// The opaque world's depth behind this fragment: reversed, nearer is greater, 0 over the sky.
+fn pipeline_scene_depth(input: PipelineInput) -> f32 {
+    let size = vec2<i32>(textureDimensions(horizon_pipeline_scene_depth));
+    let at = clamp(vec2<i32>(floor(input.pixel)), vec2<i32>(0), size - 1);
+    return textureLoad(horizon_pipeline_scene_depth, at, 0);
+}
+// The opaque surface behind this fragment, in blocks relative to the camera; over the sky, where
+// the view's depth range ends.
+fn pipeline_scene_position(input: PipelineInput) -> vec3<f32> {
+    let point = horizon_pipeline_scene_inverse
+        * vec4<f32>(input.screen, pipeline_scene_depth(input), 1.0);
+    return point.xyz / point.w;
+}
+// How far the opaque surface is along this fragment's ray, in blocks; 3.0e38 over the sky.
+fn pipeline_scene_distance(input: PipelineInput) -> f32 {
+    if pipeline_scene_depth(input) <= 0.0 {
+        return 3.0e38;
+    }
+    return distance(pipeline_scene_position(input), frame.eye);
 }
 ";
 
@@ -81,7 +123,19 @@ pub fn repeat_texel(uv: [f32; 2], rect: [f32; 4], size: [u32; 2]) -> [u32; 2] {
     })
 }
 
-/// The entry points, after the pipeline's file: the vertex stage, and a fragment stage that
+/// What a depth-writing pipeline's file can use as well ([`RenderPipeline::writes_depth`]): what
+/// its `pipeline_fragment` returns.
+const SURFACE_PRELUDE: &str = "\
+// What a depth-writing pipeline's `pipeline_fragment` found at this fragment.
+struct PipelineSurface {
+    // Its colour in linear light; alpha is coverage.
+    color: vec4<f32>,
+    // Where it is, in blocks relative to the camera: the game writes this point's depth.
+    position: vec3<f32>,
+}
+";
+
+/// The entry points, after the pipeline's file: the vertex stage here, then a fragment stage that
 /// hands the mod linear light and stores its answer as the frame holds colour.
 const ENTRIES: &str = "
 struct HorizonPipelineVertex {
@@ -89,6 +143,8 @@ struct HorizonPipelineVertex {
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
     @location(2) position: vec3<f32>,
+    // The clip position again, interpolated: the fragment's place in the view.
+    @location(3) screen: vec4<f32>,
 }
 @vertex fn horizon_vs_pipeline(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>) -> HorizonPipelineVertex {
@@ -97,11 +153,64 @@ struct HorizonPipelineVertex {
     out.uv = uv;
     out.color = color;
     out.position = position;
+    out.screen = out.clip;
     return out;
 }
-@fragment fn horizon_fs_pipeline(in: HorizonPipelineVertex) -> @location(0) vec4<f32> {
-    let result = pipeline_fragment(PipelineInput(in.uv, horizon_decode_rgba(in.color), in.position));
-    // Coverage only: no light rides in the frame's alpha, and NaN covers nothing.
+";
+
+/// The fragment stage of a pipeline that writes no depth.
+const COLOR_ENTRIES: &str = "
+@fragment fn horizon_fs_pipeline(in: HorizonPipelineVertex, @builtin(front_facing) front: bool)
+    -> @location(0) vec4<f32> {
+    let result = pipeline_fragment(horizon_pipeline_input(in, front));
+    return horizon_pipeline_color(result);
+}
+";
+
+/// The fragment stage of a depth-writing pipeline ([`RenderPipeline::writes_depth`]), in place of
+/// [`COLOR_ENTRIES`]: the surface's colour as that one stores it, at the depth of its point as the
+/// world's jittered view projects it.
+const DEPTH_ENTRIES: &str = "
+struct HorizonPipelineOutput {
+    @location(0) color: vec4<f32>,
+    @builtin(frag_depth) depth: f32,
+}
+@fragment fn horizon_fs_pipeline(in: HorizonPipelineVertex, @builtin(front_facing) front: bool)
+    -> HorizonPipelineOutput {
+    let surface = pipeline_fragment(horizon_pipeline_input(in, front));
+    // Not a number or infinite: nothing. Told by the bits, before any arithmetic, since WGSL
+    // lets a compiler assume floats are finite and fold away a comparison that would catch NaN.
+    if !horizon_finite(vec4<f32>(surface.position, 1.0)) {
+        discard;
+    }
+    let clip = horizon_pipeline_view * vec4<f32>(surface.position, 1.0);
+    if !horizon_finite(clip) || !(clip.w > 0.0) {
+        discard;
+    }
+    let depth = clip.z / clip.w;
+    // Behind the camera or past the near plane: nothing.
+    if !(depth >= 0.0) || !(depth <= 1.0) {
+        discard;
+    }
+    var out: HorizonPipelineOutput;
+    out.color = horizon_pipeline_color(surface.color);
+    out.depth = depth;
+    return out;
+}
+// Whether no component is infinite or not a number: its exponent is not all ones.
+fn horizon_finite(v: vec4<f32>) -> bool {
+    return all((bitcast<vec4<u32>>(v) & vec4(0x7f800000u)) != vec4(0x7f800000u));
+}
+";
+
+/// What both fragment stages share, after the vertex stage.
+const FRAGMENT_HELPERS: &str = "
+fn horizon_pipeline_input(in: HorizonPipelineVertex, front: bool) -> PipelineInput {
+    return PipelineInput(in.uv, horizon_decode_rgba(in.color), in.position, in.clip.xy,
+        in.screen.xy / in.screen.w, front);
+}
+// Coverage only: no light rides in the frame's alpha, and NaN covers nothing.
+fn horizon_pipeline_color(result: vec4<f32>) -> vec4<f32> {
     let coverage = clamp(select(0.0, result.a, result.a > 0.0), 0.0, 1.0);
     return vec4<f32>(horizon_encode(result.rgb), coverage);
 }
@@ -141,6 +250,64 @@ pub struct Built {
     pub optional: bool,
     /// What its shader samples, if anything.
     pub texture: Option<BuiltTexture>,
+    /// Whether its shader reads the scene depth ([`RenderPipeline::reads_scene_depth`]).
+    pub scene_depth: bool,
+    /// The sizes of the buffers it reads, in bytes, in the order registered
+    /// ([`RenderPipeline::reads_buffer`]).
+    pub buffers: Vec<u32>,
+    /// Whether it writes the depth of its surface ([`RenderPipeline::writes_depth`]).
+    pub depth_write: bool,
+}
+
+/// What a pipeline's shader binds beyond group 0, as its registration asks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Features<'a> {
+    /// `pipeline_texture`, in group 2 ([`RenderPipeline::textured`]).
+    pub textured: bool,
+    /// The scene depth functions, in group 1 ([`RenderPipeline::reads_scene_depth`]).
+    pub scene_depth: bool,
+    /// The mod's buffers, in group 2 from [`FIRST_BUFFER_BINDING`] on
+    /// ([`RenderPipeline::reads_buffer`]).
+    pub buffers: &'a [PipelineBuffer],
+    /// Its function returns a `PipelineSurface` whose depth is written
+    /// ([`RenderPipeline::writes_depth`]).
+    pub depth_write: bool,
+}
+
+/// Group 2's binding of a pipeline's first buffer, after a texture's three.
+pub const FIRST_BUFFER_BINDING: u32 = 3;
+
+impl<'a> Features<'a> {
+    /// What `pipeline` registered.
+    pub fn of(pipeline: &'a RenderPipeline) -> Self {
+        Self {
+            textured: pipeline.texture.is_some(),
+            scene_depth: pipeline.scene_depth,
+            buffers: &pipeline.buffers,
+            depth_write: pipeline.depth_write,
+        }
+    }
+
+    /// How many bindings the prelude declares.
+    fn bindings(self) -> usize {
+        2 + if self.textured { 3 } else { 0 }
+            + if self.scene_depth { 2 } else { 0 }
+            + self.buffers.len()
+    }
+
+    /// The declarations of the buffers, by the names they were given.
+    fn buffer_bindings(self) -> String {
+        self.buffers
+            .iter()
+            .zip(FIRST_BUFFER_BINDING..)
+            .map(|(buffer, binding)| {
+                format!(
+                    "@group(2) @binding({binding}) var<storage, read> {}: array<vec4<f32>>;\n",
+                    buffer.name
+                )
+            })
+            .collect()
+    }
 }
 
 /// A textured pipeline's texture as a load found it ([`PipelineTexture`]).
@@ -188,7 +355,7 @@ impl Pipelines {
             .map(|pipeline| {
                 let mut file = fragment_file(&pipeline.fragment);
                 let loaded = read(&file)
-                    .and_then(|text| compose_with(&text, pipeline.texture.is_some()))
+                    .and_then(|text| compose_with(&text, Features::of(pipeline)))
                     .and_then(|shader| {
                         let texture = match &pipeline.texture {
                             None => None,
@@ -208,6 +375,9 @@ impl Pipelines {
                         depth: pipeline.depth,
                         optional: pipeline.optional,
                         texture,
+                        scene_depth: pipeline.scene_depth,
+                        buffers: pipeline.buffers.iter().map(|b| b.size).collect(),
+                        depth_write: pipeline.depth_write,
                     }),
                     Err(reason) => {
                         let refusal = format!(
@@ -344,23 +514,39 @@ pub fn texture_refusal(cause: PipelineTextureError) -> String {
 }
 
 /// The prelude a pipeline's file follows.
-fn prelude(textured: bool) -> String {
+fn prelude(features: Features) -> String {
     format!(
-        "{PRELUDE_TYPES}{}{}",
-        if textured { TEXTURE_PRELUDE } else { "" },
+        "{PRELUDE_TYPES}{}{}{}{}{}",
+        if features.depth_write {
+            SURFACE_PRELUDE
+        } else {
+            ""
+        },
+        if features.textured {
+            TEXTURE_PRELUDE
+        } else {
+            ""
+        },
+        if features.scene_depth {
+            SCENE_DEPTH_PRELUDE
+        } else {
+            ""
+        },
+        features.buffer_bindings(),
         horizon_shader_api::stages::COLOR_HELPERS
     )
 }
 
 /// The whole shader of an untextured pipeline whose file is `text` ([`compose_with`]).
 pub fn compose(text: &str) -> Result<String, String> {
-    compose_with(text, false)
+    compose_with(text, Features::default())
 }
 
-/// The whole shader of a pipeline whose file is `text`, with `pipeline_texture` when it is
-/// `textured`, or why the file is refused, with the file's own line where there is one.
-pub fn compose_with(text: &str, textured: bool) -> Result<String, String> {
-    let prelude = prelude(textured);
+/// The whole shader of a pipeline whose file is `text`, with `pipeline_texture` and the scene
+/// depth functions when its `features` have them, or why the file is refused, with the file's
+/// own line where there is one.
+pub fn compose_with(text: &str, features: Features) -> Result<String, String> {
+    let prelude = prelude(features);
     let mut shader = format!("{prelude}{text}\n");
     let located = |at: Option<usize>, message: String| match at
         .and_then(|at| at.checked_sub(prelude.len()))
@@ -385,8 +571,14 @@ pub fn compose_with(text: &str, textured: bool) -> Result<String, String> {
             .and_then(|(span, _)| span.to_range())
             .map(|range| range.start);
         let mut message = e.message().to_owned();
-        if !textured && text.contains("pipeline_texture") {
+        if !features.textured && text.contains("pipeline_texture") {
             message += " (`pipeline_texture` needs a texture: RenderPipeline::textured)";
+        }
+        if !features.scene_depth && text.contains("pipeline_scene_") {
+            message += " (the scene depth functions need RenderPipeline::reads_scene_depth)";
+        }
+        if !features.depth_write && text.contains("PipelineSurface") {
+            message += " (a PipelineSurface is returned by RenderPipeline::writes_depth pipelines)";
         }
         located(at, message)
     })?;
@@ -417,7 +609,7 @@ pub fn compose_with(text: &str, textured: bool) -> Result<String, String> {
             "override declarations are not supported".into(),
         ));
     }
-    signature(&module).map_err(|(at, message)| located(at, message))?;
+    signature(&module, features.depth_write).map_err(|(at, message)| located(at, message))?;
     if let Some(entry) = module.entry_points.first() {
         let at = entry
             .function
@@ -431,13 +623,12 @@ pub fn compose_with(text: &str, textured: bool) -> Result<String, String> {
             "it declares an entry point; the game supplies both stages".into(),
         ));
     }
-    let expected_bindings = if textured { 5 } else { 2 };
     if module
         .global_variables
         .iter()
         .filter(|(_, variable)| variable.binding.is_some())
         .count()
-        != expected_bindings
+        != features.bindings()
     {
         let at = module
             .global_variables
@@ -457,6 +648,12 @@ pub fn compose_with(text: &str, textured: bool) -> Result<String, String> {
         ));
     }
     shader.push_str(ENTRIES);
+    shader.push_str(FRAGMENT_HELPERS);
+    shader.push_str(if features.depth_write {
+        DEPTH_ENTRIES
+    } else {
+        COLOR_ENTRIES
+    });
     let module = naga::front::wgsl::parse_str(&shader).map_err(|e| {
         let at = e
             .labels()
@@ -505,9 +702,15 @@ fn contain_backend_translation(f: impl FnOnce() -> Result<(), String>) -> Result
     }
 }
 
-/// `fn pipeline_fragment(input: PipelineInput) -> vec4<f32>`, or what the file has instead.
-fn signature(module: &naga::Module) -> Result<(), (Option<usize>, String)> {
-    let expected = format!("expected `fn {FUNCTION}(input: PipelineInput) -> vec4<f32>`");
+/// `fn pipeline_fragment(input: PipelineInput) -> vec4<f32>`, or `-> PipelineSurface` for a
+/// pipeline that writes depth, or what the file has instead.
+fn signature(module: &naga::Module, depth_write: bool) -> Result<(), (Option<usize>, String)> {
+    let returns = if depth_write {
+        "PipelineSurface"
+    } else {
+        "vec4<f32>"
+    };
+    let expected = format!("expected `fn {FUNCTION}(input: PipelineInput) -> {returns}`");
     let (handle, function) = module
         .functions
         .iter()
@@ -518,13 +721,18 @@ fn signature(module: &naga::Module) -> Result<(), (Option<usize>, String)> {
         [argument] if module.types[argument.ty].name.as_deref() == Some("PipelineInput")
     );
     let returns_color = function.result.as_ref().is_some_and(|result| {
-        matches!(
-            module.types[result.ty].inner,
-            naga::TypeInner::Vector {
-                size: naga::VectorSize::Quad,
-                scalar: naga::Scalar::F32,
-            }
-        )
+        let ty = &module.types[result.ty];
+        if depth_write {
+            ty.name.as_deref() == Some("PipelineSurface")
+        } else {
+            matches!(
+                ty.inner,
+                naga::TypeInner::Vector {
+                    size: naga::VectorSize::Quad,
+                    scalar: naga::Scalar::F32,
+                }
+            )
+        }
     });
     if takes_input && returns_color {
         Ok(())
@@ -737,11 +945,18 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
 
     /// A textured pipeline's file can call `pipeline_texture`; an untextured one is told why
     /// it can't, and neither may declare a binding of its own.
+    const TEXTURED: Features = Features {
+        textured: true,
+        scene_depth: false,
+        buffers: &[],
+        depth_write: false,
+    };
+
     #[test]
     fn only_a_textured_pipeline_samples_and_neither_binds_its_own() {
         let sample = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_texture(input.uv) * input.color; }";
-        let shader = compose_with(sample, true).unwrap();
-        assert!(shader.contains("@group(1) @binding(0) var horizon_pipeline_texture"));
+        let shader = compose_with(sample, TEXTURED).unwrap();
+        assert!(shader.contains("@group(2) @binding(0) var horizon_pipeline_texture"));
         assert!(
             compose(sample)
                 .unwrap_err()
@@ -750,12 +965,150 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
         let own = "@group(1) @binding(3) var<uniform> mine: f32;
 fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_texture(input.uv) * mine; }";
         assert!(
-            compose_with(own, true)
+            compose_with(own, TEXTURED)
                 .unwrap_err()
                 .contains("declares a binding")
         );
-        // Untextured pipelines compose as before: no group 1.
+        // Untextured pipelines compose as before: no group 2.
+        assert!(!compose(GLOW).unwrap().contains("@group(2)"));
+    }
+
+    const DEPTH: &str = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+    return vec4<f32>(pipeline_scene_depth(input), pipeline_scene_distance(input), length(pipeline_scene_position(input)), 1.0);
+}";
+    const READS_DEPTH: Features = Features {
+        textured: false,
+        scene_depth: true,
+        buffers: &[],
+        depth_write: false,
+    };
+
+    /// A pipeline registered with `reads_scene_depth` can call the scene depth functions and
+    /// builds as one that reads it; any other is told what to register, and keeps its shader
+    /// as it was.
+    #[test]
+    fn only_a_depth_reading_pipeline_reads_the_scene_depth() {
+        let shader = compose_with(DEPTH, READS_DEPTH).unwrap();
+        assert!(shader.contains("var horizon_pipeline_scene_depth: texture_depth_2d"));
+        assert!(
+            compose(DEPTH)
+                .unwrap_err()
+                .contains("RenderPipeline::reads_scene_depth")
+        );
         assert!(!compose(GLOW).unwrap().contains("@group(1)"));
+        let both = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_texture(input.uv) * pipeline_scene_depth(input); }";
+        let textured_and_depth = Features {
+            textured: true,
+            scene_depth: true,
+            buffers: &[],
+            depth_write: false,
+        };
+        assert!(compose_with(both, textured_and_depth).is_ok());
+        let own = format!("@group(1) @binding(2) var<uniform> mine: f32;\n{DEPTH}");
+        assert!(
+            compose_with(&own, READS_DEPTH)
+                .unwrap_err()
+                .contains("declares a binding")
+        );
+
+        let registered = [
+            pipeline("example:depth", "example:depth").reads_scene_depth(),
+            pipeline("example:flat", "example:depth").optional(),
+        ];
+        let set = Pipelines::build(&registered, 1, |_| Ok(DEPTH.to_owned())).unwrap();
+        assert!(set.built()[0].as_ref().unwrap().scene_depth);
+        assert!(set.built()[1].is_none(), "not registered to read it");
+        let glow = Pipelines::build(&registered[..1], 2, |_| Ok(GLOW.to_owned())).unwrap();
+        assert!(
+            glow.built()[0].as_ref().unwrap().scene_depth,
+            "the registration decides, not the file"
+        );
+    }
+
+    /// A pipeline registered with `writes_depth` returns its surface, a colour and where it is,
+    /// and its fragment stage writes that point's depth; any other pipeline is told what to
+    /// register, and a depth-writing one that returns a colour is told what to return.
+    #[test]
+    fn a_depth_writing_pipeline_returns_its_surface() {
+        let surface = "fn pipeline_fragment(input: PipelineInput) -> PipelineSurface {
+    return PipelineSurface(input.color, input.position * 1.5);
+}";
+        let writes = Features {
+            depth_write: true,
+            ..Features::default()
+        };
+        let shader = compose_with(surface, writes).unwrap();
+        assert!(shader.contains("@builtin(frag_depth)"));
+        assert!(
+            compose(surface)
+                .unwrap_err()
+                .contains("RenderPipeline::writes_depth"),
+            "{:?}",
+            compose(surface)
+        );
+        assert!(
+            compose_with(GLOW, writes)
+                .unwrap_err()
+                .contains("PipelineSurface")
+        );
+        assert!(!compose(GLOW).unwrap().contains("frag_depth"));
+
+        let registered = [pipeline("example:surface", "example:surface").writes_depth()];
+        let set = Pipelines::build(&registered, 1, |_| Ok(surface.to_owned())).unwrap();
+        assert!(set.built()[0].as_ref().unwrap().depth_write);
+    }
+
+    /// A pipeline reads its buffers by the names it registered them with, as arrays of
+    /// `vec4<f32>` in group 2 after a texture's bindings; a file naming one it didn't register
+    /// is refused, and the load keeps each buffer's size.
+    #[test]
+    fn a_pipeline_reads_its_buffers_by_the_names_it_gave() {
+        use mod_api::PipelineBuffer;
+        let reads = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+    return blasts[0] + grid[arrayLength(&grid) - 1u];
+}";
+        let buffers = [
+            PipelineBuffer::new("blasts", 64),
+            PipelineBuffer::new("grid", 16),
+        ];
+        let shader = compose_with(
+            reads,
+            Features {
+                buffers: &buffers,
+                ..Features::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            shader.contains("@group(2) @binding(3) var<storage, read> blasts: array<vec4<f32>>;")
+        );
+        assert!(
+            shader.contains("@group(2) @binding(4) var<storage, read> grid: array<vec4<f32>>;")
+        );
+        assert!(compose(reads).unwrap_err().contains("blasts"));
+        let textured = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_texture(input.uv) * blasts[0]; }";
+        let both = Features {
+            textured: true,
+            buffers: &buffers[..1],
+            ..Features::default()
+        };
+        assert!(compose_with(textured, both).is_ok());
+
+        let registered = [pipeline("example:blasts", "example:blasts")
+            .reads_buffer("blasts", 64)
+            .reads_buffer("grid", 32)];
+        let set = Pipelines::build(&registered, 1, |_| Ok(reads.to_owned())).unwrap();
+        assert_eq!(set.built()[0].as_ref().unwrap().buffers, [64, 32]);
+    }
+
+    /// Every pipeline's input has its fragment's pixel, its place in the view and which side of
+    /// the quad it is.
+    #[test]
+    fn the_input_has_the_pixel_the_place_and_the_side() {
+        let side = "fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
+    return vec4<f32>(input.pixel / frame.viewport + input.screen, select(0.0, 1.0, input.front_facing), 1.0);
+}";
+        assert!(compose(side).is_ok(), "{:?}", compose(side));
     }
 
     /// Sprites are named as the 2D atlas names them; an id naming a file is refused by name,
@@ -869,7 +1222,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> { return pipeline_textur
             );
         }
         many_reads.push_str("    return acc;\n}\n");
-        let err = compose_with(&many_reads, true).unwrap_err();
+        let err = compose_with(&many_reads, TEXTURED).unwrap_err();
         assert!(
             err.contains("texture reads")
                 && err.contains(&horizon_shader_api::check::MAX_TEXTURE_READS.to_string()),
