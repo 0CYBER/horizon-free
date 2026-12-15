@@ -64,9 +64,11 @@ pub fn finalize_spawn(m: &mut Mob) {
     }
 }
 
-/// `Shulker.registerGoals`, with the shell's spawn defaults.
+/// `Shulker.registerGoals`, with the shell's spawn defaults. The constructor
+/// never sets no-gravity (`Shulker.getDeltaMovement` is always zero, so a
+/// shell does not fall without the flag): a fresh shell saves no
+/// `NoGravity`, like vanilla's.
 pub fn register(m: &mut Mob) {
-    m.no_gravity = true;
     m.body_yaw = 0.0;
     m.previous_body_yaw = 0.0;
     if m.extra.color == 0 && m.extra.variant == 0 {
@@ -787,6 +789,21 @@ pub fn ai_step(
 ) {
     run_pending_teleports(m, w, level_random, events);
 }
+/// The colour byte of the baby a bullet-hit shell leaves behind
+/// (`baby.setVariant(this.getVariant())` in vanilla): `getColor` reads the
+/// saved byte signed — 16 and above are undyed ([`NO_COLOR`]), a negative
+/// byte goes through `DyeColor.byId`'s `OutOfBoundsStrategy.ZERO` to white
+/// (0), and 0..=15 is the dye itself.
+fn baby_color(color: u8) -> u8 {
+    let color = color as i8;
+    if color < 0 {
+        0
+    } else if color <= 15 {
+        color as u8
+    } else {
+        NO_COLOR
+    }
+}
 /// `Shulker.hitByShulkerBullet` (only queued by an open shulker): it
 /// teleports, and leaves a new one of its colour behind unless shulkers
 /// crowd the place (one in five fewer chances for every other shulker
@@ -816,7 +833,7 @@ fn hit_by_shulker_bullet(
         return;
     }
     let mut baby = Mob::new(0, m.kind.clone(), old_position, 0.0);
-    baby.extra.color = m.extra.color;
+    baby.extra.color = baby_color(m.extra.color);
     events.push(MobEvent::Spawn(Box::new(baby)));
 }
 /// A ProjectileWorld over the mob world, for aiming a new bullet.
@@ -1195,6 +1212,65 @@ mod tests {
         let loaded = crate::entity_nbt::mob_from_nbt(&tag, &types, 2, None).unwrap();
         assert_eq!(armor(&loaded, &catalog()), 0.0);
         assert!(modifiers(&loaded, &catalog()).is_empty());
+    }
+
+    /// The clone baby's colour: `baby.setVariant(this.getVariant())` — the
+    /// parent's signed colour byte through `DyeColor.byId` (a negative byte
+    /// takes white, `OutOfBoundsStrategy.ZERO`), undyed from 16 up.
+    #[test]
+    fn a_clone_baby_takes_its_parents_colour_as_vanilla_reads_it() {
+        for (parent, baby) in [
+            (0u8, 0u8),
+            (4, 4),
+            (15, 15),
+            (16, 16),
+            (17, 16),
+            (127, 16),
+            (128, 0),
+            (255, 0),
+        ] {
+            assert_eq!(baby_color(parent), baby, "parent colour byte {parent}");
+        }
+    }
+
+    /// A shell's constructor never sets no-gravity: a fresh one saves no
+    /// `NoGravity`, however it was made (summoned, spawned, or cloned).
+    #[test]
+    fn a_fresh_shulker_saves_no_no_gravity() {
+        let m = shulker();
+        assert!(!m.no_gravity);
+        let tag = crate::entity_nbt::mob_to_nbt(&m, [0; 4], None, None, |_| None);
+        assert!(tag.get("NoGravity").is_none());
+    }
+
+    /// `AttributeMap.pack` lists the instances construction made in
+    /// attribute order: the movement_speed a ticked shell made comes before
+    /// the armor its peek amount made, not after it.
+    #[test]
+    fn saved_attributes_list_the_made_movement_speed_before_armor() {
+        let mut m = shulker();
+        m.age = 1;
+        set_peek(&mut m, 100, &mut Vec::new(), &catalog());
+        let tag = crate::entity_nbt::mob_to_nbt(&m, [0; 4], None, None, |_| None);
+        let ids: Vec<String> = match tag.get("attributes") {
+            Some(Tag::List(list)) => list
+                .iter()
+                .filter_map(|t| match t.get("id") {
+                    Some(Tag::String(s)) => Some(String::from_utf16_lossy(&s.0)),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let movement = ids
+            .iter()
+            .position(|id| id == "minecraft:movement_speed")
+            .expect("movement_speed saved");
+        let armor = ids
+            .iter()
+            .position(|id| id == "minecraft:armor")
+            .expect("armor saved");
+        assert!(movement < armor, "{ids:?}");
     }
 
     #[test]

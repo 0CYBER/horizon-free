@@ -279,7 +279,9 @@ def shulker(rng, seed):
             nbt = {'PersistenceRequired': '1b', 'Peek': peek,
                    'AttachFace': '0b' if rng.random() < 0.8 else rng.choice(['1b', '2b', '3b', '4b', '5b'])}
             if rng.random() < 0.5:
-                nbt['Color'] = f'{rng.randint(0, 15)}b'
+                # The whole signed byte, not just dyes: 0..=15 is the dye, 16..=127 undyed, 128..=255 reads negative.
+                color = rng.choice([rng.randint(0, 15), rng.randint(16, 127), rng.randint(128, 255)])
+                nbt['Color'] = f'{color - 256 if color >= 128 else color}b'
             if i == 0 and rng.random() < 0.2:
                 nbt['Health'] = rng.choice(['3.0f', '14.0f', '29.0f'])
             at = [6.5 + rng.randint(0, 3), 0, 6.5 + rng.randint(0, 3)] if i else [7.5, 0, 7.5]

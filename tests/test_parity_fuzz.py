@@ -708,7 +708,7 @@ class CommandTreeTests(unittest.TestCase):
 
 class ShulkerHitTests(unittest.TestCase):
     def test_live_bullet_scenario_requires_the_vanilla_target_to_take_damage(self):
-        scenario = families.shulker(random.Random(10), 10)
+        scenario = families.shulker(random.Random(11), 11)
         guard, = (op for op in fuzz.render(scenario, 0) if op.get('guard'))
         missed, hit = {'results': [[True, 30]]}, {'results': [[True, 26]]}
         invalid, failure = fuzz.witness('shulker', guard, missed, missed)
