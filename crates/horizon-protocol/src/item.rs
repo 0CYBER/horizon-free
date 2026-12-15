@@ -573,6 +573,10 @@ impl Component {
                     && matches!(ids::active(),Some((ids,ids::Way::Down)) if ids.quirks.count_first_templates)
                 {
                     write_legacy_container(bytes).ok()
+                } else if kind == component::DAMAGE_RESISTANT
+                    && matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.either_holders_and_tag_resistance && !ids.quirks.components_before_1_21_2)
+                {
+                    write_tag_resistance(bytes).ok()
                 } else if kind == component::INSTRUMENT {
                     write_instrument_down(bytes)
                 } else {
@@ -906,6 +910,22 @@ fn write_instrument_down(bytes: &[u8]) -> Option<Vec<u8>> {
     w.bytes(&bytes[..durability]);
     w.bytes(r.rest());
     Some(w.data)
+}
+
+/// A pinned damage_resistant naming a tag (a 0, then the tag) as a client before 26.1 reads it: the bare tag
+/// (TagKey.streamCodec). Any other holder set is refused and kept as it is.
+fn write_tag_resistance(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut r = Reader::new(bytes);
+    if r.varint()? != 0 {
+        return Err(crate::Error::new("damage resistance is not a tag"));
+    }
+    let tag = r.string(32767)?;
+    if r.remaining() != 0 {
+        return Err(crate::Error::new("damage resistance has trailing bytes"));
+    }
+    let mut w = Writer::new();
+    w.string(&tag);
+    Ok(w.data)
 }
 
 /// A component patch as `DelimitedSlot` writes it (both counts, then each
@@ -2694,6 +2714,24 @@ mod tests {
             written(ServerVersion::V26_2, vec![(component::DAMAGE_TYPE, raw(5))]),
             [1, 0x9e, 0x07, 1, 0, 8, 5]
         );
+    }
+
+    /// The pinned damage_resistant is a holder set: a 0, then the tag. A 1.21.11 client reads the bare tag.
+    #[test]
+    fn damage_resistant_tags_are_bare_for_1_21_11() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        let _down = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Down);
+        let mut pinned: Vec<u8> = vec![0, 17];
+        pinned.extend(b"minecraft:is_fire");
+        // Pinned 1012 is diamond (898 = 0x82 0x07) in 1.21.11.
+        let mut diamond = Stack::new(1012, 1);
+        diamond.added = vec![(component::DAMAGE_RESISTANT, Component::Raw(pinned))];
+        let mut w = Writer::new();
+        Slot::write(&Some(diamond), &mut w);
+        let resistant_id = ids::component(component::DAMAGE_RESISTANT) as u8;
+        let mut bare = vec![1, 0x82, 0x07, 1, 0, resistant_id, 17];
+        bare.extend(b"minecraft:is_fire");
+        assert_eq!(w.data, bare);
     }
 
     /// A direct instrument's durability_damage VarInt is 26.3's alone: an older side gets the bytes without it.
