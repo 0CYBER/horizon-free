@@ -3287,6 +3287,128 @@ mod tests {
         assert!(restored.plan.end);
         assert!(restored.plan.end_entry);
     }
+
+    /// `FallingBlockEntity.forceTickAfterTeleportToDuplicate` gated by `[exploits]
+    /// allow_gravity_block_duplication`: when `false`, falling sand that enters an End portal
+    /// transfers to the End once and neither drops as an item nor places a block in the source
+    /// dimension.
+    #[test]
+    #[ignore = "daily"]
+    fn end_portal_falling_block_respects_allow_gravity_block_duplication() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(crate::chunk::Chunk::empty(0, 0)));
+        game.block_ticks
+            .add_empty_chunk(horizon_core::position::ChunkPos::new(0, 0))
+            .unwrap();
+        let registry = game.pack.assets.registry;
+        let air = registry.default_state("minecraft:air").unwrap();
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        let sand = registry.default_state("minecraft:sand").unwrap();
+        let end_portal = registry.default_state("minecraft:end_portal").unwrap();
+
+        for allow_dupe in [true, false] {
+            game.exploits.allow_gravity_block_duplication = allow_dupe;
+
+            // Case 1: sand hits stone directly under an end_portal block (cannot place into
+            // end_portal, so vanilla drops a sand item in Overworld AND sends one to the End).
+            game.world.set(0, 60, 0, stone).unwrap();
+            game.world.set(0, 61, 0, end_portal).unwrap();
+            game.world.set(0, 62, 0, air).unwrap();
+            game.portals.sections = Default::default();
+            game.portals.arrivals.clear();
+            game.dropped.clear();
+            game.falling.clear();
+            let at = Vec3::new(0.5, 61.6, 0.5);
+            game.falling.push(crate::game::FallingBlock {
+                on_ground: false,
+                attachment_lifetime: Default::default(),
+                rotation: [0.0; 2],
+                join: Default::default(),
+                id: 0,
+                state: sand,
+                start_pos: BlockPos::new(0, 62, 0),
+                position: at,
+                previous: at,
+                velocity: Vec3::new(0.0, -0.7, 0.0),
+                age: 0,
+                no_gravity: false,
+                portal: Default::default(),
+                drop_item: true,
+                fall_distance: 0.0,
+                stuck: Vec3::ZERO,
+                damage: Default::default(),
+                saved: None,
+            });
+            game.tick_one_falling(0, &[]).unwrap();
+            assert!(game.falling.is_empty());
+            assert_eq!(game.portals.arrivals.len(), 1);
+            assert_eq!(game.portals.arrivals[0].plan.dim, Dim::End);
+            if allow_dupe {
+                assert_eq!(
+                    game.dropped.len(),
+                    1,
+                    "vanilla End-portal gravity-block drop duplication stays intact when true"
+                );
+            } else {
+                assert!(
+                    game.dropped.is_empty(),
+                    "no duplicate item should drop in source dimension when allow_gravity_block_duplication = false"
+                );
+            }
+
+            // Case 2: sand sweeps through end_portal at y=62 and lands in air at y=61 on stone
+            // at y=60 (vanilla places a sand block in Overworld AND sends one to the End).
+            game.world.set(0, 60, 0, stone).unwrap();
+            game.world.set(0, 61, 0, air).unwrap();
+            game.world.set(0, 62, 0, end_portal).unwrap();
+            game.portals.sections = Default::default();
+            game.portals.arrivals.clear();
+            game.dropped.clear();
+            game.falling.clear();
+            let at = Vec3::new(0.5, 62.6, 0.5);
+            game.falling.push(crate::game::FallingBlock {
+                on_ground: false,
+                attachment_lifetime: Default::default(),
+                rotation: [0.0; 2],
+                join: Default::default(),
+                id: 0,
+                state: sand,
+                start_pos: BlockPos::new(0, 63, 0),
+                position: at,
+                previous: at,
+                velocity: Vec3::new(0.0, -1.7, 0.0),
+                age: 0,
+                no_gravity: false,
+                portal: Default::default(),
+                drop_item: true,
+                fall_distance: 0.0,
+                stuck: Vec3::ZERO,
+                damage: Default::default(),
+                saved: None,
+            });
+            game.tick_one_falling(0, &[]).unwrap();
+            assert!(game.falling.is_empty());
+            assert_eq!(game.portals.arrivals.len(), 1);
+            assert_eq!(game.portals.arrivals[0].plan.dim, Dim::End);
+            if allow_dupe {
+                assert_eq!(
+                    game.world.block(0, 61, 0),
+                    sand,
+                    "vanilla End-portal gravity-block placement duplication stays intact when true"
+                );
+            } else {
+                assert_eq!(
+                    game.world.block(0, 61, 0),
+                    air,
+                    "no duplicate block should place in source dimension when allow_gravity_block_duplication = false"
+                );
+                assert!(game.dropped.is_empty());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -372,10 +372,11 @@ impl Game<'_> {
         let teleported = self.falling_through_portal(f);
         // FallingBlockEntity.forceTickAfterTeleportToDuplicate: crossing
         // either way through the End deliberately keeps the source's final
-        // placement/drop branch, even though the source entity was removed.
+        // placement/drop branch, even though the source entity was removed,
+        // unless `[exploits] allow_gravity_block_duplication = false`.
         if let Some(target) = teleported
-            && self.dim != Dim::End
-            && target != Dim::End
+            && (!self.exploits.allow_gravity_block_duplication
+                || (self.dim != Dim::End && target != Dim::End))
         {
             return Ok(FallStep::Gone);
         }

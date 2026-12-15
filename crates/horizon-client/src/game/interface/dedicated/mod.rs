@@ -953,6 +953,53 @@ fn load_combat() -> bool {
     }
 }
 
+/// The `[exploits]` section of a `server.toml` (docs/server.md).
+fn parse_exploits(
+    text: &str,
+) -> std::result::Result<horizon_server_files::exploits::Exploits, String> {
+    use horizon_server_files::exploits::Exploits;
+    let mut table = toml::from_str::<toml::Table>(text).map_err(|e| e.to_string())?;
+    match table.remove("exploits") {
+        Some(section) => section
+            .try_into::<Exploits>()
+            .map_err(|e| format!("[exploits]: {e}")),
+        None => Ok(Exploits::default()),
+    }
+}
+
+/// `server.toml`'s `[exploits]` (docs/server.md): opt-in toggles for vanilla item-duplication
+/// exploits. All default to `true` (1:1 vanilla 26.3 parity) without the file or section, and
+/// (with an error logged) when the section is invalid.
+fn load_exploits() -> horizon_server_files::exploits::Exploits {
+    use horizon_server_files::exploits::Exploits;
+    let Ok(text) = std::fs::read_to_string("server.toml") else {
+        return Exploits::default();
+    };
+    match parse_exploits(&text) {
+        Ok(exploits) => {
+            if !exploits.is_default() {
+                log(
+                    "INFO",
+                    &format!(
+                        "Exploit toggles active (server.toml [exploits]): allow_rail_duplication={}, allow_carpet_duplication={}, allow_gravity_block_duplication={}",
+                        exploits.allow_rail_duplication,
+                        exploits.allow_carpet_duplication,
+                        exploits.allow_gravity_block_duplication,
+                    ),
+                );
+            }
+            exploits
+        }
+        Err(e) => {
+            log(
+                "ERROR",
+                &format!("server.toml: {e}; using vanilla [exploits] defaults"),
+            );
+            Exploits::default()
+        }
+    }
+}
+
 /// `server.toml`'s `[mod_http]` (docs/modding/src/how-to/world/http-requests.md): the hosts each mod may reach with
 /// `http_get`. None without the file or the section, and (with an error logged) when it is wrong: then no mod
 /// reaches anything.
@@ -2418,6 +2465,7 @@ impl Game<'_> {
         let anticheat_on = anticheat.enabled;
         let chat_filter = load_chat_filter();
         self.set_pvp_legacy_rules(load_combat());
+        self.exploits = load_exploits();
         self.read_runtime_level_cap(|key| props.raw.get(key));
         self.set_mod_http(load_mod_http());
         // Horizon's far ring (docs/hosting.md): server.toml's `max_view_distance`.
@@ -4468,6 +4516,37 @@ mod tests {
             "[entities]\ndespawn_range_hard = 0\n",
         ] {
             assert!(parse_entities(bad).is_err(), "expected error for:\n{bad}");
+        }
+    }
+
+    #[test]
+    fn exploits_section_defaults_to_vanilla_and_refuses_unknown_keys() {
+        use super::parse_exploits;
+        use horizon_server_files::exploits::Exploits;
+        assert_eq!(parse_exploits(""), Ok(Exploits::default()));
+        assert_eq!(
+            parse_exploits("[exploits]\nallow_rail_duplication = false\n"),
+            Ok(Exploits {
+                allow_rail_duplication: false,
+                allow_carpet_duplication: true,
+                allow_gravity_block_duplication: true,
+            })
+        );
+        assert_eq!(
+            parse_exploits(
+                "[exploits]\nallow_rail_duplication = false\nallow_carpet_duplication = false\nallow_gravity_block_duplication = false\n"
+            ),
+            Ok(Exploits {
+                allow_rail_duplication: false,
+                allow_carpet_duplication: false,
+                allow_gravity_block_duplication: false,
+            })
+        );
+        for bad in [
+            "[exploits]\nallow_rail_duplication = \"no\"\n",
+            "[exploits]\nallow_unknown_duplication = false\n",
+        ] {
+            assert!(parse_exploits(bad).is_err(), "expected error for:\n{bad}");
         }
     }
 

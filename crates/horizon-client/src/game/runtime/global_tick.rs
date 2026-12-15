@@ -180,6 +180,7 @@ pub(super) struct LevelState {
     pub caps: Arc<Caps>,
     /// The last message of each region the global tick has applied.
     pub acked: Arc<FxHashMap<RegionId, u64>>,
+    pub exploits: horizon_server_files::exploits::Exploits,
 }
 
 /// What every game of a server shares of the global tick: the snapshots, the inbox, the tickets and the siege night.
@@ -490,6 +491,7 @@ impl LevelState {
             sky_light: g.streaming.sky_light,
             caps: Arc::new(caps),
             acked: Arc::new(acked.clone()),
+            exploits: g.exploits,
         }
     }
 }
@@ -647,6 +649,7 @@ impl Game<'_> {
         }
         self.level.difficulty_locked = s.difficulty_locked;
         self.streaming.sky_light = s.sky_light;
+        self.exploits = s.exploits;
         let acked = s.acked.get(&id).copied().unwrap_or(0);
         self.regions.unacked.retain(|(seq, _)| *seq > acked);
         let again = self.regions.unacked.clone();

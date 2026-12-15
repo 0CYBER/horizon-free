@@ -673,6 +673,16 @@ pub trait LevelAccess: BlockEntityNeighbors {
     ) -> bool {
         true
     }
+    /// Whether piston moves preserve vanilla rail duplication (`server.toml` `[exploits]
+    /// allow_rail_duplication`). Defaults to `true` for 1:1 vanilla 26.3 parity.
+    fn allow_rail_duplication(&self) -> bool {
+        true
+    }
+    /// Whether piston moves preserve vanilla carpet duplication (`server.toml` `[exploits]
+    /// allow_carpet_duplication`). Defaults to `true` for 1:1 vanilla 26.3 parity.
+    fn allow_carpet_duplication(&self) -> bool {
+        true
+    }
     /// Observe the piston at `piston` having pushed the blocks `push` one step
     /// `direction` and destroyed `destroy`, at the end of
     /// `PistonBaseBlock.moveBlocks`, after the neighbour updates. The default

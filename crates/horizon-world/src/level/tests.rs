@@ -104,6 +104,10 @@ pub(crate) struct TestLevel {
     pub border: horizon_core::geometry::border::BorderGeometry,
     /// `Level.getGameRules`.
     pub rules: GameRules,
+    /// `server.toml` `[exploits] allow_rail_duplication`.
+    pub allow_rail_duplication: bool,
+    /// `server.toml` `[exploits] allow_carpet_duplication`.
+    pub allow_carpet_duplication: bool,
 }
 impl TestLevel {
     pub(super) fn new(b: &Behaviours) -> Self {
@@ -158,6 +162,8 @@ impl TestLevel {
             )
             .unwrap(),
             rules: GameRules::default(),
+            allow_rail_duplication: true,
+            allow_carpet_duplication: true,
         }
     }
 }
@@ -165,6 +171,12 @@ impl crate::level::BlockEntityNeighbors for TestLevel {}
 impl LevelAccess for TestLevel {
     fn game_rules(&self) -> GameRules {
         self.rules
+    }
+    fn allow_rail_duplication(&self) -> bool {
+        self.allow_rail_duplication
+    }
+    fn allow_carpet_duplication(&self) -> bool {
+        self.allow_carpet_duplication
     }
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         self.cake_asks.set(self.cake_asks.get() + 1);
@@ -5672,6 +5684,240 @@ fn a_shulker_lid_updates_the_shapes_and_redstone_of_its_neighbours() {
         );
     }
 }
+#[test]
+#[ignore = "daily"]
+fn piston_rail_duper_respects_allow_rail_duplication() {
+    for allow_dupe in [true, false] {
+        let mut w = world!();
+        w.level.allow_rail_duplication = allow_dupe;
+        w.floor(0, 10, "stone");
+        let base = BlockPos::new(0, 5, 0);
+        let piston = w.id("sticky_piston", &[("facing", "east")]);
+        let slime = w.id("slime_block", &[]);
+        let rail = w.id("rail", &[]);
+        let torch = w.id("wall_torch", &[("facing", "north")]);
+        let power = w.id("redstone_block", &[]);
+        w.put(base, piston);
+        w.put(base.offset(1, 0, 0), slime);
+        w.put(base.offset(2, 0, 0), slime);
+        w.put(base.offset(2, -1, 0), slime);
+        w.put(base.offset(2, -2, 0), slime);
+        w.put(base.offset(2, -2, -1), slime);
+        w.put(base.offset(1, -2, -1), slime);
+        w.put(base.offset(2, -1, -1), rail);
+        w.put(base.offset(2, 0, -1), torch);
+        w.set(base.offset(-1, 0, 0), power);
+        for _ in 0..6 {
+            w.full_tick();
+        }
+        assert_eq!(w.prop(base, "extended"), "true", "piston must extend");
+        let rail_block = w.b().block(rail);
+        let placed = w
+            .level
+            .blocks
+            .values()
+            .filter(|&&s| w.b().block(s) == rail_block)
+            .count();
+        let dropped = w
+            .level
+            .events
+            .iter()
+            .filter(|e| {
+                matches!(e, LevelEvent::DropResources { state, .. } if w.b().block(*state) == rail_block)
+            })
+            .count();
+        if allow_dupe {
+            assert_eq!(
+                (placed, dropped),
+                (1, 1),
+                "vanilla rail duplication stays intact when allow_rail_duplication = true"
+            );
+        } else {
+            assert_eq!(
+                placed + dropped,
+                1,
+                "total rails must be conserved when allow_rail_duplication = false (placed={placed}, dropped={dropped})"
+            );
+            assert_eq!(placed, 0);
+            assert_eq!(dropped, 1);
+        }
+    }
+
+    // Normal rail movement on a slime block (no mid-push breakage) stays unaffected when disabled.
+    let mut w = world!();
+    w.level.allow_rail_duplication = false;
+    w.floor(0, 10, "stone");
+    let piston = w.id("sticky_piston", &[("facing", "east")]);
+    let slime = w.id("slime_block", &[]);
+    let rail = w.id("rail", &[]);
+    let power = w.id("redstone_block", &[]);
+    w.set(BlockPos::new(0, 1, 0), piston);
+    w.set(BlockPos::new(1, 1, 0), slime);
+    w.set(BlockPos::new(1, 2, 0), rail);
+    w.set(BlockPos::new(-1, 1, 0), power);
+    for _ in 0..6 {
+        w.full_tick();
+    }
+    let rail_block = w.b().block(rail);
+    assert_eq!(w.b().block(w.get(BlockPos::new(2, 2, 0))), rail_block);
+    let dropped = w
+        .level
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(e, LevelEvent::DropResources { state, .. } if w.b().block(*state) == rail_block)
+        })
+        .count();
+    assert_eq!(dropped, 0);
+}
+
+#[test]
+#[ignore = "daily"]
+fn piston_carpet_duper_respects_allow_carpet_duplication() {
+    for allow_dupe in [true, false] {
+        let mut w = world!();
+        w.level.allow_carpet_duplication = allow_dupe;
+        w.floor(0, 10, "stone");
+        let slime = w.id("slime_block", &[]);
+        let air = w.b().air();
+        let piston = w.id("sticky_piston", &[("facing", "west")]);
+        let power = w.id("redstone_block", &[]);
+        let fan = w.id(
+            "dead_tube_coral_wall_fan",
+            &[("facing", "west"), ("waterlogged", "false")],
+        );
+        let carpet = w.id("white_carpet", &[]);
+        w.set(
+            BlockPos::new(4, 1, 0),
+            w.id("grass_block", &[("snowy", "false")]),
+        );
+        for y in 2..6 {
+            w.set(BlockPos::new(3, y, 0), slime);
+        }
+        w.set(BlockPos::new(4, 2, 0), piston);
+        w.set(BlockPos::new(2, 2, 0), fan);
+        for y in 3..6 {
+            w.set(BlockPos::new(2, y, 0), carpet);
+        }
+        w.set(BlockPos::new(5, 2, 0), power);
+        for _ in 0..6 {
+            w.full_tick();
+        }
+        w.set(BlockPos::new(5, 2, 0), air);
+        for _ in 0..6 {
+            w.full_tick();
+        }
+        let carpet_block = w.b().block(carpet);
+        let placed = w
+            .level
+            .blocks
+            .values()
+            .filter(|&&s| w.b().block(s) == carpet_block)
+            .count();
+        let dropped = w
+            .level
+            .events
+            .iter()
+            .filter(|e| {
+                matches!(e, LevelEvent::DropResources { state, .. } if w.b().block(*state) == carpet_block)
+            })
+            .count();
+        if allow_dupe {
+            assert_eq!(
+                (placed, dropped),
+                (3, 3),
+                "vanilla carpet duplication stays intact when allow_carpet_duplication = true"
+            );
+        } else {
+            assert_eq!(
+                placed + dropped,
+                3,
+                "total carpets must be conserved when allow_carpet_duplication = false (placed={placed}, dropped={dropped})"
+            );
+            assert_eq!(placed, 0);
+            assert_eq!(dropped, 3);
+        }
+    }
+
+    // Normal carpet movement on a slime block (no mid-push breakage) stays unaffected when disabled.
+    let mut w = world!();
+    w.level.allow_carpet_duplication = false;
+    w.floor(0, 10, "stone");
+    let piston = w.id("sticky_piston", &[("facing", "east")]);
+    let slime = w.id("slime_block", &[]);
+    let carpet = w.id("white_carpet", &[]);
+    let power = w.id("redstone_block", &[]);
+    w.set(BlockPos::new(0, 1, 0), piston);
+    w.set(BlockPos::new(1, 1, 0), slime);
+    w.set(BlockPos::new(1, 2, 0), carpet);
+    w.set(BlockPos::new(-1, 1, 0), power);
+    for _ in 0..6 {
+        w.full_tick();
+    }
+    assert_eq!(w.get(BlockPos::new(2, 2, 0)), carpet);
+    let carpet_block = w.b().block(carpet);
+    let dropped = w
+        .level
+        .events
+        .iter()
+        .filter(|e| {
+            matches!(e, LevelEvent::DropResources { state, .. } if w.b().block(*state) == carpet_block)
+        })
+        .count();
+    assert_eq!(dropped, 0);
+}
+
+#[test]
+#[ignore = "daily"]
+fn tnt_duper_works_with_rail_and_carpet_duplication_disabled() {
+    let f = fixture();
+    let mut w = World::new(f);
+    w.level.allow_rail_duplication = false;
+    w.level.allow_carpet_duplication = false;
+    let base = BlockPos::new(0, 2, 0);
+    let piston = w.id("sticky_piston", &[("facing", "east")]);
+    let slime = w.id("slime_block", &[]);
+    let tnt = w.id("tnt", &[]);
+    let torch = w.id("wall_torch", &[("facing", "north")]);
+    let power = w.id("redstone_block", &[]);
+    w.put(base, piston);
+    w.put(base.offset(1, 0, 0), slime);
+    w.put(base.offset(2, 0, 0), slime);
+    w.put(base.offset(2, -1, 0), slime);
+    w.put(base.offset(2, -1, -1), tnt);
+    w.put(base.offset(2, 0, -1), torch);
+    w.put(base.offset(2, -1, -2), power);
+    w.put(base.offset(-1, 0, 0), power);
+    f.behaviours.handle_neighbor_changed(
+        &mut w.level,
+        &mut w.ticks,
+        base,
+        f.behaviours.block(power),
+    );
+    w.ticks.begin_handling_tick();
+    f.behaviours.run_block_events(&mut w.level, &mut w.ticks);
+    w.ticks.end_handling_tick();
+    for _ in 0..10 {
+        w.level.time += 1;
+        f.behaviours.tick_block_entities(&mut w.level, &mut w.ticks);
+    }
+    assert_eq!(
+        w.get(base.offset(3, -1, -1)),
+        tnt,
+        "original TNT block must survive"
+    );
+    let primed = w
+        .level
+        .events
+        .iter()
+        .filter(|e| matches!(e, LevelEvent::PrimeTnt { .. }))
+        .count();
+    assert_eq!(
+        primed, 1,
+        "TNT entity duper must keep working with rail/carpet duplication disabled"
+    );
+}
+
 #[cfg(test)]
 mod sticky {
     include!("tests/sticky.rs");
