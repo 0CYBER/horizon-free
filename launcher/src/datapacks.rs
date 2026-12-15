@@ -158,12 +158,22 @@ pub fn add(world: &Path, file: &Path) -> Result<DataPack, String> {
         .unwrap();
     fs::copy(file, &target).map_err(|e| format!("Could not copy {}: {e}", file.display()))?;
     let file_name = target.file_name().unwrap().to_string_lossy().into_owned();
-    // A pack of the same name removed while it was disabled would stay off.
-    forget(world, &file_name)?;
-    list(world)
-        .into_iter()
-        .find(|p| p.file == file_name)
-        .ok_or_else(|| format!("{} is not a data pack the game reads", target.display()))
+    // Past the copy, a failure must take the pack back out: left in
+    // `datapacks/`, the game would turn it on at the next open even though
+    // the add reported failure (and the two selection lists may diverge).
+    let added = (|| {
+        // A pack of the same name removed while it was disabled would stay off.
+        forget(world, &file_name)?;
+        list(world)
+            .into_iter()
+            .find(|p| p.file == file_name)
+            .ok_or_else(|| format!("{} is not a data pack the game reads", target.display()))
+    })();
+    if let Err(e) = added {
+        let _ = fs::remove_file(&target);
+        return Err(e);
+    }
+    added
 }
 
 /// Drops `file/<name>` from the saved selection — both lists of the legacy
