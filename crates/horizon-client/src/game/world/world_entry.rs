@@ -670,6 +670,7 @@ impl Game<'_> {
         )?;
         let data_maps = native_data_maps::DataMaps::load(&data_map_types, &overlay, &registries)
             .with_builtins(builtin)
+            .prepare_sync()?
             .with_biome_keys(mod_api::__private::BiomeKeys::new(
                 horizon_client::datapack_net::next_session(),
                 self.world_biomes
@@ -772,6 +773,11 @@ impl Game<'_> {
         self.install_profession_save_snapshots();
         self.share_mob_maps();
         horizon_client::datapack_net::serve(self.mods.datapack_registries.clone());
+        horizon_client::data_maps_net::serve(
+            self.world_tables
+                .as_ref()
+                .and_then(|t| t.data_maps.publication.clone()),
+        );
         Ok(())
     }
     /// Sends each joined Horizon client the snapshot of the set just published, built from the
@@ -787,6 +793,20 @@ impl Game<'_> {
             .filter(|g| g.placed && g.participates_online() && g.brand == "horizon")
         {
             horizon_client::datapack_net::reload_connection(&guest.sender);
+        }
+    }
+    /// Sends each joined Horizon client the synced data maps just published on reload.
+    fn send_data_map_snapshots(&mut self) {
+        let Some(host) = self.lan.as_ref() else {
+            return;
+        };
+        for guest in host
+            .hub
+            .guests
+            .iter()
+            .filter(|g| g.placed && g.participates_online())
+        {
+            horizon_client::data_maps_net::reload_connection(&guest.sender, guest.brand == "horizon");
         }
     }
     /// Reload the content tables with the world's packs, as
@@ -836,6 +856,12 @@ impl Game<'_> {
         }
         horizon_client::datapack_net::serve(self.mods.datapack_registries.clone());
         self.send_datapack_snapshots();
+        horizon_client::data_maps_net::serve(
+            self.world_tables
+                .as_ref()
+                .and_then(|t| t.data_maps.publication.clone()),
+        );
+        self.send_data_map_snapshots();
         self.refresh_recipe_property_context();
         self.structure_spawns = structure_spawns;
         self.set_server_items(None);

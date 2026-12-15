@@ -12,10 +12,10 @@ impl Hooks for RegistryMod {
         _: &mut dyn mod_api::ServerHost,
         event: &mut mod_api::DataMapTypesEvent<'_>,
     ) {
-        event.types.push(mod_api::game::DataMapType {
-            id: "registry_test:weights".into(),
-            registry: "registry_test:spell".into(),
-        });
+        event.types.push(mod_api::game::DataMapType::new(
+            "registry_test:weights",
+            "registry_test:spell",
+        ));
     }
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         r.declare_datapack_registry(

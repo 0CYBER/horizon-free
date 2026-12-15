@@ -13,11 +13,13 @@ pub trait Hooks {
     /// from files you push through `native_data_pack_files` under the key
     /// `data_maps/<mod_id>:<registry folder>/<name>`: `replace`, `values`
     /// (entry ids and `#tags` to JSON values, each optionally guarded by its
-    /// own `neoforge:conditions`) and `remove`, a newer value overriding an
-    /// older. Push a typed map's `DataMap::ty` and read its values with the
-    /// key's `data` (`ItemKey::data`, `EntityTypeKey::data`...), or by name
-    /// with `data_map_value` and `data_map_entries`. Server-side, not synced
-    /// to clients.
+    /// own `neoforge:conditions` and per-entry `replace`) and `remove`,
+    /// merging layered values through the type's `DataMapMerger` and applying
+    /// partial removals through `DataMapRemover`. Push a typed map's
+    /// `DataMap::ty` and read its values with the key's `data` (`ItemKey::data`,
+    /// `EntityTypeKey::data`...), or by name with `data_map_value`,
+    /// `data_map_entries`, and `data_map_decoded_entries`. Set `sync` to
+    /// `DataMapSync::Optional` or `DataMapSync::Required` to sync to clients.
     #[hook(
         side = "server",
         contract = "collect",

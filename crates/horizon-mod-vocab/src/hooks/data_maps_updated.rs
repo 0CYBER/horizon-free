@@ -14,8 +14,12 @@ pub trait Hooks {
     /// and after every `/reload`. `ItemKey::data` and `BlockKey::data` read the
     /// new values.
     ///
-    /// `ClientSync`: data maps are server-side and not synced to clients, so
-    /// this cause does not fire; it comes with the sync.
+    /// `ClientSync`: fired on a client after it installs data maps synced from
+    /// the server during join (right after `tags_updated`) or after a server
+    /// `/reload`, once for each registry in the previous or new snapshot in id
+    /// order, including registries that lost their last synced map. Client reads
+    /// (`ItemKey::data`, `data_map_value`, `data_map_entries`,
+    /// `data_map_decoded_entries`) see the new values.
     ///
     /// Runs in Reloading: published asset/data queries can rebind caches,
     /// including on first open; world handles and transactions remain

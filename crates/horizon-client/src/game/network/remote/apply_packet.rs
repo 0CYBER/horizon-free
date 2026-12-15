@@ -17,6 +17,14 @@ impl Game<'_> {
             C::CustomPayload(p) if p.channel == horizon_client::datapack_net::CHANNEL => {
                 horizon_client::datapack_net::accept_chunk(&p.data)?;
             }
+            // The server's synced data maps after a `/reload`.
+            C::CustomPayload(p) if p.channel == horizon_client::data_maps_net::CHANNEL => {
+                if let Some(remote) = &mut self.remote
+                    && let Some(bytes) = remote.data_map_transfer.push(&p.data)?
+                {
+                    self.install_remote_data_maps(&bytes)?;
+                }
+            }
             C::CustomPayload(p)
                 if p.channel == horizon_client::lan::commands::selector_sync::CHANNEL =>
             {
@@ -72,6 +80,9 @@ impl Game<'_> {
                 }
                 // Configuration's tags, over the block ids the parts just bound.
                 self.install_remote_tags();
+                if let Some(bytes) = self.remote.as_mut().and_then(|r| r.initial_data_maps.take()) {
+                    self.install_remote_data_maps(&bytes)?;
+                }
                 self.refresh_render_visibility();
                 self.test_highlights.clear();
                 self.forget_synced_recipes();

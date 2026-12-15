@@ -2460,6 +2460,7 @@ impl Hub {
         g.send(&C::SetHeldSlot(play::SetHeldSlot {
             slot: g.selected as i32,
         }));
+        crate::data_maps_net::reload_connection(&g.sender, g.brand == "horizon");
         // PlayerList.placeNewPlayer: ClientboundUpdateRecipesPacket.
         g.send(&raw(ids::UPDATE_RECIPES, self.sync.recipes.clone()));
         // OnDatapackSyncEvent.sendRecipes: the recipes the native mods asked
@@ -2668,6 +2669,8 @@ impl Hub {
         if !self.guests[i].held || self.guests[i].placed {
             return;
         }
+        let guest = &self.guests[i];
+        crate::data_maps_net::reload_connection(&guest.sender, guest.brand == "horizon");
         let (name, uuid, mode, conn) = {
             let g = &self.guests[i];
             (g.name.clone(), g.uuid, g.game_mode, g.conn)

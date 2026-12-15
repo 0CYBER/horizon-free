@@ -2,8 +2,9 @@
 //! server's data packs and mods' files gave a registry entry, after every pack was applied.
 use crate::{
     AttachmentCodec, AttachmentError, AttachmentType, Backend, BiomeKey, BlockEntityTypeKey,
-    BlockKey, DataMapType, EffectKey, EnchantmentKey, EntityTypeKey, FluidKey, Holder, Host,
-    Identifier, ItemKey, NoBackend, ProfessionKey, ServerHost,
+    BlockKey, DataMapEntryKey, DataMapMerger, DataMapRemover, DataMapSync, DataMapType, EffectKey,
+    EnchantmentKey, EntityTypeKey, FluidKey, Holder, Host, Identifier, ItemKey, NoBackend,
+    ProfessionKey, ServerHost,
 };
 use horizon_core::nbt::{Limits, NamedTag, Tag};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,9 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 /// registry its entries are in (through [`DataMap::Entry`]), and how a value decodes.
 ///
 /// Builtin maps are already registered. They return canonical codec NBT compounds,
-/// including Float distances (with infinity preserved) and Int frequencies. This store
-/// is server-only, shared by native and wasm hosts, not network-synced to clients.
-/// Mod-defined maps retain the JSON-to-NBT mapping below.
+/// including Float distances (with infinity preserved) and Int frequencies. Mod-defined
+/// maps retain the JSON-to-NBT mapping below and may opt into client sync through
+/// [`DataMap::sync`] / [`DataMapType::sync`].
 ///
 /// Register a mod-defined map in `data_map_types` with [`DataMap::ty`], then read an entry's value with its
 /// key's `data` ([`ItemKey::data`], [`EntityTypeKey::data`]...), or by name with
@@ -54,12 +55,30 @@ pub trait DataMap {
     fn id(&self) -> &str;
     /// Decode an entry's value, refusing one of another shape.
     fn decode(&self, value: &Tag) -> Option<Self::Value>;
-    /// The type to push in `data_map_types`: this map's id, for its entries' registry.
+    /// How layered files merge values for the same entry.
+    fn merger(&self) -> DataMapMerger {
+        DataMapMerger::Replace
+    }
+    /// How a file's `remove` list removes values for an entry.
+    fn remover(&self) -> DataMapRemover {
+        DataMapRemover::WholeEntry
+    }
+    /// How entry keys in the map's JSON files are resolved.
+    fn entry_key(&self) -> DataMapEntryKey {
+        DataMapEntryKey::RegistryId
+    }
+    /// Whether and how the server syncs this map to clients.
+    fn sync(&self) -> DataMapSync {
+        DataMapSync::ServerOnly
+    }
+    /// The type to push in `data_map_types`: this map's id, for its entries' registry,
+    /// carrying its merger, remover, entry-key and sync choices.
     fn ty(&self) -> DataMapType {
-        DataMapType {
-            id: self.id().to_owned(),
-            registry: <Self::Entry as entry::Entry>::REGISTRY.to_owned(),
-        }
+        DataMapType::new(self.id(), <Self::Entry as entry::Entry>::REGISTRY)
+            .merger(self.merger())
+            .remover(self.remover())
+            .entry_key(self.entry_key())
+            .sync(self.sync())
     }
 }
 
@@ -184,7 +203,7 @@ impl ProfessionKey {
 #[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub enum DataMapError {
-    /// No data maps are loaded here: a client (data maps are not synced to clients), a server
+    /// No data maps are loaded here: a client with no synced data maps, a server
     /// before its world's data first loads, or a host with no game behind it.
     Unavailable,
     /// No mod registered the map for the entry's registry in the current data load
@@ -368,6 +387,63 @@ pub fn data_map_context<'a>(
     Ok(HostDataMapContext { backend, registry })
 }
 
+/// Why one entry yielded by [`data_map_decoded_entries`] could not be decoded.
+// no wire: yielded in-process by the decoded-entries iterator; entries cross as Tag values, never this error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DataMapEntryDecodeError {
+    /// The full id (or literal key) of the offending entry.
+    pub entry: String,
+}
+
+/// Typed iterator over every entry of a [`DataMap`], in id order.
+///
+/// Each item yields `Ok((entry_id, decoded_value))`, or `Err(DataMapEntryDecodeError { entry })`
+/// when [`DataMap::decode`] returns `None`. An undecodable entry is reported as its own error
+/// item without stopping the walk, so remaining entries still arrive.
+// no wire: a borrowed in-process iterator over entries already fetched through the host; it is never serialized.
+// exhaustive: its fields are private, so mods cannot build or destructure it
+pub struct DataMapDecodedEntries<'a, M: DataMap> {
+    map: &'a M,
+    entries: std::vec::IntoIter<(String, Tag)>,
+}
+
+impl<M: DataMap> Iterator for DataMapDecodedEntries<'_, M> {
+    type Item = Result<(String, M::Value), DataMapEntryDecodeError>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let (entry, raw) = self.entries.next()?;
+        Some(match self.map.decode(&raw) {
+            Some(value) => Ok((entry, value)),
+            None => Err(DataMapEntryDecodeError { entry }),
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.entries.size_hint()
+    }
+}
+
+impl<M: DataMap> ExactSizeIterator for DataMapDecodedEntries<'_, M> {}
+impl<M: DataMap> std::iter::FusedIterator for DataMapDecodedEntries<'_, M> {}
+
+/// Read every entry of `map`, decoded, in id order.
+///
+/// Returns `Err(DataMapError)` when data maps are unavailable or `map` was not registered for
+/// its registry. Otherwise returns a typed iterator that yields each entry in id order and
+/// reports any undecodable entry as its own `Err(DataMapEntryDecodeError)` item without
+/// stopping the walk.
+pub fn data_map_decoded_entries<'a, M: DataMap>(
+    host: &dyn Host,
+    map: &'a M,
+) -> Result<DataMapDecodedEntries<'a, M>, DataMapError> {
+    let entries = data_map_entries(host, <M::Entry as entry::Entry>::REGISTRY, map.id())?;
+    Ok(DataMapDecodedEntries {
+        map,
+        entries: entries.into_iter(),
+    })
+}
+
 /// Why a data map could not be projected into a client-safe value.
 // no wire: a server-side read and attachment write failure, never sent to a client.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -413,14 +489,11 @@ pub fn project_data_map<M: DataMap>(
     host: &dyn Host,
     map: &M,
 ) -> Result<BTreeMap<String, M::Value>, DataMapProjectionError> {
-    let entries = data_map_entries(host, &map.ty().registry, map.id())?;
     let mut projected = BTreeMap::new();
-    for (entry, value) in entries {
-        let decoded = map
-            .decode(&value)
-            .ok_or_else(|| DataMapProjectionError::Malformed {
-                entry: entry.clone(),
-            })?;
+    for item in data_map_decoded_entries(host, map)? {
+        let (entry, decoded) = item.map_err(|error| DataMapProjectionError::Malformed {
+            entry: error.entry,
+        })?;
         projected.insert(entry, decoded);
     }
     Ok(projected)
@@ -556,6 +629,7 @@ mod tests {
                 ("minecraft:item", "test:emc") => Ok(vec![
                     ("test:coal".into(), Tag::Int(10)),
                     ("test:stick".into(), Tag::String("ten".into())),
+                    ("test:zinc".into(), Tag::Long(25)),
                 ]),
                 _ => Err(DataMapError::UnknownType),
             }
@@ -748,14 +822,29 @@ mod tests {
 
     #[test]
     fn a_maps_type_names_its_entries_registry() {
-        assert_eq!(
-            Emc.ty(),
-            DataMapType {
-                id: "test:emc".into(),
-                registry: "minecraft:item".into(),
-            }
-        );
+        assert_eq!(Emc.ty(), DataMapType::new("test:emc", "minecraft:item"));
         assert_eq!(Hardness.ty().registry, "minecraft:block");
+    }
+
+    #[test]
+    fn decoded_entries_yields_in_order_and_reports_malformed_items_without_stopping() {
+        let items: Vec<_> = data_map_decoded_entries(&Maps, &Emc)
+            .expect("registered map")
+            .collect();
+        assert_eq!(
+            items,
+            vec![
+                Ok(("test:coal".into(), 10)),
+                Err(DataMapEntryDecodeError {
+                    entry: "test:stick".into(),
+                }),
+                Ok(("test:zinc".into(), 25)),
+            ]
+        );
+        assert!(matches!(
+            data_map_decoded_entries(&Bare, &Emc),
+            Err(DataMapError::Unavailable)
+        ));
     }
 
     #[test]

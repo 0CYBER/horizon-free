@@ -14,11 +14,14 @@
 //! server's tables are built: a world's first open and every `/reload`.
 use super::Game;
 use super::data_map_json::to_tag;
+use horizon_client::data_maps_net::{SyncedDataMap, SyncedDataMaps};
 use horizon_core::nbt::Tag;
 pub use mod_api::game::DataMapType;
+use mod_api::{DataMapEntryKey, DataMapMerger, DataMapRemover, DataMapSync};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// The folder a registry's data maps are under (`DataMapLoader`): its path for
 /// a `minecraft` registry, `<namespace>/<path>` for another.
@@ -165,10 +168,18 @@ pub(crate) enum MapValues {
     Json(BTreeMap<String, Value>),
     Decoded(BTreeMap<String, Tag>),
 }
+#[derive(Clone, Copy, Debug, Default)]
+struct MapMeta {
+    entry_key: DataMapEntryKey,
+    sync: DataMapSync,
+}
+
 #[derive(Default)]
 pub(crate) struct DataMaps {
     pub(super) biome_keys: mod_api::__private::BiomeKeys,
     maps: BTreeMap<String, HashMap<String, MapValues>>,
+    meta: BTreeMap<String, HashMap<String, MapMeta>>,
+    pub(crate) publication: Option<Arc<horizon_client::data_maps_net::Publication>>,
     pub(super) mob_maps: std::sync::Arc<horizon_client::neoforge_mob_maps::NeoForgeMobMaps>,
 }
 
@@ -184,35 +195,184 @@ fn full_id(id: &str) -> String {
 /// A file's value for an entry: the data itself, or the wrapper
 /// `{"value": ..., "replace": false}` (`DataMapEntry`'s codec), which may also
 /// carry `neoforge:conditions` (`WithConditions`): a value whose conditions
-/// fail is no value. `replace` only matters to mergers, which types don't have
-/// yet: a newer value overrides.
+/// fail is no value. Returns `(value, replace)`.
 fn entry_value(
     raw: &Value,
     conditions: &horizon_world::conditions::LoadConditions,
     path: &str,
-) -> Option<Value> {
+) -> Option<(Value, bool)> {
     if let Value::Object(map) = raw
         && let Some(value) = map.get("value")
         && map.iter().all(|(k, v)| {
             k == "value" || k == "neoforge:conditions" || (k == "replace" && v.is_boolean())
         })
     {
-        return conditions.allows_file(raw, path).then(|| value.clone());
+        let replace = map.get("replace").and_then(Value::as_bool).unwrap_or(false);
+        return conditions
+            .allows_file(raw, path)
+            .then(|| (value.clone(), replace));
     }
-    (!raw.is_null()).then(|| raw.clone())
+    (!raw.is_null()).then(|| (raw.clone(), false))
+}
+
+fn merge_deep_object(
+    existing: &mut serde_json::Map<String, Value>,
+    incoming: serde_json::Map<String, Value>,
+) {
+    for (k, v) in incoming {
+        match (existing.get_mut(&k), v) {
+            (Some(Value::Object(old_obj)), Value::Object(new_obj)) => {
+                merge_deep_object(old_obj, new_obj);
+            }
+            (_, v) => {
+                existing.insert(k, v);
+            }
+        }
+    }
+}
+
+fn merge_numbers(
+    old: &serde_json::Number,
+    new: &serde_json::Number,
+    merger: DataMapMerger,
+) -> Option<Value> {
+    if let (Some(a), Some(b)) = (old.as_i64(), new.as_i64()) {
+        let result = match merger {
+            DataMapMerger::Sum => a.checked_add(b),
+            DataMapMerger::Min => Some(a.min(b)),
+            DataMapMerger::Max => Some(a.max(b)),
+            _ => None,
+        };
+        if let Some(n) = result {
+            return Some(Value::Number(n.into()));
+        }
+    }
+    let (a, b) = (old.as_f64()?, new.as_f64()?);
+    let result = match merger {
+        DataMapMerger::Sum => a + b,
+        DataMapMerger::Min => a.min(b),
+        DataMapMerger::Max => a.max(b),
+        _ => return None,
+    };
+    serde_json::Number::from_f64(result).map(Value::Number)
+}
+
+fn merge_value(existing: &mut Value, incoming: Value, merger: DataMapMerger) {
+    match merger {
+        DataMapMerger::Replace => *existing = incoming,
+        DataMapMerger::ListAppend => match (existing, incoming) {
+            (Value::Array(old), Value::Array(mut new)) => old.append(&mut new),
+            (slot, new) => *slot = new,
+        },
+        DataMapMerger::ListUnique => match (existing, incoming) {
+            (Value::Array(old), Value::Array(new)) => {
+                for item in new {
+                    if !old.contains(&item) {
+                        old.push(item);
+                    }
+                }
+            }
+            (slot, new) => *slot = new,
+        },
+        DataMapMerger::ObjectMerge => match (existing, incoming) {
+            (Value::Object(old), Value::Object(new)) => {
+                for (k, v) in new {
+                    old.insert(k, v);
+                }
+            }
+            (slot, new) => *slot = new,
+        },
+        DataMapMerger::ObjectDeepMerge => match (existing, incoming) {
+            (Value::Object(old), Value::Object(new)) => merge_deep_object(old, new),
+            (slot, new) => *slot = new,
+        },
+        DataMapMerger::Sum | DataMapMerger::Min | DataMapMerger::Max => match (&*existing, &incoming)
+        {
+            (Value::Number(old), Value::Number(new)) => {
+                if let Some(merged) = merge_numbers(old, new, merger) {
+                    *existing = merged;
+                } else {
+                    *existing = incoming;
+                }
+            }
+            _ => *existing = incoming,
+        },
+        _ => *existing = incoming,
+    }
+}
+
+fn apply_removal(
+    map: &mut BTreeMap<String, Value>,
+    entry: &str,
+    partial: Option<&Value>,
+    remover: DataMapRemover,
+) {
+    let Some(partial) = partial else {
+        map.remove(entry);
+        return;
+    };
+    match remover {
+        DataMapRemover::WholeEntry => {
+            map.remove(entry);
+        }
+        DataMapRemover::ListItems => {
+            let empty = match map.get_mut(entry) {
+                Some(Value::Array(items)) => {
+                    match partial {
+                        Value::Array(to_remove) => {
+                            items.retain(|item| !to_remove.contains(item));
+                        }
+                        single => items.retain(|item| item != single),
+                    }
+                    items.is_empty()
+                }
+                _ => false,
+            };
+            if empty {
+                map.remove(entry);
+            }
+        }
+        DataMapRemover::ObjectKeys => {
+            let empty = match map.get_mut(entry) {
+                Some(Value::Object(obj)) => {
+                    match partial {
+                        Value::Array(keys) => {
+                            for key in keys.iter().filter_map(Value::as_str) {
+                                obj.remove(key);
+                            }
+                        }
+                        Value::String(key) => {
+                            obj.remove(key);
+                        }
+                        _ => {}
+                    }
+                    obj.is_empty()
+                }
+                _ => false,
+            };
+            if empty {
+                map.remove(entry);
+            }
+        }
+        _ => {
+            map.remove(entry);
+        }
+    }
 }
 
 /// One file over what earlier files made of the type: `replace` clears it,
-/// `values` attach (a tag to every entry in it), then `remove` takes entries
-/// away, as `DataMapFile` is applied. False when the file isn't a data map.
+/// `values` attach and merge through `ty.merger` (honoring per-entry `replace`),
+/// then `remove` takes entries or partial values away through `ty.remover`, as
+/// `DataMapFile` is applied. False when the file isn't a data map.
 fn apply_file(
     map: &mut BTreeMap<String, Value>,
     file: &Value,
-    registry: &str,
+    ty: &DataMapType,
     registries: &dyn MapRegistries,
     conditions: &horizon_world::conditions::LoadConditions,
     path: &str,
 ) -> bool {
+    let registry = ty.registry.as_str();
     let (Some(root), Some(values)) = (file.as_object(), file.get("values")) else {
         return false;
     };
@@ -223,36 +383,49 @@ fn apply_file(
         map.clear();
     }
     let mut unknown = BTreeSet::new();
-    // The members of a tag or the entry itself, if the registry holds it.
+    // Resolve an entry key according to the map type's entry-key mode.
     let mut members = |key: &str| -> Vec<String> {
-        match key.strip_prefix('#') {
-            // A tag's members go through the same membership check the entry
-            // does: a tag naming an id the registry doesn't hold publishes
-            // nothing for it.
-            Some(tag) => registries
-                .tag(registry, &full_id(tag))
-                .into_iter()
-                .filter(|member| {
-                    let held = registries.contains(registry, member);
-                    if !held {
-                        unknown.insert(member.clone());
-                    }
-                    held
-                })
-                .collect(),
-            None if registries.contains(registry, &full_id(key)) => vec![full_id(key)],
-            None => {
-                unknown.insert(full_id(key));
-                Vec::new()
-            }
+        match ty.entry_key {
+            DataMapEntryKey::Literal => vec![key.to_owned()],
+            DataMapEntryKey::UncheckedId => match key.strip_prefix('#') {
+                Some(tag) => registries.tag(registry, &full_id(tag)),
+                None => vec![full_id(key)],
+            },
+            DataMapEntryKey::RegistryId | _ => match key.strip_prefix('#') {
+                // A tag's members go through the same membership check the entry
+                // does: a tag naming an id the registry doesn't hold publishes
+                // nothing for it.
+                Some(tag) => registries
+                    .tag(registry, &full_id(tag))
+                    .into_iter()
+                    .filter(|member| {
+                        let held = registries.contains(registry, member);
+                        if !held {
+                            unknown.insert(member.clone());
+                        }
+                        held
+                    })
+                    .collect(),
+                None if registries.contains(registry, &full_id(key)) => vec![full_id(key)],
+                None => {
+                    unknown.insert(full_id(key));
+                    Vec::new()
+                }
+            },
         }
     };
     for (key, raw) in values {
-        let Some(value) = entry_value(raw, conditions, path) else {
+        let Some((value, replace)) = entry_value(raw, conditions, path) else {
             continue;
         };
         for entry in members(key) {
-            map.insert(entry, value.clone());
+            if replace || ty.merger == DataMapMerger::Replace {
+                map.insert(entry, value.clone());
+            } else if let Some(existing) = map.get_mut(&entry) {
+                merge_value(existing, value.clone(), ty.merger);
+            } else {
+                map.insert(entry, value.clone());
+            }
         }
     }
     for removal in root
@@ -261,10 +434,16 @@ fn apply_file(
         .into_iter()
         .flatten()
     {
-        // An entry or `{"key": entry}`, as `DataMapEntry.Removal` reads it.
-        let key = removal.as_str().or_else(|| removal["key"].as_str());
+        if removal.is_object() && !conditions.allows_file(removal, path) {
+            continue;
+        }
+        // An entry string or `{"key": entry, "remover": ...}`, as `DataMapEntry.Removal` reads it.
+        let key = removal
+            .as_str()
+            .or_else(|| removal.get("key").and_then(Value::as_str));
+        let partial = removal.as_object().and_then(|obj| obj.get("remover"));
         for entry in key.map(&mut members).unwrap_or_default() {
-            map.remove(&entry);
+            apply_removal(map, &entry, partial, ty.remover);
         }
     }
     if !unknown.is_empty() {
@@ -292,6 +471,7 @@ impl DataMaps {
         registries: &dyn MapRegistries,
     ) -> Self {
         let mut maps: BTreeMap<String, HashMap<String, MapValues>> = BTreeMap::new();
+        let mut meta: BTreeMap<String, HashMap<String, MapMeta>> = BTreeMap::new();
         for ty in types {
             if !registries.known(&ty.registry) {
                 log::warn!(
@@ -338,14 +518,7 @@ impl DataMaps {
                         continue;
                     }
                     let applied = file.is_some_and(|file| {
-                        apply_file(
-                            &mut map,
-                            &file,
-                            &ty.registry,
-                            registries,
-                            overlay.conditions,
-                            &wanted,
-                        )
+                        apply_file(&mut map, &file, ty, registries, overlay.conditions, &wanted)
                     });
                     if !applied {
                         log::warn!(
@@ -356,9 +529,17 @@ impl DataMaps {
                 }
             }
             registered.insert(ty.id.clone(), MapValues::Json(map));
+            meta.entry(ty.registry.clone()).or_default().insert(
+                ty.id.clone(),
+                MapMeta {
+                    entry_key: ty.entry_key,
+                    sync: ty.sync,
+                },
+            );
         }
         Self {
             maps,
+            meta,
             ..Self::default()
         }
     }
@@ -399,6 +580,96 @@ impl DataMaps {
             .into_iter()
             .flatten()
             .map(|(entry, value)| (entry.as_str(), value))
+    }
+
+    /// Validate and encode once while the world tables are still staged.
+    pub(crate) fn prepare_sync(mut self) -> Result<Self, String> {
+        if let Some(snapshot) = self.sync_snapshot()? {
+            self.publication = Some(snapshot.prepare()?);
+        }
+        Ok(self)
+    }
+
+    fn sync_snapshot(&self) -> Result<Option<SyncedDataMaps>, String> {
+        let mut synced_maps: BTreeMap<String, BTreeMap<String, SyncedDataMap>> = BTreeMap::new();
+        let mut has_required = false;
+        for (registry, reg_meta) in &self.meta {
+            let Some(reg_values) = self.maps.get(registry) else {
+                continue;
+            };
+            for (map_id, map_meta) in reg_meta {
+                if map_meta.sync == DataMapSync::ServerOnly {
+                    continue;
+                }
+                if map_meta.sync == DataMapSync::Required {
+                    has_required = true;
+                }
+                let Some(values) = reg_values.get(map_id) else {
+                    continue;
+                };
+                let entries = match values {
+                    MapValues::Decoded(decoded) => decoded.clone(),
+                    MapValues::Json(json) => {
+                        let mut out = BTreeMap::new();
+                        for (entry, value) in json {
+                            let tag = to_tag(value).map_err(|_| {
+                                format!("Cannot sync data map {map_id}: invalid entry {entry}")
+                            })?;
+                            out.insert(entry.clone(), tag);
+                        }
+                        out
+                    }
+                };
+                synced_maps.entry(registry.clone()).or_default().insert(
+                    map_id.clone(),
+                    SyncedDataMap {
+                        entry_key: map_meta.entry_key,
+                        entries,
+                    },
+                );
+            }
+        }
+        if synced_maps.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(SyncedDataMaps {
+            generation: horizon_client::data_maps_net::next_generation(),
+            has_required,
+            maps: synced_maps,
+        }))
+    }
+
+    /// Build a client-side store from a synced snapshot received from the server.
+    fn from_synced(snapshot: SyncedDataMaps) -> Self {
+        let mut maps: BTreeMap<String, HashMap<String, MapValues>> = BTreeMap::new();
+        let mut meta: BTreeMap<String, HashMap<String, MapMeta>> = BTreeMap::new();
+        for (registry, reg_maps) in snapshot.maps {
+            let reg_values = maps.entry(registry.clone()).or_default();
+            let reg_meta = meta.entry(registry).or_default();
+            for (map_id, synced) in reg_maps {
+                reg_values.insert(map_id.clone(), MapValues::Decoded(synced.entries));
+                reg_meta.insert(
+                    map_id,
+                    MapMeta {
+                        entry_key: synced.entry_key,
+                        sync: DataMapSync::Optional,
+                    },
+                );
+            }
+        }
+        Self {
+            maps,
+            meta,
+            ..Self::default()
+        }
+    }
+
+    fn entry_key_mode(&self, registry: &str, type_id: &str) -> DataMapEntryKey {
+        self.meta
+            .get(registry)
+            .and_then(|maps| maps.get(type_id))
+            .map(|m| m.entry_key)
+            .unwrap_or(DataMapEntryKey::RegistryId)
     }
 
     /// The registries with a loaded type, in id order: what `data_maps_updated` names.
@@ -461,15 +732,37 @@ impl Game<'_> {
 }
 
 impl Game<'_> {
-    /// The server's merged data maps, none unless this is a server whose
-    /// tables were built from packs and mods' files.
-    pub(super) fn loaded_data_maps(&self) -> Result<&DataMaps, mod_api::DataMapError> {
-        if self.serving.is_none() && self.options.dedicated.is_none() {
-            return Err(mod_api::DataMapError::Unavailable);
+    /// Install a synced data map snapshot received by a remote client (at join or after a
+    /// server `/reload`), replacing the client's store and firing `data_maps_updated` with
+    /// [`mod_api::DataMapsUpdateCause::ClientSync`] for each synced registry in id order.
+    pub(in crate::game) fn install_remote_data_maps(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let data_maps = DataMaps::from_synced(SyncedDataMaps::decode(bytes)?);
+        let remote = self.remote.as_mut().expect("a remote data map packet");
+        let mut registries = data_maps.registries();
+        if let Some(old) = remote.data_maps.replace(data_maps) {
+            registries.extend(old.maps.into_keys());
+            registries.sort_unstable();
+            registries.dedup();
         }
-        self.world_tables
+        for registry in registries {
+            self.native_data_maps_updated(&registry, mod_api::DataMapsUpdateCause::ClientSync);
+        }
+        Ok(())
+    }
+
+    /// The loaded data maps: the server's merged store when serving, or the client's
+    /// server-synced store when connected to a server that synced maps.
+    pub(super) fn loaded_data_maps(&self) -> Result<&DataMaps, mod_api::DataMapError> {
+        if self.serving.is_some() || self.options.dedicated.is_some() {
+            return self
+                .world_tables
+                .as_ref()
+                .map(|tables| &tables.data_maps)
+                .ok_or(mod_api::DataMapError::Unavailable);
+        }
+        self.remote
             .as_ref()
-            .map(|tables| &tables.data_maps)
+            .and_then(|r| r.data_maps.as_ref())
             .ok_or(mod_api::DataMapError::Unavailable)
     }
     /// Entry `entry` of `registry`: its value in data map `map`, before the map decodes it:
@@ -481,8 +774,12 @@ impl Game<'_> {
         entry: &str,
         map: &str,
     ) -> Result<Option<Tag>, mod_api::DataMapError> {
-        self.loaded_data_maps()?
-            .value(registry, map, &full_id(entry))
+        let maps = self.loaded_data_maps()?;
+        let key = match maps.entry_key_mode(registry, map) {
+            DataMapEntryKey::Literal => entry.to_owned(),
+            _ => full_id(entry),
+        };
+        maps.value(registry, map, &key)
     }
     /// Every entry data map `map` of `registry` gives a value, with that value, in id order.
     pub(in crate::game) fn data_map_entries(
@@ -621,10 +918,7 @@ mod tests {
     }
 
     fn ty(id: &str, registry: &str) -> DataMapType {
-        DataMapType {
-            id: id.to_owned(),
-            registry: registry.to_owned(),
-        }
+        DataMapType::new(id, registry)
     }
 
     fn files(list: &[(&str, &[Value])]) -> Vec<(String, Vec<Vec<u8>>)> {
@@ -973,5 +1267,233 @@ mod tests {
             panic!("JSON map");
         };
         assert_eq!(map.get("minecraft:oak_log"), Some(&json!(2)));
+    }
+
+    #[test]
+    fn mergers_per_entry_replace_partial_removals_and_literal_keys() {
+        let f = files(&[
+            (
+                "data_maps/mymod:item/tags_list",
+                &[
+                    json!({
+                        "values": {
+                            "minecraft:coal": ["a", "b"],
+                            "minecraft:stick": ["x", "y"]
+                        }
+                    }),
+                    json!({
+                        "values": {
+                            "minecraft:coal": ["b", "c"],
+                            "minecraft:stick": {"value": ["z"], "replace": true}
+                        },
+                        "remove": [
+                            {"key": "minecraft:coal", "remover": ["a"]}
+                        ]
+                    }),
+                ],
+            ),
+            (
+                "data_maps/mymod:item/props",
+                &[
+                    json!({
+                        "values": {
+                            "minecraft:coal": {"a": 1, "nested": {"k1": true, "k2": false}}
+                        }
+                    }),
+                    json!({
+                        "values": {
+                            "minecraft:coal": {"b": 2, "nested": {"k2": true, "k3": 3}}
+                        },
+                        "remove": [
+                            {"key": "minecraft:coal", "remover": ["a"]}
+                        ]
+                    }),
+                ],
+            ),
+            (
+                "data_maps/mymod:item/scores",
+                &[
+                    json!({"values": {"custom/key": 10}}),
+                    json!({"values": {"custom/key": 15}}),
+                ],
+            ),
+        ]);
+        let types = [
+            DataMapType::new("mymod:tags_list", "minecraft:item")
+                .merger(DataMapMerger::ListUnique)
+                .remover(DataMapRemover::ListItems),
+            DataMapType::new("mymod:props", "minecraft:item")
+                .merger(DataMapMerger::ObjectDeepMerge)
+                .remover(DataMapRemover::ObjectKeys),
+            DataMapType::new("mymod:scores", "minecraft:item")
+                .merger(DataMapMerger::Sum)
+                .entry_key(DataMapEntryKey::Literal),
+        ];
+        let maps = DataMaps::load(
+            &types,
+            &horizon_world::loot::PackOverlay {
+                files: &f,
+                ..horizon_world::loot::PackOverlay::NONE
+            },
+            &Fixture::default(),
+        );
+        let MapValues::Json(list_map) = &maps.maps["minecraft:item"]["mymod:tags_list"] else {
+            panic!("list map");
+        };
+        assert_eq!(list_map.get("minecraft:coal"), Some(&json!(["b", "c"])));
+        assert_eq!(list_map.get("minecraft:stick"), Some(&json!(["z"])));
+
+        let MapValues::Json(props_map) = &maps.maps["minecraft:item"]["mymod:props"] else {
+            panic!("props map");
+        };
+        assert_eq!(
+            props_map.get("minecraft:coal"),
+            Some(&json!({"b": 2, "nested": {"k1": true, "k2": true, "k3": 3}}))
+        );
+
+        assert_eq!(
+            maps.value("minecraft:item", "mymod:scores", "custom/key"),
+            Ok(Some(Tag::Int(25)))
+        );
+    }
+
+    #[test]
+    fn merged_synced_map_decodes_on_server_and_client_reporting_malformed_entry() {
+        struct TraitsMap;
+        impl mod_api::DataMap for TraitsMap {
+            type Entry = mod_api::ItemKey;
+            type Value = Vec<String>;
+            fn id(&self) -> &str {
+                "mymod:traits"
+            }
+            fn merger(&self) -> DataMapMerger {
+                DataMapMerger::ListAppend
+            }
+            fn remover(&self) -> DataMapRemover {
+                DataMapRemover::ListItems
+            }
+            fn sync(&self) -> DataMapSync {
+                DataMapSync::Optional
+            }
+            fn decode(&self, value: &Tag) -> Option<Vec<String>> {
+                let Tag::List(items) = value else {
+                    return None;
+                };
+                items
+                    .iter()
+                    .map(|item| match item {
+                        Tag::String(s) => s.to_string().ok(),
+                        _ => None,
+                    })
+                    .collect()
+            }
+        }
+
+        struct StoreHost<'a>(&'a DataMaps);
+        impl mod_api::prelude::DataMapsBackend for StoreHost<'_> {
+            fn data_map_value(
+                &self,
+                registry: &str,
+                entry: &str,
+                map: &str,
+            ) -> Result<Option<Tag>, mod_api::DataMapError> {
+                self.0.value(registry, map, entry)
+            }
+            fn data_map_entries(
+                &self,
+                registry: &str,
+                map: &str,
+            ) -> Result<Vec<(String, Tag)>, mod_api::DataMapError> {
+                self.0.entries(registry, map)
+            }
+        }
+        use mod_api::__private::game::BackendRefOf;
+        impl mod_api::Host for StoreHost<'_> {
+            fn backend(&self) -> Option<mod_api::BackendRef<'_>> {
+                Some(mod_api::BackendRef::of(self))
+            }
+        }
+        mod_api::impl_host_areas!(StoreHost<'_>);
+        impl mod_api::Backend for StoreHost<'_> {}
+        mod_api::impl_backend_areas!(StoreHost<'_>, except(data_maps));
+
+        let f = files(&[(
+            "data_maps/mymod:item/traits",
+            &[
+                json!({
+                    "values": {
+                        "minecraft:apple": ["sweet", "crisp"],
+                        "minecraft:coal": "not_a_list",
+                        "minecraft:stick": ["wood"]
+                    }
+                }),
+                json!({
+                    "values": {
+                        "minecraft:apple": ["red"],
+                        "minecraft:stick": ["fuel"]
+                    },
+                    "remove": [
+                        {"key": "minecraft:apple", "remover": ["crisp"]}
+                    ]
+                }),
+            ],
+        )]);
+        let server_maps = DataMaps::load(
+            &[mod_api::DataMapType::new("mymod:traits", "minecraft:item")
+                .merger(DataMapMerger::ListAppend)
+                .remover(DataMapRemover::ListItems)
+                .sync(DataMapSync::Optional)],
+            &horizon_world::loot::PackOverlay {
+                files: &f,
+                ..horizon_world::loot::PackOverlay::NONE
+            },
+            &Fixture::default(),
+        );
+
+        let expected = vec![
+            Ok((
+                "minecraft:apple".to_owned(),
+                vec!["sweet".to_owned(), "red".to_owned()],
+            )),
+            Err("minecraft:coal".to_owned()),
+            Ok((
+                "minecraft:stick".to_owned(),
+                vec!["wood".to_owned(), "fuel".to_owned()],
+            )),
+        ];
+        let summarize = |items: Vec<
+            Result<(String, Vec<String>), mod_api::DataMapEntryDecodeError>,
+        >| {
+            items
+                .iter()
+                .map(|item| item.clone().map_err(|error| error.entry))
+                .collect::<Vec<_>>()
+        };
+
+        // Server-side decoded walk reports malformed coal while apple and stick arrive.
+        let server_items: Vec<_> =
+            mod_api::data_map_decoded_entries(&StoreHost(&server_maps), &TraitsMap)
+                .expect("server map")
+                .collect();
+        assert_eq!(summarize(server_items), expected);
+
+        // Sync across the wire (encode -> chunk -> reassemble -> decode -> client DataMaps).
+        let snapshot = server_maps.sync_snapshot().unwrap().expect("synced snapshot");
+        let encoded = snapshot.encode().expect("encodes");
+        let mut decoded_snapshot = None;
+        let mut transfer = horizon_client::data_maps_net::Assembly::default();
+        for chunk in horizon_client::data_maps_net::chunks(&encoded).expect("chunks") {
+            if let Some(done) = transfer.push(&chunk).expect("chunk accepted") {
+                decoded_snapshot = Some(done);
+            }
+        }
+        let client_maps = DataMaps::from_synced(
+            SyncedDataMaps::decode(&decoded_snapshot.expect("synced")).unwrap(),
+        );
+        let client_items: Vec<_> =
+            mod_api::data_map_decoded_entries(&StoreHost(&client_maps), &TraitsMap)
+                .expect("client map")
+                .collect();
+        assert_eq!(summarize(client_items), expected);
     }
 }

@@ -508,6 +508,7 @@ pub struct PlayerSender {
     wire: Option<Arc<Counters>>,
     /// Registry negotiation belongs to this live connection, never a process-wide UUID cache.
     pub datapack_offer: Option<Arc<[u8]>>,
+    pub(crate) data_map_generation: Arc<std::sync::atomic::AtomicU64>,
     /// The plugin channels the client announced, in configuration and play.
     pub announced: Arc<super::announced_channels::AnnouncedChannels>,
     /// Its `horizon:levels` answer: its revision and the levels besides its own it can view.
@@ -614,6 +615,7 @@ impl PlayerSender {
             payload_transport: Transport::empty(),
             hidden_cauldron_kind: None,
             datapack_offer: None,
+            data_map_generation: Arc::default(),
             announced: Arc::default(),
             viewed_levels: Default::default(),
             menu_extra_rev: 0,
@@ -660,6 +662,7 @@ impl PlayerSender {
             ),
             wire: None,
             datapack_offer: None,
+            data_map_generation: Arc::default(),
             announced: Arc::default(),
             viewed_levels: Default::default(),
             menu_extra_rev: 0,
@@ -685,6 +688,7 @@ impl PlayerSender {
             payload_transport: Transport::empty(),
             hidden_cauldron_kind: None,
             datapack_offer: None,
+            data_map_generation: Arc::default(),
             announced: Arc::default(),
             viewed_levels: Default::default(),
             menu_extra_rev: 0,
@@ -2137,6 +2141,7 @@ struct Parts {
     info: ClientInformation,
     brand: String,
     datapack_offer: Option<Vec<u8>>,
+    data_map_generation: u64,
     channels: super::config_payloads::EngineChannels,
 }
 
@@ -2522,6 +2527,29 @@ fn configure(
             return Ok(None);
         }
     }
+    let mut data_map_generation = 0;
+    match crate::data_maps_net::server_step(brand == "horizon") {
+        crate::data_maps_net::Step::Nothing => {}
+        crate::data_maps_net::Step::Send(data) => {
+            data_map_generation = data.generation;
+            for data in crate::data_maps_net::chunks(&data.bytes)? {
+                send(
+                    c,
+                    cfg::Clientbound::CustomPayload(cfg::CustomPayload {
+                        channel: crate::data_maps_net::CHANNEL.into(),
+                        data,
+                    }),
+                )?;
+            }
+        }
+        crate::data_maps_net::Step::Refuse(text) => {
+            let reason =
+                horizon_core::nbt::Tag::String(horizon_core::nbt::JavaString::from(text.as_str()));
+            let _ = send(c, cfg::Clientbound::Disconnect(cfg::Disconnect { reason }));
+            lost(shared, &format!("{name} ({})", uuid_string(uuid)), &text);
+            return Ok(None);
+        }
+    }
     for packet in sync.registry_packets(known_pack, &shared.config.levels) {
         send(c, cfg::Clientbound::RegistryData(packet))?;
     }
@@ -2624,6 +2652,7 @@ fn configure(
         info,
         brand,
         datapack_offer,
+        data_map_generation,
     }))
 }
 
@@ -3062,6 +3091,7 @@ fn play(
         payload_transport: parts.payload_transport.clone(),
         hidden_cauldron_kind: parts.hidden_cauldron_kind,
         datapack_offer: parts.datapack_offer.map(Into::into),
+        data_map_generation: Arc::new(parts.data_map_generation.into()),
         announced: parts.channels.announced.clone().unwrap_or_default(),
         viewed_levels: parts.channels.viewed_levels.answer(),
         menu_extra_rev: parts.channels.menu_extra_rev.revision(),
@@ -6149,6 +6179,7 @@ mod outgoing_budget_tests {
             ),
             wire: None,
             datapack_offer: None,
+            data_map_generation: Arc::default(),
             announced: Arc::default(),
             viewed_levels: Default::default(),
             menu_extra_rev: 0,

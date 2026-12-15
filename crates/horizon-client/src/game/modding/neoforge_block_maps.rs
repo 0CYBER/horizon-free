@@ -21,10 +21,7 @@ fn load(
     registries: &dyn MapRegistries,
     rank: impl Fn(&str) -> u32,
 ) -> Option<Arc<BlockMaps>> {
-    let types = MAPS.map(|id| DataMapType {
-        id: id.to_owned(),
-        registry: "minecraft:block".to_owned(),
-    });
+    let types = MAPS.map(|id| DataMapType::new(id, "minecraft:block"));
     let maps = DataMaps::load(&types, overlay, registries);
     let values = |id| maps.json_values("minecraft:block", id);
     let block_maps =

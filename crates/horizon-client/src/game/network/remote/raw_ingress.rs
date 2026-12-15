@@ -281,6 +281,11 @@ impl Game<'_> {
                         remote.custom_books = true;
                     }
                 }
+                Event::DataMaps(bytes) => {
+                    if let Some(remote) = &mut self.remote {
+                        remote.initial_data_maps = Some(bytes);
+                    }
+                }
                 Event::FarTerrain(offer) => {
                     if let Some(remote) = &mut self.remote {
                         remote.far_terrain = Some(offer);
@@ -299,6 +304,9 @@ impl Game<'_> {
                     if let Some(remote) = &mut self.remote {
                         remote.viewed.clear();
                         remote.far_terrain = None;
+                        remote.initial_data_maps = None;
+                        remote.data_map_transfer = Default::default();
+                        remote.data_maps = None;
                         remote.quiet_commands = false;
                         remote.custom_books = false;
                     }

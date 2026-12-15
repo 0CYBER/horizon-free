@@ -286,9 +286,77 @@ pub struct ConfigFile {
     pub file: String,
     pub text: String,
 }
+/// How layered data map files merge values for the same entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DataMapMerger {
+    /// A newer value replaces the older value (default).
+    #[default]
+    Replace,
+    /// Append elements when both old and new values are JSON arrays; otherwise replace.
+    ListAppend,
+    /// Append elements not already present when both old and new values are JSON arrays; otherwise replace.
+    ListUnique,
+    /// Shallow-merge keys when both old and new values are JSON objects; otherwise replace.
+    ObjectMerge,
+    /// Recursively merge nested JSON objects when both old and new values are JSON objects; otherwise replace.
+    ObjectDeepMerge,
+    /// Add numeric values (exact `i64` when both fit without overflow, otherwise `f64`); otherwise replace.
+    Sum,
+    /// Keep the smaller numeric value; otherwise replace.
+    Min,
+    /// Keep the larger numeric value; otherwise replace.
+    Max,
+}
+/// How a data map file's `remove` list removes values for an entry.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DataMapRemover {
+    /// Every removal drops the whole entry (default).
+    #[default]
+    WholeEntry,
+    /// A removal with a `"remover"` array or single value drops matching items from a JSON array
+    /// entry (dropping the entry if it becomes empty); a removal without `"remover"` drops the whole entry.
+    ListItems,
+    /// A removal with a `"remover"` array of key strings or single key string drops those keys
+    /// from a JSON object entry (dropping the entry if it becomes empty); a removal without `"remover"`
+    /// drops the whole entry.
+    ObjectKeys,
+}
+/// How entry keys in a data map's JSON files are resolved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DataMapEntryKey {
+    /// Registry entry ids (defaulting missing namespace to `minecraft:`) and `#tags`, filtered
+    /// against the registry's known ids (default).
+    #[default]
+    RegistryId,
+    /// Normalized ids (`minecraft:` default namespace) and `#tags`, without rejecting ids absent
+    /// from the registry's enumerated id list.
+    UncheckedId,
+    /// Exact string keys as written in JSON, without `#tag` expansion, `minecraft:` prefixing,
+    /// or registry membership filtering.
+    Literal,
+}
+/// Whether and how the server syncs a data map to joining and reloading clients.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum DataMapSync {
+    /// Server side only; never sent to clients (default).
+    #[default]
+    ServerOnly,
+    /// Synced to Horizon clients on join and `/reload`; clients without Horizon sync may still join.
+    Optional,
+    /// Synced to Horizon clients on join and `/reload`; clients without Horizon sync are refused.
+    Required,
+}
 /// A data map type a mod registers (`RegisterDataMapTypesEvent`).
 #[derive(Clone, Debug, PartialEq, Eq)]
-// exhaustive: the game builds it with a literal; mods only read it
+#[non_exhaustive]
 #[derive(horizon_mod_api_macros::Wire)]
 pub struct DataMapType {
     /// `mod_id:name`: not in the `minecraft` namespace. Its files are
@@ -298,6 +366,47 @@ pub struct DataMapType {
     pub id: String,
     /// The registry it is for: any the game names (`minecraft:item`, `minecraft:entity_type`...).
     pub registry: String,
+    /// How layered files merge values for the same entry.
+    pub merger: DataMapMerger,
+    /// How a file's `remove` list removes values for an entry.
+    pub remover: DataMapRemover,
+    /// How entry keys in the map's JSON files are resolved.
+    pub entry_key: DataMapEntryKey,
+    /// Whether and how the server syncs this map to clients.
+    pub sync: DataMapSync,
+}
+impl DataMapType {
+    /// A server-only data map type with replace-on-conflict, whole-entry removal, and registry-id keys.
+    pub fn new(id: impl Into<String>, registry: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            registry: registry.into(),
+            merger: DataMapMerger::Replace,
+            remover: DataMapRemover::WholeEntry,
+            entry_key: DataMapEntryKey::RegistryId,
+            sync: DataMapSync::ServerOnly,
+        }
+    }
+    /// Set how layered files merge values for the same entry.
+    pub fn merger(mut self, merger: DataMapMerger) -> Self {
+        self.merger = merger;
+        self
+    }
+    /// Set how a file's `remove` list removes values for an entry.
+    pub fn remover(mut self, remover: DataMapRemover) -> Self {
+        self.remover = remover;
+        self
+    }
+    /// Set how entry keys in the map's JSON files are resolved.
+    pub fn entry_key(mut self, entry_key: DataMapEntryKey) -> Self {
+        self.entry_key = entry_key;
+        self
+    }
+    /// Set whether and how the server syncs this map to clients.
+    pub fn sync(mut self, sync: DataMapSync) -> Self {
+        self.sync = sync;
+        self
+    }
 }
 /// A mod the world was saved with that differs from the loaded mods
 /// (`ModMismatchEvent`'s `MismatchedVersionInfo`).
