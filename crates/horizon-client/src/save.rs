@@ -38,6 +38,7 @@ pub mod level_mods;
 mod respawn;
 mod section_nbt;
 mod writes;
+pub use writes::WriteFenced;
 use writes::{Outstanding, Writer};
 
 use crate::{
@@ -4492,6 +4493,14 @@ impl SaveDir {
         Err(error)
     }
     fn save_poi(&self, chunks: &[Arc<Chunk>], wait: bool) -> Result<()> {
+        self.save_poi_fenced(chunks, wait, None)
+    }
+    fn save_poi_fenced(
+        &self,
+        chunks: &[Arc<Chunk>],
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         let Some(tables) = self.tables.get() else {
             return Ok(());
         };
@@ -4519,7 +4528,7 @@ impl SaveDir {
                 )
             })
             .collect();
-        self.queue(Folder::Poi, records, wait)
+        self.queue_fenced(Folder::Poi, records, wait, fence)
     }
     /// `save` on the writer thread: returns before the files are written;
     /// loads see the chunks meanwhile.
@@ -4528,6 +4537,17 @@ impl SaveDir {
         chunks: &[Arc<Chunk>],
         registry: &'static BlockRegistry,
         biomes: &Arc<Biomes>,
+    ) -> Result<usize> {
+        self.save_later_fenced(chunks, registry, biomes, None)
+    }
+    /// `save_later` gated by an optional region-abandonment fence checked atomically right before
+    /// registering pending records.
+    pub fn save_later_fenced(
+        &self,
+        chunks: &[Arc<Chunk>],
+        registry: &'static BlockRegistry,
+        biomes: &Arc<Biomes>,
+        fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<usize> {
         let encoding = self.encoding_for_save_later(chunks, registry, biomes)?;
         let records = chunks
@@ -4540,13 +4560,13 @@ impl SaveDir {
                 )
             })
             .collect();
-        self.queue(Folder::Region, records, false)?;
-        self.save_poi(chunks, false)?;
+        self.queue_fenced(Folder::Region, records, false, fence)?;
+        self.save_poi_fenced(chunks, false, fence)?;
         Ok(chunks.len())
     }
     /// Write the entity chunks (`EntityStorage`): an empty list deletes it.
     pub fn save_entities(&self, chunks: Vec<((i32, i32), Vec<Tag>)>) -> Result<()> {
-        self.write_entities(chunks, true)
+        self.write_entities(chunks, true, None)
     }
     /// Erase the saved chunks `chunks` from the region, entity and point-of-interest files, on the
     /// writer thread: returns before the files change, and loads see the chunks gone meanwhile (the
@@ -4666,9 +4686,23 @@ impl SaveDir {
     }
     /// `save_entities` on the writer thread.
     pub fn save_entities_later(&self, chunks: Vec<((i32, i32), Vec<Tag>)>) -> Result<()> {
-        self.write_entities(chunks, false)
+        self.write_entities(chunks, false, None)
     }
-    fn write_entities(&self, chunks: Vec<((i32, i32), Vec<Tag>)>, wait: bool) -> Result<()> {
+    /// `save_entities` / `save_entities_later` gated by an optional region-abandonment fence.
+    pub fn save_entities_fenced(
+        &self,
+        chunks: Vec<((i32, i32), Vec<Tag>)>,
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        self.write_entities(chunks, wait, fence)
+    }
+    fn write_entities(
+        &self,
+        chunks: Vec<((i32, i32), Vec<Tag>)>,
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         // A chunk whose entity read failed keeps its stored record: writing
         // its list here (empty, since nothing was read) would delete the very
         // record that could not be read. Healthy chunks in the same batch
@@ -4694,9 +4728,9 @@ impl SaveDir {
                 })
                 .collect()
         };
-        // The lock is released here: `write_records` waits for the disk when
+        // The lock is released here: `write_records_fenced` waits for the disk when
         // `wait`, and chunk loaders reading entities must not stall behind it.
-        self.write_records("entities", records, wait)
+        self.write_records_fenced("entities", records, wait, fence)
     }
 }
 

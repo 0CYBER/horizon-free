@@ -1264,10 +1264,13 @@ the edge keeps that approximate light: a known limitation, by design.
 **Saves and stops.** The autosave and `save-all` bring no region home: the server thread writes what no region holds
 and the level's own files (`level.dat`, the border, forced chunks, maps, scores), and each region writes its own
 chunks, entities, players' files and raids on its thread at the end of its next tick, through each region file's
-lock. A save that fails is logged (`the autosave failed`) and tried again; it never stops the server. `stop` brings
-no region home either: each region stops between two ticks, its players leave, are saved and sent away there, and
-it writes its own part with its chunks on disk, while the server thread does the same for what it holds. A save that writes none of the entities in
-memory logs `regions: save lost entities`: please report it.
+lock. Periodic autosaves return immediately while the regions finish in the background; `save-all` and `save-all flush`
+wait (bounded by `HORIZON_REGION_WATCHDOG_MS`, logging a warning naming any region that timed out) until every active
+resident region has finished writing and flushing that save round, so backups taken once the command succeeds see every
+region's state on disk. A save that fails is logged (`the autosave failed`) and tried again; it never stops the server.
+`stop` brings no region home either: each region stops between two ticks, its players leave, are saved and sent away
+there, and it writes its own part with its chunks on disk, while the server thread does the same for what it holds. A
+save that drops any expected entities logs `regions: save lost entities` with per-entity diagnostics: please report it.
 
 **Native mods** are called on the region that owns the player or chunk a hook is about: a player's packets,
 commands, menus, Input and Sneak events and payloads, their region's block and entity hooks, and `level_tick_pre`

@@ -3,6 +3,19 @@ use super::*;
 
 mod saved_portals;
 
+/// Returned when a fenced region save is rejected because the region was abandoned before its
+/// writes were registered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WriteFenced;
+
+impl std::fmt::Display for WriteFenced {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("region write fenced: region was abandoned")
+    }
+}
+
+impl std::error::Error for WriteFenced {}
+
 /// The background thread that encodes chunks and writes them into the region files, in
 /// submission order.
 pub(super) struct Writer {
@@ -53,11 +66,20 @@ impl SaveDir {
         records: Vec<((i32, i32), Option<NamedTag>)>,
         wait: bool,
     ) -> Result<()> {
+        self.write_records_fenced(folder, records, wait, None)
+    }
+    pub(super) fn write_records_fenced(
+        &self,
+        folder: &str,
+        records: Vec<((i32, i32), Option<NamedTag>)>,
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         let records = records
             .into_iter()
             .map(|(k, t)| (k, t.map_or(Record::Delete, |t| Record::Tag(Arc::new(t)))))
             .collect();
-        self.queue(Folder::of(folder), records, wait)
+        self.queue_fenced(Folder::of(folder), records, wait, fence)
     }
     pub(super) fn queue(
         &self,
@@ -65,23 +87,50 @@ impl SaveDir {
         records: Vec<((i32, i32), Record)>,
         wait: bool,
     ) -> Result<()> {
+        self.queue_fenced(folder, records, wait, None)
+    }
+    pub(super) fn queue_fenced(
+        &self,
+        folder: Folder,
+        records: Vec<((i32, i32), Record)>,
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         self.check_storage()?;
+        if fence.is_some_and(|abandoned| abandoned.load(Ordering::Acquire)) {
+            return Err(WriteFenced.into());
+        }
         if !records.is_empty() {
-            self.submit(self.register(folder, records)?)?;
+            self.submit(self.register_fenced(folder, records, fence)?)?;
         }
         if wait {
+            if fence.is_some_and(|abandoned| abandoned.load(Ordering::Acquire)) {
+                return Err(WriteFenced.into());
+            }
             self.flush()?;
         }
         Ok(())
     }
+    #[cfg(test)]
     pub(super) fn register(
         &self,
         folder: Folder,
         records: Vec<((i32, i32), Record)>,
     ) -> Result<WriteBatch> {
+        self.register_fenced(folder, records, None)
+    }
+    pub(super) fn register_fenced(
+        &self,
+        folder: Folder,
+        records: Vec<((i32, i32), Record)>,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<WriteBatch> {
         let mut batch = Vec::with_capacity(records.len());
         {
             let mut pending = self.pending.lock().map_err(|_| "pending writes poisoned")?;
+            if fence.is_some_and(|abandoned| abandoned.load(Ordering::Acquire)) {
+                return Err(WriteFenced.into());
+            }
             // Registering the snapshot and updating its status must be atomic.
             // A neighbouring streamer can still hold a proto from before this
             // column finished, even after the writer removed the pending entry.

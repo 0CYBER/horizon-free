@@ -437,7 +437,13 @@ impl Game<'_> {
     /// A region's own save of what it owns of the level's data: its raids (into `raids.dat`, with every other
     /// game's) and the End's fight when it holds it.
     pub(super) fn save_region_level_data(&mut self) {
+        if self.region_abandoned() {
+            return;
+        }
         self.save_raids();
+        if self.region_abandoned() {
+            return;
+        }
         self.save_fight();
     }
 }

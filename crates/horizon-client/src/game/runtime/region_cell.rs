@@ -24,7 +24,7 @@ use super::Game;
 use super::region_tasks::Work;
 use super::regions::Report;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -75,6 +75,9 @@ pub(super) struct RegionCell {
     wake: Condvar,
     /// The watchdog let the region go: whatever its game still does is never saved (`Game::region_abandoned`).
     pub(super) abandoned: Arc<AtomicBool>,
+    /// The last save round this region completed (`Game::regions.saves.saved`), readable lock-free
+    /// while `save-all flush` waits for resident regions.
+    pub(super) saved: AtomicU64,
 }
 
 #[derive(Default)]
@@ -92,6 +95,8 @@ pub(super) struct CellState {
     thread: bool,
     /// Why its last tick failed: it ticks no more.
     failed: Option<String>,
+    /// The latest save round that failed to save (cleared when a save succeeds).
+    save_failed: Option<(u64, String)>,
     /// What its ticks found since the server's thread last read it.
     pub(super) report: Report,
     /// Work the server's thread left for its next tick, oldest first.
@@ -116,6 +121,19 @@ pub(super) enum Watch {
     Failed(String, Option<Box<Game<'static>>>),
     /// It has been in one tick for this long, past the limit.
     Hung(Duration),
+}
+
+/// Outcome of polling a `RegionCell` while waiting for a durable save round (`save-all flush`).
+pub(super) enum SaveWait {
+    /// Reached or passed the requested save round.
+    Done(u64),
+    /// Failed, retired, abandoned, or has no running thread: will not save further.
+    Gone,
+    /// Save attempt for at least the requested round returned an error (will not be retried in a
+    /// tight wait loop).
+    Failed(String),
+    /// Still active and has not yet finished the requested round (reports last completed round).
+    Pending(u64),
 }
 
 impl RegionCell {
@@ -202,6 +220,8 @@ impl RegionCell {
     ) -> std::result::Result<(), Box<Game<'static>>> {
         let start = {
             let mut st = self.lock();
+            self.saved.store(game.regions.saves.saved, Ordering::Release);
+            st.save_failed = game.regions.saves.last_save_error.clone();
             st.game = Some(game);
             st.wanted = false;
             !std::mem::replace(&mut st.thread, true)
@@ -218,10 +238,115 @@ impl RegionCell {
         Ok(())
     }
 
+    /// Checks a region cell's progress towards `target_round` during a durable `save-all flush`.
+    /// If the region is parked waiting for the server thread (`wanted == true`), runs its inbox
+    /// and due save directly (guarded by `catch_unwind` so a panicking region task cannot crash
+    /// the server thread) so `save-all flush` never stalls on a parked region.
+    pub(super) fn try_parked_save(&self, save: (u64, u64), target_round: u64) -> SaveWait {
+        let mut st = self.lock();
+        let saved = self.saved.load(Ordering::Acquire);
+        if saved >= target_round {
+            return SaveWait::Done(saved);
+        }
+        if self.abandoned.load(Ordering::Acquire) || st.failed.is_some() || st.retired || !st.thread
+        {
+            return SaveWait::Gone;
+        }
+        if let Some((round, err)) = &st.save_failed
+            && *round >= target_round
+        {
+            return SaveWait::Failed(err.clone());
+        }
+        if st.wanted
+            && let Some(mut w) = st.game.take()
+        {
+            let work = std::mem::take(&mut st.inbox);
+            drop(st);
+            let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+            let scope = w.regions.pass_owner.scope();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                for job in work {
+                    job(&mut w);
+                }
+                w.take_save_ask(save);
+                w.try_save_region_if_due()
+            }));
+            drop(scope);
+            match outcome {
+                Ok(step) => {
+                    let now_saved = w.regions.saves.saved;
+                    self.saved.store(now_saved, Ordering::Release);
+                    let mut st = self.lock();
+                    st.save_failed = w.regions.saves.last_save_error.clone();
+                    st.game = Some(w);
+                    drop(st);
+                    self.wake.notify_all();
+                    return match step {
+                        super::region_saves::RegionSaveStep::Abandoned => SaveWait::Gone,
+                        super::region_saves::RegionSaveStep::Failed(err) => SaveWait::Failed(err),
+                        super::region_saves::RegionSaveStep::Ok => {
+                            if now_saved >= target_round {
+                                SaveWait::Done(now_saved)
+                            } else {
+                                SaveWait::Pending(now_saved)
+                            }
+                        }
+                    };
+                }
+                Err(_) => {
+                    let mut st = self.lock();
+                    st.failed = Some("a parked region task panicked during save-all flush".to_owned());
+                    st.game = Some(w);
+                    drop(st);
+                    self.wake.notify_all();
+                    return SaveWait::Gone;
+                }
+            }
+        }
+        SaveWait::Pending(saved)
+    }
+
+    /// Waits up to `timeout` for this region to advance its completed save round to at least
+    /// `target_round` (or fail / retire / be abandoned).
+    pub(super) fn wait_for_save(&self, target_round: u64, timeout: Duration) {
+        let st = self.lock();
+        if self.saved.load(Ordering::Acquire) >= target_round
+            || self.abandoned.load(Ordering::Acquire)
+            || st.failed.is_some()
+            || st.save_failed.as_ref().is_some_and(|(r, _)| *r >= target_round)
+            || st.retired
+            || !st.thread
+        {
+            return;
+        }
+        let _ = self
+            .wake
+            .wait_timeout(st, timeout)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+    }
+
     /// The server's thread let the region go: its thread ends after the tick it is in, if any.
     pub(super) fn retire(&self) {
         self.lock().retired = true;
         self.wake.notify_all();
+    }
+
+    /// Records a failure reason on this cell (e.g. a caught panic during a server-driven parked
+    /// save) and wakes any waiters.
+    pub(super) fn mark_failed(&self, reason: String) {
+        self.lock().failed = Some(reason);
+        self.wake.notify_all();
+    }
+
+    /// Parks `game` inside this cell as a wanted, running region without spawning a worker thread.
+    #[cfg(test)]
+    pub(super) fn park_for_test(&self, game: Box<Game<'static>>) {
+        let mut st = self.lock();
+        st.game = Some(game);
+        st.wanted = true;
+        st.thread = true;
+        st.failed = None;
+        st.save_failed = None;
     }
 
     /// The watchdog's look at the region.
@@ -372,7 +497,7 @@ impl RegionCell {
             });
             let parks = report.wants.is_some();
             st.report.absorb(report);
-            if self.abandoned.load(Ordering::Relaxed) {
+            if self.abandoned.load(Ordering::Acquire) {
                 // Let go while it ticked: nothing of what it holds is saved or kept, and a section it claimed after
                 // the watchdog freed its own is free again.
                 if let Some(link) = w.regions.link.as_ref() {
@@ -380,8 +505,12 @@ impl RegionCell {
                 }
                 std::mem::forget(w);
                 st.thread = false;
+                drop(st);
+                self.wake.notify_all();
                 return;
             }
+            self.saved.store(w.regions.saves.saved, Ordering::Release);
+            st.save_failed = w.regions.saves.last_save_error.clone();
             if let Err(e) = result {
                 st.failed = Some(e);
             }
@@ -410,6 +539,6 @@ impl Game<'_> {
         self.regions
             .abandoned
             .as_ref()
-            .is_some_and(|a| a.load(Ordering::Relaxed))
+            .is_some_and(|a| a.load(Ordering::Acquire))
     }
 }

@@ -1905,6 +1905,113 @@ fn an_autosave_brings_no_region_home_and_each_region_writes_its_own_chunks_and_e
     });
 }
 
+/// B4: `save-all flush` (`save_game_with(true)`) waits boundedly until every resident region has
+/// finished writing and flushing that save round, so backups taken immediately upon return see
+/// every region's chunks and entities on disk; a hung region does not stall past the watchdog
+/// bound.
+#[test]
+#[ignore = "daily"]
+fn save_all_flush_waits_for_resident_regions_to_finish_round() {
+    on_server_stack(|| {
+        let mut resources = None;
+        let (mut game, port) = serve_by_regions(&mut resources, "region-save-all-flush", 2);
+        let alpha = join_bot(&mut game, port, "Alpha");
+        let bravo = join_bot(&mut game, port, "Bravo");
+        until(&mut game, "the bots in the world", 120, |g| {
+            find(g, "Alpha").is_some()
+                && find(g, "Bravo").is_some()
+                && alpha.position().is_some()
+                && bravo.position().is_some()
+        });
+        let y = find(&mut game, "Alpha").unwrap().position[1];
+        let yi = y.floor() as i32;
+        game.teleport_to(
+            Target::Guest(guest_conn(&game, "Bravo")),
+            [640.5, y, 0.5],
+            None,
+            true,
+            false,
+        );
+        until(&mut game, "two regions of the Overworld", 240, |g| {
+            regions_of(g, Dim::Overworld) == 2
+                && region_of_player(g, "Alpha").is_some()
+                && region_of_player(g, "Bravo").is_some()
+                && region_of_player(g, "Alpha") != region_of_player(g, "Bravo")
+        });
+        let (bx, bz) = (642, 2);
+        let (cx, cz) = (bx >> 4, bz >> 4);
+        until(&mut game, "Bravo's chunk loaded", 120, |g| {
+            in_region(g, "Bravo", |w| w.world.chunks.contains_key(&(cx, cz))) == Some(true)
+        });
+        let made = in_region(&mut game, "Bravo", |w| {
+            [
+                format!("setblock {bx} {yi} {bz} minecraft:gold_block"),
+                format!(
+                    "summon minecraft:armor_stand {bx} {} {bz} {{CustomName:\"flush_keep\",NoGravity:1b}}",
+                    yi + 1
+                ),
+            ]
+            .map(|line| w.native_run_command_with_output(&line))
+        })
+        .expect("Bravo's region");
+        assert!(made.iter().all(|r| r.success), "setup in Bravo: {made:?}");
+
+        // `save-all flush` returns only AFTER every resident region finishes writing and flushing
+        // round 1 — no extra polling ticks or `save.flush()` required.
+        game.save_game().expect("save-all flush");
+        for name in ["Alpha", "Bravo"] {
+            let saved = in_region(&mut game, name, |w| {
+                (w.regions.saves.saved, w.regions.saves.due)
+            })
+            .unwrap();
+            assert!(
+                saved.0 >= 1 && saved.1.is_none(),
+                "{name}'s region must already have completed round 1 on return from save-all flush: {saved:?}"
+            );
+        }
+        let reopened = horizon_client::save::SaveDir::new(
+            game.save.root.clone(),
+            horizon_client::save::LevelShape::OVERWORLD,
+        );
+        let stands: Vec<String> = reopened
+            .load_entities(cx, cz)
+            .iter()
+            .map(|t| readable(&format!("{t:?}")))
+            .filter(|t| t.contains("minecraft:armor_stand"))
+            .collect();
+        assert!(
+            stands.iter().any(|t| t.contains("flush_keep")),
+            "Bravo's armor stand must already be on disk when save-all flush returns: {stands:?}"
+        );
+        let chunk = reopened
+            .raw_chunk(cx, cz)
+            .expect("Bravo's chunk must already be on disk when save-all flush returns");
+        assert!(
+            readable(&format!("{chunk:?}")).contains("minecraft:gold_block"),
+            "Bravo's gold block must already be on disk when save-all flush returns"
+        );
+
+        // Bounded wait: a hung region does not block `save-all flush` past `hang_limit()`.
+        let release = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let bravo_cell = cell_of(&mut game, "Bravo");
+        bravo_cell.lock().fault =
+            Some(super::region_cell::Fault::Block(std::sync::Arc::clone(&release)));
+        let began = std::time::Instant::now();
+        super::region_cell::HANG_LIMIT.with(|limit| {
+            limit.set(Some(std::time::Duration::from_millis(150)));
+        });
+        let res = game.save_game();
+        super::region_cell::HANG_LIMIT.with(|limit| limit.set(None));
+        release.store(true, std::sync::atomic::Ordering::Relaxed);
+        assert!(res.is_ok(), "save-all flush succeeds even if a region times out");
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(5),
+            "save-all flush wait must be bounded: took {:?}",
+            began.elapsed()
+        );
+    });
+}
+
 /// Two players walk together until their regions merge, and apart until the region splits again, with a block and
 /// a named armor stand on the moving player's ground; then the server stops and the world opens again. Nothing is
 /// lost or doubled: the block is in its chunk, there is one stand, and both players come back where they stood.

@@ -1,0 +1,8 @@
+# Region entity-save durability, reconciliation, terminal limbo writes, save-all flush wait, and watchdog fencing.
+horizon-client game::region_entities_tests::entity_save_reconciliation_ignores_lent_regions_and_flags_partial_loss lib daily resources
+horizon-client game::region_entities_tests::held_parcel_survives_stop_region_landing_and_spent_reuse lib daily resources
+horizon-client game::region_entities_tests::let_region_go_rescues_held_parcels_and_fence_blocks_abandoned_writes lib daily resources
+horizon-client game::region_entities_tests::limbo_entity_in_unheld_chunk_survives_terminal_save_without_clobbering_live_lent_chunk lib daily resources
+horizon-client game::region_entities_tests::non_shutdown_save_all_does_not_write_limbo_entity_while_stop_region_does lib daily resources
+horizon-client game::region_entities_tests::save_all_flush_handles_parked_panic_and_save_failure_without_spinning lib daily resources
+horizon-client game::region_teleport_tests::save_all_flush_waits_for_resident_regions_to_finish_round lib daily resources

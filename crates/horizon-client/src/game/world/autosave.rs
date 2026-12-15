@@ -191,6 +191,10 @@ impl Game<'_> {
     /// generated chunk is saved, hundreds at a time, encoded and written on
     /// the region writer meanwhile.
     pub(super) fn save_game_with(&mut self, wait: bool) -> Result<()> {
+        self.save_game_inner(wait, false)
+    }
+
+    fn save_game_inner(&mut self, wait: bool, terminal_shutdown: bool) -> Result<()> {
         if self.remote.is_some() {
             return Ok(());
         }
@@ -205,10 +209,24 @@ impl Game<'_> {
         // The chunk bytes are written first, as vanilla does. Keep their ledger seals pending
         // until save_game_metadata has durably written the matching player files, so a crash in
         // between cannot make an older player file look authoritative without an alert.
-        self.save_level_pass(wait, wait, false)?;
-        self.save_parked_levels(wait, false)?;
+        self.save_level_pass_inner(wait, wait, false, false, terminal_shutdown)?;
+        self.save_parked_levels_inner(wait, false, false, terminal_shutdown)?;
+        // Only after all server-side level writes succeed, advance the save round once and post
+        // it to every active resident region so regions can save in parallel with metadata/players.
+        let region_round = if self.has_active_resident_regions() {
+            let round = self.ask_regions_to_save(wait);
+            self.dispatch_region_save_ask(false);
+            Some(round)
+        } else {
+            None
+        };
         self.save_game_metadata()?;
         let players_finished = self.finish_player_autosaves(wait)?;
+        if wait
+            && let Some(round) = region_round
+        {
+            self.wait_for_region_saves(round);
+        }
         if players_finished {
             let pending = std::mem::take(&mut self.pending_provenance_saves);
             self.publish_provenance_census(
@@ -230,10 +248,24 @@ impl Game<'_> {
     }
 
     pub(super) fn save_game_if_storage_healthy(&mut self, wait: bool) -> Result<bool> {
+        self.save_game_if_storage_healthy_inner(wait, false)
+    }
+
+    /// Final shutdown save (`finish_server_save`, `save_for_exit`): enables `terminal_shutdown`
+    /// so held parcels and unheld limbo entities are flushed before the world leaves memory.
+    pub(super) fn save_game_for_shutdown_if_storage_healthy(&mut self) -> Result<bool> {
+        self.save_game_if_storage_healthy_inner(true, true)
+    }
+
+    fn save_game_if_storage_healthy_inner(
+        &mut self,
+        wait: bool,
+        terminal_shutdown: bool,
+    ) -> Result<bool> {
         if self.save.storage_failure().is_some() {
             return Ok(false);
         }
-        match self.save_game_with(wait) {
+        match self.save_game_inner(wait, terminal_shutdown) {
             Err(error) if error.is::<horizon_client::save::StorageFailed>() => Ok(false),
             result => result.map(|()| true),
         }

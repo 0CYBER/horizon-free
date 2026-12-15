@@ -170,6 +170,9 @@ pub(super) struct Arrival {
 #[derive(Default)]
 pub(super) struct Tasks {
     regions: Mutex<FxHashMap<RegionId, VecDeque<Task>>>,
+    /// Crossing entity parcels queued for each region (oldest first), kept separate from opaque
+    /// task closures so terminal stops, spent checks, and watchdog recovery can drain them safely.
+    parcels: Mutex<FxHashMap<RegionId, Vec<super::region_entities::Parcel>>>,
     entities: Mutex<FxHashMap<u128, VecDeque<Task>>>,
     /// Players handed off by a region's task, for the server thread to deliver at a tick boundary.
     handoffs: Mutex<Vec<HandOff>>,
@@ -262,11 +265,33 @@ impl Tasks {
         out
     }
 
+    /// Queues an entity crossing parcel for `region`.
+    pub(super) fn parcel(&self, region: RegionId, parcel: super::region_entities::Parcel) {
+        lock(&self.parcels).entry(region).or_default().push(parcel);
+    }
+
+    /// Takes every crossing parcel queued for `region`, oldest first.
+    pub(super) fn take_parcels(&self, region: RegionId) -> Vec<super::region_entities::Parcel> {
+        lock(&self.parcels).remove(&region).unwrap_or_default()
+    }
+
+    /// Whether `region` has any crossing parcel waiting in its queue.
+    pub(super) fn has_parcels(&self, region: RegionId) -> bool {
+        lock(&self.parcels)
+            .get(&region)
+            .is_some_and(|q| !q.is_empty())
+    }
+
     /// The tasks of `from`, now `to`'s: the region merged into it.
     pub(super) fn merge_region(&self, from: RegionId, to: RegionId) {
         let mut regions = lock(&self.regions);
         if let Some(mut queue) = regions.remove(&from) {
             regions.entry(to).or_default().append(&mut queue);
+        }
+        drop(regions);
+        let mut parcels = lock(&self.parcels);
+        if let Some(mut queue) = parcels.remove(&from) {
+            parcels.entry(to).or_default().append(&mut queue);
         }
     }
 
@@ -526,6 +551,9 @@ impl Game<'_> {
         self.regions.routed_away = false;
         for task in tasks.take_region(id) {
             (task.run)(self);
+        }
+        for parcel in tasks.take_parcels(id) {
+            self.adopt_parcel(parcel);
         }
         if tasks.has_entity_tasks() {
             for task in tasks.take_entities(|uuid| self.holds_entity(uuid)) {

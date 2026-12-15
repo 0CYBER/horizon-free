@@ -11,7 +11,7 @@ use horizon_core::fast_hash::{FxHashMap, FxHashSet};
 
 pub(in crate::game) struct SaveIndex {
     /// The lengths of the lists this was built from: a list that changed since makes the index unusable.
-    lens: [usize; 5],
+    lens: [usize; 6],
     /// The first index in `mobs` of each mob id.
     mob_first: FxHashMap<u32, usize>,
     /// Mob ids a mob not removed has.
@@ -28,6 +28,8 @@ pub(in crate::game) struct SaveIndex {
     slot_vehicles: FxHashMap<u32, Vec<u32>>,
     /// The ids with each UUID.
     by_uuid: FxHashMap<[i32; 4], Vec<u32>>,
+    /// General entity ids whose save policy is not `GeneralSavePolicy::Save`.
+    no_save_general: FxHashSet<u32>,
 }
 
 impl SaveIndex {
@@ -42,6 +44,7 @@ impl SaveIndex {
             riders_by_mount: FxHashMap::default(),
             slot_vehicles: FxHashMap::default(),
             by_uuid: FxHashMap::default(),
+            no_save_general: FxHashSet::default(),
         };
         for (i, mob) in game.mobs.iter().enumerate() {
             index.mob_first.entry(mob.id).or_insert(i);
@@ -94,6 +97,12 @@ impl SaveIndex {
         for (&id, &uuid) in game.persist.uuids.iter() {
             index.by_uuid.entry(uuid).or_default().push(id);
         }
+        let catalog = crate::game::general::general_type_catalog();
+        for row in &game.resident_entities.general.rows {
+            if catalog.save_policy(row.type_slot) != mod_api::GeneralSavePolicy::Save {
+                index.no_save_general.insert(row.id);
+            }
+        }
         index
     }
 
@@ -140,6 +149,11 @@ impl SaveIndex {
         self.slot_vehicles.get(&rider).map_or(&[], Vec::as_slice)
     }
 
+    /// Whether `id` is a general entity row whose save policy is not `GeneralSavePolicy::Save`.
+    pub(in crate::game) fn is_no_save_general(&self, id: u32) -> bool {
+        self.no_save_general.contains(&id)
+    }
+
     /// The one id with `uuid` that still has it, or `None` when the index cannot tell (a UUID given out since,
     /// or held by more than one id): the walk decides then.
     pub(in crate::game) fn only_with_uuid(&self, game: &Game<'_>, uuid: [i32; 4]) -> Option<u32> {
@@ -150,13 +164,14 @@ impl SaveIndex {
     }
 }
 
-fn lens(game: &Game<'_>) -> [usize; 5] {
+fn lens(game: &Game<'_>) -> [usize; 6] {
     [
         game.mobs.len(),
         game.boats.len(),
         game.carts.len(),
         game.persist.off_level.len(),
         game.persist.passenger_slots.len(),
+        game.resident_entities.general.rows.len(),
     ]
 }
 

@@ -144,6 +144,48 @@ impl Crossing {
         self.trips.append(&mut other.trips);
         other.arrivals_stuck = 0;
     }
+
+    /// Whether any crossing parcel is held or waiting in this game.
+    pub(super) fn has_parcels(&self) -> bool {
+        !self.held.is_empty() || !self.waiting.is_empty()
+    }
+
+    /// Drains every held and waiting parcel (for watchdog rescue before forgetting a region game).
+    pub(super) fn drain_parcels(&mut self) -> Vec<Parcel> {
+        let mut out = std::mem::take(&mut self.held);
+        out.append(&mut self.waiting);
+        out
+    }
+
+    /// Entities currently held in `held` parcels for `dim`.
+    pub(super) fn held_entities_in_dim(&self, dim: Dim) -> usize {
+        self.held
+            .iter()
+            .filter(|p| p.dim.is_none_or(|d| d == dim))
+            .map(Parcel::len)
+            .sum()
+    }
+
+    /// Entities currently waiting in `waiting` parcels for `dim`.
+    pub(super) fn waiting_entities_in_dim(&self, dim: Dim) -> usize {
+        self.waiting
+            .iter()
+            .filter(|p| p.dim.is_none_or(|d| d == dim))
+            .map(Parcel::len)
+            .sum()
+    }
+
+    /// Bounded human-readable sample entries for parcels still in `held` / `waiting` for `dim`.
+    pub(super) fn parcel_samples_in_dim(&self, dim: Dim, out: &mut Vec<String>, limit: usize) {
+        for (label, list) in [("held-parcel", &self.held), ("waiting-parcel", &self.waiting)] {
+            for p in list.iter().filter(|p| p.dim.is_none_or(|d| d == dim)) {
+                p.push_samples(label, out, limit);
+                if out.len() >= limit {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 impl Crossing {
@@ -194,6 +236,116 @@ impl Parcel {
         ids.extend(self.ominous_spawners.iter().map(|o| o.id));
         ids.extend(self.tnts.iter().map(|t| t.id));
         ids
+    }
+
+    /// Appends up to `limit` total diagnostic strings describing entities inside this parcel.
+    fn push_samples(&self, label: &str, out: &mut Vec<String>, limit: usize) {
+        let mut push = |kind: &str, id: u32, x: f64, y: f64, z: f64| {
+            if out.len() < limit {
+                let cx = (x.floor() as i32) >> 4;
+                let cz = (z.floor() as i32) >> 4;
+                out.push(format!(
+                    "{label}:{kind} #{id} at ({x:.1},{y:.1},{z:.1}) chunk=({cx},{cz}) saved_round={}",
+                    self.saved
+                ));
+            }
+        };
+        for m in &self.mobs {
+            push(&m.kind.id, m.id, m.position.x, m.position.y, m.position.z);
+        }
+        for d in &self.dropped {
+            push("minecraft:item", d.id, d.position.x, d.position.y, d.position.z);
+        }
+        for o in &self.orbs {
+            push(
+                "minecraft:experience_orb",
+                o.id,
+                o.position.x,
+                o.position.y,
+                o.position.z,
+            );
+        }
+        for p in &self.projectiles {
+            push(p.kind.id(), p.id, p.position.x, p.position.y, p.position.z);
+        }
+        for f in &self.falling {
+            push(
+                "minecraft:falling_block",
+                f.id,
+                f.position.x,
+                f.position.y,
+                f.position.z,
+            );
+        }
+        for s in &self.armor_stands {
+            push(
+                "minecraft:armor_stand",
+                s.id,
+                s.position.x,
+                s.position.y,
+                s.position.z,
+            );
+        }
+        for c in &self.cushions {
+            push("cushion", c.id, c.position.x, c.position.y, c.position.z);
+        }
+        for o in &self.others {
+            push(&o.kind, o.id, o.position.x, o.position.y, o.position.z);
+        }
+        for b in &self.boats {
+            push("boat", b.id, b.position.x, b.position.y, b.position.z);
+        }
+        for c in &self.carts {
+            push("minecart", c.id, c.position.x, c.position.y, c.position.z);
+        }
+        for c in &self.crystals {
+            push(
+                "minecraft:end_crystal",
+                c.id,
+                c.position.x,
+                c.position.y,
+                c.position.z,
+            );
+        }
+        for b in &self.breath_clouds {
+            push(
+                "minecraft:area_effect_cloud",
+                b.id,
+                b.at[0],
+                b.at[1],
+                b.at[2],
+            );
+        }
+        for t in &self.tridents {
+            push(
+                "minecraft:trident",
+                t.id,
+                t.position.x,
+                t.position.y,
+                t.position.z,
+            );
+        }
+        for r in &self.rockets {
+            push(
+                "minecraft:firework_rocket",
+                r.id,
+                r.position.x,
+                r.position.y,
+                r.position.z,
+            );
+        }
+        for o in &self.ominous_spawners {
+            push(
+                "minecraft:ominous_item_spawner",
+                o.id,
+                o.position[0],
+                o.position[1],
+                o.position[2],
+            );
+        }
+        for t in &self.tnts {
+            push("minecraft:tnt", t.id, t.position.x, t.position.y, t.position.z);
+        }
     }
 }
 
@@ -632,6 +784,14 @@ impl Game<'_> {
         if parcel.saved < written {
             self.regions.saves.resave = true;
         }
+        self.adopt_parcel_now(parcel);
+    }
+
+    /// Unconditionally installs `parcel`'s entities, memory, and far references into this game's
+    /// live lists (bypassing save-round gating). Used by normal adoption after round checks and by
+    /// terminal writes (`stop_region`, landing) so no crossed entity is left stranded outside the
+    /// entity lists when writing to disk.
+    fn adopt_parcel_now(&mut self, parcel: Parcel) {
         let n = parcel.len() as u64;
         let Parcel {
             mobs,
@@ -753,6 +913,70 @@ impl Game<'_> {
         self.write_crossed_entities();
     }
 
+    /// Force-adopts every queued, held, and waiting parcel for the level in place into this game's
+    /// live entity lists regardless of save round, so terminal shutdown writes (`stop_region`,
+    /// idle/parked level close, server exit) write every crossed entity to disk. Parcels for other
+    /// dimensions remain in `waiting` / `held` until those levels save.
+    pub(super) fn adopt_parcels_for_terminal_write(&mut self) {
+        self.adopt_parcels_unconditionally(false);
+    }
+
+    /// Adopts every queued, held, and waiting parcel for the level in place when a region lands
+    /// back onto the server game (`take_region_back`, `land_resident_set`, `end_spent_region`).
+    /// Preserves crash-safety `resave = true` whenever an adopted parcel carries `parcel.saved <
+    /// written` (matching [`Game::adopt_parcel`]) so entities the sender saved without are written
+    /// promptly on the next tick instead of waiting until the next autosave.
+    pub(super) fn adopt_parcels_for_landing(&mut self) {
+        self.adopt_parcels_unconditionally(true);
+    }
+
+    fn adopt_parcels_unconditionally(&mut self, mark_resave: bool) {
+        let dim = self.dim;
+        let written = self.save_round_written();
+        let id = self
+            .regions
+            .link
+            .as_ref()
+            .map_or(super::region_tasks::SERVER, |l| l.id);
+        let tasks = std::sync::Arc::clone(&self.regions.tasks);
+        for parcel in tasks.take_parcels(id) {
+            if parcel.dim.is_none_or(|d| d == dim) {
+                if mark_resave && parcel.saved < written {
+                    self.regions.saves.resave = true;
+                }
+                self.adopt_parcel_now(parcel);
+            } else {
+                self.regions.crossing.waiting.push(parcel);
+            }
+        }
+        if !self.regions.crossing.held.is_empty() {
+            let (now, later): (Vec<Parcel>, Vec<Parcel>) =
+                std::mem::take(&mut self.regions.crossing.held)
+                    .into_iter()
+                    .partition(|p| p.dim.is_none_or(|d| d == dim));
+            self.regions.crossing.held = later;
+            for parcel in now {
+                if mark_resave && parcel.saved < written {
+                    self.regions.saves.resave = true;
+                }
+                self.adopt_parcel_now(parcel);
+            }
+        }
+        if !self.regions.crossing.waiting.is_empty() {
+            let (now, later): (Vec<Parcel>, Vec<Parcel>) =
+                std::mem::take(&mut self.regions.crossing.waiting)
+                    .into_iter()
+                    .partition(|p| p.dim.is_none_or(|d| d == dim));
+            self.regions.crossing.waiting = later;
+            for parcel in now {
+                if mark_resave && parcel.saved < written {
+                    self.regions.saves.resave = true;
+                }
+                self.adopt_parcel_now(parcel);
+            }
+        }
+    }
+
     /// The parcels held for a save round this game has written since, taken in.
     pub(super) fn release_held_parcels(&mut self) {
         if self.regions.crossing.held.is_empty() {
@@ -808,9 +1032,7 @@ impl Game<'_> {
                 "regions: {n} entities of {} handed to region {dest}",
                 self.dim.id()
             );
-            self.regions
-                .tasks
-                .region(dest, move |w| w.adopt_parcel(parcel));
+            self.regions.tasks.parcel(dest, parcel);
         }
     }
 

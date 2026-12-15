@@ -2190,7 +2190,7 @@ impl Game<'_> {
         self.enter_level(dim)?;
         // Vanilla saves the level's chunks before their unload hooks.
         self.native_chunks_loaded();
-        if let Err(why) = self.save_level(true) {
+        if let Err(why) = self.save_level_pass_inner(true, true, true, true, true) {
             // Not saved: the level stays parked, and the level in place is the one before.
             self.enter_level(back)?;
             return Err(why);
@@ -2291,10 +2291,22 @@ impl Game<'_> {
 
     /// Save every parked level (`MinecraftServer.saveAllChunks`); the level
     /// in place is the caller's to save.
+    #[allow(dead_code)]
     pub(super) fn save_parked_levels(
         &mut self,
         wait: bool,
         publish_provenance: bool,
+        notify_regions: bool,
+    ) -> Result<()> {
+        self.save_parked_levels_inner(wait, publish_provenance, notify_regions, false)
+    }
+
+    pub(super) fn save_parked_levels_inner(
+        &mut self,
+        wait: bool,
+        publish_provenance: bool,
+        notify_regions: bool,
+        terminal_shutdown: bool,
     ) -> Result<()> {
         if self.levels.parked.is_empty() {
             return Ok(());
@@ -2307,7 +2319,13 @@ impl Game<'_> {
             // (a ticket from another level's save hook, a viewed area), so the drop stays with
             // `close_idle_levels`, which checks. It re-saves and re-closes at its next pass.
             self.enter_level(dim)?;
-            if let Err(error) = self.save_level_pass(wait, wait, publish_provenance) {
+            if let Err(error) = self.save_level_pass_inner(
+                wait,
+                wait,
+                publish_provenance,
+                notify_regions,
+                terminal_shutdown,
+            ) {
                 if error.is::<horizon_client::save::StorageFailed>() {
                     self.enter_level(back)?;
                 }
