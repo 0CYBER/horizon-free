@@ -1883,11 +1883,24 @@ pub fn render_skinned(
 ) {
     let packs = packs(data);
     render_skinned_with_packs(
-        m, alpha, camera, atlas, light, data, &packs, worn, hidden, parts, out, skin,
+        m, alpha, camera, atlas, light, data, &packs, worn, hidden, parts, out, skin, None,
     );
 }
 
-/// [`render_skinned`] reusing [`RenderPacks`] acquired once for the frame.
+/// Camera-relative item transforms for this mob's two physical hands. Fresh for each mob;
+/// an absent transform asks the item layer to use the ordinary standalone path.
+#[derive(Default)]
+pub struct HeldTransforms([Option<glam::Mat4>; 2]);
+
+impl HeldTransforms {
+    pub fn get(&self, left: bool) -> Option<glam::Mat4> {
+        self.0[usize::from(left)]
+    }
+}
+
+/// [`render_skinned`] reusing [`RenderPacks`] acquired once for the frame, and
+/// optionally computing the held-item transforms from the already posed body for
+/// the following item layer.
 #[allow(clippy::too_many_arguments)]
 pub fn render_skinned_with_packs(
     m: &Mob,
@@ -1902,7 +1915,11 @@ pub fn render_skinned_with_packs(
     parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
     skin: &mut super::skin::Skin,
+    mut hands: Option<&mut HeldTransforms>,
 ) {
+    if let Some(dst) = hands.as_deref_mut() {
+        *dst = HeldTransforms::default();
+    }
     if m.is_invisible() {
         render_with_hidden(
             m,
@@ -1934,6 +1951,7 @@ pub fn render_skinned_with_packs(
         parts,
         out,
         Some(skin),
+        hands,
     );
 }
 /// `CapeLayer.submit` with `PlayerCapeModel`: the player model's body posed
@@ -2662,6 +2680,7 @@ fn render_visible(
     let packs = packs(data);
     render_visible_with_packs(
         m, alpha, base, atlas, light, data, &packs, worn, extra, paint, hidden, parts, out, skin,
+        None,
     );
 }
 
@@ -2682,6 +2701,7 @@ fn render_visible_with_packs(
     parts: Option<&mut Option<mod_api::PosedParts>>,
     out: &mut Vec<Vertex>,
     skin: Option<&mut super::skin::Skin>,
+    hands: Option<&mut HeldTransforms>,
 ) {
     // The armour is a layer: none for a spectator.
     let extra = if layers_shown(m) { extra } else { &[] };
@@ -2741,6 +2761,41 @@ fn render_visible_with_packs(
     };
     let mut poses = Poses::pooled();
     pose_layer(model, custom_body, m, &s, data, skin.as_deref(), &mut poses);
+    // An ordinary armed humanoid used to resolve the model, walk its rest poses and
+    // run setupAnim once again per occupied hand. Here the base and *unhidden* body
+    // pose are exactly the ones posed_body would build. Leave custom animations,
+    // alternate skin geometry and non-humanoid item layers on their own paths.
+    if let Some(hands) = hands
+        && (m.extra.main_hand_id().is_some() || m.extra.off_hand_id().is_some())
+        && custom_body.is_none()
+        && m.skin_3d.is_none()
+        && m.emote.is_none()
+        && matches!(
+            m.species(),
+            Species::Zombie
+                | Species::Husk
+                | Species::Drowned
+                | Species::ZombieVillager
+                | Species::Skeleton
+                | Species::Stray
+                | Species::Bogged
+                | Species::Parched
+                | Species::WitherSkeleton
+                | Species::Piglin
+                | Species::PiglinBrute
+                | Species::ZombifiedPiglin
+        )
+    {
+        for (off, item) in [
+            (false, m.extra.main_hand_id()),
+            (true, m.extra.off_hand_id()),
+        ] {
+            if item.is_some() {
+                let left = m.main_arm_left() != off;
+                hands.0[usize::from(left)] = posed_hand(m, &s, model, base, &poses, &[], left);
+            }
+        }
+    }
     let mut all_layers = PooledLayers::take();
     layers_into(m, s.age, worn, &mut all_layers);
     // WardenRenderer: the translucent emissive layers fade with the animations. They are
@@ -3212,6 +3267,11 @@ pub fn part_matrix(
     name: &str,
     x_offset: f32,
 ) -> Option<glam::Mat4> {
+    // No matching descendant is possible in a leaf. In particular, walking to an
+    // arm needn't compose matrices for each preceding leg, sleeve and hat.
+    if part.name != name && part.children.is_empty() {
+        return None;
+    }
     let mut p = poses.pose(part);
     if part.name == name {
         p[0] += x_offset;
@@ -3551,7 +3611,19 @@ pub fn held_item_transform(
         }
         return crossed_arms_matrix(&model, base, &poses);
     }
-    let mut t = hand_base(m, &model, base, &poses, &anchors, left)?;
+    posed_hand(m, &s, &model, base, &poses, &anchors, left)
+}
+
+fn posed_hand(
+    m: &Mob,
+    s: &anim::State,
+    model: &Part,
+    base: glam::Mat4,
+    poses: &Poses,
+    anchors: &[(String, String, [f32; 3])],
+    left: bool,
+) -> Option<glam::Mat4> {
+    let mut t = hand_base(m, model, base, poses, anchors, left)?;
     // ItemInHandLayer: a STAB swing of this arm thrusts its item out
     // (SpearAnimations.thirdPersonAttackItem, the main hand's forward
     // movement), and a spear in use moves with it (ArmPose.SPEAR's
@@ -4358,6 +4430,62 @@ mod tests {
             mob.extra.set_main_hand(Some("minecraft:emerald".into()));
             assert!(held_item_transform(&mob, 1.0, glam::DVec3::ZERO, &data, main).is_some());
             assert!(held_item_transform(&mob, 1.0, glam::DVec3::ZERO, &data, !main).is_none());
+        }
+    }
+
+    #[test]
+    fn held_transforms_match_the_standalone_layer_for_both_arms() {
+        let (mut mob, data) = humanoid_zombie();
+        let camera = glam::DVec3::new(0.25, 1.625, -3.75);
+        let mut models = super::super::skin::SkinModels::default();
+        let mut frame = crate::gfx::entity_skin::SkinFrame::default();
+        let packs = packs(&data);
+        mob.extra.set_main_hand(Some("minecraft:iron_sword".into()));
+        mob.anim.attack_anim = 0.6;
+        mob.body_yaw = 42.0;
+        for (species, anim) in [
+            (Species::Zombie, super::super::Anim::Zombie),
+            (Species::WitherSkeleton, super::super::Anim::Skeleton),
+            (Species::Piglin, super::super::Anim::Piglin),
+        ] {
+            let kind = std::sync::Arc::make_mut(&mut mob.kind);
+            kind.species = species;
+            kind.anim = anim;
+            for left_main in [true, false] {
+                mob.extra.left_handed = left_main;
+                for both in [false, true] {
+                    mob.extra.set_slot_id(
+                        horizon_items::equipment::OFFHAND,
+                        both.then(|| "minecraft:torch".into()),
+                    );
+                    let mut hands = HeldTransforms::default();
+                    let mut skin = super::super::skin::Skin::new(&mut models, &mut frame);
+                    render_skinned_with_packs(
+                        &mob,
+                        0.375,
+                        camera,
+                        &|_| Some([0.0, 0.0, 1.0, 1.0]),
+                        0xf0f0,
+                        &data,
+                        &packs,
+                        &Default::default(),
+                        Default::default(),
+                        None,
+                        &mut Vec::new(),
+                        &mut skin,
+                        Some(&mut hands),
+                    );
+                    for left in [false, true] {
+                        let expected = (both || left == left_main).then(|| {
+                            held_item_transform(&mob, 0.375, camera, &data, left).unwrap()
+                        });
+                        assert_eq!(
+                            hands.get(left).map(|t| t.to_cols_array().map(f32::to_bits)),
+                            expected.map(|t| t.to_cols_array().map(f32::to_bits))
+                        );
+                    }
+                }
+            }
         }
     }
 

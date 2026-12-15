@@ -9031,6 +9031,7 @@ impl Game<'_> {
                 );
             let (mut skinned, mut parts, added) = (None, None, self.mod_layers(mob));
             let want_parts = hooks.any_post_for(is_player) || added.is_some();
+            let mut hands = horizon_client::mobs::render::HeldTransforms::default();
             if posable {
                 let mut models = self.skin_models.borrow_mut();
                 let mut frame = self.skin_frame.borrow_mut();
@@ -9049,6 +9050,7 @@ impl Game<'_> {
                     want_parts.then_some(&mut parts),
                     out,
                     &mut skin,
+                    Some(&mut hands),
                 );
                 skinned = Some((mark, skin.bounds));
             } else if !modded {
@@ -9169,7 +9171,7 @@ impl Game<'_> {
             if layers {
                 if !modded && !worn_first {
                     // Held items join the GPU path's draws, their silhouette too.
-                    let skin = (skinning && silhouette_on_gpu).then_some(&mut skinned);
+                    let skin = (skinning && silhouette_on_gpu).then_some((&mut skinned, &hands));
                     self.mob_block_geometry(mob, camera, alpha, packed, skin, out);
                 }
                 self.mod_layer_geometry(mob, who, parts, added, alpha as f32, camera, packed, out);

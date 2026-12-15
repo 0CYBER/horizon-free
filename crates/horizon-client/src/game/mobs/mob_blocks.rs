@@ -9,6 +9,12 @@ use horizon_client::{
     particles::ELDER_GUARDIAN_LIFETIME,
 };
 
+/// The mob's open draw span and any item transforms made alongside its body.
+type HeldSkin<'a> = (
+    &'a mut super::creatures::Skinned,
+    &'a render::HeldTransforms,
+);
+
 // `FishingRodCast`: the main hand takes precedence when both hold rods.
 fn fishing_cast_item(
     player_id: u32,
@@ -283,7 +289,7 @@ impl Game<'_> {
         camera: glam::DVec3,
         alpha: f64,
         light: u32,
-        skin: Option<&mut super::creatures::Skinned>,
+        skin: Option<HeldSkin<'_>>,
         out: &mut Vec<Vertex>,
     ) {
         self.captain_banner_geometry(mob, camera, alpha, light, out);
@@ -474,7 +480,7 @@ impl Game<'_> {
         alpha: f64,
         light: u32,
         lit: bool,
-        mut skin: Option<&mut super::creatures::Skinned>,
+        mut skin: Option<HeldSkin<'_>>,
         out: &mut Vec<Vertex>,
     ) {
         // The entity drawn now, as a mod's `render_worn_equipment` lets its hands be drawn.
@@ -507,7 +513,17 @@ impl Game<'_> {
             let t = if spyglass_to_eye {
                 render::held_to_eye_matrix(mob, alpha as f32, camera, self.res.mob_data(), left)
             } else {
-                render::held_item_transform(mob, alpha as f32, camera, self.res.mob_data(), left)
+                skin.as_ref()
+                    .and_then(|(_, hands)| hands.get(left))
+                    .or_else(|| {
+                        render::held_item_transform(
+                            mob,
+                            alpha as f32,
+                            camera,
+                            self.res.mob_data(),
+                            left,
+                        )
+                    })
             };
             let Some(t) = t else {
                 continue;
@@ -604,7 +620,7 @@ impl Game<'_> {
             let tint = shown.tint_color(worn_hand);
             if lit
                 && tint == 0xFF_FFFF
-                && let Some(skinned) = skin.as_deref_mut()
+                && let Some((skinned, _)) = skin.as_mut()
                 && self.skin_item_into(&state, t, light, skinned)
             {
                 continue;
