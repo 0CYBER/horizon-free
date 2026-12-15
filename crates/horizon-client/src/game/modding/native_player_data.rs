@@ -1,6 +1,6 @@
 //! A server player's advancement progress for mods that carry it between servers, read and
 //! replaced whole.
-use super::{Game, native_server::PlayerRead};
+use super::{Game, commands::Target, native_server::PlayerRead};
 use mod_api::{AdvancementProgress, Identifier, PlayerRef};
 
 impl Game<'_> {
@@ -109,6 +109,67 @@ impl Game<'_> {
         }
         set
     }
+
+    /// Awards a criterion (or all criteria when `criterion` is `None`) of advancement `id`
+    /// to `player` (`PlayerAdvancements.award`), in the player's own level so rewards drop
+    /// and run where they are.
+    pub(super) fn player_award_advancement(
+        &mut self,
+        player: PlayerRef,
+        id: &mod_api::Identifier,
+        criterion: Option<&str>,
+    ) -> bool {
+        let Some((target, index)) = self.advancement_edit(player, id, criterion) else {
+            return false;
+        };
+        self.for_player(target, |game| game.grant_advancement(index, criterion))
+            .unwrap_or(false)
+    }
+
+    /// Revokes a criterion (or all criteria when `criterion` is `None`) of advancement `id`
+    /// from `player` (`PlayerAdvancements.revoke`).
+    pub(super) fn player_revoke_advancement(
+        &mut self,
+        player: PlayerRef,
+        id: &mod_api::Identifier,
+        criterion: Option<&str>,
+    ) -> bool {
+        let Some((target, index)) = self.advancement_edit(player, id, criterion) else {
+            return false;
+        };
+        self.for_player(target, |game| game.revoke_advancement(index, criterion))
+            .unwrap_or(false)
+    }
+
+    /// Where to reach a real server `player` and the index of loaded advancement `id`, whose
+    /// `criterion` (when named) it has; None on a client, for a fake, stale or unavailable
+    /// player, and for an unknown advancement or criterion.
+    fn advancement_edit(
+        &mut self,
+        player: PlayerRef,
+        id: &mod_api::Identifier,
+        criterion: Option<&str>,
+    ) -> Option<(Target, usize)> {
+        if self.remote.is_some() {
+            return None;
+        }
+        let is_fake = match self.player_handle_read(player)? {
+            PlayerRead::Acting { .. } => self.lan_acting_fake,
+            PlayerRead::Guest(g) => g.is_fake(),
+        };
+        if is_fake {
+            return None;
+        }
+        let target = self.native_entity_target(player.entity())?;
+        let tree = self.advancement_tree();
+        let index = *tree.by_id.get(&id.to_string())?;
+        if let Some(name) = criterion
+            && !tree.list[index].criteria.iter().any(|c| c.name == name)
+        {
+            return None;
+        }
+        Some((target, index))
+    }
 }
 
 #[cfg(test)]
@@ -178,6 +239,42 @@ mod tests {
             let guests = &game.lan.as_ref().unwrap().hub.guests;
             let g = &guests[guests.connection_index(13).unwrap()];
             assert!(g.advancements.criteria.is_empty());
+        });
+    }
+
+    /// A guest's handle is awarded an advancement once and has it revoked; a repeat award and an
+    /// advancement this server lacks change nothing.
+    #[test]
+    #[ignore = "daily"]
+    fn an_advancement_is_awarded_once_and_revoked() {
+        fn has_root(game: &super::Game<'_>) -> bool {
+            let guests = &game.lan.as_ref().unwrap().hub.guests;
+            guests[guests.connection_index(13).unwrap()]
+                .advancements
+                .has("minecraft:story/root", "crafting_table")
+        }
+        with_guests(|game| {
+            game.advancement_tree();
+            let b = game.player(13).unwrap();
+            let root = mod_api::Identifier::parse("minecraft:story/root").unwrap();
+            assert!(game.player_award_advancement(b, &root, None));
+            assert!(has_root(game));
+            assert!(
+                !game.player_award_advancement(b, &root, None),
+                "already done"
+            );
+            assert!(
+                !game.player_award_advancement(b, &root, Some("crafting_table")),
+                "already granted"
+            );
+            let unknown = mod_api::Identifier::parse("other:gone").unwrap();
+            assert!(!game.player_award_advancement(b, &unknown, None));
+            assert!(game.player_revoke_advancement(b, &root, None));
+            assert!(!has_root(game));
+            assert!(
+                !game.player_revoke_advancement(b, &root, None),
+                "nothing left to revoke"
+            );
         });
     }
 

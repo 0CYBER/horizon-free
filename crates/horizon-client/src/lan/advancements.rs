@@ -96,7 +96,7 @@ impl ServerAdvancements {
         candidates
     }
 
-    /// Grant one candidate, returning whether its advancement was already complete.
+    /// Grant one candidate, returning whether that grant completed its advancement.
     /// Recheck against the live tree and progress: a preceding hook may have changed either.
     pub fn grant_tick(
         &self,
@@ -112,24 +112,24 @@ impl ServerAdvancements {
         {
             return None;
         }
-        let was_done = progress.done(advancement);
         let date = crate::advancements::date_text(now_millis.div_euclid(1000));
-        progress
-            .grant(&advancement.id, &grant.criterion, &date)
-            .then_some(was_done)
+        if !progress.grant(&advancement.id, &grant.criterion, &date) {
+            return None;
+        }
+        Some(progress.done(advancement))
     }
 
-    /// Complete the grant after the listener returns, if it still completes the advancement.
+    /// Reward the grant that completed the advancement, once its listeners are done.
+    /// The caller passes only that grant.
     pub fn reward_tick(
         &self,
         sync: &SyncData,
         progress: &Progress,
         book: &mut Settings,
         grant: &CriterionGrant,
-        was_done: bool,
     ) -> Option<Vec<u8>> {
         let advancement = self.tree.list.iter().find(|a| a.id == grant.advancement)?;
-        if was_done || !progress.done(advancement) {
+        if !progress.done(advancement) {
             return None;
         }
         let (_, unlocked) = book.add_recipes(&self.displays, &advancement.rewards.recipes);
@@ -1196,18 +1196,19 @@ mod tests {
         let mut book = Settings::default();
         let candidates = advancement.tick_candidates(&progress);
         assert_eq!(candidates.len(), 2);
-        let was_done = advancement
+        advancement
             .grant_tick(&mut progress, &candidates[0], 12_345)
             .unwrap();
         assert!(progress.has("test:tick", "first"));
         assert!(!book.knows(REWARD));
         assert!(
             advancement
-                .reward_tick(&sync, &progress, &mut book, &candidates[0], was_done)
-                .is_none()
+                .reward_tick(&sync, &progress, &mut book, &candidates[0])
+                .is_none(),
+            "not yet done: no reward"
         );
         assert!(!book.knows(REWARD));
-        let was_done = advancement
+        advancement
             .grant_tick(&mut progress, &candidates[1], 12_345)
             .unwrap();
         assert!(progress.has("test:tick", "second"));
@@ -1215,7 +1216,7 @@ mod tests {
         // visible, and the completion reward is still absent.
         assert!(!book.knows(REWARD));
         let reward = advancement
-            .reward_tick(&sync, &progress, &mut book, &candidates[1], was_done)
+            .reward_tick(&sync, &progress, &mut book, &candidates[1])
             .unwrap();
         assert!(book.knows(REWARD));
         let packet = RecipeBookAdd::read(&mut Reader::new(&reward)).unwrap();

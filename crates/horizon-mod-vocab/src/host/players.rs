@@ -2076,6 +2076,37 @@ pub trait PlayersBackendMut {
     #[access(WorldOnly)]
     fn player_set_advancements(&mut self, player: PlayerRef, json: &str) -> bool;
     /// Side: server.
+    /// Awards a criterion of loaded advancement `id` to a server player
+    /// (`PlayerAdvancements.award`). With `criterion` `None` it grants each criterion not yet
+    /// granted, as `/advancement grant` does, but nothing at all once the advancement is done,
+    /// even if some of its criteria were never granted. Fires `player_advancement_progress`,
+    /// grants completion rewards and toasts in the player's own level when the advancement
+    /// becomes done, and queues the progress update to the player's client. Returns `true` if
+    /// progress changed (with `None`, whenever the advancement was not yet done); `false` for
+    /// an unknown advancement or criterion, an already-granted criterion, an advancement
+    /// already done when `criterion` is `None`, a fake/stale/unavailable player, or on a client.
+    #[access(WorldOnly)]
+    fn player_award_advancement(
+        &mut self,
+        player: PlayerRef,
+        id: &Identifier,
+        criterion: Option<&str>,
+    ) -> bool;
+    /// Side: server.
+    /// Revokes a criterion (or every granted criterion when `criterion` is `None`) of loaded
+    /// advancement `id` from a server player (`PlayerAdvancements.revoke`). Fires
+    /// `player_advancement_progress` for each revoked criterion and queues the update to the
+    /// player's client. Returns `true` if progress changed; `false` for an unknown advancement
+    /// or criterion, a target with nothing to revoke, a fake/stale/unavailable player, or on a
+    /// client.
+    #[access(WorldOnly)]
+    fn player_revoke_advancement(
+        &mut self,
+        player: PlayerRef,
+        id: &Identifier,
+        criterion: Option<&str>,
+    ) -> bool;
+    /// Side: server.
     /// The player's live progress on one loaded advancement
     /// (`PlayerAdvancements.getOrStartProgress`), returning the same
     /// [`AdvancementProgress`] snapshot captured by `player_advancement_progress` events:

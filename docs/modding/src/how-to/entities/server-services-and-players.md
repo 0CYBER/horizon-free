@@ -573,6 +573,16 @@ changing nothing, for input that is not a JSON object, for a grant date that is 
 (a number, other text, a year out of range), and for a player who cannot take it: a stale or unavailable handle, a
 dead or not connected player, a client, or a world with no server list.
 
+`player.award_advancement(host, id, criterion)` awards one criterion of a loaded advancement `id` to the player
+(`PlayerAdvancements.award`), as `/advancement grant` does: with `criterion` `None` it grants each criterion not yet
+granted, but nothing at all once the advancement is done. It fires `player_advancement_progress`, pays the
+completion's rewards and toast in the player's own level, and queues the progress update to their client.
+`player.revoke_advancement(host, id, criterion)` takes a criterion (all of them with `None`) back
+(`PlayerAdvancements.revoke`), without touching the rewards already given. Both return whether progress changed,
+and `false`, changing nothing, for an unknown advancement or criterion, a fake, stale or unavailable player, and
+on a client. An award inside the awarding player's own progress listener is the one completion: a listener that
+completes the advancement while it is being completed does not pay a second reward.
+
 ## Player statistics
 
 Statistics are read and replaced whole, not one at a time. `player.statistics(host)` returns all of a player's

@@ -11,6 +11,15 @@ use std::sync::Mutex;
 const ID: &str = "testmod:progress";
 const DATE: &str = "2020-01-02 03:04:05 +0000";
 
+/// Removes its scratch directory on drop, including a panic path.
+struct ScratchDir(std::path::PathBuf);
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[derive(Debug)]
 struct Observation {
     player: u128,
@@ -532,5 +541,85 @@ fn the_tick_count_goes_through_a_change_of_level_and_not_through_a_respawn() {
             });
             assert_eq!(count(game), expected, "restore_all {restore_all}");
         }
+    });
+}
+
+/// A player's progress listener completing the same advancement is the one completion.
+#[test]
+#[ignore = "daily"]
+fn a_completion_awarded_inside_its_own_listener_pays_once() {
+    if run_fresh_cases(
+        "game::advancements::progress_tests::a_completion_awarded_inside_its_own_listener_pays_once",
+        "HORIZON_ADVANCEMENT_CHAIN_CHILD",
+        &["chain"],
+    ) {
+        return;
+    }
+    struct Chain(Arc<Mutex<Vec<String>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Chain {
+        fn player_advancement_progress(
+            &self,
+            host: &mut dyn ServerHost,
+            event: &mut PlayerAdvancementProgressEvent<'_>,
+        ) {
+            if event.advancement != ID {
+                return;
+            }
+            self.0.lock().unwrap().push(event.criterion.to_owned());
+            if event.criterion == "a" {
+                let player = host.player(event.player).expect("the awarding player");
+                player.award_advancement(host, &mod_api::Identifier::parse(ID).unwrap(), Some("b"));
+            }
+        }
+    }
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let mods: Mods = vec![ModEntry::new("chain", Box::new(Chain(observed.clone())))].into();
+    mod_platform::__private::install(mods);
+    let scratch = std::env::current_dir().unwrap().join("chain-data");
+    let _cleanup = ScratchDir(scratch.clone());
+    let dir = scratch.join("data/testmod/advancement");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("progress.json"),
+        r#"{
+        "criteria": {
+            "a": {"trigger": "minecraft:tick"},
+            "b": {"trigger": "minecraft:tick"}
+        },
+        "requirements": [["a"], ["b"]],
+        "rewards": {"experience": 7}
+    }"#,
+    )
+    .unwrap();
+    let _case = std::env::var("HORIZON_ADVANCEMENT_CHAIN_CHILD").unwrap();
+    with_guests(|game| {
+        game.adv.tree = Arc::new(Tree::load(&scratch.join("data")));
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update_all(|guest| guest.advancements_loaded = true);
+        game.as_guest(12, |game| {
+            let index = game.adv.tree.by_id[ID];
+            assert!(game.grant_advancement(index, Some("a")));
+        })
+        .unwrap();
+        let events = observed.lock().unwrap();
+        assert_eq!(
+            events.iter().map(|c| c.as_str()).collect::<Vec<_>>(),
+            ["a", "b"],
+            "the listener's award is heard once, the outer grant not again"
+        );
+        drop(events);
+        let guest = game.lan.as_ref().unwrap().hub.guest(12).unwrap();
+        assert_eq!(guest.xp_total, 7, "the completion's reward runs once");
+        game.as_guest(12, |game| {
+            let index = game.adv.tree.by_id[ID];
+            assert!(!game.grant_advancement(index, Some("b")));
+        })
+        .unwrap();
+        assert_eq!(observed.lock().unwrap().len(), 2, "no repeat grant");
     });
 }
