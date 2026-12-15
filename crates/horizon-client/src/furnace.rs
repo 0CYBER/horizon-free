@@ -23,7 +23,13 @@ pub trait FurnaceCooking {
     /// `AbstractFurnaceBlockEntity.setItem` on the input slot: anything but
     /// the same item with the same components restarts cooking, with the
     /// total time of the new input's recipe (200 ticks without one).
-    fn set_input(&mut self, context: &LoopContext, recipes: &Recipes, stack: Option<ItemStack>);
+    fn set_input(
+        &mut self,
+        context: &LoopContext,
+        recipes: &Recipes,
+        items: &Items,
+        stack: Option<ItemStack>,
+    );
     /// `getRecipesToAwardAndPopExperience`'s walk of `recipesUsed`: each recipe this data
     /// pack has (`RecipeAccess.byKey`; one a save names but the pack lacks pays nothing and
     /// is not awarded), with its id, its count and its `experience`.
@@ -35,6 +41,7 @@ pub trait FurnaceCooking {
         &mut self,
         context: &LoopContext,
         recipes: &Recipes,
+        items: &Items,
         before: Option<ItemStack>,
     );
     /// One server tick. Returns `Some(lit)` when the LIT block state must change.
@@ -81,12 +88,28 @@ pub trait FurnaceCooking {
     ) -> bool;
     fn idle(&self) -> bool;
 }
+/// `ItemStack.limitSize(Container.getMaxStackSize(stack))` in
+/// `AbstractFurnaceBlockEntity.setItem`: the container's 99 over the
+/// stack's own maximum. `setItem` applies it to every slot it stores.
+pub fn limit_size(items: &Items, stack: &mut ItemStack) {
+    stack.count = stack.count.min(99).min(stack.max_stack_size(items));
+}
+
 impl FurnaceCooking for Furnace {
-    fn set_input(&mut self, context: &LoopContext, recipes: &Recipes, stack: Option<ItemStack>) {
+    fn set_input(
+        &mut self,
+        context: &LoopContext,
+        recipes: &Recipes,
+        items: &Items,
+        mut stack: Option<ItemStack>,
+    ) {
         let same = match (&self.items[0], &stack) {
             (Some(old), Some(new)) => old.same_item_same_components(new),
             _ => false,
         };
+        if let Some(stack) = &mut stack {
+            limit_size(items, stack);
+        }
         self.items[0] = stack;
         if !same {
             self.cooking_total = self.items[0]
@@ -109,11 +132,12 @@ impl FurnaceCooking for Furnace {
         &mut self,
         context: &LoopContext,
         recipes: &Recipes,
+        items: &Items,
         before: Option<ItemStack>,
     ) {
         if self.items[0] != before {
             let after = std::mem::replace(&mut self.items[0], before);
-            self.set_input(context, recipes, after);
+            self.set_input(context, recipes, items, after);
         }
     }
     fn tick(
@@ -415,9 +439,60 @@ mod tests {
                 );
             }
             // A changed input still goes through setItem's independent reset.
-            f.set_input(context, &recipes, Some(ItemStack::new("test:ingot", 1)));
+            f.set_input(
+                context,
+                &recipes,
+                &items,
+                Some(ItemStack::new("test:ingot", 1)),
+            );
             assert_eq!((f.cooking_timer, f.cooking_total), (0, 200));
         }
+    }
+
+    /// `AbstractFurnaceBlockEntity.setItem` stores
+    /// `stack.limitSize(getMaxStackSize(stack))`, so a write that arrives
+    /// over the maximum (a command slot write) is capped on the way in.
+    #[test]
+    fn set_input_caps_the_stack_at_its_max_stack_size() {
+        let (items, recipes, _) = data("input-cap");
+        let context = crate::test_resources::server_loop_context();
+        let furnace = || Furnace {
+            kind: FurnaceKind::Furnace,
+            items: [None, None, None],
+            lit_remaining: 0,
+            lit_total: 0,
+            cooking_timer: 0,
+            cooking_total: 200,
+            speed: 1.0,
+            recipes_used: HashMap::new(),
+        };
+        // `test:ore` stacks to the default 64.
+        let mut f = furnace();
+        f.set_input(
+            context,
+            &recipes,
+            &items,
+            Some(ItemStack::new("test:ore", 100)),
+        );
+        assert_eq!(f.items[0].as_ref().map(|s| s.count), Some(64));
+        // A stack whose own `max_stack_size` component is 16 caps at 16.
+        let mut pearls = ItemStack::new("test:ore", 100);
+        pearls.data_mut().set_other(
+            "minecraft:max_stack_size",
+            Some(horizon_core::nbt::Tag::Int(16)),
+        );
+        let mut f = furnace();
+        f.set_input(context, &recipes, &items, Some(pearls));
+        assert_eq!(f.items[0].as_ref().map(|s| s.count), Some(16));
+        // A stack already in limit is stored as written.
+        let mut f = furnace();
+        f.set_input(
+            context,
+            &recipes,
+            &items,
+            Some(ItemStack::new("test:ore", 5)),
+        );
+        assert_eq!(f.items[0].as_ref().map(|s| s.count), Some(5));
     }
 
     #[test]

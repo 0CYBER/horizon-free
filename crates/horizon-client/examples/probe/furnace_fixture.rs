@@ -71,6 +71,7 @@ pub fn main() -> horizon_client::Result<()> {
                 furnace.set_input(
                     crate::test_resources::server_loop_context(),
                     &recipes,
+                    &items,
                     new_input.clone(),
                 );
             }
@@ -89,6 +90,7 @@ pub fn main() -> horizon_client::Result<()> {
             furnace.set_input(
                 crate::test_resources::server_loop_context(),
                 &recipes,
+                &items,
                 new_input.clone(),
             );
         }

@@ -642,7 +642,12 @@ impl Game<'_> {
                     f.items[k] = menu.slot(k).cloned();
                 }
                 // AbstractFurnaceBlockEntity.setItem: only a new input restarts cooking.
-                f.input_clicked(&self.loop_context, world_recipes!(self), items[0].clone());
+                f.input_clicked(
+                    &self.loop_context,
+                    world_recipes!(self),
+                    world_items!(self),
+                    items[0].clone(),
+                );
             }
             // BrewingStandBlockEntity.serverTick notices a new ingredient itself.
             Some(BlockEntity::Brewing(b)) => {
@@ -984,7 +989,12 @@ impl Game<'_> {
                 for k in 0..3 {
                     f.items[k] = menu.slot(k).cloned();
                 }
-                f.input_clicked(&self.loop_context, world_recipes!(self), items[0].clone());
+                f.input_clicked(
+                    &self.loop_context,
+                    world_recipes!(self),
+                    world_items!(self),
+                    items[0].clone(),
+                );
             }
             if changed {
                 self.container_changed(pos);

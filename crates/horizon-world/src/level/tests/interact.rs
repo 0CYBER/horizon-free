@@ -172,3 +172,50 @@ fn a_cactus_flower_follows_a_shulker_boxs_live_support_shape() {
         w.level.events
     );
 }
+
+/// The two statue classes split the honeycomb answer: an unwaxed statue is
+/// `WeatheringCopperGolemStatueBlock`, whose `useItemOn` passes honeycomb so
+/// the waxing applies; a waxed statue is the plain `CopperGolemStatueBlock`,
+/// which has no honeycomb branch and turns the pose like any other item.
+#[test]
+#[ignore = "daily"]
+fn honeycomb_passes_an_unwaxed_statue_but_turns_a_waxed_one() {
+    let mut w = world!();
+    let pos = BlockPos::new(0, 1, 0);
+    let pose = |w: &World<'_>| w.prop(pos, "copper_golem_pose");
+
+    let standing = [
+        ("facing", "north"),
+        ("copper_golem_pose", "standing"),
+        ("waterlogged", "false"),
+    ];
+    let unwaxed = w.id("copper_golem_statue", &standing);
+    w.put(pos, unwaxed);
+    assert_eq!(
+        w.use_item(pos, "minecraft:honeycomb"),
+        InteractionResult::Pass
+    );
+    assert_eq!(w.get(pos), unwaxed, "the pose does not turn");
+
+    let waxed = w.id("waxed_copper_golem_statue", &standing);
+    w.put(pos, waxed);
+    let before = pose(&w);
+    assert_eq!(
+        w.use_item(pos, "minecraft:honeycomb"),
+        InteractionResult::Success
+    );
+    assert_ne!(pose(&w), before, "the pose turns");
+
+    // An empty hand still turns the unwaxed statue, and an axe still passes
+    // the waxed one (the scrape is answered above this layer).
+    w.put(pos, unwaxed);
+    let before = pose(&w);
+    assert_eq!(w.use_empty_hand(pos), InteractionResult::Success);
+    assert_ne!(pose(&w), before);
+    w.put(pos, waxed);
+    assert_eq!(
+        w.use_item(pos, "minecraft:stone_axe"),
+        InteractionResult::Pass
+    );
+    assert_eq!(w.get(pos), waxed);
+}

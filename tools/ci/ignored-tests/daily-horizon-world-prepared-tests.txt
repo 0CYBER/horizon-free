@@ -93,6 +93,7 @@ horizon-world level::tests::interact::a_cactus_flower_follows_a_shulker_boxs_liv
 horizon-world level::tests::interact::a_dragon_egg_teleports_only_inside_the_world_border lib daily resources
 horizon-world level::tests::interact::a_statue_turns_for_anything_but_an_axe lib daily resources
 horizon-world level::tests::interact::bed_border::a_bed_whose_head_is_outside_the_world_border_is_refused lib daily resources
+horizon-world level::tests::interact::honeycomb_passes_an_unwaxed_statue_but_turns_a_waxed_one lib daily resources
 horizon-world level::tests::lava_meets_water lib daily resources
 horizon-world level::tests::lever_on_piston_back_survives_extend_and_retract lib daily resources
 horizon-world level::tests::levers_power_wire_through_interaction lib daily resources

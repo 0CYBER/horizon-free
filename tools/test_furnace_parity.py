@@ -6,8 +6,10 @@ furnace, blast furnace or smoker in a block-update level and calls the real
 AbstractFurnaceBlockEntity.serverTick. The Rust probe runs FurnaceCooking::tick
 on the chunk's Furnace. Cases cover the burn table (every cooking_fuel item),
 the three kinds' 200/100/100 cook times, fuel stacks and the LIT state, the
-RecipesUsed experience, full output slots, timer decay, and an input changed
-mid-cook. `--no-change` leaves out the mid-cook family, reproducing the corpus
+RecipesUsed experience, full output slots, timer decay, an input changed
+mid-cook, and an over-limit replacement input capped by `setItem`'s
+limitSize (including a component-defined `max_stack_size`).
+`--no-change` leaves out the mid-cook family, reproducing the corpus
 before it.
 """
 import json
@@ -116,6 +118,17 @@ def make_cases(build):
         ing, result, cook, _ = all_recipes['furnace'][0]
         cases.append(fcase('furnace', 1, stack(ing), coal, total=cook, change_at=1,
                            new=stack('minecraft:gold_ore')))
+        # `AbstractFurnaceBlockEntity.setItem` stores
+        # `stack.limitSize(getMaxStackSize(stack))`: an over-limit replacement
+        # (99 of a 64-maximum item, as a saved stack may hold) is capped to
+        # 64, and one whose own `max_stack_size` component is 16 caps to 16.
+        # The replacement lands after the last tick (change_at == ticks), so
+        # only the storing itself is compared.
+        cases.append(fcase('furnace', 1, stack(ing), coal, total=cook, change_at=1,
+                           new=stack('minecraft:gold_ore', 99)))
+        capped = '{id:"%s",count:99,components:{"minecraft:max_stack_size":16}}' % ing
+        cases.append(fcase('furnace', 1, stack(ing), coal, total=cook, change_at=1,
+                           new=capped))
 
     path = build / 'cases.txt'
     path.write_text(f'#resources {resources}\n' + ''.join(c + '\n' for c in cases))
@@ -127,7 +140,9 @@ if __name__ == '__main__':
         'furnace-parity', 'VanillaFurnaceOracle', 'furnace_fixture', make_cases,
         'Furnace block entity tick: burn table for every cooking_fuel item, 200/100/100 '
         'cook times, fuel stack and LIT state, RecipesUsed experience, full output and '
-        'timer decay, and input changed mid-cook. --no-change leaves out the change family.',
+        'timer decay, input changed mid-cook, and an over-limit replacement capped by '
+        'setItem limitSize (including a component-defined max_stack_size). '
+        '--no-change leaves out the change family.',
         sources=[lab.ROOT / 'crates/horizon-client-render/src/chunk/block_entity.rs',
                  lab.ROOT / 'crates/horizon-client/src/furnace.rs',
                  lab.ROOT / 'crates/horizon-client/src/crafting.rs'])

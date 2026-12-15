@@ -844,7 +844,12 @@ impl Game<'_> {
                 .and_then(|k| self.world.block_entities.get_mut(&k))
         {
             // AbstractFurnaceBlockEntity.setItem: only a new input restarts cooking.
-            f.input_clicked(&self.loop_context, world_recipes!(self), before[0].clone());
+            f.input_clicked(
+                &self.loop_context,
+                world_recipes!(self),
+                world_items!(self),
+                before[0].clone(),
+            );
         }
         match equipment_before {
             Some(before) => self.player_equipment_changed(&before),
@@ -1062,7 +1067,12 @@ impl Game<'_> {
                 .container
                 .and_then(|k| self.world.block_entities.get_mut(&k))
         {
-            f.input_clicked(&self.loop_context, world_recipes!(self), before);
+            f.input_clicked(
+                &self.loop_context,
+                world_recipes!(self),
+                world_items!(self),
+                before,
+            );
         }
     }
 

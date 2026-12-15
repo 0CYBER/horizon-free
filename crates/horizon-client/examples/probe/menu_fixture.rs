@@ -272,6 +272,7 @@ pub fn main() -> horizon_client::Result<()> {
                 f.input_clicked(
                     crate::test_resources::server_loop_context(),
                     &recipes,
+                    &items,
                     before,
                 );
                 menu.data[2] = f.cooking_timer;
