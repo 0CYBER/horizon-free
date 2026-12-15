@@ -133,6 +133,45 @@ pub(super) fn clientbound(
     Ok(Some(w.data))
 }
 
+/// The JSON string `s` as a component tag, through the legacy component reader; `None`
+/// when it does not parse as one (the string then stays as it is).
+fn component_from_json(s: &str) -> Option<horizon_core::nbt::Tag> {
+    let mut w = Writer::new();
+    w.string(s);
+    crate::adapter::translate::v1_20_2::text::read_component(&mut Reader::new(&w.data)).ok()
+}
+
+/// A 1.20.6-1.21.4 block entity tag's sign lines and `CustomName`, from JSON strings to
+/// components (the mirror of the session step's `block_entity_text_down`).
+fn sign_text_up(tag: &mut horizon_core::nbt::Tag) {
+    use horizon_core::nbt::{JavaString, Tag};
+    let Tag::Compound(root) = tag else {
+        return;
+    };
+    for side in ["front_text", "back_text"] {
+        let Some(Tag::Compound(text)) = root.get_mut(&JavaString::from(side)) else {
+            continue;
+        };
+        for list in ["messages", "filtered_messages"] {
+            if let Some(Tag::List(lines)) = text.get_mut(&JavaString::from(list)) {
+                for line in lines.iter_mut() {
+                    if let Tag::String(s) = &*line
+                        && let Some(tag) = component_from_json(&s.to_string_lossy())
+                    {
+                        *line = tag;
+                    }
+                }
+            }
+        }
+    }
+    if let Some(name) = root.get_mut(&JavaString::from("CustomName"))
+        && let Tag::String(s) = &*name
+        && let Some(tag) = component_from_json(&s.to_string_lossy())
+    {
+        *name = tag;
+    }
+}
+
 /// Network block entities carry their type outside NBT and need the same forward
 /// data fixes as saved block entities. Only the pre-component releases use this
 /// path; the dedicated 1.8 bridge and current server tags are left alone.
@@ -149,6 +188,15 @@ pub(super) fn upgrade_block_entity(
     let names = match session.version {
         ServerVersion::V1_20_2 => crate::adapter::v1_20_2_ids::BLOCK_ENTITY_TYPE_NAMES,
         ServerVersion::V1_20_3 => crate::adapter::v1_20_3_ids::BLOCK_ENTITY_TYPE_NAMES,
+        // 1.20.6-1.21.4 servers send sign lines and custom names as JSON strings; the
+        // pinned client reads components (the mirror of `block_entity_text_down`).
+        ServerVersion::V1_20_6
+        | ServerVersion::V1_21_1
+        | ServerVersion::V1_21_3
+        | ServerVersion::V1_21_4 => {
+            sign_text_up(tag);
+            return;
+        }
         _ => return,
     };
     let Some(name) = usize::try_from(old_kind)
@@ -543,6 +591,62 @@ mod tests {
     }
 
     #[test]
+    fn a_1_21_4_sign_lines_and_custom_name_become_components() {
+        use horizon_core::nbt::{JavaString, Tag};
+        let mut tag = Tag::compound([
+            (
+                "front_text",
+                Tag::compound([(
+                    "messages",
+                    Tag::List(vec![
+                        Tag::String("{\"text\":\"hi\",\"bold\":true}".into()),
+                        Tag::String("\"plain\"".into()),
+                    ]),
+                )]),
+            ),
+            ("CustomName", Tag::String("{\"text\":\"named\"}".into())),
+        ]);
+        upgrade_block_entity(&Session::new(ServerVersion::V1_21_4), 0, &mut tag);
+        let Tag::Compound(root) = &tag else {
+            panic!("compound")
+        };
+        let Tag::List(lines) = root
+            .get(&JavaString::from("front_text"))
+            .unwrap()
+            .get("messages")
+            .unwrap()
+        else {
+            panic!("messages");
+        };
+        assert!(matches!(lines[0], Tag::Compound(_)), "{:?}", lines[0]);
+        assert!(
+            matches!(&lines[1], Tag::String(s) if s.to_string_lossy() == "plain"),
+            "{:?}",
+            lines[1]
+        );
+        // A lone-text component minimises to its bare string.
+        assert!(
+            matches!(
+                root.get(&JavaString::from("CustomName")).unwrap(),
+                Tag::String(s) if s.to_string_lossy() == "named"
+            ),
+            "{:?}",
+            root.get(&JavaString::from("CustomName")).unwrap()
+        );
+        // A pinned (component) tag is left alone.
+        let mut pinned_tag = Tag::compound([(
+            "front_text",
+            Tag::compound([(
+                "messages",
+                Tag::List(vec![Tag::compound([("text", Tag::String("hi".into()))])]),
+            )]),
+        )]);
+        let before = pinned_tag.clone();
+        upgrade_block_entity(&Session::new(ServerVersion::V1_21_5), 0, &mut pinned_tag);
+        assert_eq!(pinned_tag, before);
+    }
+
+    #[test]
     fn legacy_block_entity_updates_match_vanilla_forward_datafixes() {
         use horizon_world::datafix::dynamic as d;
         for &version in block_entity_versions() {
@@ -660,7 +764,12 @@ mod tests {
         ] {
             let mut actual = old.clone();
             upgrade_block_entity(&Session::new(version), 19, &mut actual);
-            assert_eq!(actual, old, "{version:?}");
+            // 1.20.6-1.21.4: the banner's CustomName JSON string becomes its component.
+            let mut expected = old.clone();
+            if version != ServerVersion::Current {
+                d::set(&mut expected, "CustomName", d::string("QA Banner"));
+            }
+            assert_eq!(actual, expected, "{version:?}");
         }
         for &version in block_entity_versions() {
             for original in [Tag::End, d::string("opaque non-compound")] {

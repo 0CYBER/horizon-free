@@ -793,6 +793,53 @@ mod tests {
         assert_eq!(r.remaining(), 0);
     }
 
+    /// The sign conversion is its own mirror: a pinned sign written down (JSON-string
+    /// lines) and brought back up for each 1.20.6-1.21.4 keeps its meaning.
+    #[test]
+    fn a_sign_round_trips_down_and_back_up() {
+        let (new, _old) = signs();
+        let mut w = Writer::new();
+        w.i64(crate::buf::pack_block_pos([4, 70, -9]));
+        w.varint(7);
+        w.nbt(&new);
+        let id = packet_ids::play::clientbound::BLOCK_ENTITY_DATA;
+        let down = clientbound(State::Play, id, &w.data).unwrap().unwrap();
+        for version in [
+            ServerVersion::V1_20_6,
+            ServerVersion::V1_21_1,
+            ServerVersion::V1_21_3,
+            ServerVersion::V1_21_4,
+        ] {
+            let session = crate::adapter::session::Session::new(version);
+            let (_, body) = translate::clientbound(&session, State::Play, id, &down)
+                .unwrap()
+                .unwrap();
+            let Ok(play::Clientbound::BlockEntityData(b)) =
+                play::Clientbound::decode(id, &body.unwrap())
+            else {
+                panic!("block entity data {version:?}");
+            };
+            let Tag::List(lines) = b.tag.get("back_text").unwrap().get("messages").unwrap() else {
+                panic!("messages {version:?}");
+            };
+            let styled = lines[1].clone();
+            assert_eq!(
+                styled.get("text"),
+                Some(&string("Hi")),
+                "{version:?}: {styled:?}"
+            );
+            assert!(
+                matches!(styled.get("bold"), Some(Tag::Byte(1))),
+                "{version:?}: {styled:?}"
+            );
+            assert_eq!(
+                styled.get("color"),
+                Some(&string("red")),
+                "{version:?}: {styled:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_signs_lines_are_json_strings_in_a_level_chunk() {
         let (new, old) = signs();
