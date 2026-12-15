@@ -111,3 +111,167 @@ fn console_profile_commands_take_selectors_and_refuse_extra_arguments() {
     drop(l);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// `KickCommand` at the console and RCON: the command takes the players its
+/// selector finds (`EntityArgument.players`), not one player named by the
+/// first word, the reason is the `MessageArgument` it was given, an empty
+/// selector is `argument.entity.notfound.player`, and the server's kick
+/// event is recorded.
+#[test]
+#[ignore = "daily"]
+fn console_and_rcon_kick_take_the_selector() {
+    use horizon_client::lan::Out;
+    use horizon_core::nbt::Tag;
+    use std::sync::mpsc;
+
+    fn disconnects(rx: &mpsc::Receiver<Out>) -> Vec<Tag> {
+        rx.try_iter()
+            .filter_map(|out| match out {
+                Out::Disconnect(reason) => Some(reason),
+                _ => None,
+            })
+            .collect()
+    }
+    fn kicked() -> Tag {
+        Tag::compound([(
+            "translate",
+            Tag::String("multiplayer.disconnect.kicked".into()),
+        )])
+    }
+
+    let dir = crate::game::commands::world("console-kick");
+    let mut resources = None;
+    let (mut game, alice, bob) =
+        crate::game::commands::server_with_two_operators(&dir, &mut resources);
+    // Alice beside the world spawn, Bob a hundred blocks away.
+    for (conn, position) in [(1, [2.5, 64.0, 2.5]), (7, [102.5, 64.0, 2.5])] {
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .update_guest(conn, |g| g.position = position);
+    }
+    let lists = game.server_lists.clone().unwrap();
+    let mut state = state(lists);
+    // Every case starts with nobody kicked: a guest already on its way out
+    // keeps its first reason (`Guest::begin_disconnect`).
+    let reset = |game: &mut crate::game::Game<'_>| {
+        for conn in [1, 7] {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(conn, |g| g.disconnect_pending = false);
+        }
+        let _ = (disconnects(&alice), disconnects(&bob));
+    };
+
+    // A predicate decides: only Alice, beside the spawn, is kicked, and the
+    // dedicated server's event stream hears of it.
+    reset(&mut game);
+    let before = super::events::since(u64::MAX)["next"].as_u64().unwrap();
+    let said = capture_log(|| game.console_line(&mut state, "kick @a[distance=..5]"));
+    assert_eq!(disconnects(&alice), [kicked()], "{said:?}");
+    assert!(disconnects(&bob).is_empty(), "{said:?}");
+    assert!(
+        said.iter().any(|l| {
+            l.contains("Alice") && (l.contains("Kicked") || l.contains("commands.kick.success"))
+        }),
+        "{said:?}"
+    );
+    // The reason as the hub's log language gives it: the translation itself
+    // on a server with players' language loaded, its key in this fixture,
+    // whose hub has no log language.
+    let read = super::events::since(before);
+    assert!(
+        read["events"].as_array().unwrap().iter().any(|e| {
+            e["type"] == "kick"
+                && e["name"] == "Alice"
+                && ["Kicked from the server", "multiplayer.disconnect.kicked"]
+                    .contains(&e["reason"].as_str().unwrap_or_default())
+        }),
+        "{read}"
+    );
+
+    // RCON runs the same console: `@p` is the nearest player to the source.
+    reset(&mut game);
+    let said = capture_log(|| game.rcon_line(&mut state, "kick @p"));
+    assert_eq!(disconnects(&alice), [kicked()], "{said:?}");
+    assert!(disconnects(&bob).is_empty(), "{said:?}");
+
+    // The limit too.
+    reset(&mut game);
+    let said = capture_log(|| game.console_line(&mut state, "kick @a[limit=1]"));
+    assert_eq!(disconnects(&alice), [kicked()], "{said:?}");
+    assert!(disconnects(&bob).is_empty(), "{said:?}");
+
+    // A name is a selector of one, and the reason keeps its spacing.
+    reset(&mut game);
+    let said = capture_log(|| game.console_line(&mut state, "kick Bob late  again"));
+    assert!(disconnects(&alice).is_empty(), "{said:?}");
+    assert_eq!(
+        disconnects(&bob),
+        [Tag::String("late  again".into())],
+        "{said:?}"
+    );
+
+    // A selector in the reason names the players it finds, as a player's
+    // own `/kick` tells them.
+    reset(&mut game);
+    let said = capture_log(|| game.rcon_line(&mut state, "kick @a[name=Alice] @a[name=Alice]"));
+    assert_eq!(
+        disconnects(&alice),
+        [Tag::String("Alice".into())],
+        "{said:?}"
+    );
+    assert!(disconnects(&bob).is_empty(), "{said:?}");
+
+    // A selector that finds nobody kicks nobody, with vanilla's error.
+    reset(&mut game);
+    let said = capture_log(|| game.console_line(&mut state, "kick @a[name=Nobody]"));
+    assert!(disconnects(&alice).is_empty(), "{said:?}");
+    assert!(disconnects(&bob).is_empty(), "{said:?}");
+    assert!(
+        said.iter().any(|l| {
+            l.contains("No player was found") || l.contains("argument.entity.notfound.player")
+        }),
+        "{said:?}"
+    );
+
+    // A connectionless player a mod made is reached by name, as `/kick`
+    // reaches one from a player's own command line.
+    let level = game.level("minecraft:overworld").unwrap();
+    game.fake_player(level, 100, "robot")
+        .expect("a fake player for the kick");
+    let said = capture_log(|| game.console_line(&mut state, "kick robot"));
+    let robot = game
+        .lan
+        .as_ref()
+        .unwrap()
+        .hub
+        .guests
+        .iter()
+        .find(|g| g.name == "robot")
+        .expect("the fake player");
+    assert!(robot.disconnect_pending, "{said:?}");
+
+    // A fake sharing a real player's name is a different identity: kicking
+    // that name kicks the real player only, not the fake namesake.
+    game.fake_player(level, 101, "Alice")
+        .expect("a fake player sharing Alice's name");
+    reset(&mut game);
+    let said = capture_log(|| game.console_line(&mut state, "kick Alice"));
+    assert_eq!(disconnects(&alice), [kicked()], "{said:?}");
+    assert!(disconnects(&bob).is_empty(), "{said:?}");
+    let fake_alice = game
+        .lan
+        .as_ref()
+        .unwrap()
+        .hub
+        .guests
+        .iter()
+        .find(|g| g.name == "Alice" && g.is_fake())
+        .expect("the fake namesake");
+    assert!(!fake_alice.disconnect_pending, "{said:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}

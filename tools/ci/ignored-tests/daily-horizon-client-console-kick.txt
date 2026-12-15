@@ -1,0 +1,2 @@
+# `/kick` at the console or RCON kicks the players its selector finds, with the server's kick event recorded.
+horizon-client game::dedicated::console_profile_tests::console_and_rcon_kick_take_the_selector lib daily resources

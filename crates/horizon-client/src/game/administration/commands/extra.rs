@@ -726,8 +726,14 @@ impl Game<'_> {
         let mut targets = self.entities(ctx, "targets", true).unwrap_or_default();
         // A connectionless player a mod made (`Host::fake_player`) is no
         // selector's player (`PlayerList`), though `/kick` reaches it as it
-        // reaches a guest.
-        if let Some(s) = &selector {
+        // reaches a guest. For a named target this is only a fallback: when
+        // the selector already found a real player of that name, a fake
+        // sharing the name is a different identity and is not kicked too.
+        let named_hit = selector
+            .as_ref()
+            .is_some_and(|s| s.player_name.is_some())
+            && !targets.is_empty();
+        if let (Some(s), false) = (&selector, named_hit) {
             targets.extend(
                 self.lan
                     .iter()
@@ -785,7 +791,11 @@ impl Game<'_> {
             {
                 continue;
             }
-            if let Some(lan) = self.lan.as_mut() {
+            if self.is_dedicated_server() {
+                // The dedicated server's kick event, as its console recorded
+                // it (`Game::kick_conn`).
+                self.kick_conn(conn, tag.clone());
+            } else if let Some(lan) = self.lan.as_mut() {
                 lan.hub.kick(conn, tag.clone());
             }
             // `KickCommand.kickPlayers` names them by `Player.getDisplayName`.

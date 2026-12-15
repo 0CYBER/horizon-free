@@ -124,6 +124,12 @@ pub(in crate::game) fn server_with_two_operators<'a>(
         game.lan.as_mut().unwrap().hub.guests.push(guest);
         receivers.push(rx);
     }
+    // The hand-inserted connections 1 and 7 were never taken from the shared
+    // allocator, which still starts at 1: reserve past them so a later
+    // allocation (`fake_player`, a real join) cannot reuse Alice's or Bob's
+    // connection and have a kick for it resolve to the wrong guest.
+    let shared = &game.lan.as_ref().unwrap().hub.lan.shared;
+    while matches!(shared.next_id(), Some(id) if id <= 7) {}
     let bob = receivers.pop().unwrap();
     let alice = receivers.pop().unwrap();
     (game, alice, bob)

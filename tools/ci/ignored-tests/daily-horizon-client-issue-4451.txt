@@ -508,7 +508,6 @@ horizon-client game::dedicated::missing_mods::tests::check_missing_mods_refuses_
 horizon-client game::dedicated::report::tests::a_capture_of_a_server_with_names_text_and_a_seed_holds_none_of_them lib daily resources
 horizon-client game::dedicated::tests::broadcast_console_destination_follows_role_not_launch_marker lib daily resources
 horizon-client game::dedicated::tests::console_and_management_ip_ban_sets_skip_fake_players lib daily resources
-horizon-client game::dedicated::tests::console_name_lookup_skips_fake_players lib daily resources
 horizon-client game::dispenser::tests::a_can_equip_part_decides_whether_a_dispenser_dresses_a_guest lib daily resources
 horizon-client game::dispenser::tests::a_can_equip_part_decides_which_entity_a_dispenser_dresses lib daily resources
 horizon-client game::dispenser::tests::a_damage_item_part_changes_the_wear_of_a_dispensed_tool lib daily resources
