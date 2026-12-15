@@ -137,9 +137,12 @@ pub trait MenusBackend {
 #[horizon_mod_api_macros::host_area]
 pub trait MenusClientBackend {
     /// Side: client.
-    /// The open inventory screen's slot boxes in menu slot order
+    /// The open inventory or creative screen's slot boxes in menu slot order
     /// (`AbstractContainerScreen.leftPos`/`topPos` plus each `Slot.x`/`Slot.y`, 16x16). A box
     /// is `[x, y, width, height]` in GUI pixels, with `None` for a hidden slot.
+    /// On the creative screen, answers for `InventoryMenu`'s 46 slots at the selected tab's
+    /// positions (inventory tab: armour `5..=8`, main `9..=35`, hotbar `36..=44`, offhand `45`,
+    /// with crafting `0..=4` as `None`; item and search tabs: hotbar `36..=44` only).
     /// Returns `None` for a stale menu, another screen, or an inventory covered
     /// by the recipe book. The boxes follow the actual layout, including GUI
     /// scale and the recipe book's horizontal offset.

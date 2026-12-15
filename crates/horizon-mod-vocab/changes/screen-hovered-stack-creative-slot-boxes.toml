@@ -1,0 +1,5 @@
+ids = [
+    "method:prelude::ScreensClientHost::screen_hovered_stack",
+    "call:ClientHost::screen_hovered_stack",
+]
+why = "Client mods can read the full hovered ItemStack (components included, covering container screens, the creative inventory tab, and scrolled creative catalog picker slots) via ScreensClientHost::screen_hovered_stack alongside screen_hovered_item, and read Creative slot boxes via MenuRef::slot_boxes. screen_hovered_item now shares that gating (Inventory|Creative screens with screen hooks open)."

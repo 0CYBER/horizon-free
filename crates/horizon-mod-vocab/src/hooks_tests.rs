@@ -720,8 +720,8 @@ fn camera_entity_takes_a_client_host(host: &mut dyn ClientHost, mob: EntityRef) 
     moved && own.is_some()
 }
 
-/// Compile-only: a client mod reads the open inventory screen's slot boxes and creative catalog
-/// cells through its menu handle.
+/// Compile-only: a client mod reads the open inventory or creative screen's slot boxes, creative
+/// catalog cells and hovered stack through its menu handle and the client host.
 #[allow(dead_code)]
 fn menu_slot_boxes_take_a_client_host(
     host: &dyn ClientHost,
@@ -730,6 +730,8 @@ fn menu_slot_boxes_take_a_client_host(
     Option<Vec<Option<[f32; 4]>>>,
     Option<Vec<([f32; 4], Option<ItemStack>)>>,
 ) {
+    let _: Option<ItemKey> = host.screen_hovered_item();
+    let _: Option<ItemStack> = host.screen_hovered_stack();
     (menu.slot_boxes(host), menu.creative_catalog(host))
 }
 

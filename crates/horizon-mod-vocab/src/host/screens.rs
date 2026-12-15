@@ -49,6 +49,15 @@ pub trait ScreensClientHost {
     #[access(ClientSetup)]
     fn screen_hovered_item(&self) -> Option<ItemKey>;
     /// Side: client.
+    /// The full item stack in the slot under the pointer on the open container or creative screen
+    /// (`AbstractContainerScreen.getHoveredSlot().getItem()`), components included (enchantments,
+    /// potion contents, custom name, damage). Covers the inventory/container screen, the creative
+    /// inventory tab, and the creative item and search tabs' scrolled catalog slots. Returns `None`
+    /// over no slot, an empty slot, the creative trash slot, or when no container or creative
+    /// screen is open.
+    #[access(ClientSetup)]
+    fn screen_hovered_stack(&self) -> Option<ItemStack>;
+    /// Side: client.
     /// Requests vanilla's menu background blur for this frame, with a per-frame guard
     /// so blur is applied at most once per frame. Returns true if blur was newly
     /// requested this frame, or false if it was already applied/requested this frame.

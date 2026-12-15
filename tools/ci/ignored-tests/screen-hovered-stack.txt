@@ -1,0 +1,3 @@
+# Creative slot boxes and hovered stack tests use prepared resources.
+horizon-client game::native_menu_refs::tests::creative_boxes_follow_the_selected_tab lib daily resources
+horizon-client game::native_menu_refs::tests::hovered_stack_keeps_components_across_inventory_and_creative_tabs lib daily resources

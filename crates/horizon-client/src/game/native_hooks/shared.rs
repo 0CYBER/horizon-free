@@ -5262,6 +5262,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(game.screen_hovered_item(), None);
+        assert_eq!(game.screen_hovered_stack(), None);
     }
 
     /// A mod's own screen opens only over the world, never over another
