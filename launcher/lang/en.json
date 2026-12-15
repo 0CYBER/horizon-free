@@ -1322,6 +1322,7 @@
   "The console shows up here once the server starts.": "The console shows up here once the server starts.",
   "The developer checkout has dirty tracked inputs. Commit your changes first, then rebuild the game and retry.": "The developer checkout has dirty tracked inputs. Commit your changes first, then rebuild the game and retry.",
   "The developer checkout has no HEAD commit.": "The developer checkout has no HEAD commit.",
+  "The drive the launcher's build folder is on (FAT32 or exFAT, as on many portable drives) can't store the 1970 file times some crates carry. Move the launcher's data to an NTFS drive in Settings > Data folder, then build again.": "The drive the launcher's build folder is on (FAT32 or exFAT, as on many portable drives) can't store the 1970 file times some crates carry. Move the launcher's data to an NTFS drive in Settings > Data folder, then build again.",
   "The export includes your saved Multiplayer server list and its addresses.": "The export includes your saved Multiplayer server list and its addresses.",
   "The first one becomes an operator. Add more later on the Players tab.": "The first one becomes an operator. Add more later on the Players tab.",
   "The founder set": "The founder set",

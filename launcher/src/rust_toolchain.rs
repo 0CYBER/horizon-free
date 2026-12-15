@@ -558,9 +558,205 @@ pub fn root() -> PathBuf {
     backend::build_dir().join("rust")
 }
 
-/// The Cargo home of native builds (downloaded crates, horizon-mixins), never the player's own.
+/// The Cargo home of native builds (downloaded crates, horizon-mixins), never the player's own:
+/// `<build dir>/cargo`, unless files there can't take the times Cargo unpacks some crates with
+/// ([`takes_cargo_times`], which only Windows refuses): then [`moved_cargo_home`], when there is one.
 pub fn cargo_home() -> PathBuf {
-    backend::build_dir().join("cargo")
+    let build = backend::build_dir();
+    if !cfg!(windows) || takes_cargo_times(&build) {
+        return build.join("cargo");
+    }
+    moved_cargo_home().unwrap_or_else(|| build.join("cargo"))
+}
+
+/// Where native builds keep their Cargo home when the build folder's drive can't take Cargo's
+/// file times (#16702): `%LOCALAPPDATA%\horizon-launcher\cargo`, this account's own folder on the
+/// system drive. Only this account (and the administrators) can write there, so another account
+/// can't plant a Cargo configuration in it, and it is the same folder wherever the data is, so
+/// `rust remove`, uninstalling and the Storage page find it after the data moves on. None off
+/// Windows, and when the build tools couldn't read the path ([`moved_cargo_home_in`]).
+pub(crate) fn moved_cargo_home() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    // A unit test never reaches the player's own folders: its scratch build folder stands in, a
+    // path the build tools can read. The real folder is resolved as `backend::build_dir` resolves
+    // the data folder, so the tools are never handed a link (a profile moved behind a junction).
+    let local = if cfg!(test) {
+        backend::build_dir().join("local")
+    } else {
+        let local = dirs::data_local_dir()?;
+        local.canonicalize().map(backend::plain).unwrap_or(local)
+    };
+    moved_cargo_home_in(&local)
+}
+
+/// [`moved_cargo_home`] in the local app data folder `local`: None when the build tools couldn't
+/// read it, with a space or a letter outside ASCII in the profile's folder name, the rule a build
+/// folder is held to (`data_location::tool_safe`). MinGW-w64's tools open paths through ANSI calls
+/// (#5189), and a crate's build script can hand them folders inside the crate, as
+/// `windows_x86_64_gnu` hands the linker its import libraries.
+fn moved_cargo_home_in(local: &Path) -> Option<PathBuf> {
+    let home = local.join("horizon-launcher").join("cargo");
+    (local.is_absolute() && crate::data_location::tool_safe(&home).is_ok()).then_some(home)
+}
+
+/// The lock beside the moved Cargo home `home` that keeps it whole while a build uses it. Every
+/// build folder of this account sends Cargo there, while each build's lease
+/// (`native_cache::Cache`) only covers its own build folder. A build holds the lock shared from its
+/// lease until its cleanup ([`share_moved_cargo_home`]); whatever deletes the home claims it alone,
+/// without waiting ([`claim_moved_cargo_home`]), and leaves the home while a build holds it.
+fn lock_moved_cargo_home(
+    home: &Path,
+    mode: crate::native_cache::LockMode,
+) -> Result<crate::native_cache::Locked, crate::native_cache::Error> {
+    let holder = matches!(mode, crate::native_cache::LockMode::Shared);
+    let file = open_moved_cargo_home_lock(home, holder)?;
+    crate::native_cache::locked(file, mode)
+}
+
+/// [`lock_moved_cargo_home`]'s file, opened, for a `holder` or a claim. On Windows a holder's open
+/// doesn't share deletion, so [`remove_moved_cargo_home_lock`] can't unlink the file while a build
+/// has it open, even before the build has locked it.
+fn open_moved_cargo_home_lock(
+    home: &Path,
+    holder: bool,
+) -> Result<fs::File, crate::native_cache::Error> {
+    let lock = moved_cargo_home_lock(home);
+    if let Some(folder) = lock.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    crate::native_cache::checked(&lock, false)?;
+    let mut options = fs::File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(windows)]
+    if holder {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
+    }
+    #[cfg(not(windows))]
+    let _ = holder;
+    Ok(options.open(&lock)?)
+}
+
+/// [`lock_moved_cargo_home`]'s file, beside the moved Cargo home `home`.
+pub(crate) fn moved_cargo_home_lock(home: &Path) -> PathBuf {
+    home.with_file_name(".cargo-home.lock")
+}
+
+/// The moved Cargo home's lock, shared, when this build folder's builds run Cargo there now
+/// ([`cargo_home`]); None when they use the build folder's own `cargo`, which the build lease
+/// covers. `Error::Busy` while something is deleting the home.
+pub(crate) fn share_moved_cargo_home(
+) -> Result<Option<crate::native_cache::Locked>, crate::native_cache::Error> {
+    match moved_cargo_home() {
+        Some(home) if cargo_home() == home => hold_moved_cargo_home(&home).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// [`share_moved_cargo_home`] for the moved Cargo home `home`.
+pub(crate) fn hold_moved_cargo_home(
+    home: &Path,
+) -> Result<crate::native_cache::Locked, crate::native_cache::Error> {
+    lock_moved_cargo_home(home, crate::native_cache::LockMode::Shared)
+}
+
+/// The moved Cargo home `home`'s lock, alone, for deleting the home: `Error::Busy` while a build
+/// of any build folder holds it.
+pub(crate) fn claim_moved_cargo_home(
+    home: &Path,
+) -> Result<crate::native_cache::Locked, crate::native_cache::Error> {
+    lock_moved_cargo_home(home, crate::native_cache::LockMode::Exclusive)
+}
+
+/// [`claim_moved_cargo_home`] for removing the home with its lock, when either is there; None,
+/// with nothing made, when neither is.
+pub(crate) fn claim_moved_cargo_home_to_remove(
+    home: &Path,
+) -> Result<Option<crate::native_cache::Locked>, crate::native_cache::Error> {
+    if !home.exists() && !moved_cargo_home_lock(home).exists() {
+        return Ok(None);
+    }
+    claim_moved_cargo_home(home).map(Some)
+}
+
+/// Once the moved Cargo home `home` is removed under `claim`, its lock file and its folder when
+/// nothing else is in it, removed before the claim lets go: no build holds that lock file then,
+/// and a build that comes after makes a new one. A build that has opened it but not yet locked it
+/// keeps it there ([`open_moved_cargo_home_lock`]), so its hold is on the file later claims see.
+/// Let go first, a build could take the lock file in between and keep a hold on a file no later
+/// claim sees.
+pub(crate) fn remove_moved_cargo_home_lock(home: &Path, claim: crate::native_cache::Locked) {
+    let _ = fs::remove_file(moved_cargo_home_lock(home));
+    if let Some(folder) = home.parent() {
+        let _ = fs::remove_dir(folder);
+    }
+    drop(claim);
+}
+
+/// Whether files in `dir` take the time Cargo sets on the files it generated into a crate it unpacks
+/// (`Cargo.toml`, `.cargo_vcs_info.json`): 1970-01-01, one second in, in crates an older Cargo
+/// packaged (`itoa` 0.4.8, `cargo-platform` 0.1.9; newer ones carry 2006-07-24). FAT32's and
+/// exFAT's times start in 1980, and Windows refuses an earlier one ("The parameter is incorrect",
+/// os error 87), so no such crate unpacks on a drive formatted so, as portable drives often are
+/// (#16702). Asked of a scratch file in `dir`, named for this call alone: threads asking at once
+/// would otherwise share one file, and a name another call is deleting can't be created. A folder
+/// where none can be made is taken to take it.
+fn takes_cargo_times(dir: &Path) -> bool {
+    #[cfg(test)]
+    if let Some(taken) = TIMES_TAKEN.with(std::cell::Cell::get) {
+        return taken;
+    }
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static PROBES: AtomicU64 = AtomicU64::new(0);
+    let probe = dir.join(format!(
+        ".cargo-time-probe-{}-{}",
+        std::process::id(),
+        PROBES.fetch_add(1, Ordering::Relaxed)
+    ));
+    let Ok(file) = fs::File::create(&probe) else {
+        return true;
+    };
+    let set = file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1));
+    drop(file);
+    let _ = fs::remove_file(&probe);
+    time_taken(set)
+}
+
+/// What setting the probe's time says about its folder: only Windows' answer for a time the
+/// volume can't store (os error 87, what FAT32 and exFAT give) moves the Cargo home. A probe that
+/// fails for another reason keeps it in the build folder, so a folder only the player can write
+/// to never sends Cargo's configuration to a shared one.
+fn time_taken(set: std::io::Result<()>) -> bool {
+    !matches!(set, Err(error) if error.raw_os_error() == Some(87))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What [`takes_cargo_times`] answers on this test's thread instead of asking the drive: a
+    /// test can't make a FAT32 or exFAT folder.
+    static TIMES_TAKEN: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Makes [`takes_cargo_times`] answer `taken` on this test's thread until it is dropped.
+#[cfg(test)]
+pub(crate) struct TimesTaken;
+
+#[cfg(test)]
+impl TimesTaken {
+    pub(crate) fn answer(taken: bool) -> Self {
+        TIMES_TAKEN.with(|answer| answer.set(Some(taken)));
+        TimesTaken
+    }
+}
+
+#[cfg(test)]
+impl Drop for TimesTaken {
+    fn drop(&mut self) {
+        TIMES_TAKEN.with(|answer| answer.set(None));
+    }
 }
 
 fn dir_for(host: &Host) -> PathBuf {
@@ -1076,12 +1272,42 @@ fn linux_needs(ok: impl Fn(&str, &[&str]) -> bool, os: &str, full: bool) -> Resu
     ))
 }
 
-/// Removes every toolchain, the native builds' Cargo home and their scratch folder.
+/// Removes every toolchain, the native builds' Cargo homes and their scratch folder: the build
+/// folder's `cargo` and [`moved_cargo_home`] both, whichever the build folder's drive uses now.
 pub fn remove() -> Result<(), String> {
-    for dir in [root(), cargo_home(), backend::build_dir().join("tmp")] {
+    remove_in(&backend::build_dir(), moved_cargo_home().as_deref())
+}
+
+/// [`remove`] for the build folder `build` and the Cargo home `moved` keeps outside it. The moved
+/// home is claimed first ([`claim_moved_cargo_home_to_remove`]): while a build of any build folder
+/// uses it, nothing is removed. Its lock and its folder in `%LOCALAPPDATA%` go last, as
+/// uninstalling removes them ([`remove_moved_cargo_home_lock`]).
+fn remove_in(build: &Path, moved: Option<&Path>) -> Result<(), String> {
+    let claim = match moved {
+        Some(home) => claim_moved_cargo_home_to_remove(home)
+            .map_err(|error| {
+                format!(
+                    "{}: {}",
+                    home.display(),
+                    crate::native_mods::cache_error(error)
+                )
+            })?
+            .map(|claim| (home, claim)),
+        None => None,
+    };
+    let dirs = [
+        Some(build.join("rust")),
+        Some(build.join("cargo")),
+        claim.as_ref().map(|(home, _)| home.to_path_buf()),
+        Some(build.join("tmp")),
+    ];
+    for dir in dirs.into_iter().flatten() {
         if dir.exists() {
             fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         }
+    }
+    if let Some((home, claim)) = claim {
+        remove_moved_cargo_home_lock(home, claim);
     }
     Ok(())
 }
@@ -1445,6 +1671,174 @@ mod tests {
             Some(toolchain.dir.join("bin"))
         );
         assert!(get("CARGO_HOME").flatten().unwrap().ends_with("cargo"));
+    }
+
+    /// #16702: the Cargo home a build folder on FAT32 or exFAT can't keep is this account's own,
+    /// in its local app data, where the build tools can read it; nowhere when they couldn't.
+    #[test]
+    fn the_moved_cargo_home_is_in_local_app_data_where_the_tools_can_read_it() {
+        let local = Path::new(if cfg!(windows) {
+            r"C:\Users\pavlo\AppData\Local"
+        } else {
+            "/home/pavlo/.local/share"
+        });
+        assert_eq!(
+            moved_cargo_home_in(local),
+            Some(local.join("horizon-launcher").join("cargo"))
+        );
+        assert_eq!(moved_cargo_home_in(Path::new("AppData")), None, "relative");
+        if cfg!(windows) {
+            for unreadable in [
+                r"C:\Users\Павло\AppData\Local",
+                r"C:\Users\Pavlo K\AppData\Local",
+            ] {
+                assert_eq!(
+                    moved_cargo_home_in(Path::new(unreadable)),
+                    None,
+                    "{unreadable}"
+                );
+            }
+        }
+    }
+
+    /// The build folder's own answer decides where a build's Cargo works: a drive that can't take
+    /// Cargo's file times sends it to [`moved_cargo_home`], and the build's command hands that
+    /// home to Cargo; an ordinary drive keeps it in the build folder.
+    #[test]
+    fn a_build_folder_that_cant_take_cargos_file_times_builds_with_the_moved_cargo_home() {
+        let build = backend::build_dir();
+        let toolchain = Toolchain {
+            dir: PathBuf::from("/rust/1.99.1-x"),
+            host: &HOSTS[0],
+        };
+        let handed = || {
+            toolchain
+                .command(&toolchain.cargo())
+                .get_envs()
+                .find(|(name, _)| *name == "CARGO_HOME")
+                .and_then(|(_, value)| value)
+                .map(PathBuf::from)
+        };
+        {
+            let _fat = TimesTaken::answer(false);
+            let moved = moved_cargo_home();
+            if cfg!(windows) {
+                assert!(
+                    moved.is_some(),
+                    "this test's folders can be read by the tools"
+                );
+            }
+            let expected = moved.unwrap_or_else(|| build.join("cargo"));
+            assert_eq!(cargo_home(), expected);
+            assert_eq!(handed(), Some(expected));
+        }
+        let _ntfs = TimesTaken::answer(true);
+        assert_eq!(cargo_home(), build.join("cargo"));
+        assert_eq!(handed(), Some(build.join("cargo")));
+    }
+
+    /// `rust remove` takes both Cargo homes, the build folder's and the moved one, whichever the
+    /// drive uses now, with the moved one's lock and its folder once that is empty, as uninstalling
+    /// does; nothing more. While a build of another build folder holds the moved home, it removes
+    /// nothing and says why.
+    #[test]
+    fn rust_remove_takes_both_cargo_homes() {
+        let root = std::env::temp_dir().join(format!("horizon-rust-remove-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let build = root.join("build");
+        let local = root.join("local").join("horizon-launcher");
+        let moved = local.join("cargo");
+        let lock = moved_cargo_home_lock(&moved);
+        let make = || {
+            for dir in [
+                build.join("rust/1.99.1-x"),
+                build.join("cargo/registry"),
+                build.join("tmp"),
+                build.join("native"),
+                moved.join("registry/src"),
+            ] {
+                fs::create_dir_all(dir).unwrap();
+            }
+        };
+        make();
+        let held = hold_moved_cargo_home(&moved).unwrap();
+        let refused = remove_in(&build, Some(&moved)).unwrap_err();
+        assert!(refused.contains(&moved.display().to_string()), "{refused}");
+        for kept in ["rust", "cargo", "tmp"] {
+            assert!(build.join(kept).exists(), "{kept} stays while it's refused");
+        }
+        assert!(moved.join("registry/src").exists());
+        drop(held);
+        remove_in(&build, Some(&moved)).unwrap();
+        for gone in ["rust", "cargo", "tmp"] {
+            assert!(!build.join(gone).exists(), "{gone}");
+        }
+        assert!(build.join("native").exists(), "the builds stay");
+        assert!(!local.exists(), "the moved home, its lock and its folder");
+        make();
+        drop(hold_moved_cargo_home(&moved).unwrap());
+        fs::write(local.join("other"), b"").unwrap();
+        remove_in(&build, Some(&moved)).unwrap();
+        assert!(!moved.exists() && !lock.exists());
+        assert!(
+            local.join("other").exists(),
+            "a folder with more in it stays"
+        );
+        make();
+        remove_in(&build, None).unwrap();
+        assert!(moved.exists(), "a home that isn't named stays");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A build that has opened the moved home's lock file but not yet locked it, while `rust
+    /// remove` or uninstalling removes that file under its claim: the file stays, so the build's
+    /// hold is on the file the next claim sees, and goes once no build has it open.
+    #[cfg(windows)]
+    #[test]
+    fn a_lock_file_a_build_has_open_stays() {
+        let root = std::env::temp_dir().join(format!("horizon-home-lock-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let home = root.join("horizon-launcher").join("cargo");
+        fs::create_dir_all(&home).unwrap();
+        let lock = moved_cargo_home_lock(&home);
+        let opened = open_moved_cargo_home_lock(&home, true).unwrap();
+        remove_moved_cargo_home_lock(&home, claim_moved_cargo_home(&home).unwrap());
+        assert!(lock.exists(), "kept while a build has it open");
+        let held =
+            crate::native_cache::locked(opened, crate::native_cache::LockMode::Shared).unwrap();
+        assert!(matches!(
+            claim_moved_cargo_home(&home),
+            Err(crate::native_cache::Error::Busy)
+        ));
+        drop(held);
+        remove_moved_cargo_home_lock(&home, claim_moved_cargo_home(&home).unwrap());
+        assert!(!lock.exists(), "removed once no build has it open");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An ordinary drive takes Cargo's file times, so its crates stay in the build folder, and
+    /// asking leaves the folder as it was.
+    #[test]
+    fn a_folder_on_an_ordinary_drive_takes_cargos_file_times() {
+        let dir = std::env::temp_dir().join(format!("horizon-cargo-times-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        assert!(takes_cargo_times(&dir));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0, "the probe is gone");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Only the answer FAT32 and exFAT give for a time they can't store moves the Cargo home; a
+    /// probe refused for another reason keeps it in the build folder.
+    #[test]
+    fn only_a_time_the_drive_cant_store_moves_the_cargo_home() {
+        assert!(time_taken(Ok(())));
+        assert!(!time_taken(Err(std::io::Error::from_raw_os_error(87))));
+        assert!(
+            time_taken(Err(std::io::Error::from_raw_os_error(5))),
+            "access denied"
+        );
+        assert!(time_taken(Err(std::io::Error::other("anything else"))));
     }
 
     /// #16718: the Settings page's proxy reaches the build's Cargo, which downloads the crates and

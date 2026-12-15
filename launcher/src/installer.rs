@@ -558,9 +558,36 @@ pub fn uninstall(remove_data: bool, progress: impl Fn(Step, f32)) -> Result<Vec<
         let data = backend::data_dir();
         let location = moved_location();
         remove_data_and_builds(&data, location.as_ref(), backend::build_dir, &mut left);
+        remove_moved_cargo_home(
+            crate::rust_toolchain::moved_cargo_home().as_deref(),
+            &mut left,
+        );
     }
     progress(Step::Data, 1.0);
     Ok(left)
+}
+
+/// The Cargo home a build folder on FAT32 or exFAT keeps in this account's local app data
+/// (`rust_toolchain::moved_cargo_home`, #16702), wherever the data folder is now, with its lock and
+/// its folder there when nothing else is in it. It is the launcher's own, made for no other data.
+/// While a native build of another data folder holds it, it stays, and `left` says so; the claim
+/// is held until its lock file is gone (`rust_toolchain::remove_moved_cargo_home_lock`).
+fn remove_moved_cargo_home(home: Option<&Path>, left: &mut Vec<String>) {
+    let Some(home) = home else {
+        return;
+    };
+    match crate::rust_toolchain::claim_moved_cargo_home_to_remove(home) {
+        Ok(Some(claim)) => {
+            remove_all(home, left);
+            crate::rust_toolchain::remove_moved_cargo_home_lock(home, claim);
+        }
+        Ok(None) => {}
+        Err(error) => left.push(format!(
+            "{} ({})",
+            home.display(),
+            crate::native_mods::cache_error(error)
+        )),
+    }
 }
 
 /// After a self-update put `version` at `exe`: the Uninstall entry names the new version and size.
@@ -643,6 +670,54 @@ mod tests {
             folder_for(Path::new(r"C:\Games\horizon launcher")),
             PathBuf::from(r"C:\Games\horizon launcher")
         );
+    }
+
+    /// #16702: uninstalling with the data takes the Cargo home a build folder on FAT32 or exFAT
+    /// kept in local app data, its lock, and its folder once that is empty; a folder with more in
+    /// it stays. While a native build of another data folder holds the home, it stays and is named.
+    #[test]
+    fn uninstall_removes_the_moved_cargo_home() {
+        let root =
+            std::env::temp_dir().join(format!("horizon-uninstall-cargo-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let folder = root.join("horizon-launcher");
+        let home = folder.join("cargo");
+        fs::create_dir_all(home.join("registry/src")).unwrap();
+        fs::write(home.join("registry/src/lib.rs"), b"").unwrap();
+        let mut left = Vec::new();
+        let held = crate::rust_toolchain::hold_moved_cargo_home(&home).unwrap();
+        remove_moved_cargo_home(Some(&home), &mut left);
+        assert_eq!(left.len(), 1, "{left:?}");
+        assert!(left[0].starts_with(&home.display().to_string()), "{left:?}");
+        assert!(home.join("registry/src/lib.rs").exists(), "kept while held");
+        drop(held);
+        left.clear();
+        remove_moved_cargo_home(Some(&home), &mut left);
+        assert!(left.is_empty(), "{left:?}");
+        assert!(
+            !folder.exists(),
+            "the home, its lock, and its folder once empty"
+        );
+        remove_moved_cargo_home(Some(&home), &mut left);
+        assert!(left.is_empty(), "nothing to remove is no error: {left:?}");
+        assert!(!folder.exists(), "and nothing is made");
+        // What a Storage clear leaves: the lock alone, which uninstalling takes with its folder.
+        drop(crate::rust_toolchain::hold_moved_cargo_home(&home).unwrap());
+        assert!(crate::rust_toolchain::moved_cargo_home_lock(&home).exists());
+        remove_moved_cargo_home(Some(&home), &mut left);
+        assert!(left.is_empty(), "{left:?}");
+        assert!(!folder.exists(), "a lone lock and its folder");
+        fs::create_dir_all(home.join("registry")).unwrap();
+        fs::write(folder.join("other"), b"").unwrap();
+        remove_moved_cargo_home(Some(&home), &mut left);
+        assert!(!home.exists());
+        assert!(
+            folder.join("other").exists(),
+            "a folder with more in it stays"
+        );
+        remove_moved_cargo_home(None, &mut left);
+        assert!(left.is_empty(), "{left:?}");
+        fs::remove_dir_all(&root).unwrap();
     }
 
     fn moved_to(folder: &str) -> Roots {

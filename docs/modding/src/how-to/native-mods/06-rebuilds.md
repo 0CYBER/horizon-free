@@ -43,3 +43,13 @@ The launcher uses its pinned Rust toolchain, not the player's Rust installation.
 compiler flags, Cargo configuration and target settings from the player's environment. Build
 inputs and outputs stay in managed launcher storage. On Windows the build tools require paths
 the linker can open; the launcher chooses a managed ASCII path when necessary.
+
+Crates an older Cargo packaged carry file times from before 1980, which FAT32 and exFAT, the
+usual formats of portable drives, can't store. When the build folder is on such a drive, Cargo's
+home moves to `%LOCALAPPDATA%\horizon-launcher\cargo`, this account's own folder on the system
+drive, the same one wherever the data is. The Storage page counts it in the Rust compiler row and
+can clear it, also once the data is back on a drive that takes those times; `horizon-launcher rust
+remove` and uninstalling with the data remove it too. All three leave it while a native build of
+another data folder uses it. When that path has a space or a letter outside ASCII, which the build
+tools can't read, Cargo's home stays on the drive, and a build that needs such a crate fails on
+its file times: move the data to an NTFS drive (Settings > Data folder).

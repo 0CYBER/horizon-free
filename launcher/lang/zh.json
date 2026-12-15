@@ -1006,6 +1006,7 @@
   "The big modpacks' home": "大型整合包的首选",
   "The build is running. Cancel it from the card above.": "构建正在运行。请在上面的卡片中取消它。",
   "The console shows up here once the server starts.": "服务器启动后，控制台会显示在这里。",
+  "The drive the launcher's build folder is on (FAT32 or exFAT, as on many portable drives) can't store the 1970 file times some crates carry. Move the launcher's data to an NTFS drive in Settings > Data folder, then build again.": "启动器构建文件夹所在的驱动器使用 FAT32 或 exFAT 文件系统（常见于移动存储设备），无法保存某些 crate 中的 1970 年文件时间戳。请在“设置 > 数据文件夹”中将启动器数据移至 NTFS 驱动器，然后重新构建。",
   "The export includes your saved Multiplayer server list and its addresses.": "导出文件包含你保存的多人游戏服务器列表及其中的服务器地址。",
   "The first one becomes an operator. Add more later on the Players tab.": "第一位会成为管理员。之后可在玩家标签页中添加更多。",
   "The founder set": "创始者套装",
