@@ -7848,7 +7848,7 @@ pub(crate) fn stonecutter_table(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// `AgeableMob.DATA_BABY_ID` in an entity state's meta (absent: grown up).
 fn entity_is_baby(e: &EntityState) -> bool {

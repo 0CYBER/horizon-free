@@ -514,7 +514,7 @@ fn self_pose_wire_lifecycle_preserves_existing_publishers() {
 
 /// A hub with one placed guest, the speed effect registered, and what the
 /// guest is sent.
-fn hub_with_a_guest() -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
+pub(in crate::lan) fn hub_with_a_guest() -> (Hub, std::sync::mpsc::Receiver<crate::lan::Out>) {
     let mut sync = SyncData::empty();
     sync.builtin.registries.insert(
         "minecraft:mob_effect".to_string(),

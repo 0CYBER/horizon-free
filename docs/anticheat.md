@@ -59,7 +59,7 @@ falls back by `decay` every second. From `setback` on, the move or action is can
 put back where the server last had them (`combat` drops the attacks instead, and `ground` only drops the
 claim: `setback = 0` makes it log only); from `alert` on, the console, the log and the online operators
 are told (at most once a second per player and check); from `kick` on, the player is disconnected with
-"Kicked by the server's anticheat". A threshold at 0 turns that action off.
+"Kicked by the server's anticheat: <reason>." (and the remaining reconnect wait on repeat kicks). A threshold at 0 turns that action off.
 
 A check's kicks are counted for each player, across sessions and restarts (`strikes`,
 `anticheat-strikes.json`). The kick that reaches the check's `ban_after` bans instead: the player goes

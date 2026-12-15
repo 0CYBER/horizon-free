@@ -3498,6 +3498,9 @@ impl Game<'_> {
                 "WARN",
                 &format!("Can't ban {name} ({reason}): no ban list; kicked"),
             );
+            let check = reason
+                .strip_prefix("Horizon anticheat: ")
+                .and_then(horizon_anticheat::Check::from_name);
             let conns: Vec<u32> = hub
                 .guests
                 .iter()
@@ -3505,7 +3508,7 @@ impl Game<'_> {
                 .map(|g| g.conn)
                 .collect();
             for conn in conns {
-                hub.anticheat_kick(conn);
+                hub.anticheat_kick(conn, check);
             }
             return;
         };

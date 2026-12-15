@@ -60,6 +60,13 @@ macro_rules! checks {
             pub fn name(self) -> &'static str {
                 match self { $(Check::$Check => stringify!($field),)* }
             }
+            /// Look up a check by its `server.toml` / alert name.
+            pub fn from_name(name: &str) -> Option<Self> {
+                match name {
+                    $(stringify!($field) => Some(Check::$Check),)*
+                    _ => None,
+                }
+            }
         }
 
         $(
@@ -220,6 +227,20 @@ checks! {
 
 /// How many checks there are.
 pub const CHECKS: usize = Check::ALL.len();
+
+impl Check {
+    /// Short, plain-English reason and hint shown on an anticheat kick screen, without exposing
+    /// internal violation levels or thresholds.
+    pub fn kick_hint(self) -> &'static str {
+        match self {
+            Check::Combat => "invalid combat actions (disable combat or auto-attack mods)",
+            Check::Timer => "client tick speed mismatch (disable timer/speed mods)",
+            Check::Ground | Check::Prediction | Check::Blatant => {
+                "invalid movement (disable movement or flight mods)"
+            }
+        }
+    }
+}
 
 impl Config {
     /// The `[anticheat]` section of a whole `server.toml`; the default (on) when it has none.
@@ -704,5 +725,28 @@ mod tests {
         }
         assert!(p.vl(&c, Check::Prediction, 100) <= MAX_VL);
         assert_eq!(p.flag(&c, Check::Prediction, 50.0, 100).vl, MAX_VL);
+    }
+
+    #[test]
+    fn check_kick_hints_and_names_cover_every_check() {
+        for &check in Check::ALL {
+            assert_eq!(Check::from_name(check.name()), Some(check));
+            assert!(!check.kick_hint().is_empty(), "{}", check.name());
+        }
+        assert_eq!(Check::from_name("unknown"), None);
+        assert_eq!(
+            Check::Combat.kick_hint(),
+            "invalid combat actions (disable combat or auto-attack mods)"
+        );
+        assert_eq!(
+            Check::Timer.kick_hint(),
+            "client tick speed mismatch (disable timer/speed mods)"
+        );
+        for movement in [Check::Ground, Check::Prediction, Check::Blatant] {
+            assert_eq!(
+                movement.kick_hint(),
+                "invalid movement (disable movement or flight mods)"
+            );
+        }
     }
 }

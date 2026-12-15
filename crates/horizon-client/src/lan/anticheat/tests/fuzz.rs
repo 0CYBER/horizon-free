@@ -15,8 +15,8 @@ fn cooldowns_grow_with_the_kicks_of_the_last_half_hour() {
         let mut ac = Anticheat::new(Config::default());
         let start = Instant::now();
         let mut now = Duration::ZERO;
-        // Each player's kicks in a row, when the last was, and its wait.
-        let mut kicked: HashMap<u128, (u32, Duration, Duration)> = HashMap::new();
+        // Each player's kicks in a row, when the last was, its wait, and its check.
+        let mut kicked: HashMap<u128, (u32, Duration, Duration, Check)> = HashMap::new();
         let mut longest = Duration::ZERO;
         for step in 0..steps(2000) {
             // A reconnect spam, a while, or long enough to be forgiven.
@@ -30,20 +30,23 @@ fn cooldowns_grow_with_the_kicks_of_the_last_half_hour() {
             if rng.chance(0.3) {
                 let before = kicked
                     .get(&uuid)
-                    .filter(|&&(_, last, _)| now - last <= KICK_COOLDOWN_WINDOW)
-                    .map_or(0, |&(kicks, _, _)| kicks);
-                let wait = ac.record_kick_cooldown(uuid, start + now);
+                    .filter(|&&(_, last, _, _)| now - last <= KICK_COOLDOWN_WINDOW)
+                    .map_or(0, |&(kicks, _, _, _)| kicks);
+                let check = Check::ALL[rng.below(Check::ALL.len() as u64) as usize];
+                let wait = ac.record_kick_cooldown(uuid, Some(check), start + now);
                 let expected = [0, 60, 300, 900][before.min(3) as usize];
                 assert_eq!(wait, Duration::from_secs(expected), "{at}");
-                kicked.insert(uuid, (before + 1, now, wait));
+                kicked.insert(uuid, (before + 1, now, wait, check));
                 longest = longest.max(wait);
             } else {
-                let left = kicked
-                    .get(&uuid)
-                    .and_then(|&(_, last, wait)| (last + wait).checked_sub(now))
-                    .filter(|left| !left.is_zero());
+                let left = kicked.get(&uuid).and_then(|&(_, last, wait, check)| {
+                    (last + wait)
+                        .checked_sub(now)
+                        .filter(|left| !left.is_zero())
+                        .map(|left| (left, Some(check)))
+                });
                 assert_eq!(ac.reconnect_wait(uuid, start + now), left, "{at}");
-                if let Some(left) = left {
+                if let Some((left, _)) = left {
                     let said = format_cooldown(left);
                     assert!(said.ends_with('s') || said.ends_with('m'), "{at}: {said}");
                     assert_ne!(said, "0s", "{at}");
