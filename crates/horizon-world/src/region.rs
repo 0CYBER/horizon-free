@@ -337,12 +337,44 @@ fn read_header_with(
     }
     Ok((offsets, timestamps))
 }
+/// The `len` inline payload bytes at the file's position: `None` when the
+/// file ends first (a truncated chunk). A real `File`'s `read_to_end`
+/// fills the spare capacity in one read with no zero-fill; the generic
+/// `read_to_end` on a `read`-only reader zeroes and grows instead, so the
+/// test disk loops on its inherent `read` into a zero-filled buffer.
+fn read_payload(file: &mut Disk, len: usize) -> io::Result<Option<Vec<u8>>> {
+    match file {
+        Disk::File(f) => {
+            let mut data = Vec::with_capacity(len);
+            match Read::by_ref(f).take(len as u64).read_to_end(&mut data) {
+                Ok(n) if n == len => Ok(Some(data)),
+                Ok(_) => Ok(None),
+                Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+                Err(e) => Err(e),
+            }
+        }
+        #[cfg(test)]
+        Disk::Sim(sim) => {
+            let mut data = vec![0; len];
+            let mut filled = 0;
+            while filled < len {
+                match sim.read(&mut data[filled..]) {
+                    Ok(0) => return Ok(None),
+                    Ok(n) => filled += n,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e),
+                }
+            }
+            Ok(Some(data))
+        }
+    }
+}
 /// `RegionFile.getChunkDataInputStream` for the chunk the header puts at
 /// `offset`: a chunk the file cannot deliver is absent (`null`), not an
 /// error, so a reader skips it the way vanilla does instead of giving up on
 /// the whole region.
 fn read_record(
-    file: &mut (impl Read + Seek),
+    file: &mut Disk,
     directory: &Path,
     chunk: ChunkPos,
     offset: u32,
@@ -382,11 +414,9 @@ fn read_record(
         }
         data
     } else {
-        let mut data = vec![0; len - 1];
-        match file.read_exact(&mut data) {
-            Ok(()) => data,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e),
+        match read_payload(file, len - 1)? {
+            Some(data) => data,
+            None => return Ok(None),
         }
     };
     Ok(Some(ChunkRecord {
@@ -1168,7 +1198,7 @@ impl RegionHeader {
         }
         let directory = self.path.parent().unwrap_or(Path::new("."));
         read_record(
-            &mut File::open(&self.path)?,
+            &mut Disk::File(File::open(&self.path)?),
             directory,
             chunk,
             self.offsets[i],
