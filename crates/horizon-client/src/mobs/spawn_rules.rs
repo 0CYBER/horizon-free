@@ -195,7 +195,9 @@ fn immune_tag(s: Species) -> Option<&'static str> {
 }
 /// `BlockState.isValidSpawn(level, pos, type)` for the block at a position.
 pub fn is_valid_spawn<L: SpawnLevel>(s: Species, l: &L, x: i32, y: i32, z: i32) -> bool {
-    if name(l, x, y, z) == "minecraft:magma_block" {
+    // One read of the block: its name and its flags come from the same state.
+    let state = l.state(x, y, z);
+    if &*l.facts().get(state).name == "minecraft:magma_block" {
         return fire_immune(s);
     }
     let bit = match s {
@@ -203,16 +205,18 @@ pub fn is_valid_spawn<L: SpawnLevel>(s: Species, l: &L, x: i32, y: i32, z: i32) 
         Species::PolarBear => data::VALID_SPAWN_ICE,
         _ => data::VALID_SPAWN,
     };
-    flags(l, x, y, z) & bit != 0
+    l.mob_data().state(state).flags & bit != 0
 }
 /// `NaturalSpawner.isValidEmptySpawnBlock` for an entity type.
 pub fn is_valid_empty_spawn<L: SpawnLevel>(s: Species, l: &L, x: i32, y: i32, z: i32) -> bool {
     // The exported flag is the zombie's answer; only blocks a zombie finds
     // dangerous can answer differently for another type.
-    if flags(l, x, y, z) & data::VALID_EMPTY_SPAWN != 0 {
+    let state = l.state(x, y, z);
+    let state_flags = l.mob_data().state(state).flags;
+    if state_flags & data::VALID_EMPTY_SPAWN != 0 {
         return true;
     }
-    let f = l.facts().get(l.state(x, y, z));
+    let f = l.facts().get(state);
     let block = &*f.name;
     let burning =
         data::vanilla_burning_block(block, f.emission > 0, l.block_tag("minecraft:fire", block));
@@ -230,7 +234,7 @@ pub fn is_valid_empty_spawn<L: SpawnLevel>(s: Species, l: &L, x: i32, y: i32, z:
     let dangerous = !immune && (burning && !fire_immune(s) || other);
     !dangerous
         && !f.full_collision
-        && flags(l, x, y, z) & data::SIGNAL_SOURCE == 0
+        && state_flags & data::SIGNAL_SOURCE == 0
         && f.fluid == Fluid::None
         && !l.block_tag("minecraft:prevent_mob_spawning_inside", block)
 }
