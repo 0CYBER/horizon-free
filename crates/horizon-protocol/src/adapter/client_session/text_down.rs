@@ -7,7 +7,7 @@
 //! `value`, `$ShowItem` the stack's `id`/`count`/`components`, `$ShowEntity` `id` (the type), `uuid` and `name`).
 //! An event 1.21.4 has no action for, or does not accept from a server (`open_file`), is left out.
 //!
-//! The item components of a `show_item` are not converted.
+//! The text-bearing item components of a `show_item` are converted; the rest pass as they are.
 use crate::buf::{Reader, Writer};
 use horizon_core::nbt::{JavaString, Tag};
 use horizon_world::datafix::json::{self, Json};
@@ -126,7 +126,11 @@ fn hover_down(mut hover: Tag) -> Option<Tag> {
             events_down(&mut value);
             value
         }
-        "show_item" => Tag::Compound(std::mem::take(fields)),
+        "show_item" => {
+            let mut contents = std::mem::take(fields);
+            show_item_text_down(&mut contents);
+            Tag::Compound(contents)
+        }
         "show_entity" => {
             let mut entity = std::mem::take(fields);
             if let Some(kind) = entity.remove(&JavaString::from("id")) {
@@ -248,6 +252,62 @@ pub(crate) fn sign_text_up(tag: &mut Tag) {
         && let Some(tag) = component_from_json(&s.to_string_lossy())
     {
         *name = tag;
+    }
+}
+
+/// The text-bearing components of a `show_item`'s contents in 1.21.4's form: JSON strings
+/// (the persistent codec a hover uses), events in 1.21.4's spelling: names, lore lines,
+/// written-book pages and sign messages. Every other component (nested stacks, custom
+/// data, ...) passes as it is.
+fn show_item_text_down(contents: &mut horizon_core::nbt::Compound) {
+    let Some(Tag::Compound(components)) = contents.get_mut(&JavaString::from("components")) else {
+        return;
+    };
+    for (kind, value) in components.iter_mut() {
+        match kind.to_string_lossy().as_str() {
+            "minecraft:custom_name" | "minecraft:item_name" => *value = json_text(value),
+            "minecraft:lore" => {
+                if let Tag::List(lines) = value {
+                    lines.iter_mut().for_each(|line| *line = json_text(line));
+                }
+            }
+            "minecraft:written_book_content" => {
+                if let Tag::Compound(book) = value {
+                    fn page(slot: &mut Tag) {
+                        // A page is either a direct component or a {raw, filtered} pair.
+                        let wrapped = matches!(slot, Tag::Compound(page)
+                            if page.contains_key(&JavaString::from("raw"))
+                                || page.contains_key(&JavaString::from("filtered")));
+                        if wrapped {
+                            if let Tag::Compound(page) = slot {
+                                for key in ["raw", "filtered"] {
+                                    if let Some(text) = page.get_mut(&JavaString::from(key)) {
+                                        *text = json_text(text);
+                                    }
+                                }
+                            }
+                        } else {
+                            *slot = json_text(slot);
+                        }
+                    }
+                    // The title is a Filterable<String>, not a component: it
+                    // stays a plain (length-limited) string, untouched.
+                    if let Some(Tag::List(list)) = book.get_mut(&JavaString::from("pages")) {
+                        list.iter_mut().for_each(page);
+                    }
+                }
+            }
+            "minecraft:sign_text_front" | "minecraft:sign_text_back" => {
+                if let Tag::Compound(sign) = value {
+                    for list in ["messages", "filtered_messages"] {
+                        if let Some(Tag::List(lines)) = sign.get_mut(&JavaString::from(list)) {
+                            lines.iter_mut().for_each(|line| *line = json_text(line));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -380,6 +440,113 @@ mod tests {
             component_down(&mut tag);
             assert_eq!(tag, Tag::compound([("text", string("x"))]));
         }
+    }
+
+    #[test]
+    fn show_item_text_components_take_the_old_spelling_other_components_stay() {
+        let styled = || {
+            Tag::compound([
+                ("text", string("x")),
+                ("click_event", click("run_command", "command", string("/a"))),
+            ])
+        };
+        let mut tag = Tag::compound([
+            ("text", string("x")),
+            (
+                "hover_event",
+                Tag::compound([
+                    ("action", string("show_item")),
+                    ("id", string("minecraft:stone")),
+                    ("count", Tag::Int(1)),
+                    (
+                        "components",
+                        Tag::compound([
+                            ("minecraft:custom_name", styled()),
+                            ("minecraft:lore", Tag::List(vec![styled()])),
+                            (
+                                "minecraft:written_book_content",
+                                Tag::compound([
+                                    (
+                                        "title",
+                                        Tag::compound([
+                                            ("raw", string("My Book")),
+                                            ("filtered", string("My Book")),
+                                        ]),
+                                    ),
+                                    (
+                                        "pages",
+                                        Tag::List(vec![
+                                            Tag::compound([("raw", styled())]),
+                                            styled(),
+                                        ]),
+                                    ),
+                                ]),
+                            ),
+                            (
+                                "minecraft:sign_text_front",
+                                Tag::compound([("messages", Tag::List(vec![styled()]))]),
+                            ),
+                            (
+                                "minecraft:custom_data",
+                                Tag::compound([(
+                                    "nested",
+                                    Tag::compound([(
+                                        "click_event",
+                                        click("run_command", "command", string("/keep")),
+                                    )]),
+                                )]),
+                            ),
+                        ]),
+                    ),
+                ]),
+            ),
+        ]);
+        component_down(&mut tag);
+        let contents = tag
+            .get("hoverEvent")
+            .unwrap()
+            .get("contents")
+            .unwrap()
+            .clone();
+        let converted = |value: &Tag| {
+            let Tag::String(json) = value else {
+                panic!("a JSON string text value: {value:?}");
+            };
+            let json = json.to_string_lossy();
+            assert!(json.contains("clickEvent"), "{json}");
+            assert!(!json.contains("click_event"), "{json}");
+        };
+        let components = contents.get("components").unwrap();
+        converted(components.get("minecraft:custom_name").unwrap());
+        let Tag::List(lore) = components.get("minecraft:lore").unwrap() else {
+            panic!("lore list");
+        };
+        converted(&lore[0]);
+        let book = components.get("minecraft:written_book_content").unwrap();
+        let Tag::List(pages) = book.get("pages").unwrap() else {
+            panic!("pages list");
+        };
+        converted(pages[0].get("raw").unwrap());
+        converted(&pages[1]);
+        let sign = components.get("minecraft:sign_text_front").unwrap();
+        let Tag::List(messages) = sign.get("messages").unwrap() else {
+            panic!("sign messages");
+        };
+        converted(&messages[0]);
+        // The book title is a Filterable<String>: plain text, untouched.
+        let title = book.get("title").unwrap();
+        assert_eq!(title.get("raw").unwrap(), &string("My Book"));
+        assert_eq!(title.get("filtered").unwrap(), &string("My Book"));
+        // Custom data is not text: its coincidental click_event key is untouched.
+        let custom = contents
+            .get("components")
+            .unwrap()
+            .get("minecraft:custom_data")
+            .unwrap();
+        assert_eq!(
+            custom.get("nested").unwrap().get("click_event").unwrap(),
+            &click("run_command", "command", string("/keep"))
+        );
     }
 
     #[test]
