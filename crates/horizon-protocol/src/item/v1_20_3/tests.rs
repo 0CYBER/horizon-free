@@ -1,6 +1,32 @@
 use super::*;
 
 #[test]
+fn legacy_item_text_takes_the_legacy_event_spelling_in_json() {
+    let click = Tag::compound([
+        ("text", Tag::String("x".into())),
+        (
+            "click_event",
+            Tag::compound([
+                ("action", Tag::String("run_command".into())),
+                ("command", Tag::String("/say hi".into())),
+            ]),
+        ),
+    ]);
+    let mut stack = Stack::new(1, 1);
+    stack.added = vec![(component::CUSTOM_NAME, Component::Text(click))];
+    let tag = legacy_tag(&stack).unwrap();
+    let name = tag
+        .get("display")
+        .and_then(|d| d.get("Name"))
+        .and_then(|n| match n {
+            Tag::String(s) => Some(s.to_string_lossy()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(name.contains("clickEvent"), "{name}");
+    assert!(!name.contains("click_event"), "{name}");
+}
+#[test]
 fn original_nbt_cache_preserves_json_and_opaque_entity_fields_and_rejects_collisions() {
     let mut stack = Stack::new(1, 64);
     stack.added.push((

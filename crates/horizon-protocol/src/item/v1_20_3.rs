@@ -1403,7 +1403,10 @@ fn json_text(value: &Tag) -> Tag {
             _ => {}
         }
     }
-    let mut json = datafix::json::from_nbt(value);
+    // The legacy JSON spelling of the events, as everything else written here.
+    let mut value = value.clone();
+    crate::adapter::client_session::text_down::component_down(&mut value);
+    let mut json = datafix::json::from_nbt(&value);
     fix(&mut json);
     Tag::String(horizon_core::nbt::JavaString(
         datafix::json::to_stable_string(&json),
