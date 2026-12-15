@@ -12,9 +12,10 @@ use super::{
 };
 use crate::{
     Key,
-    vfs::{VFile, WriteClass, read_exact_at},
+    vfs::{VFile, WriteClass},
 };
 use std::{
+    cell::RefCell,
     collections::HashMap,
     io,
     sync::{
@@ -211,6 +212,82 @@ fn key_of(kind: u8, slot: usize, rx: i32, rz: i32) -> Key {
     )
 }
 
+/// Chunk size for the filling read below.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
+
+thread_local! {
+    /// Initialized scratch a filling read copies through, reused across
+    /// reads on this thread so its one-time zero-fill is never paid per
+    /// record. Held only for the duration of one fill; a reentrant fill
+    /// on the same thread finds it taken and allocates its own.
+    static READ_SCRATCH: RefCell<Vec<u8>> = RefCell::new(vec![0u8; READ_CHUNK_BYTES]);
+}
+
+/// Storage for a positional read, filled before any of it is inspected:
+/// not a zero-filled `vec![0u8; len]` memset per read. `bytes` is an
+/// ordinary initialized `Vec<u8>` grown chunk by chunk with
+/// `extend_from_slice` from the scratch above, so no `&mut [u8]` is ever
+/// formed over uninitialized memory. A short or failed read reports how
+/// many bytes arrived; callers must only use the buffer when that is
+/// the whole `len`.
+struct ReadBuffer {
+    bytes: Vec<u8>,
+    want: usize,
+}
+
+impl ReadBuffer {
+    fn new(len: usize) -> Self {
+        Self {
+            bytes: Vec::with_capacity(len),
+            want: len,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.want
+    }
+
+    /// Fill the buffer at `at`, returning the bytes read (short only at
+    /// end of file). `read_at` returns at most the remaining length.
+    fn fill(&mut self, file: &dyn VFile, at: u64) -> io::Result<usize> {
+        let want = self.want;
+        let mut scratch = READ_SCRATCH.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_empty() {
+                vec![0u8; READ_CHUNK_BYTES]
+            } else {
+                std::mem::take(&mut *slot)
+            }
+        });
+        let mut done = 0;
+        let mut result = Ok(());
+        while done < want {
+            let take = (want - done).min(scratch.len());
+            match file.read_at(&mut scratch[..take], at + done as u64) {
+                Ok(0) => break,
+                Ok(n) => {
+                    self.bytes.extend_from_slice(&scratch[..n]);
+                    done += n;
+                }
+                Err(e) => {
+                    result = Err(e);
+                    break;
+                }
+            }
+        }
+        if READ_SCRATCH.with(|slot| slot.borrow_mut().is_empty()) {
+            READ_SCRATCH.with(|slot| *slot.borrow_mut() = scratch);
+        }
+        result.map(|()| done)
+    }
+
+    /// The filled buffer; sound for any state because `bytes` only ever
+    /// holds initialized bytes copied from completed reads.
+    fn finish(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
 /// The index a root points to; `None` when it is missing, cut short or fails its
 /// checksum (a torn or damaged write). An I/O error is an error: taking it for a torn
 /// write would let recovery repair synced records away.
@@ -225,13 +302,15 @@ fn read_index(
     if root.index_len as usize > max || root.index_unit == 0 {
         return Ok(None);
     }
-    let mut bytes = vec![0u8; root.index_len as usize];
+    let mut buffer = ReadBuffer::new(root.index_len as usize);
     let at = (root.index_unit as u64) << root.unit_shift;
-    match read_exact_at(file, &mut bytes, at) {
-        Ok(()) => {}
+    match buffer.fill(file, at) {
+        Ok(got) if got == buffer.len() => {}
+        Ok(_) => return Ok(None),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
     }
+    let bytes = buffer.finish();
     if format::index_hash(&bytes, rx, rz) != root.index_hash {
         return Ok(None);
     }
@@ -712,10 +791,13 @@ impl Region {
                 }
                 continue;
             }
-            let mut bytes = vec![0u8; len as usize];
-            let got = self.file.read_at(&mut bytes, (unit as u64) << self.shift)?;
-            if got == bytes.len() && record_hash(key, &bytes) == entry.1 {
-                return Ok(Some(bytes));
+            let mut buffer = ReadBuffer::new(len as usize);
+            let got = buffer.fill(self.file.as_ref(), (unit as u64) << self.shift)?;
+            if got == buffer.len() {
+                let bytes = buffer.finish();
+                if record_hash(key, &bytes) == entry.1 {
+                    return Ok(Some(bytes));
+                }
             }
             // The writer may have moved the record and reused its extent meanwhile.
             snapshot = table.snapshot(slot);
