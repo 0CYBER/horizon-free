@@ -420,6 +420,48 @@ impl Clone for Seen {
     }
 }
 
+/// Value → canonical-index lookup for `pack_list`'s dedupe, built lazily
+/// once a palette outgrows a linear scan. 512 slots against at most 256
+/// distinct list values (8-bit palettes), so probing stays short.
+struct SeenTable {
+    keys: [u32; 512],
+    canon: [u32; 512],
+    used: [bool; 512],
+}
+impl SeenTable {
+    fn empty() -> Self {
+        Self {
+            keys: [0; 512],
+            canon: [0; 512],
+            used: [false; 512],
+        }
+    }
+    fn slot(value: u32) -> usize {
+        (value.wrapping_mul(0x9E37_79B1) >> 23) as usize
+    }
+    fn find(&self, value: u32) -> Option<u32> {
+        let mut i = Self::slot(value);
+        loop {
+            if !self.used[i] {
+                return None;
+            }
+            if self.keys[i] == value {
+                return Some(self.canon[i]);
+            }
+            i = (i + 1) & 511;
+        }
+    }
+    fn insert(&mut self, value: u32, canon: u32) {
+        let mut i = Self::slot(value);
+        while self.used[i] {
+            i = (i + 1) & 511;
+        }
+        self.keys[i] = value;
+        self.canon[i] = canon;
+        self.used[i] = true;
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct PalettedContainer {
     strategy: Strategy,
@@ -1062,6 +1104,9 @@ impl PalettedContainer {
                 data: None,
             };
         }
+        if let Palette::List(list) = &self.palette {
+            return self.pack_list(list);
+        }
         let mut values = vec![0u32; entries];
         self.unpack(&mut values);
         let (palette, ids) = palette_ids(&values);
@@ -1075,6 +1120,136 @@ impl PalettedContainer {
             palette,
             bits,
             data,
+        }
+    }
+
+    /// [`Self::pack`] for a list palette: the canonical palette is the
+    /// distinct resident values in first-use order, found by scanning the
+    /// stored ids once (a remap table of at most 256 entries, `list.len()`
+    /// by construction). A second scan re-packs the remapped ids at the
+    /// saved width, or clones the resident words outright when they already
+    /// are the saved form: every entry used in order, no duplicate values
+    /// (the deduped palette is then the resident one and the remap the
+    /// identity), and zero padding bits in every word — no 4,096-value
+    /// unpack or per-entry id vector.
+    fn pack_list(&self, list: &[u32]) -> Packed {
+        let entries = self.strategy.entries();
+        let in_bits = usize::from(self.bits);
+        debug_assert!(in_bits > 0 && in_bits < 64);
+        let in_per = 64 / in_bits;
+        let in_mask = (1u64 << in_bits) - 1;
+        let mut remap = vec![u32::MAX; list.len()];
+        let mut palette: Vec<u32> = Vec::with_capacity(list.len());
+        let mut seen: Option<SeenTable> = None;
+        let mut padding_clean = true;
+        let mut remaining = entries;
+        for &word in &self.words {
+            let count = remaining.min(in_per);
+            let mut w = word;
+            for _ in 0..count {
+                let id = (w & in_mask) as usize;
+                w >>= in_bits;
+                if remap[id] == u32::MAX {
+                    // Duplicate resident values (two saved names resolving
+                    // to one id on load) share a single canonical entry.
+                    // A scan finds them while the palette is small; past
+                    // that the lazily built table does, on first use only.
+                    let value = list[id];
+                    remap[id] = if palette.len() <= 16 {
+                        match palette.iter().position(|&v| v == value) {
+                            Some(canon) => canon as u32,
+                            None => {
+                                palette.push(value);
+                                palette.len() as u32 - 1
+                            }
+                        }
+                    } else {
+                        let table = seen.get_or_insert_with(|| {
+                            let mut table = SeenTable::empty();
+                            for (canon, &v) in palette.iter().enumerate() {
+                                table.insert(v, canon as u32);
+                            }
+                            table
+                        });
+                        match table.find(value) {
+                            Some(canon) => canon,
+                            None => {
+                                let canon = palette.len() as u32;
+                                palette.push(value);
+                                table.insert(value, canon);
+                                canon
+                            }
+                        }
+                    };
+                }
+            }
+            // Whatever the shifts left behind sits above this word's entries:
+            // full-word padding at widths that do not divide 64, and the
+            // final word's tail. The saved form zeroes all of it.
+            padding_clean &= w == 0;
+            remaining -= count;
+            if remaining == 0 {
+                break;
+            }
+        }
+        debug_assert_eq!(remaining, 0);
+        if palette.len() == 1 {
+            return Packed {
+                palette,
+                bits: 0,
+                data: None,
+            };
+        }
+        let bits = match self.strategy.config(ceil_log2(palette.len())) {
+            Config::Single => 0,
+            Config::List(bits) => bits,
+            Config::Global => ceil_log2(palette.len()),
+        };
+        if bits == self.bits
+            && padding_clean
+            && palette.len() == list.len()
+            && self.words.len() == storage_len(self.bits, entries)
+            && remap
+                .iter()
+                .enumerate()
+                .all(|(id, &canon)| canon == id as u32)
+        {
+            return Packed {
+                palette,
+                bits,
+                data: Some(self.words.clone()),
+            };
+        }
+        let out_bits = usize::from(bits);
+        let out_per = 64 / out_bits;
+        let mut words: Vec<u64> = Vec::with_capacity(storage_len(bits, entries));
+        let mut src_word = 0usize;
+        let mut src_shift = 0u32;
+        let mut src_left = in_per;
+        let mut produced = 0usize;
+        while produced < entries {
+            let count = (entries - produced).min(out_per);
+            let mut word = 0u64;
+            let mut shift = 0u32;
+            for _ in 0..count {
+                if src_left == 0 {
+                    src_word += 1;
+                    src_shift = 0;
+                    src_left = in_per;
+                }
+                let id = ((self.words[src_word] >> src_shift) & in_mask) as usize;
+                src_shift += in_bits as u32;
+                src_left -= 1;
+                word |= u64::from(remap[id]) << shift;
+                shift += bits as u32;
+            }
+            words.push(word);
+            produced += count;
+        }
+        Packed {
+            palette,
+            bits,
+            data: Some(words),
         }
     }
 
