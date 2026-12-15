@@ -29,6 +29,6 @@ pub use strings::Interner;
 pub use timing::TimingRecorder;
 
 pub use writer::{
-    CHANNEL_CAPACITY, CaptureWriter, FORMAT, Field, FieldSender, RawSend, WRITER_THREAD_NAME,
-    WriterThread,
+    CHANNEL_CAPACITY, CaptureWriter, FORMAT, Field, FieldSender, PENDING_DEFINITION_CAPACITY,
+    RawSend, WRITER_THREAD_NAME, WriterThread,
 };

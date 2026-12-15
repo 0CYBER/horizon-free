@@ -121,7 +121,8 @@ SCANNED = {"horizon-client-core": ["crates"], "horizon-client-render": ["crates"
 # A cache test's dummy Cargo.lock in its temp root is written, never read from the workspace.
 NOT_READS = {
     "horizon-client": {"crates"}, "horizon-client-lib": {"crates"}, "horizon-mod-package": {"crates"},
-    "horizon-mod-vocab": {"."}, "horizon-port-pack": {"mods"}, "horizon-prepare": {"crates"},
+    "horizon-mod-vocab": {"."}, "horizon-perf-format": {"crates/horizon-world/src/lib.rs"},
+    "horizon-port-pack": {"mods"}, "horizon-prepare": {"crates"},
     "horizon-server-launch": {"crates"}, "horizon-world": {"Cargo.lock"},
 }
 
