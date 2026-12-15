@@ -121,6 +121,10 @@ pub(super) struct Pads {
     /// The furthest each stick leant (left, right) between the last two polls, from the pad's
     /// own events: a flick out and back between two frames still reaches the radial menu.
     peaks: [[f32; 2]; 2],
+    /// What the pad's events passed through since the last poll, from its own reader or
+    /// splitscreen's router, and the tap kept from it.
+    seen: gamepad::Seen,
+    taps_kept: gamepad::Taps,
     /// With Either selecting: the stick that last leant past its select tilt (0 left, 1 right),
     /// and whether each was past it at the last poll.
     radial_either: Option<usize>,
@@ -274,6 +278,9 @@ mod hardware {
         pub(in crate::game) fn peaks(&self, _: PadId) -> [[f32; 2]; 2] {
             [[0.0; 2]; 2]
         }
+        pub(in crate::game) fn seen(&self, _: PadId) -> horizon_client::gamepad::Seen {
+            Default::default()
+        }
         pub(in crate::game) fn name(&self, _: PadId) -> String {
             String::new()
         }
@@ -314,16 +321,20 @@ impl Pads {
     }
     /// Splitscreen: this player's pad state, from `source`. Another pad, or
     /// none: the old one's A going away isn't a release.
-    /// `peaks`: the furthest its sticks leant since the last feed (`Pads::peaks`).
+    /// `peaks`: the furthest its sticks leant since the last feed (`Pads::peaks`); `seen`: what
+    /// its events passed through since then (`Pads::seen`).
     pub(super) fn feed_from(
         &mut self,
         source: Option<PadId>,
         state: PadState,
         peaks: [[f32; 2]; 2],
+        seen: gamepad::Seen,
     ) {
         self.peaks = peaks;
+        self.seen = seen;
         if self.feed_source != source {
             self.feed_source = source;
+            self.seen = gamepad::Seen::broken();
             self.menu.armed = None;
             self.radial.cancel();
             self.menu.stop_craft();
@@ -418,6 +429,7 @@ impl Game<'_> {
                 .radial_look
                 .observe(None, std::time::Instant::now());
             self.pad.state = PadState::default();
+            self.pad.taps_kept.reset();
             self.pad.in_use = false;
             // The keyboard's menu focus follows its widget all the same.
             if !self.loading_overlay_preview_active() {
@@ -430,9 +442,20 @@ impl Game<'_> {
             // their keys and mouse: a read makes a newly touched pad the active one, which lets
             // go of the run's A held in a menu. A held button lets go as the run starts and is
             // held again after it.
-            _ if self.scripted_run() => PadState::default(),
-            Some(state) => state,
-            None => self.pad.read(),
+            _ if self.scripted_run() => None,
+            Some(state) => Some(state),
+            None => Some(self.pad.read()),
+        };
+        // With a tap that began and ended since the last poll. One from a time the pad wasn't
+        // read is none.
+        let threshold = self.settings.controller.trigger_threshold;
+        let seen = std::mem::take(&mut self.pad.seen);
+        let hardware = match hardware {
+            Some(live) => self.pad.taps_kept.read(&seen, &live, threshold),
+            None => {
+                self.pad.taps_kept.reset();
+                PadState::default()
+            }
         };
         // A Nintendo pad going by its letters is read that way: its own, or the one
         // splitscreen's router feeds this player.
@@ -462,7 +485,6 @@ impl Game<'_> {
         for button in std::mem::take(&mut self.pad.taps) {
             self.pad.injected.set(button, false);
         }
-        let threshold = self.settings.controller.trigger_threshold;
         if self.loading_overlay_preview_active() {
             self.pad.state = state;
             self.pad_cancel_inputs(event_loop);
