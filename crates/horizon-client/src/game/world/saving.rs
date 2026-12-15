@@ -13,6 +13,10 @@ pub(super) struct ClosingSave {
     close: bool,
     reply: Option<std::sync::mpsc::Sender<String>>,
     started: Instant,
+    /// When the quit exit started waiting for an in-flight screenshot;
+    /// the wait is bounded (`SCREENSHOT_EXIT_HOLD`) so no capture state
+    /// can hang the exit.
+    screenshot_hold_started: Option<Instant>,
     stage: Stage,
     disconnect_reason: Option<Text>,
 }
@@ -41,6 +45,17 @@ pub(super) fn integrated_save_ready(stopped: bool, pending_mod_export: bool) -> 
 // is indivisible; check the time budget after each snapshot, not each batch.
 const SNAPSHOTS_PER_FRAME: usize = 16;
 const SNAPSHOT_BUDGET: Duration = Duration::from_millis(2);
+
+/// How long a quit may wait for an in-flight screenshot before dropping
+/// it and exiting anyway. A readback and its PNG write take well under
+/// this; the bound only fires when no frame can ever complete the
+/// capture (a suspended renderer, a lost device), paths that must not
+/// hang the exit.
+const SCREENSHOT_EXIT_HOLD: Duration = Duration::from_secs(10);
+
+fn screenshot_hold_expired(started: Option<Instant>, now: Instant) -> bool {
+    started.is_some_and(|started| now.duration_since(started) > SCREENSHOT_EXIT_HOLD)
+}
 
 use horizon_client::{lan::provenance::maybe_disk_codec, save};
 use horizon_core::{
@@ -246,6 +261,7 @@ impl Game<'_> {
                 close: true,
                 reply: None,
                 started: Instant::now(),
+                screenshot_hold_started: None,
                 stage: Stage::Quit,
                 disconnect_reason: None,
             });
@@ -266,6 +282,7 @@ impl Game<'_> {
                 close: true,
                 reply: None,
                 started: Instant::now(),
+                screenshot_hold_started: None,
                 stage: Stage::Server,
                 disconnect_reason: None,
             });
@@ -283,6 +300,7 @@ impl Game<'_> {
                 close: true,
                 reply: None,
                 started: Instant::now(),
+                screenshot_hold_started: None,
                 stage: Stage::Quit,
                 disconnect_reason: None,
             });
@@ -296,6 +314,7 @@ impl Game<'_> {
                 close: true,
                 reply: None,
                 started: Instant::now(),
+                screenshot_hold_started: None,
                 stage: Stage::Generation,
                 disconnect_reason: None,
             });
@@ -336,6 +355,7 @@ impl Game<'_> {
             close: false,
             reply: Some(reply),
             started: Instant::now(),
+            screenshot_hold_started: None,
             stage: Stage::Generation,
             disconnect_reason: None,
         });
@@ -459,6 +479,26 @@ impl Game<'_> {
                     return Ok(false);
                 }
                 if save.quit {
+                    // A screenshot accepted above the pending-save gate (the
+                    // keyboard's globals, and now the mouse's) is still in
+                    // flight on the renderer or its writer: hold the exit
+                    // (the caller keeps requesting redraws, which complete
+                    // it) rather than dropping the accepted capture. The
+                    // save is durable, so the rest of it only needs the
+                    // `Quit` stage to be polled again.
+                    if self.screenshot_outstanding() {
+                        let hold_started =
+                            *save.screenshot_hold_started.get_or_insert_with(Instant::now);
+                        if !screenshot_hold_expired(Some(hold_started), Instant::now()) {
+                            save.stage = Stage::Quit;
+                            self.pending_save = Some(save);
+                            return Ok(false);
+                        }
+                        log::warn!(
+                            "Horizon: quitting with a screenshot still in flight after \
+                             {SCREENSHOT_EXIT_HOLD:?}; dropping it"
+                        );
+                    }
                     self.saved_for_exit = true;
                     Ok(true)
                 } else {
@@ -490,7 +530,16 @@ impl Game<'_> {
         let Some(save) = &self.pending_save else {
             return Ok(());
         };
-        if matches!(save.stage, Stage::Quit) {
+        // A quit with no saving screen draws nothing — unless a screenshot
+        // accepted above the gate is still queued or being read back, which
+        // only a drawn frame completes; the exit waits for it in
+        // `poll_closing_save`.
+        if matches!(save.stage, Stage::Quit)
+            && !self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.screenshot_in_flight())
+        {
             return Ok(());
         }
         // disconnectWithSavingScreen: a GenericMessageScreen, its title and
@@ -517,6 +566,7 @@ impl Game<'_> {
         };
         let mut replacement = None;
         if !renderer.suspended
+            && !matches!(save.stage, Stage::Quit)
             && mod_api::__private::listened(mod_api::HookId::ClosingSaveScreenDraw)
         {
             let operation = if !save.close {
@@ -596,9 +646,10 @@ impl Game<'_> {
         if renderer.drawn_sections <= 10 {
             return;
         }
-        if renderer.screenshot.is_some() {
+        if renderer.screenshot.is_some() || renderer.suspended {
             // F2's or an agent's screenshot owns the frame this time; ours
-            // comes around again with the next attempt.
+            // comes around again with the next attempt. A suspended
+            // (minimised) renderer draws no frame to take ours either.
             return;
         }
         let path = icon.path.clone();
@@ -716,5 +767,24 @@ impl Game<'_> {
             self.native_level_save(self.dim.id());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_screenshot_exit_hold_expires() {
+        let now = Instant::now();
+        // No hold in progress, and a hold just started: the exit waits.
+        assert!(!screenshot_hold_expired(None, now));
+        assert!(!screenshot_hold_expired(Some(now), now));
+        // A hold older than the bound: the exit gives up the capture
+        // instead of polling for it forever.
+        assert!(screenshot_hold_expired(
+            Some(now - SCREENSHOT_EXIT_HOLD - Duration::from_secs(1)),
+            now
+        ));
     }
 }

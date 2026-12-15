@@ -52,4 +52,61 @@ impl Game<'_> {
             }
         }
     }
+
+    /// After a frame: poll the writers, then take a finished readback to
+    /// `save_screenshot` (or report it failed), answering a control capture
+    /// that asked for it. The closing-save redraw runs this too, so a
+    /// screenshot accepted while the save is up still completes instead of
+    /// waiting for a normal redraw that a quit never reaches.
+    pub(super) fn complete_screenshot_result(&mut self) {
+        self.poll_screenshot_writes();
+        let mut consumed = !self.ui.screenshot_messages.is_empty();
+        let finished = self
+            .renderer
+            .as_mut()
+            .and_then(|r| r.screenshot_result.take())
+            .and_then(|result| match result {
+                Ok(pending) => self.save_screenshot(pending),
+                Err(error) => {
+                    let result = Err(error);
+                    self.finish_screenshot(&result, None);
+                    Some(result)
+                }
+            });
+        if let Some(result) = &finished
+            && let Some(pending) = self.pending_screenshot.take()
+        {
+            let _ = pending.reply.send(
+                match result {
+                    Ok([w, h]) => {
+                        serde_json::json!({ "ok": true, "width": w, "height": h })
+                    }
+                    Err(e) => serde_json::json!({ "error": e }),
+                }
+                .to_string(),
+            );
+            consumed = true;
+        }
+        // A result nobody asked for was the world icon's
+        // (`tick_world_icon`): a failure tries again a second later, as
+        // `tryTakeScreenshotIfNeeded` does.
+        if !consumed && let Some(Err(error)) = finished {
+            log::warn!("Horizon: couldn't save the world icon: {error}");
+        }
+    }
+
+    /// A capture — a user screenshot or the world icon — is being
+    /// written, being read back, read back untaken, or queued on a
+    /// renderer that can still draw the frame that takes it: nothing the
+    /// exit may drop while any of it is in flight (see
+    /// `poll_closing_save`'s quit). A request merely queued on a
+    /// suspended renderer does not count: a minimised window draws no
+    /// frame to take it, so holding the exit for it would spin forever.
+    pub(super) fn screenshot_outstanding(&self) -> bool {
+        !self.ui.screenshot_writes.is_empty()
+            || self
+                .renderer
+                .as_ref()
+                .is_some_and(|r| r.screenshot_blocks_exit())
+    }
 }

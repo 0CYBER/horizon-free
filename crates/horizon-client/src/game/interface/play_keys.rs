@@ -687,4 +687,145 @@ mod global_mouse_tests {
             );
         });
     }
+
+    /// `MouseHandler.onButton` calls `handleGlobalKeyPress` whatever screen
+    /// or overlay is up, as the keyboard's globals do above the loading and
+    /// pending-save gates in `handle_window_event_inner`: a mouse-bound
+    /// fullscreen press fires while a world entry is still pending (the
+    /// gate takes every other mouse press there), and a mouse-bound
+    /// screenshot press is taken there too.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mouse_bound_global_press_fires_while_a_world_entry_is_pending() {
+        with_scratch_game(|game, _dir| {
+            game.settings.keys.set("key.fullscreen", "key.mouse.7");
+            game.settings.keys.set("key.screenshot", "key.mouse.8");
+            game.pending_entry = Some(crate::game::PendingWorldEntry::StudioReplay(
+                std::path::PathBuf::from("trip.mcpr"),
+            ));
+            let was = game.settings.fullscreen;
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(6)),
+            );
+            assert_ne!(
+                game.settings.fullscreen, was,
+                "the press toggles fullscreen while an entry is pending"
+            );
+            assert_eq!(game.drag_button, Some(MouseButton::Other(6)));
+
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(7)),
+            );
+            assert_eq!(
+                game.settings.fullscreen, !was,
+                "the screenshot press toggles nothing"
+            );
+            assert_eq!(
+                game.drag_button,
+                Some(MouseButton::Other(7)),
+                "the screenshot press is taken while an entry is pending"
+            );
+
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Released, MouseButton::Other(7)),
+            );
+            assert_eq!(
+                game.drag_button, None,
+                "a release while an entry is pending still ends the drag"
+            );
+        });
+    }
+
+    /// Vanilla's `MouseHandler.onButton` calls `handleGlobalKeyPress` only
+    /// when `overlay() == null` (`KeyboardHandler` has no such guard, so
+    /// the keyboard's globals still fire): while the pack reload's
+    /// `LoadingOverlay` is up, a mouse-bound global key does not fire, but
+    /// the press is still the drag button, as vanilla sets its active
+    /// button before that check.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mouse_bound_global_press_waits_out_a_pack_reload() {
+        with_scratch_game(|game, _dir| {
+            game.settings.keys.set("key.fullscreen", "key.mouse.7");
+            game.test_pack_reload();
+            let was = game.settings.fullscreen;
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(6)),
+            );
+            assert_eq!(
+                game.settings.fullscreen, was,
+                "no fullscreen while the overlay is up"
+            );
+            assert_eq!(
+                game.drag_button,
+                Some(MouseButton::Other(6)),
+                "the press is still tracked as the drag button"
+            );
+
+            game.pack_reload = None;
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(6)),
+            );
+            assert_ne!(
+                game.settings.fullscreen, was,
+                "once the overlay is gone the press fires again"
+            );
+        });
+    }
+
+    /// `MouseHandler.onButton`'s `KeyMapping.set(mouseKey, pressed)` runs
+    /// above the loading and pending-save gates, as the keyboard's debug
+    /// keys do: a mouse-bound debug modifier pressed while a world entry
+    /// is pending suppresses the next mouse-bound global press, and its
+    /// release while still pending lets that press fire again.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mouse_bound_debug_modifier_tracks_its_button_while_an_entry_is_pending() {
+        with_scratch_game(|game, _dir| {
+            game.settings.keys.set("key.debug.modifier", "key.mouse.4");
+            game.settings.keys.set("key.fullscreen", "key.mouse.7");
+            game.pending_entry = Some(crate::game::PendingWorldEntry::StudioReplay(
+                std::path::PathBuf::from("trip.mcpr"),
+            ));
+            let was = game.settings.fullscreen;
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(3)),
+            );
+            assert!(
+                game.debug_keys.modifier_down,
+                "the modifier press registers above the pending-entry gate"
+            );
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(6)),
+            );
+            assert_eq!(
+                game.settings.fullscreen, was,
+                "fullscreen is suppressed while the mouse-bound modifier is held"
+            );
+
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Released, MouseButton::Other(3)),
+            );
+            assert!(
+                !game.debug_keys.modifier_down,
+                "the modifier release registers above the gate"
+            );
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(6)),
+            );
+            assert_ne!(
+                game.settings.fullscreen, was,
+                "fullscreen fires again once the modifier is let go"
+            );
+        });
+    }
 }

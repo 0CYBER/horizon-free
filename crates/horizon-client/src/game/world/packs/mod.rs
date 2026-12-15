@@ -456,6 +456,17 @@ impl Game<'_> {
             }
         }
     }
+    /// A pack reload still up, for a test: its worker is done at once and
+    /// nothing applies it, so the `LoadingOverlay` simply stays up.
+    #[cfg(test)]
+    pub(in crate::game) fn test_pack_reload(&mut self) {
+        self.pack_reload = Some(
+            PackReload::spawn_holding(ReloadKind::Selection, Duration::ZERO, |_| {
+                Err("staged".into())
+            })
+            .unwrap(),
+        );
+    }
     /// The render-thread half: the renderer on the new pack's textures, then
     /// the swap (`ReloadInstance`'s application listeners).
     pub(super) fn apply_staged_pack(&mut self, staged: StagedPack) -> horizon_client::Result<()> {
@@ -645,8 +656,14 @@ impl Game<'_> {
         if let Some(mut renderer) = renderer {
             // The old one's size: a splitscreen player's view is smaller than the window the new
             // one was sized from (it drew a window-sized frame into the view, cut off).
-            if let Some(old) = &self.renderer {
+            if let Some(old) = &mut self.renderer {
                 renderer.resize(old.config.width, old.config.height);
+                // A capture accepted before the swap (the keyboard's globals
+                // fire above the reload gate) must not die with the old
+                // renderer: its queued request, running readback and
+                // finished result move to the new one. A failed build
+                // above returned with the old renderer keeping its work.
+                renderer.adopt_screenshot_work(old);
             }
             self.renderer = Some(renderer);
             self.apply_ui_settings();

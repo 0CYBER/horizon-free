@@ -150,8 +150,7 @@ impl Game<'_> {
         let mut world_kept = false;
         if let Some(old) = &mut self.renderer {
             renderer.resize(old.config.width, old.config.height);
-            renderer.screenshot = old.screenshot.take();
-            renderer.screenshot_result = old.screenshot_result.take();
+            renderer.adopt_screenshot_work(old);
             world_kept = renderer.take_world(old);
         }
         self.adopt(renderer, world_kept);

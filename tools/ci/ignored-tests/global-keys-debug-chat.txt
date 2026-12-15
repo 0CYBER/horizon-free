@@ -2,3 +2,6 @@
 horizon-client game::debug_keys::tests::debug_chat_shows_at_every_chat_visibility lib daily resources
 horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_fullscreen_press_toggles_and_takes_the_press lib daily game-boot
 horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_screenshot_press_is_taken_unless_the_debug_modifier_is_down lib daily game-boot
+horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_global_press_fires_while_a_world_entry_is_pending lib daily game-boot
+horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_global_press_waits_out_a_pack_reload lib daily game-boot
+horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_debug_modifier_tracks_its_button_while_an_entry_is_pending lib daily game-boot

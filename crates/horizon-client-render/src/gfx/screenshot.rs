@@ -22,6 +22,36 @@ impl super::Renderer {
             || self.screenshot_result.is_some()
             || !self.screenshot_readbacks.is_empty()
     }
+
+    /// Whether capture work in this renderer should hold a quitting exit.
+    /// A readback in flight and a finished result complete without a drawn
+    /// frame; a merely queued request is taken only by one, so it holds
+    /// the exit only while this renderer can draw. A minimised (0x0)
+    /// window suspends the renderer and no frame will ever take the
+    /// request, so waiting for it would spin the exit forever.
+    pub fn screenshot_blocks_exit(&self) -> bool {
+        self.screenshot_result.is_some()
+            || !self.screenshot_readbacks.is_empty()
+            || queued_screenshot_blocks_exit(self.screenshot.is_some(), self.suspended)
+    }
+
+    /// Take a replaced renderer's capture work over whole: the queued
+    /// request, the readback still running on its worker, and the finished
+    /// result. The game calls this when a successful replacement (a pack
+    /// reload, a settings rebuild) swaps renderers, so a capture accepted
+    /// just before the swap still produces its file; on a failed
+    /// replacement the old renderer keeps its work untouched.
+    pub fn adopt_screenshot_work(&mut self, replaced: &mut super::Renderer) {
+        self.screenshot = replaced.screenshot.take();
+        self.screenshot_result = replaced.screenshot_result.take();
+        self.screenshot_readbacks = std::mem::take(&mut replaced.screenshot_readbacks);
+    }
+}
+
+/// A queued (not yet drawn) capture holds an exit only if a frame can
+/// still take it: a suspended renderer draws nothing.
+fn queued_screenshot_blocks_exit(queued: bool, suspended: bool) -> bool {
+    queued && !suspended
 }
 
 pub(super) struct HdrScreenshot {
@@ -665,5 +695,16 @@ mod tests {
         let pending = frame(path.clone(), true);
         pending.save().unwrap();
         assert!(path.is_file());
+    }
+
+    #[test]
+    fn a_queued_capture_blocks_exit_only_while_the_renderer_can_draw() {
+        // Queued and drawable: a drawn frame will take it, so the exit waits.
+        assert!(queued_screenshot_blocks_exit(true, false));
+        // Queued on a suspended (minimised, 0x0) renderer: no frame ever
+        // takes it, so waiting would hang the exit.
+        assert!(!queued_screenshot_blocks_exit(true, true));
+        assert!(!queued_screenshot_blocks_exit(false, false));
+        assert!(!queued_screenshot_blocks_exit(false, true));
     }
 }

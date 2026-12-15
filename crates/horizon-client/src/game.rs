@@ -10210,6 +10210,47 @@ impl Game<'_> {
         if !self.key_focus_quiet() {
             narrator::narrate_input(&mut self.narration, &event, self.cursor);
         }
+        // MouseHandler.onButton: a mouse-bound global key (fullscreen,
+        // screenshot) is taken before the screen, the grab or any mapping
+        // sees the press, as the keyboard's are above. Vanilla sets its
+        // active button before that dispatch, so a taken press still drags.
+        // This sits above the loading and pending-save gates below for the
+        // same reason the keyboard globals sit above them: vanilla calls
+        // `handleGlobalKeyPress` from `onButton` whatever screen is up, so
+        // a mouse-bound global key fires there too. The one exception is an
+        // overlay: `onButton` only calls it when `overlay() == null`, so
+        // while the pack reload's `LoadingOverlay` is up a mouse-bound
+        // global key waits (the keyboard's still fire — `KeyboardHandler`
+        // has no such guard); the press is still tracked above, as vanilla
+        // sets its active button before that check.
+        if let WindowEvent::MouseInput { state, button, .. } = &event
+            && !self.pad_synthetic_input()
+        {
+            let pressed = *state == ElementState::Pressed;
+            if pressed {
+                self.track_drag_button(*button, true);
+                if self.pack_reload.is_none() && self.global_mouse_press(*button) {
+                    return;
+                }
+            } else {
+                // Any release ends the drag, as vanilla clears its active
+                // button in `onButton` before the overlay guard — including
+                // a release a gate below drops before its own tracking runs.
+                self.track_drag_button(*button, false);
+            }
+            // `MouseHandler.onButton`'s `KeyMapping.set(mouseKey, pressed)`:
+            // a mouse-bound debug modifier is down while its button is held,
+            // on both edges and whatever gate below drops the press next
+            // (the keyboard's debug keys above already track theirs there),
+            // so `global_mouse_press` never reads a stale `modifier_down`
+            // for a press made while a gate was up. A taken global press
+            // returned above without registering, as before.
+            self.debug_keys.mouse_button(
+                &self.settings.keys,
+                &horizon_client::keybinds::mouse_name(*button),
+                pressed,
+            );
+        }
         // FileFixerProgressScreen: Cancel is the only way out (`shouldCloseOnEsc`
         // is false), so it takes the pointer and Escape does nothing.
         if let Some(starting) = &self.integrated_starting
@@ -10307,27 +10348,18 @@ impl Game<'_> {
                     if let Err(error) = self.render_closing_save() {
                         self.error = Some(error.into());
                         self.exit_on_error(event_loop);
+                    } else {
+                        // The keyboard's and now the mouse's global keys sit
+                        // above this gate, so a screenshot accepted here is
+                        // read back on these frames; complete it as the
+                        // normal redraw does, or a quit would drop it before
+                        // `save_screenshot` ever starts its write.
+                        self.complete_screenshot_result();
                     }
                 }
                 _ => {}
             }
             return;
-        }
-        // MouseHandler.onButton: a mouse-bound global key (fullscreen,
-        // screenshot) is taken before the screen, the grab or any mapping
-        // sees the press, as the keyboard's are above. Vanilla sets its
-        // active button before that dispatch, so a taken press still drags.
-        if let WindowEvent::MouseInput {
-            state: ElementState::Pressed,
-            button,
-            ..
-        } = &event
-            && !self.pad_synthetic_input()
-        {
-            self.track_drag_button(*button, true);
-            if self.global_mouse_press(*button) {
-                return;
-            }
         }
         // ScreenEvent.KeyPressed.Pre: the open screen hears of the key before
         // it acts on it, and a cancelled press goes no further — no focus
@@ -11636,47 +11668,14 @@ impl Game<'_> {
                         server.set_legacy_rules(self.settings.extras.pvp.combat.rules);
                     }
                     self.clock.end_frame(self.pause);
-                    self.poll_screenshot_writes();
                     self.poll_panorama();
-                    let mut consumed = !self.ui.screenshot_messages.is_empty();
-                    let finished = self
-                        .renderer
-                        .as_mut()
-                        .and_then(|r| r.screenshot_result.take())
-                        .and_then(|result| match result {
-                            Ok(pending) => self.save_screenshot(pending),
-                            Err(error) => {
-                                let result = Err(error);
-                                self.finish_screenshot(&result, None);
-                                Some(result)
-                            }
-                        });
-                    if let Some(result) = &finished
-                        && let Some(pending) = self.pending_screenshot.take()
-                    {
-                        let _ = pending.reply.send(
-                            match result {
-                                Ok([w, h]) => {
-                                    serde_json::json!({ "ok": true, "width": w, "height": h })
-                                }
-                                Err(e) => serde_json::json!({ "error": e }),
-                            }
-                            .to_string(),
-                        );
-                        consumed = true;
-                    }
+                    self.complete_screenshot_result();
                     if let Some(result) =
                         self.renderer.as_mut().and_then(|r| r.capture_result.take())
                         && let Some(reply) = self.pending_render_capture.take()
                     {
                         let value = result.unwrap_or_else(|e| serde_json::json!({ "error": e }));
                         let _ = reply.send(value.to_string());
-                    }
-                    // A result nobody asked for was the world icon's
-                    // (`tick_world_icon`): a failure tries again a second
-                    // later, as `tryTakeScreenshotIfNeeded` does.
-                    if !consumed && let Some(Err(error)) = finished {
-                        log::warn!("Horizon: couldn't save the world icon: {error}");
                     }
                     if rendered {
                         if let Some(presented) = presented_elapsed {
