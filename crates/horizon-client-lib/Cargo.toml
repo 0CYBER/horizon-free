@@ -225,6 +225,10 @@ name = "random_tick_eligibility_bench"
 path = "../horizon-client/examples/random_tick_eligibility_bench.rs"
 
 [[example]]
+name = "random_tick_execution_bench"
+path = "../horizon-client/examples/random_tick_execution_bench.rs"
+
+[[example]]
 name = "resource_memory"
 path = "../horizon-client/examples/resource_memory.rs"
 
