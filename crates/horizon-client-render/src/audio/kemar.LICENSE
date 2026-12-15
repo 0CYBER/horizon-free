@@ -1,0 +1,24 @@
+kemar.mhr is the unmodified Default HRTF.mhr from OpenAL Soft 1.25.2:
+https://github.com/kcat/openal-soft/blob/b2c48f7718ef3fcf67921a8b6534c4914e328970/hrtf/Default%20HRTF.mhr
+SHA-256: 0b2f09f4d9167dec4e977e7e1a8c78df17e87da06fb0871b9896fadaa473a440
+
+Measurements: Bill Gardner and Keith Martin, MIT Media Laboratory,
+HRTF Measurements of a KEMAR Dummy-Head Microphone (1994).
+https://sound.media.mit.edu/resources/KEMAR.html
+https://github.com/kcat/openal-soft/blob/b2c48f7718ef3fcf67921a8b6534c4914e328970/utils/MIT_KEMAR.def
+
+This data is Copyright 1994 by the MIT Media Laboratory. It is provided
+free with no restrictions on use, provided the authors are cited when the
+data is used in any research or commercial application.
+
+OpenAL Soft distribution (LGPL-2.0-or-later; Horizon uses the LGPLv3 option,
+see LICENSE and LICENSES/GPL-3.0.txt in the root of this distribution):
+ © 1999-2014 the OpenAL team
+ © 2008-2015 Christopher Fitzgerald
+ © 2009-2015 Chris Robinson
+ © 2013 Anis A. Hireche
+ © 2013 Nasca Octavian Paul
+ © 2013 Mike Gorchak
+ © 2014 Timothy Arceri
+https://github.com/kcat/openal-soft/blob/b2c48f7718ef3fcf67921a8b6534c4914e328970/COPYING
+https://sources.debian.org/src/openal-soft/1%3A1.24.2-1/debian/copyright/

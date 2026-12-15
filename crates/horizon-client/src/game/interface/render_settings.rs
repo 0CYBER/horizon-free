@@ -217,6 +217,8 @@ impl Game<'_> {
             horizon_threads::release_everywhere();
         }
         self.audio.master = self.settings.master_volume;
+        self.audio
+            .set_directional_audio(self.settings.directional_audio());
         if self.settings.sound_device != self.audio.device() {
             let _ = self.audio.set_device(&self.settings.sound_device);
         }

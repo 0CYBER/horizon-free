@@ -397,6 +397,11 @@ impl Settings {
         self.resource_packs = ids;
     }
 
+    /// `Options.directionalAudio`: saved in the options file by the Sound page.
+    pub fn directional_audio(&self) -> bool {
+        self.file.bool("directionalAudio")
+    }
+
     /// The saved preference; the active pack determines whether `Auto` enables Better Grass.
     pub fn better_grass_mode(&self) -> BetterGrassMode {
         self.better_grass

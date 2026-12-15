@@ -368,7 +368,7 @@ impl OptionsUi {
             // does not: the description goes when the mouse leaves, like
             // vanilla's.
             let tip_hover = pointer_over || (is_focused && self.focus_from_keyboard);
-            if tip_hover && let Some(tip) = tooltip_text(s, wd) {
+            if tip_hover && let Some(tip) = tooltip_text(self, s, wd) {
                 tooltip = Some(match &wd.kind {
                     // The duplicate keybinds tooltip keeps its own lines.
                     WKind::Button {
@@ -397,7 +397,7 @@ impl OptionsUi {
                         button_id(page, act),
                     );
                     crate::widgets::last_narratable(|n| {
-                        narrate_widget(n, s, wd, hover, list_key, framebuffer);
+                        narrate_widget(self, n, s, wd, hover, list_key, framebuffer);
                     });
                 }
                 WKind::Slider { label, value, opt } => {
@@ -419,7 +419,7 @@ impl OptionsUi {
                         opt.agent_id(),
                     );
                     crate::widgets::last_narratable(|n| {
-                        narrate_widget(n, s, wd, hover, list_key, framebuffer);
+                        narrate_widget(self, n, s, wd, hover, list_key, framebuffer);
                     });
                 }
                 WKind::Text {

@@ -430,7 +430,7 @@ mod tests {
             })
             .expect("the switch");
         assert_eq!(
-            tooltip_text(&s, switch).map(|t| t.plain()),
+            tooltip_text(&ui, &s, switch).map(|t| t.plain()),
             Some(tr("test.sample.switch.tooltip").plain())
         );
     }

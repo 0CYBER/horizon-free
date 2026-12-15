@@ -12752,7 +12752,11 @@ pub(crate) fn run_with(
     let audio = if !options.execution_role.is_client() || options.headless {
         Audio::silent(&loaded.pack.source)
     } else {
-        Audio::with_device(&loaded.pack.source, &early_settings.sound_device)
+        Audio::with_device(
+            &loaded.pack.source,
+            &early_settings.sound_device,
+            early_settings.directional_audio(),
+        )
     };
     let resources = loaded.resources;
     let game = start_game(
