@@ -413,9 +413,8 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
         if self.blocks.non_air[section] == 0 && state == self.blocks.air {
             return Ok(state);
         }
-        let previous = self.set_block_raw(x, y, z, state)?;
+        let (previous, properties) = self.set_block_raw_props(x, y, z, state)?;
         let (lx, lz) = (x & 15, z & 15);
-        let properties = self.blocks.properties.heightmap_state(state);
         let mut missing = [HeightmapType::WorldSurfaceWg; 6];
         let mut missing_len = 0usize;
         for &kind in self.stage.heightmaps() {
@@ -475,9 +474,8 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             return Ok(state);
         }
         // `BlockSection::set` rejects a state outside the registry first.
-        let previous = self.set_block_raw(x, y, z, state)?;
+        let (previous, properties) = self.set_block_raw_props(x, y, z, state)?;
         let (x, z) = (x & 15, z & 15);
-        let properties = self.blocks.properties.heightmap_state(state);
         for &kind in self.stage.heightmaps() {
             if y <= limits[kind as usize] {
                 continue;
@@ -672,14 +670,43 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
             .section_index(y)
             .ok_or(TerrainError::OutsideBuildHeight)?;
         let old = self.blocks.sections[section].set(local_index(x, y, z), state)?;
-        let old_air = self.blocks.properties.heightmap_state(old).is_air();
-        let new_air = self.blocks.properties.heightmap_state(state).is_air();
-        if old_air && !new_air {
-            self.blocks.non_air[section] += 1;
-        } else if !old_air && new_air {
-            self.blocks.non_air[section] -= 1;
+        // Rewriting the same state cannot change the non-air count.
+        if old != state {
+            let old_air = self.blocks.properties.heightmap_state(old).is_air();
+            let new_air = self.blocks.properties.heightmap_state(state).is_air();
+            if old_air && !new_air {
+                self.blocks.non_air[section] += 1;
+            } else if !old_air && new_air {
+                self.blocks.non_air[section] -= 1;
+            }
         }
         Ok(old)
+    }
+    /// `set_block_raw`, also resolving the new state's properties for
+    /// callers that need them for the heightmaps anyway: after the section
+    /// write validates `state`, the same lookup serves both instead of two.
+    fn set_block_raw_props(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        state: BlockStateId,
+    ) -> Result<(BlockStateId, B::State), TerrainError> {
+        let section = self
+            .blocks
+            .section_index(y)
+            .ok_or(TerrainError::OutsideBuildHeight)?;
+        let old = self.blocks.sections[section].set(local_index(x, y, z), state)?;
+        let state_props = self.blocks.properties.heightmap_state(state);
+        if old != state {
+            let old_air = self.blocks.properties.heightmap_state(old).is_air();
+            if old_air && !state_props.is_air() {
+                self.blocks.non_air[section] += 1;
+            } else if !old_air && state_props.is_air() {
+                self.blocks.non_air[section] -= 1;
+            }
+        }
+        Ok((old, state_props))
     }
     /// Write a vertical run of one non-air state from `y_top` downward, all
     /// inside the chunk. Returns how many blocks changed from air; section
@@ -889,7 +916,8 @@ fn fill_noise_inner<B: TerrainBlockStates>(
     let default_props = chunk.blocks.properties.heightmap_state(default_block);
     // A non-air, non-fluid default block may be written as a run without asking
     // the aquifer or touching the heightmap below the run's top.
-    let solid_runs = default_block != chunk.blocks.air && !default_props.has_fluid();
+    let air_block = chunk.blocks.air;
+    let solid_runs = default_block != air_block && !default_props.has_fluid();
     const MAPS: [HeightmapType; 2] = [HeightmapType::OceanFloorWg, HeightmapType::WorldSurfaceWg];
     let default_opaque = MAPS.map(|kind| kind.is_opaque(default_props));
     for z in 0..sz {
@@ -918,10 +946,11 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                 // through the section once instead of per block; the heightmap
                 // only changes at the run's top.
                 if solid_runs && value > 0.0 {
-                    let mut run = 1usize;
-                    while run <= y && col_density[y - run] > 0.0 {
-                        run += 1;
-                    }
+                    let run = col_density[..=y]
+                        .iter()
+                        .rev()
+                        .take_while(|&&v| v > 0.0)
+                        .count();
                     aquifer.note_skipped();
                     chunk.fill_solid_run(x as i32, world_y, z as i32, run as i32, default_block)?;
                     for (slot, kind) in MAPS.into_iter().enumerate() {
@@ -959,13 +988,16 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                     // written for them and `note_skipped` only clears a flag, so
                     // one call covers the run. A NaN (not `<= 0.0`) ends the run and
                     // starts its own.
-                    let mut run = 1usize;
-                    while run <= y
-                        && col_density[y - run] <= 0.0
-                        && world_y.wrapping_sub(run as i32) > limit
-                    {
-                        run += 1;
-                    }
+                    // The current cell is in the run even when it is NaN (the
+                    // predicate below only extends it): `cap` more cells
+                    // would reach `limit`, so at most `cap - 1` join it.
+                    let cap = (i64::from(world_y) - i64::from(limit)) as usize;
+                    let run = 1 + col_density[..y]
+                        .iter()
+                        .rev()
+                        .take(cap - 1)
+                        .take_while(|&&v| v <= 0.0)
+                        .count();
                     aquifer.note_skipped();
                     y -= run - 1;
                     continue;
@@ -974,11 +1006,10 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                         .compute_substance(context, [world_x, world_y, world_z], f64::from(value))?
                         .unwrap_or(default_block)
                 };
-                if state == chunk.blocks.air {
+                if state == air_block {
                     continue;
                 }
-                chunk.set_block_raw(x as i32, world_y, z as i32, state)?;
-                let props = chunk.blocks.properties.heightmap_state(state);
+                let (_, props) = chunk.set_block_raw_props(x as i32, world_y, z as i32, state)?;
                 for (slot, kind) in MAPS.into_iter().enumerate() {
                     if let Ok(current) = bounds[slot]
                         && (world_y <= current
@@ -995,7 +1026,10 @@ fn fill_noise_inner<B: TerrainBlockStates>(
                             .map(|first| first.wrapping_sub(2));
                     }
                 }
-                if aquifer.should_schedule_fluid_update() && props.has_fluid() {
+                // `should_schedule_fluid_update` only reads the pending flag
+                // both implementations keep, so the cheap local check first
+                // skips that call for the usual non-fluid block.
+                if props.has_fluid() && aquifer.should_schedule_fluid_update() {
                     chunk.mark_postprocessing(world_x, world_y, world_z);
                 }
             }
