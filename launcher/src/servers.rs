@@ -827,7 +827,6 @@ fn lease_engine(engine: &Command, data: &Path) -> Result<Vec<crate::run_leases::
 }
 
 fn stream(dir: &Path, mut command: Command, line: &dyn Fn(String)) -> Result<(), Problem> {
-    use std::io::{BufRead, BufReader, Read};
     let since = log_length(dir);
     let mut child = command
         .stdin(Stdio::null())
@@ -836,18 +835,15 @@ fn stream(dir: &Path, mut command: Command, line: &dyn Fn(String)) -> Result<(),
         .spawn()
         .map_err(|e| Problem::plain(format!("Couldn't run horizon-server: {e}")))?;
     let (tx_err, rx_err) = std::sync::mpsc::channel();
-    let mut err = child.stderr.take();
+    let err = child.stderr.take();
     std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(e) = &mut err {
-            let _ = e.read_to_string(&mut text);
-        }
+        let text = err.map(crate::process::output_text).unwrap_or_default();
         let _ = tx_err.send(text);
     });
     let (tx_line, rx_line) = std::sync::mpsc::channel();
     if let Some(stdout) = child.stdout.take() {
         std::thread::spawn(move || {
-            for l in BufReader::new(stdout).lines().map_while(Result::ok) {
+            for l in crate::process::output_lines(stdout) {
                 if tx_line.send(l).is_err() {
                     break;
                 }

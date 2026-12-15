@@ -755,14 +755,40 @@ fn wait_for_ready(shared: Arc<Shared>, pid: u32) {
     }
 }
 
+/// The game's output, line by line until it ends, each without its `\n` or `\r\n` like
+/// [`BufRead::lines`]. Bytes that aren't UTF-8 (a Windows code page, a native library) become
+/// `U+FFFD` instead of ending the reading: that would close the pipe while the game still writes,
+/// and it then panics with "Broken pipe" on its next `println!`.
+fn output_lines(from: impl Read) -> impl Iterator<Item = String> {
+    let mut from = BufReader::new(from);
+    let mut bytes = Vec::new();
+    std::iter::from_fn(move || {
+        bytes.clear();
+        loop {
+            match from.read_until(b'\n', &mut bytes) {
+                Ok(0) => return None,
+                Ok(_) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+        if bytes.last() == Some(&b'\n') {
+            bytes.pop();
+            if bytes.last() == Some(&b'\r') {
+                bytes.pop();
+            }
+        }
+        Some(String::from_utf8_lossy(&bytes).into_owned())
+    })
+}
+
 fn pump(shared: &Arc<Shared>, pid: u32, from: impl Read + Send + 'static, to_stderr: bool) {
     let shared = shared.clone();
     let _ = thread::Builder::new()
         .name("engine-log".into())
         .spawn(move || {
             let mut readiness_started = false;
-            for line in BufReader::new(from).lines() {
-                let Ok(line) = line else { break };
+            for line in output_lines(from) {
                 if to_stderr {
                     eprintln!("{line}");
                 } else {
@@ -1704,6 +1730,33 @@ mod tests {
             "Done without a control endpoint is ready"
         );
         assert_eq!(state.phase, Phase::Running);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pump_keeps_reading_after_a_line_that_is_not_utf8() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-pump-non-utf8-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let shared = Shared::with_install(&dir, None);
+        pump(
+            &shared,
+            std::process::id(),
+            std::io::Cursor::new(b"a\n\xff\xfe\nb\r\nc".to_vec()),
+            true,
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let lines = loop {
+            let (_, lines) = shared.log.lock().unwrap().since(0);
+            if lines.len() >= 4 || Instant::now() > deadline {
+                break lines;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(lines, ["a", "\u{FFFD}\u{FFFD}", "b", "c"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
