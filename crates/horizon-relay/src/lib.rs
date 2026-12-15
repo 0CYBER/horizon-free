@@ -1089,6 +1089,49 @@ mod tests {
         }
     }
 
+    #[test]
+    fn documented_relay_defaults_match_config() {
+        fn check(name: &str, expected: impl std::fmt::Display) {
+            let guide = include_str!("../../../docs/play-with-friends.md");
+            let mut rows = guide.lines().filter_map(|line| {
+                let mut cells = line.trim().strip_prefix('|')?.split('|');
+                let variable = cells.next()?.trim().trim_matches('`');
+                (variable == name).then_some(cells.next()?.trim())
+            });
+            let value = rows
+                .next()
+                .unwrap_or_else(|| panic!("missing setting in guide: {name}"));
+            assert_eq!(
+                value,
+                expected.to_string(),
+                "{name} default in play-with-friends.md"
+            );
+            assert!(rows.next().is_none(), "duplicate setting in guide: {name}");
+        }
+
+        let config = Config::default();
+        let rates = &config.rates;
+        check("RELAY_MAX_HOSTS", config.max_hosts);
+        check("RELAY_MAX_HOSTS_PER_ADDRESS", rates.hosts_per_address);
+        check("RELAY_MAX_OPEN_PER_ADDRESS", rates.open_per_address);
+        check("RELAY_MAX_BRIDGES_PER_ADDRESS", rates.bridges_per_address);
+        check("RELAY_MAX_BRIDGES", config.max_bridges);
+        check("RELAY_MAX_PENDING_PER_HOST", config.max_pending_per_host);
+        check("RELAY_MAX_CONNECTIONS", config.max_connections);
+        check("RELAY_SESSION_KBPS", config.session_rate / 1024.0);
+        check("RELAY_TOTAL_MBPS", config.total_rate * 8.0 / 1_000_000.0);
+        check(
+            "RELAY_GLOBAL_UNKNOWN_PER_MIN",
+            config.global_unknown_per_min,
+        );
+        check(
+            "RELAY_NAMEPLATE_UNKNOWN_PER_MIN",
+            rates.nameplate_unknown_per_min,
+        );
+        check("RELAY_PER_ADDRESS_LIMITS", u8::from(config.per_address));
+        check("RELAY_PROXY_PROTOCOL", u8::from(config.proxy_protocol));
+    }
+
     /// A `RELAY_*` value that does not parse is an error naming the variable, not a default kept without a
     /// word: `RELAY_PER_ADDRESS_LIMITS=false` behind a proxy left every client counted as one address.
     #[test]
