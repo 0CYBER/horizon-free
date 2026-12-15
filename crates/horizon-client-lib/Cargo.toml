@@ -331,3 +331,7 @@ path = "../horizon-client/examples/chunk_send_bench.rs"
 [[example]]
 name = "path_ai_bench"
 path = "../horizon-client/examples/path_ai_bench.rs"
+
+[[example]]
+name = "ticket_levels_bench"
+path = "../horizon-client/examples/ticket_levels_bench.rs"

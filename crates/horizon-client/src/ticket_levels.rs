@@ -1256,6 +1256,40 @@ mod tests {
         t.levels()
     }
 
+    /// A forced chunk (strength 3) and a `PORTAL` ticket (strength 4) on the same chunk pack
+    /// two unequal strengths in the other field, in that order. Removing the forced source
+    /// must leave the portal's strength intact (not OR into it), and removing the portal
+    /// afterwards must still find and remove it.
+    #[test]
+    fn removing_one_of_two_unequal_sources_on_a_chunk_keeps_the_other() {
+        let mut tickets = ChunkTickets::default();
+        tickets.add_portal((0, 0));
+        let sources = |forced: Vec<(i32, i32)>| {
+            Some(Sources {
+                forced,
+                view_distance: 10,
+                simulation_distance: 10,
+                ..Sources::default()
+            })
+        };
+        tickets.update(sources(vec![(0, 0)]));
+        assert_eq!(tickets.loading_level(0, 0), PORTAL_LEVEL as u8);
+        tickets.update(sources(Vec::new()));
+        assert_eq!(
+            tickets.loading_level(0, 0),
+            PORTAL_LEVEL as u8,
+            "the portal source alone still gives its level"
+        );
+        for _ in 0..=PORTAL_TIMEOUT {
+            tickets.tick_portal(|_| true);
+        }
+        tickets.update(sources(Vec::new()));
+        assert!(
+            !tickets.levels().loaded_ticking(0, 0),
+            "with both sources gone the chunk is unloaded"
+        );
+    }
+
     /// A viewed `Ticking` area entity-ticks its square and block-ticks the ring past it; a
     /// `Loaded` one is loaded and ticks nothing. Neither is a player's or a forced chunk's
     /// ticket, and the grid and the tiles agree.
