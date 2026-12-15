@@ -1,0 +1,2 @@
+horizon-client game::potions::cloud_water::tests::an_effect_cloud_in_flowing_water_resets_fall_distance_and_drifts lib daily resources
+horizon-client game::potions::cloud_water::tests::a_max_radius_effect_cloud_in_flowing_water_still_receives_current_push lib daily resources

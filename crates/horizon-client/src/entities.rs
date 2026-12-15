@@ -110,7 +110,8 @@ mod item_no_physics;
 pub mod nameplate;
 mod obstacles;
 pub use fluids::{
-    fall_reset_hit, fluid_flow, update_entity_fluids, update_entity_water, water_clip,
+    fall_reset_hit, fluid_flow, update_entity_fluids, update_entity_fluids_with_budget,
+    update_entity_water, water_clip,
 };
 pub use item_merge::{ItemCells, merge_with_neighbours};
 pub use obstacles::ObstacleGrid;

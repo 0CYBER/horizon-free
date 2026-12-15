@@ -199,6 +199,25 @@ def loaded_clouds(cmd, setup, contract='loader', summary=None):
         cloud(**options)
         step(5)
         health(uid, 22, 0)
+
+    # A potion cloud in flowing water: `Entity.baseTick`'s fluid push is
+    # written to its live Motion and the water resets a loaded
+    # fall_distance; both read back through `/data get`.
+    clean()
+    out.extend(setup('/fill 2 200 3 7 200 3 stone', '/fill 2 200 5 7 200 5 stone',
+                     '/setblock 3 200 4 water', '/setblock 4 200 4 water[level=1]',
+                     '/setblock 5 200 4 water[level=2]'))
+    serial += 1
+    fluid_uid = f'00000000-0000-00fa-0000-{serial:012x}'
+    check('/summon area_effect_cloud 4.5 200 4.5 '
+          f'{{UUID:[I;0,250,0,{serial}],Tags:["cloud_subject","cloud_fluid"],'
+          'Age:0,Duration:200,WaitTime:20,Radius:0.4f,Motion:[0d,0d,0d],'
+          'fall_distance:5d,potion_contents:{custom_effects:[{id:"minecraft:instant_health",'
+          'duration:40,amplifier:0}]},NoGravity:1b}}')
+    check(f'/execute as {fluid_uid} if entity @s[tag=cloud_fluid,type=area_effect_cloud]')
+    step(1)
+    read(fluid_uid, 'Motion')
+    read(fluid_uid, 'fall_distance')
     clean()
     out.extend(setup('/tick unfreeze'))
     out.append({'op': 'tick', 'n': 25})

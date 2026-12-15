@@ -4,6 +4,8 @@
 //! effect attribute modifiers and the HUD effect icons (`Hud.extractEffects`).
 #[path = "potions/cloud_particle.rs"]
 mod cloud_particle;
+#[path = "potions/cloud_water.rs"]
+mod cloud_water;
 use super::{
     Game, Screen,
     combat::PlayerCredit,
@@ -12,6 +14,7 @@ use super::{
     remote_projectiles::cloud_client_tick,
     splash_water::thrown_block_hit,
 };
+pub(in crate::game) use cloud_water::write_cloud_data_fields;
 use horizon_assets::item_model::DisplayContext;
 use horizon_client::health::DamageLevel;
 use horizon_client::join_seq::{JoinSeq, RestoreOrder};
@@ -2178,22 +2181,7 @@ impl Game<'_> {
         if let Some(raw) = self.persist.raw.get_mut(&c.id) {
             horizon_client::entity_nbt::clear_positive_fire(raw);
         }
-        // `Entity.baseTick` -> `updateFluidInteraction`: a cloud whose box (`radius * 2`
-        // wide, 0.5 high) is in water resets the fall distance it was loaded with.
-        if c.potion.is_some() {
-            let r = f64::from(c.radius);
-            let bounds = Aabb::new(
-                Vec3::new(c.at[0] - r, c.at[1], c.at[2] - r),
-                Vec3::new(c.at[0] + r, c.at[1] + 0.5, c.at[2] + r),
-            );
-            if self.bounds_in_water(bounds)
-                && let Some(horizon_core::nbt::Tag::Compound(raw)) =
-                    self.persist.raw.get_mut(&c.id)
-                && raw.contains_key(&"fall_distance".into())
-            {
-                raw.insert("fall_distance".into(), horizon_core::nbt::Tag::Double(0.0_f64.to_bits()));
-            }
-        }
+        self.tick_potion_cloud_fluids(c);
         c.age = c.age.wrapping_add(1);
         let Some(potion) = c.potion.as_mut() else {
             return true;

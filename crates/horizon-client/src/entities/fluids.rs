@@ -99,6 +99,25 @@ pub fn update_entity_fluids(
     fluids: &FluidResources,
     context: &LoopContext,
 ) -> (f64, f64, bool) {
+    update_entity_fluids_with_budget(
+        bounds, position, eye_y, velocity, world, fluids, context, 4096,
+    )
+}
+/// [`update_entity_fluids`] with a caller-sized scan budget: an entity whose
+/// box spans more cells than the default budget (an area effect cloud at the
+/// maximum radius 32 spans 65x65 cells in one layer, more when its 0.5-high
+/// box straddles a Y boundary) needs room for every cell visit plus the
+/// chunk and section checks, or the scan gives up and reports no fluid.
+pub fn update_entity_fluids_with_budget(
+    bounds: Aabb,
+    position: Vec3,
+    eye_y: f64,
+    velocity: &mut Vec3,
+    world: &World,
+    fluids: &FluidResources,
+    context: &LoopContext,
+    budget: usize,
+) -> (f64, f64, bool) {
     let mut interaction = EntityFluidInteraction::new([WATER, LAVA]);
     let mut scene = EntityFluidWorld {
         bounds,
@@ -109,7 +128,7 @@ pub fn update_entity_fluids(
         fluids,
         context,
     };
-    if interaction.update(&mut scene, false, 4096).is_err() {
+    if interaction.update(&mut scene, false, budget).is_err() {
         return (0.0, 0.0, false);
     }
     let water_height = interaction.fluid_height(&scene, WATER);
