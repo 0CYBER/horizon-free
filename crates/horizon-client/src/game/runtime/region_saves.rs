@@ -441,6 +441,9 @@ impl Game<'_> {
                 );
             }
         }
+        // `PlayerList.removeAll` frees every player's occupied bed before the
+        // region's chunks are written, matching `finish_server_save`.
+        self.free_level_player_beds();
         // Force-adopt every queued, held, and waiting parcel before the terminal write so no
         // crossed entity is left stranded outside the entity lists.
         self.adopt_parcels_for_terminal_write();

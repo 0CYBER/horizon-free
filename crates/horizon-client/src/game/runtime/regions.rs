@@ -517,6 +517,7 @@ impl Spares {
         game.regions.global_seen = None;
         game.regions.level_seen = None;
         game.regions.unacked.clear();
+        game.player_beds.clear();
         game.regions.crossing = super::region_entities::Crossing::default();
         game.regions.saves = super::region_saves::SaveRounds::default();
         game.regions.abandoned = None;
@@ -900,8 +901,8 @@ const SHRINK_SLACK: usize = 24;
 const SPARE_GAMES: usize = 1;
 
 /// Whether region game `w` has nothing left to tick: no player, no chunk, no entity, no pending
-/// portal arrivals or player trips, no held or waiting crossing parcels, and its streamer has
-/// nothing in flight (the unloaded chunks are written).
+/// portal arrivals or player trips, no held or waiting crossing parcels, no occupied bed left to
+/// free, and its streamer has nothing in flight (the unloaded chunks are written).
 pub(super) fn region_is_spent(w: &Game<'_>) -> bool {
     let has_queued_parcels = w
         .regions
@@ -917,6 +918,7 @@ pub(super) fn region_is_spent(w: &Game<'_>) -> bool {
         && w.server_trips.is_empty()
         && !w.regions.crossing.has_parcels()
         && !has_queued_parcels
+        && !w.player_beds.iter().any(|(d, _)| *d == w.dim)
         && !w.streaming.busy()
 }
 
@@ -1238,6 +1240,20 @@ impl Game<'_> {
                 w.portals.entities.insert(id, v);
             }
         }
+        // Occupied player beds in the lent chunks move with them, so the region
+        // holding each bed frees it when its sleeper leaves.
+        let dim = self.dim;
+        self.player_beds.retain(|&(d, head)| {
+            let chunk = (head[0].div_euclid(16), head[2].div_euclid(16));
+            if d == dim && w.world.chunks.contains_key(&chunk) {
+                if !w.player_beds.contains(&(d, head)) {
+                    w.player_beds.push((d, head));
+                }
+                false
+            } else {
+                true
+            }
+        });
         w.lend_raids_from(self);
         w.world.game_time = self.world.game_time;
         w.world.day_time = self.world.day_time;
@@ -1345,6 +1361,11 @@ impl Game<'_> {
             .extend(w.last_hurt_by_player.drain());
         self.lead_killers.extend(w.lead_killers.drain());
         self.portals.entities.extend(w.portals.entities.drain());
+        for bed in w.player_beds.drain(..) {
+            if !self.player_beds.contains(&bed) {
+                self.player_beds.push(bed);
+            }
+        }
         // Portal arrivals still waiting for the region's ground, and its far references, are the server's now.
         for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
             self.give_arrivals(parcel);
@@ -2455,6 +2476,9 @@ impl Game<'_> {
         if let Some(level) = level {
             self.native_level_tick_pre(level);
         }
+        // A sleeper handed off by a task above (or before this tick) must free
+        // their bed before `update_world` can unload and save its chunk.
+        self.free_left_beds();
         // Its own chunks: the ones its players' areas need are loaded, generated, lit and unloaded here, on this
         // thread and the shared workers, as the server's tick does for the chunks no region owns.
         self.update_dedicated_streaming();
@@ -2534,6 +2558,7 @@ impl Game<'_> {
         {
             self.wake_guests();
         }
+        self.free_left_beds();
         if let Some(h) = self.lan.as_mut() {
             h.hub.away_sleep = (0, 0, 0);
         }
@@ -4484,5 +4509,266 @@ pub(super) mod tests {
                 }
             }
         }
+    }
+
+    fn place_test_bed(game: &mut Game<'_>, head: [i32; 3]) -> [i32; 3] {
+        let registry = game.pack.assets.registry;
+        let stone = registry.default_state("minecraft:stone").unwrap();
+        for dx in -1..=1 {
+            for dz in -1..=2 {
+                game.world
+                    .set(head[0] + dx, head[1] - 1, head[2] + dz, stone)
+                    .unwrap();
+            }
+        }
+        let make = |part: &str| {
+            let mut state = registry
+                .state(registry.default_state("minecraft:red_bed").unwrap())
+                .unwrap()
+                .clone();
+            state.properties.insert("facing".into(), "north".into());
+            state.properties.insert("part".into(), part.into());
+            state.properties.insert("occupied".into(), "false".into());
+            registry.id(&state).unwrap()
+        };
+        let foot = [head[0], head[1], head[2] + 1];
+        game.world.set(foot[0], foot[1], foot[2], make("foot")).unwrap();
+        game.world.set(head[0], head[1], head[2], make("head")).unwrap();
+        foot
+    }
+
+    fn bed_occupied<'a>(game: &'a Game<'_>, pos: [i32; 3]) -> Option<&'a str> {
+        game.pack
+            .assets
+            .registry
+            .state(game.world.block(pos[0], pos[1], pos[2]))
+            .and_then(|s| s.properties.get("occupied"))
+            .map(String::as_str)
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_worker_region_frees_beds_after_leave_and_morning_wake() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            use horizon_protocol::packets::play::{PlayerCommand, Serverbound, UseItemOn};
+            region_of_two_far_players(|a, _spare, _shared, _spares| {
+                let head = [5, 64, 5];
+                let foot = place_test_bed(a, head);
+                a.world.day_time = 18000;
+                a.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| {
+                        g.position = [5.5, 64.0, 6.5];
+                        g.previous_position = [5.5, 64.0, 6.5];
+                    })
+                    .unwrap();
+
+                let use_bed = |game: &mut Game<'_>, sequence: i32| {
+                    // Simulate the client accepting any wake-up teleport before right-clicking again.
+                    game.lan
+                        .as_mut()
+                        .unwrap()
+                        .hub
+                        .update_guest(12, |g| g.awaiting_teleport = None)
+                        .unwrap();
+                    game.lan_guest_packet(
+                        12,
+                        Serverbound::UseItemOn(UseItemOn {
+                            hand: 0,
+                            pos: head,
+                            face: 1,
+                            cursor: [0.5, 0.5625, 0.5],
+                            inside: false,
+                            world_border: false,
+                            sequence,
+                        }),
+                    );
+                };
+
+                // First sleep succeeds and marks head and foot occupied.
+                use_bed(a, 1);
+                assert_eq!(a.command_guest(12).unwrap().bed, Some(head));
+                assert_eq!(bed_occupied(a, head), Some("true"));
+                assert_eq!(bed_occupied(a, foot), Some("true"));
+                assert!(a.player_beds.contains(&(Dim::Overworld, head)));
+
+                // Leave Bed packet followed by a region tick clears occupied=false.
+                let id = a.command_guest(12).unwrap().entity_id;
+                a.lan_guest_packet(
+                    12,
+                    Serverbound::PlayerCommand(PlayerCommand {
+                        id,
+                        action: 0,
+                        data: 0,
+                    }),
+                );
+                a.tick_region_phases().unwrap();
+                assert_eq!(a.command_guest(12).unwrap().bed, None);
+                assert_eq!(bed_occupied(a, head), Some("false"));
+                assert_eq!(bed_occupied(a, foot), Some("false"));
+                assert!(a.player_beds.is_empty());
+
+                // Second sleep attempt succeeds because occupied was cleared.
+                use_bed(a, 2);
+                assert_eq!(a.command_guest(12).unwrap().bed, Some(head));
+                assert_eq!(bed_occupied(a, head), Some("true"));
+
+                // Morning wake via wake_request also clears occupied=false in the same tick.
+                a.lan.as_mut().unwrap().hub.wake_request = true;
+                a.tick_region_phases().unwrap();
+                assert_eq!(a.command_guest(12).unwrap().bed, None);
+                assert_eq!(bed_occupied(a, head), Some("false"));
+                assert_eq!(bed_occupied(a, foot), Some("false"));
+                assert!(a.player_beds.is_empty());
+
+                // A third sleep attempt succeeds as well.
+                use_bed(a, 3);
+                assert_eq!(a.command_guest(12).unwrap().bed, Some(head));
+                assert_eq!(bed_occupied(a, head), Some("true"));
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_disconnected_last_sleeper_and_stop_region_free_occupied_beds_before_saving() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, spare, _shared, spares| {
+                spares.give(spare);
+                let mut born = a.region_topology().born.into_iter().next().unwrap();
+                let b = &mut born.game;
+                b.regions.worker = true;
+                b.save = Arc::clone(&a.save);
+
+                // Part 1: last sleeper disconnects; region tick frees the bed before chunks unload,
+                // and a region with a pending player_bed is not considered spent until freed.
+                let head_a = [5, 64, 5];
+                let foot_a = place_test_bed(a, head_a);
+                a.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| {
+                        g.bed = Some(head_a);
+                        g.sleeping = true;
+                    })
+                    .unwrap();
+                a.occupy_bed(head_a);
+                assert_eq!(bed_occupied(a, head_a), Some("true"));
+                assert_eq!(bed_occupied(a, foot_a), Some("true"));
+
+                // Remove the last guest (disconnect) and tick the region once.
+                a.lan.as_mut().unwrap().hub.guests.clear();
+                a.tick_region_phases().unwrap();
+                assert_eq!(bed_occupied(a, head_a), Some("false"));
+                assert_eq!(bed_occupied(a, foot_a), Some("false"));
+                assert!(a.player_beds.is_empty());
+
+                // Even with no players, chunks, or entities left, a region still tracking a bed
+                // for its level is not spent until a tick frees it.
+                a.world.chunks.clear();
+                a.mobs.clear();
+                a.player_beds.push((a.dim, head_a));
+                assert!(
+                    !region_is_spent(a),
+                    "region with pending player_beds must not end as spent"
+                );
+                a.tick_region_phases().unwrap();
+                assert!(a.player_beds.is_empty());
+                assert!(region_is_spent(a));
+
+                // Part 2: stop_region frees occupied beds before writing chunks to disk.
+                let head_b = [4805, 64, 5];
+                let foot_b = place_test_bed(b, head_b);
+                b.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(13, |g| {
+                        g.bed = Some(head_b);
+                        g.sleeping = true;
+                    })
+                    .unwrap();
+                b.occupy_bed(head_b);
+                assert_eq!(bed_occupied(b, head_b), Some("true"));
+                assert_eq!(bed_occupied(b, foot_b), Some("true"));
+
+                b.stop_region();
+                assert!(b.player_beds.is_empty());
+                assert_eq!(bed_occupied(b, head_b), Some("false"));
+                assert_eq!(bed_occupied(b, foot_b), Some("false"));
+
+                let saved = b
+                    .save
+                    .load(300, 0, b.pack.assets.registry, b.res.biomes())
+                    .expect("stop_region saved chunk (300, 0)");
+                let saved_occupied = |local_x: i32, y: i32, local_z: i32| {
+                    b.pack
+                        .assets
+                        .registry
+                        .state(saved.block(local_x, y, local_z))
+                        .and_then(|s| s.properties.get("occupied"))
+                        .map(String::as_str)
+                };
+                assert_eq!(
+                    saved_occupied(5, 64, 5),
+                    Some("false"),
+                    "saved bed head must have occupied=false on disk"
+                );
+                assert_eq!(
+                    saved_occupied(5, 64, 6),
+                    Some("false"),
+                    "saved bed foot must have occupied=false on disk"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn region_split_merge_and_take_back_preserve_player_beds_with_their_chunk() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, mut spare, shared, spares| {
+                // Spares::give clears stale player_beds so a recycled shell cannot inherit them.
+                spare.player_beds.push((Dim::Overworld, [99, 64, 99]));
+                spares.give(spare);
+
+                let head_near = [5, 64, 5];
+                let head_far = [4805, 64, 5];
+                place_test_bed(a, head_near);
+                place_test_bed(a, head_far);
+                a.occupy_bed(head_near);
+                a.occupy_bed(head_far);
+
+                // Split (`carve_into` -> `lend_region`): each bed stays with the region owning its chunk.
+                let mut born = a.region_topology().born.into_iter().next().unwrap();
+                assert_eq!(a.player_beds, vec![(Dim::Overworld, head_near)]);
+                assert_eq!(born.game.player_beds, vec![(Dim::Overworld, head_far)]);
+
+                // Merge (`absorb_region`): absorbed region's beds merge back without duplicates.
+                let link = a.regions.link.clone().unwrap();
+                shared.map.reassign(born.id, link.id);
+                a.absorb_region(&mut born.game);
+                assert!(born.game.player_beds.is_empty());
+                assert_eq!(
+                    a.player_beds,
+                    vec![(Dim::Overworld, head_near), (Dim::Overworld, head_far)]
+                );
+
+                // Take-back (`take_region_back`): server game receives all beds without duplicates.
+                let mut home = spare_game(a);
+                home.dim = a.dim;
+                home.player_beds.push((Dim::Overworld, head_near));
+                let chunks = chunks_of(a);
+                home.take_region_back(a, &chunks);
+                assert!(a.player_beds.is_empty());
+                assert_eq!(
+                    home.player_beds,
+                    vec![(Dim::Overworld, head_near), (Dim::Overworld, head_far)]
+                );
+            });
+        });
     }
 }

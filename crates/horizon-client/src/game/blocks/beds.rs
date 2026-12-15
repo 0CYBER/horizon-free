@@ -80,6 +80,9 @@ impl Game<'_> {
     /// level's tick, after the players' packets and sleep ticks, never inside
     /// a guest's turn.
     pub(super) fn free_left_beds(&mut self) {
+        if self.player_beds.is_empty() {
+            return;
+        }
         let dim = self.dim;
         let left: Vec<[i32; 3]> = self
             .player_beds
@@ -100,6 +103,25 @@ impl Game<'_> {
             {
                 log::warn!("could not break the straw bed at {head:?}: {e}");
             }
+        }
+    }
+
+    /// Frees every player-occupied bed tracked for the level in place without
+    /// switching dimensions (used by a worker region at server shutdown).
+    pub(super) fn free_level_player_beds(&mut self) {
+        if self.player_beds.is_empty() {
+            return;
+        }
+        let dim = self.dim;
+        let beds: Vec<[i32; 3]> = self
+            .player_beds
+            .iter()
+            .filter(|(d, _)| *d == dim)
+            .map(|(_, head)| *head)
+            .collect();
+        self.player_beds.retain(|(d, _)| *d != dim);
+        for head in beds {
+            self.set_bed_occupied(head, false);
         }
     }
 

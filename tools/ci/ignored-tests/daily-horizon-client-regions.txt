@@ -76,3 +76,6 @@ horizon-client game::region_teleport_tests::a_rider_whose_vehicle_never_arrives_
 horizon-client game::regions::tests::a_map_made_in_a_region_whose_tick_failed_survives_the_watchdog lib daily resources
 horizon-client game::regions::tests::a_map_made_in_a_hung_region_survives_the_watchdog lib daily resources
 horizon-client game::regions::tests::a_spent_regions_waiting_pearl_goes_back_to_the_server lib daily resources
+horizon-client game::regions::tests::a_worker_region_frees_beds_after_leave_and_morning_wake lib daily resources
+horizon-client game::regions::tests::a_disconnected_last_sleeper_and_stop_region_free_occupied_beds_before_saving lib daily resources
+horizon-client game::regions::tests::region_split_merge_and_take_back_preserve_player_beds_with_their_chunk lib daily resources
