@@ -1,6 +1,6 @@
 //! Far meshes share the terrain arenas and passes, with their actual bounds
 //! rather than the 16³ boxes used by the near-section residency walk.
-use super::{Frustum, Renderer, SectionGpu};
+use super::{Cull, Frustum, Renderer, SectionGpu, ShadowCull};
 use crate::{
     fast_hash::{FxHashMap, FxHashSet},
     lod::{MAX_LEVEL, TileKey},
@@ -373,6 +373,11 @@ impl Bounds {
         Some(Self { min, max })
     }
 
+    /// Whether the tile's box at the camera-relative `origin` meets the shadow camera's `cull`.
+    fn shadow_hits(self, origin: Vec3, cull: &ShadowCull) -> bool {
+        cull.intersects(origin + self.min, origin + self.max)
+    }
+
     /// In view: the plan alone decides which tiles are in range (a circle),
     /// so a tile leaving it fades out (`upload_lods`). Cut here at the range,
     /// tiles popped out as the player moved, before the plan dropped them.
@@ -476,6 +481,38 @@ impl<M> Tile<M> {
         Some(Visible {
             key,
             distance,
+            origin: origin.as_vec3().to_array(),
+            fade,
+            old: self.dying.is_some() || self.previous.is_some(),
+        })
+    }
+
+    /// The tile as a solid shadow caster within the shadow camera's box, with
+    /// the same camera-relative origin and drawable state as `visible`.
+    pub fn shadow_caster(
+        &self,
+        key: TileKey,
+        camera: DVec3,
+        cull: &ShadowCull,
+        now: Instant,
+    ) -> Option<Visible> {
+        let fade = match self.dying {
+            Some(since) if self.alone => fade_out_code(since, key.level, now),
+            _ => fade_code(self.shown, key.level, now)?,
+        };
+        let origin = DVec3::from(key.origin().map(f64::from)) - camera;
+        // Cull the mesh drawn this frame: while a stand-in stands in, that
+        // is its mesh, whose bounds the replacement's may no longer meet.
+        let bounds = self
+            .previous
+            .as_deref()
+            .map_or(self.bounds, |stand_in| stand_in.bounds);
+        if !bounds.shadow_hits(origin.as_vec3(), cull) {
+            return None;
+        }
+        Some(Visible {
+            key,
+            distance: 0,
             origin: origin.as_vec3().to_array(),
             fade,
             old: self.dying.is_some() || self.previous.is_some(),
@@ -802,6 +839,50 @@ mod tests {
                 .is_none()
         );
         assert!(Bounds::mesh(&SectionMesh::default()).is_none());
+    }
+
+    #[test]
+    fn shadow_casters_stay_within_the_shadow_map_box() {
+        use super::super::external::{ShadowView, shadow_box};
+        use super::super::pack_uniforms::shadow_culling_at;
+
+        let shadow = horizon_shaders::Shadow {
+            distance: 128.0,
+            ..horizon_shaders::Shadow::default()
+        };
+        let camera = DVec3::ZERO;
+        let view = ShadowView {
+            cull: shadow_culling_at(Vec3::Y, camera, &shadow),
+            light: Vec3::Y,
+            distance: None,
+            unculled: None,
+            every_face: false,
+            view_casters: false,
+            depth_planes: true,
+        };
+        let cull = ShadowCull {
+            light: shadow_box(&view),
+            casters: None,
+            reach: None,
+        };
+        let bounds = Bounds {
+            min: Vec3::new(0.0, 0.0, 0.0),
+            max: Vec3::new(16.0, 16.0, 16.0),
+        };
+        // A tile inside the ±128 map around the camera casts.
+        assert!(bounds.shadow_hits(Vec3::new(40.0, -8.0, -40.0), &cull));
+        // A tile whose box straddles the map's edge at x = 128 still meets it.
+        assert!(bounds.shadow_hits(Vec3::new(120.0, -8.0, 0.0), &cull));
+        // A tile wholly past the map's edge casts nothing.
+        assert!(!bounds.shadow_hits(Vec3::new(140.0, -8.0, 0.0), &cull));
+        // The pack's shadowDistanceRenderMul reach trims casters further.
+        let near = ShadowCull {
+            light: shadow_box(&view),
+            casters: None,
+            reach: Some(64.0),
+        };
+        assert!(bounds.shadow_hits(Vec3::new(40.0, -8.0, 0.0), &near));
+        assert!(!bounds.shadow_hits(Vec3::new(80.0, -8.0, 0.0), &near));
     }
 
     type MockTile = Tile<u32>;

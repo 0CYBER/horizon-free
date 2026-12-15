@@ -697,6 +697,10 @@ struct ShadowCacheKey {
     ticks: u64,
     day_time: i64,
     shadow_uniforms_hash: u64,
+    /// The far tiles casting into this frame's shadow map (`gfx.rs`'s
+    /// `shadow_lods`, key and fade each): a tile finishing its upload inside
+    /// the shadow box changes the map without touching any input above.
+    shadow_lods_hash: u64,
 }
 
 pub struct PackPost {
@@ -707,6 +711,9 @@ pub struct PackPost {
     shadow_cache: ShadowCache,
     /// Immutable eligibility of the finalized shadow programs for temporal reuse.
     shadow_cache_eligible: bool,
+    /// Hash of this frame's far-tile shadow casters, set by the renderer
+    /// before the frame draws (see `ShadowCacheKey::shadow_lods_hash`).
+    shadow_lods_hash: u64,
     /// What draws terrain (`gbuffers_terrain` or its fallback), between `prepare` and `deferred`;
     /// when the pack draws terrain in two parts, solid terrain only (`gbuffers_terrain_solid` or
     /// its fallback).
@@ -3806,6 +3813,7 @@ impl PackPost {
             },
             shadow_cache: Default::default(),
             shadow_cache_eligible,
+            shadow_lods_hash: 0,
         };
         Ok((built, jobs))
     }
@@ -5057,6 +5065,11 @@ impl PackPost {
         self.weather_draw = weather;
     }
 
+    /// This frame's far-tile shadow casters (`shadow_lods_hash` on the cache key).
+    pub(super) fn set_shadow_lods_hash(&mut self, hash: u64) {
+        self.shadow_lods_hash = hash;
+    }
+
     /// Regenerates the mip chain of buffer `b`'s side that programs read.
     fn mipmap(&mut self, encoder: &mut wgpu::CommandEncoder, b: usize) {
         let (Some(targets), Some((pipeline, _))) = (&self.targets, self.down.get(&self.formats[b]))
@@ -5438,6 +5451,7 @@ impl PackPost {
             ticks: frame.ticks,
             day_time: frame.pack.day_time,
             shadow_uniforms_hash,
+            shadow_lods_hash: self.shadow_lods_hash,
         }
     }
 
@@ -6002,6 +6016,7 @@ mod tests {
             ticks: 4,
             day_time: 5,
             shadow_uniforms_hash: 6,
+            shadow_lods_hash: 7,
         };
 
         assert_ne!(
@@ -6016,6 +6031,13 @@ mod tests {
             key,
             ShadowCacheKey {
                 shadow_uniforms_hash: 10,
+                ..key
+            }
+        );
+        assert_ne!(
+            key,
+            ShadowCacheKey {
+                shadow_lods_hash: 11,
                 ..key
             }
         );
