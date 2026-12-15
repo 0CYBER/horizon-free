@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::living_experience_drop::tests::experience_drop_event_precedes_item_drops_while_items_spawn_before_orbs lib daily resources

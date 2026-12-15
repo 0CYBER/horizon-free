@@ -143,7 +143,7 @@ mod tests {
                 game.mob_died(&mob);
                 assert_eq!(
                     *heard.lock().unwrap(),
-                    ["killed", "death", "loot", "xp", "post"]
+                    ["killed", "death", "xp", "loot", "post"]
                 );
                 {
                     let post = post.lock().unwrap();
@@ -263,8 +263,8 @@ mod tests {
 
                 assert_eq!(
                     *heard.lock().unwrap(),
-                    ["death", "loot", "xp", "post"],
-                    "the inventory drop, the message and the experience ran before it"
+                    ["death", "xp", "loot", "post"],
+                    "the experience, the inventory drop and the message ran before it"
                 );
                 let post = post.lock().unwrap();
                 assert_eq!(post.entity, Some(id));
@@ -348,7 +348,7 @@ mod tests {
                 game.kill_target(crate::game::commands::Target::Guest(1));
                 game.guest_die(0, 1);
 
-                assert_eq!(*heard.lock().unwrap(), ["death", "loot", "xp", "post"]);
+                assert_eq!(*heard.lock().unwrap(), ["death", "xp", "loot", "post"]);
                 let post = post.lock().unwrap();
                 assert_eq!(
                     post.drops_source.as_deref(),
