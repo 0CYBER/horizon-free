@@ -442,9 +442,13 @@ impl Game<'_> {
         let target = self.native_entity_target(entity)?;
         Some(self.read_entity_base(target)?.state.no_gravity)
     }
-    /// Returns the entity's frozen ticks (`Entity.getTicksFrozen`).
+    /// Returns the entity's frozen ticks (`Entity.getTicksFrozen`): players and mobs;
+    /// `None` for other kinds or stale handles. On a client, reads the client's current
+    /// value for the local player and tracked mobs (as synced and, for the local player,
+    /// locally ticked between packets), which can lag or differ from the server's
+    /// authoritative count.
     pub(super) fn entity_ticks_frozen(&self, entity: EntityRef) -> Option<i32> {
-        match self.native_entity_body(entity)? {
+        match self.native_target_body(self.native_entity_read_target(entity)?)? {
             Body::Player(p) => Some(p.ticks_frozen),
             Body::Mob(m) => Some(m.ticks_frozen),
             _ => None,
@@ -1573,6 +1577,80 @@ mod tests {
                 None
             );
             assert_eq!(local.eye_fluid(&*game as &dyn mod_api::ClientHost), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn ticks_frozen_reads_synced_client_values_and_keeps_server_values() {
+        use super::super::{
+            native_client_session::tests::logged_client,
+            native_entity_refs::tests::with_client_game,
+        };
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::entity_data::Value;
+        use horizon_protocol::packets::play;
+
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            let local = game.entity(7).unwrap();
+            game.spawn_entity(15, 15, "minecraft:zombie", [2.0, 0.0, 0.0], [0.0; 3]);
+            let zombie = game.entity(15).unwrap();
+            game.spawn_entity(16, 16, "minecraft:armor_stand", [2.0, 0.0, 0.0], [0.0; 3]);
+            let stand = game.entity(16).unwrap();
+
+            game.handle_packet(play::Clientbound::SetEntityData(play::SetEntityData {
+                id: 7,
+                values: vec![(7, 1, Value::Int(45))],
+            }))
+            .unwrap();
+            game.handle_packet(play::Clientbound::SetEntityData(play::SetEntityData {
+                id: 15,
+                values: vec![(7, 1, Value::Int(90))],
+            }))
+            .unwrap();
+
+            let host = &*game as &dyn mod_api::ClientHost;
+            assert_eq!(local.ticks_frozen(host), Some(45));
+            assert_eq!(zombie.ticks_frozen(host), Some(90));
+            assert_eq!(stand.ticks_frozen(host), None);
+            let stale = EntityRef::new(mod_api::WorldEpoch::new(0), 15);
+            assert_eq!(stale.ticks_frozen(host), None);
+
+            // Local prediction thaws the local player between packets (the
+            // passenger/on-foot motion tick), and the client read follows that
+            // current value rather than a synced-only snapshot.
+            game.player.as_mut().unwrap().ticks_frozen = 43;
+            let host = &*game as &dyn mod_api::ClientHost;
+            assert_eq!(local.ticks_frozen(host), Some(43));
+
+            game.handle_packet(play::Clientbound::RemoveEntities(play::RemoveEntities {
+                ids: vec![15],
+            }))
+            .unwrap();
+            assert_eq!(
+                zombie.ticks_frozen(&*game as &dyn mod_api::ClientHost),
+                None
+            );
+            game.remote.as_mut().unwrap().logged_in = false;
+            assert_eq!(local.ticks_frozen(&*game as &dyn mod_api::ClientHost), None);
+        });
+
+        with_player(|game, player| {
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            game.mobs.push(Mob::new(42, kind, Vec3::ZERO, 0.0));
+            let zombie = game.entity(42).unwrap();
+            assert!(player.set_ticks_frozen(game, 53));
+            assert!(zombie.set_ticks_frozen(game, 110));
+            let host = &*game as &dyn mod_api::ServerHost;
+            assert_eq!(player.ticks_frozen(host), Some(53));
+            assert_eq!(zombie.ticks_frozen(host), Some(110));
         });
     }
 

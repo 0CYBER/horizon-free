@@ -1,0 +1,2 @@
+# Client and server entity ticks_frozen read (#22300).
+horizon-client game::native_entity_state::tests::ticks_frozen_reads_synced_client_values_and_keeps_server_values lib daily resources
