@@ -70,50 +70,77 @@ fn list_file() -> PathBuf {
 
 /// The servers, in the order they were added; folders on this computer that are gone are left out.
 pub fn list() -> Vec<Entry> {
-    let entries: Vec<Entry> = fs::read_to_string(list_file())
-        .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
-        .unwrap_or_default();
-    entries
+    list_in(&list_file())
+}
+
+fn list_in(file: &Path) -> Vec<Entry> {
+    entries_at(file)
+        .unwrap_or_default()
         .into_iter()
         .filter(|e| e.host.is_some() || e.dir.is_dir())
         .collect()
 }
 
+/// Every entry the file holds, readable now or not: a mutation writes this
+/// back, or an unplugged drive's server would be forgotten for good. A file
+/// that is there but cannot be read or parsed is an error rather than an empty
+/// list: rewriting from nothing would drop every server it still holds.
+fn entries_at(file: &Path) -> Result<Vec<Entry>, String> {
+    match fs::read_to_string(file) {
+        Ok(text) => serde_json::from_str(&text).map_err(|e| format!("{}: {e}", file.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+    }
+}
+
 fn save_list(entries: &[Entry]) -> Result<(), String> {
-    let path = list_file();
-    fs::create_dir_all(backend::data_dir()).map_err(|e| e.to_string())?;
+    save_list_at(&list_file(), entries)
+}
+
+fn save_list_at(path: &Path, entries: &[Entry]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
     let text = serde_json::to_string_pretty(entries).map_err(|e| e.to_string())?;
-    // A torn write would drop every server from the sidebar: write beside
-    // the list, flush it, and rename it into place. Without the flush a
-    // power cut can leave a file of the right length full of zeros.
-    let partial = path.with_extension("json.tmp");
-    let mut file = fs::File::create(&partial).map_err(|e| e.to_string())?;
+    // A torn write would drop every server from the sidebar: write beside the
+    // list, flush it, and rename it into place. Without the flush a power cut
+    // can leave a file of the right length full of zeros; without a private
+    // temporary file (a second window or the CLI saving at the same time), one
+    // writer renames the other's half-written file into place.
+    let parent = path.parent().unwrap_or(Path::new("."));
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     file.write_all(text.as_bytes())
-        .and_then(|()| file.sync_all())
+        .and_then(|()| file.as_file().sync_all())
         .map_err(|e| e.to_string())?;
-    drop(file);
-    fs::rename(&partial, &path).map_err(|e| e.to_string())
+    file.persist(path).map(drop).map_err(|e| e.to_string())
 }
 
 /// Adds a server folder to the list (once).
 pub fn add(entry: Entry) -> Result<(), String> {
-    let mut all = list();
+    add_in(&list_file(), entry)
+}
+
+fn add_in(file: &Path, entry: Entry) -> Result<(), String> {
+    let mut all = entries_at(file)?;
     all.retain(|e| (&e.host, &e.dir) != (&entry.host, &entry.dir));
     all.push(entry);
-    save_list(&all)
+    save_list_at(file, &all)
 }
 
 /// Takes a server on this computer off the list; its folder stays.
 pub fn forget(dir: &Path) -> Result<(), String> {
-    let mut all = list();
+    forget_in(&list_file(), dir)
+}
+
+fn forget_in(file: &Path, dir: &Path) -> Result<(), String> {
+    let mut all = entries_at(file)?;
     all.retain(|e| e.host.is_some() || e.dir != dir);
-    save_list(&all)
+    save_list_at(file, &all)
 }
 
 /// Takes a server on another computer off the list; nothing there changes.
 pub fn forget_remote(host: &str, dir: &Path) -> Result<(), String> {
-    let mut all = list();
+    let mut all = entries_at(&list_file())?;
     all.retain(|e| e.host.as_deref() != Some(host) || e.dir != dir);
     save_list(&all)
 }

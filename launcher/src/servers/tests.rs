@@ -36,6 +36,69 @@ fn folder_names_are_plain() {
     assert_eq!(service_suffix(Path::new("/x/My World")), "my-world");
 }
 
+/// A server whose folder is unreadable right now stays listed: creating or
+/// forgetting another one writes back every entry the file held, not just the
+/// ones `list()` shows.
+#[test]
+fn a_mutation_keeps_servers_whose_folder_is_missing() {
+    let dir = scratch("keep-missing");
+    let file = dir.join("servers.json");
+    let entry = |name: &str, slug: &str| Entry {
+        name: name.into(),
+        dir: dir.join(slug),
+        host: None,
+    };
+    let present = entry("Present", "servers/present");
+    fs::create_dir_all(&present.dir).unwrap();
+    save_list_at(
+        &file,
+        &[present.clone(), entry("Unplugged", "servers/unplugged")],
+    )
+    .unwrap();
+    assert_eq!(list_in(&file).len(), 1, "the unplugged one is not shown");
+    add_in(&file, entry("Third", "servers/third")).unwrap();
+    let names: Vec<String> = entries_at(&file)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["Present", "Unplugged", "Third"]);
+    forget_in(&file, &present.dir).unwrap();
+    let names: Vec<String> = entries_at(&file)
+        .unwrap()
+        .into_iter()
+        .map(|e| e.name)
+        .collect();
+    assert_eq!(names, ["Unplugged", "Third"]);
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A list that is there but unreadable is not silently rewritten from
+/// nothing: another window's half-written file must not erase every server.
+#[test]
+fn an_unreadable_list_is_not_rewritten() {
+    let dir = scratch("unreadable-list");
+    let file = dir.join("servers.json");
+    fs::write(&file, "{not json").unwrap();
+    let entry = Entry {
+        name: "New".into(),
+        dir: dir.join("servers/new"),
+        host: None,
+    };
+    let error = add_in(&file, entry).unwrap_err();
+    assert!(error.contains("servers.json"), "{error}");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "{not json",
+        "the file is left as it is"
+    );
+    assert!(
+        list_in(&file).is_empty(),
+        "the page shows none rather than failing"
+    );
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn the_panel_port_never_lands_on_the_game_port() {
     // Everything below the game port is taken or busy, and the game port
