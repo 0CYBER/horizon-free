@@ -1,11 +1,14 @@
 //! Resolve a mod set's passive Java jars before a launcher-managed launch.
 mod launch;
 use crate::i18n::{tr, trf};
-use horizon_platform::mod_package::manifest::{JarRef, JarRequirement, MissingJar};
+use horizon_platform::mod_package::{
+    manifest::{JarRef, JarRequirement, MissingJar, Rules, MANIFEST},
+    mod_list, Package,
+};
 use horizon_port_pack::{fetch, modrinth};
 pub use launch::{prepare_launch, LaunchError};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt, fs, io,
     path::{Path, PathBuf},
 };
@@ -109,18 +112,32 @@ pub fn prepare(
     jars: &[JarRequirement],
     permission: Permission<'_>,
 ) -> Result<(), PrepareError> {
+    prepare_for_registry(home, jars, &BTreeSet::new(), permission)
+}
+
+/// Like [`prepare`], except jars owned by an installed Horizon registry mod in
+/// `registry_owners` download without prompting when `permission` is [`Permission::Ask`].
+/// Jars listed only by other mods still prompt and are named alone.
+pub fn prepare_for_registry(
+    home: &Path,
+    jars: &[JarRequirement],
+    registry_owners: &BTreeSet<String>,
+    permission: Permission<'_>,
+) -> Result<(), PrepareError> {
     prepare_with(
         home,
         jars,
+        registry_owners,
         permission,
         modrinth::jar_urls,
         fetch::download_jar,
     )
 }
 
-fn prepare_with(
+pub(crate) fn prepare_with(
     home: &Path,
     jars: &[JarRequirement],
+    registry_owners: &BTreeSet<String>,
     permission: Permission<'_>,
     mut lookup: impl FnMut(&[&JarRef]) -> Result<BTreeMap<String, String>, String>,
     mut download: impl FnMut(&str, &str, &JarRef, &Path) -> Result<(), String>,
@@ -155,8 +172,8 @@ fn prepare_with(
     if missing.is_empty() {
         return Ok(());
     }
-    let missing_entries = || {
-        missing
+    let missing_entries = |items: &[&JarRequirement]| -> Vec<MissingJar> {
+        items
             .iter()
             .map(|requirement| MissingJar {
                 owners: requirement.owners.clone(),
@@ -167,15 +184,27 @@ fn prepare_with(
     };
     if matches!(permission, Permission::Refuse) {
         return Err(PrepareError::Refused {
-            missing: missing_entries(),
+            missing: missing_entries(&missing),
         });
     }
-    let missing_refs: Vec<_> = missing.iter().map(|requirement| &requirement.jar).collect();
     if let Permission::Ask(ask) = permission {
-        if !ask(&missing_refs) {
-            return Err(PrepareError::Refused {
-                missing: missing_entries(),
-            });
+        let prompt_items: Vec<_> = missing
+            .iter()
+            .copied()
+            .filter(|requirement| {
+                !requirement
+                    .owners
+                    .iter()
+                    .any(|owner| registry_owners.contains(owner))
+            })
+            .collect();
+        if !prompt_items.is_empty() {
+            let prompt_refs: Vec<_> = prompt_items.iter().map(|r| &r.jar).collect();
+            if !ask(&prompt_refs) {
+                return Err(PrepareError::Refused {
+                    missing: missing_entries(&prompt_items),
+                });
+            }
         }
     }
     // A jar whose manifest names a `url` (a CurseForge file) is downloaded from that address; the
@@ -189,7 +218,7 @@ fn prepare_with(
         BTreeMap::new()
     } else {
         lookup(&unpinned).map_err(|reason| PrepareError::Lookup {
-            missing: missing_entries(),
+            missing: missing_entries(&missing),
             reason,
         })?
     };
@@ -233,6 +262,100 @@ fn prepare_with(
         })?;
     }
     Ok(())
+}
+
+/// The original jars listed by a mod package at `path`, or empty if it cannot be read as one.
+pub(crate) fn listed_in_package(path: &Path) -> Vec<JarRef> {
+    Package::read_with(path, Rules::Built)
+        .map(|package| package.manifest.jar)
+        .unwrap_or_default()
+}
+
+/// Delete cached jars from `candidates` that no remaining mod package in `home` still lists.
+pub(crate) fn prune_unused(home: &Path, candidates: &[JarRef]) {
+    if candidates.is_empty() {
+        return;
+    }
+    prune_in(
+        home,
+        candidates,
+        &[
+            &crate::backend::version_dir(""),
+            &crate::native_mods::root().join("server-builds"),
+        ],
+    );
+}
+
+// Unlike discovery, deletion cannot treat an unreadable directory or package as absent.
+fn visit(dir: &Path, mut entry: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !dir.is_symlink() => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for item in entries {
+        entry(&item?.path())?;
+    }
+    Ok(())
+}
+
+fn owners(home: &Path, builds: &[&Path]) -> io::Result<BTreeSet<String>> {
+    let mut hashes = BTreeSet::new();
+    let mut scan = |dir: &Path| {
+        visit(dir, |path| {
+            if !path.extension().is_some_and(|ext| ext == "hmod") {
+                if !path.metadata()?.is_dir() {
+                    return Ok(());
+                }
+                match path.join(MANIFEST).symlink_metadata() {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                    Err(e) => return Err(e),
+                    Ok(_) => {}
+                }
+            }
+            let package = Package::read_with(path, Rules::Built).map_err(io::Error::other)?;
+            for jar in package.manifest.jar {
+                hashes.insert(jar.sha512().to_owned());
+            }
+            Ok(())
+        })
+    };
+    scan(&home.join(mod_list::DIR))?;
+    scan(&home.join(mod_list::NATIVE_DIR))?;
+    for root in builds {
+        visit(root, |build| {
+            if build.metadata()?.is_dir() {
+                scan(&build.join(mod_list::NATIVE_DIR))?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(hashes)
+}
+
+fn prune_in(home: &Path, candidates: &[JarRef], builds: &[&Path]) {
+    let cache = home.join("jars");
+    if !cache.is_dir() {
+        return;
+    }
+    let Ok(kept_hashes) = owners(home, builds) else {
+        return;
+    };
+    let mut seen = BTreeSet::new();
+    for jar in candidates {
+        if !seen.insert(jar.sha512()) || kept_hashes.contains(jar.sha512()) {
+            continue;
+        }
+        let path = jar.cache_path(&cache);
+        if let Err(error) = fs::remove_file(&path) {
+            if error.kind() != io::ErrorKind::NotFound {
+                eprintln!(
+                    "Could not remove unused cached jar {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
 }
 
 #[cfg(test)]

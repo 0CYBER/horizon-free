@@ -1190,6 +1190,57 @@ fn install_version_guarded(
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
     progress: &dyn Fn(&str, f32),
 ) -> Result<installed::Entry, String> {
+    install_version_with_jars((index, files), p, v, home, guard, progress, |home, reqs| {
+        crate::jars::prepare(home, reqs, crate::jars::Permission::Allow)
+    })
+}
+
+fn ensure_mod_jars(
+    home: &Path,
+    name: &str,
+    package_path: &Path,
+    prepare_jars: &mut impl FnMut(
+        &Path,
+        &[horizon_platform::mod_package::manifest::JarRequirement],
+    ) -> Result<(), crate::jars::PrepareError>,
+    progress: &dyn Fn(&str, f32),
+) -> Result<(), String> {
+    let package = horizon_platform::mod_package::Package::read_with(
+        package_path,
+        horizon_platform::mod_package::manifest::Rules::Built,
+    )?;
+    if package.manifest.jar.is_empty() {
+        return Ok(());
+    }
+    let requirements = horizon_platform::mod_package::manifest::collect_jar_requirements([(
+        package.manifest.id.as_str(),
+        package.manifest.jar.as_slice(),
+    )])
+    .map_err(|error| crate::jars::LaunchError::Conflict(error).to_string())?;
+    progress(
+        &trf("Fetching original jars for {name}…", &[("name", name)]),
+        0.0,
+    );
+    prepare_jars(home, &requirements).map_err(|error| {
+        trf(
+            "Could not fetch original jars for {name}: {error}",
+            &[("name", name), ("error", &error.to_string())],
+        )
+    })
+}
+
+fn install_version_with_jars(
+    (index, files): (&Index, &Files),
+    p: &index::Project,
+    v: &index::Version,
+    home: &Path,
+    guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
+    progress: &dyn Fn(&str, f32),
+    mut prepare_jars: impl FnMut(
+        &Path,
+        &[horizon_platform::mod_package::manifest::JarRequirement],
+    ) -> Result<(), crate::jars::PrepareError>,
+) -> Result<installed::Entry, String> {
     let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
     let project =
         project_of(index, p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;
@@ -1237,7 +1288,12 @@ fn install_version_guarded(
     }
     if stale.is_none() && old.as_ref().is_some_and(|o| o.version == v.version) {
         let old = old.expect("checked");
-        if let (Kind::Mod, Some(on)) = (project.kind, guard(&home.join(&old.file))?) {
+        let installed_path = home.join(&old.file);
+        let enabled = guard(&installed_path)?;
+        if project.kind == Kind::Mod {
+            ensure_mod_jars(home, &p.name, &installed_path, &mut prepare_jars, progress)?;
+        }
+        if let (Kind::Mod, Some(on)) = (project.kind, enabled) {
             java::set_enabled(home, &p.id, on)?;
         }
         return Ok(old);
@@ -1287,6 +1343,14 @@ fn install_version_guarded(
     } else {
         None
     };
+    if project.kind == Kind::Mod {
+        ensure_mod_jars(home, &p.name, &path, &mut prepare_jars, progress)?;
+    }
+    let old_jars = old
+        .as_ref()
+        .filter(|o| o.kind == Kind::Mod && stale.is_none())
+        .map(|o| crate::jars::listed_in_package(&home.join(&o.file)))
+        .unwrap_or_default();
     if let (Some(Stale::Retired), Some(old)) = (stale, &old) {
         check_retired(home, old, list.entries.iter().filter(|e| !ours(e)))?;
     }
@@ -1324,6 +1388,7 @@ fn install_version_guarded(
             let _ = fs::remove_file(backup);
         }
     })?;
+    crate::jars::prune_unused(home, &old_jars);
     if let Some(backup) = displaced {
         eprintln!(
             "{}: kept your previous {} as {}",
@@ -1425,6 +1490,8 @@ fn before_play_with(home: &Path, sync: impl FnOnce(&Path) -> Option<String>) {
 }
 
 pub mod auto;
+#[cfg(test)]
+mod jar_tests;
 pub(super) mod list;
 pub mod pack;
 #[cfg(test)]

@@ -130,7 +130,7 @@ impl Installed {
                     "{}: {}",
                     path.display(),
                     std::io::ErrorKind::InvalidData
-                ))
+                ));
             }
             Err(e) => return Err(format!("{}: {e}", path.display())),
         };
@@ -568,6 +568,11 @@ pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
     // for a file refused by publish's prepare.
     let directory = entry.file.split('/').next() == Some(super::java::MODS_DIR)
         && fs::symlink_metadata(home.join(&entry.file)).is_ok_and(|m| m.is_dir());
+    let removed_jars = if entry.kind == Kind::Mod {
+        crate::jars::listed_in_package(&home.join(&entry.file))
+    } else {
+        Vec::new()
+    };
     let settings = super::horizon::mod_id(&entry)
         .map(|id| super::java::settings(home, &[id], None))
         .transpose()?;
@@ -575,6 +580,7 @@ pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
         .entries
         .retain(|e| !(e.source == entry.source && e.project == entry.project));
     installed.publish(home, Some(&entry.file), None, settings, directory)?;
+    crate::jars::prune_unused(home, &removed_jars);
     Ok(entry)
 }
 

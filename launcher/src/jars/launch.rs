@@ -1,6 +1,7 @@
 //! Prepare data for the final game command, before shell or graphics wrappers obscure it.
-use super::{prepare, Permission, PrepareError};
+use super::{prepare_for_registry, Permission, PrepareError};
 use crate::{
+    browser::{horizon, installed, Kind, SourceId},
     i18n::trf,
     launch::{self, Launch},
 };
@@ -10,7 +11,12 @@ use horizon_platform::mod_package::{
     packages,
     selection::{self, LaunchArguments},
 };
-use std::{fmt, io, path::PathBuf, process::Command};
+use std::{
+    collections::BTreeSet,
+    fmt, io,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 #[derive(Debug)]
 #[non_exhaustive]
@@ -105,5 +111,26 @@ pub fn prepare_launch(
             .map(|m| (m.id.as_str(), m.jar.as_slice())),
     )
     .map_err(LaunchError::Conflict)?;
-    prepare(&args.context.home, &jars, permission).map_err(LaunchError::Prepare)
+    let registry_owners = registry_owners(&args.context.game_dir);
+    prepare_for_registry(&args.context.home, &jars, &registry_owners, permission)
+        .map_err(LaunchError::Prepare)
+}
+
+/// Mod IDs installed from Horizon's reviewed registry in `game_dir`.
+pub(super) fn registry_owners(game_dir: &Path) -> BTreeSet<String> {
+    if !game_dir.is_dir() {
+        return BTreeSet::new();
+    }
+    let Ok(list) = installed::Installed::load(game_dir) else {
+        return BTreeSet::new();
+    };
+    list.entries
+        .iter()
+        .filter(|entry| {
+            entry.source == SourceId::Horizon
+                && entry.kind == Kind::Mod
+                && !installed::file_missing(game_dir, entry)
+        })
+        .filter_map(|entry| horizon::mod_id(entry).map(str::to_owned))
+        .collect()
 }

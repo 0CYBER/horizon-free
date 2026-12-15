@@ -1241,3 +1241,85 @@ fn tampered_or_oversized_journal_is_refused_without_touching_outside_files() {
         b"existing"
     );
 }
+
+#[test]
+fn removing_last_jar_owner_deletes_cached_jar_while_shared_owner_keeps_it() {
+    use horizon_platform::mod_package::{manifest::JarRef, Package};
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    fs::create_dir_all(home.join("horizon-mods")).unwrap();
+    let cache = home.join("jars");
+    fs::create_dir_all(&cache).unwrap();
+
+    let shared = JarRef::new("shared_orig".into(), "1.0".into(), "a".repeat(128)).unwrap();
+    let only_alpha = JarRef::new("alpha_orig".into(), "1.0".into(), "b".repeat(128)).unwrap();
+    let unrelated = JarRef::new("other_orig".into(), "1.0".into(), "c".repeat(128)).unwrap();
+    for jar in [&shared, &only_alpha, &unrelated] {
+        fs::write(jar.cache_path(&cache), b"cached-jar").unwrap();
+    }
+
+    let write_mod = |id: &str, jars: &[&JarRef]| {
+        let mut manifest = format!(
+            "id = '{id}'\nname = '{id}'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n"
+        );
+        for jar in jars {
+            manifest.push_str(&format!(
+                "[[jar]]\nid = '{}'\nversion = '{}'\nsha512 = '{}'\n",
+                jar.id(),
+                jar.version(),
+                jar.sha512()
+            ));
+        }
+        let bytes = Package::write_files(&manifest, &[]).unwrap();
+        fs::write(home.join(format!("horizon-mods/{id}.hmod")), bytes).unwrap();
+    };
+    write_mod("alpha", &[&shared, &only_alpha]);
+    write_mod("beta", &[&shared]);
+
+    let entry = |id: &str| Entry {
+        source: SourceId::Horizon,
+        project: id.into(),
+        slug: id.into(),
+        title: id.into(),
+        kind: Kind::Mod,
+        version: "1.0.0".into(),
+        number: "1.0.0".into(),
+        file: format!("horizon-mods/{id}.hmod"),
+        checksum: String::new(),
+        page: String::new(),
+        dependency: false,
+        verdict: None,
+        skipped: Vec::new(),
+        namespaces: Vec::new(),
+    };
+    Installed {
+        entries: vec![entry("alpha"), entry("beta")],
+    }
+    .save(home)
+    .unwrap();
+
+    remove(home, "alpha").unwrap();
+    assert!(
+        !only_alpha.cache_path(&cache).exists(),
+        "jar owned only by removed mod must be deleted"
+    );
+    assert!(
+        shared.cache_path(&cache).exists(),
+        "jar still listed by beta must be kept"
+    );
+    assert!(
+        unrelated.cache_path(&cache).exists(),
+        "unrelated cached jar must not be touched"
+    );
+
+    remove(home, "beta").unwrap();
+    assert!(
+        !shared.cache_path(&cache).exists(),
+        "jar must be deleted once its last owner is removed"
+    );
+    assert!(
+        unrelated.cache_path(&cache).exists(),
+        "unrelated cached jar must still be untouched"
+    );
+}

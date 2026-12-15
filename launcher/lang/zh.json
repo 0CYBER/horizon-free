@@ -1940,5 +1940,7 @@
   "Nothing signed this program: Horizon can't check where it came from. It runs with your rights, so it can read and change your files. Import it only if you trust who built it.": "此程序未经任何签名：Horizon 无法核查其来源。它以你的权限运行，因此可以读取和更改你的文件。只有在你信任其构建者时才导入它。",
   "Trust and import": "信任并导入",
   "{file} is an unsigned game build: if you trust it, import it with horizon-launcher import-build --trust-unsigned.": "{file} 是未签名的游戏构建：如果你信任它，请使用 horizon-launcher import-build --trust-unsigned 导入。",
-  "the pinned address has no host": "固定的地址没有主机"
+  "the pinned address has no host": "固定的地址没有主机",
+  "Could not fetch original jars for {name}: {error}": "无法获取 {name} 的原始 JAR：{error}",
+  "Fetching original jars for {name}…": "正在获取 {name} 的原始 JAR…"
 }
