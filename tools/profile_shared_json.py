@@ -55,6 +55,12 @@ def _derived(value, field, binary, mode):
     return value
 
 
+def load_average():
+    """The load average the report carries; None where the host has none (Windows)."""
+    getloadavg = getattr(os, "getloadavg", None)
+    return getloadavg() if getloadavg is not None else None
+
+
 def run(binary, resources, mode):
     # Drain both streams to seekable files, never to an undrained PIPE: a child
     # that writes more than a pipe buffer to stderr would block forever while
@@ -64,8 +70,15 @@ def run(binary, resources, mode):
             tempfile.TemporaryFile(mode="w+b") as errors:
         proc = subprocess.Popen([str(binary), str(resources), mode], stdout=output,
                                 stderr=errors)
-        _, status, usage = os.wait4(proc.pid, 0)
-        proc.returncode = os.waitstatus_to_exitcode(status)
+        wait4 = getattr(os, "wait4", None)
+        if wait4 is not None:
+            _, status, usage = wait4(proc.pid, 0)
+            proc.returncode = os.waitstatus_to_exitcode(status)
+        else:
+            # No rusage to collect (Windows): wait plainly; cpu_ms/peak_rss_kib below
+            # are then simply absent from this host's samples.
+            proc.wait()
+            usage = None
         if proc.returncode:
             errors.seek(0)
             raise RuntimeError(f"{binary} {mode}: " + errors.read().decode(errors="replace"))
@@ -74,9 +87,10 @@ def run(binary, resources, mode):
     measurements = {
         "phase_ms": _measurement(fields, "phase_ms", binary, mode),
         "total_ms": _measurement(fields, "total_ms", binary, mode),
-        "cpu_ms": _derived((usage.ru_utime + usage.ru_stime) * 1000.0, "cpu_ms", binary, mode),
-        "peak_rss_kib": _derived(usage.ru_maxrss, "peak_rss_kib", binary, mode),
     }
+    if usage is not None:
+        measurements["cpu_ms"] = _derived((usage.ru_utime + usage.ru_stime) * 1000.0, "cpu_ms", binary, mode)
+        measurements["peak_rss_kib"] = _derived(usage.ru_maxrss, "peak_rss_kib", binary, mode)
     for field in ("behaviour_json_ms", "facts_ms", "behaviours_ms", "post_rss_kib"):
         if field in fields:
             measurements[field] = _measurement(fields, field, binary, mode)
@@ -171,7 +185,7 @@ def main():
     modes = list(commands)
     samples = {mode: [] for mode in modes}
     orders = []
-    initial_load = os.getloadavg()
+    initial_load = load_average()
     for i in range(args.repeats):
         order = modes if i % 2 == 0 else list(reversed(modes))
         orders.append(list(order))
@@ -191,7 +205,7 @@ def main():
         "repeats": args.repeats,
         "ordering": orders,
         "load_average_before": initial_load,
-        "load_average_after": os.getloadavg(),
+        "load_average_after": load_average(),
         "executables": {
             mode: {"path": str(executable), "mode": binary_mode,
                    "sha256": frozen_identity[executable]}

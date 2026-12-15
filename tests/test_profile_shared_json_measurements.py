@@ -7,6 +7,7 @@ names the binary, mode and field, and must leave an existing report untouched.
 Valid zero/finite samples must produce a report a strict JSON decoder accepts.
 No game, game data or network is involved.
 """
+import importlib.util
 import json
 import math
 import os
@@ -14,15 +15,66 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "tools" / "profile_shared_json.py"
+_spec = importlib.util.spec_from_file_location("profile_shared_json", TOOL)
+profile = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(profile)
 
 FIXTURE = f"""#!{sys.executable}
 import os, sys
 sys.stdout.write(os.environ.get("PROFILE_FIXTURE_LINES", ""))
 """
+
+class HostFallbackTests(unittest.TestCase):
+    """No wait4/getloadavg on this host (Windows): the tool still answers, minus rusage."""
+
+    def test_load_average_is_none_without_getloadavg(self):
+        with mock.patch.object(os, "getloadavg", None, create=True):
+            self.assertIsNone(profile.load_average())
+
+    def test_load_average_delegates_to_getloadavg(self):
+        with mock.patch.object(os, "getloadavg", lambda: (1.0, 2.0, 3.0), create=True):
+            self.assertEqual(profile.load_average(), (1.0, 2.0, 3.0))
+
+    def test_run_without_wait4_omits_rusage_measurements(self):
+        class FakePopen:
+            def __init__(self, argv, stdout=None, stderr=None):
+                self.pid = 4242
+                self.returncode = None
+                stdout.write("phase_ms=1.5\ntotal_ms=3.25\n")
+                stdout.flush()
+
+            def wait(self):
+                self.returncode = 0
+                return 0
+
+        with mock.patch.object(os, "wait4", None, create=True), \
+                mock.patch.object(profile.subprocess, "Popen", FakePopen):
+            result = profile.run(Path("fixture"), Path("resources"), "deferred")
+        self.assertEqual(result, {"phase_ms": 1.5, "total_ms": 3.25})
+
+    def test_run_without_wait4_reports_child_stderr(self):
+        class FakePopen:
+            def __init__(self, argv, stdout=None, stderr=None):
+                self.pid = 4242
+                self.returncode = None
+                stderr.write(b"FATAL_DIAGNOSTIC\n")
+                stderr.flush()
+
+            def wait(self):
+                self.returncode = 7
+                return 7
+
+        with mock.patch.object(os, "wait4", None, create=True), \
+                mock.patch.object(profile.subprocess, "Popen", FakePopen):
+            with self.assertRaises(RuntimeError) as raised:
+                profile.run(Path("fixture"), Path("resources"), "deferred")
+        self.assertIn("FATAL_DIAGNOSTIC", str(raised.exception))
+
 
 SENTINEL = "SENTINEL_REPORT_MUST_NOT_CHANGE\n"
 
@@ -53,8 +105,8 @@ def all_finite_nonnegative(value):
     return True
 
 
-@unittest.skipUnless(hasattr(os, "wait4") and hasattr(os, "getloadavg"),
-                     "the profiler measures its runs with os.wait4 and os.getloadavg, which Windows lacks")
+@unittest.skipUnless(hasattr(os, "wait4"),
+                     "cpu_ms/peak_rss_kib are wait4 rusage measurements, which Windows lacks")
 class MeasurementAdmissionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
