@@ -1972,6 +1972,9 @@ struct Game<'a> {
     attachment_indexes: attachment_index::Indexes,
     /// Connected to a server: the world comes from the network (game/network/remote/mod.rs).
     remote: Option<remote::Remote>,
+    /// The local chat tree `chat_tree_for(None)` last built, kept so checking a submitted client
+    /// command's level does not re-ask the mods on every submission.
+    local_chat_tree: Option<horizon_client::command::Dispatcher>,
     /// The multiplayer server connected to last, and whether it is a Realm; the connection's
     /// lifecycle reaches the hooks through it (`last_server.rs`).
     last_server: horizon_client::last_server::LastServer,
@@ -11940,6 +11943,7 @@ impl<'a> Game<'a> {
             entity_initialization: Default::default(),
             attachment_indexes: Default::default(),
             remote: None,
+            local_chat_tree: None,
             last_server: Default::default(),
             replay: Default::default(),
             studio: Default::default(),

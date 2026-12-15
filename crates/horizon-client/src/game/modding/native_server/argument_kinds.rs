@@ -11,8 +11,8 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-/// The argument kinds a native usage may name, each with a [`parser`]; `resource:<registry>`
-/// and `mod_id` come on top.
+/// The argument kinds a native usage may name, each with a [`parser`]; `resource:<registry>`,
+/// `resource_or_tag:<registry>` and `mod_id` come on top.
 pub(super) const KINDS: [&str; 20] = [
     "word",
     "string",
@@ -80,6 +80,19 @@ const MAX_REGISTRY_NAME: usize = 256;
 pub(super) fn resource_parser(name: &str) -> Result<(&'static str, Value), String> {
     let registry = registry(name)?;
     Ok(("minecraft:resource_key", json!({ "registry": registry })))
+}
+
+/// The brigadier parser and properties of `resource_or_tag:<registry>`:
+/// `ResourceOrTagKeyArgument` (`minecraft:resource_or_tag_key`) on the wire and in the
+/// dispatcher, so both `#tags` and entry ids of that registry complete and parse with vanilla's
+/// rules. A name that is not a resource location, or a registry past the budget, refuses the
+/// usage with the reason.
+pub(super) fn resource_or_tag_parser(name: &str) -> Result<(&'static str, Value), String> {
+    let registry = registry(name)?;
+    Ok((
+        "minecraft:resource_or_tag_key",
+        json!({ "registry": registry }),
+    ))
 }
 
 /// A registry name a usage named, kept for the game's life (`ArgType::Res` holds
@@ -269,6 +282,23 @@ pub(super) fn nbt_value(text: &str) -> Result<mod_api::CommandArgumentValue, Com
     snbt::parse_compound_argument(&mut reader).map(mod_api::CommandArgumentValue::Nbt)
 }
 
+/// A `resource_or_tag:<registry>` argument's value: `#namespace:path` becomes
+/// `ResourceOrTag { tag: true, id }`, and `namespace:path` becomes
+/// `ResourceOrTag { tag: false, id }`.
+pub(super) fn resource_or_tag_value(
+    id: &str,
+) -> Result<mod_api::CommandArgumentValue, CommandError> {
+    let (tag, id) = match id.strip_prefix('#') {
+        Some(id) => (true, id),
+        None => (false, id),
+    };
+    Ok(mod_api::CommandArgumentValue::ResourceOrTag {
+        tag,
+        id: mod_api::Identifier::parse_namespaced(id)
+            .ok_or_else(|| CommandError::tr("argument.id.invalid", &[]))?,
+    })
+}
+
 /// The message a mod's argument parser refused with, as the engine's text. A text the
 /// boundary cannot carry is reported as its own diagnostic: the refusal still fails the
 /// argument, never silently passing it.
@@ -306,6 +336,12 @@ pub(super) fn argument_type(node: &Value, arguments: &CommandArguments) -> ArgTy
     if node["parser"] == "minecraft:resource_key" {
         let registry = node["properties"]["registry"].as_str().unwrap_or_default();
         return ArgType::Res(
+            self::registry(registry).expect("native command tree names validated registries"),
+        );
+    }
+    if node["parser"] == "minecraft:resource_or_tag_key" {
+        let registry = node["properties"]["registry"].as_str().unwrap_or_default();
+        return ArgType::ResOrTagKey(
             self::registry(registry).expect("native command tree names validated registries"),
         );
     }

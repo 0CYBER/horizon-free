@@ -17,7 +17,9 @@ use crate::permission::PermissionNode;
 /// as `Vec3`), `id` (a free `namespace:path` identifier, delivered as that canonical string),
 /// `mod_id` (a loaded package id, delivered as a
 /// string), `resource:<registry>` (an id that registry holds, delivered as `Id`:
-/// `<kind:resource:minecraft:entity_type>`), or a command argument type a mod registered with
+/// `<kind:resource:minecraft:entity_type>`), `resource_or_tag:<registry>` (an id or `#tag` of
+/// that registry, delivered as `ResourceOrTag { tag, id }`:
+/// `<biome:resource_or_tag:minecraft:worldgen/biome>`), or a command argument type a mod registered with
 /// `Registrar::register_command_argument`, named by its namespaced id:
 /// `machine use <machine:mymod:machine>`. Usages of one command share their
 /// words; the server merges them into one tree. Each executable usage keeps its own level:

@@ -38,6 +38,52 @@ fn observed_overlay_id(overlays: &[(bool, &'static str)]) -> Option<&'static str
     overlays.iter().find_map(|(open, id)| open.then_some(*id))
 }
 
+fn subtree_has_handler(
+    tree: &horizon_client::command::Dispatcher,
+    start: usize,
+    handler: &str,
+) -> bool {
+    let mut stack = vec![start];
+    let mut visited = std::collections::HashSet::new();
+    while let Some(node) = stack.pop() {
+        if !visited.insert(node) {
+            continue;
+        }
+        let entry = &tree.nodes[node];
+        if entry.command == Some(handler) {
+            return true;
+        }
+        stack.extend(entry.children.iter().copied());
+    }
+    false
+}
+
+/// Whether `command` targets a registered client mod command whose permission level exceeds
+/// `registries.permission`: a player below that level neither completes nor runs it.
+pub(in crate::game) fn client_command_withheld_in(
+    tree: &horizon_client::command::Dispatcher,
+    registries: &mut horizon_client::command::Registries,
+    command: &str,
+) -> bool {
+    let level = registries.permission;
+    if level >= 4 || tree.parse(command, registries).executable().is_ok() {
+        return false;
+    }
+    registries.permission = 4;
+    let elevated = tree.parse(command, registries);
+    registries.permission = level;
+    if elevated
+        .executable()
+        .is_ok_and(|(_, id)| id == horizon_client::command::MOD_COMMAND)
+    {
+        return true;
+    }
+    elevated.context.nodes.iter().any(|&(node, _)| {
+        tree.nodes[node].permission > level
+            && subtree_has_handler(tree, node, horizon_client::command::MOD_COMMAND)
+    })
+}
+
 impl Game<'_> {
     fn modal_screen_id(&self) -> Option<&'static str> {
         observed_overlay_id(&[
@@ -3655,13 +3701,39 @@ impl Game<'_> {
         }
     }
     /// A client mod's command (the `command` hook); a server never asks.
+    ///
+    /// A registered client command whose usage requires a higher permission level than the local
+    /// player's (`ui.registries.permission`) is withheld so it falls through to the server as an
+    /// unknown command would.
     pub(super) fn client_mod_command(&mut self, command: &str) -> bool {
         if self.lan_acting.is_some() {
+            return false;
+        }
+        if self.client_command_withheld(command) {
             return false;
         }
         let mut ran = false;
         self.native_command(command, &mut ran);
         ran
+    }
+
+    fn client_command_withheld(&mut self, command: &str) -> bool {
+        if self.ui.registries.permission >= 4 {
+            return false;
+        }
+        if let Some(remote) = self.remote.as_ref() {
+            return client_command_withheld_in(&remote.chat_tree, &mut self.ui.registries, command);
+        }
+        if !mod_api::__private::listened(mod_api::HookId::RegisterClientCommands) {
+            return false;
+        }
+        // The tree `chat_tree_for(None)` kept when it was built for this connection's start,
+        // so a submission checks the level without re-asking the mods each time.
+        let tree = match &self.local_chat_tree {
+            Some(tree) => tree.clone(),
+            None => self.chat_tree_for(None),
+        };
+        client_command_withheld_in(&tree, &mut self.ui.registries, command)
     }
     /// The zoom in effect while playing (a native mod's); the spyglass's own
     /// view wins.

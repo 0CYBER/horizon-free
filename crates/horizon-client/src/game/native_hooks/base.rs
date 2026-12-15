@@ -885,8 +885,8 @@ impl Game<'_> {
     /// `native_command` runs: push a `mod_api::Command` per usage. Asked when a
     /// connection starts and again when the server sends its own tree, so the
     /// chat box colours, completes and lists them as the game's own; a name
-    /// the game already has keeps that command's behaviour. A client command
-    /// has no operator level: one with a nonzero level is left out.
+    /// the game already has keeps that command's behaviour. A usage may carry
+    /// an operator level: below it, the usage is neither completed nor run.
     pub(in crate::game) fn native_register_client_commands(
         &mut self,
         commands: &mut Vec<mod_api::Command>,

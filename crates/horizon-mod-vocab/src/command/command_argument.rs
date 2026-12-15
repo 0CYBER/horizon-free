@@ -287,6 +287,28 @@ mod tests {
     }
 
     #[test]
+    fn a_resource_or_tag_value_crosses_the_wire() {
+        use super::super::CommandArgumentValue;
+        for value in [
+            CommandArgumentValue::ResourceOrTag {
+                tag: false,
+                id: crate::Identifier::parse("minecraft:plains").unwrap(),
+            },
+            CommandArgumentValue::ResourceOrTag {
+                tag: true,
+                id: crate::Identifier::parse("minecraft:is_ocean").unwrap(),
+            },
+        ] {
+            let mut out = crate::wire::Writer::new();
+            out.put(&value);
+            assert_eq!(
+                crate::wire::Reader::decode::<CommandArgumentValue>(out.bytes()).unwrap(),
+                value
+            );
+        }
+    }
+
+    #[test]
     fn a_suggestion_crosses_the_wire_with_its_replacement_start() {
         for suggestion in [
             CommandSuggestion::new("stone"),
