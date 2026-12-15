@@ -1074,6 +1074,31 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
             w.string(&tag);
             Older::Rewritten(w.data)
         }
+        // DamageResistant in the pinned HolderSet layout (26.1 and 26.2; older sends a bare tag, above):
+        // its entries are damage types — a synchronised registry, not blocks — and take their pinned
+        // synced ids here.
+        DAMAGE_RESISTANT if ids::reading_older() => {
+            let mut w = Writer::new();
+            match r.varint()? {
+                0 => {
+                    w.varint(0);
+                    w.string(&r.string(32767)?);
+                }
+                first => {
+                    let n = usize::try_from(first)
+                        .map_err(|_| crate::Error::new("negative holder set size"))?
+                        - 1;
+                    if n > r.remaining() {
+                        return Err(crate::Error::new("holder set past the end"));
+                    }
+                    w.varint(first);
+                    for _ in 0..n {
+                        w.varint(ids::synced_up("minecraft:damage_type", r.varint()?));
+                    }
+                }
+            }
+            Older::Rewritten(w.data)
+        }
         // Repairable: a HolderSet<Item> kept as its bytes and sent on as
         // they are, so its items take their pinned ids here.
         REPAIRABLE if ids::reading_older() => {
@@ -2368,6 +2393,114 @@ mod tests {
             read.added,
             vec![(component::REPAIRABLE, Component::Raw(want.data))]
         );
+    }
+
+    #[test]
+    fn an_older_servers_damage_resistant_types_take_pinned_ids_and_back() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        use std::sync::Arc;
+        // Damage types are a synchronised registry: this fake maps pinned 5 to the
+        // client's 7, and pinned 999 to its generic stand-in (0) downward, as the
+        // real synced maps do.
+        struct DamageTypes;
+        impl ids::SyncedIds for DamageTypes {
+            fn down(&self, registry: &str, id: i32) -> Option<i32> {
+                match (registry, id) {
+                    ("minecraft:damage_type", 5) => Some(7),
+                    ("minecraft:damage_type", 999) => Some(0),
+                    _ => Some(id),
+                }
+            }
+            fn up(&self, registry: &str, id: i32) -> i32 {
+                match (registry, id) {
+                    ("minecraft:damage_type", 7) => 5,
+                    _ => id,
+                }
+            }
+        }
+        let synced: Arc<dyn ids::SyncedIds> = Arc::new(DamageTypes);
+        let old = ServerVersion::V26_2.ids().unwrap();
+        // A HolderSet<DamageType> in 26.2 synced ids: type 7 there is pinned 5.
+        let mut stored = Writer::new();
+        stored.varint(2);
+        stored.varint(7);
+        let mut stack = Stack::new(1, 1);
+        stack
+            .added
+            .push((component::DAMAGE_RESISTANT, Component::Raw(stored.data)));
+        let mut wire = Writer::new();
+        Template::write(&stack, &mut wire);
+        let pinned = {
+            let _up = ids::renumbering(old, Way::Up);
+            let _reading = ids::synced_reading(synced.clone());
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        let mut want = Writer::new();
+        want.varint(2);
+        want.varint(5);
+        assert_eq!(
+            pinned.added,
+            vec![(component::DAMAGE_RESISTANT, Component::Raw(want.data))]
+        );
+        // Back down for the older client, and up again. A pinned type it lacks (999)
+        // becomes its generic stand-in (0) on the way down, as the real synced maps
+        // do, instead of dropping out of the set.
+        let mut with_missing = pinned.clone();
+        with_missing.added[0].1 = {
+            let mut set = Writer::new();
+            set.varint(3);
+            set.varint(5);
+            set.varint(999);
+            Component::Raw(set.data)
+        };
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            let _writing = ids::synced(synced.clone());
+            Template::write(&with_missing, &mut wire);
+        }
+        let back = {
+            let _up = ids::renumbering(old, Way::Up);
+            let _reading = ids::synced_reading(synced.clone());
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        let mut want_back = Writer::new();
+        want_back.varint(3);
+        want_back.varint(5);
+        want_back.varint(0);
+        assert_eq!(
+            back.added,
+            vec![(component::DAMAGE_RESISTANT, Component::Raw(want_back.data))]
+        );
+        // The tag form passes through both ways unchanged.
+        let mut tagged = Stack::new(1, 1);
+        let mut tagset = Writer::new();
+        tagset.varint(0);
+        tagset.string("minecraft:bypasses_armor");
+        tagged
+            .added
+            .push((component::DAMAGE_RESISTANT, Component::Raw(tagset.data)));
+        let mut wire = Writer::new();
+        Template::write(&tagged, &mut wire);
+        let up = {
+            let _up = ids::renumbering(old, Way::Up);
+            let _reading = ids::synced_reading(synced.clone());
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        assert_eq!(up.added, tagged.added);
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            let _writing = ids::synced(synced.clone());
+            Template::write(&up, &mut wire);
+        }
+        let _up = ids::renumbering(old, Way::Up);
+        let _reading = ids::synced_reading(synced);
+        let back = Template::read(&mut Reader::new(&wire.data)).unwrap();
+        assert_eq!(back.added, tagged.added);
     }
 
     #[test]

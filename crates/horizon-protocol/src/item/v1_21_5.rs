@@ -31,6 +31,11 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
     {
         return super::skip::blocks_attacks_bypass(bytes, false).ok();
     }
+    if kind == component::DAMAGE_RESISTANT
+        && matches!(ids::active(), Some((ids, ids::Way::Down)) if !ids.quirks.either_holders_and_tag_resistance)
+    {
+        return renumber_damage_holder_set(&mut Reader::new(bytes)).ok();
+    }
     if matches!(ids::active(), Some((_, ids::Way::Down)))
         && matches!(kind, component::CONSUMABLE | component::DEATH_PROTECTION)
     {
@@ -167,6 +172,42 @@ fn typed_entity_down(kind: i32, r: &mut Reader) -> Result<Vec<u8>> {
             w.f32(r.f32()?);
         }
         _ => return Err(Error::new("not a typed entity datum")),
+    }
+    Ok(w.data)
+}
+
+/// A `HolderSet<DamageType>` value renumbered for this thread's direction:
+/// its entries are damage types, a synchronised registry, read in the
+/// sender's synced numbering, written in the pinned version's on the way
+/// up and the older client's on the way down. A named tag passes through;
+/// a type the client lacks becomes its generic stand-in, as `synced_down`
+/// maps it.
+fn renumber_damage_holder_set(r: &mut Reader) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    match r.varint()? {
+        0 => {
+            w.varint(0);
+            w.string(&r.string(32767)?);
+        }
+        first => {
+            let n = usize::try_from(first).map_err(|_| Error::new("negative holder set size"))? - 1;
+            if n > r.remaining() {
+                return Err(Error::new("holder set past the end"));
+            }
+            let types: Vec<i32> = (0..n)
+                .map(|_| {
+                    r.varint()
+                        .map(|id| ids::synced_down("minecraft:damage_type", id))
+                })
+                .collect::<Result<Vec<_>>>()?
+                .into_iter()
+                .flatten()
+                .collect();
+            w.varint(types.len() as i32 + 1);
+            for dtype in types {
+                w.varint(dtype);
+            }
+        }
     }
     Ok(w.data)
 }
