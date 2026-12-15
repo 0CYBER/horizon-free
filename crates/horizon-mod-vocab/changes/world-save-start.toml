@@ -1,0 +1,3 @@
+ids = ["hook:world_save_start", "type:WorldSaveStartEvent"]
+why = "Adds a server hook that fires once at the start of a whole-world save cycle, after save admission and before levels, players, and level data are written, carrying the same wait flag as world_saved so mods can flush per-world files in sync with saved chunks."
+migrate = "Additive. Listen on the server to write per-world mod files before level_save and world_saved run."

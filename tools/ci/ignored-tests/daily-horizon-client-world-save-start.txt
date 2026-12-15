@@ -1,0 +1,2 @@
+# The world_save_start hook test boots a dedicated-server Game with prepared resources.
+horizon-client game::autosave::tests::world_save_start_precedes_level_save_and_world_saved lib daily resources
