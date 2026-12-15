@@ -505,7 +505,7 @@ On the first start, `HORIZON_EULA=true` and `HORIZON_WORLD`, `HORIZON_SEED`, `HO
 `HORIZON_GENERATOR_SETTINGS`, `HORIZON_PORT`,
 `HORIZON_WHITELIST`, `HORIZON_PLAYERS` and `HORIZON_OP` answer `init`'s questions; without the EULA answer
 the container exits and says why. `docker stop` sends SIGTERM, which saves and stops cleanly (give it
-`--stop-timeout 180`). The image is published only with Ludovic's OK (it's hosted infrastructure).
+`--stop-timeout 180`). The image is published only with the council's OK (it's hosted infrastructure).
 
 **Services.**
 

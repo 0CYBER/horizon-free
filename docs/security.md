@@ -1,8 +1,8 @@
 # Security
 
 How Horizon keeps its code and its downloads safe while most of the work is done by AI agents and releases go out
-by themselves, including when Ludovic isn't at his computer. In plain words: what someone could have done before,
-what stops them now, and what still needs Ludovic.
+by themselves, including when no maintainer is at their computer. In plain words: what someone could have done before,
+what stops them now, and what still needs the council and maintainers.
 
 ## Official download sources
 
@@ -25,7 +25,7 @@ doesn't solve" below).
 
 ## Who does what
 
-- **Agents** (Claude sessions run by Ludovic) write most pull requests, review them, merge them and answer
+- **Agents** (sessions run by maintainers) write most pull requests, review them, merge them and answer
   reports. Everything an agent posts on GitHub says so ("🤖 Agent:").
 - **Contributors** send pull requests from their forks like on any open-source project.
 - **Players** report bugs on Discord and GitHub. Kira, the Discord bot, files their reports as issues.
@@ -48,7 +48,7 @@ doesn't solve" below).
 ## Where things stand (19 October 2026)
 
 The next section describes the design once every part is in place. Some parts are live, some are waiting to merge,
-and some are waiting for Ludovic:
+and some are waiting for an organisation owner:
 
 | Part | Today |
 | --- | --- |
@@ -61,7 +61,7 @@ and some are waiting for Ludovic:
 | Smoke test and release-blocker before publishing | **Live**: since 2026-10-23 every release is the latest at once (one channel, Ludovic's decision), so it is published only after its smoke test passed and while no `release-blocker` is open. The 6-hour beta of the old Alpha, then stable flow (#1012) is gone. |
 | Reports marked suspicious | **Partly**: the scan of Discord for agents does it. Kira's issues do it once its pull request merges. |
 | Code owners' review of the pipeline | **Not yet**: `.github/CODEOWNERS` and its protection (#1015) wait for the App, below. Until then pipeline changes merge like any other once `verify` passes. |
-| Agents on their own GitHub App | **Not yet**: prepared, waiting for Ludovic to create it. Agents still use his account. |
+| Agents on their own GitHub App | **Not yet**: prepared, waiting for an organisation owner to create it. Agents still use a maintainer's account. |
 | Mac mini releases from a clean checkout | **Waiting to merge** (#1024): see "What this doesn't solve". |
 
 ## What stops it now
@@ -129,10 +129,10 @@ and some are waiting for Ludovic:
 - **Workflows run actions by commit, not by tag.** Every outside action is pinned to a full commit SHA, so a moved
   or hijacked tag can't change what runs on the runners that sign releases; Dependabot proposes the updates once a
   month in one pull request (`tests/test_ci_pinned_actions.py`).
-- **Agents get their own, smaller identity** (prepared, switched on by Ludovic). The `horizon-agent` GitHub App
+- **Agents get their own, smaller identity** (prepared, switched on by an organisation owner). The `horizon-agent` GitHub App
   can read and write code, pull requests and issues, and read the checks. It cannot change settings, workflows,
   secrets or members, and its tokens last an hour. Once agents use it, their pull requests are the app's, and
-  Ludovic approves the rare pipeline change with one tap.
+  the council approves the rare pipeline change via CODEOWNERS.
 
 ## Signed lists (being built)
 
@@ -203,13 +203,14 @@ pull requests switch each client over.
 | Mirror key | the mirror.1–4 launchers and their catalog | the owner; nothing in the signed lists accepts it |
 | October release key | releases published from GitHub | GitHub's `release` environment; treated as lost, and listed for no role |
 
-## What still needs Ludovic
+## What still needs the council and maintainers
 
-- **Approving pipeline changes** (rare): a pull request touching a file in `.github/CODEOWNERS`.
-- **Holding releases back or speeding one up**, from his phone if he likes. Label an issue `release-blocker` to
-  hold every release until it is closed; label a pull request `release-now` to release it as soon as it merges.
-- **Creating the GitHub App**: one link, "Create GitHub App", then "Install". His login, his clicks.
-- **Fork pull requests**: their checks run only after a maintainer approves them, and they run on the Mac mini only
+- **Approving pipeline changes** (rare): a pull request touching a file in `.github/CODEOWNERS` needs approval from
+  `@horizon-rust/council`.
+- **Holding releases back or speeding one up**: maintainers label an issue `release-blocker` to hold every release
+  until it is closed; the Horizon Team labels a pull request `release-now` to release it as soon as it merges.
+- **Creating the GitHub App**: an organisation owner creates and installs the `horizon-agent` GitHub App.
+- **Fork pull requests**: their checks run only after a maintainer approves them, and they run on the parity runner only
   after a maintainer has read them and added `run-parity`.
 - **A leaked key**: its holder rotates it (docs/release-flow.md, "Signed checksums"). Launchers older than the new
   key then refuse new versions until players download the launcher again. Once clients read the signed lists
@@ -224,8 +225,8 @@ For version-pinned records of what a source review actually covered, see
   is good. Against a bad change, the safety nets are the checks and harnesses, review, the release smoke test and
   the release-blocker label. Since the single channel there is no 6-hour beta: a change reaches every player
   within minutes of merging.
-- **Until agents switch to the App**, they still work with Ludovic's own account, so nothing technical tells his
-  actions from theirs. Code owners' reviews are switched on together with the App.
+- **Until agents switch to the App**, they still work with a maintainer's GitHub account, so nothing technical separates
+  the maintainer's actions from the agents'. Code owners' reviews are switched on together with the App.
 - **The Mac mini** builds the macOS release and also runs pull requests' parity checks: a pull request from this
   repository runs its code there before review, and a fork's does once a maintainer adds `run-parity`. Code
   running there as the runner's user could tamper with what the next release builds. Releases check out clean

@@ -1119,7 +1119,7 @@ implementation. Questions back to the spec team go through the README's process.
 | # | Question | What the sources say |
 |---|---|---|
 | OQ-1 | `MC_VERSION` for 26.3 | The documented rule is major×10000 + minor×100 + patch (examples 1.21.0 → 12100). Applied to 26.3 it gives 260300. `[PACK]` contains a test `MC_VERSION <= 12111`, which only shows packs expect newer versions to compare above 1.21.11. Confirm by running packs. |
-| OQ-2 | Identify as which loader? | Packs branch on `IS_IRIS`, `IRIS_VERSION`, `IRIS_FEATURE_*`. Defining them claims another product's identity and version; not defining them takes the packs' base paths. Product decision for Ludovic. |
+| OQ-2 | Identify as which loader? | Packs branch on `IS_IRIS`, `IRIS_VERSION`, `IRIS_FEATURE_*`. Defining them claims another product's identity and version; not defining them takes the packs' base paths. Policy decision for the council (resolved in [README.md](README.md#shader-pack-macros-oq-2): define `IRIS_FEATURE_*` only for features Horizon genuinely implements; keep `IS_IRIS` and `IRIS_VERSION` undefined). |
 | OQ-3 | Fallback of `gbuffers_clouds` | `[OF-SH]` none; `[IR]`, `[SL]` `gbuffers_textured`. |
 | OQ-4 | World border and glowing entities | World border: `gbuffers_textured_lit` `[OF-SH]` vs `gbuffers_textured` `[IR]`. `gbuffers_entities_glowing`: documented by `[OF-SH]`, not recognised per `[IR]`. |
 | OQ-5 | End of the fallback chain, missing `final` | What a "built-in" program draws for geometry with no program (vanilla look into colortex0? nothing?), and what reaches the screen without `final` (colortex0 presumably). |

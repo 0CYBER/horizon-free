@@ -112,8 +112,9 @@ you contribute is under the same licence. Code merged before the move from MIT s
 
 Code taken from another project must be under a licence the LGPL-3.0 accepts, such as MIT, BSD, ISC, zlib,
 Apache-2.0, MPL-2.0, LGPL-3.0 or LGPL-2.1-or-later. It keeps its copyright line and licence notice, and gets an entry
-in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Code under the GPL or the AGPL can't go in: it would put all of
-Horizon under that licence. If you aren't sure, ask on Discord first.
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) (noting `LGPL-3.0-only` where derived from `LGPL-3.0-only` code).
+Code under the GPL, the AGPL, or proprietary/All-Rights-Reserved/non-LGPL-compatible licences (such as OptiFine or
+PolyForm-Shield Sodium 0.6+) can't go in. If you aren't sure, ask on Discord first.
 
 ## Before asking for review
 
