@@ -113,8 +113,22 @@ fn load_with(
 ) -> Result<Versions, String> {
     match fetch(MANIFEST).and_then(|text| Versions::parse(&text).map(|v| (v, text))) {
         Ok((versions, text)) => {
-            let _ =
-                fs::create_dir_all(cache.parent().unwrap()).and_then(|_| fs::write(cache, text));
+            // Beside the cache under a name only this publication owns, flush, rename:
+            // a torn write must not take the good cached list with it (the offline
+            // fallback reads the same file), and overlapping loads cannot truncate
+            // each other's temp file.
+            let _ = (|| -> std::io::Result<()> {
+                use std::io::Write;
+                let dir = cache.parent().unwrap();
+                fs::create_dir_all(dir)?;
+                let mut temp = tempfile::Builder::new()
+                    .prefix("version_manifest_v2.json.tmp-")
+                    .tempfile_in(dir)?;
+                temp.write_all(text.as_bytes())?;
+                temp.as_file().sync_all()?;
+                temp.persist(cache).map_err(|e| e.error)?;
+                Ok(())
+            })();
             Ok(versions)
         }
         Err(e) => fs::read_to_string(cache)
@@ -164,6 +178,16 @@ mod tests {
             Ok(LIST.into())
         };
         assert_eq!(load_with(&cache, &online).unwrap().latest_release, "1.21.4");
+        let leftovers: Vec<String> = fs::read_dir(cache.parent().unwrap())
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with("version_manifest_v2.json.tmp-"))
+            .collect();
+        assert!(
+            leftovers.is_empty(),
+            "published by rename, no temp file left: {leftovers:?}"
+        );
         assert_eq!(load_with(&cache, &offline).unwrap().all.len(), 3);
         fs::remove_dir_all(&dir).unwrap();
     }
