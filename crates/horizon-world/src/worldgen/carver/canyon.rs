@@ -129,11 +129,11 @@ impl CanyonCarver {
                 + self.shape.vertical_radius_center_factor * center;
             vertical = (f64::from(multiplier) * vertical)
                 * f64::from(local.next_float() * (1. - 0.75) + 0.75);
-            let cos_pitch = cos(f64::from(pitch));
-            let sin_pitch = sin(f64::from(pitch));
-            x += f64::from(cos(f64::from(yaw)) * cos_pitch);
+            let (sin_pitch, cos_pitch) = sin_cos(f64::from(pitch));
+            let (sin_yaw, cos_yaw) = sin_cos(f64::from(yaw));
+            x += f64::from(cos_yaw * cos_pitch);
             y += f64::from(sin_pitch);
-            z += f64::from(sin(f64::from(yaw)) * cos_pitch);
+            z += f64::from(sin_yaw * cos_pitch);
             pitch *= 0.7;
             pitch += pitch_change * 0.05;
             yaw += yaw_change * 0.05;

@@ -22,6 +22,16 @@ pub fn sin(angle: f64) -> f32 {
 pub fn cos(angle: f64) -> f32 {
     sine_table()[((angle * SCALE + 16384.0) as i64 & 65535) as usize]
 }
+/// `(sin(angle), cos(angle))` from one table fetch, with the same index
+/// arithmetic as `sin` and `cos` applied to the shared scaled angle.
+pub fn sin_cos(angle: f64) -> (f32, f32) {
+    let table = sine_table();
+    let scaled = angle * SCALE;
+    (
+        table[(scaled as i64 & 65535) as usize],
+        table[((scaled + 16384.0) as i64 & 65535) as usize],
+    )
+}
 
 /// `Mth.atan2`: vanilla's table-driven arctangent.
 pub fn atan2(mut y: f64, mut x: f64) -> f64 {
@@ -376,6 +386,24 @@ mod tests {
         assert_eq!(sin(f64::NEG_INFINITY), sine_table()[0]);
         assert_eq!(cos(0.0), 1.0);
         assert_eq!(sin(std::f64::consts::FRAC_PI_2), 1.0);
+    }
+
+    #[test]
+    fn sin_cos_matches_sin_and_cos() {
+        for angle in [
+            0.0,
+            1.0,
+            -1.0,
+            std::f64::consts::FRAC_PI_2,
+            -std::f64::consts::TAU,
+            100.0,
+            -100.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ] {
+            assert_eq!(sin_cos(angle), (sin(angle), cos(angle)), "angle={angle}");
+        }
     }
 
     #[test]

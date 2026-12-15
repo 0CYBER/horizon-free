@@ -16,7 +16,7 @@ pub use generation::{
 };
 use horizon_core::{
     carving::{CarveError, CarverOutput, can_reach, carve_ellipsoid_with_budget},
-    geometry::trig::{cos, sin},
+    geometry::trig::{sin, sin_cos},
     position::ChunkPos,
     random::{InvalidBound, LegacyRandom, RandomSource},
 };
@@ -237,10 +237,11 @@ impl<O: CarverOutput> CaveRun<'_, O> {
                     )) * path.thickness,
                 );
             let vertical = radius * path.vertical_scale;
-            let cos_pitch = cos(f64::from(path.pitch));
-            path.position[0] += f64::from(cos(f64::from(path.yaw)) * cos_pitch);
-            path.position[1] += f64::from(sin(f64::from(path.pitch)));
-            path.position[2] += f64::from(sin(f64::from(path.yaw)) * cos_pitch);
+            let (sin_pitch, cos_pitch) = sin_cos(f64::from(path.pitch));
+            let (sin_yaw, cos_yaw) = sin_cos(f64::from(path.yaw));
+            path.position[0] += f64::from(cos_yaw * cos_pitch);
+            path.position[1] += f64::from(sin_pitch);
+            path.position[2] += f64::from(sin_yaw * cos_pitch);
             path.pitch *= if gentle { 0.92 } else { 0.7 };
             path.pitch += pitch_change * 0.1;
             path.yaw += yaw_change * 0.1;
