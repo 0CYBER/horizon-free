@@ -109,7 +109,7 @@ impl MotionWorld<'_, '_, '_> {
                 .player
                 .attribute("minecraft:oxygen_bonus")?
                 .max(f64::from(self.player.respiration));
-            let sparing = oxygen > 0.0 && self.scene.random.next_double() >= 1.0 / (oxygen + 1.0);
+            let sparing = oxygen > 0.0 && self.player.random.next_double() >= 1.0 / (oxygen + 1.0);
             Breath {
                 can_breathe: false,
                 consume: i32::from(!sparing),

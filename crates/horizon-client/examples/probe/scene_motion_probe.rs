@@ -297,6 +297,8 @@ pub fn main() -> Result<()> {
                 instances.next().expect("unexpected instance allocation")
             }),
         )?;
+        // VanillaSceneMotionOracle gives each actor a stream distinct from the level.
+        player.random.set_seed(!0);
         // The oracle runs block-inside effects only in "snow_tick".
         player.block_effects = false;
         // Entity.portalCooldown and portalProcess, and the entry of the last
@@ -446,7 +448,11 @@ pub fn main() -> Result<()> {
                         amount,
                     )?;
                 }
-                "seed" => world.scene.random.set_seed(op["value"].as_i64().unwrap()),
+                "seed" => {
+                    let seed = op["value"].as_i64().unwrap();
+                    world.scene.random.set_seed(seed);
+                    world.player.random.set_seed(!seed);
+                }
                 "impulse" => world.player.impulse.set_ignore_fall_damage(
                     op["ignore"].as_bool().unwrap(),
                     if op["value"].is_null() {

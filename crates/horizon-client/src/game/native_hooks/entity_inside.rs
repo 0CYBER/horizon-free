@@ -272,38 +272,28 @@ mod sweep_tests {
         let player = game.player.as_ref().unwrap();
         let before = player.velocity.x;
         let client_side = player.client_side;
-        let crate::game::Game {
-            world,
-            pack,
-            motion,
-            health_resources,
-            damage_hooks,
-            loop_context,
-            collision,
-            player,
-            ..
-        } = game;
-        let entities: [horizon_core::geometry::Aabb; 0] = [];
-        let sweep = || {
+        let sweep = |game: &mut Game<'_>| {
             let mut w = MotionWorld {
                 tag_items: None,
-                block_registries: Some(&pack.block_registries),
-                loop_context,
-                damage_hooks,
-                entities: &entities,
-                player: player.as_mut().unwrap(),
-                scene: world,
-                assets: &pack.assets,
-                collision_binding: collision,
-                resources: motion,
-                health: health_resources,
+                block_registries: Some(&game.pack.block_registries),
+                loop_context: &game.loop_context,
+                damage_hooks: &game.damage_hooks,
+                entities: &[],
+                player: game.player.as_mut().unwrap(),
+                scene: &mut game.world,
+                assets: &game.pack.assets,
+                collision_binding: game.collision,
+                resources: game.motion,
+                health: &game.health_resources,
             };
             runs(&mut w).unwrap();
         };
         if client_side {
-            horizon_client::block_contact::in_client_level("minecraft:overworld", sweep);
+            horizon_client::block_contact::in_client_level("minecraft:overworld", || {
+                game.with_client_motion_random(sweep)
+            });
         } else {
-            horizon_client::block_contact::in_level(Some("minecraft:overworld"), sweep);
+            horizon_client::block_contact::in_level(Some("minecraft:overworld"), || sweep(game));
         }
         let player = game.player.as_ref().unwrap();
         (before, player.velocity.x, player.health.dead_or_dying())
@@ -327,7 +317,19 @@ mod sweep_tests {
                 .unwrap();
                 player.client_side = true;
                 game.player = Some(player);
+                use horizon_core::random::{LegacyRandom, RandomSource};
+                let mut expected = LegacyRandom::new(47);
+                *game.particles.level_random() = expected.clone();
+                let server = game.world.random.state();
                 let (before, after, died) = sweep_game_player(game);
+                // Each stone contact drew one long from its HitLevel.
+                expected.next_long();
+                expected.next_long();
+                assert_eq!(
+                    game.particles.level_random().next_long(),
+                    expected.next_long()
+                );
+                assert_eq!(game.world.random.state(), server);
                 let player = game.player.as_ref().unwrap();
                 assert!(!died);
                 assert_eq!(after - before, 1.0, "both client contacts push");

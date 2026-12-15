@@ -1063,14 +1063,15 @@ impl Game<'_> {
         let before = self.step_driven_mount(i);
         let mut mob = self.mobs.remove(i);
         mob.extra.client_side = true;
-        let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
         let mut events = Vec::new();
-        let hooks = self.damage_hooks.client_side();
-        {
-            let world = self.mob_world_base(&[]);
-            let mut level = self.predicting_damage_level(&mut lent, &hooks);
+        self.with_client_motion_random(|game| {
+            let mut lent = horizon_client::health::LentLevel::take(&mut game.world);
+            let hooks = game.damage_hooks.client_side();
+            let world = game.mob_world_base(&[]);
+            let mut level = game.predicting_damage_level(&mut lent, &hooks);
             mob.tick(&world, &mut level, &mut events);
-        }
+            lent.give_back(&mut game.world);
+        });
         if let Some(old) = before {
             let [x, y, z] = old.position;
             mob.previous = Vec3::new(x, y, z);
@@ -1079,7 +1080,6 @@ impl Game<'_> {
         }
         // Only the server's packets take the mount away.
         mob.removed = false;
-        lent.give_back(&mut self.world);
         self.mobs.insert(i, mob);
         // LocalPlayer.aiStep, after the vehicle's tick.
         if jump > 0.0

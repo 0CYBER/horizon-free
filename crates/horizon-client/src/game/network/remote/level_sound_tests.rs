@@ -137,7 +137,11 @@ fn local_level_requests_can_mute_sound_without_undoing_prediction() {
                 new,
                 "sound cancellation does not cancel the use"
             );
+            use horizon_core::random::RandomSource;
+            let mut expected = game.particles.level_random().clone();
             game.player_menu_sound(horizon_client::bundle::INSERT_FAIL);
+            expected.next_long();
+            assert_eq!(game.particles.level_random().state(), expected.state());
             let stack = ItemStack {
                 stack_id: horizon_core::provenance::StackId::NONE,
                 item: "minecraft:apple".into(),
@@ -430,5 +434,78 @@ fn crafter_slot_toggle_clicks_as_the_players_own_sound() {
             };
             assert_eq!(*requests.lock().unwrap(), [click(), click()]);
         });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn client_hooks_and_local_sounds_share_level_random_in_order() {
+    use crate::game::level_sounds::LevelSound;
+    use horizon_core::random::{LegacyRandom, RandomSource};
+    use mod_api::LevelRandomHost;
+
+    with_client_game(|game| {
+        let _server = logged_client(game);
+        game.audio.engine.loaded = true;
+        game.audio.engine.registry.add_file(
+            "minecraft",
+            br#"{
+                "block.stone.step": {"replace": true, "sounds": [
+                    {"name":"step/stone1","pitch":0.75},
+                    {"name":"step/stone2","pitch":1.25,"weight":2}
+                ]}
+            }"#,
+            &|_, _| true,
+        );
+        let mut expected = LegacyRandom::new(42);
+        *game.particles.level_random() = expected.clone();
+        let server = game.world.random.state();
+        let mut trace = std::env::var_os("HORIZON_CLIENT_LEVEL_RANDOM_TRACE")
+            .map(|path| std::fs::File::create(path).unwrap());
+        let sound = || LevelSound::new("minecraft:block.stone.step", [1.0, 64.0, 1.0], 1.0, 1.0);
+        for _ in 0..8 {
+            let (hook, block) = game.with_level(|_, level, _| {
+                let host: &mut dyn LevelRandomHost = level;
+                assert!(host.is_client_side());
+                let hook = host.with_random(RandomSource::next_int).unwrap();
+                let block = horizon_world::level::LevelAccess::random(level).next_float();
+                (hook, block)
+            });
+            assert_eq!(hook, expected.next_int());
+            assert_eq!(block, expected.next_float());
+
+            // Packet seeds belong to the sender; they consume no client draw.
+            game.play_client_level_sound(sound(), -17);
+            game.play_client_local_sound(sound());
+            let mut sample = LegacyRandom::new(expected.next_long());
+            let expected_sound = match sample.next_int_bound(3).unwrap() {
+                0 => ("minecraft:step/stone1", 0.75),
+                _ => ("minecraft:step/stone2", 1.25),
+            };
+            let active = game.audio.engine.active_instances();
+            let instance = game
+                .audio
+                .engine
+                .instance_mut(*active.last().unwrap())
+                .unwrap();
+            let pitch = instance.get_pitch();
+            let file = instance.sound.as_ref().unwrap().location.as_str();
+            let sample_next = instance.random.next_long();
+            let level_next = game.particles.level_random().next_long();
+            assert_eq!((file, pitch), expected_sound);
+            assert_eq!(sample_next, sample.next_long());
+            assert_eq!(level_next, expected.next_long());
+            assert_eq!(game.world.random.state(), server);
+            if let Some(trace) = &mut trace {
+                use std::io::Write;
+                writeln!(
+                    trace,
+                    "{hook} {:08x} {file} {:08x} {sample_next} {level_next}",
+                    block.to_bits(),
+                    pitch.to_bits()
+                )
+                .unwrap();
+            }
+        }
     });
 }

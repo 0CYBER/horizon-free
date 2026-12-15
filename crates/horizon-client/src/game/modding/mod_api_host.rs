@@ -523,10 +523,11 @@ impl mod_api::LevelRandomHost for super::GameLevel<'_> {
         self
     }
     fn random(&mut self) -> Option<mod_api::LegacyRandom> {
-        self.native_level_random().cloned()
+        Some(self.native_level_random().clone())
     }
     fn set_random(&mut self, random: mod_api::LegacyRandom) -> bool {
-        self.native_level_random().map(|r| *r = random).is_some()
+        *self.native_level_random() = random;
+        true
     }
 }
 
@@ -739,12 +740,9 @@ impl mod_api::LevelRandomHost for super::native_hooks::HitLevel<'_> {
         self
     }
     fn random(&mut self) -> Option<mod_api::LegacyRandom> {
-        (!self.0.client_side()).then(|| mod_api::LegacyRandom::clone(self.0.random()))
+        Some(mod_api::LegacyRandom::clone(self.0.random()))
     }
     fn set_random(&mut self, random: mod_api::LegacyRandom) -> bool {
-        if self.0.client_side() {
-            return false;
-        }
         **self.0.random() = random;
         true
     }

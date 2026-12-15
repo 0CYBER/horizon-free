@@ -696,8 +696,8 @@ impl FluidFlowWorld for MotionWorld<'_, '_, '_> {
         Ok(self.resources.fluids.sturdy(s, d))
     }
 }
-/// `Entity.doWaterSplashEffect` for the player: the world random draws the
-/// pitch and particle offsets.
+/// `Entity.doWaterSplashEffect` draws the pitch and particle offsets from the
+/// player. Only the sound's playback seed comes from the client level.
 impl WaterSplashWorld for MotionWorld<'_, '_, '_> {
     type Error = Box<dyn std::error::Error>;
     type Entity = ();
@@ -714,10 +714,10 @@ impl WaterSplashWorld for MotionWorld<'_, '_, '_> {
         Ok(high_speed)
     }
     fn random_float(&mut self) -> Result<f32> {
-        Ok(self.scene.random.next_float())
+        Ok(self.player.random.next_float())
     }
     fn random_double(&mut self) -> Result<f64> {
-        Ok(self.scene.random.next_double())
+        Ok(self.player.random.next_double())
     }
     fn play_sound(&mut self, high_speed: bool, volume: f32, pitch: f32) -> Result<()> {
         self.player.events.push(MotionEvent::Splash {

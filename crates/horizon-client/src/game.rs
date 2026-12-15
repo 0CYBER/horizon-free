@@ -388,6 +388,8 @@ struct GameLevel<'w> {
     positions: piston_carry_state::PositionState<'w>,
     border: &'w horizon_core::geometry::border::BorderGeometry,
     world: &'w mut World,
+    /// `ClientLevel.random` (`particles.level_random`), lent to client-side hooks.
+    client_random: &'w mut horizon_core::random::LegacyRandom,
     command_block_transition: Option<command_blocks::CommandBlockTransition>,
     redstone_experiments: bool,
     facts: &'w BlockFacts,
@@ -3508,6 +3510,7 @@ impl Game<'_> {
             trigger_hooks,
             trigger_extras,
             world: &mut self.world,
+            client_random: self.particles.level_random(),
             facts: self.res.facts(),
             collision: self.collision,
             events: &mut self.level_events,

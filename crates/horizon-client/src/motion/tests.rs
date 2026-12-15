@@ -2030,6 +2030,64 @@ fn a_spectator_entering_water_makes_no_splash() {
         assert_eq!(w.player.events.is_empty(), spectator);
     }
 }
+/// `Entity.random` supplies a splash, then a swim sound and the amethyst
+/// chime underfoot. The client level still owes the first sound its seed.
+#[test]
+#[ignore = "daily"]
+fn a_splash_and_wet_step_leave_the_level_draw_for_playback() {
+    let Some(v) = crate::test_fixtures::vanilla() else {
+        return;
+    };
+    let mut scene = World::test_scene(&v.assets, &v.render, 2).unwrap();
+    scene.random.set_seed(42);
+    let next_seed = scene.random.clone().next_long();
+    let mut player = PlayerMotion::new(&v.motion, Vec3::new(20.5, 4.0, 20.5)).unwrap();
+    player.client_side = true;
+    player.random.set_seed(71);
+    let mut expected = player.random.clone();
+    let loop_context =
+        crate::test_resources::loop_context(horizon_world::native_load_context::LoopSide::Client);
+    let mut w = MotionWorld {
+        tag_items: None,
+        block_registries: None,
+        loop_context: &loop_context,
+        damage_hooks: &crate::health::DamageHooks::NONE,
+        entities: &[],
+        player: &mut player,
+        scene: &mut scene,
+        assets: &v.assets,
+        collision_binding: &v.collision,
+        resources: &v.motion,
+        health: &v.motion.health,
+    };
+    horizon_world::entity_fluid_tick::EntityFluidTickWorld::water_splash(&mut w).unwrap();
+    let splash = 1.0 + (expected.next_float() - expected.next_float()) * 0.4;
+    assert!(matches!(w.player.events[0], MotionEvent::Splash { pitch, .. } if pitch == splash));
+    // Width 0.6: 13 bubbles (x, z, vy) followed by 13 splashes (x, z).
+    for _ in 0..13 * 5 {
+        expected.next_double();
+    }
+    w.player.events.clear();
+    w.player.fluids.was_touching_water = true;
+    w.player.health.tick_count = 20;
+    let amethyst = v
+        .assets
+        .registry
+        .default_state("minecraft:amethyst_block")
+        .unwrap();
+    w.walking_step_sound(BlockPos::new(20, 3, 20), amethyst)
+        .unwrap();
+    let swim = 1.0 + (expected.next_float() - expected.next_float()) * 0.4;
+    let chime = 0.5 + 0.07 * expected.next_float() * 1.2;
+    assert!(matches!(
+        w.player.events.as_slice(),
+        [MotionEvent::Swim { pitch, .. }, MotionEvent::Emission { muffled: true, .. }, MotionEvent::Chime { pitch: last, .. }]
+            if *pitch == swim && *last == chime
+    ));
+    assert_eq!(w.player.random.next_long(), expected.next_long());
+    assert_eq!(w.scene.random.next_long(), next_seed);
+}
+
 /// A client's own fall (multiplayer, a LAN guest, single player on its
 /// server thread) plays its landing but never hurts it: only the server
 /// does (`Entity.hurt` on a client), so a server that cancels fall damage

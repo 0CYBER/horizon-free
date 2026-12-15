@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 
+use horizon_core::random::RandomSource;
 use mod_api::{HookId, Identifier, SoundSource};
 
 use super::Game;
@@ -113,10 +114,11 @@ impl Game<'_> {
         }
     }
 
-    /// A client-local level request without a packet seed. LocalPlayer.playSound
-    /// asks AtEntity but still creates a positional, not entity-bound, instance.
+    /// `ClientLevel.playLocalSound`: reserve one level draw before the hooks,
+    /// even if they cancel. `LocalPlayer.playSound` asks AtEntity but still
+    /// creates a positional, not entity-bound, instance.
     pub(super) fn play_client_local_sound(&mut self, sound: LevelSound<'_>) {
-        let seed = self.audio.next_sound_seed();
+        let seed = self.particles.level_random().next_long();
         let at = sound.at;
         if let Some(heard) = self.ask_level_sound(self.dim.id(), sound) {
             self.audio.play_on_seeded(

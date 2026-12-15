@@ -1,0 +1,3 @@
+# Client level random lending and local sound seeding tests, using prepared vanilla resources.
+horizon-client game::remote::level_sound_tests::client_hooks_and_local_sounds_share_level_random_in_order lib daily resources
+horizon-client-lib motion::tests::a_splash_and_wet_step_leave_the_level_draw_for_playback lib daily resources

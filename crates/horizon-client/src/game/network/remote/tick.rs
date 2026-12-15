@@ -3,6 +3,24 @@
 use super::*;
 
 impl Game<'_> {
+    /// Player and mount motion build their damage and block-contact hosts from
+    /// World. Lend it ClientLevel.random for the sweep, including the vanilla
+    /// draws between callbacks, then restore it before processing sound events.
+    pub(in crate::game) fn with_client_motion_random<R>(
+        &mut self,
+        run: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        struct Restore<'a, 'w>(&'a mut Game<'w>);
+        impl Drop for Restore<'_, '_> {
+            fn drop(&mut self) {
+                std::mem::swap(&mut *self.0.world.random, self.0.particles.level_random());
+            }
+        }
+        std::mem::swap(&mut *self.world.random, self.particles.level_random());
+        let scope = Restore(self);
+        run(scope.0)
+    }
+
     /// `ClientPacketListener.tick`'s `LevelLoadTracker.tickClientLoad`: the
     /// player's section is shown once its column is lit; when the level is
     /// ready the loading screen closes and the server hears `PlayerLoaded`
@@ -328,27 +346,30 @@ impl Game<'_> {
                         .map(|m| (m.id, m.bounds())),
                 );
             }
-            let mut motion = MotionWorld {
-                entities: &entity_collisions,
-                player,
-                scene: &mut self.world,
-                assets: &self.pack.assets,
-                collision_binding: self.collision,
-                resources: self.motion,
-                health: &self.health_resources,
-                loop_context: &self.loop_context,
-                damage_hooks: &self.damage_hooks,
-                tag_items: None,
-                block_registries: None,
-            };
-            if bypass_square_movement {
-                motion.controlled_simulation_tick_with_linear_stick(keys, sprint_window)?;
-            } else {
-                motion.controlled_simulation_tick_with_sprint_window(keys, sprint_window)?;
-            }
+            self.with_client_motion_random(|game| {
+                let mut motion = MotionWorld {
+                    entities: &entity_collisions,
+                    player: game.player.as_mut().unwrap(),
+                    scene: &mut game.world,
+                    assets: &game.pack.assets,
+                    collision_binding: game.collision,
+                    resources: game.motion,
+                    health: &game.health_resources,
+                    loop_context: &game.loop_context,
+                    damage_hooks: &game.damage_hooks,
+                    tag_items: None,
+                    block_registries: None,
+                };
+                if bypass_square_movement {
+                    motion.controlled_simulation_tick_with_linear_stick(keys, sprint_window)
+                } else {
+                    motion.controlled_simulation_tick_with_sprint_window(keys, sprint_window)
+                }
+            })?;
         } else if dead {
             player.health.advance_clock();
         }
+        let player = self.player.as_mut().unwrap();
         // Player.tick holds the player at the world's edge after the move: X
         // and Z clamp, Y does not (Player.java:264-265). A passenger is left
         // alone: Entity.rideTick runs Player.tick and only then seats the rider

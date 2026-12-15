@@ -1735,8 +1735,9 @@ pub trait LevelRandomHost: LevelHost {
     fn hit_host(&self) -> Option<&dyn HitHost> {
         None
     }
-    /// Whether this is a client's prediction level. Only a server owns
-    /// attachments and exposes the level random stream.
+    /// Whether this is a client's prediction level. Each side has its own
+    /// random stream; only a server owns attachments and exposes the level
+    /// random stream.
     fn is_client_side(&self) -> bool {
         unimplemented!("LevelRandomHost::is_client_side")
     }
@@ -1750,13 +1751,12 @@ pub trait LevelRandomHost: LevelHost {
     fn attachments(&mut self) -> &mut dyn AttachmentStore {
         unimplemented!("LevelRandomHost::attachments")
     }
-    /// A copy of the level's random stream through `native_level_random`, or None on a
-    /// non-authoritative level. Draw with `with_random`, which stores it back.
+    /// A copy of this side's level random, if available. Draw with `with_random`,
+    /// which stores it back.
     fn random(&mut self) -> Option<LegacyRandom> {
         unimplemented!("LevelRandomHost::random")
     }
-    /// Replace the level's random stream with `random`, one `random` gave and the mod drew from.
-    /// False on a non-authoritative level.
+    /// Replace this side's level random after drawing from it. False if unavailable.
     fn set_random(&mut self, _random: LegacyRandom) -> bool {
         unimplemented!("LevelRandomHost::set_random")
     }

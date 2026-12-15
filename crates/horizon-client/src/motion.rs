@@ -3301,13 +3301,12 @@ impl MovementEmissionWorld for MotionWorld<'_, '_, '_> {
         if self.resources.crystal_sound.contains(name)
             && tick >= self.player.last_crystal_sound_play_tick + 20
         {
-            // Entity.playAmethystStepSound (the level random stands in for
-            // the entity's).
+            // Entity.playAmethystStepSound
             let elapsed = f64::from(tick - self.player.last_crystal_sound_play_tick);
             let decayed = self.player.crystal_sound_intensity * 0.997_f64.powf(elapsed) as f32;
             let intensity = 1.0_f32.min(decayed + 0.07);
             self.player.crystal_sound_intensity = intensity;
-            let pitch = 0.5 + intensity * self.scene.random.next_float() * 1.2;
+            let pitch = 0.5 + intensity * self.player.random.next_float() * 1.2;
             let volume = 0.1 + intensity * 1.2;
             self.player
                 .events
@@ -3322,8 +3321,7 @@ impl MovementEmissionWorld for MotionWorld<'_, '_, '_> {
     fn next_step(&mut self) -> Result<f32> {
         Ok(self.player.steps.next_step())
     }
-    /// `Entity.waterSwimSound` and `playSwimSound` (the level random stands
-    /// in for the entity's, as for the splash).
+    /// `Entity.waterSwimSound` and `playSwimSound`.
     fn water_swim_sound(&mut self) -> Result<()> {
         let v = self.player.velocity;
         let volume = 1.0_f32.min(
@@ -3331,7 +3329,7 @@ impl MovementEmissionWorld for MotionWorld<'_, '_, '_> {
                 as f32
                 * 0.35,
         );
-        let random = &mut self.scene.random;
+        let random = &mut self.player.random;
         let pitch = 1.0 + (random.next_float() - random.next_float()) * 0.4;
         self.player.events.push(MotionEvent::Swim { volume, pitch });
         Ok(())

@@ -1,17 +1,14 @@
 use super::*;
 
-/// Server-level helpers for native mods.
-#[allow(dead_code)]
 impl GameLevel<'_> {
-    /// This level's own random (vanilla's `Level.random`): the stream
-    /// `native_level_random(dimension)` hands a server hook, for a world hook
-    /// that draws as a vanilla block does (`isBonemealSuccess`), so the mod's
-    /// draws shift vanilla's as a Java mod's would. `None` where this level
-    /// isn't the server's copy.
-    pub(in crate::game) fn native_level_random(
-        &mut self,
-    ) -> Option<&mut horizon_core::random::LegacyRandom> {
-        self.native_authoritative.then_some(&mut self.world.random)
+    /// `Level.getRandom`: a hook and the blocks around it share the same
+    /// stream. A client's predictions never advance the server's random.
+    pub(in crate::game) fn native_level_random(&mut self) -> &mut LegacyRandom {
+        if self.client_side || !self.native_authoritative {
+            self.client_random
+        } else {
+            &mut self.world.random
+        }
     }
 }
 
