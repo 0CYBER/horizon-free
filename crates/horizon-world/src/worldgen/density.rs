@@ -12,7 +12,7 @@ use horizon_core::{
     },
     geometry::Axis,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::{borrow::Cow, collections::BTreeSet, sync::Arc};
 
 pub(super) fn identifier(name: &str) -> Result<String, DecodeError> {
     let (namespace, path) = name.split_once(':').unwrap_or(("minecraft", name));
@@ -34,6 +34,16 @@ pub(super) fn identifier(name: &str) -> Result<String, DecodeError> {
 }
 fn string(raw: &RawValue) -> Result<String, DecodeError> {
     Ok(serde_json::from_str(raw.get())?)
+}
+/// One node's fields as borrowed slices of its JSON text, so decoding a node copies
+/// nothing however large the subtree below it is. (The owned `Object` map copied every
+/// descendant's text into a fresh `Box` at every level on the way down.)
+type Fields<'a> = BTreeMap<Cow<'a, str>, &'a RawValue>;
+fn opt<'a>(object: &Fields<'a>, name: &str) -> Option<&'a RawValue> {
+    object.get(name).copied().filter(|raw| raw.get() != "null")
+}
+fn req<'a>(object: &Fields<'a>, name: &'static str) -> Result<&'a RawValue, DecodeError> {
+    opt(object, name).ok_or(DecodeError::Field(name))
 }
 fn float(raw: &RawValue) -> Result<f32, DecodeError> {
     number_text(raw)?
@@ -109,7 +119,7 @@ impl DensityRegistry {
         }
         for (name, json) in densities {
             let name = identifier(name)?;
-            let raw: Box<RawValue> = serde_json::from_str(json)?;
+            let raw: &RawValue = serde_json::from_str(json)?;
             if loader.definitions.insert(name.clone(), raw).is_some() {
                 return Err(DecodeError::Registry(format!(
                     "duplicate density identifier: {name}"
@@ -157,23 +167,23 @@ impl DensityRegistry {
         let roots = json
             .iter()
             .map(|json| {
-                let raw: Box<RawValue> = serde_json::from_str(json)?;
-                loader.decode(&raw, 0)
+                let raw: &RawValue = serde_json::from_str(json)?;
+                loader.decode(raw, 0)
             })
             .collect::<Result<_, _>>()?;
         self.graph = loader.graph;
         Ok(roots)
     }
 }
-struct Loader {
+struct Loader<'a> {
     types: ModTypes,
     graph: DensityGraph,
     noises: BTreeMap<String, NoiseId>,
-    definitions: BTreeMap<String, Box<RawValue>>,
+    definitions: BTreeMap<String, &'a RawValue>,
     values: BTreeMap<String, FunctionId>,
     active: BTreeSet<String>,
 }
-impl Loader {
+impl Loader<'_> {
     fn resolve(&mut self, name: &str, depth: usize) -> Result<FunctionId, DecodeError> {
         if let Some(id) = self.graph.function(name) {
             return Ok(id);
@@ -186,12 +196,11 @@ impl Loader {
                 "cyclic density reference: {name}"
             )));
         }
-        let raw = self
-            .definitions
-            .get(name)
-            .ok_or_else(|| DecodeError::Registry(format!("unknown density reference: {name}")))?
-            .clone();
-        let value = self.decode(&raw, depth + 1)?;
+        let raw =
+            self.definitions.get(name).copied().ok_or_else(|| {
+                DecodeError::Registry(format!("unknown density reference: {name}"))
+            })?;
+        let value = self.decode(raw, depth + 1)?;
         let reference = self.graph.register_function(name.to_owned(), value)?;
         self.values.insert(name.to_owned(), value);
         self.active.remove(name);
@@ -199,26 +208,26 @@ impl Loader {
     }
     fn input(
         &mut self,
-        object: &Object,
+        object: &Fields<'_>,
         name: &'static str,
         depth: usize,
     ) -> Result<FunctionId, DecodeError> {
-        self.decode(required(object, name)?, depth + 1)
+        self.decode(req(object, name)?, depth + 1)
     }
     fn optional_input(
         &mut self,
-        object: &Object,
+        object: &Fields<'_>,
         name: &'static str,
         fallback: f32,
         depth: usize,
     ) -> Result<FunctionId, DecodeError> {
-        match optional(object, name) {
+        match opt(object, name) {
             Some(raw) => self.decode(raw, depth + 1),
             None => Ok(self.graph.insert(GraphNode::Constant(fallback))?),
         }
     }
-    fn noise(&self, object: &Object) -> Result<NoiseId, DecodeError> {
-        let raw = required(object, "noise")?;
+    fn noise(&self, object: &Fields<'_>) -> Result<NoiseId, DecodeError> {
+        let raw = req(object, "noise")?;
         if !raw.get().starts_with('"') {
             return Err(DecodeError::Field("inline noise holder unsupported"));
         }
@@ -238,8 +247,8 @@ impl Loader {
         if !raw.get().starts_with('{') {
             return Ok(self.graph.insert(GraphNode::Constant(noise_value(raw)?))?);
         }
-        let object: Object = serde_json::from_str(raw.get())?;
-        let kind = identifier(&string(required(&object, "type")?)?)?;
+        let object: Fields<'_> = serde_json::from_str(raw.get())?;
+        let kind = identifier(&string(req(&object, "type")?)?)?;
         let unary = match kind.as_str() {
             "minecraft:abs" => Some(GraphUnary::Abs),
             "minecraft:square" => Some(GraphUnary::Square),
@@ -276,9 +285,7 @@ impl Loader {
             }
         } else {
             match kind.as_str() {
-                "minecraft:constant" => {
-                    GraphNode::Constant(noise_value(required(&object, "value")?)?)
-                }
+                "minecraft:constant" => GraphNode::Constant(noise_value(req(&object, "value")?)?),
                 "minecraft:blend_alpha" => GraphNode::WorldField(WorldField::BlendAlpha),
                 "minecraft:blend_offset" => GraphNode::WorldField(WorldField::BlendOffset),
                 "minecraft:beardifier" => GraphNode::WorldField(WorldField::Beardifier),
@@ -304,14 +311,14 @@ impl Loader {
                     }
                 }
                 "minecraft:gradient" => {
-                    let from = integer(required(&object, "from_coordinate")?)?;
-                    let to = integer(required(&object, "to_coordinate")?)?;
+                    let from = integer(req(&object, "from_coordinate")?)?;
+                    let to = integer(req(&object, "to_coordinate")?)?;
                     if from == to {
                         return Err(DecodeError::Field("gradient coordinates"));
                     }
                     GraphNode::Gradient {
-                        axis: axis(required(&object, "axis")?)?,
-                        tiling: match optional(&object, "tiling")
+                        axis: axis(req(&object, "axis")?)?,
+                        tiling: match opt(&object, "tiling")
                             .map(string)
                             .transpose()?
                             .as_deref()
@@ -324,14 +331,14 @@ impl Loader {
                         },
                         from,
                         to,
-                        low: noise_value(required(&object, "from_value")?)?,
-                        high: noise_value(required(&object, "to_value")?)?,
+                        low: noise_value(req(&object, "from_value")?)?,
+                        high: noise_value(req(&object, "to_value")?)?,
                     }
                 }
                 "minecraft:noise" => GraphNode::Noise {
                     noise: self.noise(&object)?,
-                    xz_scale: double(required(&object, "xz_scale")?)?,
-                    y_scale: double(required(&object, "y_scale")?)?,
+                    xz_scale: double(req(&object, "xz_scale")?)?,
+                    y_scale: double(req(&object, "y_scale")?)?,
                     shift_x: self.optional_input(&object, "shift_x", 0.0, depth)?,
                     shift_y: self.optional_input(&object, "shift_y", 0.0, depth)?,
                     shift_z: self.optional_input(&object, "shift_z", 0.0, depth)?,
@@ -347,71 +354,41 @@ impl Loader {
                     }
                 }
                 "minecraft:old_blended_noise" => GraphNode::BlendedNoise(BlendedNoise {
-                    xz_scale: double_range(
-                        required(&object, "xz_scale")?,
-                        "xz_scale",
-                        0.001,
-                        1000.0,
-                    )?,
-                    y_scale: double_range(required(&object, "y_scale")?, "y_scale", 0.001, 1000.0)?,
+                    xz_scale: double_range(req(&object, "xz_scale")?, "xz_scale", 0.001, 1000.0)?,
+                    y_scale: double_range(req(&object, "y_scale")?, "y_scale", 0.001, 1000.0)?,
                     xz_factor: double_range(
-                        required(&object, "xz_factor")?,
+                        req(&object, "xz_factor")?,
                         "xz_factor",
                         0.001,
                         1000.0,
                     )?,
-                    y_factor: double_range(
-                        required(&object, "y_factor")?,
-                        "y_factor",
-                        0.001,
-                        1000.0,
-                    )?,
+                    y_factor: double_range(req(&object, "y_factor")?, "y_factor", 0.001, 1000.0)?,
                     smear_scale_multiplier: double_range(
-                        required(&object, "smear_scale_multiplier")?,
+                        req(&object, "smear_scale_multiplier")?,
                         "smear_scale_multiplier",
                         1.0,
                         8.0,
                     )?,
                 }),
                 "minecraft:slice" => GraphNode::Slice {
-                    axis: axis(required(&object, "axis")?)?,
-                    coordinate: integer(required(&object, "coordinate")?)?,
+                    axis: axis(req(&object, "axis")?)?,
+                    coordinate: integer(req(&object, "coordinate")?)?,
                     input: self.input(&object, "input", depth)?,
                 },
                 "minecraft:interpolated" => GraphNode::Interpolated {
                     input: self.input(&object, "input", depth)?,
-                    xz: int_range(
-                        required(&object, "cell_size_xz")?,
-                        "cell_size_xz",
-                        1,
-                        i32::MAX,
-                    )?,
-                    y: int_range(
-                        required(&object, "cell_size_y")?,
-                        "cell_size_y",
-                        1,
-                        i32::MAX,
-                    )?,
+                    xz: int_range(req(&object, "cell_size_xz")?, "cell_size_xz", 1, i32::MAX)?,
+                    y: int_range(req(&object, "cell_size_y")?, "cell_size_y", 1, i32::MAX)?,
                 },
                 "minecraft:find_top_surface" => GraphNode::Surface {
                     density: self.input(&object, "density", depth)?,
                     upper: self.input(&object, "upper_bound", depth)?,
-                    lower: int_range(
-                        required(&object, "lower_bound")?,
-                        "lower_bound",
-                        -4064,
-                        4062,
-                    )?,
-                    height: int_range(
-                        required(&object, "cell_height")?,
-                        "cell_height",
-                        1,
-                        i32::MAX,
-                    )?,
+                    lower: int_range(req(&object, "lower_bound")?, "lower_bound", -4064, 4062)?,
+                    height: int_range(req(&object, "cell_height")?, "cell_height", 1, i32::MAX)?,
                 },
                 "minecraft:clamp" => {
-                    let min = noise_value(required(&object, "min")?)?;
-                    let max = noise_value(required(&object, "max")?)?;
+                    let min = noise_value(req(&object, "min")?)?;
+                    let max = noise_value(req(&object, "max")?)?;
                     if max < min {
                         return Err(DecodeError::Field("clamp bounds"));
                     }
@@ -423,8 +400,8 @@ impl Loader {
                 }
                 "minecraft:range_choice" => GraphNode::Choice {
                     input: self.input(&object, "input", depth)?,
-                    min: noise_value(required(&object, "min_inclusive")?)?,
-                    max: noise_value(required(&object, "max_exclusive")?)?,
+                    min: noise_value(req(&object, "min_inclusive")?)?,
+                    max: noise_value(req(&object, "max_exclusive")?)?,
                     inside: self.input(&object, "when_in_range", depth)?,
                     outside: self.input(&object, "when_out_of_range", depth)?,
                 },
@@ -434,14 +411,14 @@ impl Loader {
                     second: self.input(&object, "second", depth)?,
                 },
                 "minecraft:interval_select" => {
-                    let thresholds: Vec<Box<RawValue>> =
-                        serde_json::from_str(required(&object, "thresholds")?.get())?;
+                    let thresholds: Vec<&RawValue> =
+                        serde_json::from_str(req(&object, "thresholds")?.get())?;
                     let thresholds: Vec<f32> = thresholds
                         .iter()
                         .map(|raw| noise_value(raw))
                         .collect::<Result<_, _>>()?;
-                    let functions: Vec<Box<RawValue>> =
-                        serde_json::from_str(required(&object, "functions")?.get())?;
+                    let functions: Vec<&RawValue> =
+                        serde_json::from_str(req(&object, "functions")?.get())?;
                     if functions.len() < 2
                         || functions.len() > 256
                         || functions.len() != thresholds.len() + 1
@@ -463,13 +440,12 @@ impl Loader {
                     }
                 }
                 "minecraft:distance_to_point" => {
-                    let raw: Vec<Box<RawValue>> =
-                        serde_json::from_str(required(&object, "point")?.get())?;
+                    let raw: Vec<&RawValue> = serde_json::from_str(req(&object, "point")?.get())?;
                     if raw.len() != 3 {
                         return Err(DecodeError::Field("point"));
                     }
-                    let point = [integer(&raw[0])?, integer(&raw[1])?, integer(&raw[2])?];
-                    let metric = match string(required(&object, "metric")?)?.as_str() {
+                    let point = [integer(raw[0])?, integer(raw[1])?, integer(raw[2])?];
+                    let metric = match string(req(&object, "metric")?)?.as_str() {
                         "euclidean" => DistanceMetric::Euclidean,
                         "euclidean_squared" => DistanceMetric::EuclideanSquared,
                         "manhattan" => DistanceMetric::Manhattan,
@@ -479,7 +455,7 @@ impl Loader {
                     GraphNode::DistanceToPoint { point, metric }
                 }
                 "minecraft:spline" => {
-                    GraphNode::Spline(self.spline(required(&object, "spline")?, depth + 1)?)
+                    GraphNode::Spline(self.spline(req(&object, "spline")?, depth + 1)?)
                 }
                 _ => return self.mod_density(&kind, raw),
             }
@@ -531,17 +507,17 @@ impl Loader {
         if !raw.get().starts_with('{') {
             return Ok(CubicSpline::Constant(float(raw)?));
         }
-        let object: Object = serde_json::from_str(raw.get())?;
+        let object: Fields<'_> = serde_json::from_str(raw.get())?;
         let coordinate = self.input(&object, "coordinate", depth)?;
-        let points: Vec<Box<RawValue>> = serde_json::from_str(required(&object, "points")?.get())?;
+        let points: Vec<&RawValue> = serde_json::from_str(req(&object, "points")?.get())?;
         let points = points
             .iter()
             .map(|raw| {
-                let point: Object = serde_json::from_str(raw.get())?;
+                let point: Fields<'_> = serde_json::from_str(raw.get())?;
                 Ok(SplinePoint {
-                    location: float(required(&point, "location")?)?,
-                    derivative: float(required(&point, "derivative")?)?,
-                    value: self.spline(required(&point, "value")?, depth + 1)?,
+                    location: float(req(&point, "location")?)?,
+                    derivative: float(req(&point, "derivative")?)?,
+                    value: self.spline(req(&point, "value")?, depth + 1)?,
                 })
             })
             .collect::<Result<_, DecodeError>>()?;
