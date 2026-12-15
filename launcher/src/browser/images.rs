@@ -242,11 +242,37 @@ fn store_with_cap(
     // The replaced file's size and the one-time seed, both before the rename overwrites it.
     let old_len = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     seeded_total(&folder);
-    let part = target.with_extension("part");
+    // A private temp file with the `.part` suffix (so a crash leftover is pruned
+    // like any other): two fetchers storing this icon at once must not share
+    // one staging file and rename each other's half-written PNG into place,
+    // where it would stay cached instead of being fetched again. The handle is
+    // closed before the encoder reopens the path (a still-open file cannot be
+    // renamed, or written by `save_with_format`, on Windows).
+    let part = tempfile::Builder::new()
+        .prefix("icon-")
+        .suffix(".part")
+        .tempfile_in(&folder)
+        .map_err(|e| format!("{}: {e}", folder.display()))?
+        .into_temp_path();
     scaled
         .save_with_format(&part, image::ImageFormat::Png)
         .map_err(|e| format!("{}: {e}", part.display()))?;
-    fs::rename(&part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    // Replacing the cached file can lose a Windows race against another
+    // launcher replacing the same icon at the same moment ("Access is
+    // denied" until their rename lands): a few short retries, then the error.
+    let mut part = part;
+    for attempt in 0..10 {
+        match part.persist(&target) {
+            Ok(()) => break,
+            Err(e) if e.error.kind() == std::io::ErrorKind::PermissionDenied && attempt < 9 => {
+                part = e.path;
+                std::thread::sleep(std::time::Duration::from_millis(10 * (attempt as u64 + 1)));
+            }
+            Err(e) => {
+                return Err(format!("{}: {}", target.display(), e.error));
+            }
+        }
+    }
     let new_len = fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
     add_store_delta(&folder, old_len, new_len);
     prune_if_over(&folder, max_cache);
@@ -356,6 +382,41 @@ pub fn fit_png(bytes: Vec<u8>, side: u32, max_side: u32, max_alloc: u64) -> Opti
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two fetchers storing the same icon at once must leave one decodable
+    /// PNG, not each other's half-written staging file.
+    #[test]
+    fn concurrent_stores_leave_one_decodable_png() {
+        let home = std::env::temp_dir().join(format!("icon-race-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let bytes = crate::test_support::png(64, 64);
+        let mut handles = vec![];
+        for _ in 0..2 {
+            let home = home.clone();
+            let bytes = bytes.clone();
+            handles.push(std::thread::spawn(move || {
+                for _ in 0..10 {
+                    store(&home, "https://example.com/icon.png", 64, &bytes).unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let target = path(&home, "https://example.com/icon.png", 64);
+        let cached = fs::read(&target).unwrap();
+        let image = image::load_from_memory(&cached).expect("one whole PNG");
+        assert_eq!((image.width(), image.height()), (64, 64));
+        let leftovers: Vec<String> = fs::read_dir(dir(&home))
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".part"))
+            .collect();
+        assert!(leftovers.is_empty(), "no staging file left: {leftovers:?}");
+        fs::remove_dir_all(&home).unwrap();
+    }
 
     #[test]
     fn a_jar_names_its_icon() {
