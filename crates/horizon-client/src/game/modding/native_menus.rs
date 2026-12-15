@@ -69,9 +69,7 @@ pub(super) fn fit(
     true
 }
 
-/// Server menus, for server mods. The players are named by UUID;
-/// none of these runs while a player's state is swapped in (inside
-/// `native_run_mod_command`, the menus can be opened and filled).
+/// Server menus for mods, including menus opened inside the player's turn.
 #[allow(dead_code)]
 impl Game<'_> {
     pub(super) fn native_conn(&self, uuid: u128) -> Option<u32> {
@@ -97,7 +95,6 @@ impl Game<'_> {
         replace: MenuReplace,
     ) -> Option<i32> {
         let conn = self.native_conn(uuid)?;
-        self.close_for_open(conn, replace);
         if self
             .lan
             .as_ref()
@@ -107,23 +104,53 @@ impl Game<'_> {
                 stack.edit_provenance(&mut |id| *id = horizon_core::provenance::StackId::NONE);
             }
         }
-        let window = self.lan.as_mut()?.hub.open_native_menu(
-            conn,
-            rows,
-            component_nbt(&title.component()),
-            items,
-        )?;
+        self.open_player_window(conn, replace, |host| {
+            host.hub
+                .open_native_menu(conn, rows, component_nbt(&title.component()), items)
+        })
+    }
+
+    /// `ServerPlayer.openMenu` only replaces a non-inventory window. Otherwise the
+    /// cursor belongs in the new menu's initial contents, not back in the inventory.
+    fn close_for_open(&mut self, conn: u32, replace: MenuReplace) {
+        if self.guest_window_open(conn) {
+            match replace {
+                MenuReplace::CloseFirst => self.guest_close_menus_and_tell(conn),
+                MenuReplace::InPlace => self.guest_close_all(conn),
+            }
+        }
+    }
+
+    /// Mods that back their slots immediately need the window id inside the turn.
+    /// Lend the live slots to the hub for its initial contents and sent-slot baseline
+    /// only, never across a game callback.
+    pub(super) fn open_player_window(
+        &mut self,
+        conn: u32,
+        replace: MenuReplace,
+        open: impl FnOnce(&mut LanHost) -> Option<i32>,
+    ) -> Option<i32> {
+        let acting = self.lan_acting == Some(conn);
+        if !acting && self.lan_guest_swaps.contains(&conn) {
+            return None;
+        }
+        self.close_for_open(conn, replace);
+        let host = self.lan.as_mut()?;
+        let window = if acting {
+            let index = host.hub.guests.connection_index(conn)?;
+            let mut swap = |guest: &mut horizon_client::lan::guest::Guest| {
+                std::mem::swap(&mut self.inventory, &mut guest.inventory);
+                std::mem::swap(&mut self.carried, &mut guest.carried);
+            };
+            host.hub.guests.update_nameless(index, &mut swap);
+            let result = open(host);
+            host.hub.guests.update_nameless(index, swap);
+            result?
+        } else {
+            open(host)?
+        };
         self.player_menu_opening(conn);
         Some(window)
-    }
-    /// `ServerPlayer.openMenu`'s close of the menu that was open: `closeContainer`, which then
-    /// tells the client, or `doCloseContainer` for a provider that skips the client's close.
-    /// Either way the old menu's `removed` runs and the mods hear it close.
-    fn close_for_open(&mut self, conn: u32, replace: MenuReplace) {
-        match replace {
-            MenuReplace::CloseFirst => self.guest_close_menus_and_tell(conn),
-            MenuReplace::InPlace => self.guest_close_all(conn),
-        }
     }
     /// `ServerPlayer.openMenu(provider, extraDataWriter)` for a content mod menu type and no
     /// block: the type's container slots show empty and their clicks reach the mods, as
@@ -164,22 +191,18 @@ impl Game<'_> {
         if !self.guest_may_open(conn, &id, pos) {
             return Ok(None);
         }
-        self.close_for_open(conn, replace);
-        let host = self.lan.as_mut().ok_or(OpenMenuError::PlayerUnavailable)?;
-        let window = host.hub.open_menu_window(
-            conn,
-            &id,
-            Some(kind),
-            component_nbt(&title.component()),
-            pos.map(|[x, y, z]| (x, y, z)),
-            horizon_client::lan::menu::Slots::Native,
-            vec![None; kind.slots],
-            Some(extra),
-        );
-        if window.is_some() {
-            self.player_menu_opening(conn);
-        }
-        Ok(window)
+        Ok(self.open_player_window(conn, replace, |host| {
+            host.hub.open_menu_window(
+                conn,
+                &id,
+                Some(kind),
+                component_nbt(&title.component()),
+                pos.map(|[x, y, z]| (x, y, z)),
+                horizon_client::lan::menu::Slots::Native,
+                vec![None; kind.slots],
+                Some(extra),
+            )
+        }))
     }
     /// The native menu the player has open as window `window`, for its slots;
     /// None for another window, a menu the game opened, or a player not here.
@@ -898,6 +921,295 @@ mod tests {
             .find(|key| mod_api::__private::menu_key_id(*key).as_deref() == Some(MOD_MENU))
             .unwrap();
         (rx, key)
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn portable_ender_chest_refusals_leave_the_previous_window_alone() {
+        struct Veto;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Veto {
+            fn container_opened(
+                &self,
+                _: &mut dyn ServerHost,
+                _: &mut mod_api::ContainerOpenedEvent<'_>,
+            ) -> mod_api::Flow {
+                mod_api::Flow::Cancel
+            }
+        }
+        with_game(|game| {
+            let rx = watched_guest(game);
+            game.lan.as_mut().unwrap().hub.guests.push(guest(2));
+            let player = game.player(123).unwrap();
+            let other = game.player(124).unwrap();
+            let old = open(game, 1, "old", MenuReplace::CloseFirst);
+            sent(&rx);
+            game.as_guest(1, |game| {
+                game.as_guest(2, |game| assert!(!player.open_ender_chest(game)))
+                    .unwrap();
+            })
+            .unwrap();
+            let stale = mod_api::__private::game::player_ref(other.entity(), player.uuid());
+            assert!(!stale.open_ender_chest(game));
+            mod_platform::testing::with_mods(
+                vec![mod_api::ModEntry::new("veto", Box::new(Veto))].into(),
+                || assert!(!player.open_ender_chest(game)),
+            );
+            assert_eq!(game.guest_open_windows(1), [old]);
+            assert!(!game.guest_window_open(2));
+            assert!(
+                !sent(&rx)
+                    .iter()
+                    .any(|p| matches!(p, C::ContainerClose(_) | C::OpenScreen(_)))
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn portable_ender_chest_checks_health_before_and_after_the_open_hook() {
+        struct DrainOnOpen(mod_api::LivingRef);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for DrainOnOpen {
+            fn container_opened(
+                &self,
+                host: &mut dyn ServerHost,
+                _: &mut mod_api::ContainerOpenedEvent<'_>,
+            ) -> mod_api::Flow {
+                assert!(self.0.set_health(host, 0.0));
+                mod_api::Flow::Continue
+            }
+        }
+        struct DrainOnClose(mod_api::LivingRef);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for DrainOnClose {
+            fn player_container_close(
+                &self,
+                host: &mut dyn ServerHost,
+                _: &mut mod_api::PlayerContainerCloseEvent<'_>,
+            ) {
+                assert!(self.0.set_health(host, 0.0));
+            }
+        }
+        with_game(|game| {
+            let rx = watched_guest(game);
+            let player = game.player(123).unwrap();
+            let living = game.living(player.entity()).unwrap();
+            let old = open(game, 1, "old", MenuReplace::CloseFirst);
+            sent(&rx);
+
+            let drain = mod_api::ModEntry::new("drain", Box::new(DrainOnOpen(living)));
+            mod_platform::testing::with_mods(vec![drain].into(), || {
+                assert!(!player.open_ender_chest(game));
+            });
+            assert_eq!(living.health(game), Some(0.0));
+            assert!(!game.lan.as_ref().unwrap().hub.guest(1).unwrap().dead);
+            assert!(!player.open_ender_chest(game));
+
+            // Revival is visible before the guest record catches up. The rest of
+            // the item use can still take that health away before the turn ends.
+            game.as_guest(1, |game| {
+                assert!(living.set_health(game, 1.0));
+                assert!(player.open_ender_chest(game));
+                assert!(living.set_health(game, 0.0));
+            })
+            .unwrap();
+            assert_eq!(game.guest_open_windows(1), [old]);
+            assert!(
+                !sent(&rx)
+                    .iter()
+                    .any(|p| matches!(p, C::ContainerClose(_) | C::OpenScreen(_)))
+            );
+
+            game.as_guest(1, |game| {
+                assert!(living.set_health(game, 1.0));
+                assert!(player.open_ender_chest(game));
+            })
+            .unwrap();
+            assert!(sent(&rx).iter().any(|p| matches!(p, C::OpenScreen(_))));
+
+            let drain = mod_api::ModEntry::new("drain", Box::new(DrainOnClose(living)));
+            mod_platform::testing::with_mods(vec![drain].into(), || {
+                game.as_guest(1, |game| assert!(player.open_ender_chest(game)))
+                    .unwrap();
+            });
+            assert_eq!(living.health(game), Some(0.0));
+            assert!(!game.guest_window_open(1));
+            assert!(!sent(&rx).iter().any(|p| matches!(p, C::OpenScreen(_))));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn portable_ender_chest_uses_the_item_users_live_slots() {
+        use mod_api::{HostSide, InteractionResult, ItemPart, Registrar, RegistrationContext};
+
+        if super::super::native_entity_refs::tests::run_fresh_cases(
+            "game::native_menus::tests::portable_ender_chest_uses_the_item_users_live_slots",
+            "HORIZON_PORTABLE_ENDER_CHILD",
+            &["use"],
+        ) {
+            return;
+        }
+        struct Portable;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Portable {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let key = r.item_key("minecraft:stick");
+                r.item_part(key, Portable);
+            }
+        }
+        #[mod_api::horizon_part]
+        impl ItemPart for Portable {
+            fn use_item(
+                &self,
+                host: HostSide<'_>,
+                event: &mut mod_api::UseItemEvent<'_>,
+            ) -> Option<InteractionResult> {
+                let HostSide::Server(host) = host else {
+                    return Some(InteractionResult::Consume);
+                };
+                let player = host.player(event.player)?;
+                assert!(player.open_ender_chest(host));
+                // The use still has a result to put in the inventory after asking to open.
+                let stone = host
+                    .item_from_snbt(r#"{id:"minecraft:stone",count:5}"#)
+                    .unwrap();
+                player.set_inventory_slot(host, 9, Some(stone)).unwrap();
+                Some(InteractionResult::SuccessServer)
+            }
+        }
+        let mods: mod_api::Mods =
+            vec![mod_api::ModEntry::new("portable", Box::new(Portable))].into();
+        mod_platform::__private::install(mods.clone());
+        crate::game::api_values::install_parts(&mods).unwrap();
+        with_game(|game| {
+            let rx = watched_guest(game);
+            let player = game.player(123).unwrap();
+            let stick = ItemStack::new("minecraft:stick", 1);
+            let apples = ItemStack::new("minecraft:apple", 2);
+            let diamonds = ItemStack::new("minecraft:diamond", 7);
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.selected = 3;
+                g.inventory[3] = Some(stick.clone());
+                g.ender_items[26] = Some(diamonds.clone());
+                g.carried = Some(apples.clone());
+            });
+            game.lan_guest_packet(
+                1,
+                S::UseItem(play::UseItem {
+                    hand: 0,
+                    sequence: 1,
+                    yaw: 0.0,
+                    pitch: -90.0,
+                }),
+            );
+            let host = game.lan.as_ref().unwrap();
+            let menu = host.hub.guest(1).unwrap().menu.as_ref().unwrap();
+            let window = menu.window;
+            assert_eq!(
+                open_menu_of(host, 1),
+                Some((window, "minecraft:generic_9x3", None))
+            );
+            let packets = sent(&rx);
+            let first = packets
+                .iter()
+                .find_map(|p| match p {
+                    C::ContainerSetContent(p) if p.container == window => Some(p),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(first.items.len(), 63);
+            assert_eq!(first.items[26].as_ref().map(|s| s.count), Some(7));
+            assert_eq!(first.items[27].as_ref().map(|s| s.count), Some(5));
+            assert_eq!(first.items[54 + 3].as_ref().map(|s| s.count), Some(1));
+            assert_eq!(first.carried.as_ref().map(|s| s.count), Some(2));
+
+            game.lan_guest_packet(
+                1,
+                S::ContainerClick(play::ContainerClick {
+                    container: window,
+                    state: first.state,
+                    slot: 26,
+                    button: 0,
+                    input: 0,
+                    changed: Vec::new(),
+                    carried: None,
+                }),
+            );
+            let guest = game.lan.as_ref().unwrap().hub.guest(1).unwrap();
+            assert_eq!(guest.ender_items[26], Some(apples));
+            assert_eq!(guest.carried, Some(diamonds.clone()));
+            assert_eq!(guest.inventory[3], Some(stick));
+            assert!(player.open_ender_chest(game));
+            let guest = game.lan.as_ref().unwrap().hub.guest(1).unwrap();
+            let next = guest.menu.as_ref().unwrap().window;
+            assert_ne!(next, window);
+            assert!(guest.carried.is_none());
+            assert!(guest.inventory.iter().flatten().any(|s| *s == diamonds));
+            assert!(
+                sent(&rx)
+                    .iter()
+                    .any(|p| matches!(p, C::ContainerClose(c) if c.container == window))
+            );
+            game.lan_guest_packet(
+                1,
+                S::ContainerClose(play::ContainerClose { container: next }),
+            );
+            assert!(!game.guest_window_open(1));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn the_first_mod_menu_packet_uses_the_openers_turn() {
+        if super::super::native_entity_refs::tests::run_fresh_cases(
+            "game::native_menus::tests::the_first_mod_menu_packet_uses_the_openers_turn",
+            "HORIZON_ITEM_OPEN_CHILD",
+            &["mod", "chest"],
+        ) {
+            return;
+        }
+        register_mod_menu();
+        with_game(|game| {
+            let (rx, key) = mod_menu_guest(game);
+            game.carried = Some(ItemStack::new("minecraft:coal", 12));
+            let window = game
+                .as_guest(1, |game| {
+                    game.inventory[9] = Some(ItemStack::new("minecraft:stone", 7));
+                    game.inventory[3] = Some(ItemStack::new("minecraft:shulker_box", 1));
+                    game.carried = Some(ItemStack::new("minecraft:apple", 2));
+                    if std::env::var("HORIZON_ITEM_OPEN_CHILD").unwrap() == "mod" {
+                        let player = game.player(123).unwrap();
+                        player
+                            .open_mod_menu(
+                                game,
+                                key,
+                                mod_api::Text::literal("pack"),
+                                Vec::new(),
+                                None,
+                                MenuReplace::CloseFirst,
+                            )
+                            .unwrap()
+                            .unwrap()
+                    } else {
+                        open(game, 1, "pack", MenuReplace::CloseFirst)
+                    }
+                })
+                .unwrap();
+            let packets = sent(&rx);
+            let first = packets
+                .iter()
+                .find_map(|packet| match packet {
+                    C::ContainerSetContent(p) if p.container == window => Some(p),
+                    _ => None,
+                })
+                .unwrap();
+            assert_eq!(first.items[9].as_ref().map(|s| s.count), Some(7));
+            assert_eq!(first.items[9 + 27 + 3].as_ref().map(|s| s.count), Some(1));
+            assert_eq!(first.carried.as_ref().map(|s| s.count), Some(2));
+            assert_eq!(game.carried.as_ref().map(|s| s.count), Some(12));
+        });
     }
 
     #[test]

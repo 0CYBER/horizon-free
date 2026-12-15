@@ -1296,6 +1296,14 @@ pub trait PlayersBackendMut {
         entity: BlockEntityRef,
     ) -> Result<bool, BlockEntityError>;
     /// Side: server.
+    /// Opens this player's own ender inventory in a stock three-row chest screen, without
+    /// a block. Returns false for an unavailable, dead or displaced player, a busy open, or
+    /// a `container_opened` veto. In `use_item` the open completes as the turn ends, so the
+    /// first packet includes the result of the use. Replaces the old menu normally. There
+    /// is no block position, lid or block `ender_chest_opened` event.
+    #[access(WorldOnly)]
+    fn player_open_ender_chest(&mut self, player: PlayerRef) -> bool;
+    /// Side: server.
     /// Opens content mod menu type `menu` for a connected player from anywhere, with no
     /// block (`ServerPlayer.openMenu(provider, extraDataWriter)`): an item's use, an entity,
     /// a command. The menu replaces the one they had open. Its container slots show empty

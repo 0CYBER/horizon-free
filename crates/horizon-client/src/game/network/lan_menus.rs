@@ -19,6 +19,9 @@ pub(in crate::game) struct GuestMenus {
     pub(in crate::game) station: MenuOwner<Option<GuestStation>>,
     /// The successful open already announced to mods, retained through a loan of `GuestPlay`.
     pub(in crate::game) menu_heard: Option<super::native_menus::HeardMenu>,
+    /// A blockless ender chest requested by the acting player. The turn returns their
+    /// inventory, cursor and old menu owners before the new screen is sent.
+    pub(in crate::game) ender_request: Option<super::native_player_ender_chest::EnderRequest>,
     /// The storage a mod backed its open menu's slots with (`player_back_mod_menu_slots`);
     /// None for every menu no mod backed.
     pub(in crate::game) slot_places: Option<super::native_menu_places::MenuSlotPlaces>,

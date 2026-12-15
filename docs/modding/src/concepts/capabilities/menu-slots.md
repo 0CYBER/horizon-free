@@ -341,6 +341,30 @@ position.
 
 A vanilla menu and a menu no mod backed never take this path: their slots keep the backing they had.
 
+## A player's ender chest without a block
+
+Use `player.open_ender_chest(host)` on the server to open the player's real 27 ender slots.
+A stock client shows the normal ender chest. Nothing is copied into the item and the call
+doesn't consume it. In an item hook, the window opens at the end of the player's turn, after
+the use has updated the inventory. Moving away doesn't close it. The usual menu hooks have
+no block position; there is no lid or block `ender_chest_opened` event.
+
+```rust,ignore
+fn use_item(&self, host: HostSide<'_>, event: &mut UseItemEvent<'_>) -> Option<InteractionResult> {
+    let HostSide::Server(host) = host else { return Some(InteractionResult::Consume) };
+    let player = host.player(event.player)?;
+    Some(if player.open_ender_chest(host) {
+        InteractionResult::SuccessServer
+    } else {
+        InteractionResult::Fail
+    })
+}
+```
+
+A `container_opened` veto or an unavailable player returns `false` without closing the old
+menu. Use a live player in the current level, not a fake player or an outer player displaced
+by a nested turn.
+
 ## A workstation with no block
 
 An item that carries a crafting table or an anvil ("workbench on a stick") opens the vanilla workstation menu with

@@ -1,0 +1,5 @@
+# Blockless menus opened during item use, with the server's first contents packet.
+horizon-client game::native_menus::tests::portable_ender_chest_uses_the_item_users_live_slots lib daily resources
+horizon-client game::native_menus::tests::the_first_mod_menu_packet_uses_the_openers_turn lib daily resources
+horizon-client game::native_menus::tests::portable_ender_chest_refusals_leave_the_previous_window_alone lib daily resources
+horizon-client game::native_menus::tests::portable_ender_chest_checks_health_before_and_after_the_open_hook lib daily resources
