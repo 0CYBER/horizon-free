@@ -1,0 +1,3 @@
+ids = ["method:prelude::ScreensClientHost::reload_overlay_visible"]
+why = "Lets client mods adapting to window state check whether the resource reload overlay is currently showing, on native and WebAssembly alike."
+migrate = "Additive. No existing mods or hosts are affected."

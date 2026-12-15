@@ -189,6 +189,16 @@ pub trait ScreensClientHost {
     #[access(ClientSetup)]
     fn window_focused(&self) -> bool;
     /// Side: client.
+    /// Whether the resource reload overlay is currently showing: true from a
+    /// resource pack reload's start (the player's own selection or a server's
+    /// packs) until the overlay is gone (`Minecraft.getOverlay() != null` for a
+    /// `LoadingOverlay`). While the overlay covers the window, the world is not
+    /// rendered behind it. Other overlays (the preview overlay and the startup
+    /// overlay) are not a resource reload, so this returns `false` while they
+    /// show.
+    #[access(ClientSetup)]
+    fn reload_overlay_visible(&self) -> bool;
+    /// Side: client.
     /// The visible screen's identifier, as used by its render and input hooks.
     #[access(ClientSetup)]
     fn observed_screen_id(&self) -> Option<ScreenId>;

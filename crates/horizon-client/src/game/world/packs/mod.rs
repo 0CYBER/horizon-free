@@ -427,6 +427,10 @@ impl Game<'_> {
         self.pack_reload = Some(PackReload::spawn(kind, stage)?);
         Ok(())
     }
+    /// Whether the resource reload overlay (`LoadingOverlay`) is currently showing.
+    pub(in crate::game) fn reload_overlay_visible(&self) -> bool {
+        self.pack_reload.is_some()
+    }
     /// `LoadingOverlay.tick` once the reload is done: the staged pack is
     /// applied on the render thread, and its outcome goes to whoever asked
     /// (`reloadResourcePacks`' callback, or `PackReloadConfig.Callbacks`).
@@ -1248,5 +1252,63 @@ mod tests {
         assert!(reload_waits(true, false));
         assert!(reload_waits(false, true));
         assert!(reload_waits(true, true));
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_reads_whether_the_reload_overlay_is_up() {
+        use mod_api::prelude::ScreensClientHost;
+
+        super::super::native_entity_refs::tests::with_client_game(|game| {
+            assert!(!ScreensClientHost::reload_overlay_visible(game));
+
+            let (release, blocked) = mpsc::channel::<()>();
+            let hold = Duration::from_secs(3600);
+            game.pack_reload = Some(
+                PackReload::spawn_holding(ReloadKind::Selection, hold, move |_| {
+                    blocked.recv().unwrap();
+                    Err("staged".into())
+                })
+                .unwrap(),
+            );
+            assert!(
+                ScreensClientHost::reload_overlay_visible(game),
+                "true while a reload stages"
+            );
+
+            // Release the worker and wait for it to finish; the overlay hold still keeps it up.
+            release.send(()).unwrap();
+            for _ in 0..500 {
+                if game
+                    .pack_reload
+                    .as_ref()
+                    .and_then(|r| r.handle.as_ref())
+                    .is_some_and(|h| h.is_finished())
+                {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(
+                game.pack_reload
+                    .as_ref()
+                    .and_then(|r| r.handle.as_ref())
+                    .is_some_and(|h| h.is_finished()),
+                "staging finished within the poll loop"
+            );
+            game.drive_pack_reload();
+            assert!(
+                ScreensClientHost::reload_overlay_visible(game),
+                "true while the overlay hold is still up after staging"
+            );
+
+            // Once the hold has passed and drive_pack_reload clears the overlay, it is gone.
+            game.pack_reload.as_mut().unwrap().hold = Duration::ZERO;
+            game.drive_pack_reload();
+            assert!(
+                !ScreensClientHost::reload_overlay_visible(game),
+                "false once the overlay is gone"
+            );
+        });
     }
 }
