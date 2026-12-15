@@ -29,6 +29,16 @@ impl BiomeZoom {
     /// XY states) instead of eight times, and the six-step tail is evaluated for
     /// all eight corners. Since `next(m, salt + offset) == next(m, salt) +
     /// offset`, each coordinate is folded into its step with one addition.
+    ///
+    /// Distances are compared as integers: with fraction code
+    /// `c = (block - 2) & 3` and fiddle index `k = (mixed >> 24) & 1023`, an
+    /// axis difference is `(2560*c - 10240*offset + 9*(k - 512)) / 10240`, so
+    /// the squared numerators sum to the f64 distance times `10240^2`.
+    /// Unequal integer sums differ by at least `1/10240^2` in the distance,
+    /// far above the f64 rounding error of a few ulps at these magnitudes,
+    /// so their order is the f64 order; corners tied on the integer minimum
+    /// (rare) fall back to the f64 evaluation below, preserving vanilla's
+    /// rounding-based tie break exactly.
     pub fn quart_at_block(self, block: BlockPos) -> [i32; 3] {
         let shifted = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2));
         let base = shifted.map(|v| v >> 2);
@@ -85,21 +95,60 @@ impl BiomeZoom {
             })
         });
         let mut selected = base;
-        let mut best = f64::INFINITY;
+        let mut best = i64::MAX;
+        let mut tied = false;
         for x in 0..2 {
             for y in 0..2 {
                 for z in 0..2 {
-                    let dx = fractions[0] - x as f64 + fiddle(m5[x][y][z]);
-                    let dy = fractions[1] - y as f64 + fiddle(m6[x][y][z]);
-                    let dz = fractions[2] - z as f64 + fiddle(m7[x][y][z]);
-                    let distance = dz * dz + dy * dy + dx * dx;
-                    if best > distance {
+                    let nx = i64::from(shifted[0] & 3) * 2560 - x as i64 * 10240
+                        + 9 * (((m5[x][y][z] >> 24) & 1023) - 512);
+                    let ny = i64::from(shifted[1] & 3) * 2560 - y as i64 * 10240
+                        + 9 * (((m6[x][y][z] >> 24) & 1023) - 512);
+                    let nz = i64::from(shifted[2] & 3) * 2560 - z as i64 * 10240
+                        + 9 * (((m7[x][y][z] >> 24) & 1023) - 512);
+                    let distance = nz * nz + ny * ny + nx * nx;
+                    if distance < best {
                         best = distance;
+                        tied = false;
                         selected = [
                             base[0].wrapping_add(x as i32),
                             base[1].wrapping_add(y as i32),
                             base[2].wrapping_add(z as i32),
                         ];
+                    } else if distance == best {
+                        tied = true;
+                    }
+                }
+            }
+        }
+        if tied {
+            // Exact integer tie at the minimum: vanilla's f64 rounding
+            // picks among these corners, so evaluate them as it does.
+            let mut best_f64 = f64::INFINITY;
+            for x in 0..2 {
+                for y in 0..2 {
+                    for z in 0..2 {
+                        // The integer sums, recomputed on this rare path.
+                        let nx = i64::from(shifted[0] & 3) * 2560 - x as i64 * 10240
+                            + 9 * (((m5[x][y][z] >> 24) & 1023) - 512);
+                        let ny = i64::from(shifted[1] & 3) * 2560 - y as i64 * 10240
+                            + 9 * (((m6[x][y][z] >> 24) & 1023) - 512);
+                        let nz = i64::from(shifted[2] & 3) * 2560 - z as i64 * 10240
+                            + 9 * (((m7[x][y][z] >> 24) & 1023) - 512);
+                        if nz * nz + ny * ny + nx * nx == best {
+                            let dx = fractions[0] - x as f64 + fiddle(m5[x][y][z]);
+                            let dy = fractions[1] - y as f64 + fiddle(m6[x][y][z]);
+                            let dz = fractions[2] - z as f64 + fiddle(m7[x][y][z]);
+                            let distance = dz * dz + dy * dy + dx * dx;
+                            if best_f64 > distance {
+                                best_f64 = distance;
+                                selected = [
+                                    base[0].wrapping_add(x as i32),
+                                    base[1].wrapping_add(y as i32),
+                                    base[2].wrapping_add(z as i32),
+                                ];
+                            }
+                        }
                     }
                 }
             }
