@@ -1,0 +1,3 @@
+# A player's OnGround in /data get, nbt= selectors and the save is the live flag.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::player_save_projection_tests::player_on_ground_is_saved_live lib daily resources

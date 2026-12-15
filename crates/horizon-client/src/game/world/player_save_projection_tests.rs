@@ -291,3 +291,23 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
         );
     });
 }
+
+/// Entity.saveWithoutId: `putBoolean("OnGround", onGround())` writes the live flag, so a player
+/// standing reads 1b in `/data get` and in its save, and 0b in the air, whatever the world was
+/// loaded with (it used to keep the loaded value for good).
+#[test]
+#[ignore = "daily"]
+fn player_on_ground_is_saved_live() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 200.0, 8.5)).unwrap());
+        game.level.on_ground = false;
+        game.player.as_mut().unwrap().ground.on_ground = true;
+        assert_eq!(game.player_nbt().unwrap().get("OnGround"), Some(&Tag::Byte(1)));
+        assert_eq!(game.level.player_tag().get("OnGround"), Some(&Tag::Byte(1)));
+        game.player.as_mut().unwrap().ground.on_ground = false;
+        assert_eq!(game.player_nbt().unwrap().get("OnGround"), Some(&Tag::Byte(0)));
+    });
+}

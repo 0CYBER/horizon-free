@@ -8642,6 +8642,9 @@ impl Game<'_> {
                 map.insert("attributes".into(), p.saved_attributes());
             }
             level.fall_distance = p.fall_distance;
+            // Entity.saveWithoutId: `putBoolean("OnGround", onGround())`, the live flag (a
+            // server sets it from every move packet), not the value the world was loaded with.
+            level.on_ground = p.ground.on_ground;
             // LivingEntity.addAdditionalSaveData: `putBoolean("FallFlying",
             // isFallFlying())` reads the live glide flag, so `/data get`
             // and `nbt=` selectors see a gliding player as 1b.
