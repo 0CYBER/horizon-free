@@ -314,6 +314,9 @@ fn drowned_throw(m: &mut Mob, who: Who, _power: f32, cx: &mut Cx) {
     if let Some(a) = p.arrow.as_mut() {
         a.set_item(&trident);
     }
+    // ThrownTrident's AbstractArrow constructor: the trident stack's
+    // CAN_BREAK component becomes the break predicate.
+    p.apply_can_break_from_stack(&trident);
     p.shoot_own(
         [xd, yd + dist * f64::from(0.2_f32), zd],
         1.6,

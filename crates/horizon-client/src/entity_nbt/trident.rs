@@ -19,6 +19,8 @@ pub struct TridentSave<'a> {
     pub pickup: Pickup,
     pub left_owner: bool,
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`: written only when set.
+    pub can_break: Option<&'a Tag>,
     pub owner: Option<[i32; 4]>,
     pub no_gravity: bool,
     /// `Entity.onGround`: a trident moves by `setPos`, so it keeps the loaded one.
@@ -50,6 +52,11 @@ pub fn trident_to_nbt(t: &TridentSave, uuid: [i32; 4], raw: Option<&Tag>) -> Tag
     if let Tag::Compound(map) = &mut tag {
         map.remove(&"LeftOwner".into());
         map.remove(&"Owner".into());
+        // `Projectile.addAdditionalSaveData`: can_break only when set.
+        map.remove(&"can_break".into());
+    }
+    if let Some(predicate) = t.can_break {
+        put(&mut tag, "can_break", predicate.clone());
     }
     if t.left_owner {
         put(&mut tag, "LeftOwner", Tag::Byte(1));
@@ -97,6 +104,8 @@ pub struct TridentNbt {
     pub pickup: Pickup,
     pub left_owner: bool,
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`, saved as the top-level `can_break` key.
+    pub can_break: Option<Tag>,
     pub owner: Option<[i32; 4]>,
     pub no_gravity: bool,
     pub on_ground: bool,
@@ -125,6 +134,10 @@ pub fn trident_from_nbt(tag: &Tag) -> Option<TridentNbt> {
         pickup: Pickup::from_byte(number(tag.get("pickup")).unwrap_or(0)),
         left_owner: flag(tag, "LeftOwner"),
         has_been_shot: flag(tag, "HasBeenShot"),
+        // `Projectile.readAdditionalSaveData`'s can_break.
+        can_break: tag
+            .get("can_break")
+            .and_then(crate::projectiles::can_break_predicate),
         owner: owner_uuid(tag),
         no_gravity: flag(tag, "NoGravity"),
         on_ground: flag(tag, "OnGround"),

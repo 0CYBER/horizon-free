@@ -299,6 +299,12 @@ impl Game<'_> {
             Some([start.x, start.y, start.z]),
             &mut self.world.random,
         );
+        // ThrownTrident's AbstractArrow constructor: the thrown stack's
+        // CAN_BREAK component becomes the break predicate.
+        let can_break = thrown
+            .data()
+            .and_then(|d| d.other("minecraft:can_break"))
+            .and_then(horizon_client::projectiles::can_break_predicate);
         self.tridents.push(ThrownTrident {
             attachment_lifetime: Default::default(),
             join: Default::default(),
@@ -326,6 +332,7 @@ impl Game<'_> {
             },
             left_owner: false,
             has_been_shot: false,
+            can_break,
             owner_uuid: Some(owner_uuid),
             no_gravity: false,
             on_ground: false,
@@ -377,6 +384,12 @@ impl Game<'_> {
             Some([at.x, at.y, at.z]),
             &mut self.world.random,
         );
+        // ThrownTrident's AbstractArrow constructor: the stack's CAN_BREAK
+        // component becomes the break predicate.
+        t.can_break = one
+            .data()
+            .and_then(|d| d.other("minecraft:can_break"))
+            .and_then(horizon_client::projectiles::can_break_predicate);
         t.stack = one;
         t.pickup = Pickup::Allowed;
         let mut shot = horizon_client::projectiles::Projectile::new(

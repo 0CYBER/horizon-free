@@ -40,6 +40,9 @@ pub struct ThrownTrident {
     pub pickup: Pickup,
     pub left_owner: bool,
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`: the decoded adventure-mode break predicate,
+    /// taken from the thrown stack's `can_break` component at spawn.
+    pub can_break: Option<horizon_core::nbt::Tag>,
     pub owner_uuid: Option<[i32; 4]>,
     /// `Entity.isNoGravity`: `AbstractArrow.applyGravity` then skips the pull.
     pub no_gravity: bool,
@@ -113,6 +116,7 @@ impl ThrownTrident {
         self.pickup = n.pickup;
         self.left_owner = n.left_owner;
         self.has_been_shot = n.has_been_shot;
+        self.can_break = n.can_break;
         self.owner_uuid = n.owner;
         self.guest = None;
         self.no_gravity = n.no_gravity;
@@ -142,6 +146,7 @@ impl ThrownTrident {
                 pickup: self.pickup,
                 left_owner: self.left_owner,
                 has_been_shot: self.has_been_shot,
+                can_break: self.can_break.as_ref(),
                 owner: self.owner_uuid,
                 no_gravity: self.no_gravity,
                 on_ground: self.on_ground,
@@ -191,6 +196,7 @@ impl ThrownTrident {
             pickup: Pickup::Disallowed,
             left_owner: false,
             has_been_shot: false,
+            can_break: None,
             owner_uuid: None,
             no_gravity: false,
             on_ground: false,

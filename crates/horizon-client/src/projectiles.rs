@@ -376,6 +376,11 @@ pub struct Projectile {
     pub left_owner: bool,
     /// Non-arrow Projectile.hasBeenShot, independent of entity age.
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`: the decoded adventure-mode break predicate
+    /// (`AdventureModePredicate`), independent of any item stack the
+    /// projectile carries; saved as the top-level `can_break` key. None
+    /// until a spawn-from-item application or a load sets it.
+    pub can_break: Option<horizon_core::nbt::Tag>,
     shoot_event: Option<Vec3>,
     /// This tick's fire hurt destroyed the projectile (`ShulkerBullet.hurtServer`
     /// discards a bullet for any damage, the on-fire tick included): the caller
@@ -448,6 +453,21 @@ pub fn new_own_random() -> (horizon_core::random::EntityRandom, [i32; 4]) {
     let mut random = horizon_core::random::EntityRandom::own(crate::random_source::entity());
     let uuid = crate::save::insecure_uuid(&mut random);
     (random, uuid)
+}
+/// `AdventureModePredicate.CODEC`'s admitted saved/component form: one
+/// block predicate compound, or a nonempty list of them. Anything else
+/// (a scalar, an empty list) decodes to no predicate.
+pub fn can_break_predicate(tag: &horizon_core::nbt::Tag) -> Option<horizon_core::nbt::Tag> {
+    use horizon_core::nbt::Tag;
+    match tag {
+        Tag::Compound(_) => Some(tag.clone()),
+        Tag::List(list)
+            if !list.is_empty() && list.iter().all(|p| matches!(p, Tag::Compound(_))) =>
+        {
+            Some(tag.clone())
+        }
+        _ => None,
+    }
 }
 /// `ThrownEnderpearl.isAllowedToTeleportOwner(owner, level)` for an owner in
 /// the pearl's own dimension: vanilla reaches
@@ -815,6 +835,7 @@ impl Projectile {
             stuck_speed: Vec3::ZERO,
             left_owner: false,
             has_been_shot: false,
+            can_break: None,
             shoot_event: None,
             fire_destroyed: false,
             lava_destroyed: false,
@@ -1407,6 +1428,18 @@ impl Projectile {
                 .clone()
                 .unwrap_or_else(|| crate::items::ItemStack::new(default, 1)),
         )
+    }
+    /// `Entity.applyComponentsFromItemStack`'s `Projectile` slice
+    /// (`applyImplicitComponentIfPresent(CAN_BREAK)`): an arrow-family
+    /// projectile made from an item stack takes the stack's `can_break`
+    /// component as its break predicate. `AbstractArrow`'s pickup
+    /// constructor calls it on the ammo stack; the throwable and fireball
+    /// constructors do not, so only arrow-family spawns call this.
+    pub fn apply_can_break_from_stack(&mut self, stack: &crate::items::ItemStack) {
+        self.can_break = stack
+            .data()
+            .and_then(|d| d.other("minecraft:can_break"))
+            .and_then(can_break_predicate);
     }
     /// `ThrowableItemProjectile.setItem`: one of the stack, which the save
     /// writes back as `Item`.
@@ -2368,6 +2401,54 @@ mod tests {
             egg_chicken_variant(&blue),
             variant_index(Species::Chicken, "temperate")
         );
+    }
+
+    /// `AbstractArrow`'s pickup constructor applies the ammo stack's
+    /// `CAN_BREAK` component as the arrow's break predicate
+    /// (`Projectile.applyImplicitComponent`); a stack without one, or
+    /// with a value the predicate codec cannot read, leaves none. The
+    /// drawn (intangible-marked) copy keeps the component, as vanilla
+    /// applies components before removing `INTANGIBLE_PROJECTILE`.
+    #[test]
+    fn an_arrow_spawned_from_a_stack_takes_its_can_break_component() {
+        use horizon_core::nbt::Tag;
+        let ammo_with = |predicate: Tag| {
+            let mut stack = crate::items::ItemStack::new("minecraft:arrow", 1);
+            stack
+                .data_mut()
+                .set_other("minecraft:can_break", Some(predicate));
+            stack
+        };
+        let arrow = |stack: &crate::items::ItemStack| {
+            let mut p = Projectile::new(
+                ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                },
+                Vec3::ZERO,
+                None,
+            );
+            p.apply_can_break_from_stack(stack);
+            p.can_break.clone()
+        };
+        let single = Tag::compound([("blocks", Tag::String("minecraft:chorus_flower".into()))]);
+        assert_eq!(arrow(&ammo_with(single.clone())), Some(single.clone()));
+        assert_eq!(
+            arrow(&crate::arrows::drawn_ammo(&ammo_with(single.clone()), true)),
+            Some(single)
+        );
+        let list = Tag::List(vec![Tag::compound([(
+            "blocks",
+            Tag::String("minecraft:stone".into()),
+        )])]);
+        assert_eq!(arrow(&ammo_with(list.clone())), Some(list));
+        assert_eq!(
+            arrow(&crate::items::ItemStack::new("minecraft:arrow", 1)),
+            None
+        );
+        assert_eq!(arrow(&ammo_with(Tag::Int(3))), None);
+        assert_eq!(arrow(&ammo_with(Tag::List(vec![]))), None);
     }
 
     struct Empty(Vec<(Who, Aabb)>);

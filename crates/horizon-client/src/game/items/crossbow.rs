@@ -188,14 +188,21 @@ impl Game<'_> {
     /// `AbstractSkeleton.performRangedAttack`'s `getProjectile`: the arrow
     /// `mob` shot becomes the replaced ammunition's (`ProjectileUtil.getMobArrow`).
     pub(super) fn mob_bow_ammo(&mut self, mob: u32, weapon: &ItemStack, arrow: &mut Projectile) {
-        if !mod_api::__private::listened(mod_api::HookId::LivingGetProjectile) {
-            return;
-        }
         let Some(shooter) = self.mobs.iter().find(|m| m.id == mob) else {
             return;
         };
         let kind = shooter.kind.id.clone();
         let vanilla = Self::mob_vanilla_ammo(&shooter.extra, weapon, world_items!(self));
+        // `ProjectileUtil.getMobArrow` builds the arrow from the held stack
+        // (`AbstractArrow`'s pickup constructor), so the vanilla ammo's
+        // CAN_BREAK component is the shot's predicate even when no mod
+        // replaces the ammunition. Only the predicate is adopted here:
+        // the synthetic mob arrow's item and species effects keep their
+        // existing handling, and a replacement below overwrites this.
+        arrow.apply_can_break_from_stack(&vanilla);
+        if !mod_api::__private::listened(mod_api::HookId::LivingGetProjectile) {
+            return;
+        }
         let mut projectile = Some(vanilla.clone());
         self.native_living_get_projectile(None, "", Some(mob), &kind, weapon, &mut projectile);
         let Some(ammo) =
@@ -238,6 +245,9 @@ impl Game<'_> {
         if let Some(a) = arrow.arrow.as_mut() {
             a.set_item(&horizon_client::arrows::drawn_ammo(ammo, false));
         }
+        // AbstractArrow's pickup constructor: the ammo's CAN_BREAK
+        // component becomes the arrow's break predicate.
+        arrow.apply_can_break_from_stack(ammo);
     }
     /// `CrossbowItem.onUseTick`'s `getProjectile` for a mob that finished
     /// charging `weapon` (pillagers and piglins: `Monster.getProjectile`). The
@@ -470,6 +480,9 @@ impl Game<'_> {
                     a.crossbow_hit_sound = true;
                     a.pierce = pierce;
                 }
+                // AbstractArrow's pickup constructor: the ammo's CAN_BREAK
+                // component becomes the arrow's break predicate.
+                arrow.apply_can_break_from_stack(ammo);
                 // Flame: `spawn_projectile` runs EnchantmentHelper.onProjectileSpawned
                 // for the weapon the arrow was fired from.
                 arrow.shoot_own(dir.to_array(), power, 1.0);

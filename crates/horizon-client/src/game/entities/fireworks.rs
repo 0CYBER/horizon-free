@@ -187,6 +187,7 @@ impl Game<'_> {
             on_ground: false,
             horizontal_collision: false,
             has_been_shot: false,
+            can_break: None,
             silent: false,
             fall_distance: 0.0,
             stuck: Vec3::ZERO,

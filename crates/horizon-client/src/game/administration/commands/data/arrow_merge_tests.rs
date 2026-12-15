@@ -271,3 +271,51 @@ fn a_merged_compound_leaves_a_non_arrow_projectile_on_the_partial_read() {
         assert!(p.no_gravity);
     });
 }
+
+/// `Projectile.readAdditionalSaveData` runs for every kind on `/data`
+/// edits, not just arrows: merging a `can_break` into a snowball adopts
+/// it as the live projectile's predicate (the save writes only that
+/// field, never a stale raw key), and removing the key clears it.
+#[test]
+#[ignore = "daily"]
+fn a_data_edit_adopts_can_break_on_a_non_arrow_projectile() {
+    with_command_game("projectile-data-can-break", |game| {
+        assert!(game.run_command(
+            "summon minecraft:snowball 4.5 200 4.5 {UUID:[I;4660,0,0,5],Motion:[0d,0d,0d]}"
+        ));
+        let uuid = "00001234-0000-0000-0000-000000000005";
+        let Some(Target::Projectile(id)) = game.target_with_uuid([4660, 0, 0, 5]) else {
+            panic!("the summoned snowball is a projectile");
+        };
+        let live = |game: &Game<'_>| {
+            game.creatures
+                .projectiles
+                .iter()
+                .find(|p| p.id == id)
+                .expect("the snowball is live")
+                .clone()
+        };
+        assert_eq!(live(game).can_break, None);
+        let predicate =
+            horizon_core::nbt::parse_snbt("{blocks:\"minecraft:chorus_flower\"}").unwrap().0;
+        assert!(game.run_command(&format!(
+            "data merge entity {uuid} {{can_break:{{blocks:\"minecraft:chorus_flower\"}}}}"
+        )));
+        assert_eq!(live(game).can_break, Some(predicate.clone()));
+        // The next save/query writes the adopted predicate, not a stale key.
+        let saved = game.command_target_nbt(Target::Projectile(id)).unwrap();
+        assert_eq!(saved.get("can_break"), Some(&predicate));
+        // `data modify ... set value` adopts it the same way.
+        assert!(game.run_command(&format!(
+            "data modify entity {uuid} can_break set value {{blocks:\"minecraft:stone\"}}"
+        )));
+        let stone = horizon_core::nbt::parse_snbt("{blocks:\"minecraft:stone\"}").unwrap().0;
+        assert_eq!(live(game).can_break, Some(stone));
+        // Removing the key clears the predicate (`orElse(null)`), and the
+        // save no longer writes one back.
+        assert!(game.run_command(&format!("data remove entity {uuid} can_break")));
+        assert_eq!(live(game).can_break, None);
+        let saved = game.command_target_nbt(Target::Projectile(id)).unwrap();
+        assert!(saved.get("can_break").is_none());
+    });
+}

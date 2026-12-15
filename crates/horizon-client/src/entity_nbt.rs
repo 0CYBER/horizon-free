@@ -3310,7 +3310,7 @@ pub fn arrow_to_nbt(
     }
     // `Projectile.addAdditionalSaveData`: the actual decoded predicate,
     // never a stale source compound or the pickup item's component patch.
-    if let Some(predicate) = &a.can_break {
+    if let Some(predicate) = &p.can_break {
         put(&mut tag, "can_break", predicate.clone());
     }
     if p.left_owner {
@@ -3372,16 +3372,9 @@ pub fn arrow_from_nbt(
     a.has_been_shot = flag(tag, "HasBeenShot");
     // `Projectile.readAdditionalSaveData`: one block predicate or a nonempty
     // list. Unsupported conjuncts remain saved, but cannot grant permission.
-    a.can_break = tag
+    p.can_break = tag
         .get("can_break")
-        .filter(|predicate| match predicate {
-            Tag::Compound(_) => true,
-            Tag::List(list) => {
-                !list.is_empty() && list.iter().all(|p| matches!(p, Tag::Compound(_)))
-            }
-            _ => false,
-        })
-        .cloned();
+        .and_then(crate::projectiles::can_break_predicate);
     a.spectral = spectral;
     // `SpectralArrow.readAdditionalSaveData`: absent Duration defaults to 200.
     if spectral {
@@ -3445,11 +3438,14 @@ pub fn fireball_to_nbt(
     Some(tag)
 }
 
-/// `Projectile.addAdditionalSaveData`: Owner, LeftOwner only when set, and
-/// the explicit HasBeenShot flag.
+/// `Projectile.addAdditionalSaveData`: Owner, LeftOwner only when set, the
+/// explicit HasBeenShot flag, and the can_break predicate when one is set.
 fn put_projectile(tag: &mut Tag, p: &Projectile, owner: Option<[i32; 4]>) {
     if let Tag::Compound(map) = tag {
         map.remove(&"LeftOwner".into());
+        // The predicate is written from the live field only, never kept
+        // from the compound it was loaded out of.
+        map.remove(&"can_break".into());
     }
     if p.left_owner {
         put(tag, "LeftOwner", Tag::Byte(1));
@@ -3459,6 +3455,9 @@ fn put_projectile(tag: &mut Tag, p: &Projectile, owner: Option<[i32; 4]>) {
         put(tag, "NoGravity", Tag::Byte(1));
     }
     put(tag, "HasBeenShot", Tag::Byte(i8::from(p.has_been_shot)));
+    if let Some(predicate) = &p.can_break {
+        put(tag, "can_break", predicate.clone());
+    }
     if let Some(owner) = owner {
         put(tag, "Owner", Tag::IntArray(owner.to_vec()));
     }
@@ -3588,6 +3587,10 @@ pub fn throwable_from_nbt(tag: &Tag, player: Option<[i32; 4]>) -> Option<Project
     [p.yaw, p.pitch] = rotation(tag);
     p.left_owner = flag(tag, "LeftOwner");
     p.has_been_shot = flag(tag, "HasBeenShot");
+    // `Projectile.readAdditionalSaveData`'s can_break.
+    p.can_break = tag
+        .get("can_break")
+        .and_then(crate::projectiles::can_break_predicate);
     p.owner_uuid = owner;
     p.no_gravity = flag(tag, "NoGravity");
     load_projectile_entity_fields(&mut p, tag);
@@ -3643,6 +3646,10 @@ pub fn spit_or_bullet_from_nbt(
     p.velocity = motion(tag);
     [p.yaw, p.pitch] = rotation(tag);
     p.owner_uuid = owner;
+    // `Projectile.readAdditionalSaveData`'s can_break.
+    p.can_break = tag
+        .get("can_break")
+        .and_then(crate::projectiles::can_break_predicate);
     projectile_fields::load_projectile_flags_and_entity_fields(&mut p, tag);
     p.on_ground = flag(tag, "OnGround");
     Some(p)
@@ -3737,6 +3744,10 @@ pub fn fireball_from_nbt(tag: &Tag, player: Option<[i32; 4]>) -> Option<Projecti
     [p.yaw, p.pitch] = rotation(tag);
     p.left_owner = flag(tag, "LeftOwner");
     p.has_been_shot = flag(tag, "HasBeenShot");
+    // `Projectile.readAdditionalSaveData`'s can_break.
+    p.can_break = tag
+        .get("can_break")
+        .and_then(crate::projectiles::can_break_predicate);
     p.owner_uuid = owner;
     p.no_gravity = flag(tag, "NoGravity");
     if projectile_fields::keeps_entity_fields(&p) {
@@ -3771,6 +3782,8 @@ pub struct RocketNbt {
     pub rotation: [f32; 2],
     /// `Projectile.hasBeenShot`: false until its first tick posts `projectile_shoot`.
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`, saved as the top-level `can_break` key.
+    pub can_break: Option<Tag>,
     /// `Entity.isSilent`: no launch sound.
     pub silent: bool,
     /// `Entity.load`'s `Fire` (remaining fire ticks).
@@ -3793,6 +3806,10 @@ pub fn firework_rocket_from_nbt(tag: &Tag, player: Option<[i32; 4]>) -> Option<R
         on_ground: flag(tag, "OnGround"),
         rotation: rotation(tag),
         has_been_shot: flag(tag, "HasBeenShot"),
+        // `Projectile.readAdditionalSaveData`'s can_break.
+        can_break: tag
+            .get("can_break")
+            .and_then(crate::projectiles::can_break_predicate),
         silent: flag(tag, "Silent"),
         fire_ticks: number(tag.get("Fire")).unwrap_or(0) as i16 as i32,
         fall_distance: float(tag.get("fall_distance")).unwrap_or(0.0),
@@ -3814,6 +3831,8 @@ pub struct RocketSave<'a> {
     /// `Entity.onGround`, from the rocket's last `Entity.move`.
     pub on_ground: bool,
     pub has_been_shot: bool,
+    /// `Projectile.canBreak`: written only when set.
+    pub can_break: Option<&'a Tag>,
     /// `Entity.remainingFireTicks`, the saved `Fire`.
     pub fire_ticks: i32,
     /// `Entity.fallDistance`.
@@ -3842,6 +3861,14 @@ pub fn firework_rocket_to_nbt(r: &RocketSave, uuid: [i32; 4], raw: Option<&Tag>)
     }
     if r.left_owner {
         put(&mut tag, "LeftOwner", Tag::Byte(1));
+    }
+    // `Projectile.addAdditionalSaveData`: can_break only when set, never a
+    // stale key from the loaded compound.
+    if let Tag::Compound(map) = &mut tag {
+        map.remove(&"can_break".into());
+    }
+    if let Some(predicate) = r.can_break {
+        put(&mut tag, "can_break", predicate.clone());
     }
     if let Some(owner) = r.owner {
         put(&mut tag, "Owner", Tag::IntArray(owner.to_vec()));

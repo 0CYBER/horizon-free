@@ -451,6 +451,7 @@ horizon-client game::creatures::loaded_arrow_shot_tests::loaded_arrow_first_tick
 horizon-client game::creatures::loaded_arrow_shot_tests::mob_launch_uses_only_the_first_tick_event lib daily resources
 horizon-client game::creatures::loaded_arrow_shot_tests::rocket_and_mob_trident_post_only_on_their_first_tick lib daily resources
 horizon-client game::creatures::loaded_mob_arrow_permission_tests::loaded_mob_arrow_predicate_survives_model_and_controls_actual_block_hit lib daily resources
+horizon-client game::creatures::loaded_mob_arrow_permission_tests::loaded_mob_snowball_predicate_controls_actual_block_hit lib daily resources
 horizon-client game::creatures::local_sound_event_tests::local_mob_events_play_without_entering_the_shared_capture lib daily resources
 horizon-client game::creatures::mob_dispatch_panic_tests::mob_despawn_listener_panic_preserves_owned_rows_and_lent_random lib daily resources
 horizon-client game::creatures::mob_griefing_tests::a_mod_denies_one_entity_griefing lib daily resources

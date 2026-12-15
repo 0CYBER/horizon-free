@@ -1440,6 +1440,12 @@ impl Game<'_> {
                 shot.set_thrown_stack(&one);
                 // ArrowItem/SpectralArrowItem.asProjectile: dispensed arrows
                 // may be picked up.
+                if shot.arrow.is_some() {
+                    // AbstractArrow's pickup constructor: the dispensed
+                    // stack's CAN_BREAK component becomes the predicate.
+                    // Thrown items and fireballs take none at spawn.
+                    shot.apply_can_break_from_stack(&one);
+                }
                 if let Some(a) = shot.arrow.as_mut() {
                     a.set_item(&one);
                     a.pickup = horizon_client::arrows::Pickup::Allowed;

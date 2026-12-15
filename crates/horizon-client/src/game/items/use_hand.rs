@@ -940,15 +940,17 @@ impl Game<'_> {
             // using the ammo, so the arrow is CREATIVE_ONLY, and only the first
             // of a volley is the player's to take; else setOwner(player) lets
             // it be picked up.
+            let drawn =
+                horizon_client::arrows::drawn_ammo(&ammo, self.creative || infinity || index > 0);
             if let Some(a) = arrow.arrow.as_mut() {
-                a.set_item(&horizon_client::arrows::drawn_ammo(
-                    &ammo,
-                    self.creative || infinity || index > 0,
-                ));
+                a.set_item(&drawn);
                 a.set_owner(Some(horizon_client::mobs::Who::Player));
                 a.fired_from_weapon = weapon.clone();
                 a.pierce = pierce;
             }
+            // AbstractArrow's pickup constructor: the ammo's CAN_BREAK
+            // component becomes the arrow's break predicate.
+            arrow.apply_can_break_from_stack(&drawn);
             // Flame: the arrow is spawned burning (EnchantmentHelper.onProjectileSpawned).
 
             // BowItem.shootProjectile: shootFromRotation(power * 3, inaccuracy 1).
