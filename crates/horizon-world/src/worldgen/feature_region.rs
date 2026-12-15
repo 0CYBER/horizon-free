@@ -67,6 +67,7 @@ pub struct TerrainRegion<'r, B: TerrainBlockStates> {
     next_tick_order: i64,
     block_queries: Option<RegionBlockQueries>,
     world_seed: Option<i64>,
+    dimension: Option<String>,
     /// `schedule_block_tick`'s recent states and their blocks' default states
     /// (the registry resolves those by name).
     tick_defaults: Vec<(BlockStateId, BlockStateId)>,
@@ -173,6 +174,7 @@ impl<'r, B: TerrainBlockStates> TerrainRegion<'r, B> {
             next_tick_order: 0,
             block_queries: None,
             world_seed: None,
+            dimension: None,
             tick_defaults: Vec::new(),
             min_y,
             height,
@@ -203,6 +205,11 @@ impl<'r, B: TerrainBlockStates> TerrainRegion<'r, B> {
     /// Supply the world seed (WorldGenLevel.getSeed) for seed-derived features.
     pub fn with_world_seed(mut self, seed: i64) -> Self {
         self.world_seed = Some(seed);
+        self
+    }
+    /// Supply the dimension id (`minecraft:overworld`) for features that query it.
+    pub fn with_dimension(mut self, dimension: impl Into<String>) -> Self {
+        self.dimension = Some(dimension.into());
         self
     }
     /// Supply the owning world's current time and region-local next tick order.
@@ -424,6 +431,11 @@ impl<B: TerrainBlockStates> PlacementContext for TerrainRegion<'_, B> {
     }
     fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
         self.world_seed.ok_or(PlacementQueryError::Unavailable)
+    }
+    fn dimension(&mut self) -> Result<&str, PlacementQueryError> {
+        self.dimension
+            .as_deref()
+            .ok_or(PlacementQueryError::Unavailable)
     }
 
     fn mark_postprocessing(&mut self, [x, y, z]: [i32; 3]) -> Result<(), PlacementQueryError> {
@@ -657,6 +669,9 @@ where
     }
     fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
         self.region.world_seed()
+    }
+    fn dimension(&mut self) -> Result<&str, PlacementQueryError> {
+        self.region.dimension()
     }
 
     fn mark_postprocessing(&mut self, position: [i32; 3]) -> Result<(), PlacementQueryError> {

@@ -404,6 +404,7 @@ impl Decoration {
         &self,
         data: &Arc<GeneratorData>,
         seed: i64,
+        dimension: Option<&str>,
         generation: WorldGenerationContext,
         worker: &mut WorkerState,
         region: &mut [ProtoChunk; 9],
@@ -487,7 +488,13 @@ impl Decoration {
         // preconditions were validated before swapping stand-ins into `region`.
         let terrain = TerrainRegion::new(chunks, generation)
             .and_then(|region| region.with_block_bindings(&self.bindings))
-            .map(|region| region.with_world_seed(seed))
+            .map(|region| {
+                let region = region.with_world_seed(seed);
+                match dimension {
+                    Some(dimension) => region.with_dimension(dimension),
+                    None => region,
+                }
+            })
             .map_err(|e| resource(e.to_string()))?;
         let structures_only = worker.structures_only;
         let references = region[4].structure_starts.clone();
@@ -1494,6 +1501,9 @@ impl PlacementContext for World<'_> {
     }
     fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
         self.region.world_seed()
+    }
+    fn dimension(&mut self) -> Result<&str, PlacementQueryError> {
+        self.region.dimension()
     }
     fn update_shape_at_face(
         &mut self,

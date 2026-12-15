@@ -162,3 +162,105 @@ fn a_biome_step_places_a_pack_feature_of_a_mod_type() {
         "{stats:?}"
     );
 }
+
+/// A mod feature recording `dimension()` and `seed()` during decoration receives the overworld id
+/// in an overworld world and the nether id in a nether world, matching the seed it receives.
+#[test]
+#[ignore = "daily"]
+fn a_mod_feature_reads_dimension_and_seed_during_decoration() {
+    use std::sync::Mutex;
+
+    struct RecorderType(Arc<Mutex<Vec<(Option<String>, Option<i64>)>>>);
+    struct Recorder(Arc<Mutex<Vec<(Option<String>, Option<i64>)>>>);
+    impl ModFeatureType for RecorderType {
+        fn decode(&self, _json: &str) -> Result<Arc<dyn ModFeature>, String> {
+            Ok(Arc::new(Recorder(self.0.clone())))
+        }
+    }
+    impl ModFeature for Recorder {
+        fn place(
+            &self,
+            world: &mut dyn ModFeatureWorld,
+            _: &mut dyn ModFeatureRandom,
+            _: [i32; 3],
+        ) -> Result<bool, String> {
+            let dimension = world.dimension().map(str::to_owned);
+            let seed = world.seed();
+            self.0.lock().unwrap().push((dimension, seed));
+            Ok(true)
+        }
+    }
+
+    let root = std::env::var_os("HORIZON_TEST_RESOURCES")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.local/horizon-client/26.3")
+        });
+    assert!(
+        root.join("worldgen/world_presets.json").exists(),
+        "no worldgen bundle at {}",
+        root.display()
+    );
+    let registry = Box::leak(Box::new(crate::level::data::load_registry(&root).unwrap()));
+    let mut ov = WorldgenOverrides::default();
+    ov.set(
+        "features",
+        "worldgen_test:record_dim",
+        r#"{"type":"worldgen_test:record_dim"}"#.to_owned(),
+    );
+    ov.set(
+        "placed_features",
+        "worldgen_test:record_dim",
+        r#"{"feature":"worldgen_test:record_dim","placement":[]}"#.to_owned(),
+    );
+    let biomes: BTreeMap<String, String> =
+        serde_json::from_str(&std::fs::read_to_string(root.join("worldgen/biomes.json")).unwrap())
+            .unwrap();
+    let mut void: Value = serde_json::from_str(&biomes["minecraft:the_void"]).unwrap();
+    void["features"][9] = serde_json::json!(["worldgen_test:record_dim"]);
+    ov.set("biomes", "minecraft:the_void", void.to_string());
+    let presets: BTreeMap<String, String> = serde_json::from_str(
+        &std::fs::read_to_string(root.join("worldgen/world_presets.json")).unwrap(),
+    )
+    .unwrap();
+    let normal: Value = serde_json::from_str(&presets["minecraft:normal"]).unwrap();
+    for dimension in ["minecraft:overworld", "minecraft:the_nether"] {
+        let mut stem = normal["dimensions"][dimension].clone();
+        stem["generator"]["biome_source"] =
+            serde_json::json!({"type": "minecraft:fixed", "biome": "minecraft:the_void"});
+        ov.set("dimensions", dimension, stem.to_string());
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let types = ModFeatureTypes::from([(
+        "worldgen_test:record_dim".to_owned(),
+        Arc::new(RecorderType(seen.clone())) as Arc<dyn ModFeatureType>,
+    )]);
+    let seed = 0x5EED_1234_i64;
+    let center = ChunkPos::new(0, 0);
+    with_test_types(&types, || {
+        let data = GeneratorData::load_with(&root.join("worldgen"), registry, &ov).unwrap();
+        for dimension in ["minecraft:overworld", "minecraft:the_nether"] {
+            seen.lock().unwrap().clear();
+            let generator = OverworldGenerator::for_world(
+                data.clone(),
+                seed,
+                "minecraft:normal",
+                dimension,
+                false,
+            )
+            .unwrap();
+            let (_, stats) = decorate(&generator, center);
+            assert!(
+                !stats.skipped.contains("worldgen_test:record_dim"),
+                "{dimension}: {stats:?}"
+            );
+            let recorded = seen.lock().unwrap().clone();
+            assert_eq!(
+                recorded,
+                vec![(Some(dimension.to_owned()), Some(seed))],
+                "{dimension}"
+            );
+        }
+    });
+}

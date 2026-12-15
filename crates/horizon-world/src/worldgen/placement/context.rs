@@ -107,6 +107,10 @@ pub trait PlacementContext {
     fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
         Err(PlacementQueryError::Unavailable)
     }
+    /// The level's dimension id (`minecraft:overworld`), when known.
+    fn dimension(&mut self) -> Result<&str, PlacementQueryError> {
+        Err(PlacementQueryError::Unavailable)
+    }
     /// Set the entity type of the spawner block entity at `position`, when one
     /// exists. The caller has already drawn the native entity choice.
     fn configure_spawner(

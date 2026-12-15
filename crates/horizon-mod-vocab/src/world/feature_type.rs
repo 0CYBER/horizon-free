@@ -87,10 +87,8 @@ pub trait FeatureContext {
     fn max_y(&mut self) -> Option<i32>;
     /// The world seed, or `None` when this world can't say.
     fn seed(&mut self) -> Option<i64>;
-    /// The id of the dimension being decorated (`minecraft:overworld`).
-    ///
-    /// Not yet backed: always `None` (worldgen workers don't carry the level's id), with a
-    /// warning logged the first time it is asked.
+    /// The id of the dimension being decorated (`minecraft:overworld`), or `None` when this
+    /// world can't say.
     fn dimension(&mut self) -> Option<&str>;
     /// The block's default state. Resolve it once per placement rather than per block.
     fn state(&self, block: BlockKey) -> BlockState;

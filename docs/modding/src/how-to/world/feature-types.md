@@ -106,7 +106,8 @@ it as it does a vanilla feature that fails.
 | `ensure_can_write` | Whether decoration may write at a position |
 | `set_block` | Write a `BlockState` with the `BlockUpdateFlags` you pass; a position decoration may not write is skipped and answers `false` |
 | `state`, `state_with`, `is_air`, `metadata` | Build a `BlockState` from a `BlockKey` (with properties), test it, borrow the block metadata |
-| `dimension`, `biome`, `block_entity` | Reserved: not backed yet, see below |
+| `dimension` | The id of the dimension being decorated (or placed into, by a command) — `minecraft:overworld`, say — `None` where the world can't say |
+| `biome`, `block_entity` | Reserved: not backed yet, see below |
 
 Writes reach the chunks being decorated: the centre chunk and the ring around it, as Java's
 `WorldGenRegion`. `set_block` hands your flags to the world unchanged, as Java's `setBlock` does:
@@ -144,8 +145,7 @@ biome returns `Some(false)`. Worlds without a noise palette, including live
 region, since an out-of-region read ends the placement.
 
 A few methods are named now but not backed yet. They log a warning the first time a mod asks, then
-answer as if nothing were there: `dimension` and `biome` answer `None`, and `block_entity` answers
-`false`.
+answer as if nothing were there: `biome` answers `None`, and `block_entity` answers `false`.
 
 Feature types are native only: a WebAssembly mod's `register_feature_type` stops loading with a
 message naming the type, but its data pack can name a type a native mod registered. Entities and

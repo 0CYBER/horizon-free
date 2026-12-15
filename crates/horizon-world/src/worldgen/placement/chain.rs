@@ -83,6 +83,12 @@ impl<C: PlacementContext> PlacementContext for Queries<'_, C> {
     fn outside_build_height(&mut self, y: i32) -> Result<bool, PlacementQueryError> {
         self.world.outside_build_height(y)
     }
+    fn world_seed(&mut self) -> Result<i64, PlacementQueryError> {
+        self.world.world_seed()
+    }
+    fn dimension(&mut self) -> Result<&str, PlacementQueryError> {
+        self.world.dimension()
+    }
 }
 
 #[derive(Debug)]

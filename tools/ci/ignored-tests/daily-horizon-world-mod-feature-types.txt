@@ -1,3 +1,4 @@
 # A mod feature type placed by a biome's decoration step, read with prepared worldgen data (#21414).
 # PACKAGE TEST TARGET daily REASON
 horizon-world worldgen::generator::mod_feature_tests::a_biome_step_places_a_pack_feature_of_a_mod_type lib daily resources
+horizon-world worldgen::generator::mod_feature_tests::a_mod_feature_reads_dimension_and_seed_during_decoration lib daily resources

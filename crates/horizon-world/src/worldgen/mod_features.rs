@@ -40,8 +40,8 @@ pub trait ModFeature: Send + Sync {
 
 /// The world a mod feature places in. Once a read or write fails, reads (`seed`, `min_y` and
 /// `max_y` too) answer `None` and writes `false`; the failure is the feature's result. A query
-/// the world can't answer at all (`block_in_tag`, `seed`, `min_y`, `max_y`) answers `None`
-/// without failing the feature.
+/// the world can't answer at all (`block_in_tag`, `seed`, `dimension`, `min_y`, `max_y`)
+/// answers `None` without failing the feature.
 pub trait ModFeatureWorld {
     /// The block registry the world's state ids belong to; `None` where the world has none.
     fn registry(&self) -> Option<&BlockRegistry>;
@@ -61,6 +61,7 @@ pub trait ModFeatureWorld {
     fn set_block(&mut self, position: [i32; 3], state: BlockStateId, flags: i32) -> bool;
     fn height(&mut self, kind: HeightmapType, x: i32, z: i32) -> Option<i32>;
     fn seed(&mut self) -> Option<i64>;
+    fn dimension(&mut self) -> Option<&str>;
     fn min_y(&mut self) -> Option<i32>;
     fn max_y(&mut self) -> Option<i32>;
 }
@@ -256,6 +257,9 @@ impl<W: FeatureWorld + PlacementContext> ModFeatureWorld for Access<'_, W> {
         }
         let result = self.world.world_seed();
         self.optional(result)
+    }
+    fn dimension(&mut self) -> Option<&str> {
+        self.world.dimension().ok()
     }
     fn min_y(&mut self) -> Option<i32> {
         if self.failed.is_some() {
@@ -550,6 +554,118 @@ mod tests {
             "{result:?}"
         );
         assert!(world.writes.is_empty());
+    }
+
+    /// `TerrainRegion` carries both `world_seed` and `dimension` into `ModFeatureWorld`, returning
+    /// `None` when unset without failing placement.
+    #[test]
+    fn terrain_region_forwards_dimension_and_seed_to_mod_features() {
+        use super::super::{
+            feature_region::{TerrainFeatureAccess, TerrainRegion},
+            terrain::{TerrainBlockStates, TerrainChunk},
+        };
+        use crate::heightmap::HeightmapState;
+        use horizon_core::position::ChunkPos;
+        use std::sync::Mutex;
+
+        #[derive(Clone, Copy)]
+        struct SimpleState(bool);
+        impl HeightmapState for SimpleState {
+            fn is_air(self) -> bool {
+                !self.0
+            }
+            fn is_air_block(self) -> bool {
+                !self.0
+            }
+            fn has_fluid(self) -> bool {
+                false
+            }
+            fn blocks_motion_in_heightmap(self) -> bool {
+                self.0
+            }
+            fn blocks_motion_in_heightmap_no_leaves(self) -> bool {
+                self.0
+            }
+        }
+        struct SimpleStates;
+        impl TerrainBlockStates for SimpleStates {
+            type State = SimpleState;
+            fn heightmap_state(&self, id: BlockStateId) -> Self::State {
+                SimpleState(id.0 != 0)
+            }
+        }
+
+        struct Recorder(Arc<Mutex<Vec<(Option<String>, Option<i64>)>>>);
+        impl ModFeature for Recorder {
+            fn place(
+                &self,
+                world: &mut dyn ModFeatureWorld,
+                _: &mut dyn ModFeatureRandom,
+                _: [i32; 3],
+            ) -> Result<bool, String> {
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((world.dimension().map(str::to_owned), world.seed()));
+                Ok(true)
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let feature = ModFeatureDefinition {
+            id: "testmod:record".into(),
+            feature: Arc::new(Recorder(seen.clone())),
+        };
+        let registry = registry();
+        let make_region = || {
+            let chunk =
+                TerrainChunk::new(ChunkPos::new(0, 0), -64, 384, registry, SimpleStates).unwrap();
+            TerrainRegion::new(vec![chunk], WorldGenerationContext::new(-64, 384, 63)).unwrap()
+        };
+
+        fn no_write(
+            _: &mut TerrainRegion<'_, SimpleStates>,
+            _: [i32; 3],
+            _: BlockStateId,
+            _: i32,
+        ) -> Result<bool, super::super::feature_region::RegionError> {
+            Ok(false)
+        }
+
+        let mut unset = make_region();
+        let mut access = TerrainFeatureAccess::new(&mut unset, no_write);
+        assert!(
+            feature
+                .place(&mut access, &mut LegacyRandom::new(1), [0, 64, 0])
+                .unwrap()
+        );
+        let mut overworld = make_region()
+            .with_world_seed(1234)
+            .with_dimension("minecraft:overworld");
+        let mut access = TerrainFeatureAccess::new(&mut overworld, no_write);
+        assert!(
+            feature
+                .place(&mut access, &mut LegacyRandom::new(1), [0, 64, 0])
+                .unwrap()
+        );
+        let mut nether = make_region()
+            .with_world_seed(5678)
+            .with_dimension("minecraft:the_nether");
+        let mut access = TerrainFeatureAccess::new(&mut nether, no_write);
+        assert!(
+            feature
+                .place(&mut access, &mut LegacyRandom::new(1), [0, 64, 0])
+                .unwrap()
+        );
+
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (None, None),
+                (Some("minecraft:overworld".to_owned()), Some(1234)),
+                (Some("minecraft:the_nether".to_owned()), Some(5678)),
+            ]
+        );
     }
 
     /// `seed`, `min_y`, `max_y` as a feature sees them, before and after a read fails.
