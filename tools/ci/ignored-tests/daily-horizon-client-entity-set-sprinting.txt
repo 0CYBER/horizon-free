@@ -1,0 +1,4 @@
+# EntityRef::set_sprinting and host.tick_rate_is_frozen (#22846): prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_entity_sprinting::tests::entity_set_sprinting_updates_players_guests_and_mobs lib daily resources
+horizon-client game::native_level_weather::tests::tick_rate_is_frozen_tracks_freeze_and_refuses_client lib daily resources

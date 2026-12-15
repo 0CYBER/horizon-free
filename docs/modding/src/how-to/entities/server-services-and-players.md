@@ -412,7 +412,10 @@ return `false` for a stale handle, a client, or a value the rule refuses.
 
 On a server, `host.tick_times()` returns the last 100 tick durations in
 nanoseconds (the tick numbered `n` at index `n % 100`; `tick_stats()` has the
-average). `host.server_view_distance()` and `host.server_simulation_distance()`
+average). `host.tick_rate_is_frozen()` reads `TickRateManager.isFrozen`
+(`/tick freeze`), returning `Some(true)` while ticking is frozen (including
+during `/tick step` ticks), `Some(false)` when running, and `None` on a client.
+`host.server_view_distance()` and `host.server_simulation_distance()`
 read the distances in chunks; `host.server_set_view_distance(d)` (2 to 32) and
 `host.server_set_simulation_distance(d)` (0 to 32) change them live on a
 dedicated server and return `false` otherwise. `server.properties` is not

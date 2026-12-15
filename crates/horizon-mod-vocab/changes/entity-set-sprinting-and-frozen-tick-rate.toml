@@ -1,0 +1,5 @@
+ids = [
+    "handle:EntityRef::set_sprinting",
+    "method:prelude::ConfigServerHost::tick_rate_is_frozen",
+]
+why = "Server mods can set entity sprinting (updating player movement speed modifiers and guest turn state, as well as mob shared sprinting flags) and query whether the server's tick rate is frozen (/tick freeze) (#22809). Available to native and WebAssembly mods."

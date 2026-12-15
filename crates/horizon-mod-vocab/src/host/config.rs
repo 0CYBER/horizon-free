@@ -209,6 +209,13 @@ pub trait ConfigServerHost {
     #[access(WorldOnly)]
     fn set_tick_rate(&mut self, rate: f32) -> bool;
     /// Side: server.
+    /// Whether the server's tick rate is frozen (`TickRateManager.isFrozen`,
+    /// `/tick freeze`): `Some(true)` while ticking is frozen (including during
+    /// `/tick step` ticks), `Some(false)` when running normally, and `None` on
+    /// a client.
+    #[access(WorldOnly)]
+    fn tick_rate_is_frozen(&self) -> Option<bool>;
+    /// Side: server.
     /// The open world's folder (`world/`, beside its `level.dat`): a server
     /// mod keeps its data in a folder of its own there, so the world's
     /// backups carry it. None when no world is open.

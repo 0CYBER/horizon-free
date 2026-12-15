@@ -8,6 +8,13 @@ use crate::game::level_control_hooks::LevelControl;
 use mod_api::LevelRef;
 
 impl Game<'_> {
+    /// `TickRateManager.isFrozen` (`/tick freeze`): `Some(true)` while ticking
+    /// is frozen (including during `/tick step` ticks), `Some(false)` when
+    /// running normally, `None` on a client.
+    pub(super) fn tick_rate_is_frozen(&self) -> Option<bool> {
+        self.is_logical_server().then(|| self.clock.frozen())
+    }
+
     /// `MinecraftServer.setWeatherParameters(clear, time, raining, thundering)` in the level in
     /// place, as `/weather` and mods set it: `weather_change` may cancel all of it and
     /// `thunder_change` the thunder half.
@@ -180,6 +187,37 @@ mod tests {
             assert!(!game.set_tick_rate(0.5));
             assert!(!game.set_tick_rate(f32::NAN));
             assert_eq!(game.clock.rate(), 40.0, "refusals change nothing");
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn tick_rate_is_frozen_tracks_freeze_and_refuses_client() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        use super::super::{
+            native_client_session::tests::logged_client,
+            native_entity_refs::tests::{with_client_game, with_game},
+        };
+
+        with_game(|game| {
+            assert_eq!(game.tick_rate_is_frozen(), Some(false));
+            game.clock.set_frozen(true);
+            assert_eq!(game.tick_rate_is_frozen(), Some(true));
+            assert!(game.clock.start_step(2));
+            assert_eq!(
+                game.tick_rate_is_frozen(),
+                Some(true),
+                "stepping ticks while frozen still reports frozen"
+            );
+            game.clock.set_frozen(false);
+            assert_eq!(game.tick_rate_is_frozen(), Some(false));
+        });
+
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            assert_eq!(game.tick_rate_is_frozen(), None);
         });
     }
     type Log = std::sync::Arc<std::sync::Mutex<Vec<(&'static str, bool)>>>;

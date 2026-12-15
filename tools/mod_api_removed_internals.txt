@@ -259,6 +259,7 @@ horizon_client::game::dedicated::Game<'_>::online_player  #16619
 horizon_client::game::native_entity_invulnerable::Game<'_>::saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_invulnerable::Game<'_>::set_saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_state::Body::Other::0  #22673
+horizon_client::game::native_entity_state::Game<'_>::entity_is_sprinting  #22809
 horizon_client::game::combat::AirMemo::n  kind=field  #23664
 horizon_client::game::combat::AirMemo::sums  kind=field  #23664
 horizon_client::game::explosion::Game<'_>::air_memo_clear  #23664
