@@ -228,6 +228,32 @@ fn non_arrow_projectiles_round_trip_their_can_break_predicate() {
     assert!(tag.get("can_break").is_none());
 }
 
+/// `AbstractArrow`'s constructor applies the pickup stack's implicit
+/// components: an arrow shot from a `can_break` stack carries the predicate
+/// as its own `can_break`, independent of the pickup item it retains.
+#[test]
+fn arrow_shot_from_a_can_break_stack_saves_the_predicate() {
+    let predicate = horizon_core::nbt::parse_snbt("{blocks:\"minecraft:chorus_flower\"}")
+        .unwrap()
+        .0;
+    let mut stack = ItemStack::new("minecraft:arrow", 1);
+    stack
+        .data_mut()
+        .set_other("minecraft:can_break", Some(predicate.clone()));
+    let mut p = crate::projectiles::Projectile::new(
+        crate::projectiles::ProjectileKind::Arrow {
+            base_damage: 2.0,
+            critical: false,
+            effect: None,
+        },
+        Vec3::new(1.0, 200.0, 1.0),
+        None,
+    );
+    p.set_arrow_item(&stack);
+    let saved = super::arrow_to_nbt(&p, [1; 4], None, None, None).unwrap();
+    assert_eq!(saved.get("can_break"), Some(&predicate));
+}
+
 /// `EvokerFangs` extends `Entity` and never moves: `Entity.saveWithoutId`
 /// writes the `fall_distance` it loaded, and 0 for fangs a spell made.
 #[test]

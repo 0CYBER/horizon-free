@@ -1,0 +1,3 @@
+horizon-client game::creatures::projectile_can_break_tests::stored_can_break_gates_mob_and_adventure_projectiles lib daily resources
+horizon-client game::dispenser::tests::a_dispensed_snowball_gains_no_can_break_but_a_dispensed_arrow_keeps_its_stacks lib daily resources
+horizon-client game::creatures::projectile_can_break_tests::chunk_save_does_not_resurrect_a_dropped_can_break lib daily resources

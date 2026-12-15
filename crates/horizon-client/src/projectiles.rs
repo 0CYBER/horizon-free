@@ -767,6 +767,15 @@ pub fn egg_chicken_variant(stack: &crate::items::ItemStack) -> u8 {
     });
     crate::mobs::finalize::variant_index(crate::mobs::Species::Chicken, name)
 }
+/// A stack's `minecraft:can_break` component as a projectile predicate
+/// (`Projectile.applyImplicitComponents`): the component's own tag, when it
+/// is one a predicate codec would read.
+pub fn can_break_from_stack(stack: &crate::items::ItemStack) -> Option<horizon_core::nbt::Tag> {
+    stack
+        .data()
+        .and_then(|d| d.other("minecraft:can_break"))
+        .and_then(can_break_predicate)
+}
 impl Projectile {
     /// `Entity.getBoundingBox`: its type's square box standing on its position,
     /// a wind charge's 0.15 lower (`AbstractWindCharge.makeBoundingBox`).
@@ -1368,6 +1377,18 @@ impl Projectile {
         self.yaw = yaw % 360.0;
         self.pitch = (pitch % 360.0).clamp(-90.0, 90.0);
         self
+    }
+    /// `AbstractArrow(type, mob, level, pickupItemStack, ...)`: the stack the
+    /// arrow (or a mob's trident) was shot as, with the implicit components it
+    /// carries applied (`Projectile.canBreak` from `minecraft:can_break`).
+    /// Only an arrow-family projectile applies them, as vanilla's
+    /// `AbstractArrow` constructor does; a throwable or hurting projectile
+    /// dispensed from the same stack (`set_thrown_stack`) never does.
+    pub fn set_arrow_item(&mut self, item: &crate::items::ItemStack) {
+        if let Some(a) = self.arrow.as_mut() {
+            a.set_item(item);
+            self.can_break = can_break_from_stack(item);
+        }
     }
     /// `Snowball(level, owner, stack)` / `ThrownEgg(level, owner, stack)` /
     /// `ThrownEnderpearl(level, owner, stack)` /

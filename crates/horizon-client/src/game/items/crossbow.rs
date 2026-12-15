@@ -496,16 +496,13 @@ impl Game<'_> {
                     Vec3::new(eye[0], eye[1] - f64::from(0.1_f32), eye[2]),
                     Some(Who::Player),
                 );
+                arrow.set_arrow_item(ammo);
                 if let Some(a) = arrow.arrow.as_mut() {
-                    a.set_item(ammo);
                     a.set_owner(Some(Who::Player));
                     a.fired_from_weapon = Some(weapon.clone());
                     a.crossbow_hit_sound = true;
                     a.pierce = pierce;
                 }
-                // AbstractArrow's pickup constructor: the ammo's CAN_BREAK
-                // component becomes the arrow's break predicate.
-                arrow.apply_can_break_from_stack(ammo);
                 // Flame: `spawn_projectile` runs EnchantmentHelper.onProjectileSpawned
                 // for the weapon the arrow was fired from.
                 arrow.shoot_own(dir, power, 1.0);

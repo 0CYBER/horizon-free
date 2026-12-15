@@ -3900,6 +3900,12 @@ pub fn firework_rocket_to_nbt(r: &RocketSave, uuid: [i32; 4], raw: Option<&Tag>)
         fall_distance: r.fall_distance,
     }
     .tag(raw);
+    if let Tag::Compound(map) = &mut tag {
+        map.remove(&"can_break".into());
+    }
+    if let Some(predicate) = r.can_break {
+        put(&mut tag, "can_break", predicate.clone());
+    }
     for (key, value) in [
         ("Life", Tag::Int(r.life)),
         ("LifeTime", Tag::Int(r.lifetime)),
@@ -3912,14 +3918,6 @@ pub fn firework_rocket_to_nbt(r: &RocketSave, uuid: [i32; 4], raw: Option<&Tag>)
     }
     if r.left_owner {
         put(&mut tag, "LeftOwner", Tag::Byte(1));
-    }
-    // `Projectile.addAdditionalSaveData`: can_break only when set, never a
-    // stale key from the loaded compound.
-    if let Tag::Compound(map) = &mut tag {
-        map.remove(&"can_break".into());
-    }
-    if let Some(predicate) = r.can_break {
-        put(&mut tag, "can_break", predicate.clone());
     }
     if let Some(owner) = r.owner {
         put(&mut tag, "Owner", Tag::IntArray(owner.to_vec()));

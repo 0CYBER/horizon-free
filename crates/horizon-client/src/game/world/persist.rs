@@ -2665,6 +2665,14 @@ impl Game<'_> {
         if let (Some(shot), Tag::Compound(map)) = (shot, &mut tag) {
             map.insert("HasBeenShot".into(), shot);
         }
+        // `can_break` is modeled too: a predicate the live projectile no
+        // longer carries (rejected on load) must not come back from the raw
+        // overlay, as vanilla writes it only when non-null.
+        if p.can_break.is_none()
+            && let Tag::Compound(map) = &mut tag
+        {
+            map.remove(&"can_break".into());
+        }
         self.save_projectile_portal_cooldown(p, &mut tag);
         Some((chunk_of(p.position), tag))
     }
