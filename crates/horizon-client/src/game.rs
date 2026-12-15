@@ -1563,6 +1563,8 @@ struct Game<'a> {
     use_clicks: horizon_client::input_queue::ClickQueue,
     hand_strength: horizon_client::attack_strength::AttackStrength,
     settings: Settings,
+    /// This player's touch layout (`horizon-touch.json`), loaded at client start.
+    touch_settings: horizon_client_render::touch::Settings,
     tutorial: tutorial::Tutorial,
     tutorial_toasts: Vec<tutorial::HintToast>,
     /// The `SystemToastId.NARRATOR_TOGGLE` toast, wherever the player is.
@@ -12324,6 +12326,11 @@ impl<'a> Game<'a> {
             use_clicks: hand::USE_CLICKS,
             hand_strength: Default::default(),
             settings,
+            // A missing or unreadable file gives the defaults; mod buttons are
+            // merged at read time, never persisted.
+            touch_settings: horizon_client_render::touch::Settings::load(
+                &Self::touch_settings_path(),
+            ),
             tutorial,
             tutorial_toasts: Vec::new(),
             narrator_toast: None,

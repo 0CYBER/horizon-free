@@ -23,6 +23,11 @@ pub struct CustomButton {
     pub key: String,
     /// Where it sits in each [`Mode`](super::Mode).
     pub layouts: [Placement; 3],
+    /// The label drawn on the button, when a mod registered one; the player's
+    /// own buttons have none, and show the key's name instead. `#[serde(default)]`
+    /// so layouts saved before this field still load.
+    #[serde(default)]
+    pub label: Option<String>,
 }
 
 impl CustomButton {
@@ -36,6 +41,7 @@ impl CustomButton {
         Self {
             key,
             layouts: [place; 3],
+            label: None,
         }
     }
 
@@ -48,8 +54,12 @@ impl CustomButton {
                 .is_some_and(|name| crate::keybinds::all_mappings().any(|m| m.0 == name))
     }
 
-    /// What the button shows: the key's name or the action's translated name.
+    /// What the button shows: the label a mod registered for it, else the
+    /// key's name or the action's translated name.
     pub fn label(&self) -> String {
+        if let Some(label) = &self.label {
+            return label.clone();
+        }
         if self.key == UNASSIGNED {
             return crate::lang::get("horizon.touch.button");
         }

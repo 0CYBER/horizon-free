@@ -185,3 +185,19 @@ fn custom_buttons_are_drawn() {
     t.settings.custom_buttons[0].layouts[0].opacity = 0.0;
     assert_eq!(count(&t), without);
 }
+
+#[test]
+fn a_labelled_button_shows_its_label_and_an_unlabelled_one_shows_its_key() {
+    let mut labelled = CustomButton::new("key.keyboard.z".into(), 0);
+    labelled.label = Some("Zoom".to_owned());
+    assert_eq!(labelled.label(), "Zoom");
+    let plain = CustomButton::new("key.keyboard.z".into(), 0);
+    assert_eq!(plain.label(), "Z");
+    // A button saved before the label field still loads, with no label.
+    let place = r#"{"center":[0.5,0.5],"size":0.1,"opacity":0.65}"#;
+    let old: CustomButton = serde_json::from_str(&format!(
+        "{{\"key\":\"key.keyboard.z\",\"layouts\":[{place},{place},{place}]}}"
+    ))
+    .unwrap();
+    assert_eq!(old.label, None);
+}

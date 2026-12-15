@@ -223,6 +223,10 @@ impl Game<'_> {
         }
         horizon_client::logging::player_dir().join("options.txt")
     }
+    /// This player's `horizon-touch.json`: beside `options.txt`.
+    pub(super) fn touch_settings_path() -> std::path::PathBuf {
+        Self::options_path().with_file_name("horizon-touch.json")
+    }
     /// The game folder (the working directory): what its players share, saves, packs, mods.
     pub(super) fn game_dir() -> std::path::PathBuf {
         std::env::current_dir().unwrap_or_default()

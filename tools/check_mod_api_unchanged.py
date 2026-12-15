@@ -93,8 +93,13 @@ WIRE_RECORD = re.compile(r"\b__wire_record_(\d+)\b")
 HOST_IMPORT = re.compile(r'host_import!\("([^"]+)", \d+u32')
 PARTS_MODULE = re.compile(
     r'^\+\#\[path = "<repository>/crates/horizon-mod-api/src/parts/([A-Za-z0-9_]+)\.rs"\] mod \1;$')
+# The generator's re-export for a new parts module: the module itself
+# (`pub use touch_buttons::*;`), or its test fixtures when the module has a
+# public test module (`pub(crate) use super::touch_buttons::tests::*;`).
+# The fixture form is the one a real new parts family emits; the bare form
+# only occurs when the parts file has public top-level items.
 PARTS_REEXPORT = re.compile(
-    r'^\+\#\[allow\(unused_imports\)\] pub(?:\(crate\))? use ([A-Za-z0-9_]+)::\*;$')
+    r'^\+\#\[allow\(unused_imports\)\] pub(?:\(crate\))? use (?:super::)?([A-Za-z0-9_]+)(?:::tests)?::\*;$')
 # A guest stub for a host call that has no wasm import (e.g. native-only methods guarded by cfg(not(wasm32))).
 GUEST_UNSUPPORTED = re.compile(r'^fn [a-zA-Z0-9_]+.*\{ crate::wire::guest::unsupported\("([^"]+)"\) \}\r?\n\Z')
 NATIVE_ONLY_CFG = '#[cfg(not(target_arch = "wasm32"))]'

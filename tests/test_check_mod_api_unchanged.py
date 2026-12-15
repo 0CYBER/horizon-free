@@ -652,6 +652,17 @@ class CompareTests(unittest.TestCase):
                         {"parts_registration_modules.rs": existing + line},
                         base_root=base_root, head_root=head_root, allow_added=allow_added)
                     self.assertEqual(status, expected, text)
+            # The generator's real form for a module with a public test
+            # module: it re-exports the module's fixtures, not the module.
+            for scope in ("pub", "pub(crate)"):
+                line = ('#[path = "<repository>/crates/horizon-mod-api/src/parts/features.rs"] mod features;\n'
+                        f'#[allow(unused_imports)] {scope} use super::features::tests::*;\n')
+                for allow_added, expected in ((True, 0), (False, 1)):
+                    status, text = self.run_compare(
+                        {"parts_registration_modules.rs": existing},
+                        {"parts_registration_modules.rs": existing + line},
+                        base_root=base_root, head_root=head_root, allow_added=allow_added)
+                    self.assertEqual(status, expected, text)
 
     def test_parts_registration_context_and_unrelated_edits_are_checked(self):
         existing = '#[path = "<repository>/crates/horizon-mod-api/src/parts/existing.rs"] mod existing;\n'

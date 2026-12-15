@@ -11,6 +11,7 @@ pub(crate) mod file_to_id_converter;
 pub(crate) mod game_event_key;
 pub(crate) mod jar_inputs_error;
 pub(crate) mod mod_settings;
+pub(crate) mod mod_touch;
 pub(crate) mod package_side;
 pub(crate) mod packets;
 pub(crate) mod payload_budget;

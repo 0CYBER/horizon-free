@@ -365,6 +365,12 @@ impl Split<'_> {
         guest.game.set_screen(crate::game::Screen::Playing);
         settings.extras.agent_control &= guest.game.options.control.is_some();
         guest.game.settings = settings;
+        // The profile's own touch layout, not the `.joining` scratch one the
+        // guest started with. Not `touch_settings_path()`: it reads the
+        // `OPTIONS` thread-local, which is set only around `start_guest`.
+        guest.game.touch_settings = horizon_client_render::touch::Settings::load(
+            &guest.options.with_file_name("horizon-touch.json"),
+        );
         guest.game.options.player_name = Some(name.clone());
         guest.game.apply_settings();
         let joined = match via {

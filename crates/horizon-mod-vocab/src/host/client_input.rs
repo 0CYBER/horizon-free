@@ -90,6 +90,18 @@ pub trait ClientInputClientHost {
     #[access(ClientSetup)]
     fn set_keybind(&mut self, owner: &str, id: &str, key: &str, modifiers: u32) -> bool;
     /// Side: client.
+    /// The touch layout mode the player saved; the game always loads one,
+    /// defaulting when no file exists.
+    #[access(ClientSetup)]
+    fn touch_mode(&self) -> Option<TouchMode>;
+    /// Side: client.
+    /// The calling mod's touch buttons as the game merged them into the layout, with
+    /// effective placements for the current mode. A button whose key is unassigned
+    /// reads back as not visible; a button the merge dropped (a duplicate key, over
+    /// the 32-button cap, or a token the layout does not know) is not listed.
+    #[access(ClientSetup)]
+    fn touch_buttons(&self, mod_id: &str) -> Vec<TouchButtonView>;
+    /// Side: client.
     /// Holds the vanilla gameplay mapping `key` down or lets it go (`KeyMapping.setDown`): the
     /// held state its key gives it, without the click a press adds. `key` is a mapping of the
     /// movement, gameplay or inventory category (`key.attack`, `key.use`, `key.sprint`,
