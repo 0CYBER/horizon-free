@@ -1,5 +1,6 @@
 //! Apply ordered carving-mask intervals to pre-lighting terrain.
 use super::{
+    anchor::WorldGenerationContext,
     material_condition::{
         CompiledSurfaceRule, MaterialConditions, MaterialDensitySources, MaterialRule,
         MaterialSurfaceQueries,
@@ -12,10 +13,13 @@ use crate::{
     registry::{BlockRegistry, BlockStateId},
 };
 use horizon_core::{
-    carving::CarvingMask, density::SamplerContext, noise::DensityVolume, position::BlockPos,
+    carving::CarvingMask,
+    density::{DensitySampler, SamplerContext},
+    noise::DensityVolume,
+    position::BlockPos,
     random::RandomSource,
 };
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Per-state predicates resolved once from the world's block registry and
 /// `minecraft:uncarvable` tag. Keep these bound to the same registry as the chunk.
@@ -144,10 +148,27 @@ where
     };
     let cx = chunk.position().x.wrapping_shl(4);
     let cz = chunk.position().z.wrapping_shl(4);
+    // Dirt repairs in interior columns are deferred to the end of their
+    // column. A repair whose cell a later iteration of the same column
+    // carves would be overwritten unseen, so only survivors are evaluated,
+    // in the original descending order. Rule randomness is positional and
+    // density/biome queries are pure functions of position, so skipping an
+    // overwritten evaluation cannot change a surviving one; an interior
+    // column's `top_material_cell` heightmap gradients read only the
+    // neighbouring columns, which are in the same state at column end as
+    // mid-loop. At chunk edges the clamped gradients include this column
+    // itself, whose heightmaps change as it is carved, so edge columns
+    // evaluate repairs immediately, exactly as before. Remaining
+    // divergences are confined to error paths (a skipped evaluation cannot
+    // fail; a surviving evaluation's error surfaces after its column is
+    // carved) and to a replacement that is itself uncarvable or fluid,
+    // whose intermediate write the carve-then-repair order could expose.
+    let mut repairs: Vec<(i32, bool)> = Vec::new();
     for column in mask.columns() {
         let mut found_surface = false;
         let x = cx.wrapping_add(column.x);
         let z = cz.wrapping_add(column.z);
+        let edge_column = column.x == 0 || column.x == 15 || column.z == 0 || column.z == 15;
         for y in (column.min_y..=column.max_y).rev() {
             if !filter([column.x, y, column.z]) {
                 continue;
@@ -164,49 +185,112 @@ where
                 continue;
             };
             chunk.set_block_worldgen(x, y, z, state)?;
+            // Repairs are recorded in descending-y order, so only the most
+            // recent can name this cell; carving it cancels that repair.
+            if repairs.last().is_some_and(|&(repair_y, _)| repair_y == y) {
+                repairs.pop();
+            }
             if aquifer.should_schedule_fluid_update() && chunk.block_properties(state).has_fluid() {
                 chunk.mark_postprocessing(x, y, z);
             }
             let below = y.wrapping_sub(1);
             if found_surface && blocks.flags(chunk.block(x, below, z))? & 4 != 0 {
-                let submerged = chunk.block_properties(state).has_fluid();
-                let (worker, rule_id) = match &mut top_worker {
-                    Some((worker, rule_id)) => {
-                        worker.retarget_surface_densities([x, below, z])?;
-                        (worker, *rule_id)
-                    }
-                    None => {
-                        let (generation, root, surface, preliminary_surface) =
-                            top_inputs.take().expect("top material inputs");
-                        let volume = DensityVolume::new([1; 3], [x, below, z], [1; 3])
-                            .map_err(|_| SurfaceError::InvalidVolume)?;
-                        let sources = MaterialDensitySources::new(
-                            surface,
-                            volume,
-                            preliminary_surface,
-                            SamplerContext::default(),
-                        )?;
-                        let mut worker = MaterialConditions::<R, _>::with_possible_biomes(
-                            generation, root, sources, None,
-                        );
-                        let rule_id = worker.add_shared_rule(rule, shared)?;
-                        let (worker, rule_id) = top_worker.insert((worker, rule_id));
-                        (worker, *rule_id)
-                    }
-                };
-                let replacement = top_material_cell(
-                    worker,
-                    chunk,
-                    rule_id,
-                    BlockPos::new(x, below, z),
-                    submerged,
-                )?;
-                if let Some(replacement) = replacement {
-                    chunk.set_block_worldgen(x, below, z, replacement)?;
-                    if chunk.block_properties(replacement).has_fluid() {
-                        chunk.mark_postprocessing(x, below, z);
-                    }
+                repairs.push((below, chunk.block_properties(state).has_fluid()));
+                if edge_column {
+                    evaluate_repairs(
+                        chunk,
+                        blocks,
+                        x,
+                        z,
+                        &mut repairs,
+                        &mut top_worker,
+                        &mut top_inputs,
+                        rule,
+                        shared,
+                    )?;
                 }
+            }
+        }
+        evaluate_repairs(
+            chunk,
+            blocks,
+            x,
+            z,
+            &mut repairs,
+            &mut top_worker,
+            &mut top_inputs,
+            rule,
+            shared,
+        )?;
+    }
+    Ok(())
+}
+
+/// Evaluate deferred dirt repairs for one column in descending-y order,
+/// creating the top-material worker on first use. A repair whose cell is no
+/// longer dirt (carved after it was recorded) is skipped.
+#[allow(clippy::too_many_arguments)]
+fn evaluate_repairs<R, S, B>(
+    chunk: &mut TerrainChunk<'_, B>,
+    blocks: &CarvingBlocks,
+    x: i32,
+    z: i32,
+    repairs: &mut Vec<(i32, bool)>,
+    top_worker: &mut Option<(MaterialConditions<R, MaterialDensitySources<S>>, usize)>,
+    top_inputs: &mut Option<(
+        WorldGenerationContext,
+        R::Positional,
+        S,
+        Arc<dyn DensitySampler>,
+    )>,
+    rule: &MaterialRule,
+    shared: &mut Option<CompiledSurfaceRule<R>>,
+) -> Result<(), SurfaceError>
+where
+    R: RandomSource,
+    S: MaterialSurfaceQueries,
+    B: TerrainBlockStates,
+    R::Positional: Clone,
+{
+    for (below, submerged) in repairs.drain(..) {
+        if blocks.flags(chunk.block(x, below, z))? & 4 == 0 {
+            continue;
+        }
+        let (worker, rule_id) = match top_worker {
+            Some((worker, rule_id)) => {
+                worker.retarget_surface_densities([x, below, z])?;
+                (worker, *rule_id)
+            }
+            None => {
+                let (generation, root, surface, preliminary_surface) =
+                    top_inputs.take().expect("top material inputs");
+                let volume = DensityVolume::new([1; 3], [x, below, z], [1; 3])
+                    .map_err(|_| SurfaceError::InvalidVolume)?;
+                let sources = MaterialDensitySources::new(
+                    surface,
+                    volume,
+                    preliminary_surface,
+                    SamplerContext::default(),
+                )?;
+                let mut worker = MaterialConditions::<R, _>::with_possible_biomes(
+                    generation, root, sources, None,
+                );
+                let rule_id = worker.add_shared_rule(rule, shared)?;
+                let (worker, rule_id) = top_worker.insert((worker, rule_id));
+                (worker, *rule_id)
+            }
+        };
+        let replacement = top_material_cell(
+            worker,
+            chunk,
+            rule_id,
+            BlockPos::new(x, below, z),
+            submerged,
+        )?;
+        if let Some(replacement) = replacement {
+            chunk.set_block_worldgen(x, below, z, replacement)?;
+            if chunk.block_properties(replacement).has_fluid() {
+                chunk.mark_postprocessing(x, below, z);
             }
         }
     }
