@@ -86,8 +86,8 @@ pub(in crate::game) fn begin_entity_frame() {
 /// `own_id` instead of the model's 0; every other entity carries its own id.
 fn render_id(mob_id: u32, local: bool, own_id: i32) -> u32 {
     match local {
-        true => u32::try_from(own_id).unwrap_or(mob_id),
-        false => mob_id,
+        true if own_id != 0 => super::wire_entity_id_to_u32(own_id),
+        _ => mob_id,
     }
 }
 
@@ -256,7 +256,7 @@ impl Game<'_> {
     }
     /// Whether this window's own player was canceled this frame.
     pub(in crate::game) fn own_render_canceled(&self) -> bool {
-        u32::try_from(self.own_entity_id()).is_ok_and(|id| self.render_canceled(id))
+        self.render_canceled(super::wire_entity_id_to_u32(self.own_entity_id()))
     }
     /// The mobs of the level a pre hook didn't cancel this frame.
     pub(in crate::game) fn drawn_mobs(&self) -> impl Iterator<Item = &Mob> {
@@ -465,7 +465,16 @@ mod tests {
 
     #[test]
     fn a_missing_own_id_leaves_the_models_id() {
-        assert_eq!(render_id(7, true, -1), 7);
+        assert_eq!(render_id(7, true, 0), 7);
+    }
+
+    #[test]
+    fn a_high_bit_own_id_is_preserved() {
+        let high_bit = 0x8000_0007u32;
+        assert_eq!(
+            render_id(0, true, super::super::entity_id_to_wire(high_bit)),
+            high_bit
+        );
     }
 
     #[test]

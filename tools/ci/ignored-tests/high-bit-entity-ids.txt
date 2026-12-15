@@ -1,0 +1,4 @@
+# High-bit entity and player IDs in mod API and client lookups.
+horizon-client game::native_living_refs::tests::kill_credit_resolves_high_bit_player_id lib daily resources
+horizon-client game::lan_particles::tests::vibration_destination_resolves_high_bit_entity_id lib daily resources
+horizon-client game::native_entity_refs::tests::client_entity_lookups_resolve_high_bit_entity_and_player_ids lib daily resources

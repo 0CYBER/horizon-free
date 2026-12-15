@@ -135,7 +135,7 @@ impl Game<'_> {
         if self.target_level(target) != self.dim {
             return None;
         }
-        let id = u32::try_from(self.network_entity_id(target)?).ok()?;
+        let id = super::wire_entity_id_to_u32(self.network_entity_id(target)?);
         self.entity(id)
     }
 

@@ -19,7 +19,7 @@ impl Game<'_> {
         let id = match owner {
             // The one whose turn it is: their handle is the acting entity.
             Target::Player => self.lan_acting_entity?,
-            guest => u32::try_from(self.network_entity_id(guest)?).ok()?,
+            guest => super::wire_entity_id_to_u32(self.network_entity_id(guest)?),
         };
         self.entity(id)
     }

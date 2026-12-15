@@ -106,7 +106,7 @@ impl Game<'_> {
         if epoch != Some(entity.epoch()) || self.native_entity_target(entity).is_none() {
             return Err(Error::StaleEntity);
         }
-        let id = i32::try_from(entity.id()).map_err(|_| Error::StaleEntity)?;
+        let id = super::entity_id_to_wire(entity.id());
         let values = self.entity_view_values(&data)?;
         let packet = C::SetEntityData(play::SetEntityData { id, values });
         if !fits_frame(&packet) {

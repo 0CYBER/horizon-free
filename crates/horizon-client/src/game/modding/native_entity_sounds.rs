@@ -135,9 +135,7 @@ impl Game<'_> {
         if !self.native_entity_here(entity) {
             return false;
         }
-        let Ok(entity_id) = i32::try_from(entity.id()) else {
-            return false;
-        };
+        let entity_id = super::entity_id_to_wire(entity.id());
         self.emit_level_effect(
             super::native_level_effects::PendingLevelEffect::EntityEvent {
                 entity_id,

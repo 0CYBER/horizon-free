@@ -792,9 +792,8 @@ impl Game<'_> {
                 // A boat's mobs sit over its middle: aim low at its near
                 // side, so the ray meets the boat before them (the server
                 // attacks the entity it is sent).
-                let carries = u32::try_from(id).is_ok_and(|v| {
-                    self.boats.iter().any(|b| b.id == v) && !self.boat_mobs(v).is_empty()
-                });
+                let v = crate::game::wire_entity_id_to_u32(id);
+                let carries = self.boats.iter().any(|b| b.id == v) && !self.boat_mobs(v).is_empty();
                 if carries {
                     let near = |k: usize| eye[k].clamp(lo[k] + 0.01, hi[k] - 0.01);
                     return Some([near(0), lo[1] + 0.05, near(2)]);

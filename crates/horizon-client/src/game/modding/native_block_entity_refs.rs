@@ -619,9 +619,9 @@ impl Game<'_> {
                     && g.dimension == level.dimension_id()
                     && g.menu.as_ref().is_some_and(|m| menu_holds(m, key))
             })
-            .filter_map(|g| {
-                let id = u32::try_from(g.entity_id).ok()?;
-                Some(player_ref(mod_api::EntityRef::new(epoch, id), g.uuid))
+            .map(|g| {
+                let id = super::wire_entity_id_to_u32(g.entity_id);
+                player_ref(mod_api::EntityRef::new(epoch, id), g.uuid)
             })
             .collect();
         if self.level_in_place(level)

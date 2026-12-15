@@ -379,7 +379,7 @@ impl Game<'_> {
             Holder::Entity(id) => H::Entity(EntityRef::new(level.epoch(), id)),
             Holder::Player(uuid) => {
                 let id = if uuid == remote.profile() {
-                    u32::try_from(remote.entity_id).ok()
+                    Some(super::wire_entity_id_to_u32(remote.entity_id))
                 } else {
                     remote.player_entity(uuid)
                 };

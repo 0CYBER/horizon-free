@@ -221,7 +221,8 @@ impl LootDrops<'_> {
         if let Some(weapon) = self.weapon {
             return Some(weapon.clone());
         }
-        let entity = host.entity(u32::try_from(source.direct).ok().filter(|id| *id != 0)?)?;
+        let direct = u32::from_ne_bytes(source.direct.to_ne_bytes());
+        let entity = host.entity((direct != 0).then_some(direct)?)?;
         let living = host.living(entity)?;
         backend_of(host)?.living_weapon_item(living)
     }

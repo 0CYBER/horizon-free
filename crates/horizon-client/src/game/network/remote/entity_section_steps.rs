@@ -49,7 +49,8 @@ impl Game<'_> {
 }
 
 pub(super) fn player_teleport(game: &mut Game<'_>, had_player: bool, from: Vec3, to: Vec3) {
-    if had_player && let Ok(id) = u32::try_from(game.own_entity_id()) {
+    if had_player {
+        let id = super::super::wire_entity_id_to_u32(game.own_entity_id());
         game.remote_entity_section_step(id, from, to);
     }
 }
@@ -59,12 +60,10 @@ pub(super) fn player_before(game: &Game<'_>) -> Option<Vec3> {
 }
 
 pub(super) fn player_after(game: &mut Game<'_>, from: Option<Vec3>) {
-    if let (Some(from), Some(to), Ok(id)) = (
-        from,
-        game.player.as_ref().map(|player| player.position),
-        u32::try_from(game.own_entity_id()),
-    ) && from != to
+    if let (Some(from), Some(to)) = (from, game.player.as_ref().map(|player| player.position))
+        && from != to
     {
+        let id = super::super::wire_entity_id_to_u32(game.own_entity_id());
         game.remote_entity_section_step(id, from, to);
     }
 }

@@ -1147,7 +1147,7 @@ impl Game<'_> {
                     });
                     let by = p
                         .cause
-                        .and_then(|id| u32::try_from(id).ok())
+                        .map(super::super::wire_entity_id_to_u32)
                         .and_then(|id| {
                             self.mob_index
                                 .get(&self.mobs, id)
@@ -1968,16 +1968,13 @@ impl Game<'_> {
                                         Signature::Unsigned,
                                         skins::texture_uris(),
                                     );
-                                    r.skin_textures
-                                        .entry(e.uuid)
-                                        .or_insert(super::StoredTextures {
+                                    r.skin_textures.entry(e.uuid).or_insert(
+                                        super::StoredTextures {
                                             textures,
-                                            property: Some((
-                                                t.value.clone(),
-                                                t.signature.clone(),
-                                            )),
+                                            property: Some((t.value.clone(), t.signature.clone())),
                                             verified: false,
-                                        });
+                                        },
+                                    );
                                 }
                             }
                         }

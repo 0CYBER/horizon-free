@@ -227,7 +227,7 @@ impl Game<'_> {
         let epoch = self.native_lifecycle.epoch()?;
         (menu.fields().player.fields().entity.epoch() == epoch
             && menu.fields().player.fields().entity.id()
-                == u32::try_from(remote.entity_id).ok()?
+                == super::wire_entity_id_to_u32(remote.entity_id)
             && menu.fields().player.fields().uuid == remote.profile
             && menu.fields().generation == remote.menu.generation
             && menu.fields().window == remote.menu.as_ref().map_or(0, |entry| entry.0))

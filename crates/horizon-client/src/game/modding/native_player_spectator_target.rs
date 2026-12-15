@@ -24,7 +24,7 @@ impl Game<'_> {
             self.cmds
                 .guest_cameras
                 .get(&conn)
-                .and_then(|camera| u32::try_from(camera.id).ok())
+                .map(|camera| super::wire_entity_id_to_u32(camera.id))
                 .and_then(|id| self.entity(id)),
         )
     }

@@ -715,7 +715,7 @@ impl Game<'_> {
         if let Some(credit) = credit {
             let conn = self.resolve_player_credit(credit)?;
             let id = self.player_entity_id_by_connection(conn)?;
-            return self.entity(u32::try_from(id).ok()?);
+            return self.entity(super::wire_entity_id_to_u32(id));
         }
         self.living_last_attacker(living)
     }
@@ -1910,6 +1910,32 @@ mod tests {
             game.mobs[1].removed = false;
             game.mobs[0].age += 101;
             assert_eq!(living.kill_credit(game), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn kill_credit_resolves_high_bit_player_id() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            let high_bit_id: u32 = 0x8000_0007;
+            let wire_id = super::super::entity_id_to_wire(high_bit_id);
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update(0, |guest| guest.entity_id = wire_id);
+
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs.push(Mob::new(100, pig, Vec3::ZERO, 0.0));
+            game.as_guest(12, |game| game.remember_mob_player_credit(100))
+                .unwrap();
+
+            let living = game.living(game.entity(100).unwrap()).unwrap();
+            assert_eq!(living.kill_credit(game).map(|e| e.id()), Some(high_bit_id));
         });
     }
 

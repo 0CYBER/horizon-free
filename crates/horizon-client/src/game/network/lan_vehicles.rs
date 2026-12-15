@@ -156,7 +156,7 @@ impl Game<'_> {
             let (lo, hi) = corners(i.bounds());
             return Some((lo, hi, at(i.position)));
         }
-        let id = u32::try_from(id).ok()?;
+        let id = crate::game::wire_entity_id_to_u32(id);
         // The level's own `minecraft:interaction`: on a server this game holds the
         // entity itself, with the width and height it was summoned with.
         if let Some(o) = self.others.iter().find(|o| o.id == id)

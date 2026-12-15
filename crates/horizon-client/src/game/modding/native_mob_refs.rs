@@ -245,7 +245,7 @@ impl Game<'_> {
             Who::Player => {
                 let host = self.lan.as_ref()?;
                 let conn = host.mob_players.get(&id)?;
-                u32::try_from(host.hub.guest(*conn)?.entity_id).ok()?
+                super::wire_entity_id_to_u32(host.hub.guest(*conn)?.entity_id)
             }
         };
         let entity = self.entity(target_id)?;

@@ -106,13 +106,11 @@ impl Game<'_> {
         let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
-        let (Some(level), Some(at), Ok(id)) = (
-            self.entity_level(entity),
-            self.target_position(target),
-            i32::try_from(entity.id()),
-        ) else {
+        let (Some(level), Some(at)) = (self.entity_level(entity), self.target_position(target))
+        else {
             return false;
         };
+        let id = super::entity_id_to_wire(entity.id());
         self.native_queue_sound(
             level,
             sound,

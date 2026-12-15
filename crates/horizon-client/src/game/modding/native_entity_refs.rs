@@ -91,12 +91,12 @@ impl Game<'_> {
         if !remote.logged_in || self.native_lifecycle.epoch() != Some(entity.epoch()) {
             return None;
         }
-        remote.tracked_entity(i32::try_from(entity.id()).ok()?)
+        remote.tracked_entity(super::entity_id_to_wire(entity.id()))
     }
 
     /// The tracked display's position at the current interpolation tick.
     fn native_client_display_position(&self, entity: EntityRef) -> Option<[f64; 3]> {
-        let id = i32::try_from(entity.id()).ok()?;
+        let id = super::entity_id_to_wire(entity.id());
         let display = self.text_displays.get(&id)?;
         self.native_client_tracked(entity)?;
         Some(display.position().to_array())
@@ -125,7 +125,7 @@ impl Game<'_> {
     pub(super) fn native_client_entity_target(&self, entity: EntityRef) -> Option<Target> {
         let remote = self.remote.as_ref().filter(|r| r.logged_in)?;
         (self.native_lifecycle.epoch() == Some(entity.epoch())).then_some(())?;
-        let id = i32::try_from(entity.id()).ok()?;
+        let id = super::entity_id_to_wire(entity.id());
         if id == remote.entity_id {
             return self.player.as_ref().map(|_| Target::Player);
         }
@@ -349,10 +349,8 @@ impl Game<'_> {
                 }
                 guest.bounds()
             };
-            if bounds.intersects(body)
-                && let Ok(id) = u32::try_from(guest.entity_id)
-            {
-                ids.push(id);
+            if bounds.intersects(body) {
+                ids.push(super::wire_entity_id_to_u32(guest.entity_id));
             }
         }
         self.append_dragon_query_ids(bounds, true, &mut ids);
@@ -457,10 +455,10 @@ impl Game<'_> {
         let mut ids = self.listed_entities_in(bounds);
         let first_display = ids.len();
         ids.extend(self.text_displays.keys().filter_map(|&id| {
-            if id <= 0 {
+            if id == 0 {
                 return None;
             }
-            let id = id as u32;
+            let id = super::wire_entity_id_to_u32(id);
             let handle = EntityRef::new(level.epoch(), id);
             bounds
                 .intersects(self.native_client_display_bounds(handle)?)
@@ -471,9 +469,8 @@ impl Game<'_> {
         if self.mode_id() != 3
             && let Some(player) = &self.player
             && bounds.intersects(player.bounds())
-            && let Ok(id) = u32::try_from(remote.entity_id)
         {
-            ids.push(id);
+            ids.push(super::wire_entity_id_to_u32(remote.entity_id));
         }
         self.append_dragon_query_ids(bounds, true, &mut ids);
         Some(
@@ -1211,7 +1208,7 @@ impl Game<'_> {
     /// handle. On a client, the one the server added it with. API 410.
     pub(super) fn entity_known_uuid(&self, entity: EntityRef) -> Option<u128> {
         if let Some(r) = &self.remote {
-            let id = i32::try_from(entity.id()).ok()?;
+            let id = super::entity_id_to_wire(entity.id());
             if self.native_entity_read_target(entity).is_none()
                 && self.native_client_tracked(entity).is_none()
             {
@@ -5237,6 +5234,53 @@ pub(super) mod tests {
             assert_eq!(ids(game, stale, [-1.0; 3], [3.0; 3]), None);
             game.remote.as_mut().unwrap().logged_in = false;
             assert_eq!(ids(game, level, [-1.0; 3], [3.0; 3]), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn client_entity_lookups_resolve_high_bit_entity_and_player_ids() {
+        use super::super::execution_role::ExecutionRole;
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::connection::Pipe;
+
+        with_game(|game| {
+            let player_id: u32 = 0x8000_0007;
+            let mob_id: u32 = 0x8000_0015;
+            game.options.execution_role = ExecutionRole::Client;
+            game.options.dedicated = None;
+            let (client, _server) = Pipe::pair();
+            game.connect_local(client, "HighBitClientTest").unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.logged_in = true;
+            remote.entity_id = super::super::entity_id_to_wire(player_id);
+            remote.profile = 42;
+            game.player =
+                Some(horizon_client::motion::PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.spawn_entity(
+                super::super::entity_id_to_wire(mob_id),
+                u128::from(mob_id),
+                "minecraft:pig",
+                [2.0, 0.0, 0.0],
+                [0.0; 3],
+            );
+
+            let player_entity = game.entity(player_id).expect("high-bit local player");
+            let mob_entity = game.entity(mob_id).expect("high-bit tracked mob");
+            assert_eq!(player_entity.id(), player_id);
+            assert_eq!(mob_entity.id(), mob_id);
+            assert_eq!(game.player(42).map(|p| p.entity().id()), Some(player_id),);
+            assert_eq!(game.entity_known_uuid(player_entity), Some(42));
+            assert!(game.entity_name(player_entity).is_some());
+
+            let level = game.level("minecraft:overworld").unwrap();
+            let found: Vec<u32> = level
+                .entities_in(game, [-1.0, -1.0, -1.0], [3.0, 2.0, 1.0])
+                .expect("client entities_in")
+                .into_iter()
+                .map(|e| e.id())
+                .collect();
+            assert_eq!(found, vec![mob_id, player_id]);
         });
     }
 

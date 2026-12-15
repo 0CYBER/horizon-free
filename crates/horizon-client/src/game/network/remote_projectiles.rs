@@ -775,7 +775,7 @@ impl Game<'_> {
     fn remote_player_id(&self) -> Option<u32> {
         self.remote
             .as_ref()
-            .and_then(|r| u32::try_from(r.entity_id).ok())
+            .map(|r| u32::from_ne_bytes(r.entity_id.to_ne_bytes()))
     }
 
     /// `FireworkRocketEntity.tick` for the rockets attached to this client's

@@ -132,7 +132,7 @@ impl Game<'_> {
     pub(super) fn entity_name(&self, entity: EntityRef) -> Option<String> {
         let t = self.native_entity_read_target(entity)?;
         if let Some(r) = &self.remote {
-            let id = i32::try_from(entity.id()).ok()?;
+            let id = super::entity_id_to_wire(entity.id());
             if let Some((_, Some(name))) = r.level_player(id) {
                 return Some(name.to_owned());
             }

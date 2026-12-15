@@ -525,7 +525,7 @@ impl Game<'_> {
                 f64::from(*z) + 0.5,
             ]),
             NetworkPositionSource::Entity { id, y_offset } => {
-                let id = u32::try_from(*id).ok()?;
+                let id = super::wire_entity_id_to_u32(*id);
                 self.mobs
                     .iter()
                     .find(|m| m.id == id && !m.removed)
@@ -704,7 +704,7 @@ impl Game<'_> {
             return;
         }
         for sound in std::mem::take(&mut self.creatures.lan_sounds) {
-            let emitter = sound.entity.and_then(|id| u32::try_from(id).ok());
+            let emitter = sound.entity.map(super::wire_entity_id_to_u32);
             let mut asked = LevelSound::new(&sound.sound, sound.at, sound.volume, sound.pitch)
                 .in_source(
                     SoundSource::ALL
@@ -1351,6 +1351,30 @@ pub(in crate::game) mod tests {
                 y_offset: -0.25,
             },
         );
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn vibration_destination_resolves_high_bit_entity_id() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let high_bit_id: u32 = 0x8000_0015;
+            let wire_id = super::super::entity_id_to_wire(high_bit_id);
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs
+                .push(Mob::new(high_bit_id, pig, Vec3::new(3.0, 64.0, -2.0), 0.0));
+
+            let source = NetworkPositionSource::Entity {
+                id: wire_id,
+                y_offset: 0.75,
+            };
+            assert_eq!(
+                game.vibration_destination(&source),
+                Some([3.0, 64.75, -2.0])
+            );
+        });
     }
 
     /// `ParticleTypes.STREAM_CODEC` for `ColorParticleOption` (`flash`, with

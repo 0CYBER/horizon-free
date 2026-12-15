@@ -680,7 +680,7 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         Some(
             self.resolve_player_credit(credit)
                 .and_then(|conn| self.player_entity_id_by_connection(conn))
-                .and_then(|id| u32::try_from(id).ok()),
+                .map(super::wire_entity_id_to_u32),
         )
     }
 
@@ -702,7 +702,7 @@ impl mobs::part_goals::GoalHost for Game<'_> {
                     None => {
                         let host = self.lan.as_ref()?;
                         let conn = host.mob_players.get(&mob.id)?;
-                        u32::try_from(host.hub.guest(*conn)?.entity_id).ok()?
+                        super::wire_entity_id_to_u32(host.hub.guest(*conn)?.entity_id)
                     }
                 };
                 let entity = self.entity(id)?;

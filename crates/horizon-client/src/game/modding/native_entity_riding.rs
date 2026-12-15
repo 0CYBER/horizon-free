@@ -91,7 +91,7 @@ impl Game<'_> {
                 return None;
             }
             let remote = self.remote.as_ref().filter(|remote| remote.logged_in)?;
-            let vehicle_id = if i32::try_from(entity.id()).ok()? == remote.entity_id {
+            let vehicle_id = if super::entity_id_to_wire(entity.id()) == remote.entity_id {
                 self.riding
             } else {
                 remote.passenger_vehicles.get(&entity.id()).copied()
