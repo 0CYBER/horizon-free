@@ -46,7 +46,13 @@ impl Game<'_> {
             }
         });
         if !changes.is_empty() {
-            self.with_player_block_edit(|g| g.predict_blocks(&changes, sequence));
+            let removed = self.with_player_block_edit(|g| {
+                g.predict_blocks(&changes, sequence);
+                g.world.block(pos[0], pos[1], pos[2]) != state
+            });
+            if removed {
+                self.native_client_player_destroyed_block(pos, state, None);
+            }
         }
         self.mining = None;
     }

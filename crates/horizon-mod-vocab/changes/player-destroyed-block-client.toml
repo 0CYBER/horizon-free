@@ -1,0 +1,2 @@
+ids = ["hook:client_player_destroyed_block", "type:ClientPlayerDestroyedBlockEvent"]
+why = "Client mods can hear the local player's predicted break at the client-side Block.destroy moment, with the pre-removal state and no block entity, so they can reproduce local effects (particles, sounds). The server-side player_destroyed_block hook is unchanged."

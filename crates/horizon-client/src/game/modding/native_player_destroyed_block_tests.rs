@@ -1,11 +1,14 @@
 //! `player_destroyed_block` heard through the game's own break path: a creative and a survival
 //! break are heard once with the removed state; a break `break_block` cancels and a piston's
 //! are not heard.
-use super::native_entity_refs::tests::with_game;
+use super::native_entity_refs::tests::{with_client_game, with_game};
 use horizon_client::{command::args::GameMode, items::ItemStack, motion::PlayerMotion};
 use horizon_core::{geometry::Vec3, position::BlockPos};
 
-use mod_api::{BreakBlockEvent, Flow, Hooks, PlayerDestroyedBlockEvent, ServerHost};
+use mod_api::{
+    BreakBlockEvent, ClientHost, ClientPlayerDestroyedBlockEvent, Flow, Hooks,
+    PlayerDestroyedBlockEvent, ServerHost,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
@@ -692,6 +695,102 @@ fn block_drops_holds_nothing_after_a_listener_panics() {
                     .broken_generation(&(chest[0], chest[1], chest[2]))
                     .is_none()
             );
+        });
+    });
+}
+
+#[test]
+#[ignore = "daily"]
+fn the_breaking_client_hears_its_predicted_break_with_a_client_host() {
+    #[derive(Debug, PartialEq, Eq)]
+    struct ClientHeard {
+        pos: [i32; 3],
+        state: String,
+        block_entity: bool,
+    }
+    struct ClientProbe {
+        heard: Arc<Mutex<Vec<ClientHeard>>>,
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for ClientProbe {
+        fn client_player_destroyed_block(
+            &self,
+            host: &mut dyn ClientHost,
+            event: &mut ClientPlayerDestroyedBlockEvent,
+        ) {
+            self.heard.lock().unwrap().push(ClientHeard {
+                pos: event.pos,
+                state: host.block_state_string(event.state).unwrap_or_default(),
+                block_entity: event.block_entity.is_some(),
+            });
+        }
+    }
+
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+        "client-destroyed",
+        Box::new(ClientProbe {
+            heard: heard.clone(),
+        }),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let (client, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(client, "Breaker").unwrap();
+            let spawn = horizon_protocol::packets::play::SpawnInfo {
+                dimension_type: 0,
+                dimension: "minecraft:overworld".into(),
+                seed: 0,
+                game_type: 0,
+                previous_game_type: None,
+                debug: false,
+                flat: true,
+                last_death: None,
+                portal_cooldown: 0,
+                sea_level: 63,
+            };
+            game.enter_remote_dimension(
+                &spawn,
+                false,
+                horizon_client::level_loading::Reason::Other,
+            );
+            game.remote.as_mut().unwrap().logged_in = true;
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(4.5, 64.0, 4.5)).unwrap());
+
+            let torch = [4, 65, 6];
+            place(game, torch, "minecraft:torch");
+            game.forced_hit = Some(super::Hit {
+                pos: torch,
+                face: [0, 0, -1],
+                point: [4.5, 65.5, 6.0],
+                inside: false,
+            });
+
+            // Survival click on a zero-hardness torch predicts the break and fires the client
+            // hook once with a ClientHost, the pre-removal torch state, and no block entity.
+            game.remote_start_attack();
+            assert_eq!(block(game, torch), "minecraft:air");
+            assert_eq!(
+                std::mem::take(&mut *heard.lock().unwrap()),
+                [ClientHeard {
+                    pos: torch,
+                    state: "minecraft:torch".into(),
+                    block_entity: false,
+                }]
+            );
+
+            // The same click in adventure mode without `can_break` is refused before prediction:
+            // the torch stays and the listener hears nothing.
+            place(game, torch, "minecraft:torch");
+            game.set_mode(GameMode::Adventure);
+            game.inventory[game.selected] = None;
+            game.remote_start_attack();
+            assert_eq!(block(game, torch), "minecraft:torch");
+            assert!(heard.lock().unwrap().is_empty());
         });
     });
 }
