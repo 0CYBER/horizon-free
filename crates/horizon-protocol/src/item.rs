@@ -633,9 +633,25 @@ impl Component {
                     w.varint(level);
                 }
             }
-            Self::Enchantments(list) | Self::StewEffects(list) => {
+            Self::Enchantments(list) => {
                 w.varint(list.len() as i32);
                 for (e, level) in list {
+                    w.varint(*e);
+                    w.varint(*level);
+                }
+            }
+            Self::StewEffects(list) => {
+                // Written for an older client, an effect it lacks is left out (as mob-effect
+                // packets drop it); shared effects keep their ids.
+                let kept: Vec<&(i32, i32)> = match ids::active() {
+                    Some((ids, ids::Way::Down)) => list
+                        .iter()
+                        .filter(|(e, _)| ids.mob_effect.down(*e).is_some())
+                        .collect(),
+                    _ => list.iter().collect(),
+                };
+                w.varint(kept.len() as i32);
+                for (e, level) in kept {
                     w.varint(*e);
                     w.varint(*level);
                 }
@@ -1894,6 +1910,36 @@ mod tests {
         assert_eq!(
             read.added,
             vec![(component::REPAIRABLE, Component::Raw(want.data))]
+        );
+    }
+
+    #[test]
+    fn stew_effects_written_down_drop_the_pinned_only_effect() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_8.ids().unwrap();
+        let mut stack = Stack::new(1, 1);
+        stack.added.push((
+            component::SUSPICIOUS_STEW_EFFECTS,
+            Component::StewEffects(vec![(5, 100), (39, 200)]),
+        ));
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            Template::write(&stack, &mut wire);
+        }
+        let back = {
+            let _up = ids::renumbering(old, Way::Up);
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        assert_eq!(
+            back.added,
+            vec![(
+                component::SUSPICIOUS_STEW_EFFECTS,
+                Component::StewEffects(vec![(5, 100)])
+            )]
         );
     }
 
