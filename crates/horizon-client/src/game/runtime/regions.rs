@@ -546,6 +546,9 @@ impl Spares {
         drop_off_thread(old_streaming);
         if let Some(host) = game.lan.as_mut() {
             host.hub.reset_region_shell();
+            host.hub.wake_request.clear();
+            host.hub.away_sleep.clear();
+            host.hub.wake_epoch = 0;
             host.mob_state.clear();
             host.mob_players.clear();
             host.states = Default::default();
@@ -706,6 +709,7 @@ pub(super) struct Seen {
     pub(super) entities: usize,
     pub(super) places: Vec<(i32, i32)>,
     pub(super) sleep: (i64, i64, i64),
+    pub(super) wake_epoch: u64,
     pub(super) players: Vec<AwayPlayer>,
     pub(super) status: Vec<AwayStatus>,
 }
@@ -761,6 +765,9 @@ pub(super) struct Slot {
     pub(super) players: Vec<AwayPlayer>,
     /// Its players' sleep counts as it last reported them.
     pub(super) sleep: (i64, i64, i64),
+    /// The latest night-skip wake epoch posted to this region; reports older than this
+    /// have their sleeping/deep counts ignored so an in-flight tick cannot re-trigger morning.
+    pub(super) wake_sent: u64,
     /// Its id in the level's [`SectionMap`], and the name it has among the regions ([`Game::route_region_chat`]).
     pub(super) uid: RegionId,
     /// Why its own thread asked for the server's ([`Report::wants`]).
@@ -807,6 +814,7 @@ impl Slot {
     pub(super) fn new(mut game: Box<Game<'static>>, uid: RegionId) -> Self {
         let cell = Arc::new(RegionCell::default());
         let save_saved = game.regions.saves.saved;
+        let wake_sent = game.lan.as_ref().map_or(0, |h| h.hub.wake_epoch);
         cell.saved.store(save_saved, Ordering::Release);
         game.regions.abandoned = Some(Arc::clone(&cell.abandoned));
         Self {
@@ -821,6 +829,7 @@ impl Slot {
             conns: Vec::new(),
             players: Vec::new(),
             sleep: (0, 0, 0),
+            wake_sent,
             wants: None,
             born: Vec::new(),
             chat: Vec::new(),
@@ -863,7 +872,11 @@ impl Slot {
             self.chunks = seen.chunks;
             self.entities = seen.entities;
             self.places = seen.places;
-            self.sleep = seen.sleep;
+            self.sleep = if seen.wake_epoch < self.wake_sent {
+                (seen.sleep.0, 0, 0)
+            } else {
+                seen.sleep
+            };
             self.players = seen.players;
             self.status = seen.status;
         }
@@ -1903,15 +1916,21 @@ impl Game<'_> {
         let copying = std::time::Instant::now();
         let now = std::time::Instant::now();
         let save = self.save_ask();
-        let wake = self.lan.as_ref().is_some_and(|h| h.hub.wake_request);
+        let dim_id = self.dim.id();
+        let wake = self.lan.as_ref().is_some_and(|h| h.hub.has_wake_request(dim_id));
         let mut away_out = std::mem::take(&mut self.regions.away_out);
         for slot in &mut set.games {
             // What is for its next tick, whether or not it is in a tick now: the night skip's wake-up, a save the
             // server ran since, a native mod's packets for its players.
             if wake {
-                slot.post(|w| {
+                slot.wake_sent += 1;
+                let epoch = slot.wake_sent;
+                slot.sleep.1 = 0;
+                slot.sleep.2 = 0;
+                slot.post(move |w| {
                     if let Some(shell) = w.lan.as_mut() {
-                        shell.hub.wake_request = true;
+                        shell.hub.request_wake(dim_id);
+                        shell.hub.wake_epoch = shell.hub.wake_epoch.max(epoch);
                     }
                 });
             }
@@ -1981,7 +2000,8 @@ impl Game<'_> {
         // A packet for a player no region reported yet waits for the next turn.
         self.regions.away_out.extend(away_out);
         if wake && let Some(host) = self.lan.as_mut() {
-            host.hub.wake_request = false;
+            host.hub.take_wake_request(dim_id);
+            host.hub.set_away_sleep(dim_id, (0, 0, 0));
         }
         self.regions.prof.add(Step::Copy, copying);
         // The regions a region split off before this turn read it.
@@ -2029,7 +2049,7 @@ impl Game<'_> {
             d += slot.sleep.2;
         }
         if let Some(host) = self.lan.as_mut() {
-            host.hub.away_sleep = (a, s, d);
+            host.hub.set_away_sleep(self.dim.id(), (a, s, d));
         }
     }
 
@@ -2208,7 +2228,8 @@ impl Game<'_> {
             .merge_region(uid, super::region_tasks::SERVER);
         if let Some(host) = self.lan.as_mut() {
             host.hub.release_away_conns(&slot.conns);
-            take_sleep(&mut host.hub.away_sleep, std::mem::take(&mut slot.sleep));
+            host.hub
+                .take_away_sleep(self.dim.id(), std::mem::take(&mut slot.sleep));
         }
         if let Some(mut w) = game {
             // The raids and the End's fight it still holds (its players left, and its ground unloaded) are the
@@ -2288,7 +2309,8 @@ impl Game<'_> {
                 host.take_region_back(shell);
             }
             if let Some(host) = self.lan.as_mut() {
-                take_sleep(&mut host.hub.away_sleep, std::mem::take(&mut slot.sleep));
+                host.hub
+                    .take_away_sleep(self.dim.id(), std::mem::take(&mut slot.sleep));
             }
             back.push(w);
         }
@@ -2312,10 +2334,11 @@ impl Game<'_> {
 
     /// A night skip's wake-up request that no region took (it came after their start) wakes the players now home.
     fn wake_returned_guests(&mut self) {
+        let dim_id = self.dim.id();
         if self
             .lan
             .as_mut()
-            .is_some_and(|h| std::mem::take(&mut h.hub.wake_request))
+            .is_some_and(|h| h.hub.take_wake_request(dim_id))
         {
             self.wake_guests();
         }
@@ -2763,20 +2786,21 @@ impl Game<'_> {
         self.world.entities_pending.clear();
         // Sleep: the night is skipped by the server, which sums what the regions report; a skipped night wakes
         // this region's players too.
+        let dim_id = self.dim.id();
         if self
             .lan
             .as_mut()
-            .is_some_and(|h| std::mem::take(&mut h.hub.wake_request))
+            .is_some_and(|h| h.hub.take_wake_request(dim_id))
         {
             self.wake_guests();
         }
         self.free_left_beds();
         if let Some(h) = self.lan.as_mut() {
-            h.hub.away_sleep = (0, 0, 0);
+            h.hub.set_away_sleep(dim_id, (0, 0, 0));
         }
         let counts = self.sleep_counts();
         if let Some(h) = self.lan.as_mut() {
-            h.hub.away_sleep = counts;
+            h.hub.set_away_sleep(dim_id, counts);
         }
         if let Some(level) = level {
             self.native_level_tick_post(level);
@@ -3088,7 +3112,8 @@ impl Game<'_> {
             chunks,
             entities,
             places: hub.guests.iter().map(|g| g.chunk()).collect(),
-            sleep: hub.away_sleep,
+            sleep: hub.away_sleep_for(self.dim.id()),
+            wake_epoch: hub.wake_epoch,
             players: hub
                 .guests
                 .iter()
@@ -3163,7 +3188,37 @@ impl Game<'_> {
         };
         let id = link.ids.fetch_add(1, Ordering::Relaxed) + 1;
         let dim = self.dim;
-        let layout = Regions::for_area(&area, (id as usize) << 20);
+        let mut claimed = Area::default();
+        let mut neighbours: FxHashSet<RegionId> = FxHashSet::default();
+        for (&section, &kind) in &area {
+            if link.shared.map.hand(link.id, id, section, kind) {
+                claimed.insert(section, kind);
+            } else {
+                match link.shared.map.claim(id, section, kind) {
+                    Claim::Held => {
+                        claimed.insert(section, kind);
+                    }
+                    Claim::Taken(other) => {
+                        if other.id != id {
+                            neighbours.insert(other.id);
+                        }
+                    }
+                }
+            }
+        }
+        if claimed.is_empty() {
+            for other in neighbours {
+                if other != link.id {
+                    link.shared.ask_merge(link.id, other);
+                }
+            }
+            self.lan = Some(host);
+            return Err(dest);
+        }
+        for &section in area.keys() {
+            self.regions.area.remove(&section);
+        }
+        let layout = Regions::for_area(&claimed, (id as usize) << 20);
         let conns: Vec<u32> = host
             .hub
             .guests
@@ -3206,13 +3261,10 @@ impl Game<'_> {
         {
             dest.give_arrivals(parcel);
         }
-        for (&section, &kind) in &area {
-            if !link.shared.map.hand(link.id, id, section, kind) {
-                link.shared.map.claim(id, section, kind);
-            }
-            self.regions.area.remove(&section);
+        for other in neighbours {
+            link.shared.ask_merge(id, other);
         }
-        dest.regions.area = area;
+        dest.regions.area = claimed;
         dest.regions.topology_seen = None;
         let born_link = RegionLink { id, ..link.clone() };
         dest.own_region_streaming(&born_link);
@@ -3375,6 +3427,7 @@ fn chunks_of(w: &Game<'_>) -> Vec<ChunkPos> {
 
 /// Takes the reported sleep counts of a region that ended or landed out of the total the server's hub keeps for
 /// the regions away.
+#[allow(dead_code)]
 fn take_sleep(total: &mut (i64, i64, i64), region: (i64, i64, i64)) {
     total.0 = (total.0 - region.0).max(0);
     total.1 = (total.1 - region.1).max(0);
@@ -4830,7 +4883,8 @@ pub(super) mod tests {
                 assert_eq!(bed_occupied(a, head), Some("true"));
 
                 // Morning wake via wake_request also clears occupied=false in the same tick.
-                a.lan.as_mut().unwrap().hub.wake_request = true;
+                let dim_id = a.dim.id();
+                a.lan.as_mut().unwrap().hub.request_wake(dim_id);
                 a.tick_region_phases().unwrap();
                 assert_eq!(a.command_guest(12).unwrap().bed, None);
                 assert_eq!(bed_occupied(a, head), Some("false"));
@@ -5400,6 +5454,431 @@ pub(super) mod tests {
                     after_census[0].0 < before_census[0].0 && after_census[1].0 == 0,
                     "worker region tick must maintain encoder cache and evict dead weak sections (before={before_census:?}, after={after_census:?})"
                 );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn nether_worker_respawn_without_bed_hands_off_to_overworld_and_routes_trip() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, mut spare, _shared, _spares| {
+                // Put worker region `a` in the Nether with guest 12 dead and no bed/anchor.
+                a.dim = Dim::Nether;
+                a.lan.as_mut().unwrap().hub.config.dimension = Dim::Nether.id().to_owned();
+                a.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| {
+                        g.dimension = Dim::Nether.id().into();
+                        g.dead = true;
+                        g.health = 0.0;
+                        g.respawn_elsewhere = None;
+                        g.spawn = None;
+                    })
+                    .unwrap();
+
+                a.guest_respawn(12);
+
+                // Worker must never open Overworld locally; it hands the dead player off to the server.
+                assert_eq!(a.dim, Dim::Nether);
+                assert!(a.lan.as_ref().unwrap().hub.guest(12).is_none());
+
+                // Server thread receives the respawn handoff in the Nether pass and respawns in Overworld.
+                let mut home = spare_game(a);
+                home.regions.worker = false;
+                home.regions.link = None;
+                home.regions.tasks = Arc::clone(&a.regions.tasks);
+                home.level.world_spawn = Some([0, 64, 0]);
+                let mut home_host = a.lan.as_ref().unwrap().region_shell();
+                home_host.hub.region_shell = false;
+                home.lan = Some(home_host);
+                home.enter_level(Dim::Nether).unwrap();
+                home.lan.as_mut().unwrap().hub.config.dimension = Dim::Nether.id().to_owned();
+
+                home.deliver_respawn_handoffs();
+
+                let g = home
+                    .lan
+                    .as_ref()
+                    .unwrap()
+                    .hub
+                    .guest(12)
+                    .expect("server thread holds respawned guest");
+                assert!(!g.dead);
+                assert_eq!(g.dimension, Dim::Overworld.id());
+                assert!(
+                    home.on_server_trip(12),
+                    "server thread queued Overworld world-spawn trip"
+                );
+
+                // On Overworld's pass, route_strays moves both the player and their server_trip into
+                // the owning Overworld worker region so it resolves with loaded chunks.
+                home.enter_level(Dim::Overworld).unwrap();
+                home.lan.as_mut().unwrap().hub.config.dimension = Dim::Overworld.id().to_owned();
+                let ow_shared = Arc::new(SetShared::default());
+                let section = (0, 0);
+                assert_eq!(ow_shared.map.claim(42, section, Kind::Ticking), Claim::Held);
+                spare.dim = Dim::Overworld;
+                spare.regions.worker = true;
+                let mut ow_shell = home.lan.as_ref().unwrap().region_shell();
+                ow_shell.hub.config.dimension = Dim::Overworld.id().to_owned();
+                spare.lan = Some(ow_shell);
+                let mut set = ResidentSet {
+                    shared: ow_shared,
+                    games: vec![Slot::new(spare, 42)],
+                    lent: Arc::default(),
+                };
+
+                home.route_strays(&mut set);
+
+                assert!(home.lan.as_ref().unwrap().hub.guest(12).is_none());
+                assert!(home.server_trips.is_empty());
+                let ow = set.games[0].game.as_deref().unwrap();
+                assert!(ow.lan.as_ref().unwrap().hub.guest(12).is_some());
+                assert!(
+                    ow.on_server_trip(12),
+                    "owning Overworld worker region received the respawn trip"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn night_skip_across_worker_regions_advances_one_morning_and_reaches_overworld_only() {
+        use crate::game::native_sound_refs::tests::packets;
+        use horizon_client::lan::PlayerSender;
+        use horizon_protocol::packets::play::Clientbound;
+        use std::sync::{atomic::AtomicUsize, mpsc};
+
+        fn overlays(rx: &mpsc::Receiver<horizon_client::lan::Out>) -> usize {
+            packets(rx)
+                .into_iter()
+                .filter(|p| matches!(p, Clientbound::SystemChat(chat) if chat.overlay))
+                .count()
+        }
+
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, mut spare, _shared, _spares| {
+                let (tx_ow, rx_ow) = mpsc::channel();
+                let (tx_nether, rx_nether) = mpsc::channel();
+                a.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| {
+                        g.sender = PlayerSender::new(tx_ow, Arc::new(AtomicUsize::new(0)));
+                        g.dimension = Dim::Overworld.id().into();
+                    })
+                    .unwrap();
+                a.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(13, |g| {
+                        g.sender = PlayerSender::new(tx_nether, Arc::new(AtomicUsize::new(0)));
+                        g.dimension = Dim::Nether.id().into();
+                    })
+                    .unwrap();
+                a.lan.as_ref().unwrap().hub.publish_roster();
+                a.lan.as_ref().unwrap().hub.publish_places();
+
+                let mut home = spare_game(a);
+                home.regions.worker = false;
+                home.regions.link = None;
+                let mut home_host = a.lan.as_ref().unwrap().region_shell();
+                home_host.hub.region_shell = false;
+                home_host.hub.config.dimension = Dim::Overworld.id().to_owned();
+                home_host.hub.set_away_sleep(Dim::Overworld.id(), (1, 1, 1));
+                home_host.hub.set_away_sleep(Dim::Nether.id(), (1, 0, 0));
+                home.lan = Some(home_host);
+                home.dim = Dim::Overworld;
+                home.set_command_clock_time(Dim::Overworld.id(), 13_000);
+
+                // Away sleep is keyed per dimension and actionbars reach Overworld workers only.
+                assert_eq!(home.sleep_counts(), (1, 1, 1));
+                home.announce_sleep_status();
+                assert_eq!(
+                    overlays(&rx_ow),
+                    1,
+                    "Overworld worker player receives sleep status actionbar"
+                );
+                assert_eq!(
+                    overlays(&rx_nether),
+                    0,
+                    "Nether worker player does not receive Overworld sleep actionbar"
+                );
+
+                home.dim = Dim::Nether;
+                assert_eq!(
+                    home.sleep_counts(),
+                    (1, 0, 0),
+                    "Overworld away_sleep must not bleed into Nether"
+                );
+                home.dim = Dim::Overworld;
+
+                // Night skip advances exactly one morning and queues Overworld wake_request.
+                home.tick_sleep();
+                assert_eq!(home.command_clock_time(Dim::Overworld.id()), 24_000);
+                assert!(
+                    home.lan
+                        .as_ref()
+                        .unwrap()
+                        .hub
+                        .has_wake_request(Dim::Overworld.id())
+                );
+
+                // Nether resident_turn must NOT consume Overworld's wake_request.
+                let mut nether_game = spare_game(a);
+                nether_game.dim = Dim::Nether;
+                nether_game.regions.worker = true;
+                let mut nether_shell = home.lan.as_ref().unwrap().region_shell();
+                nether_shell.hub.config.dimension = Dim::Nether.id().to_owned();
+                nether_game.lan = Some(nether_shell);
+                let mut nether_slot = Slot::new(nether_game, 51);
+                nether_slot.sleep = (1, 0, 0);
+                nether_slot.keep = true;
+                let nether_set = ResidentSet {
+                    shared: Arc::new(SetShared::default()),
+                    games: vec![nether_slot],
+                    lent: Arc::default(),
+                };
+                home.dim = Dim::Nether;
+                let _ = home.resident_turn(nether_set, false);
+                assert!(
+                    home.lan
+                        .as_ref()
+                        .unwrap()
+                        .hub
+                        .has_wake_request(Dim::Overworld.id()),
+                    "Nether resident_turn must not steal Overworld wake_request"
+                );
+
+                // Overworld resident_turn posts wake, clears stale sleeping/deep counts, and
+                // ignores any pre-wake in-flight report so a second morning never triggers.
+                spare.dim = Dim::Overworld;
+                spare.regions.worker = true;
+                let mut ow_shell = home.lan.as_ref().unwrap().region_shell();
+                ow_shell.hub.config.dimension = Dim::Overworld.id().to_owned();
+                spare.lan = Some(ow_shell);
+                let mut ow_slot = Slot::new(spare, 52);
+                ow_slot.sleep = (1, 1, 1);
+                ow_slot.keep = true;
+                let ow_set = ResidentSet {
+                    shared: Arc::new(SetShared::default()),
+                    games: vec![ow_slot],
+                    lent: Arc::default(),
+                };
+                home.dim = Dim::Overworld;
+                let mut ow_set = home.resident_turn(ow_set, false).unwrap();
+                assert!(
+                    !home
+                        .lan
+                        .as_ref()
+                        .unwrap()
+                        .hub
+                        .has_wake_request(Dim::Overworld.id())
+                );
+                assert_eq!(ow_set.games[0].sleep, (1, 0, 0));
+                assert_eq!(
+                    home.lan
+                        .as_ref()
+                        .unwrap()
+                        .hub
+                        .away_sleep_for(Dim::Overworld.id()),
+                    (1, 0, 0)
+                );
+
+                // Even if an in-flight worker report from before the wake arrives, stale
+                // sleeping/deep counts are suppressed by wake_epoch < wake_sent.
+                ow_set.games[0].take_in(Report {
+                    seen: Some(Seen {
+                        chunks: 1,
+                        entities: 0,
+                        places: vec![(0, 0)],
+                        sleep: (1, 1, 1),
+                        wake_epoch: 0,
+                        players: Vec::new(),
+                        status: Vec::new(),
+                    }),
+                    ..Default::default()
+                });
+                assert_eq!(ow_set.games[0].sleep, (1, 0, 0));
+                home.record_region_health(&ow_set);
+                home.tick_sleep();
+                assert_eq!(
+                    home.command_clock_time(Dim::Overworld.id()),
+                    24_000,
+                    "night skip must not advance a second day from stale slot.sleep"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn cross_region_teleport_dismounts_vehicle_discards_hook_and_closes_menu() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, spare, _shared, spares| {
+                spares.give(spare);
+                let mut born = a.region_topology().born.into_iter().next().unwrap();
+                let b = &mut born.game;
+                b.regions.worker = true;
+
+                let chest_pos = [5, 64, 5];
+                let chest = a
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:chest")
+                    .unwrap();
+                let air = a
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:air")
+                    .unwrap();
+                a.world
+                    .set(chest_pos[0], chest_pos[1], chest_pos[2], chest)
+                    .unwrap();
+                a.world
+                    .set(chest_pos[0], chest_pos[1] + 1, chest_pos[2], air)
+                    .unwrap();
+                a.world.block_entities.insert(
+                    chest_pos.into(),
+                    crate::game::BlockEntity::Chest(vec![None; 27]),
+                );
+                a.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(12, |g| {
+                        g.position = [5.5, 64.0, 6.5];
+                        g.previous_position = [5.5, 64.0, 6.5];
+                    })
+                    .unwrap();
+                let uuid12 = a.lan.as_ref().unwrap().hub.guest(12).unwrap().uuid;
+
+                // 1. Mount guest 12 on a boat in source region `a`.
+                let boat_id = 9001;
+                a.boats.push(crate::game::boats::Boat::new(
+                    boat_id,
+                    "oak".into(),
+                    horizon_core::geometry::Vec3::new(5.5, 64.0, 6.5),
+                    0.0,
+                ));
+                a.as_guest(12, |g| {
+                    g.ride_mount(
+                        crate::game::commands::Target::Player,
+                        crate::game::commands::Target::Boat(boat_id),
+                    )
+                })
+                .unwrap()
+                .unwrap();
+                assert_eq!(a.boat_passengers(boat_id), 1);
+                assert_eq!(
+                    a.lan.as_ref().unwrap().hub.guest(12).unwrap().vehicle,
+                    Some(boat_id)
+                );
+
+                // 2. Cast a fishing rod for guest 12 in source region `a`.
+                let rod = crate::game::ItemStack::new("minecraft:fishing_rod", 1);
+                a.as_guest(12, |g| g.use_fishing_rod(&rod));
+                assert!(a.lan.as_ref().unwrap().play.get(&12).unwrap().hook.is_some());
+
+                // 3. Open the chest in source region `a`.
+                assert_eq!(
+                    a.open_block_menu(12, chest_pos.into()),
+                    crate::game::lan_actions::MenuOpen::Opened
+                );
+                assert_eq!(a.lid_openers.get(&(5, 64, 5)), Some(&1));
+
+                // Cross-region teleport guest 12 into region `b`.
+                a.teleport_player_task(
+                    uuid12,
+                    crate::game::region_tasks::Arrival {
+                        dim: Dim::Overworld,
+                        position: [4805.5, 64.0, 5.5],
+                        rotation: None,
+                        keep_motion: false,
+                    },
+                );
+
+                // Source region `a` cleaned up boat rider and chest opener count.
+                assert_eq!(a.boat_passengers(boat_id), 0);
+                assert_eq!(a.lid_openers.get(&(5, 64, 5)), None);
+
+                // Destination region `b` adopts guest 12 with no vehicle, hook, or menu.
+                b.run_region_tasks();
+                let g12 = b
+                    .lan
+                    .as_ref()
+                    .unwrap()
+                    .hub
+                    .guest(12)
+                    .expect("guest 12 adopted by region b");
+                assert_eq!(g12.vehicle, None);
+                assert!(g12.menu.is_none());
+                assert!(
+                    b.lan
+                        .as_ref()
+                        .unwrap()
+                        .play
+                        .get(&12)
+                        .is_none_or(|p| p.hook.is_none()),
+                    "fishing hook must be discarded before cross-region handoff"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn carve_into_skips_sections_taken_by_another_region_and_requests_merge() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, spare, shared, _spares| {
+                let link = a.regions.link.clone().unwrap();
+                let ticking: Vec<(i32, i32)> = a.world.chunks.keys().copied().collect();
+                let cut = Regions::new(
+                    ticking,
+                    &[(0, 0), (300, 0)],
+                    a.lan.as_ref().unwrap().hub.config.view_distance + 1,
+                );
+                let mut area = cut.area_of(1);
+                let taken_section = (50, 50);
+                let other_id = 999;
+                assert_eq!(
+                    shared.map.claim(other_id, taken_section, Kind::Ticking),
+                    Claim::Held
+                );
+                area.insert(taken_section, Kind::View);
+
+                let born = a
+                    .carve_into(spare, area, &link)
+                    .ok()
+                    .expect("carve_into succeeds with remaining owned sections");
+                assert!(
+                    !born.game.regions.area.contains_key(&taken_section),
+                    "carved child must not record a section owned by another region"
+                );
+                assert_eq!(
+                    shared.map.owner(taken_section).map(|o| o.id),
+                    Some(other_id)
+                );
+                let merges = shared.merges.lock().unwrap();
+                assert!(
+                    merges.contains(&(born.id.min(other_id), born.id.max(other_id))),
+                    "carve_into must request a merge with the region owning the taken section"
+                );
+                drop(merges);
+
+                // If every section in the requested area is already taken, carve_into aborts cleanly.
+                let mut taken_only = Area::default();
+                taken_only.insert(taken_section, Kind::Ticking);
+                let spare2 = spare_game(a);
+                assert!(a.carve_into(spare2, taken_only, &link).is_err());
             });
         });
     }

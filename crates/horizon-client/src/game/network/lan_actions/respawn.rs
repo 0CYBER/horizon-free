@@ -20,18 +20,18 @@ impl Game<'_> {
         // player to the region that has them). A respawn point in another level is a trip between levels: the
         // dead player is handed to the server thread's game, which respawns them there at the start of this
         // level's next pass (`Game::deliver_respawn_handoffs`); no region comes home for it.
-        if self.regions.link.is_some()
-            && self.options.dedicated.is_some()
-            && host.hub.guests[i]
-                .respawn_elsewhere
-                .as_ref()
-                .is_some_and(|saved| {
-                    RespawnConfig::from_saved(saved).dim != self.dim
-                        || host.hub.guests[i].dimension != self.dim.id()
-                })
+        let respawn_dim = host.hub.guests[i]
+            .respawn_elsewhere
+            .as_ref()
+            .map_or(crate::game::Dim::Overworld, |saved| {
+                RespawnConfig::from_saved(saved).dim
+            });
+        if (self.regions.worker || self.regions.link.is_some())
+            && (respawn_dim != self.dim || host.hub.guests[i].dimension != self.dim.id())
         {
             let dim = self.dim;
             let position = host.hub.guests[i].position;
+            self.guest_close_menus_and_tell(conn);
             let Some(kit) = self.lan.as_mut().and_then(|h| h.take_player_kit(conn, dim)) else {
                 return;
             };
@@ -329,7 +329,7 @@ impl Game<'_> {
             // TeleportTransition.createDefault: no point of its own, so the
             // world spawn's free column once its chunks have loaded. A resident region's player gets it where
             // they end up holding them, which may be another region (`Game::run_after_arrivals`).
-            if self.regions.link.is_some() {
+            if self.regions.worker || self.regions.link.is_some() {
                 host_after_arrival(self, i, AfterArrival::WorldSpawnTrip);
             } else {
                 self.world_spawn_trip(conn, None);

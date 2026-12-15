@@ -82,3 +82,7 @@ horizon-client game::regions::tests::region_split_merge_and_take_back_preserve_p
 horizon-client game::regions::tests::stop_regions_adopts_born_drains_transfers_and_takes_returned_raids lib daily resources
 horizon-client game::regions::tests::persist_unknown_unsaved_and_spent_entity_families lib daily resources
 horizon-client game::regions::tests::fight_move_preserves_pending_gateways lib daily resources
+horizon-client game::regions::tests::nether_worker_respawn_without_bed_hands_off_to_overworld_and_routes_trip lib daily resources
+horizon-client game::regions::tests::night_skip_across_worker_regions_advances_one_morning_and_reaches_overworld_only lib daily resources
+horizon-client game::regions::tests::cross_region_teleport_dismounts_vehicle_discards_hook_and_closes_menu lib daily resources
+horizon-client game::regions::tests::carve_into_skips_sections_taken_by_another_region_and_requests_merge lib daily resources

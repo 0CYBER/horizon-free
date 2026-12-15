@@ -1119,7 +1119,9 @@ impl Shared {
                 let place = e.place.take();
                 *e = entry;
                 e.scoreboard = kept;
-                e.place = place;
+                if e.place.is_none() {
+                    e.place = place;
+                }
             }
             None => roster.push(entry),
         }

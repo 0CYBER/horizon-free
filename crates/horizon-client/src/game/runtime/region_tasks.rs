@@ -791,6 +791,14 @@ impl Game<'_> {
             self.arrive_player(target, arrival);
             return;
         }
+        // Clean up source-region attachments before handing the player off: dismount any
+        // vehicle (clearing mount rider & guest.vehicle), discard any active fishing bobber,
+        // and close any open container menu (decrementing opener counts in this region).
+        self.as_guest(conn, |g| g.stop_riding());
+        if let Some(play) = self.lan.as_mut().and_then(|h| h.play.get_mut(&conn)) {
+            play.hook.discard();
+        }
+        self.guest_close_menus_and_tell(conn);
         let dim = self.dim;
         let Some(kit) = self.lan.as_mut().and_then(|h| h.take_player_kit(conn, dim)) else {
             return;

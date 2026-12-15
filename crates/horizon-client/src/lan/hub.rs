@@ -582,10 +582,13 @@ pub struct Hub {
     /// server's thread carries them there ([`RegionChat`]). Only filled while regions are resident.
     pub region_chat_out: Vec<chat::RegionChat>,
     /// The sleep counts (players not in spectator mode, in bed, asleep 100 ticks) the resident regions reported
-    /// last, summed: the server's night skip counts them with its own players. In a region's hub: its own report.
-    pub away_sleep: (i64, i64, i64),
-    /// The night was skipped: the region wakes its players on its next tick.
-    pub wake_request: bool,
+    /// last, summed per dimension: the server's night skip counts them with its own players in that dimension.
+    /// In a region's hub: its own report under its dimension.
+    pub away_sleep: std::collections::HashMap<String, (i64, i64, i64)>,
+    /// Dimensions whose night was skipped: each resident region in that dimension wakes its players on its next tick.
+    pub wake_request: std::collections::HashSet<String>,
+    /// Highest night-skip wake epoch this region hub has received from the server thread.
+    pub wake_epoch: u64,
     /// Network events a landing gave back: the next poll handles them first.
     replay: Vec<(NetEvent, crate::net::ingress::ReceiveLease<NetEvent>)>,
     /// Each level's tracked entities, by dimension.
@@ -1282,8 +1285,9 @@ impl Hub {
             item_ids: Default::default(),
             entity_types: Default::default(),
             away: Default::default(),
-            away_sleep: (0, 0, 0),
-            wake_request: false,
+            away_sleep: std::collections::HashMap::new(),
+            wake_request: std::collections::HashSet::new(),
+            wake_epoch: 0,
             away_duplicates: Vec::new(),
             away_inbox: Arc::default(),
             region_shell: false,
@@ -1542,7 +1546,13 @@ impl Hub {
             latency: g.latency.clone(),
             permission: g.permission,
             scoreboard: None,
-            place: None,
+            place: Some(super::RosterPlace {
+                dimension: g.dimension,
+                position: g.position,
+                rotation: [g.yaw, g.pitch],
+                health: g.health,
+                game_mode: g.game_mode,
+            }),
         });
     }
     /// [`Self::broadcast`] to the held players as well, which keep a picture of
@@ -1979,8 +1989,43 @@ impl Hub {
             overlay: true,
         }));
     }
+    /// Reported sleep counts from resident regions in `dim`.
+    pub fn away_sleep_for(&self, dim: &str) -> (i64, i64, i64) {
+        self.away_sleep.get(dim).copied().unwrap_or((0, 0, 0))
+    }
+    /// Sets reported sleep counts from resident regions in `dim`.
+    pub fn set_away_sleep(&mut self, dim: &str, counts: (i64, i64, i64)) {
+        if counts == (0, 0, 0) {
+            self.away_sleep.remove(dim);
+        } else {
+            self.away_sleep.insert(dim.to_owned(), counts);
+        }
+    }
+    /// Subtracts a region's reported sleep counts from `dim`'s total when that region ends or lands.
+    pub fn take_away_sleep(&mut self, dim: &str, delta: (i64, i64, i64)) {
+        let current = self.away_sleep_for(dim);
+        let next = (
+            (current.0 - delta.0).max(0),
+            (current.1 - delta.1).max(0),
+            (current.2 - delta.2).max(0),
+        );
+        self.set_away_sleep(dim, next);
+    }
+    /// Records a night-skip wake request for `dim`.
+    pub fn request_wake(&mut self, dim: &str) {
+        self.wake_request.insert(dim.to_owned());
+    }
+    /// Whether `dim` has a pending night-skip wake request.
+    pub fn has_wake_request(&self, dim: &str) -> bool {
+        self.wake_request.contains(dim)
+    }
+    /// Consumes a pending night-skip wake request for `dim`.
+    pub fn take_wake_request(&mut self, dim: &str) -> bool {
+        self.wake_request.remove(dim)
+    }
     /// [`Self::overlay_message`] to the players of the level in place only
-    /// (`ServerLevel.announceSleepStatus`'s `this.players`).
+    /// (`ServerLevel.announceSleepStatus`'s `this.players`), including players
+    /// in resident regions of the same dimension.
     pub fn overlay_message_here(&self, content: Tag) {
         let packet = C::SystemChat(play::SystemChat {
             content,
@@ -1990,6 +2035,15 @@ impl Hub {
             &packet,
             self.guests.simulation_iter().filter(|g| self.here(g)),
         );
+        let body = packet.encode();
+        for e in self.lan.shared.roster_others(|c| self.guest(c).is_some()) {
+            if e.place
+                .as_ref()
+                .is_some_and(|p| p.dimension == self.config.dimension.as_str())
+            {
+                e.sender.send(body.clone());
+            }
+        }
     }
     /// A chat message from the host (a disguised chat: the host has no connection to sign with).
     pub fn chat(&self, sender: &str, text: &str) {
