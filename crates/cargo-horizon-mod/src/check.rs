@@ -2,7 +2,9 @@
 //! run anywhere: its kind's own checks (docs/modding/src/reference/registry-index.md), its signature
 //! when given a key, and for a `.hmod` whether it is content only or WebAssembly code.
 use horizon_mod_package::index::{self, Facts, Kind};
+use horizon_port_pack::upgrade::RENAMED_FOLDERS;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 pub struct Report {
@@ -13,7 +15,8 @@ pub struct Report {
     pub signed: bool,
     /// A `.hmod` with a `[wasm]` section: WebAssembly code, not content only.
     pub wasm: bool,
-    /// What the file should fix but its check passes anyway, each a `warning: ...` line.
+    /// What the file should fix but its check passes anyway, each a `warning: ...` line
+    /// (such as its licence notice missing, or data folders renamed in 26.3).
     pub warnings: Vec<String>,
 }
 
@@ -96,6 +99,39 @@ impl Report {
     }
 }
 
+/// One warning per `data/<ns>/<old>/` folder that 26.3 renamed, naming the folder 26.3 reads.
+pub(crate) fn renamed_folder_warnings<'a>(paths: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut counts: BTreeMap<(&'a str, &'static str, &'static str), usize> = BTreeMap::new();
+    for path in paths {
+        let Some(rest) = path.strip_prefix("data/") else {
+            continue;
+        };
+        let Some((namespace, rest)) = rest.split_once('/') else {
+            continue;
+        };
+        if namespace.is_empty() {
+            continue;
+        }
+        for &(old, new) in RENAMED_FOLDERS {
+            if let Some(after) = rest.strip_prefix(old)
+                && after.starts_with('/')
+                && after.len() > 1
+            {
+                *counts.entry((namespace, old, new)).or_default() += 1;
+                break;
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .map(|((ns, old, new), count)| {
+            format!(
+                "data/{ns}/{old}/: 26.3 does not read this folder, so its {count} file(s) are left out; 26.3 reads data/{ns}/{new}/, in 26.3's format"
+            )
+        })
+        .collect()
+}
+
 /// The kind of a package, inspecting mod archives for their native manifest.
 pub fn kind_of(path: &Path) -> Option<Kind> {
     match path.extension()?.to_str()? {
@@ -132,16 +168,37 @@ pub fn check(
         (None, None) => false,
         _ => return Err("--key and --signature go together".into()),
     };
-    let wasm = kind == Kind::Mod
-        && horizon_mod_package::Package::read(path)?
-            .manifest
-            .wasm
-            .is_some();
+    // Renamed-folder warnings join the licence warning in `warnings`, each a
+    // `warning: ...` line (the licence warning arrives already prefixed).
+    let (wasm, mut warnings) = match kind {
+        Kind::Mod => {
+            let package = horizon_mod_package::Package::read(path)?;
+            let content = horizon_mod_package::Content::read(path, &package.manifest)?;
+            (
+                package.manifest.wasm.is_some(),
+                renamed_folder_warnings(content.files.iter().map(String::as_str))
+                    .into_iter()
+                    .map(|warning| format!("warning: {warning}"))
+                    .collect(),
+            )
+        }
+        Kind::NativeMod => {
+            let bundle = index::native::Bundle::read(path)?;
+            (
+                false,
+                renamed_folder_warnings(bundle.files.keys().map(String::as_str))
+                    .into_iter()
+                    .map(|warning| format!("warning: {warning}"))
+                    .collect(),
+            )
+        }
+        _ => (false, Vec::new()),
+    };
     // A warning, never an error: a permissive licence's notice missing from the bundle
     // (horizon-rust/horizon-mods#219) is for a reviewer to ask for, not a refusal.
-    let warnings = index::license_notice_warning(&facts.license, path)
-        .into_iter()
-        .collect();
+    if let Some(warning) = index::license_notice_warning(&facts.license, path) {
+        warnings.push(warning);
+    }
     Ok(Report {
         kind,
         facts,
@@ -224,6 +281,69 @@ mod tests {
         assert!(text.contains("WebAssembly code: runs sandboxed"), "{text}");
         assert!(!text.contains("no code"), "{text}");
         assert_eq!(report.json()["wasm"], true);
+    }
+
+    #[test]
+    fn files_in_a_folder_26_3_renamed_are_named_once_per_folder() {
+        let warnings = renamed_folder_warnings([
+            "data/b/worldgen/configured_feature/ore.json",
+            "data/b/worldgen/configured_feature/nested/tree.json",
+            "data/b/worldgen/configured_carver/cave.json",
+            "data/b/worldgen/feature/already_26_3.json",
+            "data/b/worldgen/carver/already_26_3.json",
+            "data/b/worldgen/configured_feature_extra/not_renamed.json",
+            "assets/b/worldgen/configured_feature/ignored.json",
+        ]);
+        assert_eq!(
+            warnings,
+            vec![
+                "data/b/worldgen/configured_carver/: 26.3 does not read this folder, so its 1 file(s) are left out; 26.3 reads data/b/worldgen/carver/, in 26.3's format",
+                "data/b/worldgen/configured_feature/: 26.3 does not read this folder, so its 2 file(s) are left out; 26.3 reads data/b/worldgen/feature/, in 26.3's format",
+            ]
+        );
+    }
+
+    #[test]
+    fn check_warns_without_refusing_when_mod_uses_renamed_data_folders() {
+        use horizon_mod_package::Package;
+        let manifest = "id = \"old_worldgen\"\nname = \"Old Worldgen\"\nversion = \"0.1.0\"\napi = \"0.2\"\ncapabilities = [\"registries\"]\n";
+        let dir = tempfile::tempdir().unwrap();
+        let hmod = dir.path().join("old_worldgen-0.1.0.hmod");
+        std::fs::write(
+            &hmod,
+            Package::write_files(
+                manifest,
+                &[
+                    (
+                        "data/old_worldgen/worldgen/configured_feature/a.json",
+                        b"{}",
+                    ),
+                    (
+                        "data/old_worldgen/worldgen/configured_feature/b.json",
+                        b"{}",
+                    ),
+                    ("data/old_worldgen/worldgen/configured_carver/c.json", b"{}"),
+                ],
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let report = check(&hmod, kind_of(&hmod).unwrap(), None, None).unwrap();
+        assert_eq!(report.warnings.len(), 2);
+        let text = report.text();
+        assert!(
+            text.contains(
+                "warning: data/old_worldgen/worldgen/configured_carver/: 26.3 does not read this folder, so its 1 file(s) are left out; 26.3 reads data/old_worldgen/worldgen/carver/, in 26.3's format"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "warning: data/old_worldgen/worldgen/configured_feature/: 26.3 does not read this folder, so its 2 file(s) are left out; 26.3 reads data/old_worldgen/worldgen/feature/, in 26.3's format"
+            ),
+            "{text}"
+        );
+        assert_eq!(report.json()["warnings"], json!(report.warnings));
     }
 
     /// A native `.hmod` of `notice_mod` under `license`, with `source` as its only code
