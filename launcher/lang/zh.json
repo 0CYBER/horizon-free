@@ -1841,6 +1841,8 @@
   "the {day} update": "{day} 的更新",
   "the {day}, {time} UTC update": "{day} {time} UTC 的更新",
   "under 1 MB": "不到 1 MB",
+  "unknown asset kind {kind}": "未知的资产类型 {kind}",
+  "unknown codec {codec}": "未知的编码 {codec}",
   "your Horizon version": "您的 Horizon 版本",
   "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may have to sign in again next time.": "{account} 的续期登录信息无法保存到钥匙串（{error}）：下次可能需要重新登录。",
   "{code}: {owners}: {target}: {why}": "{code}：{owners}：{target}：{why}",

@@ -1667,6 +1667,8 @@
   "tweaks": "tweaks",
   "under 1 MB": "under 1 MB",
   "under a minute": "under a minute",
+  "unknown asset kind {kind}": "unknown asset kind {kind}",
+  "unknown codec {codec}": "unknown codec {codec}",
   "up to date": "up to date",
   "up to {max} players": "up to {max} players",
   "up {time}": "up {time}",
