@@ -3997,7 +3997,7 @@ pub fn nightly_downgrade(
         .iter()
         .filter(|v| crate::nightly::date_of(v).is_some())
         .filter(|v| compare_catalog_versions(&release.tag, v, releases).is_lt())
-        .max_by(|a, b| compare_versions(a, b))?;
+        .max_by(|a, b| compare_catalog_versions(a, b, releases))?;
     Some(crate::i18n::trf(
         "{tag} is older than {newest}, which is installed: installing it as a rollback. The selection \
          only moves to it when you pick it.",
@@ -5383,6 +5383,34 @@ mod tests {
         );
         assert!(nightly_downgrade(&releases[1], &releases, &[alias.into()]).is_some());
         assert!(nightly_downgrade(&releases[0], &releases, &[earlier.into()]).is_none());
+    }
+
+    #[test]
+    fn the_downgrade_warning_names_the_catalog_newest_installed_build() {
+        let asset = "horizon-linux-x86_64.tar.gz";
+        let tag = |tag: &str, title: &str| serde_json::json!({"tag_name": tag, "name": title, "assets": [{"name": asset, "size": 1}]});
+        let list = listed(&serde_json::json!([
+            tag("nightly", "Nightly 2026-12-06 · bbbbbbb"),
+            tag("nightly-2026-12-06-ccccccc", "Nightly 2026-12-06 · ccccccc"),
+            tag("nightly-2026-12-06-aaaaaaa", "Nightly 2026-12-06 · aaaaaaa"),
+        ]));
+        let releases = game_releases_with(&list, Some(asset), None);
+        // Installing the oldest build of the day while the catalog-newest
+        // (listed first) and a middle build are installed: the warning names
+        // the catalog-newest, not the last same-day build in the list.
+        let warning = nightly_downgrade(
+            &releases[2],
+            &releases,
+            &[
+                "nightly-2026-12-06-bbbbbbb".into(),
+                "nightly-2026-12-06-ccccccc".into(),
+            ],
+        )
+        .unwrap();
+        assert!(
+            warning.contains("older than nightly-2026-12-06-bbbbbbb"),
+            "{warning}"
+        );
     }
 
     use std::cmp::Ordering::*;
