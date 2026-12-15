@@ -87,6 +87,17 @@ fn encode(draws: &[GuiDraw]) -> Vec<Value> {
                 stack.pop();
                 continue;
             }
+            GuiDraw::Triangles(tris) => {
+                let verts: Vec<_> = tris
+                    .iter()
+                    .map(|tri| {
+                        tri.iter()
+                            .map(|v| json!({"pos": v.pos, "argb": v.argb as i32}))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect();
+                json!({"type": "triangles", "triangles": verts})
+            }
             GuiDraw::Sprite {
                 sprite,
                 x,

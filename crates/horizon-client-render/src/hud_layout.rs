@@ -6,7 +6,7 @@
 //! drawing so the parity fixture can compare them with the vanilla client.
 use crate::{font::Font, text::Text};
 use horizon_core::random::{LegacyRandom, RandomSource};
-pub use mod_api::client::hud_layout::{Blend, HealthInputs, HeartKind, PoseOp};
+pub use mod_api::client::hud_layout::{Blend, GuiVertex, HealthInputs, HeartKind, PoseOp};
 use smallvec::{SmallVec, smallvec};
 use std::borrow::Cow;
 
@@ -105,6 +105,10 @@ pub enum GuiDraw {
     Push(Vec<PoseOp>),
     /// `pose().popMatrix()`.
     Pop,
+    /// Untextured triangles with a straight-alpha ARGB colour per corner, in the current pose
+    /// and clip. Either winding draws. If any corner is non-finite (before or after the pose),
+    /// nothing from this command is drawn.
+    Triangles(Vec<[GuiVertex; 3]>),
 }
 
 /// A JOML `Matrix3x2f` as `[m00, m01, m10, m11, m20, m21]`.
@@ -142,14 +146,29 @@ pub const WHITE: u32 = 0xFFFF_FFFF;
 pub fn draws_top(draws: &[GuiDraw]) -> Option<i32> {
     draws
         .iter()
-        .filter_map(|d| match *d {
+        .filter_map(|d| match d {
             GuiDraw::Sprite { y, .. }
             | GuiDraw::AtlasSprite { y, .. }
             | GuiDraw::Blit { y, .. }
             | GuiDraw::Texture { y, .. }
             | GuiDraw::Text { y, .. }
-            | GuiDraw::Item { y, .. } => Some(y),
-            GuiDraw::Fill { y0, .. } | GuiDraw::FillGradient { y0, .. } => Some(y0),
+            | GuiDraw::Item { y, .. } => Some(*y),
+            GuiDraw::Fill { y0, .. } | GuiDraw::FillGradient { y0, .. } => Some(*y0),
+            GuiDraw::Triangles(tris) => {
+                let mut min_y: Option<f32> = None;
+                for tri in tris {
+                    for v in tri {
+                        if !v.pos[0].is_finite() || !v.pos[1].is_finite() {
+                            return None;
+                        }
+                        min_y = Some(match min_y {
+                            Some(cur) => cur.min(v.pos[1]),
+                            None => v.pos[1],
+                        });
+                    }
+                }
+                min_y.map(|y| y.floor() as i32)
+            }
             GuiDraw::Push(_) | GuiDraw::Pop => None,
         })
         .min()
@@ -1125,6 +1144,30 @@ fn paint_translated_with_scratch(
                     stack.pop();
                 }
             }
+            GuiDraw::Triangles(tris) => {
+                let all_finite = tris.iter().all(|tri| {
+                    tri.iter().all(|v| {
+                        let [x, y] = v.pos;
+                        if !x.is_finite() || !y.is_finite() {
+                            return false;
+                        }
+                        if pose != IDENTITY {
+                            let px = pose[0] * x + pose[2] * y + pose[4];
+                            let py = pose[1] * x + pose[3] * y + pose[5];
+                            px.is_finite() && py.is_finite()
+                        } else {
+                            true
+                        }
+                    })
+                });
+                if all_finite {
+                    for tri in tris {
+                        let corners = [tri[0].pos, tri[1].pos, tri[2].pos];
+                        let colors = [abgr(tri[0].argb), abgr(tri[1].argb), abgr(tri[2].argb)];
+                        batch.fill_triangle_shaded(atlas, corners, colors);
+                    }
+                }
+            }
         }
         if pose != IDENTITY {
             for v in &mut batch.vertices[start..] {
@@ -1156,6 +1199,10 @@ fn opaque(color: u32) -> u32 {
 #[cfg(test)]
 #[path = "hud_layout_gradient_tests.rs"]
 mod gradient_tests;
+
+#[cfg(test)]
+#[path = "hud_layout_triangle_tests.rs"]
+mod triangle_tests;
 
 #[cfg(test)]
 mod pose_tests {

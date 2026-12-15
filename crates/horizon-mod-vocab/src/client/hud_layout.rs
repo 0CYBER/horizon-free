@@ -37,6 +37,17 @@ impl Blend {
         }
     }
 }
+/// One corner of a coloured GUI triangle: a position in GUI pixels and a straight-alpha ARGB
+/// colour (`0xAARRGGBB`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+// exhaustive: plain value of two public fields
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct GuiVertex {
+    /// Corner position `[x, y]` in GUI pixels.
+    pub pos: [f32; 2],
+    /// Corner colour as straight-alpha ARGB (`0xAARRGGBB`).
+    pub argb: u32,
+}
 /// One `GuiGraphicsExtractor` call.
 /// Text deeper than 512 nodes refuses the whole command buffer at the game boundary.
 #[derive(Clone, Debug, PartialEq)]
@@ -136,6 +147,10 @@ pub enum GuiDraw {
     Push(Vec<PoseOp>),
     /// `pose().popMatrix()`.
     Pop,
+    /// Untextured triangles with a straight-alpha ARGB colour per corner, in the current pose
+    /// and clip. Either winding draws. If any corner is non-finite (before or after the pose),
+    /// nothing from this command is drawn.
+    Triangles(Vec<[GuiVertex; 3]>),
 }
 
 /// Why [`DrawContext::gui_paint_checked`](crate::DrawContext::gui_paint_checked) refused a

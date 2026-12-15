@@ -140,6 +140,7 @@ macro_rules! gui_draw_value {
             },
             $from::Push(ops) => $to::Push(ops.clone()),
             $from::Pop => $to::Pop,
+            $from::Triangles(tris) => $to::Triangles(tris.clone()),
         }
     };
 }

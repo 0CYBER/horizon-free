@@ -113,9 +113,19 @@ impl HudBatch {
         }
     }
 
+    /// A triangle with a colour per corner (GUI px corners, packed RGBA colours, any winding).
+    pub fn fill_triangle_shaded(
+        &mut self,
+        atlas: &HudAtlas,
+        corners: [[f32; 2]; 3],
+        colors: [u32; 3],
+    ) {
+        self.triangle_shaded(white(atlas), corners, colors);
+    }
+
     /// A triangle in one colour (GUI px corners, any winding).
     pub fn fill_triangle(&mut self, atlas: &HudAtlas, corners: [[f32; 2]; 3], color: u32) {
-        self.triangle_shaded(white(atlas), corners, [color; 3]);
+        self.fill_triangle_shaded(atlas, corners, [color; 3]);
     }
 
     /// A fan in one colour: a triangle from `centre` to each two neighbouring points of `rim`

@@ -92,6 +92,13 @@ pub trait DrawContext {
     fn fill_gradient(&mut self, rect: [f32; 4], top: u32, bottom: u32) {
         unimplemented!("DrawContext::fill_gradient")
     }
+    /// Untextured triangles in GUI pixels, each corner carrying its own straight-alpha ARGB
+    /// colour (`0xAARRGGBB`), which blends across the triangle. Either winding draws, under
+    /// the current translation and clip ([`push_clip`](Self::push_clip)). If any corner is
+    /// non-finite before or after translation, the whole call draws nothing.
+    fn triangles(&mut self, triangles: &[[GuiVertex; 3]]) {
+        unimplemented!("DrawContext::triangles")
+    }
     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
     /// `name` (a GUI sprite id such as `container/slot`, `minecraft:container/slot`,
     /// or `mymod:panel`, as well as dynamic textures and registered atlas sprites),

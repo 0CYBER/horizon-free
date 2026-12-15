@@ -150,6 +150,32 @@ vanilla's corner arguments: `top` stays on the `y0` edge and `bottom` on the `y1
 - **Cost.** One quad on the GUI batch, as `fill`; nothing is drawn or kept when a mod doesn't call it.
 - **Wire layout.** `GuiDraw` gained the `FillGradient` variant: rebuild wasm mods against the new SDK.
 
+## Coloured triangles
+
+`DrawContext::triangles(&[[GuiVertex; 3]])` draws untextured triangles for custom shapes that rectangles
+cannot make: discs, rings, rounded panels, line icons and arrows. Each corner is a `GuiVertex { pos, argb }`
+with a position `[x, y]` in GUI pixels and a straight-alpha ARGB colour (`0xAARRGGBB`) that blends across the
+triangle. Either winding draws.
+
+```rust,ignore
+fn gui_render_post(&self, _: &dyn ClientHost, event: &mut GuiRenderPostEvent<'_>) {
+    let arrow = [[
+        GuiVertex { pos: [20.0, 10.0], argb: 0xFFFF_CC00 },
+        GuiVertex { pos: [32.0, 26.0], argb: 0xFFFF_4400 },
+        GuiVertex { pos: [8.0, 26.0], argb: 0xFFFF_4400 },
+    ]];
+    event.batch.triangles(&arrow);
+}
+```
+
+In a `gui_paint` buffer the same call is `GuiDraw::Triangles(Vec<[GuiVertex; 3]>)`.
+
+- **Pose and clip.** Triangles follow the current translation / `gui_paint` pose stack (`Push`) and the hook
+  call's clip (`push_clip`), keeping their per-corner colour ramp across clipped edges.
+- **Non-finite corners.** If any corner in a call is NaN or infinite (before or after the active pose or
+  translation), the whole call is refused and draws nothing.
+- **Wire layout.** `GuiDraw` gained the `Triangles` variant: rebuild wasm mods against the new SDK.
+
 ## Branded loading overlay (native client)
 
 Implement `ModHooks::loading_overlay_style` to change the branded startup,

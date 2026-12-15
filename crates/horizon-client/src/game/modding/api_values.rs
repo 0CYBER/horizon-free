@@ -2014,6 +2014,20 @@ mod gui_draw_boundary_tests {
                 tex: [128, 64],
                 color: 0xAABBCCDD,
             },
+            D::Triangles(vec![[
+                horizon_client::hud_layout::GuiVertex {
+                    pos: [1.0, 2.0],
+                    argb: 0xFFFF_0000,
+                },
+                horizon_client::hud_layout::GuiVertex {
+                    pos: [3.0, 4.0],
+                    argb: 0x8000_FF00,
+                },
+                horizon_client::hud_layout::GuiVertex {
+                    pos: [5.0, 6.0],
+                    argb: 0x4000_00FF,
+                },
+            ]]),
         ];
         let api = commands.try_into_api().unwrap();
         let actual: Result<Vec<D>, mod_api::text::TextFormError> = api.try_into_engine(&());
