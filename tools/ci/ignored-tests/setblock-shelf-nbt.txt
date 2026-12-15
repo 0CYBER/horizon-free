@@ -1,0 +1,2 @@
+# setblock shelf NBT: Items and the container component survive /setblock and /data get; real registry needs the prepared resources.
+horizon-client game::commands::data::shelf_setblock_tests::setblock_shelf_keeps_items_container_component_and_alignment lib daily resources

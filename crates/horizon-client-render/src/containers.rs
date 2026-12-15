@@ -492,12 +492,15 @@ fn container_size(name: &str) -> Option<usize> {
     stock_container(name).and_then(|container| container.slots)
 }
 /// A vanilla shelf block: `minecraft:<wood>_shelf` for each wood type, not
-/// anything ending in `_shelf`.
+/// anything ending in `_shelf`. The shared type id `minecraft:shelf` counts
+/// too: a saved shelf tag carries it, and decoding reads a tag's id as the
+/// factory name (as `sign_kind` accepts `minecraft:sign`).
 fn is_vanilla_shelf(name: &str) -> bool {
     matches!(
         name.strip_prefix("minecraft:"),
         Some(
-            "oak_shelf"
+            "shelf"
+                | "oak_shelf"
                 | "spruce_shelf"
                 | "birch_shelf"
                 | "jungle_shelf"
@@ -509,6 +512,7 @@ fn is_vanilla_shelf(name: &str) -> bool {
                 | "bamboo_shelf"
                 | "crimson_shelf"
                 | "warped_shelf"
+                | "poplar_shelf"
         )
     )
 }
@@ -1160,6 +1164,23 @@ mod tests {
                 "{block}"
             );
         }
+    }
+
+    /// A saved shelf tag carries the type id `minecraft:shelf`, shared by
+    /// every wood shelf block; decoding it reads that id as the factory
+    /// name (as a sign's does), so the type id itself builds a shelf.
+    #[test]
+    fn a_shelf_type_id_builds_a_shelf_entity() {
+        let entity = BlockEntity::for_block("minecraft:shelf").expect("shelf type id");
+        assert!(matches!(entity, BlockEntity::Shelf(_)));
+        assert_eq!(entity.id(), "minecraft:shelf");
+        assert_eq!(entity.slots().len(), 3);
+        assert!(entity.fits("minecraft:oak_shelf"));
+        assert!(entity.fits("minecraft:shelf"));
+        // Poplar is the thirteenth vanilla wood (`BlockEntityTypes.SHELF`).
+        let poplar = BlockEntity::for_block("minecraft:poplar_shelf").expect("poplar shelf block");
+        assert!(matches!(poplar, BlockEntity::Shelf(_)));
+        assert!(poplar.fits("minecraft:poplar_shelf"));
     }
 
     /// A mod block templated on a vanilla chest or shulker box inherits the

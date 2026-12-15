@@ -3460,6 +3460,60 @@ fn native_saved_ids_must_match_the_declared_block_membership() {
     );
 }
 
+/// A shelf's saved tag (the chunk and `/setblock` shape: the shared type id
+/// `minecraft:shelf`, its `Items` and `align_items_to_bottom`) decodes under
+/// any wood shelf block, as vanilla's chunk load and `loadWithComponents`
+/// read it.
+#[test]
+fn a_saved_shelf_tag_decodes_its_items_and_alignment() {
+    use super::*;
+    let saved = horizon_core::nbt::parse_snbt(
+        r#"{id:"minecraft:shelf",x:1,y:64,z:2,Items:[{Slot:0b,id:"minecraft:stone",count:3}],align_items_to_bottom:1b,components:{"minecraft:container":[{slot:0,item:{id:"minecraft:stone",count:3}}]}}"#,
+    )
+    .unwrap()
+    .0;
+    let (_, entity) =
+        decode_block_entity_for_block(&saved, "minecraft:oak_shelf").expect("a saved shelf");
+    let crate::containers::BlockEntity::Shelf(shelf) = &entity else {
+        panic!("not a shelf: {entity:?}");
+    };
+    let held = shelf.items[0].as_ref().expect("slot 0 held");
+    assert_eq!(&*held.item, "minecraft:stone");
+    assert_eq!(held.count, 3);
+    assert!(shelf.align_to_bottom);
+    // Reloading what a shelf encodes keeps the same stack and flag.
+    let encoded =
+        crate::save::block_entity_encode::encode((1, 64, 2), &entity, "minecraft:oak_shelf");
+    let (_, back) =
+        decode_block_entity_for_block(&encoded, "minecraft:oak_shelf").expect("encoded shelf");
+    let crate::containers::BlockEntity::Shelf(back) = &back else {
+        panic!("not a shelf: {back:?}");
+    };
+    let held = back.items[0].as_ref().expect("slot 0 still held");
+    assert_eq!(&*held.item, "minecraft:stone");
+    assert_eq!(held.count, 3);
+    assert!(back.align_to_bottom);
+    assert!(decode_block_entity_for_block(&saved, "minecraft:stone").is_none());
+}
+
+/// A chest's and a barrel's saved `Items` decode into their slots (a barrel
+/// saves under the chest type's representation but its own type id).
+#[test]
+fn chest_and_barrel_saved_tags_keep_their_items() {
+    use super::*;
+    for id in ["minecraft:chest", "minecraft:barrel"] {
+        let saved = horizon_core::nbt::parse_snbt(&format!(
+            r#"{{id:"{id}",x:1,y:64,z:2,Items:[{{Slot:9b,id:"minecraft:apple",count:1}}]}}"#
+        ))
+        .unwrap()
+        .0;
+        let (_, entity) = decode_block_entity_for_block(&saved, id).expect("saved container");
+        let held = entity.slots()[9].as_ref().expect("slot 9 held");
+        assert_eq!(&*held.item, "minecraft:apple", "{id}");
+        assert_eq!(held.count, 1, "{id}");
+    }
+}
+
 #[test]
 fn queued_client_update_fields_are_not_saved_or_taken_by_a_save() {
     let saved = horizon_core::nbt::parse_snbt(r#"{id:"test:machine",x:5,y:-60,z:12,progress:7}"#)
