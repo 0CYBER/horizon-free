@@ -292,6 +292,8 @@ mod inter_stage_tests;
 #[cfg(test)]
 mod look_pack_tests;
 mod msaa;
+mod particle_expand;
+pub use particle_expand::{ParticleQuad, ParticleQuads};
 mod section_fade;
 #[cfg(test)]
 mod sprite_arrays_tests;
@@ -1461,7 +1463,8 @@ pub struct Frame<'a> {
     pub glint_ticks: f32,
     /// CardinalLighting.Type.NETHER, otherwise DEFAULT.
     pub nether_lighting: bool,
-    /// Camera-relative entity geometry textured from the shared atlas.
+    /// Camera-relative entity geometry textured from the shared atlas. Particle quads the game
+    /// handed over as records (`Renderer::stage_particle_quads`) are not in it.
     pub entities: &'a [Vertex],
     /// Per-section cacheable block-entity models. Positions are section-local.
     pub static_block_entities: &'a [StaticSectionSnapshot],
@@ -2055,6 +2058,11 @@ pub struct Renderer {
     entity_batch: EntityBatch,
     /// Ordinary entity models posed on the GPU; `None` without compute shaders.
     entity_skin: Option<entity_skin::EntitySkin>,
+    /// This frame's particle quads as records (`stage_particle_quads`), and where they go.
+    particle_quads: ParticleQuads,
+    /// Writes the records' vertices on the GPU; `None` without `HORIZON_PARTICLES_GPU` or
+    /// compute shaders (`EntityBatch` writes them then).
+    particle_expand: Option<particle_expand::ParticleExpand>,
     /// The entity buffer's per-quad `[[entity_materials]]` ids, for an entity stage that reads them.
     entity_quads: native_entity::EntityQuads,
     group: wgpu::BindGroup,
@@ -5007,14 +5015,15 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let entity_capacity = 1 << 14;
-        let entity_skin = entity_skin::EntitySkin::new(
-            &device,
-            animate::SpriteAnimator::compute(&adapter, &device),
-        );
+        let compute = animate::SpriteAnimator::compute(&adapter, &device);
+        let entity_skin = entity_skin::EntitySkin::new(&device, compute);
+        let particle_expand = particle_expand::ParticleExpand::new(&device, compute);
         let entity_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Entity vertices"),
             size: entity_capacity * std::mem::size_of::<Vertex>() as u64,
-            usage: entity_skin::EntitySkin::usage(entity_skin.is_some()),
+            usage: entity_skin::EntitySkin::usage(
+                entity_skin.is_some() || particle_expand.is_some(),
+            ),
             mapped_at_creation: false,
         });
         let static_entity_index_quads = 1 << 14;
@@ -5517,6 +5526,8 @@ impl Renderer {
             static_entity_index_quads,
             entity_batch: EntityBatch::default(),
             entity_skin,
+            particle_quads: ParticleQuads::default(),
+            particle_expand,
             entity_quads: Default::default(),
             group,
             fluid_group,
@@ -7840,6 +7851,30 @@ impl Renderer {
             )
     }
 
+    /// Whether this frame's particle quads may come as records (`stage_particle_quads`) instead
+    /// of vertices in `Frame::entities`: `HORIZON_PARTICLES_GPU=1`, and nothing reads the stream
+    /// they then stay out of. A shader pack's `gbuffers_particles` and `gbuffers_textured` draw
+    /// its PARTICLES runs (and Horizon's own packs their entity stages), frame generation follows
+    /// its motion, the ray scene's entity layer is built from its vertices, and a mod may read
+    /// its spans or `world_drawn`'s entities: each keeps the vertices.
+    pub fn expands_particles(&self) -> bool {
+        particle_expand::wanted()
+            && self.pack_post.as_ref().is_none_or(|p| p.1.is_none())
+            && self.executor.is_none()
+            && !self.frame_gen.on
+            && !self.traces_entities()
+            && !native_render::needs().entity_spans
+            && !native_render::world_drawn_hooked()
+    }
+
+    /// This frame's particle quads as records (`ParticleEngine::render_quads_in_view`), for
+    /// `render` to put where their `cut` says in the entity stream. They are swapped for the
+    /// renderer's last ones, handed back empty.
+    pub fn stage_particle_quads(&mut self, quads: &mut ParticleQuads) {
+        std::mem::swap(&mut self.particle_quads, quads);
+        quads.clear();
+    }
+
     /// Whether the layers tagged `OIT_ENTITY` (the eyes render type's, horse
     /// markings, a slime's outer cube) may be posed on the GPU too
     /// (`mobs::skin::SkinModels::tagged`): only with improved transparency off,
@@ -9257,6 +9292,8 @@ impl Renderer {
         // A lost device cannot accept uploads either. Leave recovery to the
         // owner instead of submitting atlas patches to the invalid device.
         if self.device_lost() {
+            // The staged particle quads were this frame's: a later frame must not draw them.
+            self.particle_quads.clear();
             return Err("the graphics device was lost".into());
         }
         if let Some(pages) = self.hud.font_pages() {
@@ -9268,6 +9305,7 @@ impl Renderer {
         if !frame_export::Readbacks::draw_allowed(self.frame_export.as_ref()) {
             // A settling redraw only drains terrain transfers. Running the world
             // passes here would spend a TAA phase and mutate shader-pack history.
+            self.particle_quads.clear();
             self.flush_frame_export_uploads();
             return Ok(false);
         }
@@ -9288,6 +9326,8 @@ impl Renderer {
         let refusal = self.refusal.take();
         self.not_drawn = NotDrawn::settle(self.not_drawn, refusal, &rendered, scaled.is_some());
         self.finish_prepared_frame();
+        // The staged particle quads were this frame's.
+        self.particle_quads.clear();
         // A frame that was not drawn still submits the section copies and
         // atlas patches (glyphs, skins, maps), which the caller already took.
         if self.device_lost() {
@@ -11426,6 +11466,29 @@ impl Renderer {
             oit.let_go();
         }
         self.cracks_transparent = oit_on && !hdr_gain;
+        // The particle quads the game handed over as records (`stage_particle_quads`) go where
+        // their vertices would have been. `expands_particles` kept them vertices where a pack or a
+        // native pack's entity runs read the stream; a frame where one started since leaves them
+        // out rather than put them anywhere else.
+        let particles_placed =
+            !self.particle_quads.is_empty() && !pack_entities && self.entity_batch.kinds.is_empty();
+        // Their vertices are written on the GPU after the upload (`ParticleExpand`), or by the
+        // batch: without the pass, and while the ray scene's entity layer uploads the batch
+        // again (`ray_prepare`). The records buffer is grown first: where its allocation
+        // fails the batch writes the vertices, so the upload never skips a room no dispatch
+        // fills.
+        let particle_count = self.particle_quads.len();
+        let particles_on_gpu = particles_placed
+            && self.particle_expand.is_some()
+            && !self.traces_entities()
+            && self
+                .particle_expand
+                .as_mut()
+                .is_some_and(|expand| expand.ensure_records(&self.device, particle_count));
+        let particle_room = particles_placed.then_some(entity_batch::ParticleRoom {
+            quads: &self.particle_quads,
+            expand: !particles_on_gpu,
+        });
         let [
             entity_quads,
             text_quads,
@@ -11443,12 +11506,13 @@ impl Renderer {
             native_solid_quads,
             native_cutout_quads,
             native_cutout_mipped_quads,
-        ] = self.entity_batch.update(
+        ] = self.entity_batch.update_with_particles(
             entities,
             frame.additive,
             frame.hand,
             frame.see_through,
             oit_on,
+            particle_room,
         );
         let pack_polygon_text = self
             .core_text
@@ -11611,14 +11675,13 @@ impl Renderer {
                 frame.camera,
             );
         }
-        let all_entities = &self.entity_batch.combined;
         let hand_quads = (frame.hand.len() / 4) as u32;
         let additive_quads = (frame.additive.len() / 4) as u32 - self.entity_batch.moved_additive;
         let see_through_quads = (frame.see_through.len() / 4) as u32;
         let shadow_only_quads = (frame.shadow_only.len() / 4) as u32;
         // Glowing entities' silhouettes posed on the GPU go last, past every
         // material (the outline pass draws them from there).
-        let outline_base = posed + all_entities.len() as u32;
+        let outline_base = posed + self.entity_batch.combined.len() as u32;
         let outlined = skin.map_or(0, |s| s.outline_vertices);
         let entity_vertices = u64::from(outline_base) + u64::from(outlined);
         if entity_vertices > self.entity_capacity {
@@ -11638,12 +11701,65 @@ impl Renderer {
             self.entity_capacity = capacity;
             self.entity_buffer = buffer;
         }
+        // The pass binds the whole entity buffer and its records as storage. Past the device's
+        // limits that is a validation error, so the batch writes the room this frame instead.
+        let particles_on_gpu = if particles_on_gpu
+            && !particle_expand::binds(
+                &self.device.limits(),
+                self.entity_buffer.size(),
+                self.particle_quads.len(),
+            ) {
+            self.entity_batch.expand_particle_room(&self.particle_quads);
+            false
+        } else {
+            particles_on_gpu
+        };
+        let all_entities = &self.entity_batch.combined;
         if !all_entities.is_empty() {
-            self.uploads.buffer(
+            // The particles' room is left out: the GPU writes it (below).
+            let rooms = match particles_on_gpu {
+                true => self.entity_batch.particle_room,
+                false => [(0, 0); 2],
+            };
+            let vertex = std::mem::size_of::<Vertex>() as u64;
+            let mut from = 0;
+            for (first, vertices) in
+                rooms.map(|(first, vertices)| (first as usize, vertices as usize))
+            {
+                if vertices == 0 {
+                    continue;
+                }
+                if first > from {
+                    self.uploads.buffer(
+                        &mut encoder,
+                        &self.entity_buffer,
+                        (u64::from(posed) + from as u64) * vertex,
+                        bytemuck::cast_slice(&all_entities[from..first]),
+                    );
+                }
+                from = from.max(first + vertices);
+            }
+            if all_entities.len() > from {
+                self.uploads.buffer(
+                    &mut encoder,
+                    &self.entity_buffer,
+                    (u64::from(posed) + from as u64) * vertex,
+                    bytemuck::cast_slice(&all_entities[from..]),
+                );
+            }
+        }
+        if particles_on_gpu && let Some(expand) = &mut self.particle_expand {
+            let rooms = self
+                .entity_batch
+                .particle_room
+                .map(|(first, _)| posed + first);
+            expand.dispatch(
+                &self.device,
+                &mut self.uploads,
                 &mut encoder,
+                &self.particle_quads,
+                rooms,
                 &self.entity_buffer,
-                u64::from(posed) * std::mem::size_of::<Vertex>() as u64,
-                bytemuck::cast_slice(all_entities),
             );
         }
         if pack_entities {
@@ -11725,6 +11841,13 @@ impl Renderer {
                 oit_on,
                 &mut self.prepared_cuts,
             );
+            // A copy drawn after the particles comes after their opaque quads' room too.
+            if particles_placed {
+                self.particle_quads.shift_cuts(
+                    self.prepared_draws.iter().map(|draw| draw.cpu_vertices),
+                    &mut self.prepared_cuts,
+                );
+            }
             prepared_model::fill_instance_ranges(
                 entity_quads * 4,
                 &self.prepared_draws,

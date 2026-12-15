@@ -470,6 +470,8 @@ fn particles_outside_the_pulled_back_frustum_make_no_quads() {
         [100.0, 0.0, -5.0], // far to the side
         [0.0, 60.0, -5.0],  // far above
         [0.0, 0.0, -600.0], // beyond the far plane
+        // Not a number: vanilla's comparisons fail.
+        [f64::NAN, 0.0, -5.0],
     ];
     let all: Vec<_> = kept.iter().chain(&dropped).copied().collect();
     let engine = smoke_at(&all);
@@ -605,6 +607,139 @@ fn quads_face_the_rotation_they_are_given() {
     let turned = draw(Quat::from_rotation_y(std::f32::consts::FRAC_PI_2));
     assert_eq!(ahead.len(), 4);
     assert_ne!(ahead, turned);
+}
+
+/// With the renderer taking records (`render_quads_in_view`), each layer's records expand to
+/// the vertices the engine pushes without it, in their order: plain, rolled, shrieking and
+/// turned quads on the opaque and the translucent layer. Additive quads stay vertices, and a
+/// Polytone model particle turns the rest of the frame back into vertices, those recorded
+/// before it first.
+#[test]
+fn records_expand_to_the_vertices_the_engine_would_push() {
+    let mut engine = ParticleEngine::new(
+        &ResourceSource::indexed(Default::default()),
+        &HashMap::new(),
+        &HashSet::new(),
+    );
+    let rect = Rect {
+        u0: 0.0,
+        v0: 0.0,
+        u1: 0.5,
+        v1: 0.5,
+        w: 16,
+        h: 16,
+    };
+    engine.atlas.insert("test:opaque".to_owned(), (rect, false));
+    let glass = Rect {
+        u0: 0.5,
+        u1: 1.0,
+        ..rect
+    };
+    engine.atlas.insert("test:glass".to_owned(), (glass, true));
+    let tweaks: [fn(&mut Particle); 5] = [
+        |_| {},
+        |p| {
+            p.roll = 0.7;
+            p.o_roll = 0.2;
+        },
+        |p| p.behaviour = Behaviour::Shriek { delay: 0 },
+        |p| p.orientation = polytone_gpu::Orientation::Flat,
+        |p| p.additive = true,
+    ];
+    let mut random = LegacyRandom::new(3);
+    for i in 0..20usize {
+        let at = [
+            i as f64 * 0.37 - 3.0,
+            0.5 * (i % 3) as f64,
+            -4.0 - i as f64 * 0.2,
+        ];
+        let mut particle =
+            Particle::moving(&mut random, ParticleType::Smoke, at, [0.01, 0.02, -0.03]);
+        let sprite = if i.is_multiple_of(2) {
+            "test:opaque"
+        } else {
+            "test:glass"
+        };
+        particle.sprite = Sprite::Named(sprite.to_owned());
+        tweaks[i % tweaks.len()](&mut particle);
+        engine.particles.push(particle);
+    }
+    let base = Quat::from_euler(glam::EulerRot::YXZ, 0.4, -0.3, 0.0);
+    let light = |_: [i32; 3]| 0xa5;
+    let layer = |vertices: &[Vertex], translucent: bool| -> Vec<u8> {
+        vertices
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|q| {
+                (q[0].layer & 0xffff == crate::gfx::TRANSLUCENT_PARTICLE_OVERLAY) == translucent
+            })
+            .flat_map(|q| bytemuck::cast_slice::<Vertex, u8>(q).to_vec())
+            .collect()
+    };
+    let expanded = |records: &[ParticleQuad]| -> Vec<u8> {
+        records
+            .iter()
+            .flat_map(|q| bytemuck::cast_slice::<Vertex, u8>(&q.vertices()).to_vec())
+            .collect()
+    };
+    let mut vertices = Vec::new();
+    engine.render_in_view(DVec3::ZERO, base, 0.25, None, &light, &mut vertices);
+    let additive = engine.take_additive();
+    assert!(!additive.is_empty());
+    assert!(!layer(&vertices, false).is_empty() && !layer(&vertices, true).is_empty());
+    // The stream holds something before the particles: their cut lies past it.
+    let before: Vec<Vertex> = vec![bytemuck::Zeroable::zeroed(); 8];
+    let mut out = before.clone();
+    let mut quads = ParticleQuads::default();
+    engine.render_quads_in_view(
+        DVec3::ZERO,
+        base,
+        0.25,
+        None,
+        &light,
+        &mut out,
+        Some(&mut quads),
+    );
+    assert_eq!(quads.cut, 8);
+    assert_eq!(out.len(), 8, "every quad that isn't additive is a record");
+    assert_eq!(expanded(&quads.opaque), layer(&vertices, false));
+    assert_eq!(expanded(&quads.translucent), layer(&vertices, true));
+    assert_eq!(
+        bytemuck::cast_slice::<Vertex, u8>(&engine.take_additive()),
+        bytemuck::cast_slice::<Vertex, u8>(&additive)
+    );
+
+    // A (rolled, translucent) model particle half way: the frame's quads are vertices again,
+    // in each layer's order.
+    assert!(!engine.particles[11].additive);
+    engine.particles[11].model = Some(Arc::new(polytone_model::ParticleModel {
+        quads: vec![polytone_model::ModelQuad {
+            corners: [
+                FVec3::new(-0.5, 0.0, 0.0),
+                FVec3::new(0.5, 0.0, 0.0),
+                FVec3::new(0.5, 1.0, 0.25),
+                FVec3::new(-0.5, 1.0, 0.0),
+            ],
+            uv: [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+            sprite: "test:opaque".to_owned(),
+        }],
+    }));
+    let mut vertices = Vec::new();
+    engine.render_in_view(DVec3::ZERO, base, 0.25, None, &light, &mut vertices);
+    let mut out = before.clone();
+    engine.render_quads_in_view(
+        DVec3::ZERO,
+        base,
+        0.25,
+        None,
+        &light,
+        &mut out,
+        Some(&mut quads),
+    );
+    assert!(quads.is_empty());
+    assert_eq!(layer(&out[8..], false), layer(&vertices, false));
+    assert_eq!(layer(&out[8..], true), layer(&vertices, true));
 }
 
 #[test]
