@@ -9,7 +9,7 @@ use horizon_core::fast_hash::FxHashMap;
 pub use json::BlockStateJsonCodec;
 pub(crate) use json::java_integer;
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, HashMap},
     hash::{DefaultHasher, Hash, Hasher},
     io,
     sync::{
@@ -131,10 +131,12 @@ impl BlockRegistry {
         let Some(Tag::Compound(defaults)) = tag.get("defaults") else {
             return Err(invalid("missing registry defaults"));
         };
-        let states = entries
-            .iter()
-            .map(BlockState::from_nbt)
-            .collect::<io::Result<_>>()?;
+        // Exact capacity: collecting through `Result` grows geometrically,
+        // and the oversized buffer would sit beside the tree being read.
+        let mut states = Vec::with_capacity(entries.len());
+        for entry in entries {
+            states.push(BlockState::from_nbt(entry)?);
+        }
         let defaults = defaults
             .iter()
             .map(|(name, id)| {
@@ -199,10 +201,17 @@ impl BlockRegistry {
         let mut strings = crate::block_state_properties::SharedStrings::default();
         for (i, mut state) in states.into_iter().enumerate() {
             state.properties.share(&mut strings);
-            if result.id(&state).is_some() {
+            // One hash for the duplicate check and the index insert (the
+            // check mirrors `Data::id` over the states indexed so far).
+            let key = state_key(&state);
+            let duplicate = match result.ids.get(&key) {
+                Some(&existing) if result.states[existing as usize] == state => true,
+                _ => result.collided.contains_key(&state),
+            };
+            if duplicate {
                 return Err(invalid("duplicate block registry state"));
             }
-            match result.ids.entry(state_key(&state)) {
+            match result.ids.entry(key) {
                 std::collections::hash_map::Entry::Vacant(slot) => {
                     slot.insert(i as u32);
                 }
@@ -226,11 +235,14 @@ impl BlockRegistry {
             }
             result.defaults.insert(name, BlockStateId(id as u32));
         }
-        let names: BTreeSet<_> = result.states.iter().map(|s| &s.name).collect();
-        if names.len() != result.defaults.len()
-            || names
-                .iter()
-                .any(|name| !result.defaults.contains_key(*name))
+        // Every default was checked above against the state at its id, so
+        // defaults are already a subset of the state names; requiring every
+        // state name to be a default key makes the two sets equal, with no
+        // temporary set of every name.
+        if result
+            .states
+            .iter()
+            .any(|s| !result.defaults.contains_key(&s.name))
         {
             return Err(invalid("registry is missing block defaults"));
         }
