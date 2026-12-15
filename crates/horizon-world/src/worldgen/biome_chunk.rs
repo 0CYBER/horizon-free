@@ -4,13 +4,18 @@ use horizon_core::{
     biome::BiomeZoom,
     position::{BlockPos, ChunkPos},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::Cell;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug)]
 pub struct BiomeChunk<T> {
     position: ChunkPos,
     min_y: i32,
     height: i32,
+    /// Lowest quart Y (`min_y >> 2`), cached for `noise_biome`.
+    quart_bottom: i32,
+    /// Highest quart Y, cached for `noise_biome`.
+    quart_top: i32,
     sections: Vec<[T; 64]>,
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -41,13 +46,17 @@ impl<T: Clone> BiomeChunk<T> {
         default: T,
     ) -> Result<Self, HeightmapError> {
         Heightmap::new(HeightmapType::WorldSurfaceWg, min_y, height)?;
+        let quart_bottom = min_y >> 2;
+        // One fresh section, cloned per remaining section: a bulk copy per
+        // section instead of a `clone` call per cell.
+        let section: [T; 64] = std::array::from_fn(|_| default.clone());
         Ok(Self {
             position,
             min_y,
             height,
-            sections: (0..height / 16)
-                .map(|_| std::array::from_fn(|_| default.clone()))
-                .collect(),
+            quart_bottom,
+            quart_top: quart_bottom + (height >> 2) - 1,
+            sections: std::iter::repeat_n(section, (height / 16) as usize).collect(),
         })
     }
     /// The chunk coordinates of this biome chunk.
@@ -70,16 +79,15 @@ impl<T: Clone> BiomeChunk<T> {
     }
     /// Vanilla clamps quart Y to the chunk and wraps X/Z to the local 4×4 grid.
     /// The caller is responsible for selecting the chunk containing X/Z.
+    #[inline]
     pub fn noise_biome(&self, quart: [i32; 3]) -> &T {
-        let bottom = self.min_y >> 2;
-        let y = quart[1].clamp(bottom, bottom + (self.height >> 2) - 1);
-        let section = ((y - bottom) >> 2) as usize;
+        let y = quart[1].clamp(self.quart_bottom, self.quart_top);
+        let section = ((y - self.quart_bottom) >> 2) as usize;
         &self.sections[section][index(quart[0], y, quart[2])]
     }
     /// The quart Ys `noise_biome` clamps to: the lowest and the highest.
     pub fn quart_range(&self) -> (i32, i32) {
-        let bottom = self.min_y >> 2;
-        (bottom, bottom + (self.height >> 2) - 1)
+        (self.quart_bottom, self.quart_top)
     }
     /// Fill the sections intersecting inclusive generation bounds. Sections are
     /// visited bottom to top; each resolver sees X/Y/Z loop order. A failed
@@ -160,8 +168,18 @@ fn index(x: i32, y: i32, z: i32) -> usize {
 /// Resident biome sections shared by decoration selection and block biome zoom.
 /// The seed is already obfuscated, as for `BiomeZoom` and the client protocol.
 pub struct BiomeRegion<T> {
-    chunks: BTreeMap<(i32, i32), BiomeChunk<T>>,
+    /// Sorted by chunk position. Regions hold a handful of chunks (a 3x3
+    /// neighbourhood), so a binary search over a Vec beats tree node walks.
+    chunks: Vec<BiomeChunk<T>>,
     zoom: BiomeZoom,
+    /// Index of the chunk the last lookup found (regions are queried in
+    /// bursts against one chunk); `usize::MAX` until the first hit. Chunk
+    /// positions never change, so the cached index stays valid.
+    last_chunk: Cell<usize>,
+    /// Quart cell of the cached corner jitter below.
+    jitter_base: Cell<[i32; 3]>,
+    jitter: Cell<[[f64; 3]; 8]>,
+    jitter_valid: Cell<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BiomeRegionError {
@@ -181,32 +199,53 @@ impl<T: Clone> BiomeRegion<T> {
         }
         let min = chunks[0].min_y;
         let height = chunks[0].height;
-        let mut stored = BTreeMap::new();
-        for chunk in chunks {
-            if chunk.min_y != min || chunk.height != height {
-                return Err(BiomeRegionError::InvalidChunks);
-            }
-            if stored
-                .insert((chunk.position.x, chunk.position.z), chunk)
-                .is_some()
-            {
-                return Err(BiomeRegionError::InvalidChunks);
-            }
+        if chunks
+            .iter()
+            .any(|chunk| chunk.min_y != min || chunk.height != height)
+        {
+            return Err(BiomeRegionError::InvalidChunks);
+        }
+        let mut chunks = chunks;
+        chunks.sort_unstable_by_key(|chunk| (chunk.position.x, chunk.position.z));
+        if chunks.windows(2).any(|pair| {
+            (pair[0].position.x, pair[0].position.z) == (pair[1].position.x, pair[1].position.z)
+        }) {
+            return Err(BiomeRegionError::InvalidChunks);
         }
         Ok(Self {
-            chunks: stored,
+            chunks,
             zoom: BiomeZoom::new(obfuscated_seed),
+            last_chunk: Cell::new(usize::MAX),
+            jitter_base: Cell::new([0; 3]),
+            jitter: Cell::new([[0.0; 3]; 8]),
+            jitter_valid: Cell::new(false),
         })
     }
+    fn chunk_index(&self, p: ChunkPos) -> Result<usize, BiomeRegionError> {
+        let key = (p.x, p.z);
+        let last = self.last_chunk.get();
+        if let Some(chunk) = self.chunks.get(last)
+            && (chunk.position.x, chunk.position.z) == key
+        {
+            return Ok(last);
+        }
+        match self
+            .chunks
+            .binary_search_by_key(&key, |chunk| (chunk.position.x, chunk.position.z))
+        {
+            Ok(index) => {
+                self.last_chunk.set(index);
+                Ok(index)
+            }
+            Err(_) => Err(BiomeRegionError::MissingChunk(p)),
+        }
+    }
     pub fn chunk(&self, p: ChunkPos) -> Result<&BiomeChunk<T>, BiomeRegionError> {
-        self.chunks
-            .get(&(p.x, p.z))
-            .ok_or(BiomeRegionError::MissingChunk(p))
+        Ok(&self.chunks[self.chunk_index(p)?])
     }
     pub fn chunk_mut(&mut self, p: ChunkPos) -> Result<&mut BiomeChunk<T>, BiomeRegionError> {
-        self.chunks
-            .get_mut(&(p.x, p.z))
-            .ok_or(BiomeRegionError::MissingChunk(p))
+        let index = self.chunk_index(p)?;
+        Ok(&mut self.chunks[index])
     }
     pub fn noise_biome(&self, quart: [i32; 3]) -> Result<&T, BiomeRegionError> {
         Ok(self
@@ -214,10 +253,29 @@ impl<T: Clone> BiomeRegion<T> {
             .noise_biome(quart))
     }
     pub fn biome(&self, block: BlockPos) -> Result<&T, BiomeRegionError> {
-        self.noise_biome(self.zoom.quart_at_block(block))
+        self.noise_biome(self.quart_at_block(block))
     }
     pub fn quart_at_block(&self, block: BlockPos) -> [i32; 3] {
-        self.zoom.quart_at_block(block)
+        // Blocks of one quart cell share its corner jitter: only the
+        // eight-corner distance choice is per block, instead of re-mixing
+        // all eight corners per block. Same choice `quart_at_block` on
+        // `BiomeZoom` makes for the cell (see its `corner_jitter` test).
+        let base = [block.x, block.y, block.z].map(|v| v.wrapping_sub(2) >> 2);
+        let jitter = if self.jitter_valid.get() && self.jitter_base.get() == base {
+            self.jitter.get()
+        } else {
+            let jitter = self.zoom.corner_jitter(base);
+            self.jitter.set(jitter);
+            self.jitter_base.set(base);
+            self.jitter_valid.set(true);
+            jitter
+        };
+        let corner = BiomeZoom::select_corner(block, &jitter);
+        [
+            base[0].wrapping_add(((corner >> 2) & 1) as i32),
+            base[1].wrapping_add(((corner >> 1) & 1) as i32),
+            base[2].wrapping_add((corner & 1) as i32),
+        ]
     }
     pub fn zoom(&self) -> BiomeZoom {
         self.zoom
