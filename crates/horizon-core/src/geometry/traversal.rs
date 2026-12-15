@@ -94,6 +94,45 @@ pub fn traverse_blocks<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A ray visits no cell outside the floors of its two ends grown by one (what a blast's ray shortcut reads
+    /// instead of casting): random segments, short and long, axis-aligned and diagonal, ends on cell borders.
+    #[test]
+    fn a_ray_stays_within_the_floors_of_its_ends_and_one_more() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for k in 0..20_000 {
+            let mut a = [0.0; 3];
+            let mut b = [0.0; 3];
+            for i in 0..3 {
+                a[i] = (next() - 0.5) * 40.0;
+                b[i] = a[i] + (next() - 0.5) * if k % 3 == 0 { 2.0 } else { 30.0 };
+                if k % 7 == 0 {
+                    a[i] = a[i].round();
+                }
+                if k % 11 == 0 {
+                    b[i] = a[i];
+                }
+                if k % 13 == 0 {
+                    b[i] = b[i].floor() + 0.5;
+                }
+            }
+            let lo: [i32; 3] = std::array::from_fn(|i| a[i].min(b[i]).floor() as i32 - 1);
+            let hi: [i32; 3] = std::array::from_fn(|i| a[i].max(b[i]).floor() as i32 + 1);
+            let start = Vec3::new(a[0], a[1], a[2]);
+            let end = Vec3::new(b[0], b[1], b[2]);
+            let outside = traverse_blocks(start, end, 4096, |p| {
+                let c = [p.x, p.y, p.z];
+                (0..3).any(|i| c[i] < lo[i] || c[i] > hi[i]).then_some(p)
+            });
+            assert_eq!(outside, Ok(None), "{a:?} -> {b:?}");
+        }
+    }
     #[test]
     fn corner_order_and_early_exit() {
         let mut visited = Vec::new();

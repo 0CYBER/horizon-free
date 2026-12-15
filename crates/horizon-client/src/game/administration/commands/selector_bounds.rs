@@ -2,6 +2,7 @@
 //! rendered box or a new source of entity dimensions.
 use super::{Game, Target};
 use crate::game::entity::Entity;
+use horizon_client::join_seq::residency::Kind;
 use horizon_core::geometry::{Aabb, Vec3};
 
 fn extents((lo, hi): ([f64; 3], [f64; 3])) -> Aabb {
@@ -21,7 +22,8 @@ pub(super) fn selector_box(origin: [f64; 3], delta: [f64; 3]) -> Aabb {
 impl Game<'_> {
     /// `Entity.getBoundingBox`: use each simulated kind's existing physical
     /// box. None means no authoritative box is modeled here yet; the selector
-    /// retains its existing point fallback for those kinds.
+    /// retains its existing point fallback for those kinds. A listed kind is found through the resident
+    /// table (`find_listed`), so a selector over every entity does not scan a whole list per candidate.
     pub(in crate::game) fn selector_target_bounds(&self, target: Target) -> Option<Aabb> {
         match target {
             // Stage 3's insertion joins live rows; the point fallback stands.
@@ -33,28 +35,35 @@ impl Game<'_> {
                 .resident_dragon_part(id)
                 .map(|(d, i)| d.part_geometry(i).1),
             Target::Mob(id) => self.mob_by_id(id).map(Entity::bounds),
-            Target::Item(id) => self.dropped.iter().find(|e| e.id == id).map(Entity::bounds),
-            Target::Orb(id) => self.orbs.iter().find(|e| e.id == id).map(Entity::bounds),
+            Target::Item(id) => self
+                .find_listed(&self.dropped, Kind::Item, id, |e| e.id)
+                .map(Entity::bounds),
+            Target::Orb(id) => self
+                .find_listed(&self.orbs, Kind::Orb, id, |e| e.id)
+                .map(Entity::bounds),
             Target::Projectile(id) => self
-                .creatures
-                .projectiles
-                .iter()
-                .find(|e| e.id == id)
+                .find_listed(&self.creatures.projectiles, Kind::Projectile, id, |e| e.id)
                 .map(Entity::bounds),
             Target::Stand(id) => self
-                .armor_stands
-                .iter()
-                .find(|e| e.id == id)
+                .find_listed(&self.armor_stands, Kind::Stand, id, |e| e.id)
                 .map(Entity::bounds),
-            Target::Boat(id) => self.boats.iter().find(|e| e.id == id).map(Entity::bounds),
-            Target::Cart(id) => self.carts.iter().find(|e| e.id == id).map(Entity::bounds),
-            Target::Tnt(id) => self.tnts.iter().find(|e| e.id == id).map(Entity::bounds),
-            Target::Falling(id) => self.falling.iter().find(|e| e.id == id).map(Entity::bounds),
-            Target::Rocket(id) => self.rockets.iter().find(|e| e.id == id).map(Entity::bounds),
+            Target::Boat(id) => self
+                .find_listed(&self.boats, Kind::Boat, id, |e| e.id)
+                .map(Entity::bounds),
+            Target::Cart(id) => self
+                .find_listed(&self.carts, Kind::Cart, id, |e| e.id)
+                .map(Entity::bounds),
+            Target::Tnt(id) => self
+                .find_listed(&self.tnts, Kind::Tnt, id, |e| e.id)
+                .map(Entity::bounds),
+            Target::Falling(id) => self
+                .find_listed(&self.falling, Kind::Falling, id, |e| e.id)
+                .map(Entity::bounds),
+            Target::Rocket(id) => self
+                .find_listed(&self.rockets, Kind::Rocket, id, |e| e.id)
+                .map(Entity::bounds),
             Target::Trident(id) => self
-                .tridents
-                .iter()
-                .find(|e| e.id == id)
+                .find_listed(&self.tridents, Kind::Trident, id, |e| e.id)
                 .map(Entity::bounds),
             Target::Frame(id) => self
                 .item_frames

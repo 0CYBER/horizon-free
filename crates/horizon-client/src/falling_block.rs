@@ -255,7 +255,8 @@ fn inside_blocks(
                 return false;
             }
             iterations = iteration;
-            if !seen.contains(&p) {
+            // Most moves note nothing: an empty set is not hashed into.
+            if seen.is_empty() || !seen.contains(&p) {
                 let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
                 let inside =
                     target.intersects_corners(corner, corner.add_vector(Vec3::new(1.0, 1.0, 1.0)));

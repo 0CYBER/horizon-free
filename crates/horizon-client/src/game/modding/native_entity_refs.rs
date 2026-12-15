@@ -376,24 +376,34 @@ impl Game<'_> {
             };
         }
         let all = entity_lists_of!(self);
-        // The primed TNT, which can number in the tens of thousands, come from the TNT list's cell grid: only
-        // those whose position is within a block of the box are looked at, each checked as the walk checks it, and
-        // they stand in the list order between the lists before and after theirs.
-        let candidates = {
-            let (lo, hi) = (bounds.min_position(), bounds.max_position());
-            self.tnts.grid_indices(
-                [lo.x, lo.y, lo.z],
-                [hi.x, hi.y, hi.z],
-                horizon_gameplay::tnt::PrimedTnt::SIZE + 0.02,
-            )
+        // The primed TNT and the dropped items, which can number in the tens of thousands, come from their lists'
+        // cell grids: only those whose position is within reach of the box are looked at, each checked as the
+        // walk checks it, and they stand in the list order between the lists before and after theirs
+        let grid = |lo: Vec3, hi: Vec3| {
+            let (lo, hi) = ([lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]);
+            Some((
+                self.dropped.grid_indices(
+                    lo,
+                    hi,
+                    horizon_client::entities::ItemEntity::WIDTH + 0.02,
+                )?,
+                self.tnts
+                    .grid_indices(lo, hi, horizon_gameplay::tnt::PrimedTnt::SIZE + 0.02)?,
+            ))
         };
+        let candidates = grid(bounds.min_position(), bounds.max_position());
         let mut ids = Vec::new();
-        let Some(candidates) = candidates else {
+        let Some((items, tnts)) = candidates else {
             scan!(all, ids);
             return ids;
         };
-        let (mut head, mut tail) = (all, all);
-        // Before the TNT list: mobs, items, boats, carts, armor stands.
+        // Mobs before the items; boats, carts and armor stands between the items and the TNT; falling blocks,
+        // orbs, projectiles, rockets, tridents and general rows after the TNT.
+        let (mut head, mut middle, mut tail) = (all, all, all);
+        head.dropped = &[];
+        head.boats = &[];
+        head.carts = &[];
+        head.armor_stands = &[];
         head.tnts = &[];
         head.falling = &[];
         head.orbs = &[];
@@ -401,7 +411,15 @@ impl Game<'_> {
         head.rockets = &[];
         head.tridents = &[];
         head.general = &[];
-        // After it: falling blocks, orbs, projectiles, rockets, tridents, general rows.
+        middle.mobs = &[];
+        middle.dropped = &[];
+        middle.tnts = &[];
+        middle.falling = &[];
+        middle.orbs = &[];
+        middle.projectiles = &[];
+        middle.rockets = &[];
+        middle.tridents = &[];
+        middle.general = &[];
         tail.mobs = &[];
         tail.dropped = &[];
         tail.boats = &[];
@@ -409,7 +427,14 @@ impl Game<'_> {
         tail.armor_stands = &[];
         tail.tnts = &[];
         scan!(head, ids);
-        for i in candidates {
+        for i in items {
+            let entity = &self.dropped[i];
+            if entity.id() != 0 && !entity.is_removed() && bounds.intersects(entity.bounds()) {
+                ids.push(entity.id());
+            }
+        }
+        scan!(middle, ids);
+        for i in tnts {
             let entity = &self.tnts[i];
             if entity.id() != 0 && !entity.is_removed() && bounds.intersects(entity.bounds()) {
                 ids.push(entity.id());

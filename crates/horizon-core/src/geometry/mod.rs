@@ -6,6 +6,7 @@
 pub mod border;
 mod movement;
 mod shape;
+mod summed_volume;
 mod sweep;
 mod traversal;
 pub mod trig;
@@ -15,6 +16,7 @@ pub use movement::{
     resolve_step_movement, try_resolve_step_movement, try_resolve_step_movement_into,
 };
 pub use shape::{ShapeError, ShapeOp, ShapeRotation, VoxelShape};
+pub use summed_volume::SummedVolume;
 pub use sweep::sweep_intersected_blocks;
 pub use traversal::{TraversalError, traverse_blocks};
 

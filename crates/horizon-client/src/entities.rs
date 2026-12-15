@@ -5676,6 +5676,11 @@ impl crate::join_seq::Joined for ItemEntity {
         self.join = join;
         self.enter_section();
     }
+    /// Dropped items are found by box through their list's cell grid (`join_seq/grid.rs`): a blast's drops can
+    /// number in the tens of thousands.
+    fn grid_point(&self) -> Option<[f64; 3]> {
+        Some([self.position.x, self.position.y, self.position.z])
+    }
 }
 horizon_mod_runtime::impl_attachment_lifetime!(
     ItemEntity,

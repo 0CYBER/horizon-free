@@ -256,4 +256,7 @@ horizon_client::game::recipe_book::CheckAnswer::refreshes  kind=field  #22539
 horizon_client::game::native_entity_invulnerable::Game<'_>::saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_invulnerable::Game<'_>::set_saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_state::Body::Other::0  #22673
+horizon_client::game::combat::AirMemo::n  kind=field  #23664
+horizon_client::game::combat::AirMemo::sums  kind=field  #23664
+horizon_client::game::explosion::Game<'_>::air_memo_clear  #23664
 horizon_client::game::levels::Game<'_>::wait_for_ticket_chunks  #24140

@@ -215,4 +215,26 @@ mod tests {
             None
         );
     }
+
+    /// A lent entity noted again and again in a row costs one note, and a log longer than the list turns into a
+    /// rebuild: either way the query still finds what stands in the box.
+    #[test]
+    fn repeated_notes_and_a_long_log_still_answer_the_box() {
+        let mut items = points(&[10.0, 11.0]);
+        let mut grid = JoinGrid::unbuilt();
+        assert_eq!(query(&mut grid, &items), Some(vec![0, 1]));
+        for _ in 0..10 {
+            grid.note(items[0].join, items.len());
+        }
+        assert_eq!(grid.dirty.len(), 1);
+        for k in 0..200 {
+            items[k % 2].at = [if k % 4 < 2 { 10.5 } else { 70.0 }, 0.0, 0.0];
+            grid.note(items[k % 2].join, items.len());
+        }
+        assert!(grid.all_dirty, "a log past the list's length starts over");
+        // One item ends inside the query box, so a rebuild that dropped everything would be seen.
+        items[0].at = [10.5, 0.0, 0.0];
+        items[1].at = [70.0, 0.0, 0.0];
+        assert_eq!(query(&mut grid, &items), Some(vec![0]));
+    }
 }

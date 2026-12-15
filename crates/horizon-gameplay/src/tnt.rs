@@ -150,7 +150,12 @@ impl PrimedTnt {
             &mut tops,
             |p| {
                 use horizon_client::falling_block::Inside;
-                match &*facts.get(world.block(p.x, p.y, p.z)).name {
+                let state = world.block(p.x, p.y, p.z);
+                // Plain air is none of them: the name and the column are not looked up.
+                if state == world.air {
+                    return Inside::Nothing;
+                }
+                match &*facts.get(state).name {
                     "minecraft:powder_snow" => Inside::PowderSnow,
                     "minecraft:cobweb" => Inside::Cobweb,
                     _ => horizon_client::motion::bubble_column_at(
