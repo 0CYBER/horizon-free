@@ -105,6 +105,9 @@ pub(super) struct Trip {
     /// A spectator taken along by the entity it watched (`Entity.teleportSpectators`):
     /// it lands where that traveller lands.
     with: Option<spectators::With>,
+    /// A gateway trip's exit resolve failed once already: logged, so a trip
+    /// waiting on a failing resolve does not warn every tick.
+    gateway_warned: bool,
 }
 
 /// A vehicle a player rides: an animal, a boat or a minecart. It travels
@@ -267,7 +270,9 @@ impl Trip {
     }
 
     /// Respawn searches, like command arrivals, must finish before the client can leave
-    /// their loading area. `hold` alone names a command's already-placed body.
+    /// their loading area. `hold` alone names an already-placed body that must not move
+    /// yet: a command arrival's, or a gateway jump waiting at its tentative destination
+    /// for the exit to be found or built.
     fn holds_movement(&self) -> bool {
         self.hold || self.respawn.is_some() || self.world_spawn
     }
@@ -320,6 +325,7 @@ impl Game<'_> {
             origin: self.guest_position_or(conn, [target.x, target.y, target.z]),
             cause: None,
             with: None,
+            gateway_warned: false,
         });
     }
     /// A command hold follows the player where a mod sent them (`native_player_teleport` may
@@ -332,7 +338,10 @@ impl Game<'_> {
         let moved: Vec<(u32, Vec3)> = self
             .server_trips
             .iter()
-            .filter(|t| t.hold && t.dim == self.dim)
+            // A gateway jump keeps its own destination: following where the player
+            // was put would turn it into a plain chunk hold and release them at
+            // the tentative spot, which may be empty void.
+            .filter(|t| t.hold && t.gateway.is_none() && t.dim == self.dim)
             .filter_map(|t| {
                 let g = host.hub.guests.iter().find(|g| g.conn == t.conn)?;
                 let at = Vec3::new(g.position[0], g.position[1], g.position[2]);
@@ -361,6 +370,12 @@ impl Game<'_> {
                 .iter()
                 .any(|t| t.is(conn) && t.holds_movement())
             {
+                continue;
+            }
+            // A handed-off gateway player carries the hold in their kit until the
+            // game holding them adopts the jump's note as a trip (which then holds
+            // them itself); an expired note releases them below.
+            if self.regions.tasks.has_gateway(conn, self.dim) {
                 continue;
             }
             let landing = self
@@ -1338,6 +1353,7 @@ impl Game<'_> {
                 Some("nether_portal")
             },
             with: None,
+            gateway_warned: false,
         });
         if let Err(e) = self.enter_level(source) {
             log::error!("could not reopen {}: {e}", source.id());
@@ -1392,6 +1408,7 @@ impl Game<'_> {
             origin: self.guest_position_or(conn, [x as f64 + 0.5, y as f64, z as f64 + 0.5]),
             cause: None,
             with: None,
+            gateway_warned: false,
         });
     }
 
@@ -1467,6 +1484,7 @@ impl Game<'_> {
             origin: self.guest_position_or(conn, [x as f64 + 0.5, y as f64, z as f64 + 0.5]),
             cause: None,
             with: None,
+            gateway_warned: false,
         });
     }
 
@@ -1494,7 +1512,10 @@ impl Game<'_> {
     /// `TheEndGatewayBlockEntity.getPortalPosition` and the teleport within
     /// the End (keeping the player's motion and look): straight to an exact
     /// exit, else once the destination has loaded around the player, who
-    /// waits there (its exit is found among those blocks, or built).
+    /// waits there held (its exit is found among those blocks, or built):
+    /// the destination is the tentative spot of a new exit, which may be
+    /// empty void, and vanilla never leaves the entity there unheld while
+    /// the exit search loads its candidate chunks.
     pub(super) fn start_gateway_trip(&mut self, conn: u32, gateway: [i32; 3]) {
         let Some(i) = self
             .lan
@@ -1528,6 +1549,19 @@ impl Game<'_> {
                     return;
                 };
                 if !matches!(job, GatewayJob::Known { exact: true, .. }) {
+                    // The destination (or, while no region owns the tentative
+                    // spot yet, the server game holding the player as a stray)
+                    // places the player there before the adopted trip can hold
+                    // them; carry the hold in their kit so no move of theirs is
+                    // heard there (the spot may be empty void) until that trip
+                    // lands them. `tp_held` makes it releasable: it ends when the
+                    // adopted trip holds them instead, or the note expires.
+                    if let Some(host) = self.lan.as_mut() {
+                        host.hub.guests.update(i, |g| {
+                            g.landing = true;
+                            g.tp_held = true;
+                        });
+                    }
                     self.regions
                         .tasks
                         .note_gateway(super::region_tasks::GatewayHandoff {
@@ -1558,6 +1592,16 @@ impl Game<'_> {
         if let GatewayJob::Known { exact: true, .. } = job {
             return;
         }
+        // Hold the player from this moment, not from the trip's first arrival
+        // pass: between the teleport above and that pass their client can
+        // already fall from the tentative spot, and a move heard in between
+        // would leave their position short of the trip's target.
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.guests.update(i, |g| {
+                g.landing = true;
+                g.tp_held = true;
+            });
+        }
         self.server_trips.push(Trip {
             conn,
             dim: self.dim,
@@ -1573,11 +1617,16 @@ impl Game<'_> {
             missing: None,
             finder: None,
             placed: false,
-            hold: false,
+            // Held until the exit is found or built, like the trip a region
+            // game adopts for the same jump: at the tentative destination
+            // there may be no ground yet, and the player's falling moves
+            // must not be heard while the search waits for its chunks.
+            hold: true,
             left: None,
             origin,
             cause: Some("end_gateway"),
             with: None,
+            gateway_warned: false,
         });
     }
 
@@ -1637,6 +1686,7 @@ impl Game<'_> {
                 origin: note.origin,
                 cause: Some("end_gateway"),
                 with: None,
+                gateway_warned: false,
             });
         }
     }
@@ -1780,8 +1830,16 @@ impl Game<'_> {
                         continue;
                     }
                     Err(e) => {
-                        log::error!("End gateway exit: {e}");
-                        (trip.target, yaw)
+                        // Keep waiting held rather than landing the player at
+                        // the trip's target: for a jump still searching that is
+                        // the tentative spot, which may be empty void.
+                        if !trip.gateway_warned {
+                            trip.gateway_warned = true;
+                            log::warn!("End gateway exit: {e}");
+                        }
+                        self.server_trips.insert(k, trip);
+                        k += 1;
+                        continue;
                     }
                 }
             } else if trip.end {
@@ -2184,6 +2242,7 @@ impl Game<'_> {
                 origin,
                 cause: None,
                 with: None,
+                gateway_warned: false,
             });
             if let Err(e) = self.enter_level(place) {
                 log::error!("could not reopen {}: {e}", place.id());

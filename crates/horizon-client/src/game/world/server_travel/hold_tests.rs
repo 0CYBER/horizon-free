@@ -646,3 +646,107 @@ fn a_level_without_portal_blocks_passes_idle_guests_by_and_sees_a_portal_written
         "a portal state in a palette: the guest is looked at"
     );
 }
+
+/// An End gateway with no exit yet searches for one in the outer End, and the
+/// player is put at the tentative destination (the gateway's direction x 1024,
+/// y=75) while it searches: that spot may be empty void, so the jump holds the
+/// player there and none of their falling moves is heard until the exit lands
+/// them. Vanilla resolves the exit before the teleport, so the entity never
+/// waits unheld in the void.
+#[test]
+#[ignore = "daily"]
+fn a_gateway_jump_holds_the_player_until_its_exit_is_found() {
+    use horizon_client::lan::guest::InboxItem;
+    use horizon_protocol::packets::play::{self, Serverbound as S};
+
+    let mut resources = None;
+    let (mut game, _rx) = server(&mut resources);
+    game.dim = crate::game::Dim::End;
+    // The hub's own dimension too (`server()` hosts the Overworld): packet
+    // draining only hears guests placed in the hub's dimension, so without
+    // this the End guest's packets would never be read at all.
+    game.lan.as_mut().unwrap().hub.config.dimension = "minecraft:the_end".into();
+    game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+        guest.dimension = "minecraft:the_end".into();
+    });
+    let len = 3f64.hypot(5.0);
+    let want = [3.0 / len * 1024.0, 75.0, 5.0 / len * 1024.0];
+    // The chunks the falling step below lands in are loaded, so normal
+    // movement validation accepts the step itself.
+    let (cx, cz) = ((want[0] as i32) >> 4, (want[2] as i32) >> 4);
+    for x in cx - 2..=cx + 2 {
+        for z in cz - 2..=cz + 2 {
+            game.streaming
+                .insert_remote(&mut game.world, Chunk::empty(x, z));
+        }
+    }
+    game.start_gateway_trip(CONN, [3, 64, 5]);
+    game.tick_server_travel();
+    assert!(game.on_server_trip(CONN), "the jump waits for its exit");
+    assert!(
+        landing(game.lan.as_ref().unwrap()),
+        "the jump holds the player while the search waits"
+    );
+    let at = game.lan.as_ref().unwrap().hub.guests[0].position;
+    assert!(
+        (0..3).all(|k| (at[k] - want[k]).abs() < 1e-6),
+        "the player waits at the tentative destination {want:?}, at {at:?}"
+    );
+    // A one-block falling step while held is not heard: the player cannot
+    // fall out of the world from a spot with no ground under it yet. Accept
+    // the jump's teleport first, so the move is not merely ignored as one
+    // sent before the client accepted it.
+    let step = [at[0], at[1] - 1.0, at[2]];
+    let falling = |guest: &mut Guest| {
+        guest.inbox.push_back(InboxItem::Packet(
+            S::MovePlayerPos(play::MovePlayerPos {
+                x: step[0],
+                y: step[1],
+                z: step[2],
+                flags: 0,
+            }),
+            None,
+        ));
+    };
+    game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+        guest.inbox.push_back(InboxItem::Packet(
+            S::AcceptTeleportation(play::AcceptTeleportation {
+                id: guest.teleport_counter,
+                x: at[0],
+                y: at[1],
+                z: at[2],
+                yaw: guest.yaw,
+                pitch: guest.pitch,
+            }),
+            None,
+        ));
+        falling(guest);
+    });
+    drain_packets(&mut game);
+    let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+    assert!(
+        guest.awaiting_teleport.is_none(),
+        "the accept was processed: the hub is hearing this guest"
+    );
+    assert_eq!(
+        guest.position, at,
+        "the held player's move is ignored until the exit lands them"
+    );
+    // Control: the same step, unheld, is accepted — so the rejection above
+    // is the hold, not speed validation or an unread inbox.
+    game.server_trips.retain(|t| !t.is(CONN));
+    game.lan.as_mut().unwrap().hub.guests.update(0, |guest| {
+        guest.landing = false;
+        guest.tp_held = false;
+        guest.inbox.push_back(InboxItem::Packet(
+            S::ClientTickEnd(horizon_protocol::packets::Empty),
+            None,
+        ));
+        falling(guest);
+    });
+    drain_packets(&mut game);
+    assert_eq!(
+        game.lan.as_ref().unwrap().hub.guests[0].position, step,
+        "unheld, the same falling step is accepted"
+    );
+}
