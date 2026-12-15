@@ -350,7 +350,8 @@ fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
                 at: Location::PlayerSlot { player: 1, slot: 0 },
             });
             assert!(
-                sink.query_as(0, &Query::Quarantine(stack.stack_id), 1, Actor::Server).lines[0]
+                sink.query_as(0, &Query::Quarantine(stack.stack_id), 1, Actor::Server)
+                    .lines[0]
                     .ends_with("held.")
             );
             stack
@@ -422,6 +423,89 @@ fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
                 "{case}"
             );
             assert!(g.craft_result.is_none(), "{case}");
+        }
+    });
+}
+
+/// A creeper blast that kills the guest: vanilla's hurt lands the killing
+/// blow inside ServerExplosion.hurtEntities, so the inventory drops where
+/// the guest stood and that same blast cannot hurt the drops (its entity
+/// list predates them). Horizon's guest dies in its tick after the blast;
+/// the drops must still land at the death spot, whole, and keepInventory
+/// must suppress them instead.
+#[test]
+#[ignore = "daily"]
+fn a_creeper_blast_kills_a_guest_and_drops_its_inventory_where_it_stood() {
+    with_game(|game| {
+        world(game);
+        assert!(game.run_command("difficulty normal"));
+        for keep in [false, true] {
+            assert!(game.ui.rules.set("keep_inventory", Value::Bool(keep)));
+            game.dropped.clear();
+            game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                g.dead = false;
+                // Wounded, so the adjacent blast kills it whatever its
+                // exposure and the difficulty scaling leave of the damage.
+                // The blast hurts the body, not the guest record: a second
+                // rule value reuses the body the first death left dead at
+                // zero, and the blast would be refused.
+                g.health = 10.0;
+                if let Some(body) = g.motion.as_mut() {
+                    body.health.dead = false;
+                    let _ = body.set_health(10.0, false);
+                }
+                g.position = AT;
+                g.inventory[0] = Some(stack("diamond", 10));
+                g.inventory[1] = Some(stack("oak_log", 32));
+                g.offhand = Some(stack("iron_sword", 1));
+            });
+            assert!(game.run_command("fill 0 80 0 15 80 15 stone"));
+            let since = game.dropped.len();
+            assert!(game.run_command("summon minecraft:creeper 5.0 81 4.5 {Fuse:1s,ignited:1b}"));
+            // The ignited fuse runs out in the creature ticks and the blast
+            // hurts the guest there, before any guest tick of its own.
+            for _ in 0..40 {
+                if game.lan.as_ref().unwrap().hub.guests[0].health <= 0.0 {
+                    break;
+                }
+                game.tick_creature_entities().unwrap();
+            }
+            let case = format!("keepInventory {keep}");
+            assert!(
+                game.lan.as_ref().unwrap().hub.guests[0].health <= 0.0,
+                "{case}: the blast killed the guest"
+            );
+            game.tick_guests();
+            let guest = &game.lan.as_ref().unwrap().hub.guests[0];
+            assert!(guest.dead, "{case}");
+            let carried = counts(&[("diamond", 10), ("oak_log", 32), ("iron_sword", 1)]);
+            if keep {
+                assert_eq!(held(game), carried, "{case}");
+            } else {
+                assert!(held(game).is_empty(), "{case}: held {:?}", held(game));
+            }
+            let mut on_ground = BTreeMap::new();
+            for e in game.dropped.iter().skip(since) {
+                if !matches!(
+                    &*e.stack.item,
+                    "minecraft:diamond" | "minecraft:oak_log" | "minecraft:iron_sword"
+                ) {
+                    continue;
+                }
+                let (dx, dz) = (e.position.x - AT[0], e.position.z - AT[2]);
+                assert!(
+                    dx.hypot(dz) < 1.0,
+                    "{case}: {} dropped at {:?}, not where the guest stood {AT:?}",
+                    e.stack.item,
+                    e.position
+                );
+                *on_ground.entry(e.stack.item.to_string()).or_default() += e.stack.count;
+            }
+            if keep {
+                assert!(on_ground.is_empty(), "{case}: {on_ground:?}");
+            } else {
+                assert_eq!(on_ground, carried, "{case}");
+            }
         }
     });
 }
