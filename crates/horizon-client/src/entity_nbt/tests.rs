@@ -2532,3 +2532,22 @@ fn a_loaded_fire_counts_down_and_a_cloud_clears_it() {
     assert_eq!(cleared("{Fire:0s}"), Some(0));
     assert_eq!(cleared("{Age:5}"), None);
 }
+
+/// `Entity.saveWithoutId` writes `NoGravity` from the item's live flag, only
+/// when set: a flag set after load is saved, and a flag cleared after load does
+/// not come back from the loaded compound.
+#[test]
+fn an_item_saves_its_live_no_gravity_flag() {
+    let parse = |text: &str| horizon_core::nbt::parse_snbt(text).unwrap().0;
+    let plain = parse("{Pos:[0d,0d,0d],Item:{id:\"minecraft:stone\",count:1}}");
+    let mut item = super::item_entity_from_nbt(&plain, 1, 0.0).unwrap();
+    item.no_gravity = true;
+    let saved = super::item_entity_to_nbt(&item, [1; 4], Some(&plain));
+    assert_eq!(saved.get("NoGravity"), Some(&super::Tag::Byte(1)));
+
+    let floating = parse("{Pos:[0d,0d,0d],Item:{id:\"minecraft:stone\",count:1},NoGravity:1b}");
+    let mut item = super::item_entity_from_nbt(&floating, 2, 0.0).unwrap();
+    item.no_gravity = false;
+    let saved = super::item_entity_to_nbt(&item, [1; 4], Some(&floating));
+    assert_eq!(saved.get("NoGravity"), None);
+}
