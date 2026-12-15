@@ -688,8 +688,8 @@ pub(super) fn mob_meta_sync(
         }
         // Bat.DATA_ID_FLAGS: resting in bit 0, flying by default.
         "minecraft:bat" => {
-            if e.flag {
-                meta.push((16, serializer::BYTE, Value::Byte(1)));
+            if e.bat_flags != 0 {
+                meta.push((16, serializer::BYTE, Value::Byte(e.bat_flags)));
             }
             defaults.push((16, serializer::BYTE, Value::Byte(0)));
         }

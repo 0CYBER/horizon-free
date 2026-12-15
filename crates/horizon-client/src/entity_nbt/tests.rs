@@ -729,6 +729,31 @@ fn a_collar_colour_outside_the_sixteen_reads_white() {
     }
 }
 
+#[test]
+fn a_bat_wakes_and_hangs_again_without_losing_other_flags() {
+    use crate::mobs::bat;
+    let mut kind = crate::mobs::sensor_scan_tests::kind();
+    let ty = Arc::make_mut(&mut kind);
+    ty.id = "minecraft:bat".into();
+    ty.species = crate::mobs::Species::Bat;
+    let types = [("minecraft:bat".into(), kind)].into();
+    let raw = Tag::compound([
+        ("id", string("minecraft:bat")),
+        ("Pos", doubles(&[4.5, 220.0, 4.5])),
+        ("BatFlags", Tag::Byte(-91)),
+    ]);
+    let mut m = mob_from_nbt(&raw, &types, 1, None).unwrap();
+    assert!(bat::resting(&m));
+    bat::hurt(&mut m);
+    let awake = mob_to_nbt(&m, [0; 4], None, None, |_| None);
+    assert_eq!(awake.get("BatFlags"), Some(&Tag::Byte(-92)));
+    let mut m = mob_from_nbt(&awake, &types, 1, None).unwrap();
+    assert!(!bat::resting(&m));
+    bat::set_resting(&mut m, true);
+    let hanging = mob_to_nbt(&m, [0; 4], None, None, |_| None);
+    assert_eq!(hanging.get("BatFlags"), Some(&Tag::Byte(-91)));
+}
+
 fn fused_creeper(fuse: Option<i16>) -> (Mob, Tag) {
     let mut kind = crate::mobs::sensor_scan_tests::kind();
     let ty = Arc::make_mut(&mut kind);
@@ -2435,6 +2460,30 @@ fn summoned_trident_defaults_are_not_pickable_or_already_shot() {
     assert_eq!(tag.get("HasBeenShot"), Some(&Tag::Byte(0)));
     assert_eq!(tag.get("pickup"), Some(&Tag::Byte(0)));
 }
+#[test]
+fn orb_age_narrows_to_a_signed_short_on_load_and_save() {
+    for (input, expected) in [
+        (Tag::Short(-1000), -1000),
+        (Tag::Int(32768), -32768),
+        (Tag::Int(65536), 0),
+        (Tag::Float((-0.5_f32).to_bits()), -1),
+    ] {
+        let raw = Tag::compound([("Pos", doubles(&[1.0, 2.0, 3.0])), ("Age", input)]);
+        let orb = orbs_from_nbt(&raw).remove(0);
+        assert_eq!(orb.age, i32::from(expected));
+        assert_eq!(
+            orb_to_nbt(&orb, [0; 4]).get("Age"),
+            Some(&Tag::Short(expected))
+        );
+    }
+    let mut orb = ExperienceOrb::new(1, Vec3::ZERO, Vec3::ZERO, 1);
+    orb.age = 40_000;
+    assert_eq!(
+        orb_to_nbt(&orb, [0; 4]).get("Age"),
+        Some(&Tag::Short(-25_536))
+    );
+}
+
 #[test]
 fn orbs_keep_their_count() {
     let at = ("Pos", doubles(&[1.0, 2.0, 3.0]));

@@ -146,7 +146,7 @@ pub(super) fn apply(
             // PolarBear.DATA_STANDING_ID: the client animates the rearing.
             (Species::PolarBear, 18, Value::Bool(standing)) => m.extra.flag = *standing,
             // Bat.DATA_ID_FLAGS: resting in bit 0.
-            (Species::Bat, 16, Value::Byte(flags)) => bat::set_resting(m, flags & 1 != 0),
+            (Species::Bat, 16, Value::Byte(flags)) => m.extra.bat_flags = *flags,
             // Fox.DATA_TYPE_ID and DATA_FLAGS_ID.
             (Species::Fox, 18, Value::Int(variant)) => {
                 m.extra.variant = (*variant).clamp(0, 1) as u8
@@ -1367,6 +1367,17 @@ mod tests {
         bat::setup_animation_states(&mut m);
         m.age = 4;
         apply(&mut m, &[(16, s::BYTE, Value::Byte(2))]);
+        let mut meta = Vec::new();
+        super::super::lan::mob_meta_sync(
+            &m,
+            &horizon_client::lan::data::SyncData::empty(),
+            Vec::new(),
+            None,
+            0,
+            &mut meta,
+            &mut Vec::new(),
+        );
+        assert!(meta.contains(&(16, s::BYTE, Value::Byte(2))));
         bat::setup_animation_states(&mut m);
         assert_eq!(m.anim.states[0].started, Some(1.0));
 

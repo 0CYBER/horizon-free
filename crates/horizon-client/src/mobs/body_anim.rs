@@ -1017,7 +1017,7 @@ pub fn anim(m: &Mob, s: &State, p: &mut Poses, a: &Animations) -> bool {
                     .map_or(0.0, |b| b.roll_o + (b.roll - b.roll_o) * s.partial),
             },
         ),
-        Species::Bat => bat(p, s, m.extra.flag, &st[0], &st[1], a),
+        Species::Bat => bat(p, s, super::bat::resting(m), &st[0], &st[1], a),
         Species::Armadillo => armadillo(
             p,
             s,

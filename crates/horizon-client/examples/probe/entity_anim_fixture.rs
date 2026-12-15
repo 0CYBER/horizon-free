@@ -109,13 +109,13 @@ fn entity_state(mob: &mut Mob, species: Species, case: &Value) {
     let num = |k: &str| case[k].as_f64().unwrap_or(0.0) as f32;
     match species {
         Species::Bat => {
-            mob.extra.flag = flag("isResting");
+            bat::set_resting(mob, flag("isResting"));
             mob.anim.states[0].started = case["flyAnimationState"].as_f64().map(|v| v as f32);
             mob.anim.states[1].started = case["restAnimationState"].as_f64().map(|v| v as f32);
             if let Some(ticks) = case["@batTicks"].as_array() {
                 for (i, flags) in ticks.iter().enumerate() {
                     mob.age = i as u32 + 1;
-                    bat::set_resting(mob, flags.as_i64().unwrap_or(0) & 1 != 0);
+                    mob.extra.bat_flags = flags.as_i64().unwrap_or(0) as i8;
                     if flag("@batServerTick") {
                         bat::tick(mob);
                     } else {

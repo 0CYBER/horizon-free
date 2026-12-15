@@ -31,7 +31,7 @@ impl Aabb {
             && self.lo.z < o.hi.z && self.hi.z > o.lo.z
     }
 }
-struct ExperienceOrb { join: u32, id: u32, x: f64, value: i32, count: u32, age: u32, ticks: u32 }
+struct ExperienceOrb { join: u32, id: u32, x: f64, value: i32, count: u32, age: i32, ticks: u32 }
 impl ExperienceOrb {
     fn bounds(&self) -> Aabb {
         Aabb::new(Vec3::new(self.x - 0.25, 0.0, -0.25), Vec3::new(self.x + 0.25, 0.5, 0.25))
@@ -114,6 +114,25 @@ fn a_merge_hook_write_is_the_merged_orb() {
     g.award_orb([0.0, 0.0, 0.0], 5, 1);
     assert_eq!((g.orbs[0].value, g.orbs[0].count, g.orbs[0].age), (3, 2, 10));
     assert_eq!((g.orbs.len(), g.added.clone()), (1, vec![5]));
+}
+#[test]
+fn a_negative_age_is_kept_on_scan_and_reset_only_on_a_successful_award() {
+    for (into, from) in [(-1000, 10), (10, -1000)] {
+        let mut g = game(vec![orb(1, 0.0, 3, 0), orb(41, 0.2, 3, 0)], false, false);
+        g.orbs[0].age = into;
+        g.orbs[1].age = from;
+        g.merge_orb(0);
+        assert_eq!((g.orbs.len(), g.orbs[0].count, g.orbs[0].age), (1, 2, -1000));
+    }
+    let mut g = game(vec![orb(41, 0.0, 3, 0)], false, true);
+    g.orbs[0].age = -1000;
+    g.award_orb([0.0, 0.0, 0.0], 3, 1);
+    assert_eq!((g.orbs[0].count, g.orbs[0].age), (1, -1000));
+    assert_eq!(g.added, [3]);
+    g.cancel = false;
+    g.award_orb([0.0, 0.0, 0.0], 3, 1);
+    assert_eq!((g.orbs[0].count, g.orbs[0].age), (2, 0));
+    assert_eq!(g.added, [3]);
 }
 #[test]
 fn a_spawning_merge_tells_the_hook_the_signed_value() {

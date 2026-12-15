@@ -5,4 +5,6 @@ horizon-client game::lan_actions::pickups::orb_merge_contract_tests::a_count_pas
 horizon-client game::lan_actions::pickups::orb_merge_contract_tests::a_resident_merge_of_three_times_two_and_five_saves_and_pays_eleven lib daily resources
 horizon-client game::lan_actions::pickups::orb_merge_contract_tests::a_spawning_merge_of_three_times_two_and_five_saves_and_pays_eleven lib daily resources
 horizon-client game::lan_actions::pickups::orb_merge_contract_tests::a_spawning_merge_tells_the_hook_the_signed_destination_value lib daily resources
+horizon-client game::orb_merge_tests::mod_orb_age_writes_survive_a_reload_before_the_next_tick lib daily resources
+horizon-client game::orb_merge_tests::resident_orbs_keep_the_signed_minimum_age lib daily resources
 horizon-client game::orb_merge_tests::set_experience_orb_refuses_a_write_a_save_cannot_hold lib daily resources
