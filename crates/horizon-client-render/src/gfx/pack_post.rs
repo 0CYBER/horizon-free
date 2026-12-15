@@ -175,7 +175,8 @@ enum SamplerKind {
     Nearest,
     Repeat,
     NearestRepeat,
-    /// The block atlas: nearest texels, blended between the two nearest levels.
+    /// The block atlas: nearest texels, blended between the two nearest levels; linear with the
+    /// player's anisotropy when anisotropic filtering is on (`atlas_sampler_descriptor`).
     Atlas,
     /// colortex buffers: linear, blended between the two nearest levels.
     Buffer,
@@ -195,7 +196,8 @@ impl SamplerKind {
             | Source::WaterMask => Self::Nearest,
             Source::Noise => Self::Repeat,
             Source::Shadow | Source::ShadowDepth(_, true) => Self::Comparison,
-            // Blocks look as the game draws them: nearest texels. Between levels, Iris 1.11.7
+            // Blocks look as the game draws them: nearest texels without anisotropic filtering,
+            // the player's anisotropy (linear) with it (#23294). Between levels, Iris 1.11.7
             // blends `gtexture`'s two nearest (our probe packs, #9307: a read at level 1.25 is
             // levels 1 and 2 mixed 3:1).
             Source::Atlas if filtering => Self::Atlas,
@@ -844,6 +846,8 @@ pub struct PackPost {
     repeat: wgpu::Sampler,
     nearest_repeat: wgpu::Sampler,
     atlas_sampler: wgpu::Sampler,
+    /// The anisotropy `atlas_sampler` was made with: 1 unless anisotropic filtering is on.
+    atlas_anisotropy: u16,
     /// colortex buffers' (`SamplerKind::Buffer`).
     buffer_sampler: wgpu::Sampler,
     /// None when it would write nothing: colortex0 holds integers and there is no depth to copy
@@ -1097,6 +1101,30 @@ fn sampler(
         min_filter: filter,
         ..Default::default()
     })
+}
+
+/// The block atlas's sampler: nearest texels, blended between the two nearest levels, as our
+/// probe packs read `gtexture` without anisotropic filtering (#9307). With anisotropic filtering
+/// on, the filters and anisotropy follow vanilla's `LevelRenderer.chunkLayerSampler`: linear,
+/// with the player's anisotropy (#23294); the repeat addressing stays as it was. wgpu requires
+/// every filter to be linear when the anisotropy is above 1.
+fn atlas_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static> {
+    let anisotropy = anisotropy.max(1);
+    let filter = if anisotropy > 1 {
+        wgpu::FilterMode::Linear
+    } else {
+        wgpu::FilterMode::Nearest
+    };
+    wgpu::SamplerDescriptor {
+        label: Some("Shader pack atlas"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: filter,
+        min_filter: filter,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: anisotropy,
+        ..Default::default()
+    }
 }
 
 /// Runs `create` and returns its validation error, if any, or the backend's (a shader the
@@ -2580,6 +2608,30 @@ impl PackPost {
         self.paged_maps = maps;
     }
 
+    /// The player's Texture Filtering and Max Anisotropy (`Renderer::set_texture_filtering`):
+    /// the block atlas's sampler takes the anisotropy when the filtering is anisotropic (else
+    /// 1), the cached bind groups, which name the old sampler, are made again, and the cached
+    /// shadow map is drawn again (its alpha-tested cutouts read the atlas; #23294). The stitched
+    /// atlas is padded for the anisotropy too: `Renderer` reloads the pack where it had to be
+    /// made for other padding.
+    pub fn set_texture_filtering(
+        &mut self,
+        device: &wgpu::Device,
+        filtering: u32,
+        anisotropy: u16,
+    ) {
+        let anisotropy = if filtering == 2 { anisotropy.max(1) } else { 1 };
+        if anisotropy == self.atlas_anisotropy {
+            return;
+        }
+        self.atlas_anisotropy = anisotropy;
+        self.atlas_sampler = device.create_sampler(&atlas_sampler_descriptor(anisotropy));
+        self.forget_groups();
+        // `run_shadow` skips the pass while its key matches; the map it kept was drawn with the
+        // old sampler. The next shadow pass must draw again; unchanged settings keep the cache.
+        self.shadow_cache = ShadowCache::default();
+    }
+
     /// Builds the pipelines of `post` for a screen of `screen` format. An error when the pack
     /// can't show anything on the screen: the game turns it off, as a pack that fails to load.
     ///
@@ -3729,13 +3781,8 @@ impl PackPost {
             ),
             repeat: sampler(device, wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat),
             nearest_repeat: sampler(device, wgpu::FilterMode::Nearest, wgpu::AddressMode::Repeat),
-            atlas_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("Shader pack atlas"),
-                address_mode_u: wgpu::AddressMode::Repeat,
-                address_mode_v: wgpu::AddressMode::Repeat,
-                mipmap_filter: wgpu::MipmapFilterMode::Linear,
-                ..Default::default()
-            }),
+            atlas_sampler: device.create_sampler(&atlas_sampler_descriptor(1)),
+            atlas_anisotropy: 1,
             buffer_sampler: device.create_sampler(&wgpu::SamplerDescriptor {
                 label: Some("Shader pack buffers"),
                 mag_filter: wgpu::FilterMode::Linear,
@@ -5974,6 +6021,33 @@ mod tests {
         );
     }
 
+    /// The block atlas's sampler: nearest texels without anisotropic filtering (our probe packs,
+    /// #9307), vanilla's linear anisotropic sampler with it (#23294).
+    #[test]
+    fn atlas_sampler_follows_the_anisotropy() {
+        use super::atlas_sampler_descriptor;
+        let plain = atlas_sampler_descriptor(1);
+        assert_eq!(plain.mag_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(plain.min_filter, wgpu::FilterMode::Nearest);
+        assert_eq!(plain.mipmap_filter, wgpu::MipmapFilterMode::Linear);
+        assert_eq!(plain.anisotropy_clamp, 1);
+        assert_eq!(plain.address_mode_u, wgpu::AddressMode::Repeat);
+        assert_eq!(plain.address_mode_v, wgpu::AddressMode::Repeat);
+        for anisotropy in [2, 4, 8, 16] {
+            let d = atlas_sampler_descriptor(anisotropy);
+            // wgpu refuses anisotropy above 1 unless every filter is linear.
+            assert_eq!(d.mag_filter, wgpu::FilterMode::Linear, "{anisotropy}");
+            assert_eq!(d.min_filter, wgpu::FilterMode::Linear, "{anisotropy}");
+            assert_eq!(
+                d.mipmap_filter,
+                wgpu::MipmapFilterMode::Linear,
+                "{anisotropy}"
+            );
+            assert_eq!(d.anisotropy_clamp, anisotropy, "{anisotropy}");
+            assert_eq!(d.address_mode_u, wgpu::AddressMode::Repeat, "{anisotropy}");
+        }
+    }
+
     /// Two textures with a sampler each become two textures sharing one sampler variable.
     #[test]
     fn samplers_of_a_kind_share_one_variable() {
@@ -6941,6 +7015,9 @@ mod integer_colortex0_tests;
 
 #[cfg(test)]
 mod atlas_mip_tests;
+
+#[cfg(test)]
+mod atlas_filter_tests;
 
 #[cfg(test)]
 mod wrong_type_uniform_tests;

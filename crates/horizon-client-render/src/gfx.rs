@@ -2701,6 +2701,27 @@ fn sprite_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static
 fn sampler_anisotropy(bit: i32) -> u16 {
     1u16 << bit.clamp(0, 4)
 }
+/// The anisotropy bit a classic pack's stitched atlas is padded for: vanilla's `Stitcher`
+/// counts Max Anisotropy only with anisotropic filtering on (`pack_terrain_inputs`).
+fn pack_anisotropy_bit(filtering: u32, anisotropy: u16) -> u32 {
+    if filtering == 2 {
+        u32::from(anisotropy.max(1)).trailing_zeros()
+    } else {
+        0
+    }
+}
+/// Whether a change of the anisotropy moves the padding of a classic pack's stitched atlas:
+/// vanilla's `Stitcher` pads by `1 << mip << max(bit - 1, 0)`, so only 4x and 8x anisotropy
+/// differ from no anisotropy, and a running pack whose atlas layout moves must be reloaded.
+fn pack_atlas_padding_changes(
+    old_filtering: u32,
+    old_anisotropy: u16,
+    filtering: u32,
+    anisotropy: u16,
+) -> bool {
+    pack_anisotropy_bit(old_filtering, old_anisotropy).saturating_sub(1)
+        != pack_anisotropy_bit(filtering, anisotropy).saturating_sub(1)
+}
 /// Uniform `Globals::filtering` for `terrain.wgsl`: mode, sprite width, single-texel mip level
 /// (or 0 when the views stop before one), and `log2(sprite_width)`.
 fn filtering_uniform(texture_filtering: u32, sprite_width: u32, mipmaps: u32) -> [f32; 4] {
@@ -8054,6 +8075,9 @@ impl Renderer {
                 (self.shared_material_maps.each_ref())
                     .map(|t| t.as_ref().map(|t| t.create_view(&Default::default()))),
             );
+            // A pack built on its own thread, or before the option changed, starts with the
+            // atlas sampler the player's anisotropic filtering asks for (#23294).
+            post.set_texture_filtering(&self.device, self.texture_filtering, self.max_anisotropy);
         }
         let report = post.as_ref().map(|p| {
             let programs = p.programs().into_iter().map(str::to_owned).collect();
@@ -8428,6 +8452,15 @@ impl Renderer {
         self.replace_executor(None);
         self.separate_ao = false;
     }
+    /// Drops the running `shaders/` pack for the next frame to load it again with atlases made
+    /// for the current options, without cancelling a Horizon pack's background build or its
+    /// running pipeline (#23294).
+    fn unload_classic_shader_pack(&mut self) {
+        self.world_held = false;
+        self.pack_loading = None;
+        self.pack_post = None;
+        self.separate_ao = false;
+    }
     /// Sets whether shader pack terrain inputs pass vertex alpha to `hz_Color.a` (`separateAo=true`).
     pub fn set_separate_ao(&mut self, separate_ao: bool) {
         if self.separate_ao != separate_ao {
@@ -8785,11 +8818,7 @@ impl Renderer {
     ) -> std::result::Result<Option<horizon_shaders::GbuffersInputs>, pack_post::Refused> {
         let flat = self.flat.is_some() && self.flat_on;
         // Vanilla's padding counts the anisotropy bit only with anisotropic filtering.
-        let anisotropy_bit = if self.texture_filtering == 2 {
-            u32::from(self.max_anisotropy).trailing_zeros()
-        } else {
-            0
-        };
+        let anisotropy_bit = pack_anisotropy_bit(self.texture_filtering, self.max_anisotropy);
         let sprites = pack_atlas::Sprites {
             arrays: &self.sprite_textures,
             split: self.sprite_split,
@@ -8848,7 +8877,9 @@ impl Renderer {
     /// The Texture Filtering and Max Anisotropy options (`filtering`: 0 none, 1 RGSS, 2
     /// anisotropic; `bit`: `maxAnisotropyBit`). All take LevelRenderer's chunk layer sampler
     /// (linear, clamped, `bit` anisotropy when anisotropic) and terrain.wgsl's sampleNearest,
-    /// or sampleRGSS for RGSS.
+    /// or sampleRGSS for RGSS. A classic pack's block atlas takes the anisotropy too (#23294):
+    /// its sampler follows the change, and the pack reloads when its stitched atlas's padding
+    /// for the anisotropy changes.
     pub fn set_texture_filtering(&mut self, filtering: i32, bit: i32) {
         let filtering = filtering.clamp(0, 2) as u32;
         let anisotropy = if filtering == 2 {
@@ -8859,12 +8890,38 @@ impl Renderer {
         if filtering == self.texture_filtering && anisotropy == self.max_anisotropy {
             return;
         }
+        let (old_filtering, old_anisotropy) = (self.texture_filtering, self.max_anisotropy);
         self.texture_filtering = filtering;
         self.max_anisotropy = anisotropy;
         self.sprite_sampler = self
             .device
             .create_sampler(&sprite_sampler_descriptor(anisotropy));
         self.rebuild_terrain_group();
+        if anisotropy != old_anisotropy {
+            self.update_pack_texture_filtering(old_filtering, old_anisotropy);
+        }
+    }
+    /// A classic pack samples its block atlas with the player's anisotropy and its atlas was
+    /// stitched with an anisotropy padding: update the running pack's sampler where the atlas
+    /// layout stays, and unload it where the atlas must be stitched again (#23294).
+    fn update_pack_texture_filtering(&mut self, old_filtering: u32, old_anisotropy: u16) {
+        let padding_moves = pack_atlas_padding_changes(
+            old_filtering,
+            old_anisotropy,
+            self.texture_filtering,
+            self.max_anisotropy,
+        );
+        // Only a changed stitched layout makes the atlas on hand wrong: a pack still building
+        // gets the current sampler when it is installed (`install_shader_pack`), and a running
+        // pack's sampler is updated below, so only a padding move needs the pack reloaded.
+        let reload = padding_moves
+            && (self.pack_loading.is_some()
+                || self.pack_post.as_ref().is_some_and(|p| p.1.is_some()));
+        if reload {
+            self.unload_classic_shader_pack();
+        } else if let Some((_, Some(post))) = &mut self.pack_post {
+            post.set_texture_filtering(&self.device, self.texture_filtering, self.max_anisotropy);
+        }
     }
     fn rebuild_terrain_group(&mut self) {
         self.sprite_views = sprite_views(
@@ -17652,6 +17709,42 @@ mod tests {
             [2, 4, 8],
             "Options.maxAnisotropyValue is 1 << bit"
         );
+    }
+    #[test]
+    fn pack_atlas_padding_counts_the_anisotropy_bit_only_when_anisotropic() {
+        use super::pack_anisotropy_bit;
+        // Vanilla's Stitcher: `anisotropyBit = maxAnisotropyBit` with anisotropic filtering on,
+        // else 0; its padding is `1 << mip << max(bit - 1, 0)`, so 2x (bit 1) pads like no
+        // anisotropy and 4x/8x (bits 2, 3) pad more.
+        assert_eq!([0, 1].map(|f| pack_anisotropy_bit(f, 8)), [0, 0]);
+        assert_eq!(
+            [2, 4, 8, 16].map(|a| pack_anisotropy_bit(2, a)),
+            [1, 2, 3, 4]
+        );
+        let shift = |f, a| pack_anisotropy_bit(f, a).saturating_sub(1);
+        assert_eq!(shift(0, 1), shift(2, 2), "2x pads like no anisotropy");
+        assert_eq!(shift(2, 2), 0);
+        assert_eq!(shift(2, 4), 1);
+        assert_eq!(shift(2, 8), 2);
+        use super::pack_atlas_padding_changes;
+        assert!(
+            !pack_atlas_padding_changes(0, 1, 2, 2),
+            "0 -> 2x keeps layout"
+        );
+        assert!(pack_atlas_padding_changes(0, 1, 2, 4), "0 -> 4x restitches");
+        assert!(
+            pack_atlas_padding_changes(2, 4, 2, 8),
+            "4x -> 8x restitches"
+        );
+        assert!(
+            pack_atlas_padding_changes(2, 8, 0, 1),
+            "8x -> none restitches"
+        );
+        assert!(
+            pack_atlas_padding_changes(2, 2, 2, 4),
+            "2x -> 4x restitches"
+        );
+        assert!(!pack_atlas_padding_changes(0, 1, 1, 1), "RGSS keeps layout");
     }
     #[test]
     fn filtering_uniform_precomputes_log2_sprite_size() {
