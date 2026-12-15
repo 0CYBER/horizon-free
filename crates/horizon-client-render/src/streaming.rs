@@ -973,7 +973,9 @@ pub struct Streaming {
     meshed: FxHashSet<(i32, i32)>,
     /// Dirty sections of loaded columns past the render distance, meshed once
     /// the player comes closer, and the area they were set aside for.
-    waiting: FxHashSet<(i32, i32, i32)>,
+    waiting: FxHashMap<(i32, i32), SectionMask>,
+    /// Start of the current wave of newly visible distant columns, while any remain dirty.
+    edge_since: Option<std::time::Instant>,
     waiting_area: ((i32, i32), i32, usize),
     /// Proto chunks decoration wrote to since they were generated or saved.
     written: FxHashSet<(i32, i32)>,
@@ -1700,6 +1702,7 @@ impl Streaming {
             lit: Default::default(),
             meshed: Default::default(),
             waiting: Default::default(),
+            edge_since: None,
             waiting_area: ((0, 0), 0, 0),
             written: Default::default(),
             saves,
@@ -1939,6 +1942,7 @@ impl Streaming {
             self.meshing.clear();
             self.compile_started.clear();
             self.waiting.clear();
+            self.edge_since = None;
         } else {
             forget_pending_sections(
                 &mut self.meshing,
@@ -2303,7 +2307,10 @@ impl Streaming {
     }
     /// Whether any chunk is queued or on its way from generation to a mesh.
     pub fn busy(&self) -> bool {
-        self.chunks_in_flight() || !self.meshing.is_empty() || self.pending() != 0
+        self.edge_since.is_some()
+            || self.chunks_in_flight()
+            || !self.meshing.is_empty()
+            || self.pending() != 0
     }
     /// Whether the near terrain is still coming in: chunks generating,
     /// decorating, finishing or being lit (or their neighbours' light views),
@@ -2313,7 +2320,8 @@ impl Streaming {
     /// not loading: it kept small machines' far terrain held back
     /// (`Lod::set_near_loading`) for as long as anything nearby changed.
     pub fn terrain_loading(&self) -> bool {
-        self.chunks_in_flight()
+        self.edge_since.is_some()
+            || self.chunks_in_flight()
             || self
                 .meshing
                 .keys()
@@ -2698,6 +2706,7 @@ impl Streaming {
         if paused {
             // Nothing is scheduled meanwhile: the first update after a pause
             // counts as a first one, not as a long gap.
+            self.edge_since = None;
             self.scheduled_at = None;
             return (uploads, removed);
         }
@@ -2765,9 +2774,10 @@ impl Streaming {
         // `pump_chunks` no slack, so the next update is a whole tick away:
         // as many periods' worth keep the workers busy until then (#11755).
         let now = std::time::Instant::now();
-        let scale = self.scheduled_at.map_or(1, |at| {
-            in_flight_scale(now.saturating_duration_since(at), UPDATE_PERIOD)
-        });
+        let gap = self
+            .scheduled_at
+            .map(|at| now.saturating_duration_since(at));
+        let scale = gap.map_or(1, |gap| in_flight_scale(gap, UPDATE_PERIOD));
         self.scheduled_at = Some(now);
         // Decorate chunks whose 3x3 proto neighbourhood is available, in
         // vanilla's order: decoration is order dependent where write regions
@@ -2990,10 +3000,10 @@ impl Streaming {
                     forced_cover: self.forced_cover.as_ref().filter(|_| self.cover_current),
                     band: self.band.as_ref(),
                 };
-                self.waiting.retain(|&(x, sy, z)| {
+                self.waiting.retain(|&(x, z), sections| {
                     let back = ranges.in_view(x, z);
                     if back {
-                        world.dirty_sections.insert((x, sy, z));
+                        world.dirty_sections.insert_column_mask((x, z), *sections);
                     }
                     !back
                 });
@@ -3031,9 +3041,7 @@ impl Streaming {
                 }
                 if !ranges.in_view(x, z) {
                     world.dirty_sections.take_column(x, z);
-                    for sy in sections.iter().map(|sy| sy as i32) {
-                        self.waiting.insert((x, sy, z));
-                    }
+                    *self.waiting.entry((x, z)).or_default() |= sections;
                     continue;
                 }
                 // A neighbour being lit dirties this column again when its light
@@ -3055,7 +3063,36 @@ impl Streaming {
             }
         }
         hz_laps.lap("st_candidates");
+        let edge_since = if room > 0 || world.dirty_sections.is_empty() {
+            self.edge_since.take()
+        } else {
+            None
+        };
         if room > 0 && !candidates.is_empty() {
+            // Crossing a chunk boundary uncovers a whole strip of columns at once.
+            // Spread the initial snapshots and the resulting worker completions, not
+            // the packets: edits, near terrain, joining and teleports stay unpaced.
+            // Only the scratch list is shortened; the rest stay dirty and are
+            // re-ranked from the current centre next frame, just like a full queue.
+            if self.remote
+                && candidates.len() > 1
+                && self.radius >= 6
+                && self.meshed.len() >= (self.radius as usize).saturating_pow(2).saturating_mul(2)
+                && let Some(gap) = gap
+            {
+                let start = edge_since.unwrap_or(now);
+                let limit =
+                    edge_wave_limit(candidates.len(), gap, now.saturating_duration_since(start));
+                if limit < candidates.len()
+                    && candidates.iter().all(|&(_, x, z, _)| {
+                        !in_view_distance(self.center, self.radius - 3, x, z)
+                            && !self.meshed.contains(&(x, z))
+                    })
+                {
+                    nearest_first(&mut candidates, limit);
+                    self.edge_since = Some(start);
+                }
+            }
             let settings = self.mesh_settings();
             // Made before the queue's lock is taken, and pushed under it together: a worker
             // choosing its next job asks every source's queue (`Jobs::next`), so ranking the
@@ -3305,6 +3342,7 @@ impl Streaming {
         self.finishing.clear();
         self.viewing.clear();
         self.waiting.clear();
+        self.edge_since = None;
         self.meshing.clear();
         self.lighting.clear();
         self.jobs.notify_all();
@@ -4507,6 +4545,15 @@ fn in_flight_scale(gap: std::time::Duration, period: std::time::Duration) -> usi
     periods.clamp(1, MAX_IN_FLIGHT_SCALE as u128) as usize
 }
 
+/// Share the ready edge over at most six milliseconds. Long frames drain
+/// everything, as does the first update at the deadline even under continuous
+/// arrivals. A wave always makes progress, including on a sub-microsecond gap.
+fn edge_wave_limit(ready: usize, gap: std::time::Duration, age: std::time::Duration) -> usize {
+    let left = std::time::Duration::from_millis(6).saturating_sub(age);
+    let frames = (left.as_micros() / gap.as_micros().max(1)).clamp(1, 12) as usize;
+    ready.div_ceil(frames)
+}
+
 /// Splits edits at `positions` into the columns to light again whole and the
 /// edits to relight in place. An edited column is lit whole with its
 /// neighbours (light reaches 15 blocks, never past the next column) when all
@@ -4540,7 +4587,7 @@ fn whole_relight_columns(
 fn forget_pending_sections(
     meshing: &mut FxHashMap<(i32, i32, i32), u64>,
     compile_started: &mut FxHashMap<(i32, i32, i32), u64>,
-    waiting: &mut FxHashSet<(i32, i32, i32)>,
+    waiting: &mut FxHashMap<(i32, i32), SectionMask>,
     gone: &FxHashSet<(i32, i32)>,
     sections: i32,
 ) {
@@ -4549,13 +4596,13 @@ fn forget_pending_sections(
         let kept = |&(x, _, z): &(i32, i32, i32)| !gone.contains(&(x, z));
         meshing.retain(|k, _| kept(k));
         compile_started.retain(|k, _| kept(k));
-        waiting.retain(kept);
+        waiting.retain(|key, _| !gone.contains(key));
     } else {
         for &(x, z) in gone {
+            waiting.remove(&(x, z));
             for sy in 0..sections {
                 meshing.remove(&(x, sy, z));
                 compile_started.remove(&(x, sy, z));
-                waiting.remove(&(x, sy, z));
             }
         }
     }
@@ -6368,6 +6415,32 @@ mod tests {
         assert!(world.dirty_sections.is_empty());
     }
 
+    #[test]
+    fn edge_waves_preserve_all_work_and_do_not_starve_under_arrivals() {
+        use std::time::Duration;
+        let frame = Duration::from_micros(500);
+        let mut ready = 33;
+        let mut sent = 0;
+        for i in 0..=12 {
+            let take = edge_wave_limit(ready, frame, frame * i);
+            if i == 0 {
+                assert!(take < ready);
+            }
+            assert!((1..=ready).contains(&take));
+            sent += take;
+            ready -= take;
+            if i < 12 {
+                ready += 1;
+            }
+        }
+        assert_eq!((sent, ready), (45, 0));
+        assert_eq!(
+            edge_wave_limit(33, Duration::from_millis(16), Duration::ZERO),
+            33
+        );
+        assert_eq!(edge_wave_limit(1, Duration::ZERO, Duration::ZERO), 1);
+    }
+
     /// Whether the forgotten columns are few (looked up by key) or many
     /// (one pass over each store), exactly their pending sections go.
     #[test]
@@ -6385,9 +6458,15 @@ mod tests {
             let gone: FxHashSet<(i32, i32)> = gone.into_iter().collect();
             let mut meshing: FxHashMap<_, u64> = pending.iter().map(|&k| (k, 1)).collect();
             let mut started = meshing.clone();
-            let mut waiting: FxHashSet<_> = pending.iter().copied().collect();
+            let mut waiting = FxHashMap::<_, SectionMask>::default();
+            for &(x, sy, z) in &pending {
+                waiting.entry((x, z)).or_default().insert(sy as usize);
+            }
             forget_pending_sections(&mut meshing, &mut started, &mut waiting, &gone, 3);
-            let mut left: Vec<_> = waiting.into_iter().collect();
+            let mut left: Vec<_> = waiting
+                .into_iter()
+                .flat_map(|((x, z), mask)| mask.iter().map(move |sy| (x, sy as i32, z)))
+                .collect();
             left.sort();
             let expected: Vec<_> = pending
                 .iter()
