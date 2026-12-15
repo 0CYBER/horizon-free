@@ -3183,6 +3183,7 @@ mod tests {
                     if potion_pass {
                         game.tick_potion_clouds();
                     } else {
+                        game.begin_ordered_ticks();
                         game.tick_breath();
                     }
                 },
@@ -3255,6 +3256,7 @@ mod tests {
             assert_eq!(game.ominous_spawners[0].id, before + 1);
             assert_eq!(game.breath_clouds[1].id, before + 2);
             assert_eq!(game.breath_clouds[2].id, before + 3);
+            game.begin_ordered_ticks();
             game.tick_breath();
             assert_eq!(
                 game.breath_clouds

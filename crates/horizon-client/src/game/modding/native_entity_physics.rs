@@ -718,6 +718,7 @@ mod tests {
             game.persist.no_physics.insert(id, false);
             assert!(game.persist.no_physics.contains_key(&id));
 
+            game.begin_ordered_ticks();
             game.tick_breath();
             assert!(
                 !game.breath_clouds.iter().any(|c| c.id == id),
