@@ -73,8 +73,8 @@ GpuWarnlistManager.getAllWarnings	missing		minor: no GPU driver warnlist; Horizo
 GpuWarnlistManager.compilePatterns	missing		minor: no GPU driver warnlist patterns
 GpuWarnlistManager.parseJson	missing		minor: no GPU driver warnlist JSON
 GpuWarnlistManager.Preparations.matchAny	missing		minor: no GPU driver warnlist matching
-LevelEventHandler.playJukeboxSong	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::start_song	song starts and the now-playing overlay is shown
-LevelEventHandler.stopJukeboxSong	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::stop_song	song sound stops for that jukebox
+LevelEventHandler.playJukeboxSong	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::play_song	song starts and the now-playing overlay is shown
+LevelEventHandler.stopJukeboxSong	port	crates/horizon-client/src/game/blocks/jukebox.rs::Game::stop_sound	song sound stops for that jukebox
 LevelRenderer.<init>	port	crates/horizon-client-render/src/gfx.rs::Renderer::new	targets, pipelines and buffers built once
 LevelRenderer.submitFeatures	port	crates/horizon-client-render/src/gfx.rs::Renderer::draw_frame	entities, block entities, crumbling, particles, outline and gizmos are submitted and drawn in the frame
 LevelRenderer.repositionCamera	port	crates/horizon-client-render/src/gfx/resident.rs::camera_column	camera section column that the section grid is centred on; gap: minor: world border invalidation is not part of it

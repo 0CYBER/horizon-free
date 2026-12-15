@@ -1723,7 +1723,7 @@ struct Game<'a> {
     /// The boats and minecarts `native_vehicle_moved` follows (lan_vehicles.rs).
     watched_vehicles: Vec<lan_vehicles::WatchedVehicle>,
     /// Songs playing from jukeboxes (tracked sound handles).
-    jukebox_sounds: HashMap<(i32, i32, i32), u64>,
+    jukebox_sounds: HashMap<(i32, i32, i32), jukebox::PlayingSong>,
     bolts: Vec<lightning::Bolt>,
     maps: maps::Maps,
     /// The ender dragon fight (game/mobs/dragon.rs).

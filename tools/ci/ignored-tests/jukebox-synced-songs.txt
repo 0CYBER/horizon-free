@@ -1,0 +1,1 @@
+horizon-client game::jukebox::jukebox_tests::a_client_plays_the_current_synced_song lib daily resources

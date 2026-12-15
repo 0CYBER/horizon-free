@@ -106,6 +106,7 @@ impl Game<'_> {
         if running {
             self.tick_block_entity_anims();
             self.tick_remote_spawners();
+            self.tick_remote_songs();
             self.client_tick_beacons();
             self.tick_remote_potent_sulfur();
             self.with_level(|b, level, ticks| {

@@ -3181,7 +3181,7 @@ pub(super) struct RegionPart {
     pub(super) ominous_spawners: Vec<super::ominous_item_spawner::OminousItemSpawner>,
     pub(super) tnts: Vec<super::tnt::PrimedTnt>,
     pub(super) hoppers: FxHashMap<(i32, i32, i32), super::machines::HopperState>,
-    pub(super) jukebox_sounds: HashMap<(i32, i32, i32), u64>,
+    pub(super) jukebox_sounds: HashMap<(i32, i32, i32), super::jukebox::PlayingSong>,
     pub(super) lid_openers: HashMap<(i32, i32, i32), i32>,
     pub(super) knot_ids: HashMap<[i32; 3], u32>,
     pub(super) lectern_pulses: Vec<((i32, i32, i32), i32)>,
