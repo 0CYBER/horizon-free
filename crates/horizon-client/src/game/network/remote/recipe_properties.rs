@@ -17,6 +17,7 @@ impl Game<'_> {
         self.native_lifecycle.begin_close();
         self.native_lifecycle_world_closed();
         self.recipe_ui.server_properties = Default::default();
+        self.recipe_ui.integrated_stations = None;
         self.refresh_recipe_property_context();
     }
 
@@ -32,7 +33,7 @@ impl Game<'_> {
     /// The server's stonecutter choices with the connection's names and the
     /// server's item tags, again whenever either changes; an open stonecutter
     /// listed before the table was complete lists again from it. A client of
-    /// its own world keeps its recipes, which its server's list is made from.
+    /// its own world lists its server's recipes, its world's packs included.
     pub(in crate::game) fn refresh_server_stonecutting(&mut self) {
         let properties = &self.recipe_ui.server_properties;
         let table = match self.remote.as_ref() {
@@ -61,6 +62,9 @@ impl Game<'_> {
             _ => None,
         };
         self.recipe_ui.server_properties.stonecutting = table;
+        // The packet follows the server's install of the tables it was made
+        // from, so they are published by now.
+        self.recipe_ui.integrated_stations = self.integrated.as_ref().and_then(|i| i.stations());
         self.relist_stonecutter();
     }
 }

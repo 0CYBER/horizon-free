@@ -168,6 +168,15 @@ impl Game<'_> {
         )
     }
 
+    /// The station tables this game's menus list by: in single player the
+    /// window lists those of the server it runs, whose world's packs it never
+    /// loads itself (the server takes the owner's buttons by them).
+    fn menu_stations(&self) -> &horizon_client::stations::StationData {
+        self.recipe_ui
+            .integrated_stations
+            .as_deref()
+            .unwrap_or_else(|| self.stations())
+    }
     pub(super) fn menu_env(&self) -> Env<'_> {
         Env {
             crafting_remainder: Some(self),
@@ -180,7 +189,7 @@ impl Game<'_> {
             recipes: self.recipes(),
             brewing: &self.stations().brewing,
             banners: &self.stations().banners,
-            station_recipes: &self.stations().recipes,
+            station_recipes: &self.menu_stations().recipes,
             stonecutting: self.recipe_ui.server_properties.stonecutting.as_ref(),
             enchantments: &self.stations().enchantments,
             names: &self.pack.names,

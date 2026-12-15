@@ -86,6 +86,9 @@ pub(super) struct RecipeUi {
     custom: mod_screen::ModRecipeUi,
     /// The last authoritative property-set and stonecutter generation.
     pub(super) server_properties: crate::recipe_book::ServerRecipeProperties,
+    /// Single player: the station tables of the server this window runs,
+    /// which its world's packs are part of (`Integrated::stations`).
+    pub(super) integrated_stations: Option<std::sync::Arc<horizon_client::stations::StationData>>,
     book: Option<Book>,
     tab: Option<Tab>,
     pub(super) search: Option<EditBox>,
