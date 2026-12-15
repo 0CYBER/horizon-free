@@ -450,6 +450,40 @@ fn grows_through_vanilla_widths() {
     }
 }
 #[test]
+fn get_reads_every_entry_at_every_specialised_width() {
+    // Every width `raw` decodes with a compile-time constant, list and global
+    // alike, checked against the plain values the container was built from.
+    let mut state = 0x243F_6A88_85A3_08D3;
+    for (strategy, distinct, want_bits) in [
+        (BIOMES, 2usize, 1u8),
+        (BIOMES, 3, 2),
+        (BIOMES, 5, 3),
+        (BLOCKS, 2, 4),
+        (BLOCKS, 17, 5),
+        (BLOCKS, 33, 6),
+        (BLOCKS, 65, 7),
+        (BLOCKS, 129, 8),
+        (Strategy::blocks(15), 300, 15),
+        (BLOCKS, 300, 16),
+    ] {
+        let values: Vec<u32> = (0..strategy.entries())
+            .map(|i| {
+                let slot = if i < distinct {
+                    i
+                } else {
+                    (rng(&mut state) as usize) % distinct
+                };
+                slot as u32 * 3 + 1
+            })
+            .collect();
+        let container = PalettedContainer::from_values(strategy, &values);
+        assert_eq!(container.bits(), want_bits, "{distinct} distinct values");
+        for (i, &want) in values.iter().enumerate() {
+            assert_eq!(container.get(i), want, "{want_bits} bits, entry {i}");
+        }
+    }
+}
+#[test]
 fn matches_a_plain_array_under_random_edits() {
     for (strategy, distinct) in [(BLOCKS, 700u64), (BLOCKS, 12), (BIOMES, 9), (BIOMES, 3)] {
         let entries = strategy.entries();

@@ -480,10 +480,36 @@ impl PalettedContainer {
     pub fn is_global(&self) -> bool {
         matches!(self.palette, Palette::Global)
     }
+    /// The stored id of entry `i`. The widths a resident section carries
+    /// (block list palettes 4-8, biome list palettes 1-3, and the 15/16-bit
+    /// global palette) are specialised: with `bits` and the entries per word
+    /// compile-time constants the word index is a shift or a constant
+    /// multiply and the mask an immediate, where [`locate`] tests the width
+    /// for a power of two, loads its multiply-shift pair from a table and
+    /// shifts by a run-time mask. Other widths keep the general path.
     #[inline]
     fn raw(&self, i: usize) -> usize {
-        let (word, shift) = locate(self.bits, i);
-        ((self.words[word] >> shift) & mask(self.bits)) as usize
+        #[inline(always)]
+        fn read_fixed<const BITS: u32, const PER: usize>(words: &[u64], i: usize) -> usize {
+            let word = i / PER;
+            ((words[word] >> ((i - word * PER) as u32 * BITS)) & ((1u64 << BITS) - 1)) as usize
+        }
+        match self.bits {
+            4 => read_fixed::<4, 16>(&self.words, i),
+            8 => read_fixed::<8, 8>(&self.words, i),
+            5 => read_fixed::<5, 12>(&self.words, i),
+            6 => read_fixed::<6, 10>(&self.words, i),
+            7 => read_fixed::<7, 9>(&self.words, i),
+            16 => read_fixed::<16, 4>(&self.words, i),
+            15 => read_fixed::<15, 4>(&self.words, i),
+            1 => read_fixed::<1, 64>(&self.words, i),
+            2 => read_fixed::<2, 32>(&self.words, i),
+            3 => read_fixed::<3, 21>(&self.words, i),
+            _ => {
+                let (word, shift) = locate(self.bits, i);
+                ((self.words[word] >> shift) & mask(self.bits)) as usize
+            }
+        }
     }
     #[inline]
     pub fn get(&self, i: usize) -> u32 {
