@@ -17,5 +17,13 @@ The Xbox, PlayStation and Nintendo variants use adapted crops from the
 GreatDocBrown sheets. Platform-specific D-pads, shared stick-click glyphs,
 canvas sizing and placement follow Atreus171's local controller packs.
 
+Reference-sheet provenance:
+gdb-playstation-2.png is a modified reference sheet prepared and supplied
+by Atreus171 from the GreatDocBrown pack. Its source glyph artwork remains
+the author's CC0 artwork; the sheet's selection, arrangement and crops are
+Atreus171's adaptation, contributed to Horizon under the repository's
+contribution terms. No additional third-party artwork or license is included
+in that reference sheet.
+
 Controller and platform names identify layouts only. Their owners do not
 endorse Horizon.

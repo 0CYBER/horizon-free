@@ -184,7 +184,9 @@ released by its author under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Atreus171 directed and
 curated the Horizon variants, including the platform-specific D-pads, shared stick-click glyphs,
 sizing and placement. The controller and platform names identify layouts only; their owners do
-not endorse Horizon. See `CREDITS-GreatDocBrown.txt` beside the textures.
+not endorse Horizon. The `gdb-playstation-2.png` reference sheet was modified and supplied by
+Atreus171 from that CC0 pack; its selection, arrangement and crops are the Horizon adaptation,
+not a separate third-party asset or license. See `CREDITS-GreatDocBrown.txt` beside the textures.
 
 ## Pixelarticons
 

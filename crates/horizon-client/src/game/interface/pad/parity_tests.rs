@@ -123,6 +123,26 @@ fn keyboard_handoff_keeps_what_the_pad_holds() {
     });
 }
 
+/// Start is the menu key only while nothing is bound to it: a player who maps Start to an
+/// action gets that action in play, not the menu screen.
+#[test]
+#[ignore = "daily"]
+fn a_remapped_start_runs_its_action_in_play() {
+    playing(|game| {
+        game.settings
+            .controller
+            .bind("key.jump", Some(Button::Start));
+        pad_press(game, Button::Start, "key.jump");
+        assert!(
+            game.keys.held(Action::Jump),
+            "Start runs the action bound to it"
+        );
+        assert_eq!(game.screen, Screen::Playing, "the menu did not open");
+        pad_release(game, Button::Start);
+        assert!(!game.keys.held(Action::Jump), "the release ends the action");
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn pad_smooth_camera_binding_toggles_the_cinematic_camera() {

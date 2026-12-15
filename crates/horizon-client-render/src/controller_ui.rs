@@ -4,7 +4,7 @@
 //! settings they are and what device the game sees; which controller drives which player stays
 //! the splitscreen router's.
 use crate::{
-    gamepad::{self, GlyphOf, GlyphStyle, MenuJob, PadSettings},
+    gamepad::{self, GlyphOf, GlyphStyle, PadSettings},
     lang,
     options_ui::Event,
     pad_glyph::{Glyph, Glyphs},
@@ -489,7 +489,6 @@ fn binding(action: &'static str, pad: &PadSettings, glyphs: Glyphs) -> Binding {
         capture: Capture::Pad(action),
         shown: Shown::Pad {
             glyph: Glyph::of(GlyphOf::Bound(action), pad, glyphs),
-            cancel: Glyph::menu(MenuJob::Start, glyphs),
         },
         shared,
         reset: if pad.is_default(action) {
@@ -847,8 +846,8 @@ mod tests {
         assert!(!ui.changed());
     }
 
-    /// A press makes the host wait for a button; meanwhile the row is marked and the strip names
-    /// the button that cancels. Cancelled, it reads as before and nothing changed.
+    /// A press makes the host wait for a button; meanwhile the row is marked and the strip says
+    /// a click or a key cancels (no pad button is reserved, so Start stays bindable).
     #[test]
     fn a_binding_row_waits_for_a_button_and_cancelling_changes_nothing() {
         let mut s = Settings::default();
@@ -868,9 +867,8 @@ mod tests {
         let waiting = Some(Capture::Pad(JUMP));
         let shown = drawn(&mut ui, &s, waiting);
         assert!(shown.ends_with("> A <"), "{shown}");
-        let start = Glyph::menu(MenuJob::Start, Glyphs::default()).label();
         let said = strip(&mut ui, &s, waiting, jump).unwrap();
-        assert!(said.contains(start) && said.contains("cancels"), "{said}");
+        assert!(said.contains("cancels"), "{said}");
         // Another row's wait doesn't mark this one.
         let other = Some(Capture::Pad("key.sneak"));
         let unmarked = drawn(&mut ui, &s, other);

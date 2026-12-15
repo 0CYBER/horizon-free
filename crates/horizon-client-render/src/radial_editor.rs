@@ -3,7 +3,7 @@
 //! sheet per page with its eight slots, what changes the page, and what changes them all. A
 //! page's own name is typed on a small page of its own, [`NameEntry`].
 use crate::{
-    gamepad::{self, GlyphOf, MenuJob},
+    gamepad::{self, GlyphOf},
     graphics_style::{self as style, BUTTON_H},
     hud::{HudAtlas, HudBatch},
     lang,
@@ -75,10 +75,7 @@ fn opener_row(s: &Settings, glyphs: Glyphs) -> Row<RadialRow> {
     };
     let binding = Binding {
         capture: Capture::Pad(OPENER),
-        shown: Shown::Pad {
-            glyph,
-            cancel: Glyph::menu(MenuJob::Start, glyphs),
-        },
+        shown: Shown::Pad { glyph },
         shared: Vec::new(),
         // The default (D-pad Right) is refused with some sticks: no reset, only a new button.
         reset: Reset::None,
@@ -238,7 +235,7 @@ impl Screen for RadialScreen {
                 *pages = Pages::default();
                 self.show = Some(0);
             }
-            // The shell starts its wait (`gamepad::opener_refused` refused, Start cancels).
+            // The shell starts its wait (`gamepad::opener_refused` buttons leave it unchanged).
             RadialRow::Opener => return Vec::new(),
         }
         vec![Output::Event(Event::Changed)]

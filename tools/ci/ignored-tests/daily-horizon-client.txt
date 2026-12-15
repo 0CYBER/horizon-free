@@ -256,6 +256,7 @@ horizon-client game::natural_spawning::tests::spawning_chunks_match_the_all_pair
 horizon-client game::natural_spawning::tests::spawning_chunks_match_the_all_pairs_version_while_players_move lib daily slow
 horizon-client game::offhand_use_tests::the_prediction_runs_the_off_hands_block_use lib daily game-boot
 horizon-client game::offhand_use_tests::the_prediction_snuffs_the_off_hands_lit_candle lib daily game-boot
+horizon-client game::pad::parity_tests::a_remapped_start_runs_its_action_in_play lib daily resources
 horizon-client game::persist::completion_tests::admitted_families_load_merge_save_and_reload lib daily resources
 horizon-client game::persist::completion_tests::cold_registry_nonmob_uuid_collision_refuses_the_entire_tree lib daily resources
 horizon-client game::persist::completion_tests::generic_seating_tests::generic_root_moves_specialized_vehicle_before_its_mob lib daily resources

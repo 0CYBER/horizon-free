@@ -673,7 +673,11 @@ impl Game<'_> {
             if down {
                 return Ok(());
             }
-        } else if button == Button::Start {
+        } else if button == Button::Start
+            && self.settings.controller.actions_of(button).is_empty()
+        {
+            // Start is the menu key only while nothing is bound to it: a player
+            // who remaps it to an action gets that action during play.
             return if down { self.pad_back() } else { Ok(()) };
         }
         // Releases always reach the mappings, so nothing stays held when a
