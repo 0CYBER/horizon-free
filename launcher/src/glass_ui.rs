@@ -1331,6 +1331,45 @@ pub(super) fn toggle_face(
         .child(knob)
 }
 
+/// A glass button's fill and edge alphas at rest and under the pointer. Both states draw the
+/// same 1 px outline (`border_1` in [`button`]), so hovering never changes the button's size:
+/// a size change under a still pointer flips hover off, the size flips back, and the button
+/// flickers (#23838). The hover fill and edge therefore ride GPUI's own `:hover` styles, like
+/// `Primary`'s shadow, not a tracked overlay layer that is only drawn while tracked hover
+/// says the pointer is on the button.
+#[derive(Clone, Copy)]
+struct ButtonPaint {
+    fill: f32,
+    edge: f32,
+}
+
+fn button_paint(kind: Kind) -> (ButtonPaint, ButtonPaint) {
+    match kind {
+        Kind::Secondary => (
+            ButtonPaint {
+                fill: fill::BUTTON,
+                edge: edge::REST,
+            },
+            ButtonPaint {
+                fill: fill::BUTTON_HOVER,
+                edge: edge::HOVER,
+            },
+        ),
+        Kind::Ghost => (
+            ButtonPaint { fill: 0., edge: 0. },
+            ButtonPaint {
+                fill: 0.06,
+                edge: edge::HOVER,
+            },
+        ),
+        // Primary's hover is its shadow, painted in `button`.
+        Kind::Primary => (
+            ButtonPaint { fill: 0., edge: 0. },
+            ButtonPaint { fill: 0., edge: 0. },
+        ),
+    }
+}
+
 /// The generic [`button`](crate::button) in the glass look, 36 px: `Primary` is the mockup's
 /// `PLAY` (the accent, semibold), `Secondary` its `QUIET` (white at 8 %, 14 % under the pointer),
 /// `Ghost` its text button (white at 70 %, white on 6 % under the pointer).
@@ -1407,20 +1446,50 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
                 .active(|s| s.opacity(0.92).shadow(Vec::new()))
                 .child(sheen(&id2))
         }
-        Kind::Secondary => d
-            .bg(white(fill::BUTTON))
-            .border_1()
-            .border_color(white(edge::REST))
-            .text_color(white(ink::FULL))
-            .active(|s| s.bg(white(0.18)))
-            .child(hover_edge(&id, radius::CONTROL, 0.06, true)),
-        Kind::Ghost => d
-            .text_color(white(ink::BODY))
-            .hover(|s| s.text_color(white(ink::FULL)))
-            .active(|s| s.bg(white(0.1)))
-            .child(hover_edge(&id, radius::CONTROL, 0.06, false)),
+        Kind::Secondary => {
+            let (rest, hovered) = button_paint(kind);
+            d.bg(white(rest.fill))
+                .border_1()
+                .border_color(white(rest.edge))
+                .text_color(white(ink::FULL))
+                .hover(move |s| s.bg(white(hovered.fill)).border_color(white(hovered.edge)))
+                .active(|s| s.bg(white(0.18)))
+        }
+        Kind::Ghost => {
+            let (rest, hovered) = button_paint(kind);
+            d.border_1()
+                .border_color(white(rest.edge))
+                .text_color(white(ink::BODY))
+                .hover(move |s| {
+                    s.bg(white(hovered.fill))
+                        .border_color(white(hovered.edge))
+                        .text_color(white(ink::FULL))
+                })
+                .active(|s| s.bg(white(0.1)))
+        }
     };
     keyboard(track_hover(d.child(div().relative().child(label)), id), t)
+}
+
+#[cfg(test)]
+mod button_paint_tests {
+    use super::{button_paint, edge, fill, Kind};
+
+    #[test]
+    fn hovering_a_glass_button_changes_only_paint() {
+        // Fill and edge brighten under the pointer; the outline `button` draws is
+        // `border_1` in both states, so the button's size never changes on hover.
+        let (rest, hovered) = button_paint(Kind::Secondary);
+        assert_eq!(rest.fill, fill::BUTTON);
+        assert_eq!(hovered.fill, fill::BUTTON_HOVER);
+        assert_eq!(rest.edge, edge::REST);
+        assert_eq!(hovered.edge, edge::HOVER);
+
+        let (rest, hovered) = button_paint(Kind::Ghost);
+        assert_eq!((rest.fill, rest.edge), (0., 0.));
+        assert_eq!(hovered.fill, 0.06);
+        assert_eq!(hovered.edge, edge::HOVER);
+    }
 }
 
 /// A pill's resting place (left, width) and the slide it plays: when it began, and from where.

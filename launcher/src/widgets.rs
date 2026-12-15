@@ -285,10 +285,19 @@ pub(crate) fn button(
         return glass_ui::button(id, label, kind, t);
     }
     let t = *t;
+    // The hover fill rides GPUI's own `:hover` style (composited over the face here), not a
+    // tracked overlay layer: the layer is only drawn while tracked hover says the pointer is
+    // on the button, and that state flipping under a still pointer flickers the button
+    // (#23838). A `:hover` background never changes the button's size.
     let hover = match kind {
         Kind::Primary => t.on_face.opacity(0.10),
         Kind::Secondary => t.bevel.opacity(if t.glass { 0.10 } else { 0.35 }),
         Kind::Ghost => t.raised,
+    };
+    let hover_bg = match kind {
+        Kind::Primary => t.face.blend(hover.opacity(hover.a)),
+        Kind::Secondary => t.button.blend(hover.opacity(hover.a)),
+        Kind::Ghost => hover.opacity(hover.a),
     };
     let base = div()
         .id(id.clone())
@@ -302,22 +311,25 @@ pub(crate) fn button(
         .font_family(theme::PIXEL)
         .text_size(px(15.))
         .font_weight(FontWeight::MEDIUM)
-        .cursor_pointer()
-        .child(hover_layer(&id, hover, 0., 0.));
+        .cursor_pointer();
     let base = match kind {
         Kind::Primary => base
             .border_2()
             .border_color(t.outline)
             .children(blocks::edges(t.face_bevel, t.face_lip, theme::LIP))
             .bg(t.face)
+            .hover(move |s| s.bg(hover_bg))
             .text_color(t.on_face),
         Kind::Secondary => base
             .border_2()
             .border_color(t.outline)
             .children(blocks::edges(t.button_bevel, t.lip, theme::LIP))
             .bg(t.button)
+            .hover(move |s| s.bg(hover_bg))
             .text_color(t.ink),
-        Kind::Ghost => base.text_color(t.muted).hover(move |s| s.text_color(t.ink)),
+        Kind::Ghost => base
+            .text_color(t.muted)
+            .hover(move |s| s.bg(hover_bg).text_color(t.ink)),
     };
     // The label sits on the block's face, above its lip; pressing pushes it down.
     let base = base.child(
