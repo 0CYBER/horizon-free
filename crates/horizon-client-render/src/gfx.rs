@@ -2234,7 +2234,7 @@ pub struct Renderer {
     /// change. Empty-section tombstones remain until that section unloads so
     /// the static cache can remove deleted models without a global flush.
     block_entity_membership_revisions: FxHashMap<SectionKey, u64>,
-    /// Each section's block-entity marks (`visible_block_entities_in_frustum`) put together,
+    /// Each section's block-entity marks (`block_entity_sections`) put together,
     /// by the section's membership revision and the marks table they were worked out for.
     /// A frame asks this of every section within 256 blocks, and the lists hardly change.
     block_entity_marks: std::cell::RefCell<BlockEntityMarks>,
@@ -6980,6 +6980,32 @@ impl Renderer {
         frustum: Option<JoinedFrusta>,
         marks: Option<&'a Arc<[u8]>>,
     ) -> impl Iterator<Item = (&'a ([i32; 3], u32), bool)> + 'a {
+        self.block_entity_sections(fade_seconds, camera, frustum, marks, false)
+            .flat_map(camera_section_blocks)
+    }
+
+    /// The GPU cache warms nearby sections even behind the camera. Long-range
+    /// renderers can draw beyond that radius without warming their sections.
+    pub fn block_entities_for_gpu_cache<'a>(
+        &'a self,
+        fade_seconds: f32,
+        camera: DVec3,
+        frustum: Option<JoinedFrusta>,
+        marks: &'a Arc<[u8]>,
+        live: impl Fn([i32; 3], u32) -> bool,
+    ) -> (Vec<&'a BlockEntityBlock>, Vec<&'a BlockEntityBlock>) {
+        let sections = self.block_entity_sections(fade_seconds, camera, frustum, Some(marks), true);
+        collect_block_entities(sections, camera, frustum.as_ref(), marks, live)
+    }
+
+    fn block_entity_sections<'a>(
+        &'a self,
+        fade_seconds: f32,
+        camera: DVec3,
+        frustum: Option<JoinedFrusta>,
+        marks: Option<&'a Arc<[u8]>>,
+        warm_cache: bool,
+    ) -> impl Iterator<Item = (&'a [BlockEntityBlock], bool, SectionVisibility)> + 'a {
         let section_count = self.block_entities.len();
         let marks_cache = &self.block_entity_marks;
         let revisions = &self.block_entity_membership_revisions;
@@ -6990,41 +7016,21 @@ impl Renderer {
         let now = Instant::now();
         // No section uploaded within the fade: all are whole, none is looked up.
         let all = !self.sections_fading_in(fade, now);
-        let min_y = self.layout.min_y();
-        self.block_entities
-            .iter()
-            .filter(move |(key, _)| {
-                all || chunk_visibility(self.section_elapsed_ms(**key, now), fade)
-                    >= CHUNK_VISIBILITY_THRESHOLD
-            })
-            .filter_map(move |(key, blocks)| {
-                let origin = DVec3::new(
-                    f64::from(key.0 * 16 - 1),
-                    f64::from(min_y + key.1 * 16 - 1),
-                    f64::from(key.2 * 16 - 1),
-                ) - camera;
-                let min = origin.as_vec3();
-                // The last block's expanded bound ends at section_origin + 17.
-                let max = min + Vec3::splat(18.0);
-                let distance_squared = Vec3::ZERO.max(min).min(max).length_squared();
-                let in_range = distance_squared <= 64.0 * 64.0
-                    || (distance_squared <= 256.0 * 256.0 && section_marks(key, blocks) & 2 != 0);
-                if !in_range {
-                    return None;
-                }
-                let (intersects, fully_inside) = frustum.map_or((true, true), |view| {
-                    let fully_inside = view.contains(min, max);
-                    (fully_inside || view.intersects(min, max), fully_inside)
-                });
-                (intersects || section_marks(key, blocks) & 1 != 0)
-                    .then_some((blocks, fully_inside))
-            })
-            .flat_map(|(blocks, fully_inside)| {
-                blocks.iter().map(move |block| (block, fully_inside))
-            })
+        let sections = self.block_entities.iter().filter(move |(key, _)| {
+            all || chunk_visibility(self.section_elapsed_ms(**key, now), fade)
+                >= CHUNK_VISIBILITY_THRESHOLD
+        });
+        select_block_entity_sections(
+            sections,
+            self.layout.min_y(),
+            camera,
+            frustum,
+            section_marks,
+            warm_cache,
+        )
     }
     /// The block entities of the sections a shader pack's shadow pass drew in the last frame
-    /// (`shadow_visible`), within the 64 blocks `visible_block_entities_in_frustum` keeps.
+    /// (`shadow_visible`), within the normal 64-block reach.
     /// Our probe packs' Iris 1.11.7 shadow maps hold a block entity wherever the shadow pass
     /// draws its section's terrain, whether or not the camera's view takes it in (#8464).
     pub fn shadow_pass_block_entities(
@@ -18918,6 +18924,106 @@ impl Drop for CancelOnDrop {
     }
 }
 
+type BlockEntityBlock = ([i32; 3], u32);
+
+#[derive(Clone, Copy)]
+enum SectionVisibility {
+    Inside,
+    TestBlocks,
+    CacheOnly,
+}
+
+fn select_block_entity_sections<'a>(
+    sections: impl Iterator<Item = (&'a SectionKey, &'a Vec<BlockEntityBlock>)> + 'a,
+    min_y: i32,
+    camera: DVec3,
+    frustum: Option<JoinedFrusta>,
+    section_marks: impl Fn(&SectionKey, &[BlockEntityBlock]) -> u8 + 'a,
+    warm_cache: bool,
+) -> impl Iterator<Item = (&'a [BlockEntityBlock], bool, SectionVisibility)> + 'a {
+    sections.filter_map(move |(key, blocks)| {
+        // Include the same one-block margin as the per-block test.
+        let min = (DVec3::new(
+            f64::from(key.0 * 16 - 1),
+            f64::from(min_y + key.1 * 16 - 1),
+            f64::from(key.2 * 16 - 1),
+        ) - camera)
+            .as_vec3();
+        let max = min + Vec3::splat(18.0);
+        let distance_squared = Vec3::ZERO.max(min).min(max).length_squared();
+        let nearby = distance_squared <= 64.0 * 64.0;
+        let mut flags = None;
+        let mut flags = || *flags.get_or_insert_with(|| section_marks(key, blocks));
+        if !(nearby || (distance_squared <= 256.0 * 256.0 && flags() & 2 != 0)) {
+            return None;
+        }
+        let visibility = match &frustum {
+            None => SectionVisibility::Inside,
+            Some(v) if v.contains(min, max) => SectionVisibility::Inside,
+            Some(v) if v.intersects(min, max) || flags() & 1 != 0 => SectionVisibility::TestBlocks,
+            _ if warm_cache && nearby => SectionVisibility::CacheOnly,
+            _ => return None,
+        };
+        Some((blocks.as_slice(), nearby, visibility))
+    })
+}
+
+fn camera_section_blocks(
+    (blocks, _, visibility): (&[BlockEntityBlock], bool, SectionVisibility),
+) -> impl Iterator<Item = (&BlockEntityBlock, bool)> {
+    let inside = matches!(visibility, SectionVisibility::Inside);
+    blocks.iter().map(move |block| (block, inside))
+}
+
+/// A section on a frustum edge, or retained for an off-screen renderer,
+/// still needs the individual model bounds tested.
+pub fn block_entity_in_view(
+    (pos, state): BlockEntityBlock,
+    camera: DVec3,
+    frustum: Option<&JoinedFrusta>,
+    marks: &[u8],
+) -> bool {
+    marks
+        .get(state as usize)
+        .is_some_and(|flags| flags & 1 != 0)
+        || frustum.is_none_or(|v| {
+            let o = (DVec3::from_array(pos.map(f64::from)) - camera).as_vec3();
+            v.intersects(o - Vec3::ONE, o + Vec3::splat(2.0))
+        })
+}
+
+fn collect_block_entities<'a>(
+    sections: impl Iterator<Item = (&'a [BlockEntityBlock], bool, SectionVisibility)>,
+    camera: DVec3,
+    frustum: Option<&JoinedFrusta>,
+    marks: &[u8],
+    live: impl Fn([i32; 3], u32) -> bool,
+) -> (Vec<&'a BlockEntityBlock>, Vec<&'a BlockEntityBlock>) {
+    let mut candidates = Vec::new();
+    let mut visible = Vec::new();
+    for (blocks, nearby, visibility) in sections {
+        for block in blocks {
+            if !live(block.0, block.1) {
+                continue;
+            }
+            if nearby {
+                candidates.push(block);
+            }
+            let draw = match visibility {
+                SectionVisibility::Inside => true,
+                SectionVisibility::CacheOnly => false,
+                SectionVisibility::TestBlocks => {
+                    block_entity_in_view(*block, camera, frustum, marks)
+                }
+            };
+            if draw {
+                visible.push(block);
+            }
+        }
+    }
+    (visible, candidates)
+}
+
 /// `Renderer::block_entity_marks`: the immutable marks table they were worked out for and each
 /// section's (membership revision, marks). Keeping the allocation alive prevents address reuse.
 #[derive(Default)]
@@ -18981,6 +19087,58 @@ mod block_entity_mark_tests {
     }
 
     #[test]
+    fn camera_and_cache_keep_distinct_block_entity_reach() {
+        // Looking along +X from the middle of section zero. The first section
+        // straddles the frustum; the block at x=6 just touches its near plane.
+        let camera = DVec3::splat(8.0);
+        let view = JoinedFrusta::from(Frustum::boxed(
+            Vec3::new(0.0, -32.0, -32.0),
+            Vec3::splat(300.0),
+        ));
+        let marks = [0, 1, 3];
+        let sections = [
+            ((0, 4, 0), vec![([1, 8, 8], 0), ([6, 8, 8], 0)]),
+            ((1, 4, 0), vec![([16, 8, 8], 0), ([17, 8, 8], 0)]),
+            ((-2, 4, 0), vec![([-32, 8, 8], 0)]),
+            ((-3, 4, 0), vec![([-47, 8, 8], 1), ([-46, 8, 8], 0)]),
+            ((5, 4, 0), vec![([80, 8, 8], 1)]),
+            ((6, 4, 0), vec![([96, 8, 8], 2)]),
+            ((-7, 4, 0), vec![([-112, 8, 8], 2)]),
+            ((17, 4, 0), vec![([272, 8, 8], 2)]),
+        ];
+        for warm in [false, true] {
+            let selected = select_block_entity_sections(
+                sections.iter().map(|(key, blocks)| (key, blocks)),
+                -64,
+                camera,
+                Some(view),
+                |_, blocks| or_scan(blocks, &marks),
+                warm,
+            );
+            let live = |pos: [i32; 3], _| pos[0] != 17; // stale mesh entry
+            let drawn: Vec<_> = if warm {
+                let (visible, candidates) =
+                    collect_block_entities(selected, camera, Some(&view), &marks, live);
+                let cached: Vec<_> = candidates.iter().map(|(pos, _)| pos[0]).collect();
+                assert_eq!(cached, [1, 6, 16, -32, -47, -46]);
+                visible.iter().map(|(pos, _)| pos[0]).collect()
+            } else {
+                selected
+                    .flat_map(camera_section_blocks)
+                    .filter(|(block, inside)| {
+                        assert_eq!(*inside, matches!(block.0[0], 16 | 17 | 96));
+                        live(block.0, block.1)
+                            && (*inside
+                                || block_entity_in_view(**block, camera, Some(&view), &marks))
+                    })
+                    .map(|(block, _)| block.0[0])
+                    .collect()
+            };
+            assert_eq!(drawn, [6, 16, -47, 96, -112]);
+        }
+    }
+
+    #[test]
     fn a_sections_marks_are_remembered_until_its_revision_changes() {
         let cache = std::cell::RefCell::new(BlockEntityMarks::default());
         let mut revisions = FxHashMap::default();
@@ -19005,6 +19163,11 @@ mod block_entity_mark_tests {
         );
         assert_eq!(
             cached_section_mark(&cache, &revisions, 1, &key, &blocks, None),
+            0
+        );
+        let empty = Arc::from([]);
+        assert_eq!(
+            cached_section_mark(&cache, &revisions, 1, &key, &blocks, Some(&empty)),
             0
         );
     }
