@@ -2851,6 +2851,7 @@ fn a_button_label_wider_than_its_button_stays_inside_it() {
         y: 40.0,
         w: 100.0,
         label: "Create Backup and Load the World Anyway".into(),
+        label_key: None,
         enabled: true,
         id: 40,
         agent_id: None,
@@ -3068,6 +3069,7 @@ mod text_and_icon {
             y: 40.0,
             w: 150.0,
             label: label.into(),
+            label_key: None,
             enabled: true,
             id: 0,
             agent_id: None,
@@ -3834,4 +3836,146 @@ fn optimize_refuses_a_world_whose_enabled_pack_stems_do_not_load() {
         old,
         "a refused optimize does not stamp"
     );
+}
+
+#[test]
+fn init_children_lists_title_controls_in_order_and_removals_hide_them_until_reinit() {
+    let mut f = Fixture::new();
+    let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
+        std::path::Path::new("/nonexistent/horizon-test-assets").to_owned(),
+    ))
+    .unwrap();
+    let probe = HudBatch::scratch([640, 480]);
+    let (w, h) = (probe.width, probe.height);
+
+    let children = f.title.init_children(w, h, &atlas);
+    let ids: Vec<&str> = children.iter().map(|c| c.id.as_str()).collect();
+    let labels: Vec<&str> = children.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "singleplayer",
+            "multiplayer",
+            "minecraft-realms",
+            "friends",
+            "language",
+            "accessibility-settings",
+            "options",
+            "quit-game",
+            "not-affiliated-with-mojang-or-microsoft",
+        ]
+    );
+    assert_eq!(
+        labels,
+        [
+            "menu.singleplayer",
+            "menu.multiplayer",
+            "menu.online",
+            "gui.friends.open",
+            "options.language",
+            "options.accessibility",
+            "menu.options",
+            "menu.quit",
+            "horizon.title.not_affiliated",
+        ]
+    );
+
+    let options_bounds = children.iter().find(|c| c.id == "options").unwrap().bounds;
+    let quit_bounds = children
+        .iter()
+        .find(|c| c.id == "quit-game")
+        .unwrap()
+        .bounds;
+    let notice_bounds = children
+        .iter()
+        .find(|c| c.id == Title::NOTICE_CHILD_ID)
+        .unwrap()
+        .bounds;
+
+    let draw_widgets = |title: &mut Title| {
+        let saved = crate::widgets::take();
+        let mut batch = HudBatch::scratch([640, 480]);
+        title.draw(&atlas, &mut batch, (0.0, 0.0), false, &mut |_, _| {});
+        crate::widgets::end_frame(1);
+        let drawn = crate::widgets::last();
+        crate::widgets::put(saved);
+        drawn
+    };
+
+    // Removing Options... and the bottom notice hides them from drawing and
+    // stops clicks on their bounds, while Quit Game remains drawn and clickable.
+    f.title.set_removed_children(
+        ["options".to_owned(), Title::NOTICE_CHILD_ID.to_owned()]
+            .into_iter()
+            .collect(),
+    );
+    let hidden = draw_widgets(&mut f.title);
+    assert!(!hidden.iter().any(|w| w.id == Some("options")));
+    assert!(!hidden.iter().any(|w| w.id == Some(Title::NOTICE_CHILD_ID)));
+    assert!(hidden.iter().any(|w| w.id == Some("quit-game")));
+
+    let center = |r: [f32; 4]| (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+    let (ox, oy) = center(options_bounds);
+    let (qx, qy) = center(quit_bounds);
+    let (nx, ny) = center(notice_bounds);
+    assert!(matches!(f.title.click(ox, oy, (w, h)).0, Action::None));
+    assert!(matches!(f.title.click(nx, ny, (w, h)).0, Action::None));
+    assert!(matches!(f.title.click(qx, qy, (w, h)).0, Action::Quit));
+
+    f.title.set_mode(Mode::Main);
+    assert!(f.title.is_child_removed("options"));
+    f.title.clear_removed_children();
+    let restored = draw_widgets(&mut f.title);
+    assert!(restored.iter().any(|w| w.id == Some("options")));
+    assert!(
+        restored
+            .iter()
+            .any(|w| w.id == Some(Title::NOTICE_CHILD_ID))
+    );
+    assert!(matches!(f.title.click(ox, oy, (w, h)).0, Action::Options));
+    assert!(matches!(f.title.click(nx, ny, (w, h)).0, Action::Credits));
+}
+
+#[test]
+fn init_children_keeps_the_removed_play_button_hidden_after_selection() {
+    let mut f = Fixture::new();
+    let mut world = optimize_entry("Upgrade");
+    world.file_fixing = true;
+    f.title.set_mode(Mode::Select {
+        worlds: vec![world],
+        selected: None,
+    });
+    let play = f.title.buttons(640.0, 480.0).remove(0);
+    assert_eq!(play.agent_id, Some("play-selected-world"));
+    f.title
+        .set_removed_children([f.title.child_id(&play).into_owned()].into());
+    let Mode::Select { selected, .. } = &mut f.title.mode else {
+        unreachable!()
+    };
+    *selected = Some(0);
+    assert!(
+        f.title
+            .buttons(640.0, 480.0)
+            .iter()
+            .all(|b| b.id != play.id)
+    );
+}
+
+#[test]
+fn init_children_measures_the_notice_before_its_first_draw() {
+    let mut f = Fixture::new();
+    let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
+        f.root.clone(),
+    ))
+    .unwrap();
+    f.title
+        .set_mode(Mode::BanNotice(crate::ban_notice::Notice::Skin));
+    let mut batch = HudBatch::scratch([640, 480]);
+    let children = f.title.init_children(batch.width, batch.height, &atlas);
+    assert!(children[0].bounds[0] < children[1].bounds[0]);
+    f.title
+        .draw(&atlas, &mut batch, (0.0, 0.0), false, &mut |_, _| {});
+    for (child, (x, y)) in children.iter().zip(f.title.ban_buttons.get()) {
+        assert_eq!(child.bounds, [x, y, 100.0, 20.0]);
+    }
 }

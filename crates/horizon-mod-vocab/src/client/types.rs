@@ -940,6 +940,47 @@ pub struct ScreenView<'a> {
     pub partial_tick: f32,
 }
 
+/// A built-in control on a screen reported to [`Hooks::screen_init_post_v2`].
+///
+/// Listeners receive the screen's built controls in registration order and may
+/// remove entries from `event.children` so the screen neither draws nor clicks
+/// them until it initializes again (mode change, screen reopen, or resize).
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+pub struct ScreenChild {
+    /// Stable identifier of the control on this screen (for example
+    /// `"singleplayer"`, `"options"`, `"quit-game"`,
+    /// `"not-affiliated-with-mojang-or-microsoft"` on the title screen, or
+    /// `"back-to-game"`, `"options"`, `"save-and-quit-to-title"` on the pause
+    /// screen).
+    pub id: String,
+    /// Translation key labelling the control (for example `"menu.singleplayer"`,
+    /// `"menu.options"`, `"horizon.title.not_affiliated"`), or its plain label
+    /// when it has no single translation key.
+    pub label: String,
+    /// The control's bounding box in GUI pixels: `[x, y, width, height]`.
+    pub bounds: [f32; 4],
+    /// Whether the control is currently active (clickable).
+    pub active: bool,
+}
+
+impl ScreenChild {
+    /// Constructs a screen child entry.
+    pub fn new(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        bounds: [f32; 4],
+        active: bool,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            bounds,
+            active,
+        }
+    }
+}
+
 /// Mouse input about to be handled by a container screen.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]

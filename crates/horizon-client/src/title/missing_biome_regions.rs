@@ -8,7 +8,7 @@ use super::*;
 pub(super) mod tests;
 
 /// The prompt's text: what the choice does, then each region and its mod.
-fn message(missing: &[(String, String)]) -> String {
+pub(super) fn message(missing: &[(String, String)]) -> String {
     let mut message = lang::get("horizon.biome_regions.missing.description");
     for (owner, region) in missing {
         message.push('\n');

@@ -99,7 +99,7 @@ use mod_api::{
 };
 pub(crate) use mod_api::{
     BlockRim, ClientPacket, ClientPayload, ColoredLight, ContainerLootFilled, ExplosionStart,
-    ItemFished, LootDrops, PanelEvent, PortalShape, ScreenView,
+    ItemFished, LootDrops, PanelEvent, PortalShape, ScreenChild, ScreenView,
 };
 use mod_api::{
     CameraType, Despawn, Identifier, MobRef, PermissionLevel, RailShape, SoundPlay, SoundRef,

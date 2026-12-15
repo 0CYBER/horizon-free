@@ -1,0 +1,3 @@
+ids = ["hook:screen_init_post_v2", "method:Hooks::screen_init_post_v2", "type:ScreenChild", "type:ScreenInitPostV2Event.children"]
+why = "screen_init_post_v2 now exposes the screen's own built controls in registration order via event.children (on the title screen in TitleScreen.init order, and on the pause screen in PauseScreen.init order), allowing listeners to remove controls so they are neither drawn nor clickable until the next re-init."
+migrate = "Implement screen_init_post_v2 instead of screen_init_post to edit controls. Match children by id or label rather than index, and remove entries from event.children to hide and disable built-in controls until the screen re-initializes."

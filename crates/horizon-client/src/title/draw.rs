@@ -1,6 +1,230 @@
 use super::*;
 
 impl Title {
+    fn delete_lines(&self, atlas: &HudAtlas, w: f32, world: &WorldEntry) -> Vec<String> {
+        let message = translate(
+            "selectWorld.deleteWarning",
+            "'%s' will be lost forever! (A long time!)",
+            &[&world.name],
+        );
+        wrapped(atlas, &message, w - 50.0)
+    }
+
+    fn recovered_lines(&self, atlas: &HudAtlas, w: f32, success: bool) -> Vec<String> {
+        let message = if success {
+            lang::get_or("recover_world.done.success", "Recovery was successful!")
+        } else {
+            lang::get_or(
+                "recover_world.done.failed",
+                "Failed to recover from previous state.",
+            )
+        };
+        wrapped(atlas, &message, w - 50.0)
+    }
+
+    fn optimize_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
+        let description = lang::get_or(
+            "optimizeWorld.confirm.description",
+            "This will attempt to optimize your world by making sure all data is stored in the most recent game format. This can take a very long time, depending on your world. Once done, your world may play faster but will no longer be compatible with older versions of the game. Are you sure you wish to proceed?",
+        );
+        wrapped(atlas, &description, w - 50.0)
+    }
+
+    fn low_disk_lines(&self, atlas: &HudAtlas, w: f32) -> Vec<String> {
+        let message = lang::get_or(
+            "selectWorld.warning.lowDiskSpace.description",
+            "There is not much space left on your device.\nRunning out of disk space while in game can lead to your world being damaged.",
+        );
+        wrapped(atlas, &message, w - 50.0)
+    }
+
+    fn error_lines(&self, atlas: &HudAtlas, w: f32, message: &str) -> Vec<String> {
+        message
+            .split('\n')
+            .flat_map(|line| wrapped(atlas, line, w - 50.0))
+            .collect()
+    }
+
+    fn warning_lines(&self, atlas: &HudAtlas, w: f32) -> (String, f32, Vec<String>) {
+        let message = lang::get_or(
+            "multiplayerWarning.message",
+            "Caution: Online play is offered by third-party servers that are not owned, operated, or supervised by Mojang Studios or Microsoft. During online play, you may be exposed to unmoderated chat messages or other types of user-generated content that may not be suitable for everyone.",
+        );
+        // The message sits in a text box `width - 100` wide with 4 px
+        // inside, left aligned (FittingMultiLineTextWidget).
+        let box_w = w - 100.0;
+        let lines = wrapped(atlas, &message, box_w - 8.0);
+        (message, box_w, lines)
+    }
+
+    fn backup_lines(
+        &self,
+        atlas: &HudAtlas,
+        w: f32,
+        downgrade: &Option<String>,
+        stem: &Option<StemIssue>,
+    ) -> (String, Vec<String>, u32) {
+        let (question, warning, color) = match (downgrade, stem) {
+            (None, Some(StemIssue::Customized)) => (
+                lang::get_or(
+                    "selectWorld.backupQuestion.customized",
+                    "Customized worlds are no longer supported",
+                ),
+                lang::get_or(
+                    "selectWorld.backupWarning.customized",
+                    "Unfortunately, we do not support customized worlds in this version of Minecraft. We can still load this world and keep everything the way it was, but any newly generated terrain will no longer be customized. We're sorry for the inconvenience!",
+                ),
+                u32::MAX,
+            ),
+            (None, Some(StemIssue::Experimental)) => (
+                lang::get_or(
+                    "selectWorld.backupQuestion.experimental",
+                    "Worlds using Experimental Settings are not supported",
+                ),
+                lang::get_or(
+                    "selectWorld.backupWarning.experimental",
+                    "This world uses experimental settings that could stop working at any time. We cannot guarantee it will load or work. Here be dragons!",
+                ),
+                u32::MAX,
+            ),
+            (Some(version), _) => (
+                lang::get_or(
+                    "selectWorld.backupQuestion.downgrade",
+                    "Downgrading a world is not supported",
+                ),
+                translate(
+                    "selectWorld.backupWarning.downgrade",
+                    "This world was last played in version %s; you are on version %s. Downgrading a world could cause corruption - we cannot guarantee that it will load or work. If you still want to continue, please make a backup.",
+                    &[version, &crate::save::VERSION_NAME],
+                ),
+                rgba(223, 80, 80, 255),
+            ),
+            (None, None) => (
+                lang::get_or(
+                    "selectWorld.backupQuestion.file_fixing_required",
+                    "Create a backup before upgrading this world?",
+                ),
+                lang::get_or(
+                    "selectWorld.backupWarning.file_fixing_required",
+                    "This world needs to be upgraded before you can play it. We strongly suggest creating a backup before continuing in case you experience world corruption.",
+                ),
+                u32::MAX,
+            ),
+        };
+        let lines = wrapped(atlas, &warning, w - 50.0);
+        (question, lines, color)
+    }
+
+    fn recovery_lines(
+        &self,
+        atlas: &HudAtlas,
+        w: f32,
+        world: &WorldEntry,
+        issues: &[Option<crate::save::DatIssue>; 2],
+    ) -> (Text, Vec<Text>, Vec<Text>) {
+        let dir = self.saves.join(&world.folder);
+        let title =
+            Text::literal(lang::get_or("recover_world.title", "Failed to load world")).bold();
+        let message = format_translation(
+            &lang::get_or(
+                "recover_world.message",
+                "The following issues occurred while trying to read world folder \"%s\".\nIt might be possible to restore the world from an older state or you can report this issue on the bug tracker.",
+            ),
+            &[Text::colored(world.folder.clone(), GRAY)],
+        );
+        let message: Vec<Text> = atlas
+            .font
+            .split_lines(&message, w - 50.0)
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect();
+        let issues: Vec<Text> = [false, true]
+            .into_iter()
+            .zip(issues)
+            .filter_map(|(old, issue)| recover_info(&dir, old, issue.as_ref()))
+            .flat_map(|info| atlas.font.split_lines(&info, w - 50.0))
+            .map(|(line, _)| line)
+            .collect();
+        (title, message, issues)
+    }
+
+    fn ban_layout(
+        &self,
+        atlas: &HudAtlas,
+        w: f32,
+        h: f32,
+        notice: &crate::ban_notice::Notice,
+    ) -> crate::confirm_screen::Choice {
+        let now = chrono::Utc::now().timestamp_millis();
+        let layout = crate::confirm_screen::Choice::new(
+            &atlas.font,
+            (w, h),
+            &notice.title(),
+            &notice.message(now),
+            3,
+            100.0,
+        );
+        self.ban_buttons
+            .set([layout.buttons[0], layout.buttons[1], layout.buttons[2]]);
+        layout
+    }
+
+    /// Compute the same text-dependent button positions as drawing, before first input.
+    pub(super) fn prepare_child_layout(&self, atlas: &HudAtlas, w: f32, h: f32) {
+        let count = match &self.mode {
+            Mode::Delete { world } => {
+                let lines = self.delete_lines(atlas, w, world);
+                lines.len()
+            }
+            Mode::Recovered { success, .. } => {
+                let lines = self.recovered_lines(atlas, w, *success);
+                lines.len()
+            }
+            Mode::OptimizeConfirm { .. } => {
+                let lines = self.optimize_lines(atlas, w);
+                lines.len()
+            }
+            Mode::LowDiskSpace { .. } => {
+                let lines = self.low_disk_lines(atlas, w);
+                lines.len()
+            }
+            Mode::Error { message, .. } => {
+                let lines = self.error_lines(atlas, w, message);
+                lines.len()
+            }
+            Mode::MultiplayerWarning { .. } => {
+                let (_, _, lines) = self.warning_lines(atlas, w);
+                lines.len()
+            }
+            Mode::BackupBeforeUpgrade {
+                downgrade, stem, ..
+            } => {
+                let (_, lines, _) = self.backup_lines(atlas, w, downgrade, stem);
+                lines.len()
+            }
+            Mode::Recover { world, issues } => {
+                let (_, message, issues) = self.recovery_lines(atlas, w, world, issues);
+                message.len() + issues.len()
+            }
+            Mode::AdoptBiomeRegions { .. } => wrapped(
+                atlas,
+                &lang::get("horizon.biome_regions.adopt.description"),
+                w - 50.0,
+            )
+            .len(),
+            Mode::MissingBiomeRegions { missing, .. } => {
+                wrapped(atlas, &missing_biome_regions::message(missing), w - 50.0).len()
+            }
+            Mode::Onboarding(_) => onboarding::title_lines(atlas).len(),
+            Mode::BanNotice(notice) => {
+                self.ban_layout(atlas, w, h, notice);
+                return;
+            }
+            _ => return,
+        };
+        self.message_lines.set(count);
+    }
+
     /// The question of `Mode::WorldRequest`: its title, then the mod and the save in the message area, which
     /// scrolls when the names are long. Yes and No sit below it, always inside the viewport.
     fn draw_world_request(
@@ -168,33 +392,37 @@ impl Title {
                 if let Some(nightly) = horizon_core::release::nightly_label() {
                     batch.text(atlas, &nightly, 2.0, 2.0, u32::MAX, true);
                 }
-                let notice = &lang::get_or(
-                    "horizon.title.not_affiliated",
-                    "Not affiliated with Mojang or Microsoft",
-                );
-                // TitleScreen.init's `PlainTextButton`: the text's width wide, 10
-                // high at `height - 10`; `extractContents` underlines it while
-                // hovered or focused, and its press opens the credits.
-                let tw = HudBatch::text_width(atlas, notice).ceil();
-                let rect = [w - tw - 2.0, h - 10.0, tw, 10.0];
-                self.credits_button.set(rect);
-                crate::widgets::record_with_id(
-                    Some("not-affiliated-with-mojang-or-microsoft"),
-                    notice,
-                    rect,
-                    true,
-                    crate::widgets::Kind::Button,
-                );
-                let inside = cursor.0 >= rect[0]
-                    && cursor.0 < rect[0] + rect[2]
-                    && cursor.1 >= rect[1]
-                    && cursor.1 < rect[1] + rect[3];
-                crate::widgets::widget_cursor(inside, true);
-                let mut text = Text::literal(notice);
-                if inside {
-                    text = text.underlined();
+                if !self.is_child_removed(Self::NOTICE_CHILD_ID) {
+                    let notice = &lang::get_or(
+                        "horizon.title.not_affiliated",
+                        "Not affiliated with Mojang or Microsoft",
+                    );
+                    // TitleScreen.init's `PlainTextButton`: the text's width wide, 10
+                    // high at `height - 10`; `extractContents` underlines it while
+                    // hovered or focused, and its press opens the credits.
+                    let tw = HudBatch::text_width(atlas, notice).ceil();
+                    let rect = [w - tw - 2.0, h - 10.0, tw, 10.0];
+                    self.credits_button.set(rect);
+                    crate::widgets::record_with_id(
+                        Some(Self::NOTICE_CHILD_ID),
+                        notice,
+                        rect,
+                        true,
+                        crate::widgets::Kind::Button,
+                    );
+                    let inside = cursor.0 >= rect[0]
+                        && cursor.0 < rect[0] + rect[2]
+                        && cursor.1 >= rect[1]
+                        && cursor.1 < rect[1] + rect[3];
+                    crate::widgets::widget_cursor(inside, true);
+                    let mut text = Text::literal(notice);
+                    if inside {
+                        text = text.underlined();
+                    }
+                    batch.text_styled(atlas, &text, rect[0], rect[1], u32::MAX, true);
+                } else {
+                    self.credits_button.set([0.0; 4]);
                 }
-                batch.text_styled(atlas, &text, rect[0], rect[1], u32::MAX, true);
             }
             Mode::Select { worlds, selected } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
@@ -391,12 +619,7 @@ impl Title {
             Mode::Delete { world } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let message = translate(
-                    "selectWorld.deleteWarning",
-                    "'%s' will be lost forever! (A long time!)",
-                    &[&world.name],
-                );
-                let lines = wrapped(atlas, &message, w - 50.0);
+                let lines = self.delete_lines(atlas, w, world);
                 self.message_lines.set(lines.len());
                 let top = confirm_top(h, lines.len());
                 centered(
@@ -416,30 +639,7 @@ impl Title {
             Mode::Recover { world, issues } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let dir = self.saves.join(&world.folder);
-                let title =
-                    Text::literal(lang::get_or("recover_world.title", "Failed to load world"))
-                        .bold();
-                let message = format_translation(
-                    &lang::get_or(
-                        "recover_world.message",
-                        "The following issues occurred while trying to read world folder \"%s\".\nIt might be possible to restore the world from an older state or you can report this issue on the bug tracker.",
-                    ),
-                    &[Text::colored(world.folder.clone(), GRAY)],
-                );
-                let message: Vec<Text> = atlas
-                    .font
-                    .split_lines(&message, w - 50.0)
-                    .into_iter()
-                    .map(|(line, _)| line)
-                    .collect();
-                let issues: Vec<Text> = [false, true]
-                    .into_iter()
-                    .zip(issues)
-                    .filter_map(|(old, issue)| recover_info(&dir, old, issue.as_ref()))
-                    .flat_map(|info| atlas.font.split_lines(&info, w - 50.0))
-                    .map(|(line, _)| line)
-                    .collect();
+                let (title, message, issues) = self.recovery_lines(atlas, w, world, issues);
                 self.message_lines.set(message.len() + issues.len());
                 let row = recover_buttons_top(h, message.len() + issues.len());
                 let top = row - 8.0 - 8.0 - (message.len() + issues.len()) as f32 * 9.0 - 8.0 - 9.0;
@@ -466,15 +666,7 @@ impl Title {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
                 let title = lang::get_or("recover_world.done.title", "Recovery done");
-                let message = if *success {
-                    lang::get_or("recover_world.done.success", "Recovery was successful!")
-                } else {
-                    lang::get_or(
-                        "recover_world.done.failed",
-                        "Failed to recover from previous state.",
-                    )
-                };
-                let lines = wrapped(atlas, &message, w - 50.0);
+                let lines = self.recovered_lines(atlas, w, *success);
                 self.message_lines.set(lines.len());
                 // ConfirmScreen centres its column; AlertScreen puts the title at 70, the text at 90.
                 let (top, text_top) = if *success {
@@ -494,54 +686,7 @@ impl Title {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
                 // BackupStatus.DOWNGRADE is severe: its question is red (-2142128).
-                let (question, warning, color) = match (downgrade, stem) {
-                    (None, Some(StemIssue::Customized)) => (
-                        lang::get_or(
-                            "selectWorld.backupQuestion.customized",
-                            "Customized worlds are no longer supported",
-                        ),
-                        lang::get_or(
-                            "selectWorld.backupWarning.customized",
-                            "Unfortunately, we do not support customized worlds in this version of Minecraft. We can still load this world and keep everything the way it was, but any newly generated terrain will no longer be customized. We're sorry for the inconvenience!",
-                        ),
-                        u32::MAX,
-                    ),
-                    (None, Some(StemIssue::Experimental)) => (
-                        lang::get_or(
-                            "selectWorld.backupQuestion.experimental",
-                            "Worlds using Experimental Settings are not supported",
-                        ),
-                        lang::get_or(
-                            "selectWorld.backupWarning.experimental",
-                            "This world uses experimental settings that could stop working at any time. We cannot guarantee it will load or work. Here be dragons!",
-                        ),
-                        u32::MAX,
-                    ),
-                    (Some(version), _) => (
-                        lang::get_or(
-                            "selectWorld.backupQuestion.downgrade",
-                            "Downgrading a world is not supported",
-                        ),
-                        translate(
-                            "selectWorld.backupWarning.downgrade",
-                            "This world was last played in version %s; you are on version %s. Downgrading a world could cause corruption - we cannot guarantee that it will load or work. If you still want to continue, please make a backup.",
-                            &[version, &crate::save::VERSION_NAME],
-                        ),
-                        rgba(223, 80, 80, 255),
-                    ),
-                    (None, None) => (
-                        lang::get_or(
-                            "selectWorld.backupQuestion.file_fixing_required",
-                            "Create a backup before upgrading this world?",
-                        ),
-                        lang::get_or(
-                            "selectWorld.backupWarning.file_fixing_required",
-                            "This world needs to be upgraded before you can play it. We strongly suggest creating a backup before continuing in case you experience world corruption.",
-                        ),
-                        u32::MAX,
-                    ),
-                };
-                let lines = wrapped(atlas, &warning, w - 50.0);
+                let (question, lines, color) = self.backup_lines(atlas, w, downgrade, stem);
                 self.message_lines.set(lines.len());
                 // BackupConfirmScreen.extractRenderState: the title at 50, the text from 70.
                 centered(atlas, batch, &question, 50.0, color);
@@ -552,11 +697,7 @@ impl Title {
             Mode::OptimizeConfirm { erase_cache, .. } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let description = lang::get_or(
-                    "optimizeWorld.confirm.description",
-                    "This will attempt to optimize your world by making sure all data is stored in the most recent game format. This can take a very long time, depending on your world. Once done, your world may play faster but will no longer be compatible with older versions of the game. Are you sure you wish to proceed?",
-                );
-                let lines = wrapped(atlas, &description, w - 50.0);
+                let lines = self.optimize_lines(atlas, w);
                 self.message_lines.set(lines.len());
                 centered(
                     atlas,
@@ -624,11 +765,7 @@ impl Title {
             Mode::LowDiskSpace { .. } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let message = lang::get_or(
-                    "selectWorld.warning.lowDiskSpace.description",
-                    "There is not much space left on your device.\nRunning out of disk space while in game can lead to your world being damaged.",
-                );
-                let lines = wrapped(atlas, &message, w - 50.0);
+                let lines = self.low_disk_lines(atlas, w);
                 self.message_lines.set(lines.len());
                 let top = confirm_top(h, lines.len());
                 // ChatFormatting.RED.
@@ -685,10 +822,7 @@ impl Title {
             Mode::Error { message, alert, .. } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let lines: Vec<String> = message
-                    .split('\n')
-                    .flat_map(|line| wrapped(atlas, line, w - 50.0))
-                    .collect();
+                let lines = self.error_lines(atlas, w, message);
                 self.message_lines.set(lines.len());
                 // AlertScreen: the title at 70, the text at 90.
                 let (top, text_top, key, fallback, color) = if let Some(alert) = alert {
@@ -733,14 +867,7 @@ impl Title {
             Mode::MultiplayerWarning { check } => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let message = lang::get_or(
-                    "multiplayerWarning.message",
-                    "Caution: Online play is offered by third-party servers that are not owned, operated, or supervised by Mojang Studios or Microsoft. During online play, you may be exposed to unmoderated chat messages or other types of user-generated content that may not be suitable for everyone.",
-                );
-                // The message sits in a text box `width - 100` wide with 4 px
-                // inside, left aligned (FittingMultiLineTextWidget).
-                let box_w = w - 100.0;
-                let lines = wrapped(atlas, &message, box_w - 8.0);
+                let (message, box_w, lines) = self.warning_lines(atlas, w);
                 self.message_lines.set(lines.len());
                 let top = warning_top(h, lines.len());
                 let header = Text::translate("multiplayerWarning.header", &[]).bold();
@@ -820,20 +947,10 @@ impl Title {
             Mode::BanNotice(notice) => {
                 crate::ui::menu_background(batch, atlas, 0.0, 0.0, w, h, false);
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let now = chrono::Utc::now().timestamp_millis();
-                let layout = crate::confirm_screen::Choice::new(
-                    &atlas.font,
-                    (w, h),
-                    &notice.title(),
-                    &notice.message(now),
-                    3,
-                    100.0,
-                );
+                let layout = self.ban_layout(atlas, w, h, notice);
                 for (line, x, y) in &layout.lines {
                     batch.text_styled(atlas, line, *x, *y, u32::MAX, true);
                 }
-                self.ban_buttons
-                    .set([layout.buttons[0], layout.buttons[1], layout.buttons[2]]);
             }
             Mode::Multiplayer(screen) => {
                 row_tooltip = screen.draw(

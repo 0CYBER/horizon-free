@@ -941,3 +941,231 @@ fn screen_opening_answer_decides_what_opens_over_a_menu() {
         );
     });
 }
+
+/// Title-screen `screen_init_post` receives the title's own built controls in
+/// `TitleScreen.init` registration order, and removing a control keeps it
+/// undrawn and unclickable until the screen re-initializes. Pause-screen
+/// `screen_init_post` follows the same contract.
+#[test]
+#[ignore = "daily"]
+fn title_and_pause_init_post_list_and_remove_own_controls() {
+    use mod_api::{ScreenChild, ScreenInitPostV2Event};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ScreenChildrenMod {
+        seen: Arc<Mutex<Vec<(String, Vec<ScreenChild>)>>>,
+        remove_controls: Arc<AtomicBool>,
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for ScreenChildrenMod {
+        fn screen_opening(
+            &self,
+            _host: &dyn ClientHost,
+            _event: &mut ScreenOpeningEvent<'_>,
+        ) -> Option<ScreenOpening> {
+            None
+        }
+        fn screen_init_post_v2(
+            &self,
+            _host: &dyn ClientHost,
+            event: &mut ScreenInitPostV2Event<'_>,
+        ) {
+            self.seen
+                .lock()
+                .unwrap()
+                .push((event.screen.id.to_owned(), event.children.clone()));
+            if self.remove_controls.load(Ordering::Relaxed) {
+                event.children.retain(|c| {
+                    c.id != "options"
+                        && c.id != "report-bugs"
+                        && c.id != horizon_client::title::Title::NOTICE_CHILD_ID
+                });
+            }
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let remove = Arc::new(AtomicBool::new(true));
+    let mods = vec![ModEntry::new(
+        "screen-children",
+        Box::new(ScreenChildrenMod {
+            seen: seen.clone(),
+            remove_controls: remove.clone(),
+        }),
+    )]
+    .into();
+    with_game_of(mods, |game| {
+        let dir = tempfile::tempdir().unwrap();
+        let title = horizon_client::title::Title::new(dir.path().to_path_buf(), dir.path(), "");
+        game.show_title(title);
+
+        let probe = HudBatch::scratch([640, 480]);
+        let (w, h) = (probe.width, probe.height);
+        let title_view = ScreenView::from(mod_api::__private::built::ScreenView {
+            id: "title",
+            menu: None,
+            title: None,
+            rect: [0.0, 0.0, w, h],
+            slots: 0,
+            mouse: [0.0, 0.0],
+            partial_tick: 0.0,
+        });
+        seen.lock().unwrap().clear();
+        game.run_screen_init_post(&title_view);
+
+        let recorded = seen.lock().unwrap().clone();
+        assert_eq!(recorded.len(), 1);
+        assert_eq!(recorded[0].0, "title");
+        let children = &recorded[0].1;
+        let ids: Vec<&str> = children.iter().map(|c| c.id.as_str()).collect();
+        let labels: Vec<&str> = children.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "singleplayer",
+                "multiplayer",
+                "minecraft-realms",
+                "friends",
+                "language",
+                "accessibility-settings",
+                "options",
+                "quit-game",
+                "not-affiliated-with-mojang-or-microsoft",
+            ]
+        );
+        assert_eq!(
+            labels,
+            [
+                "menu.singleplayer",
+                "menu.multiplayer",
+                "menu.online",
+                "gui.friends.open",
+                "options.language",
+                "options.accessibility",
+                "menu.options",
+                "menu.quit",
+                "horizon.title.not_affiliated",
+            ]
+        );
+
+        let options_bounds = children.iter().find(|c| c.id == "options").unwrap().bounds;
+        let quit_bounds = children
+            .iter()
+            .find(|c| c.id == "quit-game")
+            .unwrap()
+            .bounds;
+        let notice_bounds = children
+            .iter()
+            .find(|c| c.id == horizon_client::title::Title::NOTICE_CHILD_ID)
+            .unwrap()
+            .bounds;
+
+        let draw_title_widgets = |game: &mut Game<'_>| {
+            let saved = horizon_client::widgets::take();
+            let mut batch = HudBatch::scratch([640, 480]);
+            game.title.as_mut().unwrap().draw(
+                &game.gui.atlas,
+                &mut batch,
+                (0.0, 0.0),
+                false,
+                &mut |_, _| {},
+            );
+            horizon_client::widgets::end_frame(1);
+            let drawn = horizon_client::widgets::last();
+            horizon_client::widgets::put(saved);
+            drawn
+        };
+
+        // With Options... and the bottom notice removed, neither is drawn nor
+        // clickable, while Quit Game still is.
+        let before = draw_title_widgets(game);
+        assert!(!before.iter().any(|w| w.id == Some("options")));
+        assert!(
+            !before
+                .iter()
+                .any(|w| w.id == Some(horizon_client::title::Title::NOTICE_CHILD_ID))
+        );
+        assert!(before.iter().any(|w| w.id == Some("quit-game")));
+
+        let center = |r: [f32; 4]| (r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
+        let (ox, oy) = center(options_bounds);
+        let (qx, qy) = center(quit_bounds);
+        let (nx, ny) = center(notice_bounds);
+        let title = game.title.as_mut().unwrap();
+        assert!(matches!(
+            title.click(ox, oy, (w, h)).0,
+            horizon_client::title::Action::None
+        ));
+        assert!(matches!(
+            title.click(nx, ny, (w, h)).0,
+            horizon_client::title::Action::None
+        ));
+        assert!(matches!(
+            title.click(qx, qy, (w, h)).0,
+            horizon_client::title::Action::Quit
+        ));
+
+        // After re-init without removals, both controls reappear, draw, and click again.
+        remove.store(false, Ordering::Relaxed);
+        seen.lock().unwrap().clear();
+        game.run_screen_init_post(&title_view);
+        assert_eq!(seen.lock().unwrap()[0].1.len(), 9);
+
+        let after = draw_title_widgets(game);
+        assert!(after.iter().any(|w| w.id == Some("options")));
+        assert!(
+            after
+                .iter()
+                .any(|w| w.id == Some(horizon_client::title::Title::NOTICE_CHILD_ID))
+        );
+        let title = game.title.as_mut().unwrap();
+        assert!(matches!(
+            title.click(ox, oy, (w, h)).0,
+            horizon_client::title::Action::Options
+        ));
+        assert!(matches!(
+            title.click(nx, ny, (w, h)).0,
+            horizon_client::title::Action::Credits
+        ));
+
+        // Mirror the same contract on the pause screen.
+        game.hide_title();
+        game.set_screen(Screen::Paused);
+        remove.store(true, Ordering::Relaxed);
+        let pause_view = ScreenView::from(mod_api::__private::built::ScreenView {
+            id: "paused",
+            menu: None,
+            title: None,
+            rect: [0.0, 0.0, 640.0, 480.0],
+            slots: 0,
+            mouse: [0.0, 0.0],
+            partial_tick: 0.0,
+        });
+        seen.lock().unwrap().clear();
+        game.run_screen_init_post(&pause_view);
+        let pause_children = seen.lock().unwrap()[0].1.clone();
+        assert_eq!(pause_children[0].id, "back-to-game");
+        assert_eq!(
+            pause_children[3..7]
+                .iter()
+                .map(|c| c.id.as_str())
+                .collect::<Vec<_>>(),
+            ["report-bugs", "feedback", "friends", "player-reporting"]
+        );
+        assert!(pause_children.iter().any(|c| c.id == "options"));
+        assert!(game.screen_state.removed_children.contains("options"));
+
+        assert!(game.screen_state.removed_children.contains("report-bugs"));
+        game.pause_focus = Some(1);
+        game.pause_key(winit::keyboard::KeyCode::Enter).unwrap();
+        assert_eq!(game.screen, Screen::Paused);
+        game.pause_focus = Some(12);
+        game.pause_key(winit::keyboard::KeyCode::Space).unwrap();
+        assert!(game.link_prompt.is_none());
+
+        // Re-init without removals clears pause removals too.
+        remove.store(false, Ordering::Relaxed);
+        game.run_screen_init_post(&pause_view);
+        assert!(game.screen_state.removed_children.is_empty());
+    });
+}

@@ -20,7 +20,6 @@ impl Game<'_> {
         self.title = Some(title);
         self.build_screen();
         self.screen_state.observed = self.observed_now();
-        let none = self.screen_change_view(Screen::Playing);
-        self.native_screen_init_post(&screen_view_with_id(&none, id));
+        self.run_screen_init_post_id(id);
     }
 }

@@ -181,7 +181,8 @@ impl Game<'_> {
     /// server's, not on a guest's behalf). Otherwise it is a plain assignment.
     fn screen_hooks_heard(&self) -> bool {
         (mod_api::__private::listened(mod_api::HookId::ScreenOpening)
-            || mod_api::__private::listened(mod_api::HookId::ScreenClosing))
+            || mod_api::__private::listened(mod_api::HookId::ScreenClosing)
+            || mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2))
             && self.options.execution_role.is_client()
             && self.lan_acting.is_none()
     }
@@ -395,8 +396,7 @@ impl Game<'_> {
         self.build_screen();
         // Told here, so the frame's `observe_screen` sees no change to announce.
         self.screen_state.observed = self.observed_now();
-        let none = self.screen_change_view(Screen::Playing);
-        self.native_screen_init_post(&screen_view_with_id(&none, id));
+        self.run_screen_init_post_id(id);
         true
     }
 
@@ -470,11 +470,11 @@ impl Game<'_> {
         }
         if let Some(title) = self.title.as_mut() {
             title.mode = mode;
+            title.clear_removed_children();
         }
         self.build_screen();
         self.screen_state.observed = self.observed_now();
-        let none = self.screen_change_view(Screen::Playing);
-        self.native_screen_init_post(&screen_view_with_id(&none, id));
+        self.run_screen_init_post_id(id);
     }
 
     /// Shows `title`, as `Minecraft.setScreen(new TitleScreen())` (or the
@@ -501,6 +501,7 @@ impl Game<'_> {
             self.title_change(None);
         }
         self.title = None;
+        self.screen_state.removed_children.clear();
         self.build_screen();
         self.screen_state.observed = self.observed_now();
     }
@@ -576,14 +577,75 @@ impl Game<'_> {
                 );
             }
             if let Some(new) = &current {
-                self.native_screen_init_post(&new.view());
+                self.run_screen_init_post(&new.view());
             }
         } else if let (Some(old), Some(new)) = (&self.screen_state.observed, &current)
             && old.rect != new.rect
         {
-            self.native_screen_init_post(&new.view());
+            self.run_screen_init_post(&new.view());
         }
         self.screen_state.observed = current;
+    }
+
+    /// Fires `screen_init_post` for an overlay or title screen `id` using the
+    /// full window as its view.
+    pub(super) fn run_screen_init_post_id(&mut self, id: &'static str) {
+        let observed = {
+            let none = self.screen_change_view(Screen::Playing);
+            self.observe_view(screen_view_with_id(&none, id))
+        };
+        self.run_screen_init_post(&observed.view());
+    }
+
+    /// Fires `screen_init_post` with the screen's built controls in
+    /// registration order, applying any removals until the next re-init.
+    pub(super) fn run_screen_init_post(&mut self, screen: &ScreenView<'_>) {
+        self.native_screen_init_post(screen);
+        if !mod_api::__private::listened(mod_api::HookId::ScreenInitPostV2) {
+            return;
+        }
+        let is_title = self
+            .title
+            .as_ref()
+            .is_some_and(|title| title.mode.id() == screen.id);
+        self.screen_state.removed_children.clear();
+        let [_, _, rw, rh] = screen.rect;
+        let (w, h) = if rw > 0.0 && rh > 0.0 {
+            (rw, rh)
+        } else {
+            self.screen_state.build.size()
+        };
+
+        let mut children = if let Some(title) = self.title.as_mut().filter(|_| is_title) {
+            title.clear_removed_children();
+            title.mods = self.settings.mods.installed.len();
+            title.init_children(w, h, &self.gui.atlas)
+        } else if screen.id == "paused" {
+            self.pause_init_children(w, h)
+        } else {
+            Vec::new()
+        };
+
+        let initial_ids: Vec<String> = children.iter().map(|c| c.id.clone()).collect();
+        self.native_screen_init_post_v2(screen, &mut children);
+
+        if initial_ids.is_empty() {
+            return;
+        }
+        let kept: std::collections::HashSet<&str> =
+            children.iter().map(|c| c.id.as_str()).collect();
+        let removed: std::collections::HashSet<String> = initial_ids
+            .into_iter()
+            .filter(|id| !kept.contains(id.as_str()))
+            .collect();
+        if removed.is_empty() {
+            return;
+        }
+        if let Some(title) = self.title.as_mut().filter(|_| is_title) {
+            title.set_removed_children(removed);
+        } else if screen.id == "paused" {
+            self.screen_state.removed_children = removed;
+        }
     }
 }
 

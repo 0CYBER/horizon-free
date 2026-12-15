@@ -303,6 +303,9 @@ impl ScreenBuild {
 pub(super) struct ScreenState {
     pub(super) observed: Option<ObservedScreen>,
     pub(super) build: ScreenBuildState,
+    /// Control ids removed by `screen_init_post` listeners for the current
+    /// in-game screen initialization; cleared on every re-init.
+    pub(super) removed_children: std::collections::HashSet<String>,
 }
 
 /// One frame's `RenderInventoryMobEffects` answer and what it was taken for.
@@ -343,6 +346,11 @@ impl ScreenBuildState {
     /// A fresh overlay instance must build even when its kind is unchanged.
     pub(super) fn reopened(&mut self) {
         self.current = None;
+    }
+
+    /// The current build's GUI-scaled size, or `(0.0, 0.0)` when unbuilt.
+    pub(super) fn size(&self) -> (f32, f32) {
+        self.current.as_ref().map_or((0.0, 0.0), |b| b.size)
     }
 
     /// The answer this frame already took for `screen` in `space`, so a

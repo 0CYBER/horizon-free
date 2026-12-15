@@ -503,6 +503,7 @@ pub(super) fn buttons(w: f32, h: f32, state: &State) -> Vec<Button> {
         y,
         w,
         label: lang::get_or(key, fallback),
+        label_key: None,
         enabled,
         id,
         agent_id: None,
