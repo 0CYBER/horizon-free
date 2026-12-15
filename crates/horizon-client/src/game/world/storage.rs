@@ -215,7 +215,7 @@ impl Game<'_> {
             .block_entities
             .insert(key, BlockEntity::Chest(self.ender_items.clone()));
         self.container = Some(key);
-        self.ender_open = Some(key);
+        self.ender_open = Some((key, self.world.block_entities.generation(&key)));
     }
     /// The block above `key` is a redstone conductor.
     fn conductor_above(&self, key: (i32, i32, i32)) -> bool {
@@ -249,14 +249,34 @@ impl Game<'_> {
     /// `EnderChestBlockEntity` persists across open/close (`close_ender_chest`
     /// must not remove it, or `/data get block` loses it after a use).
     pub(super) fn close_ender_chest(&mut self) {
-        let Some(key) = self.ender_open.take() else {
+        let Some((key, expected)) = self.ender_open.take() else {
             return;
         };
         // The items go back to the player: an `EnderChestBlockEntity` holds none, so
-        // nothing of theirs stays in the chunk or in `/data get block`.
-        if let Some(BlockEntity::Chest(items)) = self.world.block_entities.get_mut(&key) {
+        // nothing of theirs stays in the chunk or in `/data get block`. Only write
+        // back when the same block entity is still there; if it was replaced, leave
+        // the replacement untouched.
+        if expected
+            .is_none_or(|generation| self.world.block_entities.generation(&key) == Some(generation))
+            && let Some(BlockEntity::Chest(items)) = self.world.block_entities.get_mut(&key)
+        {
             self.ender_items = std::mem::replace(items, vec![None; 27]);
         }
+    }
+    /// Close the host's open container when its backing block entity is removed.
+    pub(super) fn container_block_removed(&mut self, key: (i32, i32, i32), entity: BlockEntity) {
+        if self.container != Some(key) {
+            return;
+        }
+        if self.ender_open.is_some_and(|(k, _)| k == key) {
+            self.ender_open = None;
+            if let BlockEntity::Chest(items) = entity {
+                self.ender_items = items;
+            }
+        }
+        self.container_opener_event(key, false);
+        self.container = None;
+        self.set_screen(super::Screen::Playing);
     }
 }
 
@@ -393,6 +413,19 @@ impl Game<'_> {
             .container
             .is_none_or(|k| k.1 == super::minecarts::CART_KEY_Y)
         {
+            return;
+        }
+        // `EnderChestBlockEntity.stillValid`: a physical ender chest menu
+        // closes once its backing block entity is removed or replaced.
+        if let Some((key, expected)) = self.ender_open
+            && self.container == Some(key)
+            && expected.is_some_and(|generation| {
+                self.world.block_entities.generation(&key) != Some(generation)
+            })
+        {
+            self.close_container();
+            self.set_screen(super::Screen::Playing);
+            self.capture(true);
             return;
         }
         // `Container.stillValidBlockEntity`: the menu holds a block entity per

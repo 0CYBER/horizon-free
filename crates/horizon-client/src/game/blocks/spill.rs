@@ -4,7 +4,7 @@
 //! moment vanilla draws them. The item entities they make are added to the
 //! world as soon as the behaviour returns, within the same tick.
 use super::api_values::TryIntoApi;
-use super::{Game, GameLevel, Screen, storage::is_shulker_box};
+use super::{Game, GameLevel, storage::is_shulker_box};
 use horizon_client::{
     block_entity_item, block_entity_nbt,
     containers::{Banner, BlockEntity},
@@ -1492,11 +1492,7 @@ impl Game<'_> {
             if matches!(entity, BlockEntity::Jukebox(_)) {
                 self.jukebox_removed(pos);
             }
-            if self.container == Some(key) {
-                self.container_opener_event(key, false);
-                self.container = None;
-                self.set_screen(Screen::Playing);
-            }
+            self.container_block_removed(key, entity);
         }
     }
 }

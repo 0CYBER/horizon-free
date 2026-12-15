@@ -2506,6 +2506,7 @@ mod recipe_check_tests {
                 craft: None,
                 links: Vec::new(),
                 asks_still_valid: false,
+                block_entity_generation: None,
             });
             game.lan.as_mut().unwrap().hub.guests.push(guest);
             sent(&rx);

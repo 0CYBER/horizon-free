@@ -1786,7 +1786,7 @@ struct Game<'a> {
     pending_vehicle: Option<[i32; 4]>,
     /// The ender inventory (27 slots) and the ender chest showing it.
     ender_items: Vec<Option<ItemStack>>,
-    ender_open: Option<(i32, i32, i32)>,
+    ender_open: Option<((i32, i32, i32), Option<u64>)>,
     /// Block entity data of broken blocks waiting for their dropped item.
     pending: spill::Pending,
     /// Item entities spawned and block entities removed while the block
@@ -8200,8 +8200,13 @@ impl Game<'_> {
             }
         }
         level.dimension = self.dim.id().to_owned();
-        // An open ender chest holds the live copy.
-        if let Some(key) = self.ender_open
+        // An open ender chest holds the live copy. Only the same block entity
+        // counts: a replacement's items must not overwrite the player's own
+        // ender inventory (`close_ender_chest` guards the same way).
+        if let Some((key, expected)) = self.ender_open
+            && expected.is_none_or(|generation| {
+                self.world.block_entities.generation(&key) == Some(generation)
+            })
             && let Some(BlockEntity::Chest(items)) = self.world.block_entities.get(&key)
         {
             self.ender_items = items.clone();

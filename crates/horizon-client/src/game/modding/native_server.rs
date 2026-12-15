@@ -5904,7 +5904,7 @@ pub(super) mod fake_action_tests {
             assert_eq!(game.experience.level, 7);
             assert_eq!(game.respawn_config, Some(config));
             assert_eq!(game.spawn, Some(spawn));
-            assert_eq!(game.ender_open, Some(stand_in));
+            assert_eq!(game.ender_open.map(|(k, _)| k), Some(stand_in));
             assert!(game.world.block_entities.get(&stand_in).is_some());
 
             let setup = PlayerActionSetup::new(

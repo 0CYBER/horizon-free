@@ -42,7 +42,7 @@ CompoundContainer.getItem	port	crates/horizon-client/src/game/blocks/machines/mo
 CompoundContainer.removeItem	inline	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::slot_mut_at	View::locate picks the half, the caller splits the stack
 CompoundContainer.removeItemNoUpdate	inline	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::slot_mut_at	View::locate picks the half, the caller takes the slot
 CompoundContainer.setItem	inline	crates/horizon-client/src/game/blocks/machines/mod.rs::Game::slot_mut_at	View::locate picks the half
-CompoundContainer.stillValid	port	crates/horizon-client/src/lan/menu.rs::Slots::still_valid	both halves must still be there and in reach
+CompoundContainer.stillValid	port	crates/horizon-client/src/lan/menu/backing.rs::Slots::still_valid	both halves must still be there and in reach
 CompoundContainer.canPlaceItem	port	crates/horizon-client/src/game/blocks/machines/mod.rs::Containers::can_place
 Container.countItem	port	crates/horizon-client/src/mobs/villager.rs::Ext::count_item	villager inventory only, the one caller that needs it
 Container.hasAnyOf	inline	crates/horizon-client/src/mobs/villager.rs::Ext::take_half_stack	TradeWithVillager's hasAnyOf gate: no wanted item in the inventory, nothing is thrown

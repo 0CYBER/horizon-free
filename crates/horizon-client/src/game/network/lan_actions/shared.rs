@@ -210,7 +210,7 @@ pub(super) struct GuestSwap {
         Option<[f64; 3]>,
     ),
     message: Option<(String, std::time::Instant)>,
-    host_ender: Option<(i32, i32, i32)>,
+    host_ender: Option<((i32, i32, i32), Option<u64>)>,
     adv_loaded: bool,
     last_inventory: Option<u64>,
     levitation: Option<([f64; 3], u64)>,

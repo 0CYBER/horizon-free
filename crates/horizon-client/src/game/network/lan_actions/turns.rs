@@ -1023,11 +1023,13 @@ impl Game<'_> {
             let stat_events = std::mem::take(&mut play.stats.events);
             let name = g.name.clone();
             self.potions.swap_player(&mut g.effects, &mut play.potions);
-            if let Some(key) = host_ender {
-                self.world
-                    .block_entities
-                    .insert(key, BlockEntity::Chest(self.ender_items.clone()));
-                self.ender_open = Some(key);
+            if let Some((key, expected)) = host_ender {
+                if self.world.block_entities.generation(&key) == expected {
+                    self.world
+                        .block_entities
+                        .insert(key, BlockEntity::Chest(self.ender_items.clone()));
+                }
+                self.ender_open = Some((key, expected));
             }
             play.level_up_sound = std::mem::replace(&mut self.level_up_sound, level_up_sound);
             let new_xp = std::mem::replace(&mut self.experience, xp);

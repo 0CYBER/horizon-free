@@ -151,6 +151,7 @@ fn setup(game: &mut Game<'_>) -> &'static ModMenuType {
         craft: None,
         links: vec![],
         asks_still_valid: false,
+        block_entity_generation: None,
     });
     game.lan.as_mut().unwrap().hub.guests.push(guest);
     t

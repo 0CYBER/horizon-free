@@ -72,7 +72,7 @@ FoodProperties.Builder.build	skip:java		builder for the food component; the satu
 AbstractContainerMenu.addInventoryHotbarSlots	skip:ui		slot layout and positions only; Horizon indexes the player's slots in Menu::new and draws them in draw_inventory_slots
 AbstractContainerMenu.addInventoryExtendedSlots	skip:ui		slot layout and positions only; Horizon indexes the player's slots in Menu::new and draws them in draw_inventory_slots
 AbstractContainerMenu.addStandardInventorySlots	skip:ui		slot layout and positions only; Horizon indexes the player's slots in Menu::new and draws them in draw_inventory_slots
-AbstractContainerMenu.stillValid	port	crates/horizon-client/src/lan/menu.rs::Slots::still_valid	the container's block is still there and within 4 blocks of the player
+AbstractContainerMenu.stillValid	port	crates/horizon-client/src/lan/menu/backing.rs::Slots::still_valid	the container's block is still there and within 4 blocks of the player
 AbstractContainerMenu.getType	port	crates/horizon-client/src/menu.rs::Menu::kind	the menu's kind as its type
 AbstractContainerMenu.checkContainerSize	skip:other		construction sanity check; Horizon's container sizes come from fixed tables
 AbstractContainerMenu.checkContainerDataCount	skip:other		construction sanity check; Horizon's data counts come from fixed tables
@@ -147,4 +147,4 @@ InventoryMenu.canTakeItemForPickAll	port	crates/horizon-client/src/menu/click.rs
 ItemCombinerMenu.createInputSlots	inline	crates/horizon-client/src/menu.rs::Menu::new	the anvil's input slots are set up when the menu is made; mayPlace is Menu::may_place
 ItemCombinerMenu.createResultSlot	inline	crates/horizon-client/src/menu.rs::Menu::new	the result slot is set up when the menu is made and takes no placed items
 ItemCombinerMenu.removed	inline	crates/horizon-client/src/game/blocks/stations.rs::Game::close_station	the input items go back when the station closes
-ItemCombinerMenu.stillValid	port	crates/horizon-client/src/lan/menu.rs::Slots::still_valid	the station's block is still there and within 4 blocks of the player
+ItemCombinerMenu.stillValid	port	crates/horizon-client/src/lan/menu/backing.rs::Slots::still_valid	the station's block is still there and within 4 blocks of the player

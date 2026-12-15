@@ -23,12 +23,22 @@ impl Game<'_> {
             return None;
         }
         Some(match self.player_handle_read(player)? {
-            // An open ender chest menu holds the live copy until it closes.
-            PlayerRead::Acting { .. } => match self
-                .ender_open
-                .and_then(|key| self.world.block_entities.get(&key))
-            {
-                Some(horizon_client::containers::BlockEntity::Chest(items)) => numbered(items),
+            // An open ender chest menu holds the live copy until it closes. A
+            // replaced block entity is not that copy: its items belong to the
+            // replacement, so the player's own inventory stands.
+            PlayerRead::Acting { .. } => match self.ender_open {
+                Some((key, expected))
+                    if expected.is_none_or(|generation| {
+                        self.world.block_entities.generation(&key) == Some(generation)
+                    }) =>
+                {
+                    match self.world.block_entities.get(&key) {
+                        Some(horizon_client::containers::BlockEntity::Chest(items)) => {
+                            numbered(items)
+                        }
+                        _ => numbered(&self.ender_items),
+                    }
+                }
                 _ => numbered(&self.ender_items),
             },
             PlayerRead::Guest(g) => numbered(&g.ender_items),
@@ -52,7 +62,11 @@ impl Game<'_> {
         let mut set = false;
         let ran = self.native_as_player_handle(player, |game| {
             game.journal_player(player.uuid());
-            if let Some(key) = game.ender_open {
+            if let Some((key, expected)) = game.ender_open
+                && expected.is_none_or(|generation| {
+                    game.world.block_entities.generation(&key) == Some(generation)
+                })
+            {
                 game.journal_block_entity(key);
             }
             if game.ender_items.len() < SLOTS {

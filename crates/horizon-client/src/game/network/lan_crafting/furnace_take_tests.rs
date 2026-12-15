@@ -55,6 +55,7 @@ fn a_guest_furnace_take_counts_the_item_crafted_and_learns_the_recipe() {
             craft: None,
             links: Vec::new(),
             asks_still_valid: false,
+            block_entity_generation: None,
         });
     });
     assert!(

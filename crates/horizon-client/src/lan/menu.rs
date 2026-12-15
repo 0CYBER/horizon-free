@@ -88,6 +88,7 @@ pub struct Menu {
     /// Whether a part on this mod menu type answers `menu_still_valid`,
     /// resolved when it opened; vanilla menu types never ask one.
     pub asks_still_valid: bool,
+    pub block_entity_generation: Option<u64>,
 }
 
 /// What a mod menu type's crafting grid makes (`ResultContainer`), and the
@@ -141,68 +142,6 @@ pub fn asks_still_valid(mod_type: Option<&crate::containers::ModMenuType>, menu:
 }
 
 impl Menu {
-    /// `AbstractContainerMenu.stillValid` of this menu for the guest: its
-    /// slots' own answer (`Slots::still_valid`), which the parts on its mod
-    /// menu type may change (`menu_still_valid` for block menus,
-    /// `blockless_menu_still_valid` for blockless `Slots::Native` menus).
-    /// Vanilla menu types, chest vehicles and menus whose type no part answers
-    /// are not asked, nor is a block menu whose block entities are gone: it closes.
-    pub fn still_valid(&self, context: &LoopContext, world: &World, guest: &Guest) -> bool {
-        if !self.asks_still_valid {
-            return self.slots.still_valid(world, guest, self.pos);
-        }
-        match self.slots {
-            Slots::Block(k) | Slots::Double(k, _) => {
-                if k.1 == VEHICLE_KEY_Y {
-                    return self.slots.still_valid(world, guest, self.pos);
-                }
-                if !self.slots.valid(world) {
-                    return false;
-                }
-                let mut valid = self.slots.in_reach(guest, self.pos);
-                native_menu_still_valid(
-                    context,
-                    guest.uuid,
-                    &self.registry_id,
-                    [k.0, k.1, k.2],
-                    guest.eye(),
-                    &mut valid,
-                );
-                valid
-            }
-            Slots::Ender => {
-                let Some(k) = self.pos.filter(|k| k.1 != VEHICLE_KEY_Y) else {
-                    return self.slots.still_valid(world, guest, self.pos);
-                };
-                if !self.slots.valid(world) {
-                    return false;
-                }
-                let mut valid = self.slots.in_reach(guest, self.pos);
-                native_menu_still_valid(
-                    context,
-                    guest.uuid,
-                    &self.registry_id,
-                    [k.0, k.1, k.2],
-                    guest.eye(),
-                    &mut valid,
-                );
-                valid
-            }
-            Slots::Native => {
-                let mut valid = true;
-                native_blockless_menu_still_valid(
-                    context,
-                    guest.uuid,
-                    &self.registry_id,
-                    self.pos.map(|k| [k.0, k.1, k.2]),
-                    guest.eye(),
-                    &mut valid,
-                );
-                valid
-            }
-        }
-    }
-
     /// A mod menu type's linked slots and the containers behind them.
     fn linked(&self) -> Option<(std::ops::Range<usize>, &[(i32, i32, i32)])> {
         let l = self.mod_type?.links?;
@@ -414,12 +353,6 @@ impl Slots {
                     .sum(),
             ),
         }
-    }
-    /// `Container.stillValid` for the guest: the block entities are there
-    /// and the guest is within reach of each (`stillValidBlockEntity`). The
-    /// ender chest's block is `at` (`PlayerEnderChestContainer.activeChest`).
-    pub fn still_valid(self, world: &World, guest: &Guest, at: Option<(i32, i32, i32)>) -> bool {
-        self.valid(world) && self.in_reach(guest, at)
     }
     /// The reach half of `still_valid`: the guest is within its block
     /// interaction range plus 4 of each block behind the slots.
@@ -2137,6 +2070,7 @@ pub(crate) mod tests {
             craft: None,
             links: Vec::new(),
             asks_still_valid: false,
+            block_entity_generation: None,
         });
         // Nothing made yet: nothing shown.
         assert_eq!(slots.get(&world, &g, 0), None);
@@ -2262,6 +2196,7 @@ pub(crate) mod tests {
             craft: None,
             links: Vec::new(),
             asks_still_valid: false,
+            block_entity_generation: None,
         });
         // Nothing linked yet: the linked slots are empty and all left out.
         let read = slots.read(&world, &g).unwrap();

@@ -895,8 +895,13 @@ impl Game<'_> {
                     Some(slot) => {
                         *slot = stack.clone();
                         // An open ender chest menu shows a copy, which closing copies back
-                        // over `ender_items`: the write goes into the copy as well.
-                        if let Some(key) = self.ender_open
+                        // over `ender_items`: the write goes into the copy as well. Only
+                        // mirror into the copy when it is still the same block entity;
+                        // a replacement keeps its own contents.
+                        if let Some((key, expected)) = self.ender_open
+                            && expected.is_none_or(|generation| {
+                                self.world.block_entities.generation(&key) == Some(generation)
+                            })
                             && let Some(BlockEntity::Chest(items)) =
                                 self.world.block_entities.get_mut(&key)
                             && let Some(open) = items.get_mut(*i)
