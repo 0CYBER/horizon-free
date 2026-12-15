@@ -1173,6 +1173,35 @@ fn an_undecodable_stonecutter_result_shows_its_item() {
     );
 }
 
+/// #21435: a remote session's known recipes are the server-confirmed
+/// displays: confirmed entries know their recipe (qualified or bare),
+/// unconfirmed and unknown ones do not.
+#[test]
+fn a_remote_book_knows_only_its_confirmed_recipes() {
+    use crate::menu::KnownRecipes;
+    let entry = |id: &str, display_id: i32| Entry {
+        id: id.to_string(),
+        display_id,
+        category: Category::CraftingMisc,
+        group: None,
+        display: Display::Shapeless(vec![]),
+        result: ItemStack::new("minecraft:stick", 4),
+        variants: Vec::new(),
+        stacks: Vec::new(),
+    };
+    let mut book = Book {
+        entries: vec![entry("minecraft:stick", 0), entry("minecraft:torch", 1)],
+        confirmed: [0].into_iter().collect(),
+        ..Default::default()
+    };
+    assert!(book.knows("minecraft:stick"));
+    assert!(book.knows("stick"), "bare names qualify as in Settings");
+    assert!(!book.knows("minecraft:torch"), "unconfirmed display");
+    assert!(!book.knows("minecraft:apple"), "unknown recipe");
+    book.unconfirm(0);
+    assert!(!book.knows("minecraft:stick"), "unconfirmed by the server");
+}
+
 #[test]
 fn dyed_slot_display_colours_preview_from_effective_dye_component() {
     use horizon_protocol::item::Stack;

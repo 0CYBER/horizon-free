@@ -197,7 +197,19 @@ impl Game<'_> {
             maps: None,
             limited_crafting: self.limited_crafting(),
             can_equip: None,
-            known_recipes: Some(&self.level.recipe_book),
+            // A remote session predicts from the server's confirmed book,
+            // not the local settings book (which never learns server
+            // recipes): with limited crafting on, the empty local set
+            // claimed every result slot empty (#21435).
+            known_recipes: match (&self.remote, &self.recipe_ui.book) {
+                (Some(_), Some(book)) => Some(book as &dyn crate::menu::KnownRecipes),
+                (Some(_), None) => {
+                    static EMPTY: std::collections::BTreeSet<String> =
+                        std::collections::BTreeSet::new();
+                    Some(&EMPTY as &dyn crate::menu::KnownRecipes)
+                }
+                (None, _) => Some(&self.level.recipe_book as &dyn crate::menu::KnownRecipes),
+            },
             slot_rules: Some(self),
             item_names: Some(self),
         }

@@ -333,6 +333,18 @@ pub struct Collection {
 }
 
 /// Every recipe the menus' books can show.
+impl crate::menu::KnownRecipes for Book {
+    /// A remote session's known recipes (#21435): the server-confirmed
+    /// displays, since the local settings book never learns server recipes
+    /// (`remote_recipe_book_add` updates this book, not the settings).
+    fn knows(&self, recipe_id: &str) -> bool {
+        !self.confirmed_ids(recipe_id).is_empty()
+            || !self
+                .confirmed_ids(&crate::crafting::qualified(recipe_id))
+                .is_empty()
+    }
+}
+
 #[derive(Default)]
 pub struct Book {
     pub entries: Vec<Entry>,
