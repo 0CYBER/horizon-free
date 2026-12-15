@@ -695,6 +695,9 @@ impl Component {
                 if rest.is_empty() {
                     w.varint(0);
                     w.bool(false);
+                } else if matches!(ids::active(), Some((_, ids::Way::Down))) {
+                    // Written for an older client, custom effects it lacks drop out.
+                    w.bytes(&potion_rest_down(rest).unwrap_or_else(|| rest.clone()));
                 } else {
                     w.bytes(rest);
                 }
@@ -1505,6 +1508,55 @@ fn write_slot(v: Option<&Stack>, w: &mut Writer) {
 pub(crate) fn has_tooltip_flag(kind: i32) -> bool {
     matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.components_before_1_21_5)
         && v1_21_4::TOOLTIP_FLAGS.contains(&kind)
+}
+
+/// A `PotionContents` tail (custom effects, then the custom name) rewritten for an older
+/// client: effects with no counterpart there drop out (their hidden-effect details carry
+/// no ids); the name passes through. `None` when the tail does not parse as written.
+fn potion_rest_down(rest: &[u8]) -> Option<Vec<u8>> {
+    fn details(r: &mut Reader) -> Option<()> {
+        let _nested = Nested::enter().ok()?;
+        r.varint().ok()?;
+        r.varint().ok()?;
+        r.bool().ok()?;
+        r.bool().ok()?;
+        r.bool().ok()?;
+        if r.bool().ok()? {
+            details(r)?;
+        }
+        Some(())
+    }
+    let (down, _) = ids::active()?;
+    let mut r = Reader::new(rest);
+    let n = r.count(rest.len()).ok()?;
+    let mut entries: Vec<Vec<u8>> = r.vec_for(n).ok()?;
+    for _ in 0..n {
+        Reader::grow_charged(&mut entries, n);
+        let effect = r.varint().ok()?;
+        let start = r.position();
+        details(&mut r)?;
+        if let Some(mapped) = down.mob_effect.down(effect) {
+            let mut entry = Writer::new();
+            entry.varint(mapped);
+            entry.bytes(r.since(start));
+            r.charge(entry.data.len()).ok()?;
+            entries.push(entry.data);
+        }
+    }
+    let start = r.position();
+    if r.bool().ok()? {
+        r.string(32767).ok()?;
+    }
+    if r.remaining() != 0 {
+        return None;
+    }
+    let mut w = Writer::new();
+    w.varint(entries.len() as i32);
+    for entry in entries {
+        w.bytes(&entry);
+    }
+    w.bytes(r.since(start));
+    Some(w.data)
 }
 
 pub(crate) fn write_value(kind: i32, c: &Component, w: &mut Writer) {
@@ -2319,6 +2371,64 @@ mod tests {
     }
 
     #[test]
+    fn potion_custom_effects_written_down_drop_the_pinned_only_effect() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_8.ids().unwrap();
+        fn details(w: &mut Writer) {
+            w.varint(0);
+            w.varint(100);
+            w.bool(false);
+            w.bool(false);
+            w.bool(false);
+            w.bool(false);
+        }
+        let mut rest = Writer::new();
+        rest.varint(2);
+        rest.varint(5);
+        details(&mut rest);
+        rest.varint(39);
+        details(&mut rest);
+        rest.bool(false); // no custom name
+        let mut stack = Stack::new(1, 1);
+        stack.added.push((
+            component::POTION_CONTENTS,
+            Component::Potion {
+                potion: None,
+                color: None,
+                rest: rest.data,
+            },
+        ));
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            Template::write(&stack, &mut wire);
+        }
+        let back = {
+            let _up = ids::renumbering(old, Way::Up);
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        let mut want_rest = Writer::new();
+        want_rest.varint(1);
+        want_rest.varint(5);
+        details(&mut want_rest);
+        want_rest.bool(false);
+        assert_eq!(
+            back.added,
+            vec![(
+                component::POTION_CONTENTS,
+                Component::Potion {
+                    potion: None,
+                    color: None,
+                    rest: want_rest.data,
+                }
+            )]
+        );
+    }
+
+    #[test]
     fn an_older_servers_typed_entity_data_takes_pinned_ids_and_back() {
         use crate::adapter::{
             ServerVersion,
@@ -2580,6 +2690,83 @@ mod tests {
                 component::SUSPICIOUS_STEW_EFFECTS,
                 Component::StewEffects(vec![(5, 100)])
             )]
+        );
+    }
+
+    #[test]
+    fn consumable_effects_written_down_drop_the_pinned_only_effect() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_8.ids().unwrap();
+        fn details(w: &mut Writer) {
+            w.varint(0);
+            w.varint(100);
+            w.bool(false);
+            w.bool(false);
+            w.bool(false);
+            w.bool(false);
+        }
+        fn apply_effects(w: &mut Writer, effects: &[(i32, i32)]) {
+            w.varint(0);
+            w.varint(effects.len() as i32);
+            for &(effect, _) in effects {
+                w.varint(effect);
+                details(w);
+            }
+            w.f32(0.5);
+        }
+        // Consumable: 1s, eat animation (0), sound holder 1 (id 0), particles on,
+        // apply [(5), (39)] at 0.5 and remove {39, 5}.
+        let mut consumable = Writer::new();
+        consumable.f32(1.0);
+        consumable.varint(0);
+        consumable.varint(1);
+        consumable.bool(true);
+        consumable.varint(2);
+        apply_effects(&mut consumable, &[(5, 0), (39, 0)]);
+        consumable.varint(1);
+        consumable.varint(3);
+        consumable.varint(39);
+        consumable.varint(5);
+        // Death protection: apply [(39)] at 0.5.
+        let mut death = Writer::new();
+        death.varint(1);
+        apply_effects(&mut death, &[(39, 0)]);
+        let mut stack = Stack::new(1, 1);
+        stack.added = vec![
+            (component::CONSUMABLE, Component::Raw(consumable.data)),
+            (component::DEATH_PROTECTION, Component::Raw(death.data)),
+        ];
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            Template::write(&stack, &mut wire);
+        }
+        let back = {
+            let _up = ids::renumbering(old, Way::Up);
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        let mut want_consumable = Writer::new();
+        want_consumable.f32(1.0);
+        want_consumable.varint(0);
+        want_consumable.varint(1);
+        want_consumable.bool(true);
+        want_consumable.varint(2);
+        apply_effects(&mut want_consumable, &[(5, 0)]);
+        want_consumable.varint(1);
+        want_consumable.varint(2);
+        want_consumable.varint(5);
+        let mut want_death = Writer::new();
+        want_death.varint(1);
+        apply_effects(&mut want_death, &[]);
+        assert_eq!(
+            back.added,
+            vec![
+                (component::CONSUMABLE, Component::Raw(want_consumable.data)),
+                (component::DEATH_PROTECTION, Component::Raw(want_death.data)),
+            ]
         );
     }
 

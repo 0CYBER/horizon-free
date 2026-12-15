@@ -31,6 +31,11 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
     {
         return super::skip::blocks_attacks_bypass(bytes, false).ok();
     }
+    if matches!(ids::active(), Some((_, ids::Way::Down)))
+        && matches!(kind, component::CONSUMABLE | component::DEATH_PROTECTION)
+    {
+        return consume_rewrite(kind, &mut Reader::new(bytes), false).ok();
+    }
     if kind == component::REPAIRABLE && matches!(ids::active(), Some((_, ids::Way::Down))) {
         return renumber_item_holder_set(&mut Reader::new(bytes)).ok();
     }
@@ -271,6 +276,168 @@ fn entity_data_down(bytes: &[u8], kind: i32) -> Result<Vec<u8>> {
     Ok(w.data)
 }
 
+/// A consumable or death-protection value renumbered for the other side:
+/// mob effects it lacks drop out of apply/remove lists; other effect
+/// kinds pass through with their fields restated, and sounds are
+/// renumbered (a sound written down that the client lacks stands in as
+/// its first sound event instead of losing the whole component).
+/// A consumable's sound holder: like `sound`, but a sound the older
+/// client lacks stands in as its first sound event (down only), so the
+/// component's filtered effects are not lost with the sound.
+fn consume_sound(r: &mut Reader, w: &mut Writer, stand_in: bool) -> Result<()> {
+    let holder = r.varint()?;
+    if holder == 0 {
+        w.varint(0);
+        w.string(&r.string(32767)?);
+        let fixed = r.bool()?;
+        w.bool(fixed);
+        if fixed {
+            w.f32(r.f32()?);
+        }
+    } else {
+        // 0 would say a direct sound follows: an event the other side lacks is refused
+        // instead, except where `stand_in` (a consumable's sounds): there the other
+        // side's first sound event stands in, so the rest of the component (its
+        // filtered effects) is not lost with the sound.
+        let mapped = match ids::active() {
+            None => holder.checked_sub(1),
+            Some((ids, ids::Way::Down)) => holder.checked_sub(1).and_then(|id| {
+                ids::down_or_substitute(ids.sound_event, ids.substitutes.sound_event, id)
+            }),
+            Some((ids, ids::Way::Up)) => {
+                holder.checked_sub(1).and_then(|id| ids.sound_event.up(id))
+            }
+        };
+        match mapped {
+            Some(id) => w.varint(id + 1),
+            None if stand_in && matches!(ids::active(), Some((_, ids::Way::Down))) => {
+                w.varint(1);
+            }
+            None => {
+                return Err(Error::new(
+                    "equip sound absent from the other side's registry",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+fn consume_rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    if kind == component::CONSUMABLE {
+        w.f32(r.f32()?);
+        w.varint(r.varint()?);
+        consume_sound(r, &mut w, true)?;
+        w.bool(r.bool()?);
+    }
+    let n = r.count(r.remaining())?;
+    let mut effects: Vec<Vec<u8>> = r.vec_for(n)?;
+    for _ in 0..n {
+        Reader::grow_charged(&mut effects, n);
+        let effect = consume_effect_rewrite(r, up)?;
+        r.charge(effect.len())?;
+        effects.push(effect);
+    }
+    w.varint(effects.len() as i32);
+    for effect in effects {
+        w.bytes(&effect);
+    }
+    Ok(w.data)
+}
+fn remap_effect(id: i32, up: bool) -> Option<i32> {
+    let (ids, _) = ids::active()?;
+    if up {
+        ids.mob_effect.up(id)
+    } else {
+        ids.mob_effect.down(id)
+    }
+}
+fn consume_effect_rewrite(r: &mut Reader, up: bool) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    match r.varint()? {
+        // apply_effects: effects, probability.
+        0 => {
+            w.varint(0);
+            let n = r.count(r.remaining())?;
+            let mut entries: Vec<Vec<u8>> = r.vec_for(n)?;
+            for _ in 0..n {
+                Reader::grow_charged(&mut entries, n);
+                let effect = r.varint()?;
+                let start = r.position();
+                effect_details_down(r)?;
+                if let Some(mapped) = remap_effect(effect, up) {
+                    let mut entry = Writer::new();
+                    entry.varint(mapped);
+                    entry.bytes(r.since(start));
+                    r.charge(entry.data.len())?;
+                    entries.push(entry.data);
+                }
+            }
+            w.varint(entries.len() as i32);
+            for entry in entries {
+                w.bytes(&entry);
+            }
+            w.f32(r.f32()?);
+        }
+        // remove_effects: a mob effect holder set.
+        1 => {
+            w.varint(1);
+            match r.varint()? {
+                0 => {
+                    w.varint(0);
+                    w.string(&r.string(32767)?);
+                }
+                first => {
+                    let n = usize::try_from(first)
+                        .map_err(|_| Error::new("negative holder set size"))?
+                        - 1;
+                    if n > r.remaining() {
+                        return Err(Error::new("holder set past the end"));
+                    }
+                    let types: Vec<i32> = (0..n)
+                        .map(|_| r.varint().map(|id| remap_effect(id, up)))
+                        .collect::<Result<Vec<_>>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                    w.varint(types.len() as i32 + 1);
+                    for ty in types {
+                        w.varint(ty);
+                    }
+                }
+            }
+        }
+        // clear_all_effects.
+        2 => {
+            w.varint(2);
+        }
+        // teleport_randomly: diameter, directionalParticles.
+        3 => {
+            w.varint(3);
+            w.f32(r.f32()?);
+            w.bool(r.bool()?);
+        }
+        // play_sound.
+        4 => {
+            w.varint(4);
+            consume_sound(r, &mut w, true)?;
+        }
+        other => return Err(Error::new(format!("unknown consume effect type {other}"))),
+    }
+    Ok(w.data)
+}
+fn effect_details_down(r: &mut Reader) -> Result<()> {
+    let _nested = Nested::enter()?;
+    r.varint()?;
+    r.varint()?;
+    r.bool()?;
+    r.bool()?;
+    r.bool()?;
+    if r.bool()? {
+        effect_details_down(r)?;
+    }
+    Ok(())
+}
 /// A sign text value for an older client: its message and filtered-message components in
 /// 1.21.4's event spelling, the colour and glowing flag copied.
 fn sign_text_down(bytes: &[u8]) -> Result<Vec<u8>> {
