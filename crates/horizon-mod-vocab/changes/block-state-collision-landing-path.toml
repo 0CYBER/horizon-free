@@ -1,0 +1,8 @@
+ids = [
+    "handle:BlockStates::collision",
+    "handle:BlockStates::landing",
+    "handle:BlockStates::path_type",
+    "type:BlockLanding",
+    "type:StateCollision",
+]
+why = "Adds per-state movement classification reads to BlockStates (both sides): collision (StateCollision: Fixed, Contextual, or Positional empty-context collision shape), landing (BlockLanding: static BlockBehaviour.Properties bounce_restitution and fall_distance_reduction), and path_type (PathType: static WalkNodeEvaluator.getPathTypeFromState classification). Each returns None for unknown states or hosts without a game."

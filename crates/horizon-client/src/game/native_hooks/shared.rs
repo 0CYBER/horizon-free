@@ -2486,15 +2486,9 @@ impl Game<'_> {
         world: &horizon_client::world::World,
         pos: [i32; 3],
     ) -> Vec<[f64; 6]> {
-        self.block_collision_shape_in(world, pos)
-            .boxes()
-            .iter()
-            .map(|bounds| {
-                let min = bounds.min_position();
-                let max = bounds.max_position();
-                [min.x, min.y, min.z, max.x, max.y, max.z]
-            })
-            .collect()
+        crate::game::native_block_state_reads::voxel_shape_boxes(
+            &self.block_collision_shape_in(world, pos),
+        )
     }
     /// The window's width and height in physical pixels, independent of GUI
     /// scale; none on a server or when no window exists.

@@ -93,17 +93,7 @@ impl Game<'_> {
                         BlockPos::new(pos[0], pos[1], pos[2]),
                         &CollisionContext::empty(false),
                     )
-                    .map(|shape| {
-                        shape
-                            .boxes()
-                            .iter()
-                            .map(|bounds| {
-                                let min = bounds.min_position();
-                                let max = bounds.max_position();
-                                [min.x, min.y, min.z, max.x, max.y, max.z]
-                            })
-                            .collect()
-                    })
+                    .map(|shape| super::native_block_state_reads::voxel_shape_boxes(&shape))
                     .unwrap_or_default()
             }
             _ => unreachable!("BlockShapeKind: unhandled variant"),
