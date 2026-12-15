@@ -10,6 +10,7 @@ regression covers the extended range."""
 from pathlib import Path
 import random
 import shutil
+import zipfile
 
 try:
     from . import lab, oracle_harness as harness
@@ -181,6 +182,15 @@ def make_cases(build):
                  'fov:1 2\nfullscreenResolution:x\n', '﻿version:5023\nfov:0.5\n', 'FOV:0.5\n', ' fov:0.5\n', 'fov :0.5\n']:
         write(directory, n, f'version:{VERSION}\n{text}')
         n += 1
+    # Compare complete English widget messages after Options.load validates
+    # raw decimal boundaries (the slider values are discrete, not arbitrary doubles).
+    with zipfile.ZipFile(lab.GAME / 'jars' / 'client.jar') as jar:
+        jar.extract('assets/minecraft/lang/en_us.json', build)
+    for i, value in enumerate(('0', '0.5', '0.75', '1.0', '1.005', '1.05', '1.125', '1.995', '2', '6', '10')):
+        (directory / f'captions-{i}.txt').write_text(header + ''.join(
+            f'{key}:{value}\n' for key in ('mouseWheelSensitivity', 'chunkSectionFadeInTime',
+                                          'chatDelay', 'notificationDisplayTime')))
+        n += 1
     # Not an options.txt: one percentValueLabel double per line (see the oracle).
     (directory / 'percent.txt').write_text('\n'.join(PERCENT_VALUES) + '\n')
     n += 1
@@ -193,7 +203,8 @@ def main():
              'boolean alternative, string and id enums with wrapping, clouds, fov, frame limit, scroll sensitivity), plain '
              'fields, lenient Gson parsing and syntax-error aborts, key mappings (names, scancode-number forms, unbinding), '
              'sound volumes, model parts, line endings, the OPTIONS data fixers across version boundaries, and the '
-             'KeyMapping table (order, defaults, categories, toggle mappings), and '
+             'KeyMapping table (order, defaults, categories, toggle mappings), decimal captions for scroll sensitivity, '
+             'chunk fade, chat delay and notification time after validation, and '
              'Options.percentValueLabel\'s whole-percent argument for every hundredth in [0, 1] (the validated range of '
              'the stored unit doubles), against Horizon\'s Opt::PanoramaSpeed label from the same stored double. Does not cover '
              'other option screens or runtime side effects of setting an option. Horizon render distances 33..128 are '

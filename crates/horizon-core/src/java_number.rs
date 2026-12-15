@@ -36,12 +36,12 @@ impl Write for NumberBuffer {
     }
 }
 
-fn render_nearest(
-    negative: bool,
+/// Java selects the decimal before either rendering it or rounding to a fixed precision.
+fn nearest_decimal(
     value: f64,
     shortest: &str,
     round_trips: impl FnOnce(&str) -> bool,
-) -> String {
+) -> (NumberBuffer, i32) {
     let mantissa = shortest.split_once('e').expect("scientific notation").0;
     let length = mantissa.bytes().filter(u8::is_ascii_digit).count();
     let precision = length.max(2) - 1;
@@ -63,27 +63,23 @@ fn render_nearest(
         shortest
     };
     let (mantissa, exponent) = selected.split_once('e').expect("scientific notation");
-    let mut digits = [0; 17];
-    let mut len = 0;
+    let mut digits = NumberBuffer::new();
     for digit in mantissa.bytes().filter(u8::is_ascii_digit) {
-        digits[len] = digit;
-        len += 1;
+        digits.bytes[digits.len] = digit;
+        digits.len += 1;
     }
-    while len > 1 && digits[len - 1] == b'0' {
-        len -= 1;
+    while digits.len > 1 && digits.bytes[digits.len - 1] == b'0' {
+        digits.len -= 1;
     }
-    render(
-        negative,
-        std::str::from_utf8(&digits[..len]).expect("decimal digits are ASCII"),
-        exponent.parse().expect("scientific exponent"),
-    )
+    (digits, exponent.parse().expect("scientific exponent"))
 }
-/// Digits and decimal exponent of the shortest round-trip form.
-fn shortest(text: &str) -> (String, i32) {
-    // `{:e}` yields "d.ddde-5" or "de5".
-    let (mantissa, exponent) = text.split_once('e').unwrap_or((text, "0"));
-    let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();
-    (digits, exponent.parse().unwrap_or(0))
+
+fn double_decimal(magnitude: f64) -> (NumberBuffer, i32) {
+    let mut shortest = NumberBuffer::new();
+    write!(&mut shortest, "{magnitude:e}").expect("scientific text fits");
+    nearest_decimal(magnitude, shortest.as_str(), |text| {
+        text.parse::<f64>().is_ok_and(|parsed| parsed == magnitude)
+    })
 }
 
 fn render(negative: bool, digits: &str, exponent: i32) -> String {
@@ -139,15 +135,8 @@ pub fn double_to_string(value: f64) -> String {
         }
         .into();
     }
-    let magnitude = value.abs();
-    let mut shortest = NumberBuffer::new();
-    write!(&mut shortest, "{magnitude:e}").expect("scientific text fits");
-    render_nearest(
-        value.is_sign_negative(),
-        magnitude,
-        shortest.as_str(),
-        |text| text.parse::<f64>().is_ok_and(|parsed| parsed == magnitude),
-    )
+    let (digits, exponent) = double_decimal(value.abs());
+    render(value.is_sign_negative(), digits.as_str(), exponent)
 }
 
 /// `Float.toString`.
@@ -169,12 +158,10 @@ pub fn float_to_string(value: f32) -> String {
     let magnitude = value.abs();
     let mut shortest = NumberBuffer::new();
     write!(&mut shortest, "{magnitude:e}").expect("scientific text fits");
-    render_nearest(
-        value.is_sign_negative(),
-        f64::from(magnitude),
-        shortest.as_str(),
-        |text| text.parse::<f32>().is_ok_and(|parsed| parsed == magnitude),
-    )
+    let (digits, exponent) = nearest_decimal(f64::from(magnitude), shortest.as_str(), |text| {
+        text.parse::<f32>().is_ok_and(|parsed| parsed == magnitude)
+    });
+    render(value.is_sign_negative(), digits.as_str(), exponent)
 }
 /// `String.format(Locale.ROOT, "%.<n>f", value)`: Java rounds the shortest
 /// round-trip decimal expansion half-up (so 1.005 gives 1.01).
@@ -186,19 +173,18 @@ pub fn format_fixed(value: f64, decimals: usize) -> String {
         return if value < 0.0 { "-Infinity" } else { "Infinity" }.into();
     }
     let negative = value.is_sign_negative();
-    let (digits, exponent) = if value == 0.0 {
-        ("0".to_owned(), 0)
-    } else {
-        shortest(&format!("{:e}", value.abs()))
-    };
+    let (mut digits, exponent) = double_decimal(value.abs());
     let mut int_part: Vec<u8> = Vec::new();
     let mut frac: Vec<u8> = Vec::new();
-    let d: Vec<u8> = digits.bytes().map(|b| b - b'0').collect();
+    let d = &mut digits.bytes[..digits.len];
+    for digit in d.iter_mut() {
+        *digit -= b'0';
+    }
     let point = exponent + 1; // digits before the decimal point
     if point <= 0 {
         int_part.push(0);
         frac.extend(std::iter::repeat_n(0, (-point) as usize));
-        frac.extend(&d);
+        frac.extend_from_slice(d);
     } else {
         let point = point as usize;
         for i in 0..point {
@@ -248,6 +234,16 @@ pub fn format_fixed2(value: f64) -> String {
 #[cfg(test)]
 mod moved_tests {
     use super::*;
+    #[test]
+    fn fixed_rounding_uses_the_nearest_even_decimal_then_half_up() {
+        let base = 100_000_000_000_000.0;
+        assert_eq!(format_fixed2(-base - 0.125), "-100000000000000.12");
+        assert_eq!(format_fixed2(base + 0.375), "100000000000000.38");
+        assert_eq!(format_fixed2(1.125), "1.13");
+        assert_eq!(format_fixed2(1.005), "1.01");
+        assert_eq!(format_fixed(-0.0, 1), "-0.0");
+    }
+
     #[test]
     fn java_number_text() {
         assert_eq!(double_to_string(1.0), "1.0");

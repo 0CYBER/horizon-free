@@ -5,6 +5,7 @@
 mod draw;
 mod pack_drop;
 
+use horizon_core::java_number::{float_to_string, format_fixed2};
 use horizon_optifine::better_grass::Mode as BetterGrassMode;
 use std::time::Instant;
 
@@ -91,7 +92,7 @@ fn mod_setting_label(setting: &crate::mod_list::NativeSetting) -> Text {
             .get(*index)
             .map_or_else(|| Text::literal(""), |o| tr(o)),
         V::Range { value, .. } => {
-            let shown = format!("{value:.2}");
+            let shown = format_fixed2(*value);
             Text::literal(shown.trim_end_matches('0').trim_end_matches('.'))
         }
         V::Color(rgb) => Text::literal(format!("#{rgb:06X}")).with_color(*rgb),
@@ -631,7 +632,7 @@ impl Opt {
             }
             Opt::WheelSensitivity => generic(
                 c,
-                Text::literal(format!("{:.2}", s.mouse_wheel_sensitivity)),
+                Text::literal(format_fixed2(f64::from(s.mouse_wheel_sensitivity))),
             ),
             Opt::Volume(i) => {
                 let v = if i == 0 {
@@ -711,7 +712,7 @@ impl Opt {
                 } else {
                     Text::tr(
                         "options.chunkFade.seconds",
-                        &[&format!("{:.2}", s.chunk_fade)],
+                        &[&format_fixed2(f64::from(s.chunk_fade))],
                     )
                 }
             }
@@ -737,11 +738,13 @@ impl Opt {
                 chat_px(c, (s.chat_height_unfocused * 160.0 + 20.0).floor())
             }
             Opt::ChatLineSpacing => percent(c, f64::from(s.chat_line_spacing)),
+            // Options.notificationDisplayTime passes the number itself, not a
+            // fixed-precision string. Keep the stored tenth's shortest spelling.
             Opt::NotificationDisplayTime => generic(
                 c,
                 Text::tr(
                     "options.multiplier",
-                    &[&format!("{:.1}", s.notification_display_time)],
+                    &[&float_to_string(s.notification_display_time)],
                 ),
             ),
             Opt::PadLookSensitivity => percent(c, f64::from(2.0 * s.controller.look_sensitivity)),
@@ -5619,6 +5622,36 @@ mod tests {
         let events = click(&mut ui, &mut s, 320.0, 223.0);
         assert_eq!(events.first(), Some(&Event::ButtonClick));
         assert_eq!(ui.page(), Page::Main);
+    }
+
+    #[test]
+    fn range_captions_round_decimal_ties_up_before_trimming_zeroes() {
+        use crate::mod_list::{NativeSetting, NativeSettingValue};
+        for (value, expected) in [
+            (1.005_f64.next_down(), "Speed: 1"),
+            (1.005, "Speed: 1.01"),
+            (1.005_f64.next_up(), "Speed: 1.01"),
+            (1.125, "Speed: 1.13"),
+            (100_000_000_000_000.0 + 0.125, "Speed: 100000000000000.12"),
+            (-1.125, "Speed: -1.13"),
+            (1.995, "Speed: 2"),
+            (1.2, "Speed: 1.2"),
+        ] {
+            let setting = NativeSetting {
+                key: "speed".into(),
+                label: "Speed".into(),
+                tooltip: None,
+                category: None,
+                show_when: None,
+                value: NativeSettingValue::Range {
+                    min: -2.0,
+                    max: 200_000_000_000_000.0,
+                    step: 0.001,
+                    value,
+                },
+            };
+            assert_eq!(mod_setting_label(&setting).plain(), expected, "{value}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The small option value labels (`generic`, `percent`, `on_off`, `chat_px`,
 //! `chat_delay_label`) and `Options.chatDelay`'s slider mapping.
 use super::*;
+use horizon_core::java_number::format_fixed;
 
 pub(crate) fn generic(caption: &str, value: Text) -> Text {
     Text::translate("options.generic_value", &[tr(caption), value])
@@ -31,14 +32,14 @@ pub(crate) fn percent(caption: &str, value: f64) -> Text {
 /// `Options.chatDelay`'s message: `options.chat.delay_none` at zero, else
 /// `options.chat.delay` with the delay to one decimal (`%.1f` seconds).
 pub(crate) fn chat_delay_label(s: &Settings) -> Text {
-    let value = s.file.double("chatDelay") as f32;
+    let value = s.file.double("chatDelay");
     if value <= 0.0 {
         Text::translate("options.chat.delay_none", &[])
     } else {
         Text::translate_with_fallback(
             "options.chat.delay",
             "Chat Delay: %s second(s)",
-            &[Text::literal(format!("{value:.1}"))],
+            &[Text::literal(format_fixed(value, 1))],
         )
     }
 }

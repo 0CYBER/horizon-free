@@ -35,6 +35,15 @@ public final class VanillaOptionsOracle {
         return ((TranslatableContents) label.getContents()).getArgs()[1];
     }
 
+    /** The same message function used by OptionInstanceSliderButton.updateMessage. */
+    @SuppressWarnings("unchecked")
+    static String caption(OptionInstance<Double> option) throws Exception {
+        Field field = OptionInstance.class.getDeclaredField("toString");
+        field.setAccessible(true);
+        var label = (java.util.function.Function<Double, Component>) field.get(option);
+        return label.apply(option.get()).getString();
+    }
+
     public static void main(String[] args) throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
@@ -80,6 +89,12 @@ public final class VanillaOptionsOracle {
                 options.save();
                 out.print("== " + file.getFileName() + "\n");
                 out.print(Files.readString(target, StandardCharsets.UTF_8));
+                if (file.getFileName().toString().startsWith("captions-")) {
+                    for (var option : List.of(options.mouseWheelSensitivity(), options.chunkSectionFadeInTime(),
+                            options.chatDelay(), options.notificationDisplayTime())) {
+                        out.print(caption(option) + "\n");
+                    }
+                }
                 if (first) {
                     first = false;
                     out.print("== keys\n");
