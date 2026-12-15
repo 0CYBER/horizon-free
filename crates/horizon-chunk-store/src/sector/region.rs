@@ -18,7 +18,7 @@ use std::{
     collections::HashMap,
     io,
     sync::{
-        Arc, Mutex, OnceLock, RwLock,
+        Arc, Mutex, RwLock,
         atomic::{
             AtomicU64,
             Ordering::{Relaxed, SeqCst},
@@ -130,7 +130,11 @@ pub struct Region {
     pub rz: i32,
     pub file: Arc<dyn VFile>,
     pub shift: u32,
-    tables: Box<[OnceLock<KindTable>]>,
+    /// Kind tables by kind, grown only to the highest kind in use: entry
+    /// `kind` is `Some` once a table exists for it. A region normally holds
+    /// only the chunk/entities/poi kinds, so this stays a few entries instead
+    /// of reserving a locked slot for all 256 kinds in every open region.
+    tables: RwLock<Vec<Option<Arc<KindTable>>>>,
     /// Set when the committed index fails its checksum: every access is an error.
     pub damaged: Option<String>,
     /// No record of this file lies past this many bytes: the file's length at open,
@@ -292,9 +296,9 @@ impl Region {
                 used.push(extent);
             }
         }
-        let slots: Box<[OnceLock<KindTable>]> = (0..256).map(|_| OnceLock::new()).collect();
+        let mut slots: Vec<Option<Arc<KindTable>>> = Vec::new();
         for (kind, entries) in tables {
-            let table = KindTable::new();
+            let table = Arc::new(KindTable::new());
             for (slot, &(w0, w1)) in entries.iter().enumerate() {
                 if w0 != 0 {
                     let (unit, len) = unpack(w0);
@@ -307,7 +311,11 @@ impl Region {
                     table.store(slot, (w0, w1));
                 }
             }
-            let _ = slots[kind as usize].set(table);
+            let at = kind as usize;
+            if slots.len() <= at {
+                slots.resize_with(at + 1, || None);
+            }
+            slots[at] = Some(table);
         }
         let limit = AtomicU64::new(file_len);
         Ok(Self {
@@ -315,7 +323,7 @@ impl Region {
             rz,
             file,
             shift,
-            tables: slots,
+            tables: RwLock::new(slots),
             damaged,
             limit,
             info: LoadInfo::default(),
@@ -604,7 +612,7 @@ impl Region {
         let file_units = self.file.len()?.div_ceil(1 << self.shift);
         let mut used: Vec<(u32, u32)> = w.durable_index.into_iter().collect();
         used.extend(w.pending_free.iter().copied());
-        for table in self.tables.iter().filter_map(|t| t.get()) {
+        for (_, table) in self.tables_present() {
             for slot in 0..SLOTS {
                 let (w0, _) = table.load(slot);
                 if w0 != 0 {
@@ -620,8 +628,40 @@ impl Region {
         Ok(())
     }
 
-    pub fn table(&self, kind: u8) -> Option<&KindTable> {
-        self.tables[kind as usize].get()
+    pub fn table(&self, kind: u8) -> Option<Arc<KindTable>> {
+        self.tables
+            .read()
+            .unwrap()
+            .get(kind as usize)
+            .cloned()
+            .flatten()
+    }
+
+    /// The table for `kind`, creating it (and growing the slot list to it) on
+    /// first use.
+    fn table_or_init(&self, kind: u8) -> Arc<KindTable> {
+        if let Some(table) = self.table(kind) {
+            return table;
+        }
+        let mut tables = self.tables.write().unwrap();
+        let at = kind as usize;
+        if tables.len() <= at {
+            tables.resize_with(at + 1, || None);
+        }
+        tables[at]
+            .get_or_insert_with(|| Arc::new(KindTable::new()))
+            .clone()
+    }
+
+    /// `(kind, table)` for every kind that has a table, in kind order.
+    fn tables_present(&self) -> Vec<(u8, Arc<KindTable>)> {
+        self.tables
+            .read()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .filter_map(|(kind, table)| table.clone().map(|table| (kind as u8, table)))
+            .collect()
     }
 
     pub fn check(&self) -> io::Result<()> {
@@ -788,7 +828,7 @@ impl Region {
             let old = match value {
                 Some(bytes) => {
                     let (unit, _, _) = placed.next().unwrap();
-                    let table = self.tables[key.kind as usize].get_or_init(KindTable::new);
+                    let table = self.table_or_init(key.kind);
                     let old = table.load(slot);
                     table.store(
                         slot,
@@ -846,11 +886,10 @@ impl Region {
     /// The current entries of every kind that has records.
     fn snapshot(&self) -> Tables {
         let mut tables = Vec::new();
-        for (kind, table) in self.tables.iter().enumerate() {
-            let Some(table) = table.get() else { continue };
+        for (kind, table) in self.tables_present() {
             let entries = table.entries();
             if entries.iter().any(|e| e.0 != 0) {
-                tables.push((kind as u8, entries));
+                tables.push((kind, entries));
             }
         }
         tables
@@ -995,7 +1034,7 @@ impl Region {
     /// Records and their bytes, per kind.
     pub fn count(&self) -> (u64, u64) {
         let (mut records, mut bytes) = (0, 0);
-        for table in self.tables.iter().filter_map(|t| t.get()) {
+        for (_, table) in self.tables_present() {
             for slot in 0..SLOTS {
                 let (w0, _) = table.load(slot);
                 if w0 != 0 {
@@ -1020,13 +1059,12 @@ impl Region {
     /// Records ordered by their position, highest first: `(unit, units, kind, slot)`.
     pub fn extents_from_tail(&self) -> Vec<(u32, u32, u8, usize)> {
         let mut out = Vec::new();
-        for (kind, table) in self.tables.iter().enumerate() {
-            let Some(table) = table.get() else { continue };
+        for (kind, table) in self.tables_present() {
             for slot in 0..SLOTS {
                 let (w0, _) = table.load(slot);
                 if w0 != 0 {
                     let (unit, len) = unpack(w0);
-                    out.push((unit, units_for(len as usize, self.shift), kind as u8, slot));
+                    out.push((unit, units_for(len as usize, self.shift), kind, slot));
                 }
             }
         }
