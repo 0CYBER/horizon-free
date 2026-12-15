@@ -1,2 +1,3 @@
 # A target search reads the slots of its species (the grid search is the oracle).
+horizon-client-lib mobs::goals::avoid_entity_targeting_tests::a_species_avoid_search_reads_the_species_slots_without_changing_the_decision lib daily resources
 horizon-client-lib mobs::species_slots::tests::species_search_is_the_grid_search lib daily resources

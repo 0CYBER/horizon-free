@@ -2130,12 +2130,19 @@ impl AvoidEntity {
         let y = m.position.y;
         let seen_when = self.seen_when;
         let mut hit = None;
-        for s in cx.w.nearby(m.position, max, move |s| {
+        // `nearby_species` reads the species' slots (nearest first) when the
+        // loop keeps them; its grid fallback still applies `pred`, which keeps
+        // the species filter. Candidates come nearest first, so the first one
+        // past `max` ends the search before any further line-of-sight test.
+        for s in cx.w.nearby_species(m.position, max, list, move |s| {
             s.id != id
                 && list.contains(&s.species)
                 && seen_when.is_none_or(|f| f(s))
                 && (s.position.y - y).abs() <= 3.0 + max
         }) {
+            if m.distance_sqr(s.position) > max * max {
+                break;
+            }
             if m.sees(cx.w, Who::Mob(s.id)) {
                 hit = Some((s.id, s.position));
                 break;
@@ -3631,6 +3638,79 @@ mod avoid_entity_targeting_tests {
             out = Some((in_range, goal.avoid_target(&mut m, &mut cx).is_some()));
         });
         ran.then_some(out).flatten()
+    }
+
+    /// The species arm reads the species' slots in nearest-first order and
+    /// stops once a candidate is past `max_dist`: a closer non-species mob is
+    /// skipped, the nearest visible wolf is chosen, and a wolf only inside
+    /// the box corner (past max distance) is not chosen.
+    #[test]
+    #[ignore = "daily"]
+    fn a_species_avoid_search_reads_the_species_slots_without_changing_the_decision() {
+        let build = |world: &mut crate::world::World,
+                     registry: &horizon_world::registry::BlockRegistry| {
+            for cx in -1..1 {
+                for cz in -1..1 {
+                    world.chunks.insert(
+                        (cx, cz),
+                        std::sync::Arc::new(crate::chunk::Chunk::empty(cx, cz)),
+                    );
+                }
+            }
+            let stone = registry.default_state("minecraft:stone").unwrap();
+            for x in -12..13 {
+                for z in -12..13 {
+                    world.set(x, 64, z, stone).unwrap();
+                }
+            }
+        };
+        let mut outcomes = None;
+        let ran = with_built_test_world(&[], build, |w, types| {
+            let items = w.items.expect("items");
+            let mut world = w.clone();
+            let kind = |id: &str| Arc::new(types.types[id].clone());
+            let seen = |id: u32, species: &str, at: Vec3| {
+                Mob::new(id, kind(species), at, 0.0).seen(None, items)
+            };
+            let mut m = Mob::new(1, kind("minecraft:rabbit"), Vec3::new(0.5, 65.0, 0.5), 0.0);
+            let mut level = crate::health::TestLevel::new(0);
+            let mut events = Vec::new();
+            let mut goal = AvoidEntity::new(Avoid::Species(vec![Species::Wolf]), 10.0, 1.0, 1.0);
+            let mut run = |goal: &mut AvoidEntity, world: &MobWorld<'_>| {
+                let mut cx = Cx {
+                    w: world,
+                    level: &mut level.level(),
+                    events: &mut events,
+                };
+                (goal.avoid_target(&mut m, &mut cx), goal.found)
+            };
+
+            // A cow is closer than either wolf; the nearest visible wolf wins.
+            let first = vec![
+                seen(2, "minecraft:cow", Vec3::new(0.5, 65.0, 1.5)),
+                seen(3, "minecraft:wolf", Vec3::new(0.5, 65.0, 5.5)),
+                seen(4, "minecraft:wolf", Vec3::new(0.5, 65.0, 9.5)),
+            ];
+            let slots = crate::mobs::species_slots::SpeciesSlots::new(&first);
+            world.others = &first;
+            world.species_slots = Some(&slots);
+            let picked = run(&mut goal, &world);
+
+            // A wolf at the box corner is within the axis range but past the
+            // 10-block Euclidean range: the search stops before testing it.
+            let corner = vec![seen(5, "minecraft:wolf", Vec3::new(8.5, 65.0, 8.5))];
+            let slots = crate::mobs::species_slots::SpeciesSlots::new(&corner);
+            world.others = &corner;
+            world.species_slots = Some(&slots);
+            let too_far = run(&mut goal, &world);
+            outcomes = Some((picked, too_far));
+        });
+        if !ran {
+            return;
+        }
+        let (picked, too_far) = outcomes.unwrap();
+        assert_eq!(picked, (Some(Vec3::new(0.5, 65.0, 5.5)), Some(3)));
+        assert_eq!(too_far, (None, None));
     }
 
     /// `Sensing.hasLineOfSight`: the player is ten blocks away, well inside the
