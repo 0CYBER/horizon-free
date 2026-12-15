@@ -758,6 +758,76 @@ impl Game<'_> {
         patches
     }
 
+    /// Camera basis `(right, up, away)` for camera-facing world text billboards, honoring
+    /// posed rotation, third-person front view, and camera roll.
+    fn name_tag_camera_basis(&self) -> (glam::DVec3, glam::DVec3, glam::Vec3) {
+        // The camera's facing (Camera.rotation()), turned round in third-person
+        // front view, so the text reads the right way from where it is seen.
+        let (view_yaw, view_pitch) = match self.posed_rotation {
+            // The frame's camera, already turned round in front view.
+            Some(rotation) => rotation,
+            None if self.camera_type == mod_api::CameraType::ThirdPersonFront => {
+                (self.yaw + 180.0, -self.pitch)
+            }
+            None => (self.yaw, self.pitch),
+        };
+        let forward = glam::DVec3::from_array(view_vector(view_yaw, view_pitch));
+        let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
+        let up = right.cross(forward).normalize_or_zero();
+        // A mod's roll (`native_camera_roll`) turns the camera's right and up about its forward,
+        // as `Camera.setRotation`'s roll turns `Camera.rotation()`.
+        let (right, up) = if self.posed_roll == 0.0 {
+            (right, up)
+        } else {
+            // In f32, as the view's `view_roll` and the billboards' `rolled_camera` turn.
+            let (sin, cos) = self.posed_roll.to_radians().sin_cos();
+            let (sin, cos) = (f64::from(sin), f64::from(cos));
+            (right * cos - up * sin, right * sin + up * cos)
+        };
+        let away = forward.as_vec3() * 0.002;
+        (right, up, away)
+    }
+
+    /// Project pre-laid-out 2D name-tag HUD vertices (6 per quad) into camera-facing 3D world
+    /// quads, using the same basis and text shader layer as [`Self::name_tag_quads`].
+    pub(super) fn project_name_tag_quads(
+        &self,
+        o: glam::DVec3,
+        lift: f64,
+        unit: f32,
+        vertices: &[HudVertex],
+        behind: usize,
+        out: &mut Vec<Vertex>,
+    ) {
+        let text_layer = if self.gui.atlas.text_shaders.has_normal() {
+            horizon_client::gfx::WORLD_TEXT_OVERLAY
+        } else {
+            0
+        };
+        let (right, up, away) = self.name_tag_camera_basis();
+        let origin = (o + glam::DVec3::new(0.0, lift, 0.0)).as_vec3();
+        let (r, u) = (right.as_vec3() * unit, up.as_vec3() * unit);
+        // Text space: x right, y down (scale 0.025, -0.025).
+        let at = |x: f32, y: f32| origin + r * x - u * y;
+        let quads = vertices.as_chunks::<6>().0;
+        out.reserve(quads.len() * 4);
+        for (i, quad) in quads.iter().enumerate() {
+            let shift = if i * 6 < behind {
+                away
+            } else {
+                glam::Vec3::ZERO
+            };
+            // The corners from the bottom left, as the world draws quads.
+            for v in [quad[5], quad[2], quad[1], quad[0]] {
+                out.push(v.world_text_vertex(
+                    (at(v.pos[0], v.pos[1]) + shift).to_array(),
+                    text_layer,
+                    0,
+                ));
+            }
+        }
+    }
+
     /// [`Self::name_tag_quads`], with Horizon's marks on the last line (the name): the Horizon
     /// player's mark before the text, a name tag style's badge after it and its line under the
     /// background.
@@ -784,30 +854,7 @@ impl Game<'_> {
         };
         // Options.getBackgroundOpacity(0.25) black, as ARGB.color.
         const BACKGROUND: u32 = 0x3F00_0000;
-        // The camera's facing (Camera.rotation()), turned round in third-person
-        // front view, so the text reads the right way from where it is seen.
-        let (view_yaw, view_pitch) = match self.posed_rotation {
-            // The frame's camera, already turned round in front view.
-            Some(rotation) => rotation,
-            None if self.camera_type == mod_api::CameraType::ThirdPersonFront => {
-                (self.yaw + 180.0, -self.pitch)
-            }
-            None => (self.yaw, self.pitch),
-        };
-        let forward = glam::DVec3::from_array(view_vector(view_yaw, view_pitch));
-        let right = forward.cross(glam::DVec3::Y).normalize_or_zero();
-        let up = right.cross(forward).normalize_or_zero();
-        // A mod's roll (`native_camera_roll`) turns the camera's right and up about its forward,
-        // as `Camera.setRotation`'s roll turns `Camera.rotation()`.
-        let (right, up) = if self.posed_roll == 0.0 {
-            (right, up)
-        } else {
-            // In f32, as the view's `view_roll` and the billboards' `rolled_camera` turn.
-            let (sin, cos) = self.posed_roll.to_radians().sin_cos();
-            let (sin, cos) = (f64::from(sin), f64::from(cos));
-            (right * cos - up * sin, right * sin + up * cos)
-        };
-        let away = forward.as_vec3() * 0.002;
+        let (right, up, away) = self.name_tag_camera_basis();
         batch.patches.clear();
         let last = lines.len().saturating_sub(1);
         for (n, (text, lift)) in lines.iter().enumerate() {

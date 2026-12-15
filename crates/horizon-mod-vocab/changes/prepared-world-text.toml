@@ -1,0 +1,19 @@
+ids = [
+    "type:PreparedWorldTextBounds",
+    "type:PreparedWorldTextError",
+    "type:PreparedWorldTextRef",
+    "type:WorldTextPlacement",
+    "handle:PreparedWorldTextBounds::new",
+    "handle:PreparedWorldTextRef::bounds",
+    "handle:PreparedWorldTextRef::destroy",
+    "handle:WorldText::placement",
+    "handle:WorldTextPlacement::new",
+    "handle:WorldTextPlacement::scale",
+    "handle:WorldTextPlacement::scale_with_distance",
+    "method:prelude::ClientRenderClientHost::prepare_world_text",
+    "method:prelude::ClientRenderClientHost::prepared_world_text_bounds",
+    "method:prelude::ClientRenderClientHost::destroy_prepared_world_text",
+    "method:WorldDrawContext::prepared_text",
+]
+why = "Add retained prepared world text handles (PreparedWorldTextRef) so mods redrawing the same world text line each frame can lay it out once via ClientHost::prepare_world_text, query its font-pixel bounds via PreparedWorldTextRef::bounds, and draw it repeatedly via WorldDrawContext::prepared_text with per-draw WorldTextPlacement without repeating font layout, bidi shaping, or glyph lookup."
+migrate = "Additive only; existing WorldDrawContext::text callers are unchanged."

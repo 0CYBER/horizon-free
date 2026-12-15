@@ -140,6 +140,142 @@ impl WorldText {
         self.background = true;
         self
     }
+    /// Extract the per-draw placement fields for drawing a [`PreparedWorldTextRef`].
+    pub fn placement(&self) -> WorldTextPlacement {
+        WorldTextPlacement {
+            at: self.at,
+            scale: self.scale,
+            scale_with_distance: self.scale_with_distance,
+            depth: self.depth,
+        }
+    }
+}
+
+/// Where and how to draw a [`PreparedWorldTextRef`] in a world view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct WorldTextPlacement {
+    /// The text's centre in blocks, before camera subtraction.
+    pub at: [f64; 3],
+    /// A name tag's size times this, above zero.
+    pub scale: f32,
+    /// Grows with the distance from the camera, keeping the size on screen it has 8 blocks away.
+    pub scale_with_distance: bool,
+    /// Occlusion behavior.
+    pub depth: WorldDepth,
+}
+impl WorldTextPlacement {
+    /// Placement at name tag size (`scale = 1.0`, fixed world size).
+    pub fn new(at: [f64; 3], depth: WorldDepth) -> Self {
+        Self {
+            at,
+            scale: 1.0,
+            scale_with_distance: false,
+            depth,
+        }
+    }
+    /// A name tag's size times `scale`.
+    pub fn scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+    /// Keep its size on screen as it moves away ([`Self::scale_with_distance`]).
+    pub fn scale_with_distance(mut self) -> Self {
+        self.scale_with_distance = true;
+        self
+    }
+}
+
+/// Laid-out dimensions and quad count of a [`PreparedWorldTextRef`] in font pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct PreparedWorldTextBounds {
+    /// Total advance width of the line in font pixels.
+    pub width: f32,
+    /// Line height in font pixels.
+    pub height: f32,
+    /// Minimum `[x, y]` corner of the laid-out quads in font pixels, relative to the line's anchor.
+    pub min: [f32; 2],
+    /// Maximum `[x, y]` corner of the laid-out quads in font pixels, relative to the line's anchor.
+    pub max: [f32; 2],
+    /// Number of world quads emitted per draw (glyph quads plus the background quad when enabled).
+    pub quads: u32,
+}
+impl PreparedWorldTextBounds {
+    /// Describe laid-out dimensions and quad count.
+    pub fn new(width: f32, height: f32, min: [f32; 2], max: [f32; 2], quads: u32) -> Self {
+        Self {
+            width,
+            height,
+            min,
+            max,
+            quads,
+        }
+    }
+}
+
+/// Why a prepared world text operation was refused. Errors leave storage and view unchanged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum PreparedWorldTextError {
+    /// The handle belongs to another mod, was destroyed, its owner was disabled,
+    /// or resources, fonts, or language reloaded since it was prepared.
+    /// Re-enabling or slot reuse cannot revive it.
+    Stale,
+    /// The calling mod's prepared world text capacity would be exceeded.
+    CapacityExceeded,
+    /// Submitting the prepared text to the view was refused.
+    Draw(DrawError),
+}
+impl From<DrawError> for PreparedWorldTextError {
+    fn from(error: DrawError) -> Self {
+        Self::Draw(error)
+    }
+}
+
+/// A retained, laid-out line of world text owned by the calling mod.
+///
+/// Created with [`crate::ClientHost::prepare_world_text`] and drawn repeatedly through
+/// [`crate::WorldDrawContext::prepared_text`] without re-running font layout, bidi shaping,
+/// or glyph lookup on each frame. Valid until [`destroy`](Self::destroy), owner mod disable,
+/// world close, or a resource, font, or language change invalidates the cached atlas state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+// exhaustive: only the engine creates handles
+pub struct PreparedWorldTextRef(pub(crate) u64, pub(crate) u32);
+
+impl PreparedWorldTextRef {
+    pub(crate) fn from_parts(generation: u64, slot: u32) -> Result<Self, &'static str> {
+        if generation == 0 {
+            return Err("unpublished prepared world text generation");
+        }
+        Ok(Self(generation, slot))
+    }
+    /// Query the laid-out font-pixel bounds and quad count of this prepared line.
+    pub fn bounds(
+        self,
+        host: &dyn crate::ClientHost,
+    ) -> Result<PreparedWorldTextBounds, PreparedWorldTextError> {
+        host.prepared_world_text_bounds(self)
+    }
+    /// Retire this handle and release its cached glyph quads immediately.
+    /// Already submitted quads remain in the current view. Later operations, including another
+    /// destroy, return [`PreparedWorldTextError::Stale`]; a new line cannot revive this handle.
+    pub fn destroy(self, host: &dyn crate::ClientHost) -> Result<(), PreparedWorldTextError> {
+        host.destroy_prepared_world_text(self)
+    }
+}
+
+impl crate::__private::game::Fields for PreparedWorldTextRef {
+    type Fields<'a> = crate::__private::game::ModelRefFields;
+    fn fields(&self) -> Self::Fields<'_> {
+        crate::__private::game::ModelRefFields {
+            generation: self.0,
+            slot: self.1,
+        }
+    }
 }
 
 /// Why a whole geometry batch was refused; nothing from that batch was appended.

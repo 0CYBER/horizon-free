@@ -743,6 +743,19 @@ pub trait WorldDrawContext {
     fn text(&mut self, text: &WorldText) -> Result<(), DrawError> {
         unimplemented!("WorldDrawContext::world_draw_text")
     }
+    /// Submit a retained, pre-laid-out line of text ([`PreparedWorldTextRef`]) atomically at
+    /// `placement`, facing the camera as [`text`](Self::text) does without re-running font
+    /// layout, bidi shaping, or glyph lookup. Its glyph and background quads count against the
+    /// same per-view capacity as [`quads`](Self::quads). Retired, foreign, or
+    /// resource-invalidated handles return [`PreparedWorldTextError::Stale`].
+    fn prepared_text(
+        &mut self,
+        text: PreparedWorldTextRef,
+        placement: &WorldTextPlacement,
+    ) -> Result<(), PreparedWorldTextError> {
+        let _ = (text, placement);
+        unimplemented!("WorldDrawContext::prepared_text")
+    }
     /// Submit world quads drawn by the mod pipeline `pipeline`, atomically: its shader gets each
     /// quad's texture coordinate and colour, and its blend and depth modes apply. The quads
     /// count against the same per-view capacity as [`quads`](Self::quads), and within a stage

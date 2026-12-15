@@ -1,0 +1,2 @@
+# Uses the prepared game resources and real font atlas for byte-for-byte mesh comparisons.
+horizon-client game::native_prepared_world_text::tests::prepared_world_text_matches_immediate_quads_bounds_and_invalidation lib daily resources

@@ -306,7 +306,9 @@ impl DrawContext for GameDrawContext<'_, '_> {
     }
     fn widget_text_field(&mut self, field: &TextFieldView) -> TextFieldLayout {
         let rect = self.translated_rect(field.rect);
-        let inside_clip = self.clips.contains([self.game.cursor.0, self.game.cursor.1]);
+        let inside_clip = self
+            .clips
+            .contains([self.game.cursor.0, self.game.cursor.1]);
         self.game
             .native_widget_text_field(&mut *self.surface, field, rect, inside_clip)
     }
@@ -566,6 +568,14 @@ impl WorldDrawContext for GameWorldDrawContext<'_, '_> {
     }
     fn text(&mut self, text: &WorldText) -> Result<(), DrawError> {
         self.game.native_world_draw_text(&mut *self.surface, text)
+    }
+    fn prepared_text(
+        &mut self,
+        text: PreparedWorldTextRef,
+        placement: &WorldTextPlacement,
+    ) -> Result<(), PreparedWorldTextError> {
+        self.game
+            .native_world_draw_prepared_text(&mut *self.surface, text, placement)
     }
     fn pipeline_quads(
         &mut self,
