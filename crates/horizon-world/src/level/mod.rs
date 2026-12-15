@@ -166,6 +166,8 @@ mod update;
 mod weather;
 
 #[cfg(test)]
+mod client_write_tests;
+#[cfg(test)]
 #[path = "tests/connections.rs"]
 mod connection_tests;
 #[cfg(test)]

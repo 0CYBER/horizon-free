@@ -1,0 +1,3 @@
+horizon-world level::client_write_tests::replacement_keeps_client_shapes_but_only_notifies_on_the_server lib daily resources
+horizon-world level::client_write_tests::repeater_keeps_the_server_lock_but_still_checks_support lib daily resources
+horizon-world level::client_write_tests::wet_scaffolding_only_schedules_water_on_the_client lib daily resources

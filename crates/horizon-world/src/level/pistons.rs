@@ -210,7 +210,12 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             } else {
                 self.update_from_neighbour_shapes(piston.moved_state, pos)
             };
-            self.land_carried(pos, piston.moved_state, !b.is_air(new), true);
+            self.land_carried(
+                pos,
+                piston.moved_state,
+                !b.is_air(new),
+                !self.level.is_client_side(),
+            );
             self.set_block_and_update(pos, new);
             let block = b.block(new);
             let orientation = self.initial_orientation(Some(piston.movement_direction()), None);

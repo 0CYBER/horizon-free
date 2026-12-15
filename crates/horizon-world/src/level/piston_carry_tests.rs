@@ -25,6 +25,9 @@ struct CarryLevel {
 }
 impl BlockEntityNeighbors for CarryLevel {}
 impl LevelAccess for CarryLevel {
+    fn is_client_side(&self) -> bool {
+        self.inner.client_side
+    }
     fn block_state(&self, pos: BlockPos) -> BlockStateId {
         self.inner.block_state(pos)
     }
@@ -243,26 +246,33 @@ fn a_refusal_holds_a_block_at_its_position_only() {
 #[test]
 #[ignore = "daily"]
 fn replacing_the_moving_block_drops_its_block_entitys_contents_once() {
-    let mut w = carry_world!(|_| Some(true));
-    sticky_piston_and_block(&mut w);
-    w.set(POWER, w.id("redstone_block", &[]));
-    for _ in 0..4 {
-        if w.progress(PUSHED) == Some(0.5) {
-            break;
+    for client in [false, true] {
+        let mut w = carry_world!(|_| Some(true));
+        sticky_piston_and_block(&mut w);
+        w.set(POWER, w.id("redstone_block", &[]));
+        for _ in 0..4 {
+            if w.progress(PUSHED) == Some(0.5) {
+                break;
+            }
+            w.full_tick();
         }
-        w.full_tick();
-    }
-    assert_eq!(w.progress(PUSHED), Some(0.5));
-    assert_eq!(w.level.carried.get(&PUSHED), Some(&CONTENTS));
+        assert_eq!(w.progress(PUSHED), Some(0.5));
+        assert_eq!(w.level.carried.get(&PUSHED), Some(&CONTENTS));
 
-    // `/setblock` over the moving block.
-    w.set(PUSHED, w.id("stone", &[]));
-    for _ in 0..4 {
-        w.full_tick();
+        // `/setblock` over the moving block, or the client receiving that replacement.
+        w.level.inner.client_side = client;
+        w.set(PUSHED, w.id("stone", &[]));
+        if client {
+            assert!(w.level.dropped.is_empty());
+        } else {
+            for _ in 0..4 {
+                w.full_tick();
+            }
+            assert_eq!(w.level.dropped, [(PUSHED, 3)]);
+        }
+        assert!(w.level.entities.is_empty());
+        assert!(w.level.carried.is_empty());
     }
-    assert_eq!(w.level.dropped, [(PUSHED, 3)]);
-    assert!(w.level.entities.is_empty());
-    assert!(w.level.carried.is_empty());
 }
 
 #[test]

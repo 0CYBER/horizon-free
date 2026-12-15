@@ -86,8 +86,7 @@ struct Sim { b: Blocks, level: GameLevel }
 impl Sim {
     fn keeps_block_entity(&self, _n: BlockStateId, _o: BlockStateId) -> bool { false }
     fn removes(&self, block_changed: bool, old: BlockStateId, state: BlockStateId, pos: BlockPos) -> bool {
-        block_changed
-            REMOVAL
+        REMOVAL
     }
     fn pushable_tail(&self, state: BlockStateId, pos: BlockPos) -> bool {
         let b = &self.b;
@@ -174,7 +173,7 @@ class ModBlockEntityAnyTemplateTests(unittest.TestCase):
         draw = (next(CLIENT.glob('game/*/native_block_entity_draw.rs'))).read_text(encoding="utf-8")
         update = (LEVEL / "update.rs").read_text(encoding="utf-8")
         pistons = (LEVEL / "pistons.rs").read_text(encoding="utf-8")
-        removal = between(update, "} else if block_changed\n", "        {\n            // BlockEntity.preRemoveSideEffects")
+        removal = between(method(update, "chunk_set_block_state"), "} else if ", "{")
         tail = between(pistons, "        } else if b.table.bool(state, b.props.extended) {\n            return false;\n        }\n", "    }\n    /// `IBlockExtension.isSlimeBlock`")
         fixture = (FIXTURE.replace("HAS_MOD", method(game, "has_mod_block_entity"))
                    .replace("HAS_NATIVE", method(game, "has_native_block_entity"))
