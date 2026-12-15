@@ -3115,7 +3115,7 @@ impl OptionsUi {
                 // Horizon's macOS-only Shift-scroll fix (MC-266429), after
                 // vanilla's rows and off by default. A whole row: the caption
                 // is long in every language.
-                if cfg!(target_os = "macos") {
+                if horizon_extras() && cfg!(target_os = "macos") {
                     rows.push(Row::Big(Opt::MacosShiftHotbarScrollFix));
                 }
                 // Horizon's controller page, after vanilla's rows.
@@ -5265,7 +5265,7 @@ mod tests {
         let mut expected = vanilla_control_options();
         // Horizon's macOS-only Shift-scroll fix (MC-266429) follows vanilla's
         // rows on macOS, off by default.
-        if cfg!(target_os = "macos") {
+        if horizon_extras() && cfg!(target_os = "macos") {
             expected.push(Opt::MacosShiftHotbarScrollFix);
         }
         assert_eq!(options, expected);

@@ -182,7 +182,7 @@ pub struct Extras {
     /// Fix reversed hotbar scrolling with Shift held on macOS (MC-266429,
     /// `macosShiftHotbarScrollFix`, Options, Controls): macOS turns a Shift
     /// wheel scroll horizontal and vanilla negates that axis, so the hotbar
-    /// runs backwards (`mouse::hotbar_wheel`). Off by default, the scroll is
+    /// runs backwards (`macos_shift_hotbar_scroll::adjusted_wheel`). Off by default, the scroll is
     /// vanilla's.
     pub macos_shift_hotbar_scroll_fix: bool,
     /// The PvP & HUD page's options (`pvp`).
