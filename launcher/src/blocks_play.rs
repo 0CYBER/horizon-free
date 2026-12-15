@@ -638,6 +638,7 @@ impl Launcher {
         let mut actions = div().flex().flex_wrap().gap(px(8.)).mt(px(8.));
         if let Some(report) = crash.report.clone() {
             let open = report.clone();
+            let home = crash.home;
             actions = actions
                 .child(
                     button("crash-open", "Open report", Kind::Secondary, &t)
@@ -659,12 +660,9 @@ impl Launcher {
                     .on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
                             if let Ok(text) = std::fs::read_to_string(&report) {
-                                copy_to_clipboard(
-                                    cx,
-                                    gpui::ClipboardItem::new_string(
-                                        crate::telemetry::scrub_crash_report(&text),
-                                    ),
-                                );
+                                let text =
+                                    crate::telemetry::scrub_crash_report_for_home(&text, &home);
+                                copy_to_clipboard(cx, gpui::ClipboardItem::new_string(text));
                                 if let Some(c) = &mut this.crash {
                                     c.copied = true;
                                 }

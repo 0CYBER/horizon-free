@@ -209,6 +209,8 @@ enum SelfUpdate {
 /// The last game the launcher started ended badly: what it left behind.
 #[derive(Clone)]
 struct Crash {
+    /// The game folder of the run that produced this crash.
+    home: std::path::PathBuf,
     /// The crash report the run wrote, if it wrote one.
     report: Option<std::path::PathBuf>,
     /// One line on what went wrong: the report's error, else how the process ended.
