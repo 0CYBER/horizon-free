@@ -77,8 +77,8 @@ space the pack's colours are in, and `frame.luminance` holds that space's lumina
 `fog = "engine"` (the default): Horizon mixes vanilla's fog over what the material and entity stages return. With
 `fog = "pack"` the pack fogs what its stages draw: Horizon skips its fog there, and scales the enchantment glint it
 adds after `entity` by `1 - vanilla_fog(position)`, as vanilla's fog over it would. What Horizon draws itself keeps
-vanilla's fog: items, particles, clouds, the sun and moon, the hand, block outlines, beams, the water mirror's terrain,
-and the fade of newly loaded terrain toward `frame.fog_color`. The sky, weather and post stages get no fog from Horizon
+vanilla's fog: clouds, the sun and moon, block outlines, beams, the water mirror's terrain, the fade of newly loaded
+terrain toward `frame.fog_color`, and, without an `[entity]` stage, items, particles and the hand. The sky, weather and post stages get no fog from Horizon
 either way. Every pack has `frame.fog_environment` and `frame.fog_render` (below) in every stage; a pack with the key
 also has, in every stage:
 
@@ -689,7 +689,7 @@ other stage does. `horizon-shader check` takes it; **the game doesn't draw it ye
   - `MOTION_NO_HISTORY` (3): every pixel on the first frame and after a gap (`frame.delta_time` 0), and a point last
     frame's camera had behind it. `delta` is 0.
 - The vectors come from the unjittered projections, so they line up with `scene_depth`.
-- Not covered: the first-person hand (drawn after the pack's tone map), translucent surfaces that write no depth
+- Not covered: the first-person hand (no vectors of its own), translucent surfaces that write no depth
   (translucent items, most particles, weather), and terrain moved by a `[vertex]` stage, whose last place Horizon
   doesn't know.
 
@@ -744,7 +744,7 @@ One point of the surface of an entity, a block entity, an item or a particle, fo
 | `position` | `vec3<f32>` | The point, camera-relative, in blocks. |
 | `full_light` | `bool` | The surface's light is full, block and sky light both 15 as the vertices carry them (before dynamic light): so are the layers vanilla draws at full brightness (spider and enderman eyes, the warden's glow), and any surface standing in full block and sky light (a blaze in daylight). There `lightmap` is full light; `shade` stays vanilla's, which shades the warden's glow and not the eyes. Ender chests and other block entities have no terrain `emission`. |
 | `normal` | `vec3<f32>` | The surface's geometric normal, a unit vector in world axes, facing the camera, from the position's screen derivatives (as `MaterialInput.normal`, without its snap to the axes). |
-| `kind` | `u32` | What is drawn: 0 an entity (mobs, players, armour, vehicles), 1 a block entity (chests, banners, bells, shulker boxes), 2 a dropped or framed item, 3 reserved for the first-person hand, 4 a particle. |
+| `kind` | `u32` | What is drawn: 0 an entity (mobs, players, armour, vehicles), 1 a block entity (chests, banners, bells, shulker boxes), 2 a dropped or framed item, 3 the first-person hand and what it holds, 4 a particle. |
 | `colored_light` | `vec3<f32>` | As `MaterialInput.colored_light`: the frame's coloured lights at this point, 0..1; 0 where none reaches. |
 | `translucent` | `bool` | Drawn with blending. |
 | `light` | `vec2<f32>` | Block and sky light, 0..1. |
@@ -760,16 +760,22 @@ texture and the layer's opacity, or under `"pack"` on the returned alpha), then 
 then fog (the pack's own under `[frame] fog = "pack"`). A pack without `[entity]` is drawn as before, and sees
 none of this stage's names; the rule for new names holds for the stage as for the others.
 
-**What the game draws through the stage so far: entities, block entities, items and particles** (`kind` 0, 1,
-2 and 4): dropped items and those in item frames and item displays, particles, and translucent ones (stained glass,
-ice, a slime block; spell and cloud particles) blended as Horizon blends them (Improved Transparency doesn't run
-under a Horizon pack). Under `[entity] surface = true` the translucent ones write the colour alone, not the surface.
-Until a later release brings them in, Horizon lights the rest itself, exactly as without the stage: what a block
-shows of an item (a campfire's food, a shelf's items), what flies as its item (a snowball, a potion, a fireball, an
-eye of ender), firework rockets, the fire on a burning entity, a guardian's beam, a lead's rope, name tags and text,
-and the first-person hand. Some draws stay Horizon's for good: beacon beams, the beams of
-End crystals, End portals and gateways, breaking cracks, energy swirls, lightning and other additive glows (a
-resource pack's glowing particles, the dragon's death rays).
+**What the game draws through the stage so far: entities, block entities, items, the hand and particles**
+(`kind` 0 to 4): dropped items and those in item frames and item displays, the first-person hand and what it holds
+(`kind` 3), particles, and translucent ones (stained glass, ice, a slime block; spell and cloud particles) blended as
+Horizon blends them (Improved Transparency doesn't run under a Horizon pack). Under `[entity] surface = true` the
+translucent ones and the hand write the colour alone, not the surface. Until a later release brings them in, Horizon
+lights the rest itself, exactly as without the stage: what a block shows of an item (a campfire's food, a shelf's
+items), what flies as its item (a snowball, a potion, a fireball, an eye of ender), firework rockets, the fire on a
+burning entity, a guardian's beam, a lead's rope, name tags and text. Some draws stay Horizon's for good: beacon
+beams, the beams of End crystals, End portals and gateways, breaking cracks, energy swirls, lightning and other
+additive glows (a resource pack's glowing particles, the dragon's death rays).
+
+The first-person hand is drawn where Horizon draws it, over the finished frame after the post stages, with its own
+projection and a depth of its own: `scene_depth` and the post stages don't see it, and temporal passes and upscaling
+leave it alone. What it holds has its item's `entity_material`, the arm 0. Where that frame isn't in the world's
+format and gamma (`[frame] blend = "linear"`), and with HDR output or frame generation, Horizon lights the hand
+itself, as without the stage.
 
 An item an entity holds or wears as its model (a sword in a hand, a block on a head) reaches the stage with the
 entity, unless its texture has see-through pixels (stained glass, ice, a slime block): that one is drawn with the

@@ -224,6 +224,8 @@ pub(super) struct EntityBatch {
     pub(super) particle_room: [(u32, u32); 2],
     /// The last `update`'s `oit`.
     oit: bool,
+    /// Where the last `update` put the first-person hand's vertices in `combined`.
+    hand: std::ops::Range<usize>,
 }
 
 impl EntityBatch {
@@ -427,6 +429,7 @@ impl EntityBatch {
                 }
             }
         }
+        self.hand = self.combined.len()..self.combined.len() + hand.len();
         self.combined.extend_from_slice(hand);
         self.combined.extend_from_slice(see_through);
         let oit_first: usize = counts[..9].iter().sum();
@@ -436,6 +439,28 @@ impl EntityBatch {
         self.oit = oit;
         self.tag_kinds(&counts);
         counts.map(|count| count as u32)
+    }
+
+    /// After `update`: the hand's quads take its kind, for the entity stage that lights them, and
+    /// the `[[entity_materials]]` ids of `marks` (first vertex in the hand, id; rising): each
+    /// up to the next.
+    pub(super) fn stage_hand(&mut self, marks: &[(u32, u32)]) {
+        let bits = super::native_entity::kind_bits(super::native_entity::EntityKind::Hand);
+        for vertex in &mut self.combined[self.hand.clone()] {
+            vertex.layer |= bits;
+        }
+        if marks.iter().all(|&(_, id)| id == 0) {
+            return;
+        }
+        let quads = self.combined.len() / 4;
+        self.quad_ids.resize(self.quad_ids.len().max(quads), 0);
+        let ends = marks.iter().skip(1).map(|&(at, _)| at as usize);
+        for (&(at, id), end) in marks.iter().zip(ends.chain([self.hand.len()])) {
+            let (start, end) = (self.hand.start + at as usize, self.hand.start + end);
+            if let Some(ids) = self.quad_ids.get_mut(start / 4..end.min(self.hand.end) / 4) {
+                ids.fill(id);
+            }
+        }
     }
 
     /// Writes `quads`' vertices into the room the last `update` left for the GPU
@@ -651,6 +676,27 @@ fn ordinary_vertices_before(vertices: &[Vertex], cut: u32, oit: bool) -> u32 {
 mod tests {
     use super::*;
     use std::{hint::black_box, time::Instant};
+
+    /// The staged hand's quads take the hand's kind, and each held item's id up to the next
+    /// mark (the arm after it 0), beside quads of the batch before it that have none.
+    #[test]
+    fn the_hand_takes_its_items_ids() {
+        use bytemuck::Zeroable;
+        let mut batch = EntityBatch {
+            combined: vec![Vertex::zeroed(); 4 * 5],
+            hand: 4..20,
+            ..Default::default()
+        };
+        batch.stage_hand(&[(0, 0), (4, 7), (12, 0)]);
+        assert_eq!(batch.quad_ids, [0, 0, 7, 7, 0]);
+        let kind = super::super::native_entity::KIND_SHIFT;
+        assert!(batch.combined[4..].iter().all(|v| v.layer >> kind == 4));
+        assert!(batch.combined[..4].iter().all(|v| v.layer == 0));
+        // An arm alone leaves the ids as they were.
+        batch.quad_ids.clear();
+        batch.stage_hand(&[(0, 0)]);
+        assert!(batch.quad_ids.is_empty());
+    }
 
     #[test]
     fn ordinary_cuts_skip_shadows_and_text() {

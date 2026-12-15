@@ -61,6 +61,7 @@ impl Game<'_> {
         *out = draw.into_vertices();
         if out.len() > start {
             runs.push((start as u32, 0));
+            self.mark_hand_material(start, None);
         }
         canceled
     }

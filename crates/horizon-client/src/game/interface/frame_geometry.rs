@@ -200,6 +200,21 @@ impl Game<'_> {
         };
         horizon_client::mobs::render_model(arm, m, &pose, [r.u0, r.v0, r.u1, r.v1], light, 0, out);
     }
+    /// The hand's vertices from `start` on are item `name` (an arm or a mod's drawing with
+    /// `None`) for the `[entity]` stage, up to the next mark: its `[[entity_materials]]` id, or 0.
+    pub(in crate::game) fn mark_hand_material(&self, start: usize, name: Option<&str>) {
+        let Some(r) = self.renderer.as_ref().filter(|r| r.draws_entity_stage()) else {
+            return;
+        };
+        let id = name.map_or(0, |name| {
+            r.native_entity_material(name, horizon_client::gfx::native_entity::EntityKind::Item)
+        });
+        self.native_shaders
+            .hand_materials
+            .borrow_mut()
+            .push((start as u32, id));
+    }
+
     /// FirstPersonHandsAndItemsRenderer: the right arm or the held items of
     /// both hands in view space, converted to camera-relative world space,
     /// and where the arm and each item start, with the `currentRenderedItemId`
@@ -207,6 +222,7 @@ impl Game<'_> {
     pub(super) fn hand_geometry(&mut self, alpha: f64) -> (Vec<Vertex>, Vec<(u32, i32)>) {
         let mut out = Vec::new();
         let mut runs = Vec::new();
+        self.native_shaders.hand_materials.borrow_mut().clear();
         // F1 hides both; a native HUD mode may keep the hands visible. The
         // replay player's hands remain visible in first person; freecam has
         // no player-view hand.
@@ -341,6 +357,7 @@ impl Game<'_> {
                 let m = to_world
                     * horizon_client::first_person::player_arm_pose(left, inverse_height, attack);
                 runs.push((out.len() as u32, 0));
+                self.mark_hand_material(out.len(), None);
                 self.first_person_arm(left, m, packed, a, &mut out);
                 continue;
             };
@@ -352,12 +369,14 @@ impl Game<'_> {
                 // the map, unless the player is invisible.
                 if !self.own_invisible() {
                     runs.push((out.len() as u32, 0));
+                    self.mark_hand_material(out.len(), None);
                     for (arm, pose) in map_arm_poses(hold, left, self.pitch, inverse_height, attack)
                     {
                         self.first_person_arm(arm, to_world * pose, packed, a, &mut out);
                     }
                 }
                 runs.push((out.len() as u32, item_id));
+                self.mark_hand_material(out.len(), Some(&stack.item));
                 match hold {
                     MapHold::TwoHanded => self.two_handed_map_geometry(
                         to_world,
@@ -482,6 +501,7 @@ impl Game<'_> {
                 m = to_world * legacy;
             }
             runs.push((out.len() as u32, item_id));
+            self.mark_hand_material(out.len(), Some(&stack.item));
             let light = self.world.light(
                 eye[0].floor() as i32,
                 eye[1].floor() as i32,

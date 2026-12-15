@@ -261,6 +261,8 @@ impl Game<'_> {
         // PvP & HUD's totem animation size (100% is vanilla's), about the item's centre.
         let size = self.pvp_totem_scale();
         let pose = pose * glam::Mat4::from_scale(glam::Vec3::splat(size));
+        // It follows the held items in the hand: without its own mark it takes the last one's id.
+        self.mark_hand_material(out.len(), Some(&stack.item));
         self.submit_item_lit(&state, to_world * pose, vertex_light(0xFF), lights, out);
     }
 }

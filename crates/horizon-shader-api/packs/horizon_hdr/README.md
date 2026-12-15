@@ -35,6 +35,8 @@ differ in SDR.
 
 - **The sun's disc, the moon, stars, lightning, additive particles and beams** reach no stage. Under a pack Horizon
   draws them at paper white.
+- **The first-person hand and what it holds** are drawn over the finished frame. With HDR output on Horizon lights
+  them itself, so a glowing item in the hand isn't lifted.
 - **Light sources in fog, and in a section that is fading in.** Horizon fades a section toward the fog colour, then
   lifts the faded colour by a mark that only fog lowers. A stage lifts first; Horizon then fades and fogs its lifted
   light. On a fully visible surface outside fog there is no difference; in coloured fog that starts at the camera

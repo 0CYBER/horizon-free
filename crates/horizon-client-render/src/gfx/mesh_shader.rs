@@ -5262,6 +5262,7 @@ mod tests {
             sprite_views: &sprite_views,
             format: color_format,
             linear: false,
+            overlay: color_format,
             msaa: false,
             sprite_tags: &[],
             sprite_materials: &[],

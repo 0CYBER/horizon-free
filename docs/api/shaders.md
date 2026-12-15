@@ -216,9 +216,8 @@ keeps drawing. What a pack works with:
 - **`[entity]`**, `fn entity(input: EntityInput) -> Surface`: the lit colour of what is no block terrain (entities,
   block entities, dropped and framed items, particles; `input.kind` says which), from its texture, tint, vanilla's
   shade and hurt flash, its light and a normal, with the material stage's shadow maps and coloured lights. It returns
-  the material stage's `Surface`, so a pack lights both with one function. The game draws entities, block
-  entities, items and particles through it so far (`kind` 0, 1, 2 and 4); the first-person hand keeps
-  Horizon's lighting until a later release, and the reference lists what stays Horizon's.
+  the material stage's `Surface`, so a pack lights both with one function. The game draws every
+  `kind` through it (0 to 4), the hand under `blend = "gamma"`; the reference lists what stays Horizon's.
 - **`[frame] primaries`**: `"bt709"` (the default) or `"bt2020"`, the primaries of every colour a stage reads or
   returns. BT.2020 holds colours outside sRGB, which HDR displays show. It needs `blend = "linear"`. `Frame` says
   which in `primaries`, with that space's luminance weights in `luminance`, after `black_level`. `"bt2020"` passes
@@ -254,7 +253,7 @@ file = "tonemap.wgsl"
 file = "material.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the material cuts its own holes
 
-[entity]                   # optional: the colour of entities, block entities, items and particles (the first-person hand later)
+[entity]                   # optional: the colour of entities, block entities, items and particles
 file = "entity.wgsl"
 coverage = "engine"        # optional: engine (default) or pack, when the stage cuts or fades entities itself
 surface = true             # optional, default false: the stage gets `set_surface`, and `surface_at` reads entities too
@@ -316,10 +315,8 @@ when 0.2 went on by default ([hdr-linear-light.md](../design/hdr-linear-light.md
 
 ## Not there yet
 
-An overlay showing what each pass draws (F3 already shows what each costs), and items and particles drawn through a
-pack: shader API 0.2's `[entity]` stage has their kinds, and the game draws entities and block entities through it,
-but still lights dropped and framed items and particles itself. Block entities kept on the GPU (chests, banners) cast
-no shadow into a pack's shadow map yet, and the first-person hand has no stage.
+An overlay showing what each pass draws (F3 already shows what each costs). Block entities kept on the GPU (chests, banners) cast
+no shadow into a pack's shadow map yet.
 
 ## Changelog
 
@@ -360,6 +357,11 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
   entry that matches wins, a tag's blocks where the tag stands. A pack that names a tag is built again when the
   world's tags change, one still building too. A tag that isn't a name (`#`, `##logs`, `#:logs`) refuses the pack
   (#21380).
+- 2026-12-09: API 0.2 (change, experimental): a pack's `[entity]` stage now lights the first-person hand and what it
+  holds (`kind` 3), each held item with its `[[entity_materials]] items` id and the arm with 0. The hand is still
+  drawn over the finished frame, after the post stages, with the stage's colour-only pipeline; `scene_depth` and the
+  post stages don't see it. Under `[frame] blend = "linear"`, HDR output or frame generation Horizon lights it itself.
+  A pack without `[entity]` is drawn as before.
 - 2026-12-09: API 0.2 (change, experimental): a pack's `[entity]` stage now lights particles (`kind` 4), opaque and
   translucent. Translucent ones set `input.translucent`, and under `[entity] surface = true` they write the colour
   alone. Particles stay out of the ray scene's entity layer. Additive glows (a resource pack's glowing particles, the
