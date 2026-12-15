@@ -126,6 +126,7 @@ so it costs nothing. Resource packs' core shaders and OptiFine CIT glints keep t
 | Totem animation size | `totemSize` (25-100%) | Scales the totem of the item activation animation about its centre. |
 | Clear water | `clearWater` | Water fog as vanilla's after 30 seconds under water (water vision 1), from the first tick. |
 | Clear lava | `clearLava` | Lava fog as vanilla's with Fire Resistance (0 to 5 blocks), without the effect. |
+| Snap camera on sneak | `sneakSnap` | Sneaking moves the eye height down at once instead of easing halfway each tick (`Camera.tick_with_eye_height`), as 1.8.9 did. |
 
 Both fog options stop at the clearest view vanilla itself gives, but they give it at once: 96 blocks of water
 on entering instead of 24, and 5 blocks of lava without the effect instead of 1. That is an edge in a fight

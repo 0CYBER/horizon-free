@@ -695,6 +695,8 @@ pub struct Tweaks {
     pub clear_water: bool,
     /// Lava fog as with Fire Resistance (vanilla's clearest), without the effect.
     pub clear_lava: bool,
+    /// 1.8.9's sneak camera: the eye height jumps instead of easing halfway.
+    pub sneak_snap: bool,
     /// The time of day this player sees, `None` for the world's. Never sent to the server.
     pub time: Option<ViewTime>,
     /// The weather this player sees, `None` for the world's. Never sent to the server.
@@ -710,6 +712,7 @@ impl Default for Tweaks {
             glint: None,
             clear_water: false,
             clear_lava: false,
+            sneak_snap: false,
             time: None,
             weather: None,
         }
@@ -906,6 +909,7 @@ impl Pvp {
             }
             "clearWater" => t.clear_water = flag(value, t.clear_water),
             "clearLava" => t.clear_lava = flag(value, t.clear_lava),
+            "sneakSnap" => t.sneak_snap = flag(value, t.sneak_snap),
             "chatTimestamps" => self.chat.timestamps = flag(value, self.chat.timestamps),
             "chatCompact" => self.chat.compact = flag(value, self.chat.compact),
             "chatCopy" => self.chat.copy = flag(value, self.chat.copy),
@@ -1021,7 +1025,7 @@ impl Pvp {
         let t = &self.tweaks;
         let _ = write!(
             out,
-            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\n",
+            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nsneakSnap:{}\n",
             t.numeric_enchants,
             t.fire_lower,
             t.shield_size,
@@ -1029,6 +1033,7 @@ impl Pvp {
             t.glint.map_or("off", Colour::name),
             t.clear_water,
             t.clear_lava,
+            t.sneak_snap,
         );
         let _ = write!(
             out,
@@ -1176,6 +1181,8 @@ opts! {
         "Under water, see as far as vanilla lets you after 30 seconds there, from the start.";
     ClearLava, "clear_lava", "Clear lava",
         "In lava, see as far as vanilla's Fire Resistance lets you, without the effect.";
+    SneakSnap, "sneak_snap", "Snap camera on sneak",
+        "Sneaking moves your view down at once instead of easing, as in 1.8.9.";
     ViewTime, "view_time", "Time of day",
         "The time of day you see: the sky and its light only. The world's time goes on and nothing is sent to the server.";
     ViewWeather, "view_weather", "Weather",
@@ -1269,7 +1276,12 @@ pub fn rows() -> Vec<Result<Opt, &'static str>> {
     rows.push(Ok(NumericEnchants));
     rows.push(Ok(GlintColour));
     rows.push(Err("horizon.pvp.header.visual"));
-    rows.extend([FireLower, ShieldSize, TotemSize, ClearWater, ClearLava].map(Ok));
+    rows.extend(
+        [
+            FireLower, ShieldSize, TotemSize, ClearWater, ClearLava, SneakSnap,
+        ]
+        .map(Ok),
+    );
     rows.push(Err("horizon.pvp.header.view"));
     rows.extend([ViewTime, ViewWeather].map(Ok));
     rows.push(Err("horizon.pvp.header.chat"));
@@ -1296,7 +1308,8 @@ impl Opt {
             HudClockCorner => Some(HudClock),
             HudReachCorner => Some(HudReach),
             HudSpeedCorner => Some(HudSpeed),
-            FireLower | ShieldSize | TotemSize | GlintColour | ClearWater | ClearLava => None,
+            FireLower | ShieldSize | TotemSize | GlintColour | ClearWater | ClearLava
+            | SneakSnap => None,
             ViewTime | ViewWeather => None,
             ChatTimestamps | ChatCompact | ChatCopy | ChatSearch => None,
             CombatFeel | CombatIndicator | CombatSounds | CombatRules => None,
@@ -1337,6 +1350,7 @@ impl Opt {
             Opt::NumericEnchants => p.tweaks.numeric_enchants,
             Opt::ClearWater => p.tweaks.clear_water,
             Opt::ClearLava => p.tweaks.clear_lava,
+            Opt::SneakSnap => p.tweaks.sneak_snap,
             Opt::ChatTimestamps => p.chat.timestamps,
             Opt::ChatCompact => p.chat.compact,
             Opt::ChatCopy => p.chat.copy,
@@ -1488,6 +1502,7 @@ impl Opt {
             Opt::GlintColour => t.glint = solid_or_off(t.glint),
             Opt::ClearWater => t.clear_water = !t.clear_water,
             Opt::ClearLava => t.clear_lava = !t.clear_lava,
+            Opt::SneakSnap => t.sneak_snap = !t.sneak_snap,
             Opt::ViewTime => {
                 let all: Vec<_> = std::iter::once(None)
                     .chain(ViewTime::ALL.map(Some))
@@ -1649,7 +1664,7 @@ mod tests {
         let t = p.tweaks;
         assert_eq!((t.fire_lower, t.shield_size, t.totem_size), (10, 50, 25));
         assert_eq!(t.glint, Some(Colour::White));
-        assert!(t.clear_water && t.clear_lava);
+        assert!(t.clear_water && t.clear_lava && t.sneak_snap);
         assert_eq!(
             (t.time, t.weather),
             (Some(ViewTime::Morning), Some(ViewWeather::Clear))
@@ -1674,6 +1689,26 @@ mod tests {
         assert!(p.parse_line("crosshairColour", "plaid") && p.crosshair.colour == Colour::White);
         assert!(!p.parse_line("fullbright", "true"));
         assert!(p.parse_line("totemSize", "5") && p.tweaks.totem_size == TOTEM_SIZES.0);
+    }
+
+    #[test]
+    fn sneak_snap_cycles_both_ways_and_round_trips() {
+        let mut p = Pvp::default();
+        assert!(!p.tweaks.sneak_snap);
+        Opt::SneakSnap.cycle(&mut p, false);
+        assert!(p.tweaks.sneak_snap);
+        assert_eq!(Opt::SneakSnap.switch(&p), Some(true));
+        let mut text = String::new();
+        p.serialize(&mut text);
+        assert!(text.lines().any(|l| l == "sneakSnap:true"), "{text}");
+        let mut read = Pvp::default();
+        for line in text.lines() {
+            let (k, v) = line.split_once(':').unwrap();
+            assert!(read.parse_line(k, v), "{k}");
+        }
+        assert_eq!(read, p);
+        Opt::SneakSnap.cycle(&mut read, true);
+        assert!(!read.tweaks.sneak_snap);
     }
 
     #[test]

@@ -643,9 +643,25 @@ impl Camera {
     /// (with a level and an entity), then `tickFov` with the camera entity's
     /// field-of-view modifier target (1 when it is not a player).
     pub fn tick(&mut self, entity_eye_height: Option<f32>, target_fov_modifier: f32) {
+        self.tick_with_eye_height(entity_eye_height, target_fov_modifier, false);
+    }
+    /// `Camera.tick`, or with `snap_eye_height` 1.8.9's sneak camera: the eye
+    /// height jumps straight to the entity's instead of easing halfway. The
+    /// field-of-view modifier still eases as vanilla's.
+    pub fn tick_with_eye_height(
+        &mut self,
+        entity_eye_height: Option<f32>,
+        target_fov_modifier: f32,
+        snap_eye_height: bool,
+    ) {
         if let Some(eye) = entity_eye_height {
-            self.eye_height_old = self.eye_height;
-            self.eye_height += (eye - self.eye_height) * 0.5;
+            if snap_eye_height {
+                self.eye_height_old = eye;
+                self.eye_height = eye;
+            } else {
+                self.eye_height_old = self.eye_height;
+                self.eye_height += (eye - self.eye_height) * 0.5;
+            }
         }
         self.old_fov_modifier = self.fov_modifier;
         self.fov_modifier += (target_fov_modifier - self.fov_modifier) * 0.5;
@@ -1209,6 +1225,17 @@ mod tests {
         assert_eq!(camera.fov_modifier, 0.5);
         camera.tick(None, 1.0);
         assert_eq!(camera.eye_height, 0.81);
+        assert_eq!(camera.fov_modifier, 0.75);
+    }
+    #[test]
+    fn the_1_8_sneak_camera_snaps_eye_height_but_still_eases_fov() {
+        let mut camera = Camera::default();
+        camera.tick_with_eye_height(Some(1.62), 1.0, true);
+        assert_eq!((camera.eye_height_old, camera.eye_height), (1.62, 1.62));
+        assert_eq!(camera.fov_modifier, 0.5);
+        // Crouching: the next tick is at the crouched eyes, with nothing left to ease.
+        camera.tick_with_eye_height(Some(1.27), 1.0, true);
+        assert_eq!((camera.eye_height_old, camera.eye_height), (1.27, 1.27));
         assert_eq!(camera.fov_modifier, 0.75);
     }
     #[test]
