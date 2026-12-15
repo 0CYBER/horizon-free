@@ -512,14 +512,20 @@ fn hunt_hoglin_anger_follows_the_accepted_target() {
                     .push(Mob::new(id, hoglin.clone(), Vec3::new(x, 64.0, 0.0), 0.0));
             }
             let hunt = || {
-                vec![MobEvent::HuntHoglin {
-                    mob: 9001,
-                    target: 9002,
-                    ticks: 600,
-                }]
+                vec![
+                    MobEvent::HuntHoglin {
+                        mob: 9001,
+                        target: 9002,
+                    },
+                    MobEvent::PiglinHuntWait { mob: 9001 },
+                ]
             };
+            use horizon_core::random::RandomSource;
+            let mut control = game.world.random.clone();
             game.handle_mob_events(hunt()).unwrap();
             assert_eq!(game.mobs[0].ai.target, None, "cancellation clears");
+            let wait = 600 + control.next_int_bound(1801).unwrap();
+            assert_eq!(game.mobs[0].extra.piglin.hunt_wait, Some(i64::from(wait)));
             assert_eq!(
                 game.mobs[0].extra.piglin.angry_at, None,
                 "a cancelled hunt leaves no anger"
@@ -535,6 +541,10 @@ fn hunt_hoglin_anger_follows_the_accepted_target() {
                 Some(Who::Mob(9003)),
                 "the anger follows the accepted target, not the hunted hoglin"
             );
+            let _ = control.next_int_bound(1801).unwrap(); // anger at the redirected hoglin
+            let wait = 600 + control.next_int_bound(1801).unwrap();
+            assert_eq!(game.mobs[0].extra.piglin.hunt_wait, Some(i64::from(wait)));
+            assert_eq!(game.world.random.next_int(), control.next_int());
         });
     });
 }

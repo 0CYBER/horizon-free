@@ -2841,11 +2841,7 @@ fn ai_step(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut 
         || (m.species() == Species::Ravager && super::ravager::immobile(m))
         || super::equine::immobile(m)
         || m.species() == Species::Mannequin;
-    if matches!(
-        m.species(),
-        Species::Piglin | Species::PiglinBrute | Species::Hoglin
-    ) && m.alive()
-    {
+    if m.species() == Species::PiglinBrute && m.alive() {
         super::piglin::before_goals(m, w, level.random(), events);
     }
     // `LivingEntity.applyInput` runs before the `isImmobile` zeroing, and a
@@ -3362,6 +3358,11 @@ pub(super) fn server_ai_step(
         super::equine::ridden_step(m, w.loop_context);
         return;
     }
+    // React to hits and dead targets before the selectors can replace them,
+    // but only on the turns that will actually run the brain.
+    if matches!(m.species(), Species::Piglin | Species::Hoglin) {
+        super::piglin::before_goals(m, w, level.random(), events);
+    }
     super::riders::drive(m, w);
     let tick_count = super::dab::selector_tick(m);
     let id_based = tick_count + i64::from(m.id);
@@ -3484,7 +3485,7 @@ fn custom_server_ai_step(m: &mut Mob, cx: &mut Cx) {
         Species::Bat => super::bat::server_ai_step(m, cx.w, cx.events),
         Species::Bee => super::bee::server_ai_step(m, cx),
         Species::Frog => super::frog::server_ai_step(m, cx.w),
-        // Hoglin and Piglin.customServerAiStep: the brain, then updateActivity.
+        // Hoglin and Piglin.customServerAiStep: brain, activity, conversion.
         Species::Piglin | Species::Hoglin => super::piglin::brain_step(m, cx),
         Species::Zoglin => super::piglin::zoglin_step(m, cx),
         _ => {}
@@ -3507,10 +3508,14 @@ fn species_ai_step(
         Species::Wolf => super::tame::ai_step(m, w, events),
         Species::Cat => super::tame::cat_ai_step(m, events),
         Species::IronGolem => super::golem::iron_ai_step(m, w),
-        Species::Piglin | Species::PiglinBrute | Species::Hoglin => {
-            super::piglin::ai_step(m, w, level.random(), events)
+        Species::Piglin | Species::PiglinBrute | Species::Hoglin | Species::Zoglin => {
+            if m.extra.anim_ticks > 0 {
+                m.extra.anim_ticks -= 1;
+            }
+            if m.species() == Species::PiglinBrute && m.alive() {
+                super::piglin::brute_step(m, w, level.random(), events);
+            }
         }
-        Species::Zoglin if m.extra.anim_ticks > 0 => m.extra.anim_ticks -= 1,
         s if super::equine::is_equine(s) => super::equine::ai_step(m, w, events),
         Species::Phantom => super::phantom::flap_sound(m, events),
         Species::Warden => super::warden::ai_step(m, events),

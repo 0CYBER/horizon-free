@@ -1177,7 +1177,7 @@ pub fn mob_to_nbt(
                 );
             }
             if id == "minecraft:piglin" {
-                crate::mobs::piglin::write_guarded_anger(m, map);
+                crate::mobs::piglin::write_brain(m, map);
                 // InventoryCarrier.writeInventoryToTag.
                 map.insert(
                     "Inventory".into(),
@@ -2442,10 +2442,13 @@ fn mob_from_nbt_at(
             | crate::mobs::Species::PiglinBrute
             | crate::mobs::Species::Hoglin
     ) {
+        if tag.get("Brain").is_some() {
+            crate::mobs::piglin::delay_sensors(&mut m);
+        }
         m.extra.flag2 = flag(tag, "IsImmuneToZombification");
         m.extra.counter2 = number(tag.get("TimeInOverworld")).unwrap_or(0) as i32;
         if m.species() == crate::mobs::Species::Piglin {
-            crate::mobs::piglin::read_guarded_anger(&mut m, tag);
+            crate::mobs::piglin::read_brain(&mut m, tag);
         }
         if m.species() == crate::mobs::Species::Hoglin {
             m.extra.cannot_be_hunted = flag(tag, "CannotBeHunted");

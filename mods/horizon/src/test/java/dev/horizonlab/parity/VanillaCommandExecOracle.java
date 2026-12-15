@@ -696,6 +696,21 @@ public final class VanillaCommandExecOracle {
                         JsonObject row=new JsonObject();row.addProperty("cmd","#raid_state "+op.get("label").getAsString()+" "+id);
                         row.add("messages",new JsonArray());row.add("results",new JsonArray());row.add("state",state);out.append(gson.toJson(row)).append('\n');
                     }
+                    case "mob_repellent" -> {
+                        UUID uuid = UUID.fromString(op.get("uuid").getAsString());
+                        var entity = player.level().getEntity(uuid);
+                        if (!(entity instanceof net.minecraft.world.entity.Mob mob) || !mob.isAlive())
+                            throw new IllegalStateException("repellent state: missing live actor");
+                        var state = new JsonObject();
+                        state.addProperty("repellent", mob.getBrain().hasMemoryValue(
+                                net.minecraft.world.entity.ai.memory.MemoryModuleType.NEAREST_REPELLENT));
+                        var row = new JsonObject();
+                        row.addProperty("cmd", "#mob_repellent " + uuid.toString().replace("-", ""));
+                        row.add("messages", new JsonArray());
+                        row.add("results", new JsonArray());
+                        row.add("state", state);
+                        out.append(gson.toJson(row)).append('\n');
+                    }
                     case "mob_anger" -> {
                         try {
                         var entity=player.level().getEntity(UUID.fromString(op.get("uuid").getAsString()));

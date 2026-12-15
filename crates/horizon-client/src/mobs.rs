@@ -2409,12 +2409,14 @@ pub enum MobEvent {
         target: Who,
         player: Option<u32>,
     },
-    /// `StartHuntingHoglin` for a nearby adult piglin: it takes the hoglin as
-    /// its anger target (when it has none) and starts its `HUNTED_RECENTLY` wait.
+    /// `StartHuntingHoglin`: nearby adult hunters first receive the anger
+    /// target. The separate wait goes to visible adults after the broadcast.
     HuntHoglin {
         mob: u32,
         target: u32,
-        ticks: i32,
+    },
+    PiglinHuntWait {
+        mob: u32,
     },
     /// `HoglinAi.broadcastRetreat` and `PiglinAi.broadcastRetreat` for one
     /// adult that sees the broadcaster: it retreats from `from`, standing at
@@ -3245,7 +3247,7 @@ impl Mob {
                 .iter()
                 .map(|e| e.id.trim_start_matches("minecraft:"))
                 .collect(),
-            hunted_recently: m.species() == Species::Piglin && m.extra.ints[0] > 0,
+            hunted_recently: m.species() == Species::Piglin && m.extra.piglin.hunted_recently(),
             hurt_recently: m.species() == Species::Piglin && m.extra.piglin.hurt,
             huntable: m.species() == Species::Hoglin && !m.is_baby() && !m.extra.cannot_be_hunted,
             cannot_hunt: m.extra.piglin.cannot_hunt,

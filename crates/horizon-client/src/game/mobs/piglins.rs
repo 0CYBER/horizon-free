@@ -639,42 +639,46 @@ mod tests {
                 }])
                 .unwrap();
             };
-            // Sentinel: construction already set an initial hunt wait.
+            // Sentinel: a fresh anger target replaces any previous hunt wait.
             game.mobs
                 .iter_mut()
                 .find(|m| m.id == 9001)
                 .unwrap()
                 .extra
-                .ints[0] = 42;
+                .piglin
+                .hunt_wait = Some(42);
             alert(game);
             let recipient = game.mobs.iter().find(|m| m.id == 9001).unwrap();
             assert_eq!(recipient.ai.target, Some(Who::Mob(9002)));
-            assert!(
-                (600..=2400).contains(&recipient.extra.ints[0]),
-                "the recipient waits before hunting again: {}",
-                recipient.extra.ints[0]
-            );
+            assert!(matches!(recipient.extra.piglin.hunt_wait, Some(600..=2400)));
             // A duplicate alert for the target already held draws no new wait.
             game.mobs
                 .iter_mut()
                 .find(|m| m.id == 9001)
                 .unwrap()
                 .extra
-                .ints[0] = 42;
+                .piglin
+                .hunt_wait = Some(42);
             alert(game);
             assert_eq!(
-                game.mobs.iter().find(|m| m.id == 9001).unwrap().extra.ints[0],
-                42,
+                game.mobs
+                    .iter()
+                    .find(|m| m.id == 9001)
+                    .unwrap()
+                    .extra
+                    .piglin
+                    .hunt_wait,
+                Some(42),
                 "re-alerting the held hoglin starts no second wait"
             );
             // A hoglin that cannot be hunted starts no wait in a recipient.
-            // (Sentinel: construction already set an initial hunt wait.)
             game.mobs
                 .iter_mut()
                 .find(|m| m.id == 9003)
                 .unwrap()
                 .extra
-                .ints[0] = 42;
+                .piglin
+                .hunt_wait = Some(42);
             game.mobs
                 .iter_mut()
                 .find(|m| m.id == 9002)
@@ -688,8 +692,14 @@ mod tests {
             }])
             .unwrap();
             assert_eq!(
-                game.mobs.iter().find(|m| m.id == 9003).unwrap().extra.ints[0],
-                42,
+                game.mobs
+                    .iter()
+                    .find(|m| m.id == 9003)
+                    .unwrap()
+                    .extra
+                    .piglin
+                    .hunt_wait,
+                Some(42),
                 "an unhuntable hoglin starts no wait"
             );
         });

@@ -1,0 +1,5 @@
+horizon-client-lib mobs::piglin::brain_turn_tests::skipped_turns_hold_sensing_admiration_and_conversion lib daily resources
+horizon-client-lib mobs::piglin::brain_turn_tests::a_fresh_scan_starts_one_retreat_before_activity_selection lib daily resources
+horizon-client-lib mobs::piglin::brain_turn_tests::a_brute_rolls_its_growl_once_before_converting lib daily resources
+horizon-client-lib mobs::piglin::brain_turn_tests::loaded_hunt_wait_counts_brain_turns_and_does_not_resurrect lib daily resources
+horizon-client game::piglin_admire_tests::paused_piglin_only_notices_gold_on_resume lib daily resources

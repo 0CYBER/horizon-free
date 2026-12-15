@@ -245,7 +245,13 @@ pub fn piglin_pickups<L: PiglinLevel + ?Sized>(l: &mut L) {
     for i in 0..l.mobs().len() {
         let p = l.parts();
         let m = &p.mobs[i];
-        if m.species() != Species::Piglin || !m.alive() || !p.ticked.contains(&m.id) {
+        // This pass runs after travel even on a paused or DAB-skipped tick.
+        // Only a brain turn can sense an item and start or advance admiration.
+        if m.species() != Species::Piglin
+            || !m.alive()
+            || !p.ticked.contains(&m.id)
+            || m.extra.piglin.brain_tick != m.age
+        {
             continue;
         }
         let id = m.id;

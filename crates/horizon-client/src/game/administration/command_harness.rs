@@ -361,6 +361,31 @@ impl Game<'_> {
                     out.push_str(&row.to_string());
                     out.push('\n');
                 }
+                "mob_repellent" => {
+                    // NEAREST_REPELLENT is not serialized by Brain.Packed.
+                    let uuid = u128::from_str_radix(
+                        &op["uuid"]
+                            .as_str()
+                            .ok_or("repellent state: missing UUID")?
+                            .replace('-', ""),
+                        16,
+                    )?;
+                    let present = self.harness_owner(|g| {
+                        let Some(super::commands::Target::Mob(id)) = g.target_by_uuid(uuid) else {
+                            return Err("repellent state: UUID is not a loaded mob".into());
+                        };
+                        let m = g
+                            .mobs
+                            .iter()
+                            .find(|m| m.id == id && m.alive() && !m.removed)
+                            .ok_or("repellent state: missing live actor")?;
+                        Ok(m.extra.repellent.is_some())
+                    })?;
+                    let row = json!({"cmd":format!("#mob_repellent {uuid:032x}"),
+                        "messages":[],"results":[],"state":{"repellent":present}});
+                    out.push_str(&row.to_string());
+                    out.push('\n');
+                }
                 "mob_anger" => {
                     // Metadata-state equality through the production writer, not packet delivery.
                     let uuid = u128::from_str_radix(

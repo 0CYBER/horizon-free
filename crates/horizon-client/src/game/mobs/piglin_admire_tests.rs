@@ -15,6 +15,45 @@ fn stack(sword: bool) -> ItemStack {
 
 #[test]
 #[ignore = "daily"]
+fn paused_piglin_only_notices_gold_on_resume() {
+    use crate::game::native_entity_refs::tests::prepare_entity_ticking_neighborhood;
+    use horizon_core::position::ChunkPos;
+
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_game(|g| {
+            g.options.dedicated = Some(Vec::new());
+            g.build_registries();
+            g.set_allow_commands(true);
+            g.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            g.block_ticks.add_empty_chunk(ChunkPos::new(0, 0)).unwrap();
+            prepare_entity_ticking_neighborhood(g, ChunkPos::new(0, 0));
+            for command in [
+                "tick freeze",
+                "forceload add 0 0 15 15",
+                "fill 0 99 0 15 99 15 stone",
+                "summon piglin 2.5 100 2.5 {PersistenceRequired:1b}",
+            ] {
+                assert!(g.run_command(command), "{command}");
+            }
+            g.spawn_item(stack(false), [7.5, 100.0, 2.5], [0.0; 3], 0);
+            for paused in [true, false] {
+                g.mobs[0].ai.ai_paused = paused;
+                assert!(g.run_command("tick step 1"));
+                g.tick_server(false).unwrap();
+                let m = &g.mobs[0];
+                assert_eq!(m.extra.piglin.seen_admire > 0, !paused);
+                assert_eq!(m.extra.point.is_some(), !paused);
+                assert_eq!(m.extra.counter2, i32::from(!paused));
+            }
+        })
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn piglin_admire_preserves_components_on_death_and_finish() {
     mod_platform::testing::with_mods(Vec::new().into(), || {
         with_game(|g| {

@@ -1948,8 +1948,9 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
             }
         }
         // PiglinAi.initMemories: HUNTED_RECENTLY for 30 to 120 seconds.
-        let hunt = self.uniform(600, 2400);
-        set_memory(m, "hunted_recently", 1, i64::from(hunt));
+        let hunt = i64::from(self.uniform(600, 2400));
+        m.extra.piglin.hunt_wait = Some(hunt);
+        set_memory(m, "hunted_recently", 1, hunt);
         self.populate(m);
         self.enchant(m);
         self.mob(m, g)

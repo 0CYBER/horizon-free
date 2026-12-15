@@ -49,7 +49,7 @@ Pillager.pickUpItem	inline	crates/horizon-client/src/game/mobs/raids/mod.rs::Gam
 Pillager.registerGoals	port	crates/horizon-client/src/mobs/illager.rs::register_pillager
 Pillager.wantsItem	skip:other		dead code: only a white banner passes, and Pillager.pickUpItem sends every BannerItem to Raider.pickUpItem before consulting it; the ominous banner pickup is in game/mobs/raids/mod.rs
 PiglinBrute.createAttributes	skip:data		attributes come from entity-types.json
-PiglinBrute.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin.rs::ai_step	after the goals that pick the target: update_activity, then maybe_play_brute_sound; the goals set in register_brute stand in for vanilla's brain tick
+PiglinBrute.customServerAiStep	inline	crates/horizon-client/src/mobs/piglin.rs::brute_step	after the goals that pick the target: update_activity, then maybe_play_brute_sound; the goals set in register_brute stand in for vanilla's brain tick
 PiglinBrute.finalizeSpawn	inline	crates/horizon-client/src/mobs/finalize.rs::Ctx::mob	golden axe in the main hand via populate; initMemories is missing
 PiglinBrute.hurtServer	inline	crates/horizon-client/src/mobs/piglin.rs::piglin_hurt	PiglinBruteAi.wasHurtBy is PiglinAi.maybeRetaliate: a hit that passes it calls the adult piglins and brutes to the attacker; another brute's or a piglin's hit is ignored
 PiglinBrute.wantsToPickUp	port	crates/horizon-client/src/mobs/equip.rs::wants_to_pick_up
