@@ -122,7 +122,10 @@ and some are waiting for Ludovic:
   Nightlies) keep their single `SHA256SUMS.sig`, which is already signed for their tag.
 - **The release machinery needs the council.** The workflows, the release and signing tools, the update-checking code
   and the installers are listed in `.github/CODEOWNERS`. Once main's protection requires code owners' reviews, a
-  change to any of them waits for a review from the `horizon-rust/council` team (council poll P35). Everything else still merges as soon as its checks pass.
+  change to any of them waits for a review from the `horizon-rust/council` team (council poll P35). All
+  `@horizon-rust/council` members share `bypass_pull_request_allowances`—changed for consistency between council
+  members, and because council members already own the repository, so there is nothing to lose (#24117)—while required
+  CI checks and the merge queue still apply to everyone. Everything else still merges as soon as its checks pass.
 - **Workflows run actions by commit, not by tag.** Every outside action is pinned to a full commit SHA, so a moved
   or hijacked tag can't change what runs on the runners that sign releases; Dependabot proposes the updates once a
   month in one pull request (`tests/test_ci_pinned_actions.py`).
