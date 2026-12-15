@@ -108,6 +108,21 @@ impl Game<'_> {
     pub(super) fn draw_creative(&mut self, batch: &mut HudBatch) {
         // CreativeModeInventoryScreen: `CommonComponents.EMPTY` for a title.
         screen_info::begin_container("creative");
+        // The search indexes the normal creative tooltip - mod edits
+        // included - when a mod reshapes tooltips. Built once until the
+        // catalog, language or enchantment registry changes (Creative
+        // clears the cache at those points), not on every frame.
+        if self.creative_screen.tab().search
+            && self.creative_screen.search_tooltip_lines_stale()
+            && self.tooltip_text_hooks_listened()
+        {
+            let stacks: Vec<_> = self.creative_screen.search_items().to_vec();
+            let lines: Vec<Vec<String>> = stacks
+                .iter()
+                .map(|s| self.creative_search_tooltip_lines(s))
+                .collect();
+            self.creative_screen.set_search_tooltip_lines(lines);
+        }
         let (ox, oy) = Self::creative_origin(batch);
         let selected = self.creative_screen.selected;
         // Only what is drawn of the tabs: their stacks stay where they are.

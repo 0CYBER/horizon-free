@@ -285,6 +285,43 @@ impl Game<'_> {
         }
         Some(result)
     }
+
+    /// The plain lines of `stack`'s normal creative tooltip, mod edits
+    /// included (`ItemTooltipEvent` while building, then
+    /// `RenderTooltipEvent.GatherComponents`): what the creative search
+    /// indexes when a mod reshapes tooltips. Empty when a mod cancels
+    /// the tooltip - nothing of it is searchable then.
+    pub(in crate::game) fn creative_search_tooltip_lines(
+        &self,
+        stack: &ItemStack,
+    ) -> Vec<String> {
+        let lines = self.stack_tooltip_lines(stack, false, true);
+        match self.gather_tooltip_components(stack, lines, Vec::new(), (0.0, 0.0)) {
+            Some(elements) => elements
+                .into_iter()
+                .filter_map(|e| match e {
+                    Element::Text(text, _) => Some(text.plain()),
+                    Element::Image(_) => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether a mod reshapes tooltip text, so the creative search must
+    /// index the normal tooltip above rather than the exported lines.
+    pub(in crate::game) fn tooltip_text_hooks_listened(&self) -> bool {
+        use mod_api::HookId;
+        [
+            HookId::ItemTooltip,
+            HookId::RenderTooltipGatherComponents,
+            HookId::AddAttributeTooltips,
+            HookId::GatherSkippedAttributeTooltips,
+            HookId::FluidTooltip,
+        ]
+        .iter()
+        .any(|h| mod_api::__private::listened(*h))
+    }
 }
 
 pub(super) enum Element {

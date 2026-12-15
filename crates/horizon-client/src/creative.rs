@@ -154,8 +154,10 @@ pub struct Creative {
     shown: Mutex<Option<Shown>>,
     /// SessionSearchTrees.creativeByNameSearch: the lower-cased tooltip lines
     /// of every search item, built on the first search and kept until the
-    /// translations, item list or enchantment registry change.
-    lines_cache: Mutex<Option<(u64, Arc<[Vec<String>]>)>>,
+    /// translations, item list or enchantment registry change. The bool marks
+    /// lines the game supplied from its normal creative tooltip (mod edits
+    /// included), which replace the exported/localized lines outright.
+    lines_cache: Mutex<Option<(u64, bool, Arc<[Vec<String>]>)>>,
     /// The packs' Polytone creative tab modifiers, applied by `rebuild`.
     pack: Vec<crate::polytone_creative_tabs::TabModifier>,
 }
@@ -638,6 +640,10 @@ impl Creative {
     /// when permissions have not changed. The next refresh recollects mod stacks.
     pub fn invalidate_build(&mut self) {
         self.built = false;
+        *self
+            .lines_cache
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner()) = None;
         self.forget_items();
     }
     /// `CreativeModeTabs.buildAllTabContents` with `permissions` and the
@@ -787,6 +793,30 @@ impl Creative {
             self.forget_items();
         }
     }
+    /// The game's normal creative tooltip lines for the search items (mod
+    /// edits included), lower-cased here; they stand in for the exported and
+    /// localized lines until the language, catalog or registry changes.
+    pub fn set_search_tooltip_lines(&mut self, lines: Vec<Vec<String>>) {
+        let lines: Arc<[Vec<String>]> = lines
+            .into_iter()
+            .map(|ls| ls.into_iter().map(|l| java_lower(&l)).collect())
+            .collect();
+        *self
+            .lines_cache
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner()) = Some((lang::generation(), true, lines));
+        self.forget_items();
+    }
+    /// Whether the game still owes the search its tooltip lines: none
+    /// supplied for the current language and catalog.
+    pub fn search_tooltip_lines_stale(&self) -> bool {
+        let cache = self.lines_cache.lock().unwrap_or_else(|e| e.into_inner());
+        !matches!(
+            cache.as_ref(),
+            Some((built, true, lines))
+                if *built == lang::generation() && lines.len() == self.search_items.len()
+        )
+    }
     /// Opening the screen: vanilla rebuilds CreativeModeInventoryScreen, whose
     /// init() makes a fresh search box and a zeroed scrollbar; only the tab
     /// persists (its static selectedTab). selectTab on the reopened screen
@@ -805,24 +835,31 @@ impl Creative {
     pub fn search_results(&self, term: &str, names: &Names) -> Vec<usize> {
         let english = lang::code() == lang::DEFAULT
             && names.display_get("itemGroup.search").as_deref() == names.get("itemGroup.search");
+        let mut provided = false;
         let local = if term.is_empty() || term.starts_with('#') {
-            Arc::from([])
-        } else if english && self.search_index.iter().all(|e| !e.lines.is_empty()) {
-            // The exported English lines are the whole index.
             Arc::from([])
         } else {
             let generation = lang::generation();
             let mut cache = self.lines_cache.lock().unwrap_or_else(|e| e.into_inner());
-            match cache.as_ref().filter(|(built, _)| *built == generation) {
-                Some((_, lines)) => lines.clone(),
+            match cache.as_ref().filter(|(built, _, lines)| {
+                *built == generation && lines.len() == self.search_items.len()
+            }) {
+                Some((_, is_provided, lines)) => {
+                    provided = *is_provided;
+                    lines.clone()
+                }
+                None if english && self.search_index.iter().all(|e| !e.lines.is_empty()) => {
+                    // The exported English lines are the whole index.
+                    Arc::from([])
+                }
                 None => {
                     let lines = self.localized_lines(&|k| names.display_get(k));
-                    *cache = Some((generation, lines.clone()));
+                    *cache = Some((generation, false, lines.clone()));
                     lines
                 }
             }
         };
-        self.search_results_in(term, names, &local, english)
+        self.search_results_in(term, names, &local, english && !provided, provided)
     }
     /// `SessionSearchTrees.getTooltipLines`: the translated tooltip lines for the name search.
     fn localized_lines(&self, translate: &dyn Fn(&str) -> Option<String>) -> Arc<[Vec<String>]> {
@@ -850,6 +887,7 @@ impl Creative {
         names: &Names,
         local: &[Vec<String>],
         english: bool,
+        provided: bool,
     ) -> Vec<usize> {
         let all = 0..self.search_index.len();
         if term.is_empty() {
@@ -888,7 +926,7 @@ impl Creative {
             } else {
                 &e.lines
             };
-            let exported = english || e.lines.is_empty();
+            let exported = !provided && (english || e.lines.is_empty());
             let local = local.get(i).map_or(&[][..], Vec::as_slice);
             let hit = |t: &str| {
                 (exported && any(lines.iter().map(String::as_str), t))
@@ -2058,12 +2096,15 @@ mod tests {
         };
         let tr = |k: &str| names.get(k).map(str::to_owned);
         let local = c.localized_lines(&tr);
-        let q = |s: &str| c.search_results_in(s, &names, &local, false);
+        let q = |s: &str| c.search_results_in(s, &names, &local, false, false);
         assert_eq!(q("铁砧"), [0]);
         assert_eq!(q("木锄"), [2]);
         // Only the selected language's lines count outside English.
         assert!(q("anvil").is_empty());
-        assert_eq!(c.search_results_in("anvil", &names, &local, true), [0]);
+        assert_eq!(
+            c.search_results_in("anvil", &names, &local, true, false),
+            [0]
+        );
         // A colon's path searches the display name too.
         assert_eq!(q("minecraft:铁砧"), [0]);
     }
@@ -2077,10 +2118,35 @@ mod tests {
         let ru: HashMap<&str, &str> = HashMap::from([("item.minecraft.anvil", "Наковальня")]);
         let tr = |k: &str| ru.get(k).map(|v| (*v).to_owned());
         let local = c.localized_lines(&tr);
-        let q = |s: &str, english| c.search_results_in(s, &names, &local, english);
+        let q = |s: &str, english| c.search_results_in(s, &names, &local, english, false);
         assert_eq!(q("наков", false), [0]);
         assert!(q("anvil", false).is_empty());
         assert_eq!(q("anvil", true), [0]);
+    }
+
+    #[test]
+    fn search_uses_the_games_tooltip_lines_when_provided() {
+        // The game hands over its normal creative tooltip lines (mod edits
+        // included): they replace the exported lines outright, while ids
+        // and tags still search as before.
+        let mut c = creative(0);
+        let names = Names::default();
+        assert!(c.search_tooltip_lines_stale());
+        c.set_search_tooltip_lines(vec![
+            vec!["replacement words".to_owned()],
+            vec!["Crafting Table".to_owned()],
+            vec!["Wooden Hoe".to_owned()],
+        ]);
+        assert!(!c.search_tooltip_lines_stale());
+        let q = |s: &str| c.search_results(s, &names);
+        assert_eq!(q("replacement"), [0]);
+        // Stale exported text - the old name and the hoe's lines - is gone.
+        assert!(q("anvil").is_empty());
+        assert!(q("attack speed").is_empty());
+        assert_eq!(q("table"), [1]);
+        // Id and tag searches are unaffected.
+        assert_eq!(q("minecraft:anvil"), [0]);
+        assert_eq!(q("#hoe"), [2]);
     }
 
     #[test]
