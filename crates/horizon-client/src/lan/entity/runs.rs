@@ -75,13 +75,19 @@ impl Entities {
         // kind is being sent to.
         let any_horizon = viewers.iter().any(|v| v.horizon);
         let any_vanilla = viewers.iter().any(|v| !v.horizon);
+        // One pass over each client's flags in index order (they are read in lanes), not a
+        // lookup of every active entity in every client's flags.
+        let mut wanted = vec![0u8; states_len(flags)];
+        for viewer in flags.iter() {
+            for (all, flag) in wanted.iter_mut().zip(viewer) {
+                *all |= *flag;
+            }
+        }
         let needs: Vec<(bool, bool)> = active
             .iter()
             .map(|&index| {
-                flags.iter().fold((false, false), |(tracks, sees), viewer| {
-                    let flag = viewer.get(index).copied().unwrap_or(0);
-                    (tracks || flag & TRACKS != 0, sees || flag & SEES != 0)
-                })
+                let flag = wanted.get(index).copied().unwrap_or(0);
+                (flag & TRACKS != 0, flag & SEES != 0)
             })
             .collect();
         let mut made: Vec<Made> = states
@@ -251,4 +257,9 @@ impl Entities {
             phase_two(&mut clients);
         }
     }
+}
+
+/// The longest of the clients' flag rows.
+fn states_len(flags: &[Vec<u8>]) -> usize {
+    flags.iter().map(Vec::len).max().unwrap_or(0)
 }
