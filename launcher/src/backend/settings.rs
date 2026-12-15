@@ -214,8 +214,14 @@ impl Settings {
     /// Takes the selection (`selected`, `following`) as `saved` has it: what the command line,
     /// or another window, saved meanwhile.
     pub fn selection_from(&mut self, saved: &Settings) {
-        self.selected = saved.selected.clone();
-        self.following = saved.following.clone();
+        // Unchanged is the usual case (a poll that found the same file): don't free and
+        // re-copy strings that already hold the saved value.
+        if self.selected != saved.selected {
+            self.selected = saved.selected.clone();
+        }
+        if self.following != saved.following {
+            self.following = saved.following.clone();
+        }
     }
 
     /// Remember an explicit approval; merely finding an installed toolchain never grants it.
@@ -257,12 +263,7 @@ impl Settings {
                     .as_secs(),
             );
         }
-        for (id, digest) in mods {
-            self.native_mod_consents
-                .entry(id.clone())
-                .or_default()
-                .insert(digest.clone());
-        }
+        self.record_consents(mods);
         self.native_consents_migrated = true;
         self.save()
     }
@@ -272,14 +273,28 @@ impl Settings {
     /// already granted. Marks the migration done either way; the caller saves.
     pub fn grandfather_native_mods(&mut self, mods: &[(String, String)]) {
         if self.native_mods_allowed_at.is_some() {
-            for (id, digest) in mods {
-                self.native_mod_consents
-                    .entry(id.clone())
-                    .or_default()
-                    .insert(digest.clone());
-            }
+            self.record_consents(mods);
         }
         self.native_consents_migrated = true;
+    }
+
+    /// Records consent to each of `mods` (`id`, file digest) as it now stands, in memory
+    /// only. An id already recorded -- a second digest for one mod, or a re-run over the
+    /// same mods -- keeps its key: only a new id's string is copied.
+    fn record_consents(&mut self, mods: &[(String, String)]) {
+        for (id, digest) in mods {
+            match self.native_mod_consents.get_mut(id.as_str()) {
+                Some(digests) => {
+                    digests.insert(digest.clone());
+                }
+                None => {
+                    self.native_mod_consents.insert(
+                        id.clone(),
+                        std::collections::BTreeSet::from([digest.clone()]),
+                    );
+                }
+            }
+        }
     }
 
     /// The saved settings. Only reads: a file from before `following` is migrated in memory
@@ -332,10 +347,61 @@ impl Settings {
             // A fresh launcher has no global pick to absorb.
             settings.instance_versions_migrated = true;
         }
-        let legacy = serde_json::from_str::<serde_json::Value>(text)
-            .ok()
-            .and_then(|v| v.as_object().map(|o| !o.contains_key("following")))
-            .unwrap_or(false);
+        // Only whether `following` is there matters (`"following": null` was written, so it
+        // counts as present), so a presence-only probe reads the file skipping every other
+        // value instead of retaining a second, whole `Value` tree -- a map node and a string
+        // per leaf, consent digests included -- beside the settings just parsed. A duplicate
+        // `following` key fails the probe, as the old tree's `contains_key` also answered
+        // present; a non-object or unreadable file fails it too, likewise not legacy.
+        #[derive(Default)]
+        enum Following {
+            #[default]
+            Missing,
+            Present,
+        }
+        // Map-only on purpose: a derived probe struct also reads a JSON
+        // array positionally, so `[]` would probe as "field missing"
+        // (legacy) where the old tree answered not-legacy for every
+        // non-object. Values are skipped unseen (a written `null` counts
+        // as present, like any other value).
+        impl<'de> serde::Deserialize<'de> for Following {
+            fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+            where
+                D: serde::Deserializer<'de>,
+            {
+                struct PresenceMap;
+                impl<'de> serde::de::Visitor<'de> for PresenceMap {
+                    type Value = Following;
+
+                    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        f.write_str("a settings object")
+                    }
+
+                    fn visit_map<A: serde::de::MapAccess<'de>>(
+                        self,
+                        mut map: A,
+                    ) -> Result<Following, A::Error> {
+                        let mut found = Following::Missing;
+                        while let Some(key) = map.next_key::<String>()? {
+                            let is_following = key == "following";
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                            if is_following {
+                                if matches!(found, Following::Present) {
+                                    return Err(serde::de::Error::duplicate_field("following"));
+                                }
+                                found = Following::Present;
+                            }
+                        }
+                        Ok(found)
+                    }
+                }
+                deserializer.deserialize_map(PresenceMap)
+            }
+        }
+        let legacy = matches!(
+            serde_json::from_str::<Following>(text),
+            Ok(Following::Missing)
+        );
         if legacy
             && settings
                 .selected
@@ -637,6 +703,38 @@ mod tests {
         // And with no global permission at all, even a recorded digest alone is not
         // consent to build: recording is what grants, and these checks read it directly.
         assert!(!with_consents(false, &[]).native_mod_consented("maps", "aaa"));
+    }
+
+    /// Legacy detection is by presence, not by value: a `following` written as `null`
+    /// (however the key is spelled) is a new-style file and adopts nothing, while a
+    /// missing one is judged against what is installed.
+    #[test]
+    fn legacy_detection_counts_null_and_escaped_following_as_present() {
+        let tag = "nightly-2026-10-01";
+        let (s, legacy) = Settings::from_saved(r#"{"selected": "nightly-2026-10-01"}"#, || {
+            vec![tag.to_string()]
+        });
+        assert!(legacy);
+        assert_eq!(s.following.as_deref(), Some(tag));
+        for text in [
+            r#"{"selected": "nightly-2026-10-01", "following": null}"#,
+            r#"{"selected": "nightly-2026-10-01", "\u0066ollowing": null}"#,
+            r#"{"selected": "nightly-2026-10-01", "following": "nightly-2026-10-01"}"#,
+        ] {
+            let (s, legacy) = Settings::from_saved(text, || vec![tag.to_string()]);
+            assert!(!legacy, "{text}");
+            assert_eq!(
+                s.following.is_some(),
+                text.contains("\"nightly-2026-10-01\"}"),
+                "{text}"
+            );
+        }
+        for text in ["[]", "[1, 2]", "123", "\"x\"", "{", ""] {
+            assert!(
+                !Settings::from_saved(text, || vec![tag.to_string()]).1,
+                "{text}"
+            );
+        }
     }
 
     #[test]
