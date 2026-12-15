@@ -1,0 +1,4 @@
+# Daily (prepared-resource) tests for fox daylight gating and frog food tags.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client-lib mobs::fox::seek_shelter_tests::a_fixed_time_fox_neither_seeks_shelter_nor_sleeps lib daily resources
+horizon-client-lib mobs::frog::tests::a_frog_eats_what_its_packs_put_in_frog_food lib daily resources

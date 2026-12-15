@@ -522,6 +522,65 @@ mod tests {
         .expect("prepared resources");
     }
 
+    /// A horn carrying a pack-defined instrument (in the world item table,
+    /// not the base resources) starts via `use_instrument` and is held up
+    /// for that instrument's `use_duration`: the held-use tick resolves the
+    /// instrument against the world table too, so the use does not end on
+    /// its first tick.
+    #[test]
+    #[ignore = "daily"]
+    fn a_pack_defined_horn_is_held_up_for_its_use_duration() {
+        with_game("minecraft:goat_horn", |game| {
+            let mut stack = ItemStack::new("minecraft:goat_horn", 1);
+            stack
+                .data_mut()
+                .set_other("minecraft:instrument", Some(Tag::String("test:horn".into())));
+            assert!(
+                game.res.items().instrument(&stack).is_none(),
+                "the base table has no test:horn instrument"
+            );
+            let mut items = game.items().clone();
+            items.instruments.insert(
+                "test:horn".to_owned(),
+                horizon_client::items::Instrument {
+                    sound: "test:horn_sound".to_owned(),
+                    use_duration: 1.0,
+                    range: 64.0,
+                    durability_damage: 0,
+                },
+            );
+            game.server_items = Some(std::sync::Arc::new(items));
+            assert!(
+                game.items().instrument(&stack).is_some(),
+                "the world table carries test:horn"
+            );
+            *game.held_mut() = Some(stack.clone());
+            game.screen = Screen::Playing;
+            game.right = true;
+            game.lan_acting = Some(1);
+            game.use_instrument(&stack);
+            assert!(game.using.is_some(), "the pack horn's use starts");
+            for tick in 0..5 {
+                game.tick_using();
+                assert!(
+                    game.using.is_some(),
+                    "the pack horn is still held up at tick {tick}"
+                );
+            }
+            for _ in 0..30 {
+                if game.using.is_none() {
+                    break;
+                }
+                game.tick_using();
+            }
+            assert!(
+                game.using.is_none(),
+                "the use ends once the instrument's use duration runs out"
+            );
+        })
+        .expect("prepared resources");
+    }
+
     /// A use ticked with the item's data read in place ends tick by tick exactly as one
     /// that copied it every tick: a drawn bow, a raised shield, a meal and a drink that finish, a bundle that ticks
     /// and finishes, a spyglass and an item with no use at all.

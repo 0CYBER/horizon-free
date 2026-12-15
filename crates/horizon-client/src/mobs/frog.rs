@@ -7,7 +7,7 @@
 //! the pick), so a frog that is not walking croaks in three of four idle
 //! picks: `Croak` takes those, and the frog's stroll then follows at once.
 use super::{
-    DamageLevel, Mob, MobEvent, MobWorld, Species, Who,
+    DamageLevel, Mob, MobEvent, MobWorld, Seen, Species, Who,
     goals::{
         AnimalPanic, Breed, Cx, Goal, LOOK, LookAtPlayer, MOVE, RandomLookAround, Stroll, Tempt,
         goal_clone,
@@ -193,7 +193,8 @@ pub fn travel(
     true
 }
 
-/// `Frog.canEat`: a slime or magma cube of size 1.
+/// `Frog.canEat`: in `#frog_food` as the world's packs bind it, and a slime
+/// or magma cube only at size 1.
 /// `Frog.updateWalkAnimation`: the frog's short steps walk the legs 25 times
 /// the distance (the base is 4), and not at all while the jump plays.
 pub fn walk_target(m: &Mob, distance: f32) -> f32 {
@@ -204,8 +205,9 @@ pub fn walk_target(m: &Mob, distance: f32) -> f32 {
     }
 }
 
-fn can_eat(species: Species, size: i32) -> bool {
-    matches!(species, Species::Slime | Species::MagmaCube) && size == 1
+fn can_eat(w: &MobWorld, s: &Seen) -> bool {
+    w.entity_type_is("minecraft:frog_food", &s.kind.id)
+        && (!matches!(s.species, Species::Slime | Species::MagmaCube) || s.size == 1)
 }
 
 /// `FrogAttackablesSensor` (every 20 ticks) and the memory timers.
@@ -225,7 +227,8 @@ pub fn server_ai_step(m: &mut Mob, w: &MobWorld) {
     let eye = Vec3::new(m.position.x, m.eye_y(), m.position.z);
     let nearest = w
         .nearby(m.position, DETECTION_DISTANCE, |s| {
-            can_eat(s.species, s.size)
+            s.id != m.id
+                && can_eat(w, s)
                 && !unreachable.contains(&s.id)
                 && w.line_of_sight(eye, Vec3::new(s.position.x, s.eye_y, s.position.z))
         })
@@ -596,10 +599,7 @@ impl Goal for ShootTongue {
         let super::TargetChange::Set(Some(Who::Mob(id))) = change else {
             return false;
         };
-        let Some(t) =
-            cx.w.seen(id)
-                .filter(|t| t.alive && can_eat(t.species, t.size))
-        else {
+        let Some(t) = cx.w.seen(id).filter(|t| t.alive && can_eat(cx.w, t)) else {
             return false;
         };
         // canPathfindToTarget: a path that ends at the target.
@@ -1627,5 +1627,50 @@ mod tests {
             },
         );
         assert!(ran, "vanilla data is missing");
+    }
+
+    /// `Frog.canEat` reads `#frog_food` as the world's packs bind it: a type
+    /// a data pack adds to the tag is eaten, while a slime or magma cube is
+    /// eaten only at size 1.
+    #[test]
+    #[ignore = "daily"]
+    fn a_frog_eats_what_its_packs_put_in_frog_food() {
+        use std::collections::{HashMap, HashSet};
+        let mut outcomes = Vec::new();
+        let ran = crate::mobs::world::with_test_world(&[], |w, types| {
+            let seen = |name: &str, size: i32| {
+                let kind = std::sync::Arc::new(types.types[&format!("minecraft:{name}")].clone());
+                let mut seen = Mob::new(2, kind, Vec3::new(1.5, 64.0, 0.5), 0.0)
+                    .seen(None, &crate::items::Items::empty());
+                seen.size = size;
+                seen
+            };
+            outcomes.push(can_eat(w, &seen("slime", 1)));
+            outcomes.push(can_eat(w, &seen("slime", 2)));
+            outcomes.push(can_eat(w, &seen("magma_cube", 1)));
+            outcomes.push(can_eat(w, &seen("zombie", 0)));
+            let packs: HashMap<String, HashSet<String>> = HashMap::from([(
+                "minecraft:frog_food".to_string(),
+                [
+                    "minecraft:slime",
+                    "minecraft:magma_cube",
+                    "minecraft:zombie",
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            )]);
+            let mut packed = w.clone();
+            packed.entity_tags = Some(&packs);
+            outcomes.push(can_eat(&packed, &seen("zombie", 0)));
+            outcomes.push(can_eat(&packed, &seen("slime", 2)));
+        });
+        assert!(ran, "vanilla data is missing");
+        assert_eq!(
+            outcomes,
+            [true, false, true, false, true, false],
+            "vanilla: size-1 cubes only; with a zombie packed into \
+             #frog_food the zombie is eaten and a size-2 slime still is not"
+        );
     }
 }

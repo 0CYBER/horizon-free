@@ -30,6 +30,7 @@ impl Items {
             predicates: Default::default(),
             songs: HashMap::new(),
             instruments: HashMap::new(),
+            instrument_tag_order: load_tag_lists(root, "instrument", overlay)?,
             enchantments,
         };
         load_component_damage_registry(root, overlay, &mut items)?;

@@ -926,7 +926,8 @@ impl Sleep {
             m.position.y.floor() as i32,
             m.position.z.floor() as i32,
         );
-        // `Level.isBrightOutside`: never in a dimension with a fixed time.
+        // `Level.isBrightOutside`: never in a dimension with a fixed time
+        // (the End).
         w.daylight
             && !w.dimension_type.has_fixed_time
             && has_shelter(m, w)
@@ -1388,8 +1389,9 @@ impl Goal for SeekShelter {
         } else {
             self.interval = 100;
             // `ServerLevel.isVillage(pos)`: a section of a village POI or its
-            // neighbour's, where the fox keeps strolling in the sun.
-            // `Level.isBrightOutside`: never in a fixed-time dimension.
+            // neighbour's, where the fox keeps strolling in the sun. The
+            // daylight test is `Level.isBrightOutside`: never in a dimension
+            // with a fixed time (the End).
             cx.w.daylight
                 && !cx.w.dimension_type.has_fixed_time
                 && sees_sky
@@ -2452,6 +2454,68 @@ mod seek_shelter_tests {
         };
         assert!(open, "outside a village the fox looks for shade");
         assert!(!village, "inside a village it stays in the open");
+    }
+
+    /// `village_with_shade` with a dim sky light (14 of 15) on the shaded
+    /// block beside the fox's: `SleepGoal`'s shelter test also wants a walk
+    /// target value there, which an animal scores from the light, and a
+    /// fully dark block scores below zero.
+    fn village_with_dim_shade(
+        world: &mut crate::world::World,
+        registry: &horizon_world::registry::BlockRegistry,
+    ) {
+        village_with_shade(world, registry);
+        let chunk = Arc::make_mut(world.chunks.get_mut(&(0, 0)).unwrap());
+        let section = Arc::make_mut(&mut chunk.sections[4]);
+        if let crate::chunk::Light::Full(lit) = &mut section.light {
+            // The shelter test reads at the fox's head block; light both
+            // rows it can name from a fox standing at y 1.
+            lit[crate::chunk::index(1, 1, 0)] = 0xE0;
+            lit[crate::chunk::index(1, 2, 0)] = 0xE0;
+        }
+    }
+
+    /// `Fox.SeekShelterGoal.canUse` and `Fox.SleepGoal.canSleep` both gate on
+    /// `Level.isBrightOutside`: in a fixed-time dimension (the End) a fox
+    /// under open sky seeks no shelter, and one in the shade does not nap,
+    /// however bright the sky-darken reads.
+    #[test]
+    #[ignore = "daily"]
+    fn a_fixed_time_fox_neither_seeks_shelter_nor_sleeps() {
+        let mut outcomes = None;
+        let ran = with_built_test_world(&[], village_with_dim_shade, |w, types| {
+            let kind = Arc::new(types.types["minecraft:fox"].clone());
+            let mut end = w.clone();
+            end.dimension_type =
+                horizon_world::dimension_type::DimensionFacts::vanilla("minecraft:the_end")
+                    .unwrap();
+            let mut results = Vec::new();
+            for world in [w, &end] {
+                assert!(world.daylight, "the sky-darken forgets fixed time");
+                let mut open_fox = Mob::new(1, kind.clone(), Vec3::new(0.5, 1.0, 0.5), 0.0);
+                let mut goal = SeekShelter::new(1.25);
+                goal.interval = 0;
+                let mut level = TestLevel::new(0);
+                let mut events = Vec::new();
+                let mut cx = Cx {
+                    w: world,
+                    level: &mut level.level(),
+                    events: &mut events,
+                };
+                let seeks = goal.can_use(&mut open_fox, &mut cx);
+                let shaded_fox = Mob::new(1, kind.clone(), Vec3::new(1.5, 1.0, 0.5), 0.0);
+                let sleeps = Sleep { countdown: 0 }.can_sleep(&shaded_fox, world);
+                results.push((seeks, sleeps));
+            }
+            outcomes = Some(results);
+        });
+        assert!(ran, "vanilla data is missing");
+        let results = outcomes.expect("the test world ran");
+        assert_eq!(
+            results,
+            [(true, true), (false, false)],
+            "overworld: seeks shelter and sleeps in shade; fixed time: neither"
+        );
     }
 
     /// `SeekShelterGoal.canUse` reads `Level.isBrightOutside`, which a

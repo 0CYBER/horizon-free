@@ -744,8 +744,11 @@ fn drop_horn(m: &mut Mob, events: &mut Vec<MobEvent>) -> bool {
 }
 /// `Goat.createHorn`: the instrument is a random pick (by a random seeded
 /// with the goat's UUID hash) from `#regular_goat_horns` or, for a screaming
-/// goat, `#screaming_goat_horns`.
-pub fn create_horn(uuid: [i32; 4], screaming: bool) -> &'static str {
+/// goat, `#screaming_goat_horns`, as the world's packs bind those tags
+/// (`members`, in tag order). An emptied tag drops a plain goat horn
+/// (`None`); a world whose item table carries no instrument tags keeps
+/// vanilla's lists.
+pub fn create_horn(uuid: [i32; 4], screaming: bool, members: Option<&[String]>) -> Option<String> {
     const REGULAR: [&str; 4] = [
         "minecraft:ponder_goat_horn",
         "minecraft:sing_goat_horn",
@@ -761,8 +764,22 @@ pub fn create_horn(uuid: [i32; 4], screaming: bool) -> &'static str {
     // The UUID's Java hash code: the two halves xored, then folded to an int.
     let [a, b, c, d] = uuid;
     let mut random = horizon_core::random::LegacyRandom::new(i64::from(a ^ b ^ c ^ d));
-    let list = if screaming { SCREAMING } else { REGULAR };
-    list[random.next_int_bound(list.len() as i32).unwrap_or(0) as usize]
+    match members {
+        Some(members) => {
+            if members.is_empty() {
+                None
+            } else {
+                Some(
+                    members[random.next_int_bound(members.len() as i32).unwrap_or(0) as usize]
+                        .clone(),
+                )
+            }
+        }
+        None => {
+            let list = if screaming { SCREAMING } else { REGULAR };
+            Some(list[random.next_int_bound(list.len() as i32).unwrap_or(0) as usize].to_string())
+        }
+    }
 }
 /// `RamTarget.finishRam`.
 fn finish_ram(m: &mut Mob, events: &mut Vec<MobEvent>) {
@@ -889,6 +906,58 @@ mod long_jump_save_tests {
                 .and_then(|b| b.get("minecraft:long_jump_cooling_down")),
             None,
             "no cooldown, no key"
+        );
+    }
+}
+
+#[cfg(test)]
+mod horn_tests {
+    use super::*;
+
+    /// `Goat.createHorn` picks from `#regular_goat_horns` /
+    /// `#screaming_goat_horns` as bound: a pack's members replace vanilla's,
+    /// an emptied tag drops the plain horn, and a table with no instrument
+    /// tags keeps vanilla's lists.
+    #[test]
+    fn create_horn_reads_the_bound_tag_members() {
+        let uuid = [3, 1, 4, 1];
+        let pack = vec!["test:added_horn".to_string()];
+        assert_eq!(
+            create_horn(uuid, false, Some(&pack)).as_deref(),
+            Some("test:added_horn"),
+            "the pack's only member is the pick"
+        );
+        assert_eq!(
+            create_horn(uuid, true, Some(&[])),
+            None,
+            "an emptied tag drops a plain horn"
+        );
+        let vanilla = create_horn(uuid, false, None).expect("vanilla lists pick a horn");
+        assert!(
+            [
+                "minecraft:ponder_goat_horn",
+                "minecraft:sing_goat_horn",
+                "minecraft:seek_goat_horn",
+                "minecraft:feel_goat_horn",
+            ]
+            .contains(&vanilla.as_str()),
+            "no loaded tags: {vanilla} is not a vanilla regular horn"
+        );
+        assert_eq!(
+            create_horn(uuid, false, None),
+            create_horn(uuid, false, None),
+            "the UUID-seeded pick is stable"
+        );
+        let screaming = create_horn(uuid, true, None).expect("vanilla lists pick a horn");
+        assert!(
+            [
+                "minecraft:admire_goat_horn",
+                "minecraft:call_goat_horn",
+                "minecraft:yearn_goat_horn",
+                "minecraft:dream_goat_horn",
+            ]
+            .contains(&screaming.as_str()),
+            "screaming keeps its own list: {screaming}"
         );
     }
 }
