@@ -68,6 +68,7 @@ impl Game {
         assert!(!pressed); self.released.push((true, button)); Ok(())
     }
     fn inventory_pick_key(&mut self) { panic!("release cannot clone") }
+    fn shader_pack_key_press(&mut self, _: &str) -> bool { panic!("release cannot toggle shaders") }
     GATE
     MAPPING
     fn dispatch(&mut self, event: WindowEvent) -> Result<()> {

@@ -319,6 +319,11 @@ of P1: the others follow P1's answer.
   `texts/splashes.txt` joins it (`crates/horizon-client/src/splashes.rs`). Read
   on each resource reload.
 
+### Shader pack key (`shaderPackKey`, default `K`; `lastShaderPack`)
+- Turns the currently picked shader pack off during play, or restores the last non-empty pick when pressed again.
+- Rebound click-then-press on the Extras page (Escape unbinds it), and stored in `horizon-extras.txt` beside `lastShaderPack` so the toggled-off state and remembered pack survive restarting.
+- Shared with the Shader Packs screen via `Settings::set_shader_pick`; `HORIZON_SHADER_PACK` overrides the pick and leaves the key a no-op.
+
 ### Finer far terrain while zoomed (`lodZoomDetail`, default off)
 - No Extras page entry yet: set `lodZoomDetail:true` in `horizon-extras.txt` with
   the game closed. While a zoom magnifies far terrain (LOD Distance on), its tiles

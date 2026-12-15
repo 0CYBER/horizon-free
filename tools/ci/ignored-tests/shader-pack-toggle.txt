@@ -1,0 +1,3 @@
+# The Extras shader pack toggle key (`shaderPackKey`): physical-key and mouse dispatch in play. Both need a booted game.
+horizon-client game::shader_pack_toggle::toggle_tests::a_physical_press_toggles_once_and_a_translated_press_does_not lib daily game-boot
+horizon-client game::shader_pack_toggle::toggle_tests::a_mouse_bound_press_toggles_and_keeps_the_buttons_mappings lib daily game-boot

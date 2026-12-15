@@ -335,6 +335,57 @@ mod tests {
         );
         ExtrasScreen.wheel_step(&mut s, row, true);
         assert_eq!(s.extras.sort_key, key);
+
+        let shader_row = ExtraRow::Item(Item::ShaderPackKey);
+        let shader_key = s.extras.shader_pack_key.clone();
+        let shader_at = shell.point_at(&s, SIZE, shader_row);
+        assert_eq!(
+            shell.click(&mut s, shader_at, SIZE, false, false, false),
+            vec![
+                Output::Event(Event::ButtonClick),
+                Output::Bind(Capture::Key(extras::SHADER_PACK_KEY))
+            ]
+        );
+        ExtrasScreen.wheel_step(&mut s, shader_row, true);
+        assert_eq!(s.extras.shader_pack_key, shader_key);
+    }
+
+    #[test]
+    fn picking_remembers_last_pack_and_undo_restores_last_only_change() {
+        use crate::shader_pack_list::{Entry, Kind};
+        use crate::shader_ui::ShaderScreen;
+
+        let entry = |file: &str| Entry {
+            file: file.into(),
+            key: file.into(),
+            title: file.into(),
+            kind: Kind::Classic,
+            options: Vec::new(),
+            values: Vec::new(),
+            pages: Vec::new(),
+            traces: false,
+        };
+        let mut s = Settings {
+            shader_packs: vec![entry("PackA.zip"), entry("PackB.zip")],
+            ..Settings::default()
+        };
+        s.extras.last_shader_pack = "PackA.zip".into();
+        let before = s.clone();
+        let mut screen = ShaderScreen::default();
+
+        screen.pick_pack(&mut s, "PackB.zip".into());
+        assert_eq!(s.horizon.shader_pack, "PackB.zip");
+        assert_eq!(s.extras.last_shader_pack, "PackB.zip");
+        screen.pick_pack(&mut s, String::new());
+        assert!(s.horizon.shader_pack.is_empty());
+        assert_eq!(s.extras.last_shader_pack, "PackB.zip");
+
+        assert_eq!(screen.differs(&s, &before), Some(true));
+        let outputs = screen.undo(&mut s, &before);
+        assert!(outputs.contains(&Output::Event(Event::ShaderPack)));
+        assert!(s.horizon.shader_pack.is_empty());
+        assert_eq!(s.extras.last_shader_pack, "PackA.zip");
+        assert_eq!(screen.differs(&s, &before), Some(false));
     }
 
     #[test]

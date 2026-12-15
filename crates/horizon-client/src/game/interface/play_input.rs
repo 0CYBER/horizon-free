@@ -285,6 +285,17 @@ impl Game<'_> {
         pressed: bool,
         repeat: bool,
     ) -> Result<()> {
+        // The Extras shader pack key (`shaderPackKey`) is Horizon's own binding, read
+        // from the physical key before translation: comparing it with the translated
+        // key would fire it for a press of the key its key was rebound from. A held
+        // key's repeats do not toggle again. It is not swallowed: a key it shares with
+        // a mapping still drives that mapping, as `key.fullbright` does.
+        if pressed
+            && !repeat
+            && let Some(name) = horizon_client::keybinds::key_name(key)
+        {
+            self.shader_pack_key_press(name);
+        }
         for mapped in self.settings.keys.translate_all(key) {
             match mapped {
                 Ok(k) => {

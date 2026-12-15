@@ -645,7 +645,7 @@ impl Game<'_> {
                         &self.settings.horizon.shader_pack,
                     );
                     if key != self.settings.horizon.shader_pack {
-                        self.settings.horizon.shader_pack = key;
+                        self.settings.set_shader_pick(key);
                         self.settings.save(&Self::options_path());
                     }
                     self.settings.shader_packs =

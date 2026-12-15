@@ -701,7 +701,7 @@ impl Loading {
                         &self.settings.horizon.shader_pack,
                     );
                     if key != self.settings.horizon.shader_pack {
-                        self.settings.horizon.shader_pack = key;
+                        self.settings.set_shader_pick(key);
                         self.save_menu_settings();
                     }
                     self.settings.shader_packs =
