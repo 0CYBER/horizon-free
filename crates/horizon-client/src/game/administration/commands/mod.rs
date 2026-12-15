@@ -4409,22 +4409,11 @@ impl Game<'_> {
             .italic();
             self.feedback_unbroadcast(outgoing);
         }
-        let connections: Vec<u32> = targets
+        let guests: Vec<usize> = targets
             .iter()
-            .filter_map(|t| match t {
-                Target::Guest(conn) => Some(*conn),
-                _ => None,
-            })
+            .filter_map(|&t| self.target_guest(t))
             .collect();
         if let Some(host) = &self.lan {
-            let guests: Vec<usize> = host
-                .hub
-                .guests
-                .iter()
-                .enumerate()
-                .filter(|(_, g)| connections.contains(&g.conn))
-                .map(|(k, _)| k)
-                .collect();
             host.hub.whisper_from_source(
                 &guests,
                 horizon_client::lan::data::component_nbt(&name.component()),
@@ -4432,6 +4421,15 @@ impl Game<'_> {
             );
         }
         targets.len() as i32
+    }
+    /// The guest a player target is: another player by connection, or the player in place while a
+    /// guest's command runs as them. None for the host's own player and anything else.
+    fn target_guest(&self, target: Target) -> Option<usize> {
+        match target {
+            Target::Guest(conn) => self.guest_index(conn),
+            Target::Player => self.guest_index(self.lan_acting?),
+            _ => None,
+        }
     }
     /// MessageArgument: `@p`-style selectors in a message become names.
     pub(in crate::game) fn expand_selectors(&mut self, raw: &str) -> Text {

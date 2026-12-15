@@ -85,7 +85,20 @@ impl Game<'_> {
         let message = self.expand_selectors(&raw);
         let name = self.source_display_name();
         let targets = self.entities(ctx, "targets", true)?;
-        if self.command_source.is_some_and(|s| s.entity.is_none()) {
+        // MsgCommand.sendMessage: a player source (the guest acting, or the one `execute as`
+        // names) whispers as itself; any other source (the console, a command block, a mob
+        // under `execute as`) is told the outgoing lines and its targets get the incoming one.
+        if let Some(sender) = self.source_entity().and_then(|t| self.target_guest(t)) {
+            let guests: Vec<usize> = targets
+                .iter()
+                .filter_map(|&t| self.target_guest(t))
+                .collect();
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.whisper(sender, &guests, None, &message.plain());
+            }
+            return Ok(targets.len() as i32);
+        }
+        if !self.source_entity().is_some_and(Target::is_player) {
             return Ok(self.whisper_from_source(&targets, &name, &message));
         }
         for t in &targets {

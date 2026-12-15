@@ -86,7 +86,8 @@ address. The script then checks, from both sides, what a guest's game used to ge
              made and paper, takes the zoomed-out map, and the server has a new map for it (#868);
 - feedback:  the guest's command feedback names the guest and shows the numbers;
 - chat:      a line the host sends reaches the guest's event log (`wait-for chat`), and on the
-             server thread the host window's too;
+             server thread the host window's too; a guest's `execute if ... run say` is heard once
+             by each window when its condition holds and by none when it fails;
 - styles:    a styled tellraw reaches the host and the guest (each its own) with its colour, bold, click and hover
              events; each player's /give tells them of the Diamonds! advancement before the give's
              own message, and never echoes their command back to them as `[Name: ...]`;
@@ -3436,6 +3437,23 @@ def check_chat(host, guest, out):
     seen = {g.name: g.raw('wait-for', 'chat', line, '--timeout', 10, '--since', 0).get('ok')
             for g in (guest, host)}
     guest.shot(out, 'chat')
+    # A guest's `execute ... run say` goes through the dispatcher (#18570): with its condition
+    # holding, each window hears the line once; failing, no window hears anything.
+    stamp = int(time.time())
+    said, quiet = f'execute said {stamp}', f'execute quiet {stamp}'
+    since = {g.name: g.raw('events')['last'] for g in (host, guest)}
+    guest('command', command=f'execute if dimension minecraft:the_end run say {quiet}')
+    guest('command', command=f'execute if dimension minecraft:overworld run say {said}')
+    for g in (host, guest):
+        g.raw('wait-for', 'chat', said, '--timeout', 10, '--since', since[g.name])
+        g.wait(20)
+    heard = {}
+    for g in (host, guest):
+        chat = g.raw('messages', 20)['chat']
+        heard[g.name] = {'said': sum(said in l for l in chat), 'quiet': sum(quiet in l for l in chat)}
+    for name, got in heard.items():
+        assert got == {'said': 1, 'quiet': 0}, f'{name} heard the execute says: {got}'
+    seen['execute say'] = heard
     return seen
 
 

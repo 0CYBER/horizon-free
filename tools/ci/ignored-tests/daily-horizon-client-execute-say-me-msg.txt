@@ -1,0 +1,1 @@
+horizon-client game::native_chat_recipients_tests::execute_runs_say_me_and_msg_only_when_their_condition_holds lib daily resources
