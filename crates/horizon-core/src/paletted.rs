@@ -769,7 +769,7 @@ impl PalettedContainer {
         match &self.palette {
             Palette::Single(value) => out.fill(*value),
             Palette::List(list) => match self.bits {
-                4 => Self::unpack_mapped_fixed::<4, 16, u32>(&self.words, out, list),
+                4 => horizon_simd::unpack::unpack_u4_mapped_u32(&self.words, list, out),
                 5 => Self::unpack_mapped_fixed::<5, 12, u32>(&self.words, out, list),
                 6 => Self::unpack_mapped_fixed::<6, 10, u32>(&self.words, out, list),
                 7 => Self::unpack_mapped_fixed::<7, 9, u32>(&self.words, out, list),
@@ -832,6 +832,15 @@ impl PalettedContainer {
             }
         }
     }
+    /// Specialized `u32` version of [`Self::unpack_ids_mapped`] that uses SIMD for 4-bit storage.
+    pub fn unpack_ids_mapped_u32(&self, out: &mut [u32], map: &[u32]) {
+        assert_eq!(out.len(), self.strategy.entries());
+        match self.bits {
+            0 => {}
+            4 => horizon_simd::unpack::unpack_u4_mapped_u32(&self.words, map, out),
+            _ => self.unpack_ids_mapped(out, map),
+        }
+    }
     /// The palette id of every entry in index order, and the list palette
     /// they index (`get(i)` is `list[ids[i]]`), without looking the values
     /// up; `None` (and `ids` untouched) for a single-value or global palette.
@@ -841,11 +850,11 @@ impl PalettedContainer {
         };
         assert_eq!(ids.len(), self.strategy.entries());
         match self.bits {
-            4 => Self::unpack_ids_fixed::<4, 16>(&self.words, ids),
+            4 => horizon_simd::unpack::unpack_u4_to_u16(&self.words, ids),
             5 => Self::unpack_ids_fixed::<5, 12>(&self.words, ids),
             6 => Self::unpack_ids_fixed::<6, 10>(&self.words, ids),
             7 => Self::unpack_ids_fixed::<7, 9>(&self.words, ids),
-            8 => Self::unpack_ids_fixed::<8, 8>(&self.words, ids),
+            8 => horizon_simd::unpack::unpack_u8_to_u16(&self.words, ids),
             bits => {
                 let per = 64 / usize::from(bits);
                 let m = mask(bits);
