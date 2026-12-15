@@ -233,6 +233,10 @@ name = "resource_memory"
 path = "../horizon-client/examples/resource_memory.rs"
 
 [[example]]
+name = "autosave_bench"
+path = "../horizon-client/examples/autosave_bench.rs"
+
+[[example]]
 name = "save_batch_bench"
 path = "../horizon-client/examples/save_batch_bench.rs"
 
