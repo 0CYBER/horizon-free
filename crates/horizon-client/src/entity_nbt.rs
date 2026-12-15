@@ -992,6 +992,37 @@ pub fn mob_to_nbt(
         "current_impulse_context_reset_grace_time".into(),
         Tag::Int(m.impulse_grace_time),
     );
+    // `LivingEntity.addAdditionalSaveData`:
+    // `storeNullable(current_explosion_impact_pos, …)` writes no key for a
+    // null impact point, so a stale loaded copy goes too.
+    match m.impulse_impact_pos {
+        Some(pos) => {
+            map.insert(
+                "current_explosion_impact_pos".into(),
+                crate::save::doubles(&[pos.x, pos.y, pos.z]),
+            );
+        }
+        None => {
+            map.remove(&"current_explosion_impact_pos".into());
+        }
+    }
+    // `LivingEntity.addAdditionalSaveData`: `lastHurtByPlayer` and its memory
+    // time, only while the reference stands; otherwise neither key (a stale
+    // loaded copy included). The mob reference beside it is the game layer's
+    // save-time projection (`put_last_hurt_by_mob`).
+    match m.ai.last_hurt_by_player_ref {
+        Some(uuid) => {
+            map.insert("last_hurt_by_player".into(), Tag::IntArray(uuid.to_vec()));
+            map.insert(
+                "last_hurt_by_player_memory_time".into(),
+                Tag::Int(m.ai.last_hurt_by_player),
+            );
+        }
+        None => {
+            map.remove(&"last_hurt_by_player".into());
+            map.remove(&"last_hurt_by_player_memory_time".into());
+        }
+    }
     // What the mob's class saves: a content mod's living type saves as its
     // template does (the `id` written above stays its own).
     let id = m.kind.class_id();
@@ -2275,8 +2306,12 @@ fn mob_from_nbt_at(
     }
     mob_death::read(&mut m, tag);
     m.ai.ai_paused = ai_pause::read(tag);
-    m.impulse_grace_time =
-        number(tag.get("current_impulse_context_reset_grace_time")).unwrap_or(0) as i32;
+    // `LivingEntity.readAdditionalSaveData`: the grace time
+    // (`getIntOr(…, 0)`) and the impact point (`read(…).orElse(null)`), as
+    // `save::saved_impulse` reads them for a player.
+    let impulse = crate::save::saved_impulse(Some(tag));
+    m.impulse_grace_time = impulse.reset_grace_time;
+    m.impulse_impact_pos = impulse.impact_position;
     // Mob.readAdditionalSaveData overrides what the constructor set (copper
     // golems and elder guardians start persistent).
     m.persistent = flag(tag, "PersistenceRequired");

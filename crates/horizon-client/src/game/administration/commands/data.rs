@@ -539,6 +539,11 @@ impl Game<'_> {
                     .professions
                     .state_index(&new.extra.profession)
                     .is_none();
+                // `LivingEntity.readAdditionalSaveData` reads the player-hurt
+                // pair the merged compound carries; the live AI restored
+                // below would otherwise discard a merge that sets them.
+                // Applied to the credit map after the slot borrow ends.
+                let mut merged_player_hurt: Option<(Option<[i32; 4]>, i32)> = None;
                 if let Some(slot) = self.mobs.iter_mut().find(|m| m.id == id) {
                     // LivingEntity.readAdditionalSaveData only replaces a decoded
                     // Brain. Keep the Allay's modeled LIKED_PLAYER when the
@@ -606,7 +611,12 @@ impl Game<'_> {
                     if slot.species() == horizon_client::mobs::Species::Shulker {
                         horizon_client::mobs::shulker::keep_eased_peek(slot, &old);
                     }
+                    let merged_ref = slot.ai.last_hurt_by_player_ref;
+                    let merged_memory = slot.ai.last_hurt_by_player;
                     slot.ai = old.ai;
+                    slot.ai.last_hurt_by_player_ref = merged_ref;
+                    slot.ai.last_hurt_by_player = merged_memory;
+                    merged_player_hurt = Some((merged_ref, merged_memory));
                     // Mob.readAdditionalSaveData updates persistent home fields,
                     // while retaining the rest of the live AI/runtime state.
                     entity_nbt::read_mob_home(slot, &tag);
@@ -624,6 +634,20 @@ impl Game<'_> {
                         // `readPersistentAngerSaveData` set the end time as written.
                         slot.extra.anger_stamp = Some((slot.extra.anger, slot.age));
                     }
+                }
+                // Keep the credit map naming the restored reference while
+                // its memory stands, as a load does (`resolve_last_hurt_by_refs`).
+                if let Some((Some(uuid), memory)) = merged_player_hurt
+                    && memory > 0
+                {
+                    self.last_hurt_by_player.insert(
+                        id,
+                        crate::game::combat::PlayerCredit(
+                            horizon_client::lan::playerdata::ints_uuid(uuid),
+                        ),
+                    );
+                } else if merged_player_hurt.is_some() {
+                    self.last_hurt_by_player.remove(&id);
                 }
                 if replaces_mount_inventory {
                     self.invalidate_mount_windows(id);

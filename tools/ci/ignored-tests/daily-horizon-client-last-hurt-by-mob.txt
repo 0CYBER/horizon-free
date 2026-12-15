@@ -1,0 +1,4 @@
+horizon-client game::creatures::conversion_identity::tests::a_converted_mob_keeps_its_player_credit lib daily resources
+horizon-client game::last_hurt_by_mob_tests::a_dead_loaded_mob_regains_its_player_credit lib daily resources
+horizon-client game::last_hurt_by_mob_tests::a_loaded_player_hurt_and_impulse_context_save_back lib daily resources
+horizon-client game::last_hurt_by_mob_tests::a_player_hit_without_exact_credit_saves_the_levels_player lib daily resources

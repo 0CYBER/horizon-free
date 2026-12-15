@@ -341,7 +341,11 @@ impl Game<'_> {
         let beside = Some(horizon_core::position::BlockPos::new(x, y, z));
         let sneaking = self.remote_shift_down();
         let creative = self.creative;
-        self.with_level(|b, level, ticks| {
+        // A lit campfire at either place the pour can land, before the
+        // water puts it out (`CampfireBlock.placeLiquid`).
+        let douse_target = self.lit_campfire_signal(target);
+        let douse_beside = self.lit_campfire_signal(hit.beside());
+        let (succeeded, changes, sounds, emptied_at) = self.with_level(|b, level, ticks| {
             let mut level = DryLevel::new(level);
             let emptied = b.bucket_empty(
                 &mut level, ticks, pos, beside, content, sound, sneaking, creative,
@@ -358,8 +362,31 @@ impl Game<'_> {
                 emptied.is_some(),
                 client_change.then(|| level.into_changes()),
                 sounds,
+                emptied,
             )
-        })
+        });
+        // `CampfireBlock.douse` draws its twenty puffs on the pouring
+        // player's own client only, as the shovel's are in
+        // `predict_campfire_douse`; where water evaporates the pour hisses
+        // away instead and puts nothing out.
+        if succeeded
+            && content.is_water()
+            && !self.dimension_type().water_evaporates
+            && let Some(at) = emptied_at
+        {
+            let pos = [at.x, at.y, at.z];
+            let signal = if pos == target {
+                douse_target
+            } else if pos == hit.beside() {
+                douse_beside
+            } else {
+                None
+            };
+            if let Some(signal) = signal {
+                self.campfire_douse_puffs(pos, signal);
+            }
+        }
+        (succeeded, changes, sounds)
     }
 
     /// Whether `held`'s `Item.use` needs a target this client sees none of

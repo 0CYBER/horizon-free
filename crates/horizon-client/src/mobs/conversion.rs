@@ -100,6 +100,7 @@ pub fn single(from: &Mob, to: &mut Mob, params: Params) {
     to.fall_distance = from.fall_distance;
     to.extra.fall_flying = from.extra.fall_flying;
     to.ai.last_hurt_by_player = from.ai.last_hurt_by_player;
+    to.ai.last_hurt_by_player_ref = from.ai.last_hurt_by_player_ref;
     to.hurt_time = from.hurt_time;
     to.body_yaw = from.body_yaw;
     to.previous_body_yaw = from.body_yaw;

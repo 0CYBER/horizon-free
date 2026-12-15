@@ -45,7 +45,12 @@ pub(super) fn resolve(m: &mut Mob, source: &Damage) {
         }
     }
     if who == Who::Player {
+        // `LivingEntity.setLastHurtByPlayer(player, 100)`. This layer does
+        // not know the acting player's UUID: the game layer records the
+        // exact credit (`remember_mob_player_credit`), and the save
+        // projection falls back to the level's player where none stands.
         m.ai.last_hurt_by_player = 100;
+        m.ai.last_hurt_by_player_ref = None;
     }
 }
 /// The species' hooks that run before `LivingEntity.hurtServer`'s guards:

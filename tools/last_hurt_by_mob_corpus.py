@@ -16,7 +16,11 @@ entity with that UUID arrives, it resolves, is past 100 ticks, and ends. A fourt
 naming its own UUID: `EntityReference.getEntity` resolves any matching living entity, the holder
 included, so it is kept like `echo`'s and ends after 100 ticks. A NoAI spider (`calm`) and a fifth pig
 (`stirred`) each take a `wind_charge` hit from `a`: the spider is in `#no_anger_from_wind_charge`, so it
-records nobody, while the pig names `a`.
+records nobody, while the pig names `a`. Last, a sixth pig (`loaded`) is summoned already carrying
+`last_hurt_by_player` with `last_hurt_by_player_memory_time` 50, an impulse grace time of 7 and a
+`current_explosion_impact_pos`: read back at once, after 50 ticks (the memory is spent but the
+reference stands one more tick, as `baseTick` decrements then drops) and after 51 (both player keys
+gone, the impact point still standing, since only a fall-damage evaluation clears it).
 
 Label classes, declared before any native run: `target-` rows are the precise `last_hurt_by_mob` and
 `ticks_since_last_hurt_by_mob` reads after each action; `body-` rows are the victim's full saved body
@@ -33,6 +37,7 @@ def uuid(n):
 
 VICTIM, A, B, ECHO, GHOST, SELF = uuid(1), uuid(2), uuid(3), uuid(4), uuid(5), uuid(6)
 CALM, STIRRED = uuid(7), uuid(8)
+LOADED = uuid(9)
 
 
 def last_hurt_by_mob(full=False):
@@ -51,9 +56,13 @@ def last_hurt_by_mob(full=False):
             cmd('/tick step 1', f'{label}-{i}', admission=False)
             ops.append({'op': 'tick', 'n': 1})
 
-    def read(label, who=VICTIM):
+    def read(label, who=VICTIM, player_fields=False):
         for field in ('last_hurt_by_mob', 'ticks_since_last_hurt_by_mob'):
             cmd(f'/data get entity {who} {field}', f'target-{label}-{field}', admission=False)
+        if player_fields:
+            for field in ('last_hurt_by_player', 'last_hurt_by_player_memory_time',
+                          'current_impulse_context_reset_grace_time', 'current_explosion_impact_pos'):
+                cmd(f'/data get entity {who} {field}', f'target-{label}-{field}', admission=False)
         cmd(f'/data get entity {who} Health', f'{label}-health', admission=False)
         cmd(f'/data get entity {who}', f'body-{label}', admission=False)
 
@@ -125,7 +134,23 @@ def last_hurt_by_mob(full=False):
         f'UUID:[I;24724,0,0,99]}}', 'named-summon', admission=False)
     step(1, 'after-named')
     read('ghost-resolved', GHOST)
+    # A pig summoned with the player-hurt pair and the impulse context already
+    # in its data: `baseTick` spends the memory over 50 ticks and drops the
+    # reference on the 51st; the impact point is cleared only by a fall-damage
+    # evaluation, which a standing NoAI pig never takes.
+    cmd(f'/summon pig 14.5 {Y} 4.5 {{NoAI:1b,PersistenceRequired:1b,Silent:1b,Health:10f,'
+        f'Rotation:[0f,0f],Motion:[0d,0d,0d],UUID:[I;24724,0,0,9],'
+        f'last_hurt_by_player:[I;24724,0,0,77],last_hurt_by_player_memory_time:50,'
+        f'current_impulse_context_reset_grace_time:7,'
+        f'current_explosion_impact_pos:[1.5d,{Y}d,-2.5d]}}', 'loaded-summon', admission=False)
+    cmd(f'/execute as {LOADED} if entity @s[type=pig,x=14.5,y={Y},z=4.5,distance=..0.001]',
+        'loaded-is', 1)
+    read('loaded-0', LOADED, player_fields=True)
+    step(50, 'loaded-50')
+    read('loaded-50', LOADED, player_fields=True)
+    step(1, 'loaded-51')
+    read('loaded-51', LOADED, player_fields=True)
     cmd('/execute store result score #now lh run time query gametime', 'diag-clock-now', admission=False,
         diagnostic=True)
-    cmd('/scoreboard players operation #now lh -= #start lh', 'clock', 152)
+    cmd('/scoreboard players operation #now lh -= #start lh', 'clock', 203)
     return ops

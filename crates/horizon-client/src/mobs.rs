@@ -1725,6 +1725,10 @@ pub struct Mob {
     /// `LivingEntity.currentImpulseContextResetGraceTime`: ticks left to keep
     /// the impulse context after a wind charge or mace impulse.
     pub impulse_grace_time: i32,
+    /// `LivingEntity.currentImpulseImpactPos`: the point fall damage is
+    /// measured from while the impulse context stands (`storeNullable`
+    /// `current_explosion_impact_pos`, absent when null).
+    pub impulse_impact_pos: Option<Vec3>,
     pub age: u32,
     pub limb_position: f32,
     pub limb_speed: f32,
@@ -4195,6 +4199,7 @@ impl Mob {
             invulnerable_time: 0,
             death_time: 0,
             impulse_grace_time: 0,
+            impulse_impact_pos: None,
             age: 0,
             limb_position: 0.0,
             limb_speed: 0.0,
@@ -4966,7 +4971,9 @@ impl Mob {
             && self.invulnerable == 0
             && self.invulnerable_time == 0
             && self.ai.last_hurt_by_player == 0
+            && self.ai.last_hurt_by_player_ref.is_none()
             && self.impulse_grace_time == 0
+            && self.impulse_impact_pos.is_none()
             && !self.ai.swinging
             && self.velocity == Vec3::ZERO
             && self.position == self.previous

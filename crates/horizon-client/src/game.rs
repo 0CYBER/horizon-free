@@ -7298,6 +7298,10 @@ impl Game<'_> {
             // Shift no longer counts.
             let sneaking = self.keys.held(Mapping::Sneak);
             let creative = self.creative;
+            // A lit campfire at either place the pour can land, before the
+            // water puts it out (`CampfireBlock.placeLiquid`).
+            let douse_target = self.lit_campfire_signal(target);
+            let douse_beside = self.lit_campfire_signal(hit.beside());
             let emptied = self.with_level(|b, level, ticks| {
                 b.bucket_empty(
                     level, ticks, pos, beside, content, sound, sneaking, creative,
@@ -7309,6 +7313,27 @@ impl Game<'_> {
             };
             if self.dimension_type().water_evaporates && content.is_water() {
                 self.evaporation_smoke([emptied.x, emptied.y, emptied.z]);
+            }
+            // `CampfireBlock.douse` draws its twenty puffs on the pouring
+            // player's own client only (a guest's client predicts them on
+            // its DryLevel, as the shovel's are drawn in
+            // `use_campfire_douse`); where water evaporates the pour hisses
+            // away instead and puts nothing out.
+            if self.lan_acting.is_none()
+                && content.is_water()
+                && !self.dimension_type().water_evaporates
+            {
+                let at = [emptied.x, emptied.y, emptied.z];
+                let signal = if at == target {
+                    douse_target
+                } else if at == hit.beside() {
+                    douse_beside
+                } else {
+                    None
+                };
+                if let Some(signal) = signal {
+                    self.campfire_douse_puffs(at, signal);
+                }
             }
             // `BucketItem.emptyContents` uses `playSound(player, …)`: the
             // actor's client already played the empty / evaporate sound from

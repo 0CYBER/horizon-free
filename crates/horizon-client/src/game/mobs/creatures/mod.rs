@@ -1495,6 +1495,11 @@ impl Game<'_> {
         // `EntityEvent.Size` for the sizes that changed outside the mob ticks (spawns,
         // commands, a player's interaction), before the ticks move by them.
         self.native_mob_sizes();
+        // Resolve saved attacker UUIDs and restore saved player credit
+        // before anything reads them — a loaded mob already dead at the
+        // start of this pass takes its killer from the credit map in
+        // `mob_died` below.
+        self.resolve_last_hurt_by_refs();
         // LivingEntity.die runs when the killing blow lands: mobs killed
         // since the last tick (by the player, explosions...) die first.
         let killed: Vec<Mob> = self
@@ -1509,8 +1514,7 @@ impl Game<'_> {
         }
         // Their victims have been looted and mourned: no charged creeper is
         // waiting any more.
-        // Resolve saved attacker UUIDs before the mobs run baseTick.
-        self.resolve_last_hurt_by_refs();
+        // Resolve saved anger UUIDs before the mobs run baseTick.
         self.resolve_angry_at_refs();
         self.combat.charged_exploders.clear();
         self.combat.exploded.clear();
@@ -2402,6 +2406,7 @@ impl Game<'_> {
             return;
         };
         m.ai.last_hurt_by_player = if owner.is_some() { 100 } else { 0 };
+        m.ai.last_hurt_by_player_ref = owner;
         match owner {
             Some(uuid) => self.last_hurt_by_player.insert(
                 victim,
@@ -2413,6 +2418,13 @@ impl Game<'_> {
     /// Remember the acting player for a mob's `lastHurtByPlayer`.
     pub(super) fn remember_mob_player_credit(&mut self, victim: u32) {
         if let Some(uuid) = self.player_uuid_of(self.lan_acting) {
+            if let Some(m) = self.mobs.iter_mut().find(|m| m.id == victim) {
+                // `setLastHurtByPlayer(player, 100)`: the reference and its
+                // memory time are set as one pair, not left to whichever
+                // hurt resolve happened to run before this credit.
+                m.ai.last_hurt_by_player_ref = Some(uuid);
+                m.ai.last_hurt_by_player = 100;
+            }
             self.last_hurt_by_player.insert(
                 victim,
                 super::combat::PlayerCredit(horizon_client::lan::playerdata::ints_uuid(uuid)),

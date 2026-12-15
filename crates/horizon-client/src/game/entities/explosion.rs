@@ -1567,6 +1567,10 @@ impl Game<'_> {
                                             horizon_client::lan::playerdata::ints_uuid(uuid),
                                         ),
                                     );
+                                    // The exact acting player stands in the
+                                    // mob's own reference too, as
+                                    // `remember_mob_player_credit` leaves it.
+                                    self.mobs[i].ai.last_hurt_by_player_ref = Some(uuid);
                                 }
                                 if let Some(host) = self.lan.as_mut() {
                                     match guest {

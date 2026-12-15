@@ -7,6 +7,13 @@ impl Game<'_> {
     pub(in crate::game) fn transfer_conversion_identity(&mut self, from: u32, to: u32) {
         use crate::game::commands::Target;
 
+        // The exact player credit is the converted mob's own: it lives in
+        // the game layer keyed by the old mob's id, so it moves to the new
+        // one (the copied `last_hurt_by_player_ref` already names the same
+        // player; the map entry is what kill credit and the save read).
+        if let Some(credit) = self.last_hurt_by_player.remove(&from) {
+            self.last_hurt_by_player.insert(to, credit);
+        }
         let tags = self.tags_of(Target::Mob(from));
         if !tags.is_empty() {
             self.set_entity_tags(Target::Mob(to), &tags);
@@ -142,6 +149,36 @@ mod tests {
                 .unwrap();
             assert_eq!(MARK.get_existing(game, Holder::Entity(witch)), Ok(Some(7)));
             assert_eq!(LOOSE.get_existing(game, Holder::Entity(witch)), Ok(None));
+        });
+    }
+
+    /// A converted mob keeps the exact player credit recorded against the
+    /// old mob's id: the entry moves to the new id, so its saved
+    /// `last_hurt_by_player` and its kill credit name the player that hit it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_converted_mob_keeps_its_player_credit() {
+        with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:villager")
+                .unwrap()
+                .clone();
+            let villager = Mob::new(500, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
+            game.mobs.push(villager.clone());
+            let credit = crate::game::combat::PlayerCredit(99);
+            game.last_hurt_by_player.insert(500, credit);
+            let params = Params {
+                keep_equipment: false,
+                preserve_can_pick_up_loot: false,
+            };
+            let witch = game
+                .convert_to(&villager, "minecraft:witch", params, false, |_, _| {})
+                .unwrap();
+            assert_eq!(game.last_hurt_by_player.get(&witch), Some(&credit));
+            assert!(!game.last_hurt_by_player.contains_key(&500), "moved, not copied");
         });
     }
 

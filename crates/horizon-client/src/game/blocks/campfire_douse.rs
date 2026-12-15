@@ -6,6 +6,32 @@ use horizon_core::position::BlockPos;
 use horizon_world::chunk::BlockState;
 
 impl Game<'_> {
+    /// `CampfireBlock.douse` on this client: the twenty smoke puffs of
+    /// `makeParticles(level, pos, signalFire, smoking = true)`.
+    pub(super) fn campfire_douse_puffs(&mut self, pos: [i32; 3], signal: bool) {
+        for _ in 0..20 {
+            make_campfire_smoke(&mut self.particles, pos, signal, true);
+        }
+    }
+
+    /// The signal-fire flag of the lit, not-yet-waterlogged campfire at
+    /// `pos`, where pouring water into it would put it out
+    /// (`CampfireBlock.placeLiquid`: `!waterlogged && isLit`): None
+    /// elsewhere (a lit waterlogged campfire, set by hand, stays lit and
+    /// draws no douse).
+    pub(super) fn lit_campfire_signal(&self, pos: [i32; 3]) -> Option<bool> {
+        let state = self
+            .pack
+            .assets
+            .registry
+            .state(self.world.block(pos[0], pos[1], pos[2]))?;
+        let campfire = matches!(&*state.name, "minecraft:campfire" | "minecraft:soul_campfire");
+        let lit = state.properties.get("lit").map(String::as_str) == Some("true");
+        let dry = state.properties.get("waterlogged").map(String::as_str) != Some("true");
+        (campfire && lit && dry)
+            .then(|| state.properties.get("signal_fire").map(String::as_str) == Some("true"))
+    }
+
     /// The lit campfire at `pos` that `held` puts out, when the item is in
     /// `#minecraft:douses_campfires` (`CampfireBlock.useItemOn`).
     fn campfire_to_douse(&self, pos: [i32; 3], held: Option<&ItemStack>) -> Option<BlockState> {
@@ -48,9 +74,7 @@ impl Game<'_> {
             return false;
         };
         let signal = state.properties.get("signal_fire").map(String::as_str) == Some("true");
-        for _ in 0..20 {
-            make_campfire_smoke(&mut self.particles, pos, signal, true);
-        }
+        self.campfire_douse_puffs(pos, signal);
         let at = BlockPos::new(pos[0], pos[1], pos[2]);
         self.predict_blocks(&vec![(at, unlit)], seq);
         true
@@ -111,9 +135,7 @@ impl Game<'_> {
         // then the block change game event from the player.
         if self.lan_acting.is_none() {
             let signal = state.properties.get("signal_fire").map(String::as_str) == Some("true");
-            for _ in 0..20 {
-                make_campfire_smoke(&mut self.particles, pos, signal, true);
-            }
+            self.campfire_douse_puffs(pos, signal);
         }
         self.post_block_game_event("minecraft:block_change", pos, self.sculk_actor(), None);
         self.level_set(pos, unlit)?;

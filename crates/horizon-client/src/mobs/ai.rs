@@ -441,8 +441,12 @@ pub struct Ai {
     pub last_hurt_by_time: i32,
     /// The bare UUID of an unresolved `lastHurtByMob` (see `hurt_by`).
     pub last_hurt_by_ref: Option<[i32; 4]>,
-    /// Ticks left during which kills count as player kills.
+    /// `LivingEntity.lastHurtByPlayerMemoryTime`: ticks left during which
+    /// kills count as player kills.
     pub last_hurt_by_player: i32,
+    /// `LivingEntity.lastHurtByPlayer`: the player reference (its UUID), saved
+    /// beside the memory time above; `baseTick` drops it once that runs out.
+    pub last_hurt_by_player_ref: Option<[i32; 4]>,
     pub no_action_time: i32,
     pub ai_paused: bool, // A mod paused serverAiStep (`MobRef::set_ai_paused`): mobs/ai_pause.rs.
     pub dab_turns: u32,
@@ -1124,6 +1128,9 @@ pub fn tick_until_consumption(
     m.ai.seen_cache.clear();
     if m.ai.last_hurt_by_player > 0 {
         m.ai.last_hurt_by_player -= 1;
+    } else {
+        // `LivingEntity.baseTick`: the memory spent, the reference goes too.
+        m.ai.last_hurt_by_player_ref = None;
     }
     drop_invalid_player_target(m, w);
     // Mob.tick pre-update hooks (Creeper.tick swells before super.tick).

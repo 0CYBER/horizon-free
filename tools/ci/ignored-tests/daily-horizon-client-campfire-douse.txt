@@ -1,0 +1,5 @@
+# Campfire water-pour douse puffs, local and predicted; using prepared vanilla resources.
+horizon-client game::campfire::campfire_tests::pouring_water_on_a_lit_campfire_draws_the_douse_puffs lib daily resources
+horizon-client game::campfire::campfire_tests::pouring_water_on_a_lit_waterlogged_campfire_draws_no_douse_puffs lib daily resources
+horizon-client game::remote::interaction_event_tests::pouring_water_on_a_lit_campfire_predicts_the_douse_puffs lib daily resources
+horizon-client game::remote::interaction_event_tests::pouring_water_on_a_lit_waterlogged_campfire_predicts_no_douse_puffs lib daily resources
