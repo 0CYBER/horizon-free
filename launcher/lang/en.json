@@ -1832,6 +1832,7 @@
   "{tps} TPS": "{tps} TPS",
   "{url} must use HTTPS": "{url} must use HTTPS",
   "{value}%": "{value}%",
+  "{value}: say system or a language code such as en, fr or de": "{value}: say system or a language code such as en, fr or de",
   "{version} available": "{version} available",
   "{version} from Horizon's registry, its own profile: {mods}": "{version} from Horizon's registry, its own profile: {mods}",
   "{version} installs when you close Horizon": "{version} installs when you close Horizon",

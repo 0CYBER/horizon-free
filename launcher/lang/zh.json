@@ -1325,6 +1325,7 @@
   "{url} must use HTTPS": "{url} 必须使用 HTTPS",
   "{value} px": "{value} 像素",
   "{value}%": "{value}%",
+  "{value}: say system or a language code such as en, fr or de": "{value}：请说 system，或 en、fr、de 之类的语言代码",
   "{version} available": "{version} 可用",
   "{version} from Horizon's registry, its own profile: {mods}": "来自 Horizon 注册表的 {version}，其专属配置文件：{mods}",
   "{version} is not installed": "{version} 未安装",
