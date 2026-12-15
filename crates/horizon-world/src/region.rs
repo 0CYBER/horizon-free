@@ -19,6 +19,8 @@ use {
 };
 
 const SECTOR: usize = 4096;
+/// Zero padding for a chunk's last sector: streamed from this instead of a resized Vec.
+const ZERO_PAD: [u8; SECTOR] = [0; SECTOR];
 const HEADER: usize = SECTOR * 2;
 const MAX_COMPRESSED: usize = 64 * 1024 * 1024;
 
@@ -692,7 +694,6 @@ impl RegionFile {
         let directory = self.path.parent().unwrap_or(Path::new(".")).to_owned();
         let external_file = external_path(&directory, chunk);
         let temporary = directory.join(format!(".c.{}.{}.mcc.tmp", chunk.x, chunk.z));
-        let mut data = Vec::with_capacity(sectors * SECTOR);
         if external {
             // A link at the temporary's name is replaced, never written through; the rename
             // then replaces a link at the `.mcc`'s own name.
@@ -703,28 +704,34 @@ impl RegionFile {
                 self.free(start, sectors);
                 return Err(e);
             }
-            data.extend_from_slice(&1u32.to_be_bytes());
-            data.push(record.compression as u8 | 128);
-        } else {
-            data.extend_from_slice(&(record.compressed.len() as u32 + 1).to_be_bytes());
-            data.push(record.compression as u8);
-            data.extend_from_slice(&record.compressed);
         }
-        data.resize(sectors * SECTOR, 0);
         // The sectors first, then the `.mcc`: until the rename the chunk's
         // stub in memory still names the `.mcc` it had, so a step that fails
-        // leaves the two matched.
-        let written = self
-            .file
-            .seek(SeekFrom::Start((start * SECTOR) as u64))
-            .and_then(|_| self.file.write_all(&data))
-            .and_then(|_| {
-                if external {
-                    fs::rename(&temporary, &external_file)
-                } else {
-                    Ok(())
-                }
-            });
+        // leaves the two matched. Payload streams to the file in fixed pieces
+        // (length+codec head, the compressed bytes, zero pad under one sector)
+        // instead of one sectors-sized Vec copy.
+        let written = (|| {
+            self.file.seek(SeekFrom::Start((start * SECTOR) as u64))?;
+            let mut head = [0u8; 5];
+            if external {
+                head[..4].copy_from_slice(&1u32.to_be_bytes());
+                head[4] = record.compression as u8 | 128;
+                self.file.write_all(&head)?;
+                self.file.write_all(&ZERO_PAD[..SECTOR - 5])?;
+            } else {
+                head[..4].copy_from_slice(&(record.compressed.len() as u32 + 1).to_be_bytes());
+                head[4] = record.compression as u8;
+                self.file.write_all(&head)?;
+                self.file.write_all(&record.compressed)?;
+                let pad = sectors * SECTOR - (5 + record.compressed.len());
+                self.file.write_all(&ZERO_PAD[..pad])?;
+            }
+            if external {
+                fs::rename(&temporary, &external_file)
+            } else {
+                Ok(())
+            }
+        })();
         if let Err(e) = written {
             if external {
                 let _ = fs::remove_file(&temporary);
