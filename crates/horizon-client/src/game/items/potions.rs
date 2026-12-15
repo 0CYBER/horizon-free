@@ -2386,12 +2386,15 @@ impl Game<'_> {
                             if (*id == "instant_damage") != inverted {
                                 // HealOrHarmMobEffect.applyInstantaneousEffect: indirectMagic(cloud, owner).
                                 let source = Damage::indirect_magic(owner, at);
-                                if m.damage_by(
+                                let hurt = m.damage_by(
                                     crate::game::entity::damage_level_of!(self, scoped),
                                     amount(6),
                                     source,
                                     "minecraft:area_effect_cloud",
-                                ) && owner == Some(Who::Player)
+                                );
+                                self.settle_creaking_hurt(mob);
+                                if hurt
+                                    && owner == Some(Who::Player)
                                     && let Some(uuid) = self.player_uuid_of(guest)
                                 {
                                     self.last_hurt_by_player.insert(
@@ -2833,6 +2836,7 @@ impl Game<'_> {
                         source,
                         "minecraft:splash_potion",
                     );
+                    self.settle_creaking_hurt(id);
                     if hurt
                         && owner.player
                         && let Some(uuid) = self.player_uuid_of(owner.guest)

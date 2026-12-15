@@ -742,7 +742,9 @@ impl Game<'_> {
                 m.ignite_for_ticks(160);
             }
 
+            let id = m.id;
             m.damage(crate::game::entity::damage_level_of!(self), 5.0, damage);
+            self.settle_creaking_hurt(id);
         }
         for entity in powered {
             self.native_creeper_power(entity, [at[0], at[1], at[2]]);

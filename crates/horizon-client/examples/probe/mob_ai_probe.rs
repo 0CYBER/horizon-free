@@ -1380,7 +1380,9 @@ pub fn main() -> horizon_client::Result<()> {
                     .map_or([0.0; 3], |p| [p.position.x, p.position.y, p.position.z]);
                 mobs[i].damage(&mut test_level.level(), 1.0, Damage::player(at));
                 // Creaking.hurtServer: the heart's reaction, then the sway.
-                if let Some((home, by_player)) = creaking::take_hurt(&mut mobs[i], &w) {
+                if let Some((home, by_player)) =
+                    creaking::take_hurt(&mut mobs[i], w.world, &mut events)
+                {
                     if by_player && let Some((_, h)) = hearts.iter_mut().find(|(at, _)| *at == home)
                     {
                         let mut host = Host {
@@ -1794,6 +1796,9 @@ pub fn main() -> horizon_client::Result<()> {
                 let _ = writeln!(out, "{t} leads {dropped_leads}");
             }
             for e in &events {
+                if s.name == "heart_hurt" && matches!(e, MobEvent::EntityEvent { event: 66, .. }) {
+                    let _ = writeln!(out, "{t} entity 66");
+                }
                 // Each sound with the `SoundSource` its packet carries: the
                 // name table's for a plain sound, else the one it names.
                 let sound = match e {

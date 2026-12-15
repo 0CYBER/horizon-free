@@ -659,6 +659,7 @@ impl Game<'_> {
                     amount,
                     Damage::fireworks(attacker, at),
                 );
+                self.settle_creaking_hurt(id);
                 // LivingEntity.hurtServer: a player's rocket makes them the
                 // last player to hurt it (`setLastHurtByPlayer`), so its death
                 // message names them and their item.

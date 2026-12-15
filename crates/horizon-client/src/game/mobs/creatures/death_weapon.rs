@@ -90,6 +90,7 @@ impl Game<'_> {
             let events = std::mem::take(&mut self.mobs[index].outbox);
             let _ = self.handle_mob_events(events);
         }
+        self.settle_creaking_hurt(id);
         hurt
     }
     /// What an arrow or a thrown trident hits an entity of type `victim`

@@ -234,6 +234,7 @@ impl Game<'_> {
                     }
                     None => false,
                 };
+                self.settle_creaking_hurt(id);
                 if survived_hit && live_owner.is_some() {
                     self.mob_post_attack(
                         id,

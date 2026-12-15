@@ -363,6 +363,7 @@ impl Game<'_> {
         self.mobs[index].attacker_aim = aim;
         self.mobs[index].dealt_absorbed = 0;
         self.mobs[index].dealt_resisted = 0;
+        let id = self.mobs[index].id;
         let hurt = self.mobs[index].damage_with(
             crate::game::entity::damage_level_of!(self, &attack),
             amount,
@@ -371,6 +372,7 @@ impl Game<'_> {
         );
         self.mobs[index].attacker_aim = None;
         self.mobs[index].creative_attacker = false;
+        self.settle_creaking_hurt(id);
         // `Guardian.hurtServer`'s spikes answer the attacker inside the hurt,
         // before `super.hurtServer` returns: those hits land here, where
         // `Who::Player` is the player whose blow this is. Left in the outbox,

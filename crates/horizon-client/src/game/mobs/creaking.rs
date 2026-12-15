@@ -240,6 +240,39 @@ impl Game<'_> {
             .block_entities
             .put(lease, BlockEntity::CreakingHeart(heart));
     }
+    /// Completes `Creaking.hurtServer` for a heart-bound creaking right inside
+    /// the hurt call, before any caller aftermath (hit sounds, bounce, post-attack
+    /// effects, or blast destruction): broadcasts entity event 66 and
+    /// `ENTITY_ACTION`, runs `creaking_hurt` when a player is to blame, and plays
+    /// `sway`, clearing the pending flags so `creaking::update` never repeats it.
+    pub(in crate::game) fn settle_creaking_hurt(&mut self, id: u32) {
+        let Some(index) = self.mobs.iter().position(|m| m.id == id) else {
+            return;
+        };
+        if !horizon_client::mobs::creaking::hurt_pending(&self.mobs[index]) {
+            return;
+        }
+        // Keep the resident in place: reinstallation changes admission order.
+        let mut events = Vec::new();
+        let heart = horizon_client::mobs::creaking::take_hurt(
+            &mut self.mobs[index],
+            &self.world,
+            &mut events,
+        );
+        if !events.is_empty() {
+            let _ = self.handle_mob_events(events);
+        }
+        if let Some((home, by_player)) = heart {
+            self.creaking_hurt(home, id, by_player);
+            let mut sway = Vec::new();
+            if let Some(m) = self.mobs.iter_mut().find(|m| m.id == id) {
+                horizon_client::mobs::creaking::sway(m, &mut sway);
+            }
+            if !sway.is_empty() {
+                let _ = self.handle_mob_events(sway);
+            }
+        }
+    }
     /// `Creaking.tearDown`: the crumble particles.
     pub(super) fn creaking_tear_down(&mut self, center: [f64; 3], spread: [f64; 3]) {
         let registry = self.pack.assets.registry;

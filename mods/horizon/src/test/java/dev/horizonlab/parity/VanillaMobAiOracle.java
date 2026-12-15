@@ -527,7 +527,18 @@ public final class VanillaMobAiOracle {
                     CommonListenerCookie cookie = CommonListenerCookie.createInitial(new GameProfile(PLAYER_UUID, "horizon-ai"), false);
                     player = new ServerPlayer(this, level, cookie.gameProfile(), cookie.clientInformation());
                     Connection connection = new Connection(PacketFlow.SERVERBOUND);
-                    new EmbeddedChannel(connection);
+                    // Entity events go to tracking connections, not PlayerList.broadcast.
+                    new EmbeddedChannel(new io.netty.channel.ChannelOutboundHandlerAdapter() {
+                        @Override
+                        public void write(io.netty.channel.ChannelHandlerContext ctx, Object msg,
+                                          io.netty.channel.ChannelPromise promise) throws Exception {
+                            if (msg instanceof net.minecraft.network.protocol.game.ClientboundEntityEventPacket p
+                                    && (byte) get(p, "eventId") == 66) {
+                                SOUNDS.add("entity 66");
+                            }
+                            ctx.write(msg, promise);
+                        }
+                    }, connection);
                     this.getPlayerList().placeNewPlayer(connection, player, cookie);
                     // A client that has finished loading: otherwise the player stays invulnerable
                     // until 60 of the server ticks between scenarios have passed, so whether mobs can
@@ -852,6 +863,14 @@ public final class VanillaMobAiOracle {
                     int made = created.indexOf(e);
                     if (made >= 0) {
                         // A heart's creaking: seeded when it was created.
+                        if (s.name.equals("heart_hurt")) {
+                            // The scripted player never ticks or acknowledges chunk sends.
+                            // Subscribe it directly to the heart's newly tracked protector.
+                            var tracked = (Map<?, ?>) get(level.getChunkSource().chunkMap, "entityMap");
+                            @SuppressWarnings("unchecked")
+                            var viewers = (java.util.Set<Object>) get(tracked.get(e.getId()), "seenBy");
+                            viewers.add(player.connection);
+                        }
                         LABELS.put(e, index);
                         ENTS.add(e);
                         seeds.add(1000L + made);
@@ -890,7 +909,11 @@ public final class VanillaMobAiOracle {
                         .stream().mapToInt(item -> item.getItem().getCount()).sum();
                     out.println(t + " leads " + leads);
                 }
-                for (String sound : SOUNDS) out.println(t + " sound " + sound);
+                for (String event : SOUNDS) {
+                    if (event.startsWith("entity ")) {
+                        if (s.name.equals("heart_hurt")) out.println(t + " " + event);
+                    } else out.println(t + " sound " + event);
+                }
                 for (var w : watched.entrySet()) {
                     BlockState now = level.getBlockState(w.getKey());
                     if (now != w.getValue()) {
