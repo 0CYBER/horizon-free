@@ -330,51 +330,6 @@ impl Game<'_> {
                     };
                     self.apply_enchant_outcome(t, outcome, single, &mut tracker)?;
                 }
-                Target::Stand(stand_id) => {
-                    let Some(index) = self
-                        .armor_stands
-                        .iter()
-                        .position(|a| a.id == stand_id)
-                    else {
-                        continue;
-                    };
-                    // An armor stand is a LivingEntity: its main hand is
-                    // the equipment MAINHAND slot.
-                    let Some(stack) = self.armor_stands[index]
-                        .equipment
-                        .get(horizon_items::equipment::MAINHAND)
-                    else {
-                        if single {
-                            return Err(err(
-                                "commands.enchant.failed.itemless",
-                                &[&self.target_name(t).plain()],
-                            ));
-                        }
-                        continue;
-                    };
-                    let e = &self.stations().enchantments;
-                    let compatible = e.can_enchant(self.items(), &id, &stack.item)
-                        && stack
-                            .crafting_enchantments()
-                            .iter()
-                            .all(|(other, _)| e.compatible(other, &id));
-                    if compatible {
-                        let mut stack = stack.clone();
-                        stack.enchant(&id, level.max(0) as u32);
-                        self.armor_stands[index].equipment.set(
-                            horizon_items::equipment::MAINHAND,
-                            Some(stack),
-                        );
-                        tracker.track(t, true);
-                    } else if single {
-                        return Err(err(
-                            "commands.enchant.failed.incompatible",
-                            &[&stack
-                                .custom_name()
-                                .unwrap_or_else(|| self.pack.names.item(&stack.item).to_string())],
-                        ));
-                    }
-                }
                 _ if single => {
                     return Err(err(
                         "commands.enchant.failed.entity",
