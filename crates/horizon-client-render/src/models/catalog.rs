@@ -513,41 +513,40 @@ impl StateModels {
                 choices.push(CompiledChoices::new(&definition)?);
             }
         }
-        let names: Vec<String> = variants.iter().map(|(name, _, _)| name.clone()).collect();
+        let mut names: Vec<String> = variants.iter().map(|(name, _, _)| name.clone()).collect();
+        names.dedup();
         let library = match models.block_library(root, names.clone()) {
             Ok(library) => library,
             Err(e) => {
                 log::warn!("Horizon: block models incomplete ({e}); using the missing model");
-                models.block_library_or_missing(root, names)?
+                models.block_library_or_missing(root, names.clone())?
             }
         };
         // A model that reads but does not resolve (a cycle, a composite past its budget) is the
         // missing model for its variants only, as an item's is; the other blocks still bake.
-        let resolved: Vec<_> = variants
-            .iter()
-            .map(|(name, ..)| {
-                library.resolve(name).or_else(|e| {
-                    log::warn!(
-                        "Horizon: block model {name} not resolved ({e}); using the missing model"
-                    );
-                    library.resolve(horizon_assets::resolve::MISSING_MODEL)
-                })
-            })
-            .collect();
+        let mut resolved_by_name = std::collections::HashMap::with_capacity(names.len());
+        for name in &names {
+            let model = library.resolve(name).or_else(|e| {
+                log::warn!(
+                    "Horizon: block model {name} not resolved ({e}); using the missing model"
+                );
+                library.resolve(horizon_assets::resolve::MISSING_MODEL)
+            })?;
+            resolved_by_name.insert(name.as_str(), model);
+        }
         // Every texture the models name, decoded side by side before the bake adds them one
         // by one in its own order, as many as the renderer's arrays hold.
-        let named: Vec<&str> = resolved
+        let named: Vec<&str> = names
             .iter()
-            .flatten()
-            .flat_map(|model| model.textures.values())
+            .flat_map(|name| resolved_by_name[name.as_str()].textures.values())
             .map(|material| material.sprite.as_str())
             .collect();
         sprites.plan_within_capacity(named.iter().copied());
         sprites.prefetch(named);
         let mut baked = Vec::with_capacity(variants.len());
         let mut index = BTreeMap::new();
-        for ((name, turns, lock), model) in variants.into_iter().zip(resolved) {
-            let model = bake_resolved(sprites, &model?, turns, lock)?;
+        for (name, turns, lock) in variants {
+            let model = bake_resolved(sprites, &resolved_by_name[name.as_str()], turns, lock)?;
             index.insert((name.clone(), turns, lock), baked.len() as u32);
             let variant = Variant {
                 model: name,
