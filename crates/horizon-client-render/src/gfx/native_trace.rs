@@ -842,6 +842,7 @@ impl NativeFrame {
             &self.textures,
             &self.block_light,
             &self.pbr,
+            self.entity_maps(),
             scene,
         )
     }

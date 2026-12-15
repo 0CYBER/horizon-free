@@ -147,6 +147,16 @@ impl CheckedStage {
         })
     }
 
+    /// Whether the entity stage reads the shared atlas's LabPBR maps (`entity_normal_map`,
+    /// `entity_specular_map`): its pack sets `[entity] entity_maps` (`stages::ENTITY_MAPS`), so
+    /// the frame's group binds them.
+    pub fn entity_maps(&self) -> bool {
+        self.module
+            .global_variables
+            .iter()
+            .any(|(_, g)| g.name.as_deref() == Some("horizon_entity_normals"))
+    }
+
     /// Whether `EntityInput` has `entity_material` (`inputs::ENTITY_MATERIAL`): its pack's files
     /// name it (`stages::names_entity_material`), so the renderer's constructor passes it.
     pub fn entity_material(&self) -> bool {

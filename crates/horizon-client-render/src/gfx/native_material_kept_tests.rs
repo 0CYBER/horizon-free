@@ -134,6 +134,7 @@ pub(super) fn built(
     let terrain = crate::gfx::native_material::TerrainShape {
         sprite_views: scene.map_or(&own, |s| &s.sprites),
         pbr: Some(&pbr),
+        entity_maps: [None, None],
         entities: &entities,
         retained_entities: &retained,
         ..crate::gfx::native_pack::tests::terrain_shape(&globals, &empty)

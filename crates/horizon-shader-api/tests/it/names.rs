@@ -428,6 +428,49 @@ fn entity_surface_brings_the_entity_stage_only_set_surface() {
     );
 }
 
+/// `[entity] entity_maps = true` brings the entity stage `entity_normal_map` and
+/// `entity_specular_map`, `entity_maps.txt`, and no other stage anything; without the key an
+/// entity stage that calls one doesn't compile, and a pack's own definition of the name stands.
+#[test]
+fn entity_maps_brings_the_entity_stage_only_the_atlas_maps() {
+    let mapped = pack_with("entity_maps = true\n", None);
+    for kind in StageKind::ALL {
+        let composed = compose(&mapped, kind, &format!("{}.wgsl", kind.name()));
+        let have: BTreeSet<String> = declared(&composed.text[composed.parts[0].1.clone()])
+            .into_iter()
+            .filter(|n| !n.starts_with("horizon_"))
+            .collect();
+        let mut expected = listed(kind.name());
+        if kind == StageKind::Entity {
+            expected.extend(listed("entity_maps"));
+        }
+        assert_eq!(have, expected, "{kind:?}");
+    }
+    check(&mapped).unwrap();
+    let calls = (
+        "entity.wgsl",
+        "fn entity(input: EntityInput) -> Surface {\n    \
+         let n = entity_normal_map(input.uv);\n    \
+         return Surface(input.albedo * entity_specular_map(input.uv).r * n.b);\n}\n",
+    );
+    check(&pack_with("entity_maps = true\n", Some(calls))).unwrap();
+    let problems = check(&pack(Some(calls))).unwrap_err();
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.message.contains("entity_normal_map")),
+        "{problems:?}"
+    );
+    let own = (
+        "entity.wgsl",
+        "fn entity_normal_map(uv: vec2<f32>) -> vec4<f32> {\n    \
+         return vec4<f32>(0.5, 0.5, 1.0, 1.0); }\n\
+         fn entity(input: EntityInput) -> Surface {\n    \
+         return Surface(entity_normal_map(input.uv));\n}\n",
+    );
+    check(&pack(Some(own))).unwrap();
+}
+
 /// `[[resource]]` brings the frame's epochs and the reasons' constants to every stage of the pack
 /// that keeps resources, and to no other pack.
 #[test]

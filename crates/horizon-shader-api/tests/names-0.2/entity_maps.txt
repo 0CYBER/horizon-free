@@ -1,0 +1,4 @@
+# `[entity] entity_maps = true`'s names: the entity prelude of a pack with the key gets them, on
+# top of entity.txt's, and a pack without it none (2026-12-14).
+entity_normal_map
+entity_specular_map

@@ -391,6 +391,9 @@ pub struct NativeFrame {
     /// The resource packs' LabPBR maps (bindings 12 and 13: normals, specular), a blank 1x1
     /// without them.
     pub(super) pbr: [wgpu::TextureView; 2],
+    /// The shared atlas's LabPBR paged maps (bindings 82 and 83), for an entity stage that reads
+    /// them (`set_entity_maps`); none otherwise, and the layout has no such bindings.
+    entity_maps: Option<[wgpu::TextureView; 2]>,
     /// The material stage's `reflection` (binding 1): this frame's water mirror, else
     /// `blank`; and its sampler (binding 2).
     reflection: wgpu::TextureView,
@@ -665,6 +668,7 @@ impl NativeFrame {
             &textures,
             &block_light,
             &pbr,
+            None,
             &[],
         );
         Ok(Self {
@@ -672,6 +676,7 @@ impl NativeFrame {
             block_light,
             ray_lights: None,
             pbr,
+            entity_maps: None,
             buffer,
             layout,
             entries,
@@ -757,6 +762,7 @@ impl NativeFrame {
         textures: &[PackTextureGpu],
         block_light: &super::block_light::BlockLight,
         pbr: &[wgpu::TextureView; 2],
+        entity_maps: Option<&[wgpu::TextureView; 2]>,
         scene: &[wgpu::BindGroupEntry<'_>],
     ) -> wgpu::BindGroup {
         let opaque_depth = opaque_depth.create_view(&Default::default());
@@ -818,6 +824,17 @@ impl NativeFrame {
             },
         ]);
         entries.extend(pack_texture_group_entries(textures));
+        if let Some(maps) = entity_maps {
+            entries.extend(
+                ENTITY_MAP_BINDINGS
+                    .into_iter()
+                    .zip(maps)
+                    .map(|(binding, view)| wgpu::BindGroupEntry {
+                        binding,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    }),
+            );
+        }
         entries.extend_from_slice(scene);
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Native shader pack frame"),
@@ -951,9 +968,61 @@ impl NativeFrame {
         }
     }
 
+    /// The entity LabPBR maps the frame's group binds (`set_entity_maps`), if any.
+    pub(in crate::gfx) fn entity_maps(&self) -> Option<&[wgpu::TextureView; 2]> {
+        self.entity_maps.as_ref()
+    }
+
     /// Group 3's layout entries (`layout`), which a material stage's own layouts start with.
     pub(in crate::gfx) fn entries(&self) -> &[wgpu::BindGroupLayoutEntry] {
         &self.entries
+    }
+
+    /// Binds the shared atlas's LabPBR paged maps `maps` (normals, specular) at bindings 82 and
+    /// 83, for a pack that sets `[entity] entity_maps`, before any stage is built against the
+    /// frame's layout. A missing map reads as a 1x1 texture of
+    /// its default (`paged_maps.rs`: a map narrower than a page is its default).
+    pub fn set_entity_maps(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        maps: [Option<&wgpu::Texture>; 2],
+    ) {
+        use wgpu::util::DeviceExt;
+        let defaults = [crate::sprites::FLAT_NORMAL, crate::sprites::NO_SPECULAR];
+        let views = [0, 1].map(|kind| match maps[kind] {
+            Some(map) => map.create_view(&Default::default()),
+            None => device
+                .create_texture_with_data(
+                    queue,
+                    &wgpu::TextureDescriptor {
+                        label: Some("Native shader pack entity LabPBR (none)"),
+                        size: wgpu::Extent3d {
+                            width: 1,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: wgpu::TextureDimension::D2,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                        view_formats: &[],
+                    },
+                    wgpu::util::TextureDataOrder::LayerMajor,
+                    &defaults[kind],
+                )
+                .create_view(&Default::default()),
+        });
+        let unfiltered = wgpu::TextureSampleType::Float { filterable: false };
+        self.entries
+            .extend(ENTITY_MAP_BINDINGS.map(|b| texture_entry(b, unfiltered)));
+        self.layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Native shader pack frame"),
+            entries: &self.entries,
+        });
+        self.entity_maps = Some(views);
+        self.regroup(device);
     }
 
     fn regroup(&mut self, device: &wgpu::Device) {
@@ -967,6 +1036,7 @@ impl NativeFrame {
             &self.textures,
             &self.block_light,
             &self.pbr,
+            self.entity_maps.as_ref(),
             &[],
         );
     }
@@ -1151,6 +1221,12 @@ fn surface_target(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
         view_formats: &[],
     })
 }
+
+/// Where the entity stage reads the shared atlas's LabPBR paged maps (`set_entity_maps`).
+const ENTITY_MAP_BINDINGS: [u32; 2] = [
+    horizon_shader_api::stages::ENTITY_NORMALS_BINDING,
+    horizon_shader_api::stages::ENTITY_SPECULAR_BINDING,
+];
 
 fn texture_entry(binding: u32, sample_type: wgpu::TextureSampleType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {

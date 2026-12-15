@@ -363,6 +363,51 @@ fn set_surface(normal: vec3<f32>, smoothness: f32, data: f32) {
     };
 }
 
+/// Where the entity stage's `entity_normal_map` and `entity_specular_map` read the shared atlas's
+/// LabPBR maps, in its group, for a pack that sets `[entity] entity_maps`.
+pub const ENTITY_NORMALS_BINDING: u32 = 82;
+pub const ENTITY_SPECULAR_BINDING: u32 = 83;
+
+/// The entity stage's LabPBR maps: the resource packs' `_n` and `_s` beside an entity's, item's or
+/// block's texture, as paged maps of the shared atlas (the renderer's `paged_maps.rs`, whose
+/// layout this reads: a header texel with the atlas's size, one with the value where no texture
+/// has a map, a table of the atlas's 16x16 pages, then the pages that hold a map).
+pub const ENTITY_MAPS: &str = "\
+@group(3) @binding(82) var horizon_entity_normals: texture_2d<f32>;
+@group(3) @binding(83) var horizon_entity_specular: texture_2d<f32>;
+fn horizon_entity_paged(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+    let w = i32(textureDimensions(t).x);
+    if w < 16 {
+        return textureLoad(t, vec2(0i), 0);
+    }
+    let h = vec4<i32>(round(textureLoad(t, vec2(0i), 0) * 255.0));
+    let size = max(vec2<i32>(h.x | (h.y << 8u), h.z | (h.w << 8u)), vec2(1i));
+    let texel = clamp(vec2<i32>(floor(uv * vec2<f32>(size))), vec2(0i), size - 1);
+    let pages = (size + 15) >> vec2(4u);
+    let entry = 2 + (texel.y >> 4u) * pages.x + (texel.x >> 4u);
+    let e = vec4<i32>(round(textureLoad(t, vec2(entry % w, entry / w), 0) * 255.0));
+    let k = e.x | (e.y << 8u) | (e.z << 16u);
+    if k == 0 {
+        return textureLoad(t, vec2(1i, 0i), 0);
+    }
+    let rows = ((2 + pages.x * pages.y + w - 1) / w + 15) & ~15;
+    let per_row = w >> 4u;
+    let page = vec2((k - 1) % per_row, (k - 1) / per_row) * 16 + vec2(0, rows);
+    return textureLoad(t, page + (texel & vec2(15)), 0);
+}
+// The resource packs' LabPBR normal map at `uv` (EntityInput.uv), one texel, nearest: rg the
+// normal's x and y in the texture's space (x along u, y down the texture; 0..1 for -1..1), b
+// ambient occlusion, a height. (0.5, 0.5, 1, 1) where the texture has none.
+fn entity_normal_map(uv: vec2<f32>) -> vec4<f32> {
+    return horizon_entity_paged(horizon_entity_normals, uv);
+}
+// The LabPBR specular map at `uv` (r perceptual smoothness, g F0 or a metal's id, b porosity or
+// subsurface scattering, a emission, 1 none). (0, 0, 0, 0) where the texture has none.
+fn entity_specular_map(uv: vec2<f32>) -> vec4<f32> {
+    return horizon_entity_paged(horizon_entity_specular, uv);
+}
+";
+
 /// The entity prelude's `set_surface`, under `[entity] surface = true`.
 const ENTITY_SURFACE: &str = concat!(
     "\
@@ -2613,6 +2658,9 @@ pub(crate) fn compose_traced(
     }
     if kind == StageKind::Entity && pack.manifest.entity_surface {
         prelude += ENTITY_SURFACE;
+    }
+    if kind == StageKind::Entity && pack.manifest.entity_maps {
+        prelude += ENTITY_MAPS;
     }
     if let Some(stage) = stage {
         prelude += &kept_declarations(m, stage);

@@ -455,6 +455,11 @@ impl NativePack {
             terrain.pbr,
             terrain.linear,
         )?;
+        // The shared atlas's LabPBR maps, for a pack that sets `[entity] entity_maps`: only
+        // then does every stage's layout bind them.
+        if (report.stages.iter()).any(|s| s.kind == StageKind::Entity && s.entity_maps()) {
+            frame.set_entity_maps(device, queue, terrain.entity_maps);
+        }
         let sun_path_rotation = report.sky.as_ref().map_or(0.0, |s| {
             chosen_sun_path_rotation(s, &report.manifest.options, constants)
         });
@@ -1448,6 +1453,145 @@ file = \"material.wgsl\"
         assert_eq!(drawn(""), (false, 0..12));
     }
 
+    /// An entity stage that reads the shared atlas's LabPBR maps builds, the material stage
+    /// beside it too (every stage's layout binds the two maps), with the maps and without, on
+    /// a device with room for them: the sky stage's layout binds the terrain's 10 sampled
+    /// textures and the frame's 9 beside the two maps, 21 in all, so a device with 16 a stage
+    /// refuses the pack with its error instead of panicking, as the sky's own 19 do in
+    /// `a_pack_the_backend_refuses_is_an_error_not_a_panic`.
+    #[test]
+    fn a_pack_whose_entities_read_the_atlas_maps_builds() {
+        use horizon_shader_api::{MANIFEST, Pack, check};
+        use wgpu::util::DeviceExt;
+        let _gpu = crate::gfx::test_gpu::lock();
+        let instance = crate::gfx::test_gpu::instance();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            return;
+        };
+        let report = || {
+            let manifest = "schema = 1\nid = \"t\"\nname = \"T\"\nversion = \"1\"\napi = \"0.2\"\n\
+                            [sky]\nfile = \"sky.wgsl\"\n[material]\nfile = \"material.wgsl\"\n\
+                            [entity]\nfile = \"entity.wgsl\"\nentity_maps = true\n";
+            let files = [
+                (MANIFEST, manifest),
+                (
+                    "sky.wgsl",
+                    "fn sky(input: SkyInput) -> vec4<f32> { return input.color; }\n",
+                ),
+                (
+                    "material.wgsl",
+                    "fn material(input: MaterialInput) -> Surface { return Surface(input.albedo); }\n",
+                ),
+                (
+                    "entity.wgsl",
+                    "fn entity(input: EntityInput) -> Surface {\n    \
+                     let n = entity_normal_map(input.uv);\n    \
+                     return Surface(vec4<f32>(input.albedo.rgb * n.b, entity_specular_map(input.uv).a));\n}\n",
+                ),
+            ]
+            .map(|(n, t)| (n.to_owned(), t.as_bytes().to_vec()))
+            .into();
+            check(&Pack::from_files(files).unwrap()).unwrap()
+        };
+        // Whether the pack builds (its terrain and entity layers made), without the maps and
+        // with them, on a device capped at `limit` sampled textures a stage; `None` where the
+        // adapter cannot expose that many.
+        let build = |limit: u32| -> Option<[bool; 2]> {
+            let mut limits = adapter.limits();
+            if limits.max_sampled_textures_per_shader_stage < limit {
+                return None;
+            }
+            limits.max_sampled_textures_per_shader_stage = limit;
+            let (device, queue) =
+                pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+                    required_limits: limits,
+                    ..Default::default()
+                }))
+                .ok()?;
+            let (globals, empty) = terrain_layouts(&device);
+            let layout = |entries: &[wgpu::BindGroupLayoutEntry]| {
+                device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                    label: None,
+                    entries,
+                })
+            };
+            let entities = layout(&super::super::native_entity::entity_entries());
+            let retained = layout(&[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }]);
+            // A 16x16 atlas whose one texture has a normal map, as `set_shared_material_maps`
+            // uploads.
+            let built = crate::paged_maps::build(
+                (16, 16),
+                &[crate::paged_maps::SpriteMaps {
+                    rect: [0, 0, 16, 16],
+                    maps: [Some(vec![200; 16 * 16 * 4]), None],
+                }],
+                2048,
+            );
+            let map = built[0].as_ref().unwrap();
+            let normals = device.create_texture_with_data(
+                &queue,
+                &wgpu::TextureDescriptor {
+                    label: None,
+                    size: wgpu::Extent3d {
+                        width: map.width,
+                        height: map.height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8Unorm,
+                    usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                },
+                wgpu::util::TextureDataOrder::LayerMajor,
+                &map.pixels,
+            );
+            let mut built = [false; 2];
+            for (slot, maps) in [[None, None], [Some(&normals), None]].iter().enumerate() {
+                let report = report();
+                assert!(report.stages.iter().any(|s| s.entity_maps()));
+                let shape = TerrainShape {
+                    entities: &entities,
+                    retained_entities: &retained,
+                    entity_maps: *maps,
+                    ..terrain_shape(&globals, &empty)
+                };
+                built[slot] =
+                    NativePack::new(&device, &queue, &shape, report, &[], Default::default())
+                        .map(|(pack, _labels)| {
+                            pack.terrain_layers().is_some() && pack.entity_layers().is_some()
+                        })
+                        .unwrap_or(false);
+            }
+            Some(built)
+        };
+        if let Some(built) = build(16) {
+            assert_eq!(
+                built,
+                [false, false],
+                "a device with 16 textures a stage refuses the pack"
+            );
+        }
+        let full = adapter.limits().max_sampled_textures_per_shader_stage;
+        if full >= 21 {
+            assert_eq!(
+                build(full).expect("the adapter exposes its own limit"),
+                [true, true],
+                "a device with room for 21 textures a stage builds the pack"
+            );
+        }
+    }
+
     /// A pack with a sky stage and the manifest's `stages` after it.
     fn pack(stages: &str) -> horizon_shader_api::Report {
         use horizon_shader_api::{MANIFEST, Pack, check};
@@ -1554,6 +1698,7 @@ file = \"material.wgsl\"
             retained_entities: empty,
             weather_groups: [empty, empty],
             pbr: None,
+            entity_maps: [None, None],
             looks: None,
             mesh: None,
         }
@@ -1717,6 +1862,7 @@ file = \"material.wgsl\"
         });
         let shape = TerrainShape {
             pbr: Some(&pbr),
+            entity_maps: [None, None],
             looks: Some(&looks),
             entities: &entities,
             ..terrain_shape(&globals, &empty)
@@ -2172,6 +2318,7 @@ file = \"material.wgsl\"
             retained_entities: &retained,
             weather_groups: [&empty, &empty],
             pbr: None,
+            entity_maps: [None, None],
             looks: None,
             mesh: None,
         };

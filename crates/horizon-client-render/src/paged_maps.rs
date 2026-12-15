@@ -243,6 +243,161 @@ mod tests {
         assert_eq!((normals.width, normals.height), (1024, 64));
     }
 
+    /// The entity stage's WGSL reader (`horizon_shader_api::stages::ENTITY_MAPS`) reads every
+    /// texel of an atlas as `read` does: the maps where a texture has them, the default elsewhere.
+    #[test]
+    fn the_entity_stages_reader_reads_what_was_built() {
+        use wgpu::util::DeviceExt;
+        let _gpu = crate::gfx::test_gpu::lock();
+        let instance = crate::gfx::test_gpu::instance();
+        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
+            return;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        // Two textures across pages of a 48x40 atlas, one on a page's edge.
+        let size = (48, 40);
+        let a: Vec<u8> = (0..10 * 6)
+            .flat_map(|i: u32| [i as u8, 7, 9, 255])
+            .collect();
+        let b: Vec<u8> = (0..20 * 12)
+            .flat_map(|i: u32| [3, i as u8, 200, 128])
+            .collect();
+        let sprites = [
+            SpriteMaps {
+                rect: [2, 3, 10, 6],
+                maps: [Some(a), None],
+            },
+            SpriteMaps {
+                rect: [14, 20, 20, 12],
+                maps: [Some(b), None],
+            },
+        ];
+        let map = build(size, &sprites, 2048)[0].clone().unwrap();
+        let texture = device.create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: map.width,
+                    height: map.height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            &map.pixels,
+        );
+        let texels: Vec<(u32, u32)> = (0..size.1)
+            .flat_map(|y| (0..size.0).map(move |x| (x, y)))
+            .collect();
+        let uvs: Vec<[f32; 2]> = (texels.iter())
+            .map(|&(x, y)| {
+                [
+                    (x as f32 + 0.5) / size.0 as f32,
+                    (y as f32 + 0.5) / size.1 as f32,
+                ]
+            })
+            .collect();
+        let source = format!(
+            "@group(0) @binding(0) var<storage, read_write> out: array<u32>;\n\
+             @group(0) @binding(1) var<storage, read> uvs: array<vec2<f32>>;\n{}\n\
+             @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3<u32>) {{\n\
+             if id.x < arrayLength(&uvs) {{ out[id.x] = pack4x8unorm(entity_normal_map(uvs[id.x])); }}\n}}\n",
+            horizon_shader_api::stages::ENTITY_MAPS
+        );
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(source.into()),
+        });
+        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: None,
+            layout: None,
+            module: &module,
+            entry_point: Some("main"),
+            compilation_options: Default::default(),
+            cache: None,
+        });
+        let bytes = (texels.len() * 4) as u64;
+        let storage = |usage, contents: &[u8]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents,
+                usage,
+            })
+        };
+        let out = storage(
+            wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
+            &vec![0; bytes as usize],
+        );
+        let uvs = storage(wgpu::BufferUsages::STORAGE, bytemuck::cast_slice(&uvs));
+        let staging = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: bytes,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = |index: u32, entries: &[wgpu::BindGroupEntry]| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(index),
+                entries,
+            })
+        };
+        let buffers = group(
+            0,
+            &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: out.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: uvs.as_entire_binding(),
+                },
+            ],
+        );
+        let view = texture.create_view(&Default::default());
+        let maps = group(
+            3,
+            &[wgpu::BindGroupEntry {
+                binding: horizon_shader_api::stages::ENTITY_NORMALS_BINDING,
+                resource: wgpu::BindingResource::TextureView(&view),
+            }],
+        );
+        let empty = group(1, &[]);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &buffers, &[]);
+            pass.set_bind_group(1, &empty, &[]);
+            pass.set_bind_group(2, &empty, &[]);
+            pass.set_bind_group(3, &maps, &[]);
+            pass.dispatch_workgroups((texels.len() as u32).div_ceil(64), 1, 1);
+        }
+        encoder.copy_buffer_to_buffer(&out, 0, &staging, 0, bytes);
+        queue.submit([encoder.finish()]);
+        staging
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let got: Vec<u32> =
+            bytemuck::cast_slice(&staging.slice(..).get_mapped_range().unwrap()).to_vec();
+        for (&(x, y), got) in texels.iter().zip(got) {
+            assert_eq!(
+                got.to_le_bytes(),
+                read(&map, size, (x, y)),
+                "texel ({x}, {y})"
+            );
+        }
+    }
+
     #[test]
     fn nothing_mapped_makes_no_map() {
         let sprites = [SpriteMaps {
