@@ -43,6 +43,7 @@ pub(in crate::game) enum PendingLevelEffect {
         pitch: f32,
         except: Option<u32>,
         entity: Option<i32>,
+        seed: Option<i64>,
     },
     Particles(Vec<QueuedParticle>),
     LevelEvent {
@@ -93,11 +94,22 @@ impl Game<'_> {
                 pitch,
                 except,
                 entity,
+                seed,
             } => {
-                // `Level.playSound` draws `soundSeedGenerator.nextLong` when published;
-                // without a host nothing can be sent, as the flush already did.
-                let Some(seed) = self.lan.as_ref().map(|host| host.hub.next_sound_seed()) else {
-                    return;
+                // `Level.playSound` draws `soundSeedGenerator.nextLong` when
+                // published; `Level.playSeededSound` uses the given seed
+                // without moving the stream. Without a host nothing can be
+                // sent, as the flush already did.
+                let seed = match seed {
+                    Some(seed) => seed,
+                    None => {
+                        let Some(seed) =
+                            self.lan.as_ref().map(|host| host.hub.next_sound_seed())
+                        else {
+                            return;
+                        };
+                        seed
+                    }
                 };
                 self.creatures.lan_sounds.push(NativeSound {
                     dimension,
@@ -152,6 +164,12 @@ impl Game<'_> {
         self.native_level_world(level)?;
         Some(level.dimension_id())
     }
+    /// Draws the next seed from the server's sound-seed stream without playing
+    /// a sound (`Level.soundSeedGenerator.nextLong()`).
+    pub(super) fn level_next_sound_seed(&mut self, level: LevelRef) -> Option<i64> {
+        self.native_level_dimension(level)?;
+        Some(self.lan.as_ref()?.hub.next_sound_seed())
+    }
     /// Plays sound event `sound` at `at` for the players in this level
     /// within range (16 blocks, times the volume above 1), as
     /// `ServerLevel.playSound(null, ...)` does, under `source`'s volume
@@ -175,6 +193,39 @@ impl Game<'_> {
             volume,
             pitch,
             SoundBinding::default(),
+            None,
+        )
+    }
+    /// Plays sound event `sound` at `at` with an explicit `seed`, leaving out
+    /// `except` if given (`ServerLevel.playSeededSound(except, x, y, z, ...)`).
+    /// Does not advance the sound-seed stream.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn level_play_seeded_sound(
+        &mut self,
+        level: LevelRef,
+        sound: &str,
+        at: [f64; 3],
+        source: SoundSource,
+        volume: f32,
+        pitch: f32,
+        except: Option<PlayerRef>,
+        seed: i64,
+    ) -> bool {
+        let Ok(except) = self.native_sound_except(except) else {
+            return false;
+        };
+        self.native_queue_sound(
+            level,
+            sound,
+            at,
+            source,
+            volume,
+            pitch,
+            SoundBinding {
+                except,
+                entity: None,
+            },
+            Some(seed),
         )
     }
     /// `level_play_sound`, leaving `except`'s player's client out, as
@@ -212,10 +263,14 @@ impl Game<'_> {
                 except,
                 entity: None,
             },
+            None,
         )
     }
     /// `level_play_sound`, leaving out `binding.except` (`Level.playSound(except, ...)`)
-    /// and optionally bound to `binding.entity`: false when it can't be sent.
+    /// and optionally bound to `binding.entity`, drawing from the sound-seed
+    /// stream only when `seed` is `None` (`Level.playSeededSound` passes one):
+    /// false when it can't be sent.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn native_queue_sound(
         &mut self,
         level: LevelRef,
@@ -225,11 +280,15 @@ impl Game<'_> {
         volume: f32,
         pitch: f32,
         binding: SoundBinding,
+        seed: Option<i64>,
     ) -> bool {
         let Some(dimension) = self.native_level_dimension(level) else {
             return false;
         };
-        if !mod_sound_ok(sound, at, source.index(), volume, pitch) || self.lan.is_none() {
+        if !mod_sound_ok(sound, at, source.index(), volume, pitch)
+            || !self.native_sound_known(sound)
+            || self.lan.is_none()
+        {
             return false;
         }
         self.emit_level_effect(PendingLevelEffect::Sound {
@@ -241,6 +300,7 @@ impl Game<'_> {
             pitch,
             except: binding.except,
             entity: binding.entity,
+            seed,
         });
         true
     }

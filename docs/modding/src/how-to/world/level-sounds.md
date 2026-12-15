@@ -45,6 +45,26 @@ instance across those calls. At an update only volume and pitch edits apply;
 (non-positive or non-finite) refuses that refresh. Updates do not replay the sound,
 resolve a different source, or modify the instance's stored settings.
 
+## Sound seeds
+
+Vanilla's `Level.playSound` draws a seed from `soundSeedGenerator` and then
+forwards it to `playSeededSound`. Server mods that need the same two-step flow
+— for example, drawing a seed before deciding whether to broadcast a sound —
+can split the call into:
+
+- `level.next_sound_seed(host)` to draw the next seed from the server's
+  sound-seed stream without playing anything;
+- `level.play_seeded_sound(host, sound, at, source, volume, pitch, except, seed)`
+  to play a positional sound with that seed and an optional excluded player;
+- `entity.play_seeded_bound_sound(host, sound, source, volume, pitch, except, seed)`
+  to play an entity-bound sound with that seed and an optional excluded player.
+
+Seeded playback sends the supplied seed directly without advancing the
+sound-seed stream, while unseeded `play_sound` / `play_bound_sound` and
+`next_sound_seed` each advance it by one draw. Horizon currently shares one
+server-wide sound-seed stream across levels, where vanilla draws from each
+level's own generator.
+
 ## Block break sounds
 
 Implement a client `BlockPart::play_break_sound` to play a custom break sound through `ClientHost`

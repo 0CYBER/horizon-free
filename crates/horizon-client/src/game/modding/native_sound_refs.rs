@@ -90,19 +90,37 @@ impl Game<'_> {
         });
         true
     }
-    /// `Level.playSound(null, entity, sound, source, volume, pitch)`: plays
-    /// sound event `sound` bound to the entity, so that it follows it, for
-    /// the players within range (16 blocks, times the volume above 1) of
-    /// where it is now, the entity's own player too. True means queued, not
-    /// heard; false for an entity outside the level in place.
-    pub(super) fn entity_play_bound_sound(
+    /// Connection id of `except` to omit from a level sound
+    /// (`Level.playSeededSound`). `Ok(None)` when `except` is `None` or refers
+    /// to the integrated host player; `Ok(Some(conn))` for an online guest;
+    /// `Err(())` for a stale or offline player handle.
+    pub(super) fn native_sound_except(&self, except: Option<PlayerRef>) -> Result<Option<u32>, ()> {
+        let Some(player) = except else {
+            return Ok(None);
+        };
+        let target = self.native_player_sound_target(player).ok_or(())?;
+        Ok(match target {
+            Target::Player => self.lan_acting,
+            Target::Guest(conn) => Some(conn),
+            _ => None,
+        })
+    }
+    /// Shared body for `entity_play_bound_sound` and
+    /// `entity_play_seeded_bound_sound`.
+    #[allow(clippy::too_many_arguments)]
+    fn native_bound_sound(
         &mut self,
         entity: EntityRef,
         sound: &str,
         source: SoundSource,
         volume: f32,
         pitch: f32,
+        except: Option<PlayerRef>,
+        seed: Option<i64>,
     ) -> bool {
+        let Ok(except) = self.native_sound_except(except) else {
+            return false;
+        };
         let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
@@ -119,10 +137,42 @@ impl Game<'_> {
             volume,
             pitch,
             SoundBinding {
-                except: None,
+                except,
                 entity: Some(id),
             },
+            seed,
         )
+    }
+    /// `Level.playSound(null, entity, sound, source, volume, pitch)`: plays
+    /// sound event `sound` bound to the entity, so that it follows it, for
+    /// the players within range (16 blocks, times the volume above 1) of
+    /// where it is now, the entity's own player too. True means queued, not
+    /// heard; false for an entity outside the level in place.
+    pub(super) fn entity_play_bound_sound(
+        &mut self,
+        entity: EntityRef,
+        sound: &str,
+        source: SoundSource,
+        volume: f32,
+        pitch: f32,
+    ) -> bool {
+        self.native_bound_sound(entity, sound, source, volume, pitch, None, None)
+    }
+    /// `ServerLevel.playSeededSound(except, entity, sound, source, volume, pitch, seed)`:
+    /// plays sound event `sound` bound to the entity with an explicit `seed`,
+    /// leaving out `except` if given. Does not advance the sound-seed stream.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn entity_play_seeded_bound_sound(
+        &mut self,
+        entity: EntityRef,
+        sound: &str,
+        source: SoundSource,
+        volume: f32,
+        pitch: f32,
+        except: Option<PlayerRef>,
+        seed: i64,
+    ) -> bool {
+        self.native_bound_sound(entity, sound, source, volume, pitch, except, Some(seed))
     }
 }
 
@@ -342,6 +392,7 @@ pub(super) mod tests {
                     1.0,
                     1.0,
                     super::SoundBinding::default(),
+                    None,
                 ));
             }
             // The gameplay random is exactly where it was: a mod's sound
@@ -374,6 +425,245 @@ pub(super) mod tests {
                 packets(&rx_edge).is_empty(),
                 "a player exactly at the range edge hears nothing"
             );
+        });
+    }
+
+    fn recover_sound_stream(draw: i64) -> horizon_core::random::LegacyRandom {
+        const MUL: u64 = 0x0005_DEEC_E66D;
+        const MASK: u64 = (1u64 << 48) - 1;
+        let lo = draw as i32;
+        let hi = (draw.wrapping_sub(i64::from(lo)) >> 32) as i32;
+        let hi_bits = (hi as u32 as u64) << 16;
+        for low in 0u64..(1 << 16) {
+            let s1 = hi_bits | low;
+            let s2 = s1.wrapping_mul(MUL).wrapping_add(11) & MASK;
+            if (s2 >> 16) as i32 == lo {
+                return horizon_core::random::LegacyRandom::new((s2 ^ MUL) as i64);
+            }
+        }
+        unreachable!("every LegacyRandom::next_long output has a 48-bit state");
+    }
+
+    /// Seeded positional and entity-bound sound playback leaves the hub's
+    /// sound-seed stream untouched and respects `except`, while
+    /// `next_sound_seed` and unseeded playback each advance it by one draw.
+    #[test]
+    #[ignore = "daily"]
+    fn seeded_play_preserves_sound_seed_stream_while_unseeded_and_next_advance_by_one() {
+        use horizon_core::random::RandomSource;
+
+        with_game(|game| {
+            let net = NetConfig {
+                listen: false,
+                announce: false,
+                lod_distance: 0,
+                ..NetConfig::lan(0, String::new(), 3)
+            };
+            let config = HubConfig {
+                default_game_mode: 0,
+                guest_commands: false,
+                force_game_mode: false,
+                hardcore: false,
+                view_distance: 2,
+                simulation_distance: 2,
+                dimension: game.dim.id().to_owned(),
+                allow_flight: true,
+                seed: 0,
+                max_players: 3,
+                integrated: true,
+                levels: game.level_shapes,
+                level_seeds: game.levels.runtime.seeds(),
+            };
+            let settings = LanSettings {
+                port: 0,
+                guest_commands: false,
+                force_game_mode: false,
+            };
+            game.lan_host(settings, net, config).unwrap();
+            let (a, rx_a) = guest(41, 41, [1.0, 64.0, 2.0]);
+            let (b, rx_b) = guest(42, 42, [3.0, 64.0, 2.0]);
+            let (far, rx_far) = guest(43, 43, [900.0, 64.0, 2.0]);
+            game.lan.as_mut().unwrap().hub.guests.extend([a, b, far]);
+
+            let level = game.level("minecraft:overworld").unwrap();
+            let pa = game.player(41).unwrap();
+            let pb = game.player(42).unwrap();
+            let kind = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+            game.mobs
+                .push(Mob::new(50, kind, Vec3::new(2.0, 64.0, 2.0), 0.0));
+            let cow = game.entity(50).unwrap();
+            let sound = "minecraft:entity.player.burp";
+
+            // Draw once and lock onto the hub's sound-seed stream.
+            let first = game.level_next_sound_seed(level).expect("a sound seed");
+            let mut expected = recover_sound_stream(first);
+
+            // Seeded positional and entity-bound plays do not advance the stream.
+            assert!(game.level_play_seeded_sound(
+                level,
+                sound,
+                [2.0, 64.0, 2.0],
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                Some(pa),
+                42,
+            ));
+            assert!(game.entity_play_seeded_bound_sound(
+                cow,
+                sound,
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                Some(pb),
+                -99,
+            ));
+            let after_seeded = game.level_next_sound_seed(level).expect("a sound seed");
+            assert_eq!(
+                after_seeded,
+                expected.next_long(),
+                "seeded plays must leave the sound-seed stream untouched"
+            );
+
+            // Each unseeded play advances the stream by exactly one draw.
+            assert!(game.level_play_sound(
+                level,
+                sound,
+                [2.0, 64.0, 2.0],
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+            ));
+            let unseeded_level_seed = expected.next_long();
+            assert!(game.entity_play_bound_sound(cow, sound, SoundSource::Neutral, 1.0, 1.0));
+            let unseeded_bound_seed = expected.next_long();
+            let after_unseeded = game.level_next_sound_seed(level).expect("a sound seed");
+            assert_eq!(
+                after_unseeded,
+                expected.next_long(),
+                "each unseeded play must advance the sound-seed stream by one"
+            );
+
+            // Refusals (stale level, stale except, bad pitch, unknown vanilla
+            // event) queue nothing and leave the stream untouched.
+            let stale_level =
+                mod_api::LevelRef::new(WorldEpoch::new(level.epoch().get() + 1), level.dimension());
+            let stale_player = mod_api::__private::game::player_ref(
+                mod_api::EntityRef::new(
+                    WorldEpoch::new(pa.entity().epoch().get() + 1),
+                    pa.entity().id(),
+                ),
+                pa.fields().uuid,
+            );
+            assert_eq!(game.level_next_sound_seed(stale_level), None);
+            assert!(!game.level_play_seeded_sound(
+                stale_level,
+                sound,
+                [2.0, 64.0, 2.0],
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                None,
+                7,
+            ));
+            assert!(!game.level_play_seeded_sound(
+                level,
+                sound,
+                [2.0, 64.0, 2.0],
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                Some(stale_player),
+                7,
+            ));
+            assert!(!game.entity_play_seeded_bound_sound(
+                cow,
+                sound,
+                SoundSource::Neutral,
+                1.0,
+                f32::NAN,
+                None,
+                7,
+            ));
+            assert!(!game.entity_play_seeded_bound_sound(
+                cow,
+                sound,
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                Some(stale_player),
+                7,
+            ));
+            // An unknown `minecraft:` event is refused up front, seeded or
+            // not, rather than queued and dropped at the flush.
+            assert!(!game.level_play_seeded_sound(
+                level,
+                "minecraft:no.such.sound",
+                [2.0, 64.0, 2.0],
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                None,
+                7,
+            ));
+            assert!(!game.entity_play_seeded_bound_sound(
+                cow,
+                "minecraft:no.such.sound",
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+                None,
+                7,
+            ));
+            assert!(!game.level_play_sound(
+                level,
+                "minecraft:no.such.sound",
+                [2.0, 64.0, 2.0],
+                SoundSource::Neutral,
+                1.0,
+                1.0,
+            ));
+            assert_eq!(
+                game.level_next_sound_seed(level),
+                Some(expected.next_long()),
+                "refusals must not advance the sound-seed stream"
+            );
+
+            game.flush_native_sounds();
+
+            // Guest A was excluded from the seeded positional sound (42).
+            let got_a = packets(&rx_a);
+            assert_eq!(got_a.len(), 3);
+            let Clientbound::SoundEntity(p) = &got_a[0] else {
+                panic!("expected seeded sound entity for guest A");
+            };
+            assert_eq!((p.id, p.seed), (50, -99));
+            let Clientbound::Sound(p) = &got_a[1] else {
+                panic!("expected unseeded positional sound for guest A");
+            };
+            assert_eq!(p.seed, unseeded_level_seed);
+            let Clientbound::SoundEntity(p) = &got_a[2] else {
+                panic!("expected unseeded sound entity for guest A");
+            };
+            assert_eq!((p.id, p.seed), (50, unseeded_bound_seed));
+
+            // Guest B was excluded from the seeded bound sound (-99).
+            let got_b = packets(&rx_b);
+            assert_eq!(got_b.len(), 3);
+            let Clientbound::Sound(p) = &got_b[0] else {
+                panic!("expected seeded positional sound for guest B");
+            };
+            assert_eq!(p.seed, 42);
+            let Clientbound::Sound(p) = &got_b[1] else {
+                panic!("expected unseeded positional sound for guest B");
+            };
+            assert_eq!(p.seed, unseeded_level_seed);
+            let Clientbound::SoundEntity(p) = &got_b[2] else {
+                panic!("expected unseeded sound entity for guest B");
+            };
+            assert_eq!((p.id, p.seed), (50, unseeded_bound_seed));
+
+            assert!(packets(&rx_far).is_empty());
         });
     }
 }

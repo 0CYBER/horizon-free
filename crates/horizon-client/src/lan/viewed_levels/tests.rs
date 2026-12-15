@@ -926,6 +926,33 @@ fn a_viewed_sound_reaches_a_viewer_holding_its_chunk_within_its_distance() {
     );
     assert_eq!((sound.x, sound.y, sound.z), (452, 512, 66));
     assert_eq!((sound.source, sound.volume, sound.pitch), (4, 2.0, 1.25));
+    // The excluded connection hears nothing in its viewed level either, as
+    // `Level.playSound(except, ...)` leaves it out in its own level; excluding
+    // someone else changes nothing.
+    let excluded = hub.guests[0].conn;
+    hub.sound(
+        "minecraft:block.anvil.land",
+        at,
+        2.0,
+        1.25,
+        4,
+        Some(excluded),
+    );
+    assert_eq!(got(&rx[0]), [], "the excluded viewer hears nothing");
+    hub.sound(
+        "minecraft:block.anvil.land",
+        at,
+        2.0,
+        1.25,
+        4,
+        Some(excluded + 1_000),
+    );
+    let sent = got(&rx[0]);
+    assert_eq!(
+        wrapped_sounds(&sent).len(),
+        1,
+        "excluding another connection changes nothing"
+    );
     assert_eq!(got(&rx[1]), [], "2 does not hold chunk (3, 0)");
     assert_eq!(got(&rx[2]), [], "3 answered revision 2");
     // A sound bound to an entity the view does not track is not sent to it.

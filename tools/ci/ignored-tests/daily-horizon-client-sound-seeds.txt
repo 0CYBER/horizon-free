@@ -1,0 +1,2 @@
+# Prepared-resource daily test: PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::native_sound_refs::tests::seeded_play_preserves_sound_seed_stream_while_unseeded_and_next_advance_by_one lib daily resources

@@ -92,6 +92,7 @@ impl Game<'_> {
                 except,
                 entity: None,
             },
+            None,
         )
     }
     /// `Entity.gameEvent(event)`: game event `event` (`minecraft:step`...)

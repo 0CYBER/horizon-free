@@ -880,6 +880,7 @@ impl Game<'_> {
                     1.0,
                     1.0,
                     super::native_level_effects::SoundBinding::default(),
+                    None,
                 ) {
                     return None;
                 }

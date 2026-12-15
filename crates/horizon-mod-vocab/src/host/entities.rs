@@ -1478,6 +1478,27 @@ pub trait EntitiesBackendMut {
         pitch: f32,
     ) -> bool;
     /// Side: server.
+    /// `ServerLevel.playSeededSound(except, entity, sound, source, volume, pitch, seed)`:
+    /// plays sound event `sound` bound to the entity with an explicit `seed`,
+    /// so that it follows the entity for the players within range (16 blocks,
+    /// times the volume above 1) of where it is now, leaving out `except` if
+    /// given. Unlike [`EntityRef::play_bound_sound`], this sends `seed`
+    /// directly and does not advance the sound-seed stream. True means queued,
+    /// not heard; false on a client, for a stale entity or `except` player
+    /// handle, an entity outside the level in place, an unknown `minecraft:`
+    /// event, or arguments the network cannot carry.
+    #[access(WorldOnly)]
+    fn entity_play_seeded_bound_sound(
+        &mut self,
+        entity: EntityRef,
+        sound: &str,
+        source: SoundSource,
+        volume: f32,
+        pitch: f32,
+        except: Option<PlayerRef>,
+        seed: i64,
+    ) -> bool;
+    /// Side: server.
     /// Rolls the entity's death loot table (or `table` when given) with the
     /// `LootContextParamSets.ENTITY` context (`LivingEntity.dropFromLootTable`),
     /// returning the generated stacks without hurting the entity, spawning drops

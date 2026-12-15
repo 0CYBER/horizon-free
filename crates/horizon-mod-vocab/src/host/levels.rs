@@ -1846,6 +1846,39 @@ pub trait LevelsBackendMut {
         pitch: f32,
     ) -> bool;
     /// Side: server.
+    /// Draws the next seed from the server's sound-seed stream without playing
+    /// a sound, as `Level.playSound` does (`soundSeedGenerator.nextLong()`)
+    /// before forwarding to `playSeededSound`. Pair it with
+    /// [`LevelRef::play_seeded_sound`] or
+    /// [`EntityRef::play_seeded_bound_sound`] when a caller decides after the
+    /// draw whether the sound is sent so the stream stays aligned. Note that
+    /// Horizon currently shares one server-wide sound-seed stream across
+    /// levels. Returns `None` on a client, for a stale level handle, or when no
+    /// server host is active.
+    #[access(WorldOnly)]
+    fn level_next_sound_seed(&mut self, level: LevelRef) -> Option<i64>;
+    /// Side: server.
+    /// Plays sound event `sound` at `at` with an explicit `seed` for the
+    /// players in this level within range (16 blocks, times the volume above
+    /// 1), leaving out `except` if given, as
+    /// `ServerLevel.playSeededSound(except, x, y, z, ...)` does. Unlike
+    /// [`LevelRef::play_sound`], this sends `seed` directly and does not
+    /// advance the sound-seed stream. True means queued, not heard; false on a
+    /// client, for a stale level or `except` player handle, an unknown
+    /// `minecraft:` event, or arguments the network cannot carry.
+    #[access(WorldOnly)]
+    fn level_play_seeded_sound(
+        &mut self,
+        level: LevelRef,
+        sound: &str,
+        at: [f64; 3],
+        source: SoundSource,
+        volume: f32,
+        pitch: f32,
+        except: Option<PlayerRef>,
+        seed: i64,
+    ) -> bool;
+    /// Side: server.
     /// `level_play_sound`, leaving `except`'s player's client out, as
     /// `ServerLevel.playSound(except, ...)` does: a fake player has no client
     /// and leaves no one out; a stale handle queues nothing and returns

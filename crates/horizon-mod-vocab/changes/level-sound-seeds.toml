@@ -1,0 +1,6 @@
+ids = [
+    "handle:LevelRef::next_sound_seed",
+    "handle:LevelRef::play_seeded_sound",
+    "handle:EntityRef::play_seeded_bound_sound",
+]
+why = "Adds separate sound-seed drawing on LevelRef and seeded positional and entity-bound sound playback with optional player exclusion, matching vanilla's two-step Level.playSound -> Level.playSeededSound flow."
