@@ -374,12 +374,15 @@ impl Saved {
     pub fn save(&self, dir: &Path, uuid: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let path = Self::path(dir, uuid);
-        let tmp = path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec(self).map_err(std::io::Error::other)?,
-        )?;
-        std::fs::rename(tmp, path)
+        // A private temporary file, not one fixed name per account: a click saved
+        // by the window and a trip saving its clone in the background must not
+        // truncate each other's file and rename a half-written one into place.
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        use std::io::Write as _;
+        tmp.write_all(&serde_json::to_vec(self).map_err(std::io::Error::other)?)?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&path).map(drop).map_err(|e| e.error)?;
+        Ok(())
     }
 
     /// Keeps the changes made after the trip started (`started_with` was already

@@ -276,6 +276,58 @@ fn a_launcher_theme_carries_its_sky() {
     assert!(catalogue.items[0].theme.is_none());
 }
 
+/// Two saves for one account at once (a click saved by the window, a trip
+/// saving its clone) must leave one whole outfit, never a torn one.
+#[test]
+fn concurrent_saves_leave_one_whole_outfit() {
+    let dir = scratch("concurrent-save");
+    let first = Saved {
+        pending: vec![Change::Visible(false)],
+        ..Saved::default()
+    };
+    let second = Saved {
+        pending: vec![Change::Visible(true), Change::Visible(false)],
+        ..Saved::default()
+    };
+    let mut handles = vec![];
+    for (n, saved) in [first, second].into_iter().enumerate() {
+        let dir = dir.clone();
+        handles.push(std::thread::spawn(move || {
+            for _ in 0..20 {
+                saved.save(&dir, UUID).unwrap();
+            }
+            let _ = n;
+        }));
+    }
+    for handle in handles {
+        handle.join().unwrap();
+    }
+    let text = std::fs::read_to_string(Saved::path(&dir, UUID)).unwrap();
+    let parsed: Saved = serde_json::from_str(&text).expect("one whole outfit, not torn writes");
+    let pendings = [
+        vec![Change::Visible(false)],
+        vec![Change::Visible(true), Change::Visible(false)],
+    ];
+    assert!(
+        pendings.contains(&parsed.pending),
+        "one of the saved outfits: {:?}",
+        parsed.pending
+    );
+    // The folder holds the outfit file and nothing else: a leftover temporary
+    // (`.tmpXXXXXX` from `NamedTempFile`, or the old fixed `.json.tmp`) fails.
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [format!("{UUID}.json")],
+        "no temp file left: {names:?}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn changes_made_offline_wait_on_disk_and_go_out_in_order() {
     let dir = scratch("queue");
