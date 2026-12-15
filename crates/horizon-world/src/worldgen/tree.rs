@@ -593,7 +593,7 @@ impl TreeFeature {
             &run.sets.foliage,
             &run.sets.decorations,
         ] {
-            for p in set.to_vec() {
+            for p in set.iter() {
                 bounds = Some(match bounds {
                     None => (p, p),
                     Some((lo, hi)) => (
@@ -700,7 +700,8 @@ impl TreeFeature {
         }
         let mut state = sample_state(&self.foliage_provider, run.world, run.random, position)?;
         if self.blocks.has(state, tb::WATERLOGGABLE) {
-            let here = read(run.world, position)?;
+            // Sampling a state provider never writes `position`, so the
+            // water check reuses the state read above.
             state = self
                 .blocks
                 .waterlogged(state, self.blocks.has(here, tb::WATER_SOURCE));
@@ -713,14 +714,14 @@ impl TreeFeature {
 /// Voxel occupancy over the tree's bounding box.
 pub(crate) struct Shape {
     size: [i32; 3],
-    bits: Vec<bool>,
+    bits: Vec<u8>,
 }
 impl Shape {
     fn new(size: [i32; 3]) -> Self {
         let len = size.iter().map(|v| *v as usize).product();
         Self {
             size,
-            bits: vec![false; len],
+            bits: vec![0; len],
         }
     }
     fn index(&self, [x, y, z]: [i32; 3]) -> usize {
@@ -728,13 +729,13 @@ impl Shape {
     }
     fn fill(&mut self, p: [i32; 3]) {
         let i = self.index(p);
-        self.bits[i] = true;
+        self.bits[i] = 1;
     }
     fn full(&self, p: [i32; 3]) -> bool {
         p.iter()
             .zip(self.size)
             .all(|(v, size)| (0..size).contains(v))
-            && self.bits[self.index(p)]
+            && self.bits[self.index(p)] != 0
     }
 }
 
@@ -756,15 +757,13 @@ fn update_leaves<W: FeatureWorld, R>(
     }
     let mut shape = Shape::new(span.map(|v| v as i32));
     let local = |p: [i32; 3]| -> [i32; 3] { std::array::from_fn(|i| p[i].wrapping_sub(low[i])) };
-    let mut fixed = run.sets.decorations.to_vec();
-    fixed.extend(run.sets.roots.to_vec());
-    for p in fixed {
+    for p in run.sets.decorations.iter().chain(run.sets.roots.iter()) {
         if inside(low, high, p) {
             shape.fill(local(p));
         }
     }
     let mut to_check: [PosSet; 7] = Default::default();
-    for p in run.sets.trunks.to_vec() {
+    for p in run.sets.trunks.iter() {
         to_check[0].insert(p);
     }
     let mut smallest = 0usize;
@@ -782,7 +781,7 @@ fn update_leaves<W: FeatureWorld, R>(
             if smallest != 0 {
                 let state = read(run.world, pos)?;
                 let updated = blocks
-                    .with(state, "distance", &smallest.to_string())
+                    .with_distance(state, smallest)
                     .ok_or(FeatureExecutionError::InvalidState)?;
                 write(run.world, pos, updated, 19)?;
             }
