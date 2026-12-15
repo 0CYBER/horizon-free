@@ -129,7 +129,7 @@ impl Launcher {
             .children(
                 self.client_error
                     .clone()
-                    .map(|error| play_notice(error).mt(px(12.))),
+                    .map(|error| play_notice(error, &self.theme).mt(px(12.))),
             )
     }
 
@@ -1252,7 +1252,8 @@ impl Launcher {
     }
 }
 
-pub(super) fn play_notice(message: String) -> Div {
+pub(super) fn play_notice(message: String, t: &Theme) -> Div {
+    let copied = message.clone();
     crate::glass::plate(radius::PANEL)
         .flex()
         .flex_col()
@@ -1271,6 +1272,20 @@ pub(super) fn play_notice(message: String) -> Div {
                         .debug_selector(|| "home-play-notice-message".into())
                         .child(message),
                 ),
+        )
+        .child(
+            div().flex().child(
+                ui::button(
+                    notice_copy_id(&copied).into(),
+                    tr("Copy error").to_string().into(),
+                    crate::Kind::Ghost,
+                    t,
+                )
+                .debug_selector(|| "home-play-notice-copy".into())
+                .on_click(move |_, _, cx| {
+                    copy_to_clipboard(cx, gpui::ClipboardItem::new_string(copied.clone()));
+                }),
+            ),
         )
 }
 
@@ -1409,6 +1424,11 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 div().w(px(300.)).child(play_notice(
                     "Could not read the instance settings. Check the file permissions and retry saving your settings.".into(),
+                    &Theme::for_appearance(
+                        backend::Appearance::Dark,
+                        horizon_launcher::themes::Accent::VIOLET,
+                        gpui::WindowAppearance::Dark,
+                    ),
                 ))
             }
         }
@@ -1417,6 +1437,29 @@ mod tests {
         let message = window.debug_bounds("home-play-notice-message").unwrap();
         assert!(message.right() <= px(300.));
         assert!(message.size.height > px(20.), "the error wraps");
+    }
+
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    async fn play_notice_offers_a_copy_error_button(cx: &mut gpui::TestAppContext) {
+        struct ErrorNotice;
+
+        impl Render for ErrorNotice {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().w(px(300.)).child(play_notice(
+                    "Could not read the instance settings.".into(),
+                    &Theme::for_appearance(
+                        backend::Appearance::Dark,
+                        horizon_launcher::themes::Accent::VIOLET,
+                        gpui::WindowAppearance::Dark,
+                    ),
+                ))
+            }
+        }
+
+        let (_, window) = cx.add_window_view(|_, _| ErrorNotice);
+        let copy = window.debug_bounds("home-play-notice-copy").unwrap();
+        assert!(copy.size.width > px(0.) && copy.size.height > px(0.));
     }
 
     #[test]

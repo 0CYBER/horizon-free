@@ -893,7 +893,18 @@ pub(crate) fn quiet_note(text_: impl Into<SharedString>, t: &Theme) -> Div {
 }
 
 /// Something went wrong: a dot in the danger colour, then what happened.
+/// The Copy button's id in a [`notice`]: two notices can share a page, so the id follows
+/// the text (the same error twice is the same banner anyway).
+pub(crate) fn notice_copy_id(text: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut hasher);
+    format!("notice-copy-{:x}", hasher.finish())
+}
+
 pub(crate) fn notice(text_: String, t: &Theme) -> Div {
+    let copied = text_.clone();
+    let copy_id = notice_copy_id(&text_);
     plate(t)
         .flex()
         .gap(px(12.))
@@ -913,6 +924,11 @@ pub(crate) fn notice(text_: String, t: &Theme) -> Div {
         )
         .child(blocks::icon("info-box", 20., t.danger))
         .child(div().flex_1().min_w_0().child(text_))
+        .child(
+            button(copy_id, "Copy error", Kind::Ghost, t).on_click(move |_, _, cx| {
+                copy_to_clipboard(cx, gpui::ClipboardItem::new_string(copied.clone()));
+            }),
+        )
 }
 
 /// An empty state: a short sentence, and the one thing to do about it.
@@ -1032,6 +1048,12 @@ pub(crate) fn progress_bar(fraction: Option<(f32, f32)>, t: &Theme) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notices_copy_button_id_follows_its_text() {
+        assert_eq!(notice_copy_id("boom"), notice_copy_id("boom"));
+        assert_ne!(notice_copy_id("boom"), notice_copy_id("other boom"));
+    }
 
     #[test]
     fn short_copied_text_is_shown_whole() {

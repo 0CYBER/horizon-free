@@ -494,7 +494,7 @@ impl Launcher {
             None => None,
         };
         Some(if t.glass {
-            glass_home::play_notice(error).children(action.map(|a| div().child(a)))
+            glass_home::play_notice(error, &t).children(action.map(|a| div().child(a)))
         } else {
             notice(error, &t).children(action.map(|a| a.bg(t.plate)))
         })
