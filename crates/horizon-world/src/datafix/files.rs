@@ -1244,7 +1244,8 @@ fn set_aside(folder: &Path, path: &Path) -> io::Result<()> {
 /// `c.X.Z.mcc` files first. A file without chunks (most of a large world's
 /// are empty) has nothing to fix and is left as it is.
 fn upgrade_region_file(path: &Path, staging: &Path, fix: &impl Fn(&mut Tag)) -> io::Result<()> {
-    let limits = Limits::saved();
+    // Vanilla reads chunk records without a size cap: a world with a chunk past `Limits::saved`'s 32 MiB opens there.
+    let limits = Limits::chunks();
     let mut region = RegionFile::open(path)?;
     let positions: Vec<_> = region.chunks().map(|(p, _)| p).collect();
     if positions.is_empty() {
@@ -1857,6 +1858,49 @@ mod upgrade_tests {
         fs::remove_file(region.join("broken.mca")).unwrap();
         assert_eq!(upgrade_world(&base).unwrap(), old);
         assert_eq!(level_version(&base), CURRENT);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A chunk that unpacks past the 32 MiB saved-data cap (vanilla reads chunks without one) is upgraded, not
+    /// refused with "decompression limit exceeded", and reads back at the current version.
+    #[test]
+    fn a_chunk_past_the_saved_data_cap_is_upgraded() {
+        let base = std::env::temp_dir().join(format!("horizon-big-chunk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let dir = base.join("region");
+        fs::create_dir_all(&dir).unwrap();
+        let pos = horizon_core::position::ChunkPos::new(0, 0);
+        let big = 40usize << 20;
+        let chunk = Tag::compound([
+            ("DataVersion", Tag::Int(4000)),
+            ("xPos", Tag::Int(pos.x)),
+            ("zPos", Tag::Int(pos.z)),
+            ("Status", Tag::String("minecraft:full".into())),
+            ("Filler", Tag::ByteArray(vec![0; big])),
+        ]);
+        let root = NamedTag {
+            name: "".into(),
+            tag: chunk,
+        };
+        let record = ChunkRecord::from_nbt(&root, Compression::Zlib, 7, Limits::chunks()).unwrap();
+        let mut region = RegionFile::open_writable(dir.join("r.0.0.mca"), true).unwrap();
+        region.write(pos, &record).unwrap();
+        drop(region);
+        assert!(
+            record.nbt(Limits::saved()).is_err(),
+            "the chunk must be past the saved-data cap"
+        );
+
+        let progress = UpgradeProgress::new();
+        let run = Progress {
+            progress: &progress,
+            cancelable: true,
+        };
+        upgrade_regions_with_threads(&dir, &run, Some(CURRENT), fix_overworld_chunk, 1).unwrap();
+        let mut region = RegionFile::open(dir.join("r.0.0.mca")).unwrap();
+        let record = region.read(pos).unwrap().unwrap();
+        let root = record.nbt(Limits::chunks()).unwrap();
+        assert_eq!(data_version(&root.tag, -1), CURRENT);
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -358,6 +358,19 @@ impl Limits {
         }
     }
 
+    /// Chunk records an eager world upgrade reads and writes again: vanilla's `RegionFileStorage` reads
+    /// them with `NbtAccounter.unlimitedHeap()`, and a world can hold a chunk well past [`Limits::saved`]'s
+    /// 32 MiB (seen: 147 MB unpacked, an oversized `c.X.Z.mcc` record) that opens in vanilla. These are the
+    /// server's own world files, not network or mod input: 1 GiB of decoded bytes and 2^27 tags bound what
+    /// a damaged or crafted record takes in memory.
+    pub fn chunks() -> Self {
+        Self {
+            max_bytes: 1 << 30,
+            max_nodes: 1 << 27,
+            max_depth: 512,
+        }
+    }
+
     /// Structure templates (`structure/*.nbt`): vanilla reads them with
     /// `NbtAccounter.unlimitedHeap()` (TemplateSource.readStructure), and
     /// mods ship templates past the default node cap (YUNG's Better Ocean
