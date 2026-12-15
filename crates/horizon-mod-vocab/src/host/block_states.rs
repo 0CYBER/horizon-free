@@ -290,6 +290,13 @@ pub trait BlockStatesBackend {
         stack: &ItemStack,
     ) -> Option<bool>;
     /// Side: both.
+    /// `PoiTypes.forState(state)`: the point-of-interest type identifier `state` belongs to
+    /// (`minecraft:home` for a bed head, `minecraft:meeting` for a bell, `minecraft:librarian`
+    /// for a lectern), including states mods added via `extend_poi_types`. None for a state
+    /// in no POI type and for an unknown state.
+    #[access(Metadata)]
+    fn block_state_poi_type(&self, state: BlockState) -> Option<Identifier>;
+    /// Side: both.
     /// `BlockState.getPistonPushReaction()`: how a piston treats the state, read from the
     /// already-resolved per-state reaction cache with no chunk load and no provider dispatch.
     /// None for an unknown state or while a `piston_push_reaction` provider is active.

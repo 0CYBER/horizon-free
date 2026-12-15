@@ -5,7 +5,7 @@ use super::Game;
 use super::native_server::PlayerRead;
 use horizon_client::items::ItemStack;
 use horizon_world::registry::BlockStateId;
-use mod_api::PlayerRef;
+use mod_api::{Identifier, PlayerRef};
 
 impl Game<'_> {
     /// `BlockState.getLightEmission()`. None for an unknown state.
@@ -91,6 +91,37 @@ impl Game<'_> {
         self.pack.assets.registry.state(state)?;
         let name = &self.res.facts().get(state).name;
         Some(self.items().correct_for_drops(Some(stack), name))
+    }
+    /// `PoiTypes.forState(state)`: the POI type identifier `state` belongs to,
+    /// including states mods added via `extend_poi_types` and custom profession
+    /// workstations. None for an unclassified or unknown state.
+    pub(super) fn block_state_poi_type(&self, state: BlockStateId) -> Option<Identifier> {
+        if let Some(id) = self.poi_type(state) {
+            return Identifier::parse(id).ok();
+        }
+        // A remote join never stages `world_tables`, so `stations()` is the
+        // vanilla startup snapshot and its POI snapshot holds no custom
+        // profession workstations (those are compiled in by
+        // `prepare_professions` for a local world). The declarations the
+        // remote join already collected (`client_professions`) name the same
+        // workstations, so read them directly when they are initialized;
+        // never initialize them here, or an early read would cache an empty
+        // collection ahead of mod registration. Vanilla and
+        // `extend_poi_types` states already answered above, so this only
+        // fills the custom-workstation gap.
+        let state = self.pack.assets.registry.state(state)?;
+        let declarations = self.mods.profession_declarations.get()?;
+        declarations
+            .iter()
+            .flat_map(|(_, definition)| &definition.workstations)
+            .find_map(|workstation| {
+                (workstation.block.to_string() == state.name
+                    && workstation
+                        .properties
+                        .iter()
+                        .all(|(key, value)| state.properties.get(key) == Some(value)))
+                .then(|| workstation.poi.0.clone())
+            })
     }
     /// `BlockState.getPistonPushReaction()`, read from the already-resolved per-state reaction
     /// cache with no chunk load and no provider dispatch. None for an unknown state or while a
@@ -343,6 +374,102 @@ mod tests {
             assert_eq!(level.is_redstone_conductor(game, [6, 64, 5]), Some(false));
             // A chunk the level doesn't hold has no block to read.
             assert_eq!(level.is_redstone_conductor(game, [500, 64, 5]), None);
+        });
+    }
+
+    /// `BlockStates::poi_type` answers vanilla POI types (bed head -> home, bell -> meeting,
+    /// lectern -> librarian), `None` for unclassified or unknown states, and includes states
+    /// mods add to a POI type and custom profession workstations, without loading any chunk.
+    #[test]
+    #[ignore = "daily"]
+    fn block_state_poi_type_reads_vanilla_and_mod_extensions() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            use horizon_world::poi::{PoiExtension, with_extensions};
+            use mod_api::{BlockStateRecord, Identifier};
+
+            let id = |s: &str| Identifier::parse(s).unwrap();
+            let parse =
+                |s: &str| -> BlockState { game.block_state_id(s).unwrap().try_into_api().unwrap() };
+            let facts = game.block_states();
+
+            let bed_head = parse("minecraft:red_bed[part=head]");
+            let bed_foot = parse("minecraft:red_bed[part=foot]");
+            let bell = parse("minecraft:bell");
+            let lectern = parse("minecraft:lectern");
+            let stone = parse("minecraft:stone");
+            let unknown: BlockState = BlockStateRecord::new(stone.block(), u16::MAX).into();
+
+            assert!(game.world.chunks.is_empty());
+            assert_eq!(facts.poi_type(bed_head), Some(id("minecraft:home")));
+            assert_eq!(facts.poi_type(bed_foot), None);
+            assert_eq!(facts.poi_type(bell), Some(id("minecraft:meeting")));
+            assert_eq!(facts.poi_type(lectern), Some(id("minecraft:librarian")));
+            assert_eq!(facts.poi_type(stone), None);
+            assert_eq!(facts.poi_type(unknown), None);
+
+            let stone_world_state = game
+                .pack
+                .assets
+                .registry
+                .state(
+                    game.pack
+                        .assets
+                        .registry
+                        .default_state("minecraft:stone")
+                        .unwrap(),
+                )
+                .unwrap()
+                .clone();
+            with_extensions(
+                vec![PoiExtension {
+                    state: stone_world_state,
+                    poi: "minecraft:armorer".into(),
+                }],
+                |refusals| {
+                    assert!(refusals.is_empty());
+                    assert_eq!(
+                        game.block_states().poi_type(stone),
+                        Some(id("minecraft:armorer"))
+                    );
+                },
+            );
+            assert_eq!(game.block_states().poi_type(stone), None);
+
+            // A remote join stages no `world_tables`, so the stations snapshot
+            // never gains a mod profession's custom workstation POI. The
+            // declarations collected for the remote join name it instead.
+            game.mods.profession_declarations = std::sync::Arc::new(std::sync::OnceLock::new());
+            game.mods
+                .profession_declarations
+                .set(vec![(
+                    "test".into(),
+                    mod_api::ProfessionDefinition {
+                        key: mod_api::ProfessionKey(id("test:claimer")),
+                        workstations: vec![mod_api::ProfessionWorkstation {
+                            poi: mod_api::PoiKey(id("test:claimed")),
+                            block: id("minecraft:stone"),
+                            properties: Vec::new(),
+                        }],
+                        held_poi: Vec::new(),
+                        acquirable_poi: vec![mod_api::PoiKey(id("test:claimed"))],
+                        requested_items: Vec::new(),
+                        secondary_blocks: Vec::new(),
+                        work_sound: None,
+                        trades: Vec::new(),
+                    },
+                )])
+                .expect("fresh declarations lock");
+            assert_eq!(
+                game.block_states().poi_type(stone),
+                Some(id("test:claimed"))
+            );
+            // Vanilla classification still wins over a workstation match.
+            assert_eq!(
+                game.block_states().poi_type(bed_head),
+                Some(id("minecraft:home"))
+            );
+            assert_eq!(game.block_states().poi_type(unknown), None);
+            assert!(game.world.chunks.is_empty());
         });
     }
 

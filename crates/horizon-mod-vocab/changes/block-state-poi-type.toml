@@ -1,0 +1,2 @@
+ids = ["handle:BlockStates::poi_type"]
+why = "Adds BlockStates::poi_type (backed by block_state_poi_type) so mods can read which point-of-interest type a block state belongs to (PoiTypes.forState), including states added via extend_poi_types, without loading a chunk (#22359)."

@@ -22,6 +22,7 @@ A `BlockState` is an API-owned value pairing a `BlockKey` with a block-local can
 | `is_fire(state) -> Option<bool>` | `BlockTags.FIRE`: `minecraft:fire` and `minecraft:soul_fire` yes, air no |
 | `requires_correct_tool(state) -> Option<bool>` | `BlockState.requiresCorrectToolForDrops()`: obsidian yes, dirt no |
 | `is_correct_tool_for_drops(state, stack) -> Option<bool>` | `ItemStack.isCorrectToolForDrops(state)`: a wooden pickaxe for stone, not for obsidian |
+| `poi_type(state) -> Option<Identifier>` | `PoiTypes.forState(state)`: the POI type a state belongs to (`minecraft:home` for a bed head, `minecraft:meeting` for a bell, `minecraft:librarian` for a lectern), including states mods add via `extend_poi_types`; None when unclassified |
 | `states_of(block) -> Option<BlockStateRange>` | `StateDefinition.getPossibleStates`, as owned values in canonical local-ordinal order |
 | `definition(block)` | Property names and legal serialized values |
 | `matches(state, block, constraints)` | Partial property match with typed invalid-property and invalid-value errors |
