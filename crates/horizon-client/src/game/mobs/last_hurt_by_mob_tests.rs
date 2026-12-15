@@ -385,3 +385,23 @@ fn a_reloaded_neutral_mob_resumes_its_anger_at_a_mob() {
         "resolved"
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_mob_saves_an_armor_stand_that_hurt_it() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    const STAND: &str = "00006094-0000-0000-0000-000000000005";
+    assert!(game.run_command(
+        "summon minecraft:armor_stand 4.5 100 8.5 {NoGravity:1b,UUID:[I;24724,0,0,5]}"
+    ));
+    assert!(game.run_command(&format!(
+        "damage {VICTIM} 1 minecraft:hot_floor by {STAND} from {STAND}"
+    )));
+    assert!(game.run_command(&format!(
+        "execute if data entity {VICTIM} {{last_hurt_by_mob:[I;24724,0,0,5]}}"
+    )));
+    assert!(game.run_command(&format!(
+        "execute if data entity {VICTIM} ticks_since_last_hurt_by_mob"
+    )));
+}
