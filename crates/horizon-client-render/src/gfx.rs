@@ -1216,10 +1216,11 @@ impl Part {
         }
     }
 }
-/// Starts moving a page of a large arena far larger than its ranges in use
-/// (`Arena::oversized`) into a new page of the size they get (`Arena::open_page`),
-/// for `Renderer::shrink_translucent`: the page closes and `move_off_page` empties
-/// it. None: no page to shrink. False, and nothing changes: no video memory for
+/// Starts moving a page far larger than its ranges in use (`pick`:
+/// `Arena::oversized` for `Renderer::shrink_translucent`'s large pages,
+/// `Arena::settled_oversized` for `Renderer::compact_arena`'s section pages) into
+/// a new page of the size they get (`Arena::open_page`): the page closes and
+/// `move_off_page` empties it. None: no page to shrink. False, and nothing changes: no video memory for
 /// the new page, or a range there without its mesh in `meshes`, which would keep
 /// the page from ever emptying.
 fn begin_shrink<'a>(
@@ -1227,8 +1228,9 @@ fn begin_shrink<'a>(
     device: &wgpu::Device,
     meshes: impl Iterator<Item = &'a mut SectionGpu>,
     part: Part,
+    pick: fn(&arena::Arena) -> Option<(u32, u64)>,
 ) -> Option<bool> {
-    let (page, capacity) = arena.oversized()?;
+    let (page, capacity) = pick(arena)?;
     let held: u64 = meshes
         .filter_map(|s| part.of(s).filter(|r| r.0 == page))
         .map(|(.., n)| arena::Arena::span(n))
@@ -6913,13 +6915,16 @@ impl Renderer {
     /// off one page at a time, a few MiB a frame, and `Arena::trim` returns the
     /// page once it is empty. While terrain is loading, compact only when at
     /// least half of the arena is free; after it settles, also reclaim a page
-    /// whose ranges fit in the free space elsewhere. The large pages of the
-    /// translucent arena and sorted indices are `shrink_translucent`'s.
+    /// whose ranges fit in the free space elsewhere, or else move a page travel
+    /// grew far past its ranges into a new one of their size (#24131). The large
+    /// pages of the translucent arena and sorted indices are `shrink_translucent`'s.
     /// Returns what is left of the frame's `COMPACT_BUDGET`.
     fn compact_arena(&mut self) -> u64 {
         let mut budget = COMPACT_BUDGET;
         if self.arena.closing().is_none() {
-            let page = if self.shrink_gate.may_start(Instant::now(), budget) {
+            let now = Instant::now();
+            let settled = self.shrink_gate.may_start(now, budget);
+            let page = if settled {
                 self.arena
                     .sparsest_after_settle()
                     .or_else(|| self.arena.sparsest())
@@ -6928,6 +6933,18 @@ impl Renderer {
             };
             if let Some(page) = page {
                 self.arena.close(page);
+            } else if settled {
+                let meshes = self
+                    .sections
+                    .values_mut()
+                    .chain(self.lods.values_mut().flat_map(|tile| tile.meshes_mut()));
+                let split = self.translucent_arena.is_some();
+                let part = Part::Section { split };
+                let pick = arena::Arena::settled_oversized;
+                if begin_shrink(&mut self.arena, &self.device, meshes, part, pick) == Some(false) {
+                    // No video memory for the new page: try again later, not every frame.
+                    self.shrink_gate.wait(now, SHRINK_RETRY);
+                }
             }
         }
         let Some(page) = self.arena.closing() else {
@@ -6997,7 +7014,7 @@ impl Renderer {
                     .sections
                     .values_mut()
                     .chain(self.lods.values_mut().flat_map(|tile| tile.meshes_mut()));
-                match begin_shrink(arena, &self.device, meshes, *part) {
+                match begin_shrink(arena, &self.device, meshes, *part, arena::Arena::oversized) {
                     Some(true) => break,
                     Some(false) => wait = SHRINK_RETRY, // the other arena may still go
                     None => {}
