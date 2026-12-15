@@ -451,21 +451,23 @@ pub fn line(name: &str, verdict: &Verdict, build: &str) -> String {
                 ("mod", name),
                 ("items", items.as_str()),
             ];
+            // What changed is said in the build log (one `change` line per
+            // misfit); the card keeps the count and the way on (#24312).
             match (age, misfits.len()) {
                 (Age::Newer, 1) => trf(
-                    "It was made for {made_for}, which is newer than {build}, the version this instance runs. One thing {mod} uses is different there: {items}.",
+                    "Made for {made_for}, which is newer than {build}. One thing {mod} uses changed there; details are in the build log.",
                     &args,
                 ),
                 (Age::Newer, _) => trf(
-                    "It was made for {made_for}, which is newer than {build}, the version this instance runs. {count} things {mod} uses are different there: {items}.",
+                    "Made for {made_for}, which is newer than {build}. {count} things {mod} uses changed there; details are in the build log.",
                     &args,
                 ),
                 (_, 1) => trf(
-                    "It was made for {made_for} and this instance runs {build}. Since then the game changed one thing that {mod} uses: {items}.",
+                    "Made for {made_for}; this instance runs {build}. Since then the game changed one thing {mod} uses; details are in the build log.",
                     &args,
                 ),
                 (_, _) => trf(
-                    "It was made for {made_for} and this instance runs {build}. Since then the game changed {count} things that {mod} uses: {items}.",
+                    "Made for {made_for}; this instance runs {build}. Since then the game changed {count} things {mod} uses; details are in the build log.",
                     &args,
                 ),
             }
@@ -473,14 +475,17 @@ pub fn line(name: &str, verdict: &Verdict, build: &str) -> String {
     }
 }
 
-/// The headline over a verdict the build can't use: "Greeter doesn't fit this game."
-pub fn headline(name: &str, verdict: &Verdict) -> String {
+/// The headline over a verdict the build can't use.
+pub fn headline(name: &str, verdict: &Verdict, build: &str) -> String {
     match verdict {
         Verdict::MadeFor | Verdict::Fits { .. } => trf("{mod} fits this game.", &[("mod", name)]),
         Verdict::Exact { .. } | Verdict::NoList { .. } => {
             trf("{mod} works on another version only.", &[("mod", name)])
         }
-        Verdict::DoesNotFit { .. } => trf("{mod} doesn't fit this game.", &[("mod", name)]),
+        Verdict::DoesNotFit { .. } => trf(
+            "{mod} isn't compatible with {build}.",
+            &[("mod", name), ("build", build)],
+        ),
     }
 }
 
@@ -488,7 +493,7 @@ pub fn headline(name: &str, verdict: &Verdict) -> String {
 pub fn unfit_route(name: &str, verdict: &Verdict, build: &str) -> Route {
     let direction = verdict.newer_build().map(update_direction);
     Route::Unfit {
-        headline: headline(name, verdict),
+        headline: headline(name, verdict, build),
         line: line(name, verdict, build),
         actions: actions(name, direction.as_deref()),
         pending_actions: actions_pending(name, direction.as_deref()),
@@ -642,7 +647,7 @@ pub fn update() -> &'static str {
 pub fn refusal(name: &str, verdict: &Verdict, build: &str) -> String {
     format!(
         "{}\n{}\n{}",
-        headline(name, verdict),
+        headline(name, verdict, build),
         line(name, verdict, build),
         actions(name, verdict.newer_build().map(update_direction).as_deref())
     )

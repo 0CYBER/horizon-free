@@ -89,7 +89,17 @@ pub(super) fn classify(folder: &Path, base: Option<&str>) -> Result<Routes, Fail
                     fit::Verdict::Fits { .. } => Route::Fits {
                         line: fit::line(&id, &verdict, &shown),
                     },
-                    _ => fit::unfit_route(&id, &verdict, &shown),
+                    _ => {
+                        let mut route = fit::unfit_route(&id, &verdict, &shown);
+                        // The preview never writes the build log, so the
+                        // changed items are named here instead (#24312).
+                        if let fit::Verdict::DoesNotFit { misfits, .. } = &verdict {
+                            if let Route::Unfit { line, .. } = &mut route {
+                                *line = format!("{line}\n{}", fit::changes(misfits));
+                            }
+                        }
+                        route
+                    }
                 };
                 said(id.as_str(), route);
             }

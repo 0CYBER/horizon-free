@@ -326,10 +326,10 @@ fn every_message_names_the_mod_the_builds_and_the_worlds() {
         ],
     };
     let build = "nightly-2026-11-13 (afe471c)";
-    let expected = "Greeter doesn't fit this game.\nIt was made for another Horizon version and this instance runs \
-         nightly-2026-11-13 (afe471c). Since then the game changed 2 things that Greeter uses: the hook \
-         player_logged_in (changed); the method ServerHost::give_item (removed).\nThe game will be \
-         built without Greeter, which stays installed. Ask its author for an update made for this game.";
+    let expected = "Greeter isn't compatible with nightly-2026-11-13 (afe471c).\nMade for another Horizon version; this instance \
+         runs nightly-2026-11-13 (afe471c). Since then the game changed 2 things Greeter uses; details are in the \
+         build log.\nThe game will be built without Greeter, which stays installed. Ask its author for an update \
+         made for this game.";
     for age in [Age::Older, Age::Unknown] {
         assert_eq!(refusal("Greeter", &misfit(age), build), expected);
     }
