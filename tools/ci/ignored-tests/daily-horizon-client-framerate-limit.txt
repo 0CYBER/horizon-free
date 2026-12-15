@@ -1,0 +1,2 @@
+# The framerate_limit hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::framerate_limit_tests::a_mods_frame_rate_takes_the_games_place lib daily resources

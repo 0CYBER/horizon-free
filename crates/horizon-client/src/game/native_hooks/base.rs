@@ -538,8 +538,8 @@ impl Game<'_> {
     /// The frame rate this window is about to be held to: Max Framerate after the
     /// inactivity throttle and Battery Mode (260 is unlimited). `focused` is whether the
     /// window has focus, `minimized` whether it is minimised and `in_world` whether a world
-    /// is open. A mod may lower `limit`, as Dynamic FPS does for a window in the background:
-    /// Horizon keeps the lower of its own limit and the mod's, and ignores values below 1.
+    /// is open. A mod may replace `limit` (lower it, raise it up to 260, or set `0` to skip
+    /// rendering and presenting this frame); values below `0` keep Horizon's limit.
     pub(in crate::game) fn native_framerate_limit(
         &self,
         focused: bool,

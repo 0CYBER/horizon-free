@@ -556,8 +556,8 @@ impl<'a> Split<'a> {
 
     /// Each window shows its players' frames, then the GPU wait, once, for all of them. Only
     /// the game's window waits for the display (vsync): windows each waiting would divide the rate.
-    /// When the windows had presented (before the GPU wait), for the frame-time readout.
-    fn present(&mut self) -> Instant {
+    /// Return the time before the GPU wait and the refresh rate if a display paced this frame.
+    fn present(&mut self, drawn: &[bool]) -> (Instant, Option<i32>) {
         let views = self.views();
         let vsync = self.host.settings.vsync;
         let paced = windows::paced_surface(self.window1_shown, self.surfaces.len());
@@ -566,20 +566,29 @@ impl<'a> Split<'a> {
         // frame is submitted while it waits. Land this turn's frames on the submit
         // threads first (the compositor then copies views already submitted, too).
         self.wait_queues();
-        let renderers: Vec<_> = std::iter::once(&self.host.renderer)
-            .chain(self.guests.iter().map(|g| &g.game.renderer))
-            .collect();
+        let renderers = std::iter::once(&self.host.renderer)
+            .chain(self.guests.iter().map(|g| &g.game.renderer));
+        let mut vsync_hz = None;
         for (k, surface) in self.surfaces.iter_mut().enumerate() {
+            // Wayland shows a window once something is presented on it. On a shared window,
+            // keep skipped players' last textures alongside any newly drawn views.
+            if !windows::presents(self.offscreen) || !surface_updated(k, &views, drawn) {
+                continue;
+            }
             let frames: Vec<_> = renderers
-                .iter()
+                .clone()
                 .zip(&views)
                 .filter(|(_, v)| v.0 == k)
                 .filter_map(|(r, v)| Some((r.as_ref()?.offscreen_frame()?, v.1)))
                 .collect();
-            surface.compositor.set_vsync(vsync && k == paced);
-            // Wayland shows a window once something is presented on it.
-            if windows::presents(self.offscreen) {
-                surface.compositor.present(&frames);
+            let waits = vsync && k == paced;
+            surface.compositor.set_vsync(waits);
+            if surface.compositor.present(&frames) && waits {
+                let refresh = surface
+                    .window
+                    .current_monitor()
+                    .and_then(|m| m.refresh_rate_millihertz());
+                vsync_hz = Some(refresh.map_or(60, |mhz| mhz.div_ceil(1000) as i32));
             }
         }
         let presented = Instant::now();
@@ -590,7 +599,7 @@ impl<'a> Split<'a> {
             renderer.paced_elsewhere = true;
             renderer.wait_in_flight();
         }
-        presented
+        (presented, vsync_hz)
     }
     /// Every player's frame submitted by its submit thread, no device wait: before
     /// anything reconfigures a surface, whose wait for the GPU breaks on a submission
@@ -809,8 +818,12 @@ impl ApplicationHandler for Split<'_> {
             self.spent[3] += started.saturating_duration_since(previous);
         }
         let pad_joins = self.route_pads(false);
+        // Count actual draws, including scripted runs that render despite a `0` answer.
+        let mut drawn = [false; MAX_PLAYERS];
         self.turn(0);
+        let before = self.host.frames;
         self.host.about_to_wait(event_loop);
+        drawn[0] = self.host.frames != before;
         let mut changed = self.drop_out() | self.admit(event_loop, pad_joins);
         self.follow_pack_answer();
         self.sync_profiles();
@@ -841,7 +854,9 @@ impl ApplicationHandler for Split<'_> {
                 .ui
                 .options
                 .set_split_output(device, self.host.settings.directional_audio());
+            let before = self.guests[i].game.frames;
             self.guests[i].game.about_to_wait(event_loop);
+            drawn[i + 1] = self.guests[i].game.frames != before;
             // A player's game stops the event loop on an error, as P1's does: say why.
             if let Some(e) = &self.guests[i].game.error {
                 log::error!("Horizon: splitscreen: P{}: {e}", self.guests[i].seat);
@@ -882,7 +897,7 @@ impl ApplicationHandler for Split<'_> {
         }
         self.turn(0);
         let rendered = Instant::now();
-        let presented = self.present();
+        let (presented, vsync_hz) = self.present(&drawn);
         let waited = Instant::now();
         for (k, d) in [rendered - started, presented - rendered, waited - presented]
             .into_iter()
@@ -897,21 +912,17 @@ impl ApplicationHandler for Split<'_> {
         // One pace for all: the fastest any player wants, so an idle one (vanilla's AFK limit)
         // can't slow the others. With vsync the display paces anything at or above its refresh
         // rate; the limiter on top would miss refreshes.
-        let limit = std::iter::once(self.host.framerate_limit())
-            .chain(self.guests.iter().map(|g| g.game.framerate_limit()))
+        // Each player's drawn answer (`frame_limit_answer`), not a fresh ask: a stateful
+        // listener answered once for the draw, and pacing keeps that answer even when it
+        // skipped rendering with `0`.
+        let limit = std::iter::once(self.host.frame_limit_answer())
+            .chain(self.guests.iter().map(|g| g.game.frame_limit_answer()))
             .max()
             .unwrap_or(60);
-        let refresh_hz = self
-            .surfaces
-            .get(windows::paced_surface(
-                self.window1_shown,
-                self.surfaces.len(),
-            ))
-            .and_then(|s| s.window.current_monitor()?.refresh_rate_millihertz())
-            .map_or(60, |mhz| mhz.div_ceil(1000) as i32);
-        // Offscreen, nothing presents: no display paces the frames.
-        if !(self.host.settings.vsync && limit >= refresh_hz && windows::presents(self.offscreen)) {
-            horizon_client::window::end_frame(&mut self.limiter, limit, &mut self.clock);
+        let pace = split_pace(limit);
+        // Offscreen or with the vsynced window skipped, no display paced this frame.
+        if vsync_hz.is_none_or(|hz| pace < hz) {
+            horizon_client::window::end_frame(&mut self.limiter, pace, &mut self.clock);
         }
     }
 
@@ -923,6 +934,21 @@ impl ApplicationHandler for Split<'_> {
         }
         self.turn(0);
     }
+}
+
+/// A retained texture alone is not a reason to present a window.
+fn surface_updated(surface: usize, views: &[View], drawn: &[bool]) -> bool {
+    views
+        .iter()
+        .zip(drawn)
+        .any(|(view, &fresh)| view.0 == surface && fresh)
+}
+
+/// Splitscreen pacing for the aggregated limit: a frame every player skipped (`0`) still
+/// waits at the minimised pace (10 fps) so ticks, input and the loop continue without
+/// spinning; any positive answer paces at the fastest player's limit.
+fn split_pace(limit: i32) -> i32 {
+    if limit <= 0 { 10 } else { limit }
 }
 
 impl Game<'_> {
@@ -974,5 +1000,29 @@ impl Game<'_> {
         }
         self.capture(false);
         self.keyboard_mouse = false;
+    }
+}
+
+#[cfg(test)]
+mod framerate_pace_tests {
+    use super::{PhysicalSize, layout, split_pace, surface_updated};
+
+    #[test]
+    fn only_windows_with_a_new_player_frame_present() {
+        let views = layout::place(&[0, 0, 1], &[PhysicalSize::new(800, 600); 2], 0, 0);
+        let skipped = [false; 3];
+        assert!(!surface_updated(0, &views, &skipped));
+        assert!(!surface_updated(1, &views, &skipped));
+
+        let guest_only = [false, true, false];
+        assert!(surface_updated(0, &views, &guest_only));
+        assert!(!surface_updated(1, &views, &guest_only));
+    }
+
+    #[test]
+    fn a_skipped_split_frame_paces_at_the_minimised_rate() {
+        assert_eq!(split_pace(0), 10);
+        assert_eq!(split_pace(-1), 10);
+        assert_eq!(split_pace(120), 120);
     }
 }

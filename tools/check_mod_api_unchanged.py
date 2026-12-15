@@ -333,7 +333,9 @@ def notes_only_add_sections(base, head, *, allow_new=True, revisions=()):
     if base[0] != head[0] or (not allow_new and len(base) != len(head)):
         return False
     remaining = iter(head[1:])
-    revisions = set(revisions)
+    # A set passed in is consumed in place (each listed revision removed as it is used), so the
+    # caller can tell whether one explained the change; anything else is copied.
+    revisions = revisions if isinstance(revisions, set) else set(revisions)
 
     def matches(section, other):
         if section == other:
@@ -559,8 +561,9 @@ def added_parts_modules(base_root, head_root, diff, base_revision=None):
 
 def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_revision=None):
     """The catalog hooks, host calls, handler traits and parts modules the head adds, when they explain every
-    generated difference; four empty sets when they don't."""
-    nothing = set(), set(), set(), set()
+    generated difference, and whether a listed exact hook-notes revision was used; empty sets and False
+    when they don't."""
+    nothing = set(), set(), set(), set(), False
     changed = {name for name, _ in diffs}
     if not changed or changed - HOOK_FILES - {PARTS_REGISTRATION}:
         return nothing
@@ -573,13 +576,18 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
     hooks = added_catalog_hooks(base_dir, head_dir) if HOOK_CATALOG in changed else set()
     if HOOK_CATALOG in changed and not hooks:
         return nothing
+    notes_revised = False
     if "hook-notes.md" in changed:
         revisions = load_note_updates(Path(head_root or ROOT) / NOTE_UPDATES)
+        before = len(revisions)
         if not notes_only_add_sections(
                 read_text(base_dir / "hook-notes.md", [base_root] if base_root else []),
                 read_text(head_dir / "hook-notes.md", [head_root] if head_root else []),
                 allow_new=bool(hooks), revisions=revisions):
             return nothing
+        # A listed exact revision (tools/mod_api_hook_notes_updates.txt) is itself the explanation
+        # for a prose-only change, such as a hook version bump with no new hook or call.
+        notes_revised = len(revisions) < before
     calls, handlers = set(), set()
     if GUEST_WIRE in changed:
         base = read_text(base_dir / GUEST_WIRE, [base_root] if base_root else [])
@@ -613,7 +621,7 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
                 print(f"{GUEST_WIRE} differs after the added hooks and host calls, first at: "
                       + first_difference(explained, base)[:300])
             return nothing
-    return hooks, calls, handlers, parts
+    return hooks, calls, handlers, parts, notes_revised
 
 
 def internal_entries(text):
@@ -835,7 +843,7 @@ def compare(base_dir, head_dir, allow_added=False, base_root=None, head_root=Non
     explained = False
     # A new named hook or host call changes its generated files; nothing else may.
     if allow_added and not files_added and not files_removed:
-        hook_additions, call_additions, handler_additions, parts_additions = explained_additions(
+        hook_additions, call_additions, handler_additions, parts_additions, notes_revised = explained_additions(
             base_dir, head_dir, diffs, base_root, head_root, base_revision)
         if hook_additions:
             print("Catalog hooks added (accepted): " + ", ".join(sorted(hook_additions)))
@@ -845,7 +853,9 @@ def compare(base_dir, head_dir, allow_added=False, base_root=None, head_root=Non
             print("Handler traits added with them (accepted): " + ", ".join(sorted(handler_additions)))
         if parts_additions:
             print("Parts modules added (accepted): " + ", ".join(sorted(parts_additions)))
-        explained = bool(hook_additions or call_additions or parts_additions)
+        if notes_revised:
+            print(f"Hook notes revised under a listed exact revision (accepted): {NOTE_UPDATES}")
+        explained = bool(hook_additions or call_additions or parts_additions or notes_revised)
     status = verdict(files_added, files_removed, diffs, explained, allow_added, internals, failing + ambiguous, stale)
     lines = summary(files_added, files_removed, diffs, internals=internals, accepted=accepted, stale=stale,
                     ambiguous=ambiguous)

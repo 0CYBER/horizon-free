@@ -20,10 +20,23 @@ pub(super) const CONTROL_HELP: &[&str] = &[
     "options-set KEY VALUE          set an option (enums by name, keys as key.keyboard.w, lists as JSON; pickedShaderPack: a pack file or id; horizon-graphics.txt keys as that file writes them), apply and save it",
 ];
 
-pub(super) struct FrameLimit {
-    value: i32,
+#[derive(Clone, Copy)]
+pub(in crate::game) struct FrameLimit {
+    pub(super) value: i32,
     #[cfg(feature = "horizon-extras")]
     cap: Option<frame_cap::Source>,
+}
+
+impl FrameLimit {
+    pub(super) const UNLIMITED: Self = Self::plain(260);
+
+    pub(in crate::game) const fn plain(value: i32) -> Self {
+        Self {
+            value,
+            #[cfg(feature = "horizon-extras")]
+            cap: None,
+        }
+    }
 }
 
 /// `DebugEntryFps.display`: 260 means unlimited.
@@ -49,9 +62,10 @@ mod frame_cap {
         Mod,
     }
 
-    /// The last strict reduction wins. Temporary graphics tuning stays plain.
+    /// The last override wins: a mod changing the limit shows `Mod`; otherwise a strict
+    /// battery-mode reduction shows `Battery`. Temporary graphics tuning stays plain.
     pub(super) fn source(vanilla: i32, battery: i32, tuned: i32, effective: i32) -> Option<Source> {
-        if effective < tuned {
+        if effective != tuned {
             Some(Source::Mod)
         } else if tuned == battery && battery < vanilla {
             Some(Source::Battery)
@@ -84,14 +98,10 @@ fn resolve_framerate_limit(
     } else {
         battery
     };
-    // A native mod may only lower it (`native_framerate_limit`).
+    // A native mod may replace it: lower, raise up to 260 (unlimited), or 0 to skip rendering.
     let mut hooked = tuned;
     apply_mod(&mut hooked);
-    let value = if hooked >= 1 {
-        hooked.min(tuned)
-    } else {
-        tuned
-    };
+    let value = if hooked >= 0 { hooked.min(260) } else { tuned };
     FrameLimit {
         value,
         #[cfg(feature = "horizon-extras")]
@@ -955,17 +965,37 @@ impl Game<'_> {
     }
     /// `FramerateLimitTracker.getFramerateLimit`: the Max Framerate option,
     /// throttled when minimised, idle, or in a menu without a world.
+    #[allow(dead_code)]
     pub(super) fn framerate_limit(&self) -> i32 {
         self.framerate_limit_and_cap().value
     }
+    /// The limit and cap source this frame's draw was answered with, asking only when no draw has
+    /// answered yet: splitscreen pacing and the debug overlay reuse the draw's answer, so a
+    /// stateful listener is asked once per frame and its chosen answer (even `0`) is the one paced.
+    pub(super) fn frame_limit_and_cap_answer(&self) -> FrameLimit {
+        self.framerate_limit_answer
+            .unwrap_or_else(|| self.framerate_limit_and_cap())
+    }
+    /// The limit this frame's draw was answered with (see `frame_limit_and_cap_answer`).
+    pub(super) fn frame_limit_answer(&self) -> i32 {
+        self.frame_limit_and_cap_answer().value
+    }
+    /// Whether a frame answered with `limit` is skipped: a mod's `0` skips rendering and
+    /// presenting, except in a scripted frame-count run, whose exit counts rendered frames
+    /// and would never end (and would spin, as `limit_frame` does not pace those runs).
+    pub(super) fn skips_render(&self, limit: i32) -> bool {
+        limit == 0 && self.options.frames.is_none() && self.options.world_frames.is_none()
+    }
     /// `Minecraft.runTick`'s frame limiter: `FramerateLimiter.limitDisplayFPS`
     /// below 260 frames per second, sleeping then spin-waiting until the
-    /// frame's slot ends (not in scripted frame-count runs).
-    pub(super) fn limit_frame(&mut self) {
+    /// frame's slot ends (not in scripted frame-count runs). A skipped frame
+    /// (`limit <= 0`) waits at 10 frames a second (vanilla's minimised pace)
+    /// so ticks, input and the window loop keep running without spinning.
+    pub(super) fn limit_frame(&mut self, limit: i32) {
         if self.options.frames.is_some() || self.options.paced_by_split {
             return;
         }
-        let limit = self.framerate_limit();
+        let limit = if limit <= 0 { 10 } else { limit };
         match self.settings.horizon.pacing {
             horizon_client::graphics::Pacing::Precise => {
                 horizon_client::window::end_frame(&mut self.limiter, limit, &mut self.frame_clock)
@@ -1304,8 +1334,9 @@ mod frame_cap_tests {
                 (260, 260, false, 260, 45, 45, "45 (Мод)"),
                 (260, 60, false, 60, 30, 30, "30 (Мод)"),
                 (260, 60, false, 60, 60, 60, "60 (Энергосбережение)"),
-                (260, 60, false, 60, 120, 60, "60 (Энергосбережение)"),
-                (120, 120, false, 120, 0, 120, "120"),
+                (260, 60, false, 60, 120, 120, "120 (Мод)"),
+                (120, 120, false, 120, 0, 0, "0 (Мод)"),
+                (120, 120, false, 120, -1, 120, "120"),
                 (60, 30, true, 8, 8, 8, "8"),
                 (60, 30, true, 8, 5, 5, "5 (Мод)"),
             ] {

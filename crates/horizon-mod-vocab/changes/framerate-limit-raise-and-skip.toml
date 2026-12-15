@@ -1,0 +1,3 @@
+ids = ["hook:framerate_limit"]
+why = "Version 2 lets a listener replace the frame rate limit (lowering it or raising it above Horizon's throttles up to the unlimited cap of 260) or set 0 to skip rendering and presenting the frame while pacing the loop at 10 fps; values below 0 keep Horizon's limit."
+migrate = "Request hook_version = 2 for named injections. A listener that previously set a higher limit relying on Horizon to clamp to its own lower limit must now take the minimum itself, and a listener writing 0 now skips rendering instead of being ignored."

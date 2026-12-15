@@ -794,7 +794,10 @@ class CompareTests(unittest.TestCase):
             ("renamed section", revised.replace("## Existing", "## Other"), addition, 1),
             ("unrelated section", revised + "\n## Other\n\nNew.\n", addition, 1),
             ("edited retained dispatch", revised, addition.replace("receiver.existing", "receiver.other"), 1),
-            ("no API addition", revised, base_wire, 1),
+            # A listed exact revision explains its own prose-only change (a hook version bump
+            # rewrites its bullet with no new hook or call), and nothing else.
+            ("no API addition", revised, base_wire, 0),
+            ("unrelated wire edit", revised, base_wire.replace("receiver.existing", "receiver.other"), 1),
         ]:
             with self.subTest(name):
                 status, text = root.run(
