@@ -3479,6 +3479,16 @@ pub fn no_version_installed() -> String {
 pub fn remove_version(tag: &str) -> Result<(), String> {
     remove(tag)?;
     crate::storage::eviction::request_cleanup();
+    // The version is gone either way: a failed selection refresh must not
+    // report the completed removal as a failure (a stale pick naming the tag
+    // resolves through the installed fallbacks).
+    if let Err(e) = refresh_selection_after_removal(tag) {
+        eprintln!("Removed {tag}, but the selection could not be refreshed: {e}");
+    }
+    Ok(())
+}
+
+fn refresh_selection_after_removal(tag: &str) -> Result<(), String> {
     let mut settings = Settings::load_checked()?;
     if [settings.selected.as_deref(), settings.following.as_deref()].contains(&Some(tag)) {
         let newest =
@@ -5553,6 +5563,56 @@ mod tests {
         remove_version("v0.1.0").unwrap();
         assert!(!dir.exists());
         assert_eq!(installed_in(&versions), ["v0.2.0"]);
+    }
+
+    /// The removal is irreversible, so it stands when the selection refresh
+    /// after it cannot load the settings: the call still succeeds and the
+    /// folder is gone (a stale pick resolves through the installed fallbacks).
+    #[test]
+    fn a_version_is_removed_even_when_the_selection_refresh_fails() {
+        let Some(root) = std::env::var_os("REMOVE_SETTINGS_FAIL_ROOT") else {
+            let root = tempfile::tempdir().unwrap();
+            assert!(Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--include-ignored",
+                    "--exact",
+                    "backend::tests::a_version_is_removed_even_when_the_selection_refresh_fails"
+                ])
+                .env("REMOVE_SETTINGS_FAIL_ROOT", root.path())
+                .env("HORIZON_LAUNCHER_HOME", root.path())
+                .env("HORIZON_HOME", root.path().join("home"))
+                .env("XDG_DATA_HOME", root.path().join("xdg-data"))
+                .env("XDG_CONFIG_HOME", root.path().join("xdg-config"))
+                .env("HORIZON_LAUNCHER_TRASH", root.path().join("trash"))
+                .env("HORIZON_LAUNCHER_CLIPBOARD", root.path().join("clipboard"))
+                .env("HORIZON_LAUNCHER_DESKTOP", root.path().join("desktop"))
+                .env("HORIZON_LAUNCHER_NO_SELF_UPDATE", "1")
+                .env("HORIZON_NO_AUDIO", "1")
+                .status()
+                .unwrap()
+                .success());
+            return;
+        };
+        let root = PathBuf::from(root);
+        let versions = root.join("versions");
+        let dir = versions.join("v0.1.0");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(COMPLETE), b"").unwrap();
+        let newer = versions.join("v0.2.0");
+        fs::create_dir(&newer).unwrap();
+        fs::write(newer.join(COMPLETE), b"").unwrap();
+        // Following the removed tag is what the refresh rewrites; the default
+        // instance resolves through the newer installed build meanwhile.
+        let settings = Settings {
+            following: Some("v0.1.0".into()),
+            ..Settings::default()
+        };
+        settings.save().unwrap();
+        // The refresh's save writes `settings.{pid}.tmp` first: a directory
+        // there makes it fail after the version is already removed.
+        fs::create_dir(root.join(format!("settings.{}.tmp", std::process::id()))).unwrap();
+        remove_version("v0.1.0").unwrap();
+        assert!(!dir.exists(), "the version folder is removed");
     }
 
     /// [#18393](https://github.com/horizon-rust/horizon/issues/18393): the proof is the check that
