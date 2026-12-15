@@ -3829,6 +3829,8 @@ impl Game<'_> {
         let old = self.level.world_spawn.replace(pos);
         self.level.world_spawn_angle = rot;
         self.level.world_spawn_dimension = Some(level.id().to_string());
+        // The acting body's spawn square follows the spawn it just moved.
+        self.player_spawn_protection();
         // MinecraftServer.setRespawnData compares the whole RespawnData, its
         // dimension too.
         if previous_point != pos

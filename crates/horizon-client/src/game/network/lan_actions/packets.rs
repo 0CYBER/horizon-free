@@ -23,6 +23,31 @@ impl Game<'_> {
         .then_some(radius)
     }
 
+    /// The acting player's spawn square as its motion body carries it: the
+    /// radius `spawn_protection_for` precomputed for this turn (dedicated
+    /// server, a radius, a non-operator), kept only in the world spawn's
+    /// own dimension, as `may_interact_at`'s spawn arm tests it
+    /// (`spawn_protects`). Landing reads it through the motion world,
+    /// which knows neither this game nor its hub.
+    pub(in crate::game) fn acting_spawn_protection(
+        &self,
+    ) -> Option<horizon_client::motion::SpawnProtection> {
+        self.spawn_protection_area(self.lan_acting_spawn_protection)
+    }
+
+    /// [`Self::acting_spawn_protection`] for a radius known before the
+    /// turn installs it (a guest turn's entry, where the hub is borrowed).
+    pub(in crate::game) fn spawn_protection_area(
+        &self,
+        radius: Option<i32>,
+    ) -> Option<horizon_client::motion::SpawnProtection> {
+        let radius = radius?;
+        let spawn = self.level.world_spawn?;
+        (self.dim.id() == self.level.spawn_dimension()).then_some(
+            horizon_client::motion::SpawnProtection { spawn, radius },
+        )
+    }
+
     pub(in crate::game) fn spawn_protects(
         &self,
         radius: i32,

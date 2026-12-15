@@ -150,6 +150,7 @@ impl PlayerMotion {
             hurt_log: Vec::new(),
             attack_log: Vec::new(),
             border: None,
+            spawn_protection: None,
             collision_exclusions: Default::default(),
             collision_reads: None,
             inside_quiet: None,

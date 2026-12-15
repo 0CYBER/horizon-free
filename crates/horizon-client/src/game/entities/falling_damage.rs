@@ -72,6 +72,9 @@ impl BlockLandingWorld for NonLivingLanding<'_, '_> {
             .next_int_bound(bound)
             .map_err(|e| e.to_string())
     }
+    // Spawn protection holds back only a player (`ServerLevel.mayInteract`
+    // restricts players; `block_landing` asks this only for the player
+    // kind, and this adapter lands only `Other`): never held back.
     fn under_spawn_protection(&mut self, _: BlockPos) -> Result<bool, String> {
         Ok(false)
     }

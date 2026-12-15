@@ -237,6 +237,16 @@ impl Game<'_> {
             p.border = Some(self.border.geometry().clone());
         }
     }
+    /// The acting player's spawn square on its motion body, as its border
+    /// is: landing (`FarmlandBlock.fallOn`, `TurtleEggBlock.canDestroyEgg`)
+    /// reads it there, the game having set it for this turn or tick. An
+    /// operator's and the integrated server's own player carry none.
+    pub(in crate::game) fn player_spawn_protection(&mut self) {
+        let protection = self.acting_spawn_protection();
+        if let Some(p) = self.player.as_mut() {
+            p.spawn_protection = protection;
+        }
+    }
     /// `LivingEntity.baseTick`: a player outside the border, further than
     /// its safe zone, is hurt by the blocks beyond it. The game's player, or
     /// a guest's in their turn (`as_guest`). It is the `else` of the in-wall

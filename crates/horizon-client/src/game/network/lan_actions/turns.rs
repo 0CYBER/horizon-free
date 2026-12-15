@@ -207,6 +207,9 @@ impl Game<'_> {
                 .get(i)
                 .and_then(|g| self.spawn_protection_for(host, g.uuid))
         });
+        // Its square for the guest's motion body, taken now: the turn's
+        // body is set below while the hub borrow is live.
+        let spawn_protection_area = self.spawn_protection_area(spawn_protection);
         let outer = BuildingPlayer {
             conn: self.lan_acting,
             dimension: outer_dimension,
@@ -477,6 +480,11 @@ impl Game<'_> {
             self.lan_acting_entity.replace(g.entity_id as u32),
             std::mem::replace(&mut self.lan_acting_spawn_protection, spawn_protection),
         );
+        // The guest body's spawn square for this turn, as its border above:
+        // a landing it makes this turn is held back inside it.
+        if let Some(p) = self.player.as_mut() {
+            p.spawn_protection = spawn_protection_area;
+        }
         let acting_fake = std::mem::replace(&mut self.lan_acting_fake, !g.participates_online());
         g.residency.put_back();
         self.hook.finish_loan();

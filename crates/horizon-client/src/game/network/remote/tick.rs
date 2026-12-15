@@ -87,6 +87,7 @@ impl Game<'_> {
         // ClientLevel.tick: the End's sky flash, frozen or not.
         self.tick_end_flash();
         self.player_border();
+        self.player_spawn_protection();
         // The entities added after the player tick after it: their pushes
         // (from where they ended last tick, onto where the player ended)
         // reach its next move, this one.

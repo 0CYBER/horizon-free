@@ -543,8 +543,17 @@ impl BlockLandingWorld for MotionWorld<'_, '_, '_> {
     fn random_int(&mut self, bound: i32) -> Result<i32> {
         Ok(self.scene.random.next_int_bound(bound)?)
     }
-    fn under_spawn_protection(&mut self, _: BlockPos) -> Result<bool> {
-        Ok(false)
+    fn under_spawn_protection(&mut self, position: BlockPos) -> Result<bool> {
+        // `FarmlandBlock.fallOn` and `TurtleEggBlock.canDestroyEgg` ask it
+        // only for a player: this body is held back exactly inside the
+        // spawn square the game set for its turn (an operator, the
+        // integrated server's own player and a client carry none, the
+        // first two as `DedicatedServer.isUnderSpawnProtection` exempts
+        // ops and never applies off a dedicated server).
+        Ok(self
+            .player
+            .spawn_protection
+            .is_some_and(|protection| protection.contains(position)))
     }
     fn mob_griefing(&mut self) -> Result<bool> {
         Ok(true)
@@ -851,6 +860,36 @@ mod tests {
                 assert_eq!(player.health.food.exhaustion, expected, "{name}");
             }
         }
+    }
+
+    /// `DedicatedServer.isUnderSpawnProtection`: the square of `radius`
+    /// blocks around the world spawn, y aside, edge included; no radius
+    /// protects nothing.
+    #[test]
+    fn spawn_protection_square_is_the_spawn_radius_in_x_and_z() {
+        let protection = crate::motion::SpawnProtection {
+            spawn: [8, 200, 8],
+            radius: 16,
+        };
+        assert!(protection.contains(BlockPos::new(8, 0, 8)), "centre, any y");
+        assert!(
+            protection.contains(BlockPos::new(24, 200, 8)),
+            "the +x edge"
+        );
+        assert!(
+            protection.contains(BlockPos::new(8, 200, -8)),
+            "the -z edge"
+        );
+        assert!(!protection.contains(BlockPos::new(25, 200, 8)), "past +x");
+        assert!(!protection.contains(BlockPos::new(8, 200, 25)), "past +z");
+        assert!(
+            !crate::motion::SpawnProtection {
+                spawn: [0, 64, 0],
+                radius: 0
+            }
+            .contains(BlockPos::new(0, 64, 0)),
+            "a radius of 0 protects nothing"
+        );
     }
 
     #[test]

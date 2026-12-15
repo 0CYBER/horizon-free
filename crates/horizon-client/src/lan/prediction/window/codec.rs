@@ -434,6 +434,7 @@ pub fn put_body(w: &mut W, body: &PlayerMotion) {
         hurt_log: _,
         attack_log: _,
         border,
+        spawn_protection: _,
         collision_exclusions,
         collision_reads: _,
         inside_quiet: _,

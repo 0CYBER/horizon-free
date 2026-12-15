@@ -94,6 +94,9 @@ impl BlockLandingWorld for MobLanding<'_, '_, '_> {
             .next_int_bound(bound)
             .map_err(|e| e.to_string())
     }
+    // Spawn protection holds back only a player (`block_landing` asks
+    // this only for the player kind, and a mob's landing is gated on
+    // mob griefing instead): a mob is never held back by it.
     fn under_spawn_protection(&mut self, _: BlockPos) -> Result<bool, String> {
         Ok(false)
     }
