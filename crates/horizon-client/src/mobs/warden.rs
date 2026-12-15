@@ -439,7 +439,7 @@ pub fn can_target(w: &MobWorld, warden: u32, who: Who) -> bool {
     let targetable = match who {
         Who::Player => w
             .selected_player()
-            .is_some_and(|p| p.alive && !p.creative && !p.spectator),
+            .is_some_and(|p| p.alive && !p.creative && !p.spectator && !p.hidden),
         Who::Mob(id) => w
             .seen(id)
             .is_some_and(|s| s.alive && s.species != Species::Warden && !s.invulnerable),

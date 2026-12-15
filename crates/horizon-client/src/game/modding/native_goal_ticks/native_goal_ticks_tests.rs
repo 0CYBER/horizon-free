@@ -577,6 +577,7 @@ fn view_player(at: [f64; 3]) -> horizon_client::mobs::PlayerView {
         armor_cover: 0.0,
         invisible: false,
         spectator: false,
+        hidden: false,
         on_climbable: false,
         gold_armor: false,
         hurt_by: None,

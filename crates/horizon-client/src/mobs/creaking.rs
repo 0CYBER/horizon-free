@@ -370,7 +370,7 @@ fn check_can_move(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) -> bool
     {
         // canAttack (not creative, spectator or dead) and not allied:
         // `canAttack(player) && !isAlliedTo(player)`.
-        if p.alive && !p.creative && !p.spectator && !p.allies.contains(&m.id) {
+        if p.alive && !p.creative && !p.spectator && !p.hidden && !p.allies.contains(&m.id) {
             potential = true;
             // GAZE_DISGUISE_EQUIPMENT hides the player once the creaking is awake.
             let disguised = super::ai::wears_gaze_disguise(p.head.as_deref(), w);

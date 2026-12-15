@@ -44,10 +44,12 @@ pub(super) fn player_for(
             return Some(*conn);
         }
     }
-    // An iron golem's anger is for the player who hit it (`NeutralMob` keeps
-    // the angry-at UUID), and outlasts the 100 ticks of `getLastHurtByMob`:
-    // while it lasts, the golem keeps that player, not whoever is nearest.
-    let angry = m.species() == Species::IronGolem && m.extra.angry_at == Some(Who::Player);
+    // Neutral mob anger (`NeutralMob` keeps the angry-at UUID) outlasts the
+    // 100 ticks of `getLastHurtByMob`: while it lasts, the mob keeps that
+    // player, not whoever is nearest.
+    let angry = m.extra.angry_at == Some(Who::Player)
+        || (m.species() == Species::Bee
+            && horizon_client::mobs::bee::get(m).and_then(|b| b.angry_at) == Some(Who::Player));
     let targeting = m.ai.target == Some(Who::Player)
         || angry
         || m.ai.last_hurt_by == Some(Who::Player) && m.age as i32 - m.ai.last_hurt_by_time <= 100;
@@ -91,7 +93,7 @@ fn choose(
     guests: &GuestViews,
     bound: Option<u32>,
 ) -> Option<u32> {
-    let targetable = |v: &PlayerView| v.alive && !v.creative && !v.spectator;
+    let targetable = |v: &PlayerView| v.alive && !v.creative && !v.spectator && !v.hidden;
     if aimed {
         match bound {
             Some(conn) if guests.iter().any(|(c, _)| *c == conn) => return Some(conn),
@@ -99,11 +101,15 @@ fn choose(
             _ => {}
         }
     }
-    if targeting
-        && let Some(conn) = bound
-        && guests.iter().any(|(c, v)| *c == conn && targetable(v))
-    {
-        return Some(conn);
+    if targeting {
+        // Keep a hidden bound player while pending retaliation/anger state
+        // remains so `Who::Player` does not rebind to an innocent bystander.
+        let keep = |v: &PlayerView| targetable(v) || v.hidden;
+        match bound {
+            Some(conn) if guests.iter().any(|(c, v)| *c == conn && keep(v)) => return Some(conn),
+            None if host.is_some_and(keep) => return None,
+            _ => {}
+        }
     }
     let d = |v: &PlayerView| at.distance_squared(v.position);
     let nearest = |ok: &dyn Fn(&PlayerView) -> bool| {
@@ -116,7 +122,7 @@ fn choose(
         best
     };
     nearest(&targetable)
-        .or_else(|| nearest(&|v: &PlayerView| v.alive && !v.spectator))
+        .or_else(|| nearest(&|v: &PlayerView| v.alive && !v.spectator && !v.hidden))
         .and_then(|(conn, _)| conn)
 }
 
@@ -167,12 +173,13 @@ pub(super) fn acts_on_player(e: &MobEvent) -> bool {
 /// them. Their last attacker and last victim stay: a tamed wolf defends and
 /// helps whoever owns it (`OwnerHurtByTargetGoal`, `OwnerHurtTargetGoal`), and
 /// the window's own player is a guest of its server thread.
-fn guest_view(mut v: PlayerView, uuid: u128, moved: [f64; 3]) -> PlayerView {
+fn guest_view(mut v: PlayerView, uuid: u128, moved: [f64; 3], hidden: bool) -> PlayerView {
     v.hero = false;
     v.velocity = Vec3::new(moved[0], moved[1], moved[2]);
     v.uuid = horizon_client::lan::playerdata::uuid_ints(uuid);
     v.allies = Default::default();
     v.remote = true;
+    v.hidden = hidden;
     v
 }
 
@@ -183,14 +190,15 @@ impl Game<'_> {
         let Some(host) = self.lan.as_ref() else {
             return Vec::new();
         };
-        let conns: Vec<(u32, u128, [f64; 3])> = host
+        let conns: Vec<(u32, u128, [f64; 3], bool)> = host
             .hub
             .guests
             .iter()
             .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.is_fake())
             .map(|g| {
                 let moved = [0, 1, 2].map(|k| g.position[k] - g.previous_position[k]);
-                (g.conn, g.uuid, moved)
+                let hidden = host.hub.hidden.contains_key(&g.uuid);
+                (g.conn, g.uuid, moved, hidden)
             })
             .collect();
         // The host's identity, for the views below: while a guest is swapped
@@ -206,13 +214,13 @@ impl Game<'_> {
             None
         };
         let mut views = Vec::new();
-        for (conn, uuid, moved) in conns {
+        for (conn, uuid, moved, hidden) in conns {
             let previous_host = self.guest_view_host;
             self.guest_view_host = host_identity;
             let view = self.guest_player_view(conn, Self::player_view);
             self.guest_view_host = previous_host;
             if let Some(Some(v)) = view {
-                let mut v = guest_view(v, uuid, moved);
+                let mut v = guest_view(v, uuid, moved, hidden);
                 // The light guest view reads the acting player's team; name
                 // the guest's own, as `player_may_harm` asks it, so a pet's
                 // `canHarmPlayer` sees the guest owner's team.
@@ -773,7 +781,7 @@ mod tests {
         let mut v = view(0.0, false);
         v.hurt_by = Some((horizon_client::mobs::HurtWho::Mob(7), 90));
         v.last_hurt = Some((horizon_client::mobs::HurtWho::Mob(8), 95));
-        let seen = guest_view(v, 5, [1.0, 0.0, 0.0]);
+        let seen = guest_view(v, 5, [1.0, 0.0, 0.0], false);
         assert_eq!(
             seen.hurt_by,
             Some((horizon_client::mobs::HurtWho::Mob(7), 90))
@@ -807,6 +815,7 @@ mod tests {
             armor_cover: 0.0,
             invisible: false,
             spectator: false,
+            hidden: false,
             on_climbable: false,
             gold_armor: false,
             hurt_by: None,
@@ -902,6 +911,135 @@ mod tests {
             choose(MOB, true, true, Some(&view(2.0, false)), &guests, Some(9)),
             None
         );
+    }
+
+    #[test]
+    fn hidden_guests_are_skipped_by_mob_player_selection() {
+        let mut hidden_near = view(2.0, false);
+        hidden_near.hidden = true;
+        let visible_far = view(12.0, false);
+        let creative_far = view(12.0, true);
+
+        // Hidden survival guest closer than visible survival guest -> picks visible guest.
+        let guests = vec![(7, hidden_near.clone()), (8, visible_far)];
+        assert_eq!(choose(MOB, false, false, None, &guests, None), Some(8));
+
+        // Hidden survival guest closer than visible creative guest -> fallback picks creative, not hidden.
+        let guests = vec![(7, hidden_near.clone()), (8, creative_far)];
+        assert_eq!(choose(MOB, false, false, None, &guests, None), Some(8));
+
+        // Only hidden guest present on a server -> mob sees nobody.
+        let guests = vec![(7, hidden_near.clone())];
+        assert_eq!(choose(MOB, false, false, None, &guests, None), None);
+
+        // Recently hurt by a guest who then vanished -> keeps bound to the hidden
+        // attacker while revenge state remains so retaliation never transfers to a bystander.
+        let host = view(10.0, false);
+        assert_eq!(
+            choose(MOB, true, false, Some(&host), &guests, Some(7)),
+            Some(7)
+        );
+
+        // Actively aimed at a guest who then vanished -> keeps bound for the drop tick so the
+        // mob's own target validation clears `Who::Player` instead of handing it to a bystander.
+        assert_eq!(
+            choose(MOB, true, true, Some(&host), &guests, Some(7)),
+            Some(7)
+        );
+    }
+
+    #[test]
+    fn hidden_attacker_retaliation_does_not_transfer_to_bystander() {
+        let make_mob = |species: Species, id: &str| {
+            let kind = std::sync::Arc::new(horizon_client::mobs::MobType {
+                shadow: None,
+                id: id.into(),
+                species,
+                width: 1.4,
+                height: 2.7,
+                eye_height: 2.2,
+                category: "misc".into(),
+                max_health: 100.0,
+                speed: 0.25,
+                flying_speed: 0.4,
+                attack_damage: 15.0,
+                attack_knockback: 1.0,
+                follow_range: 16.0,
+                step_height: 1.0,
+                armor: 0.0,
+                armor_toughness: 0.0,
+                knockback_resistance: 1.0,
+                jump_strength: 0.42,
+                attributes: std::sync::Arc::default(),
+                item_stack_limits: Default::default(),
+                attribute_bounds: Default::default(),
+                gravity: 0.08,
+                safe_fall_distance: 3.0,
+                fall_damage_multiplier: 1.0,
+                water_efficiency: 0.0,
+                water_slowdown: 0.8,
+                air_speed: 0.02,
+                baby_scale: 0.5,
+                head_rot_speed: 10.0,
+                max_head_x_rot: 40.0,
+                max_head_y_rot: 75.0,
+                ambient_interval: 120,
+                flags: Default::default(),
+                model: std::sync::Arc::new(horizon_client::mobs::Part {
+                    name: "root".into(),
+                    pose: [0.0; 9],
+                    polygons: Vec::new(),
+                    children: Vec::new(),
+                }),
+                layers: Default::default(),
+                texture: String::new(),
+                brain: horizon_client::mobs::Brain::Passive,
+                anim: horizon_client::mobs::anim::Anim::Rabbit,
+                sounds: [""; 3],
+                sound_overrides: Default::default(),
+                food: std::sync::Arc::default(),
+                tempt: std::sync::Arc::default(),
+                passenger_attachments: Vec::new(),
+            });
+            Mob::new(1, kind, MOB, 0.0)
+        };
+
+        let mut hidden_attacker = view(8.0, false);
+        hidden_attacker.hidden = true;
+        let visible_bystander = view(2.0, false);
+        let guests = vec![(7, hidden_attacker.clone()), (8, visible_bystander.clone())];
+
+        // Idle iron golem hit by guest 7 who then vanishes before the golem's next AI pass:
+        // `target` is still None, only `last_hurt_by` is set. Must stay bound to guest 7 so
+        // `HurtByTarget` rejects the hidden attacker instead of retaliating against guest 8.
+        let mut golem = make_mob(Species::IronGolem, "minecraft:iron_golem");
+        golem.age = 50;
+        golem.ai.last_hurt_by = Some(Who::Player);
+        golem.ai.last_hurt_by_time = 50;
+        golem.ai.target = None;
+        assert_eq!(player_for(&golem, None, &guests, Some(7)), Some(7));
+
+        // Same if the host was the attacker (`bound = None`) and vanished: must not rebind to guest 8.
+        assert_eq!(
+            player_for(&golem, Some(&hidden_attacker), &vec![(8, visible_bystander.clone())], None),
+            None
+        );
+
+        // Once the 100-tick revenge window expires while anger still holds, keep the hidden attacker
+        // until anger clears, then resume nearest-visible-player selection.
+        golem.age = 200;
+        golem.extra.angry_at = Some(Who::Player);
+        assert_eq!(player_for(&golem, None, &guests, Some(7)), Some(7));
+        golem.extra.angry_at = None;
+        assert_eq!(player_for(&golem, None, &guests, Some(7)), Some(8));
+
+        // Same protection for a wolf whose anger outlasts `last_hurt_by`.
+        let mut wolf = make_mob(Species::Wolf, "minecraft:wolf");
+        wolf.age = 200;
+        wolf.extra.angry_at = Some(Who::Player);
+        assert_eq!(player_for(&wolf, None, &guests, Some(7)), Some(7));
+        wolf.extra.angry_at = None;
+        assert_eq!(player_for(&wolf, None, &guests, Some(7)), Some(8));
     }
 
     /// arismoko/horizon#3806 cases 1 to 3: a mob's player target, host or guest, is kept tick

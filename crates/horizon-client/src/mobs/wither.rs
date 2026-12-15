@@ -162,7 +162,7 @@ fn target_pos(w: &MobWorld, id: i32) -> Option<([f64; 3], f64, bool)> {
     match id {
         -1 => w
             .selected_player()
-            .filter(|p| p.alive && !p.creative && !p.spectator)
+            .filter(|p| p.alive && !p.creative && !p.spectator && !p.hidden)
             .map(|p| ([p.position.x, p.position.y, p.position.z], p.eye[1], true)),
         0 => None,
         id => w
@@ -426,6 +426,7 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                 && pl.alive
                 && !pl.creative
                 && !pl.spectator
+                && !pl.hidden
                 && near(pl.position, {
                     let visibility =
                         w.player_visibility(pl, m.id, pl.visibility_percent(Species::Wither));

@@ -314,9 +314,9 @@ impl Goal for Swell {
         MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        let close = m
-            .target_info(cx.w)
-            .is_some_and(|t| t.alive && m.distance_sqr(t.position) < 9.0);
+        let close = m.target_info(cx.w).is_some_and(|t| {
+            t.alive && (!t.is_player || t.can_be_seen_as_enemy) && m.distance_sqr(t.position) < 9.0
+        });
         m.extra.counter > 0 || close
     }
     fn start(&mut self, m: &mut Mob, _: &mut Cx) {
@@ -334,7 +334,7 @@ impl Goal for Swell {
             .target
             .and_then(|t| cx.w.target_info(t).map(|i| (t, i)))
         {
-            Some((who, t)) if t.alive => {
+            Some((who, t)) if t.alive && (!t.is_player || t.can_be_seen_as_enemy) => {
                 if m.distance_sqr(t.position) > 49.0 || !m.sees(cx.w, who) {
                     -1
                 } else {

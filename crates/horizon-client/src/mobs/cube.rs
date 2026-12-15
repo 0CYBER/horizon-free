@@ -294,6 +294,7 @@ pub fn ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
         && let Some(p) = w.selected_player()
         && p.alive
         && !p.creative
+        && !p.hidden
         && crate::scoreboard::teams_allow_damage(
             w.teams.of(Who::Mob(m.id)),
             w.teams.of(Who::Player),
@@ -433,7 +434,7 @@ impl Goal for CubeAttack {
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         m.target_info(cx.w)
-            .is_some_and(|t| t.alive && !(t.is_player && t.creative))
+            .is_some_and(|t| t.alive && !(t.is_player && (t.creative || !t.can_be_seen_as_enemy)))
     }
     fn start(&mut self, _: &mut Mob, _: &mut Cx) {
         self.tired = reduced(300);
@@ -441,7 +442,7 @@ impl Goal for CubeAttack {
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if !m
             .target_info(cx.w)
-            .is_some_and(|t| t.alive && !(t.is_player && t.creative))
+            .is_some_and(|t| t.alive && !(t.is_player && (t.creative || !t.can_be_seen_as_enemy)))
         {
             return false;
         }
@@ -668,6 +669,7 @@ mod golem_touch_tests {
                 armor_cover: 0.0,
                 invisible: false,
                 spectator: false,
+                hidden: false,
                 on_climbable: false,
                 gold_armor: false,
                 hurt_by: None,

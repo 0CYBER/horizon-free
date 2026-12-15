@@ -136,6 +136,8 @@ pub mod wolf;
 mod effect_tick_tests;
 #[cfg(test)]
 mod invisible_follow_tests;
+#[cfg(test)]
+mod vanish_target_tests;
 mod world;
 pub use world::{TargetInfo, VisualShape, single_player_pos, visual_clip, visual_shape};
 pub mod dragon_contacts;
@@ -3663,6 +3665,8 @@ pub struct PlayerView {
     /// The Invisibility effect (`isInvisible`).
     pub invisible: bool,
     pub spectator: bool,
+    /// Vanished via `player_hide` / `player_hide_node`: mobs do not target or aggro on this player.
+    pub hidden: bool,
     /// `Player.onClimbable`: a climbable block at its feet (`LivingEntity.isPushable` vetoes it).
     pub on_climbable: bool,
     /// `PiglinAi.isWearingSafeArmor`: some golden armour.

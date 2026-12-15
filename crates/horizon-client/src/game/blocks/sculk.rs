@@ -733,6 +733,15 @@ impl Game<'_> {
             .player
             .as_ref()
             .map_or((true, true), |p| (p.health.dead_or_dying(), self.creative));
+        let hidden = self.lan.as_ref().is_some_and(|host| {
+            self.lan_acting_uuid
+                .or_else(|| {
+                    self.level
+                        .player_uuid
+                        .map(horizon_client::lan::playerdata::ints_uuid)
+                })
+                .is_some_and(|uuid| host.hub.hidden.contains_key(&uuid))
+        });
         Context {
             source: Some(Who::Player.into()),
             owner: None,
@@ -743,7 +752,7 @@ impl Game<'_> {
             spectator: self.spectator(),
             stepping_carefully: self.keys.held(Action::Sneak),
             dampens: false,
-            targetable: !dead && !creative && !self.spectator(),
+            targetable: !dead && !creative && !self.spectator() && !hidden,
             living: true,
             player: true,
         }

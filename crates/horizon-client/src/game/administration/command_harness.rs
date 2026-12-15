@@ -298,14 +298,17 @@ impl Game<'_> {
                         self.adv.announced.drain(earlier.min(len)..end).collect()
                     };
                     if let Some(host) = self.lan.as_mut() {
-                        for text in &earned {
-                            host.hub
-                                .system_message(horizon_client::lan::data::component_nbt(
-                                    &text.component(),
-                                ));
+                        for (player, text) in &earned {
+                            let content =
+                                horizon_client::lan::data::component_nbt(&text.component());
+                            if let Some(uuid) = *player {
+                                host.hub.system_message_about(uuid, content, |_| true);
+                            } else {
+                                host.hub.system_message(content);
+                            }
                         }
                     }
-                    let mut messages = earned;
+                    let mut messages: Vec<_> = earned.into_iter().map(|(_, text)| text).collect();
                     messages.extend(self.chat_capture.take().unwrap_or_default());
                     let results = self.cmds.results.take().unwrap_or_default();
                     if op["record"].as_bool() != Some(false) || op["trace"].as_bool() == Some(true)

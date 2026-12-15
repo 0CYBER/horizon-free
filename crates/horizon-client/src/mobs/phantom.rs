@@ -56,6 +56,7 @@ fn can_attack(m: &Mob, w: &MobWorld) -> bool {
         p.alive
             && !p.spectator
             && !p.invulnerable
+            && !p.hidden
             && w.difficulty.base != 0
             && !crate::scoreboard::teams_allied(w.teams.of(Who::Mob(m.id)), w.teams.of(Who::Player))
     })
@@ -260,7 +261,7 @@ impl Goal for SweepAttack {
         // the invulnerable ability the targeting test above asks.
         let player_ok =
             cx.w.selected_player()
-                .is_some_and(|p| p.alive && !p.spectator && !p.creative);
+                .is_some_and(|p| p.alive && !p.spectator && !p.creative && !p.hidden);
         if !player_ok || m.ai.target.is_none() || !m.extra.flag {
             return false;
         }

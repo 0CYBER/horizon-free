@@ -289,7 +289,7 @@ fn visible(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
             let Some(p) = w.selected_player() else {
                 return false;
             };
-            if !p.alive || p.spectator {
+            if !p.alive || p.spectator || p.hidden {
                 return false;
             }
             let visibility = if current {
@@ -1089,6 +1089,7 @@ fn recipient_attackable(recipient: &Seen, w: &MobWorld, by: Who) -> bool {
             p.alive
                 && !p.spectator
                 && !p.creative
+                && !p.hidden
                 && !p.allies.contains(&recipient.id)
                 && recipient.position.distance_squared(p.position) <= reach
         }
@@ -1640,7 +1641,13 @@ fn player_attackable_ignoring_los(m: &Mob, w: &MobWorld) -> bool {
     let Some(p) = w.selected_player() else {
         return false;
     };
-    if !p.alive || p.spectator || p.creative || m.spares_players(w) || p.allies.contains(&m.id) {
+    if !p.alive
+        || p.spectator
+        || p.creative
+        || p.hidden
+        || m.spares_players(w)
+        || p.allies.contains(&m.id)
+    {
         return false;
     }
     let visibility = if m.ai.target == Some(Who::Player) {

@@ -1474,7 +1474,7 @@ pub fn mob_contacts(m: &Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
 /// `playerTouch` / `playerPush`: a cube holding a block is shoved by a
 /// player walking into it (and burns them when hot).
 fn player_push(m: &mut Mob, p: &super::PlayerView, w: &MobWorld, events: &mut Vec<MobEvent>) {
-    if !p.alive || p.spectator {
+    if !p.alive || p.spectator || p.hidden {
         return;
     }
     let touch = p.bounds.inflate(Vec3::new(1.0, 0.5, 1.0));

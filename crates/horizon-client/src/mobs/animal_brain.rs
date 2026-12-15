@@ -2501,7 +2501,7 @@ fn axolotl_action(m: &mut Mob, cx: &mut Bx, action: AxolotlAction, until: &mut i
             if !cx
                 .w
                 .target_info(target)
-                .is_some_and(|t| t.alive && !t.creative)
+                .is_some_and(|t| t.alive && !t.creative && t.can_be_seen_as_enemy)
             {
                 return false;
             }
@@ -2524,7 +2524,7 @@ fn axolotl_action(m: &mut Mob, cx: &mut Bx, action: AxolotlAction, until: &mut i
                 .is_some_and(|t| cx.now - t > 200);
             let valid =
                 cx.w.target_info(target)
-                    .is_some_and(|t| t.alive && !t.creative)
+                    .is_some_and(|t| t.alive && !t.creative && t.can_be_seen_as_enemy)
                     && match target {
                         Who::Mob(id) => cx.w.seen(id).is_some_and(|s| !s.playing_dead),
                         Who::Player => true,

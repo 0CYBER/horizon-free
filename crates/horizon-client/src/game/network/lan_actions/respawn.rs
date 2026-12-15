@@ -509,7 +509,8 @@ impl Game<'_> {
                 let Some(host) = self.lan.as_ref() else {
                     return;
                 };
-                host.hub.system_message_to(message.clone(), |other| {
+                let hidden = host.hub.hidden.contains_key(&uuid);
+                host.hub.system_message_about(uuid, message.clone(), |other| {
                     horizon_client::scoreboard::death_message_reaches(board, &name, other)
                 });
                 if self.is_dedicated_server() {
@@ -520,15 +521,25 @@ impl Game<'_> {
                         serde_json::json!({ "message": text.plain() }),
                     );
                     // Only a message for everyone is logged (`broadcastSystemMessage`).
-                    if board.players_team(&name).is_none_or(|t| {
-                        t.death_message_visibility == horizon_client::scoreboard::Visibility::Always
-                    }) {
+                    if !hidden
+                        && board.players_team(&name).is_none_or(|t| {
+                            t.death_message_visibility
+                                == horizon_client::scoreboard::Visibility::Always
+                        })
+                    {
                         crate::game::dedicated::log(
                             "INFO",
                             &format!("System chat: {}", text.plain()),
                         );
                     }
                 } else if self.player.is_some()
+                    && (!hidden
+                        || self
+                            .level
+                            .player_uuid
+                            .map(horizon_client::lan::playerdata::ints_uuid)
+                            == Some(uuid)
+                        || host.hub.sees(self.ui.registries.permission, uuid))
                     && horizon_client::scoreboard::death_message_reaches(
                         board,
                         &name,

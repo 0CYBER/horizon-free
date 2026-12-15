@@ -248,7 +248,7 @@ impl Goal for DefendVillage {
         let Some(p) = cx.w.selected_player() else {
             return false;
         };
-        if !p.alive || p.creative || p.spectator || m.spares_players(cx.w) {
+        if !p.alive || p.creative || p.spectator || p.hidden || m.spares_players(cx.w) {
             return false;
         }
         // The box around the golem: 10 across, 8 up and down.
@@ -280,7 +280,7 @@ impl Goal for DefendVillage {
         let spares = m.spares_players(cx.w);
         m.target_info(cx.w).is_some_and(|t| {
             t.alive
-                && !(t.is_player && (t.creative || spares))
+                && !(t.is_player && (t.creative || !t.can_be_seen_as_enemy || spares))
                 && m.position.distance_squared(t.position) <= 64.0 * 64.0
         })
     }

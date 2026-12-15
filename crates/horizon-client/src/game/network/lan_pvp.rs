@@ -57,6 +57,9 @@ fn guest_swept(
         && !g.dead
         && !g.spectator()
         && attacker != Some(g.conn)
+        && attacker
+            .and_then(|c| host.hub.guest(c))
+            .is_none_or(|a| host.hub.viewer_sees_guest(a, g))
         && guest_bounds(g).intersects(hit_box)
 }
 
@@ -257,13 +260,20 @@ impl Game<'_> {
         }
     }
 
-    /// The player `id` that guest `conn` attacks, if it is one.
+    /// The player `id` that guest `conn` attacks, if it is one and visible to `conn`.
     pub(super) fn pvp_victim(&self, conn: u32, id: i32) -> Option<Victim> {
         let host = self.lan.as_ref()?;
+        let attacker = host.hub.guest(conn)?;
         host.hub
             .guests
             .iter()
-            .find(|g| g.entity_id == id && g.conn != conn && host.hub.here(g) && !g.dead)
+            .find(|g| {
+                g.entity_id == id
+                    && g.conn != conn
+                    && host.hub.here(g)
+                    && !g.dead
+                    && host.hub.viewer_sees_guest(attacker, g)
+            })
             .map(|g| Victim::Guest(g.conn))
     }
 

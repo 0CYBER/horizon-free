@@ -1,0 +1,4 @@
+# Hidden player vanish leak regressions: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::lan_actions::sleep::sleep_status_tests::a_hidden_guests_advancement_is_scoped_and_stays_off_public_console lib daily resources
+horizon-client game::lan_pvp::damage_dealt_tests::a_guest_cannot_attack_a_hidden_player_they_cannot_see lib daily resources

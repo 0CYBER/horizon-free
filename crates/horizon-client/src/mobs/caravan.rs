@@ -225,7 +225,10 @@ impl Goal for DefendTrader {
             return false;
         };
         if !t.alive
-            || t.is_player && (t.creative || cx.w.player.as_ref().is_some_and(|p| p.spectator))
+            || t.is_player
+                && (t.creative
+                    || !t.can_be_seen_as_enemy
+                    || cx.w.selected_player().is_some_and(|p| p.spectator))
         {
             return false;
         }

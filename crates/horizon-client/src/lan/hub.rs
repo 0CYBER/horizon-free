@@ -1875,6 +1875,33 @@ impl Hub {
             |e| e.info.name.as_deref().is_some_and(&hears),
         );
     }
+    /// A system message for the placed guests `to` picks and remote-region players `remote` picks.
+    pub fn system_message_to_guests(
+        &self,
+        content: Tag,
+        to: impl FnMut(&Guest) -> bool,
+        remote: impl FnMut(&super::RosterEntry) -> bool,
+    ) {
+        self.send_system(content, to, remote);
+    }
+    /// A system message about `actor` (advancements, deaths): when `actor` is hidden via
+    /// `player_hide` / `player_hide_node`, delivery is scoped to `actor` and viewers who can see
+    /// `actor` (`sees_from` locally, `sees` across regions) in addition to `hears`. When `actor`
+    /// is not hidden, identical to [`Self::system_message_to`].
+    pub fn system_message_about(&self, actor: u128, content: Tag, hears: impl Fn(&str) -> bool) {
+        if self.hidden.contains_key(&actor) {
+            self.system_message_to_guests(
+                content,
+                |g| (g.uuid == actor || self.sees_from(g, actor)) && hears(&g.name),
+                |e| {
+                    (e.uuid == actor || self.sees(e.permission, actor))
+                        && e.info.name.as_deref().is_some_and(&hears)
+                },
+            );
+        } else {
+            self.system_message_to(content, hears);
+        }
+    }
     /// `ServerPlayer.sendSystemMessage` to the guest with `uuid`, in any dimension.
     pub fn system_message_to_player(&self, uuid: u128, content: Tag) {
         self.send_system(content, |g| g.uuid == uuid, |e| e.uuid == uuid);
@@ -1886,8 +1913,8 @@ impl Hub {
     fn send_system(
         &self,
         content: Tag,
-        to: impl Fn(&Guest) -> bool,
-        remote: impl Fn(&super::RosterEntry) -> bool,
+        mut to: impl FnMut(&Guest) -> bool,
+        mut remote: impl FnMut(&super::RosterEntry) -> bool,
     ) {
         let body = super::Body::shared(
             C::SystemChat(play::SystemChat {
@@ -2132,6 +2159,12 @@ impl Hub {
     pub fn sees_from(&self, viewer: &Guest, uuid: u128) -> bool {
         self.sees(viewer.permission, uuid)
             || (viewer.tracker.sees_hidden(uuid) && !self.is_refreshing(uuid))
+    }
+
+    /// Whether `viewer` can see `target` as a live entity (neither hidden by vanish level/node
+    /// without a grant nor hidden per-viewer via `entity_set_visible_to`).
+    pub fn viewer_sees_guest(&self, viewer: &Guest, target: &Guest) -> bool {
+        self.sees_from(viewer, target.uuid) && !viewer.tracker.entity_hidden(target.uuid)
     }
 
     /// Whether the player `uuid` is being sent again (`refresh_player`), out of everyone's sight.

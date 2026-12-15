@@ -718,11 +718,17 @@ pub fn drive(m: &mut Mob, w: &MobWorld) {
     let Some((seen, t)) = rider.and_then(|r| {
         r.target
             .and_then(|target| w.target_info(target))
-            .filter(|t| t.alive && !(t.is_player && t.creative))
             .map(|t| (r, t))
     }) else {
         return;
     };
+    if t.is_player && !t.can_be_seen_as_enemy {
+        m.nav_stop();
+        return;
+    }
+    if !t.alive || (t.is_player && t.creative) {
+        return;
+    }
     m.look_at_speed([t.position.x, t.eye_y, t.position.z], 30.0, 30.0);
     let close =
         ranged(seen.species) && m.distance_sqr(t.position) < RANGED_DISTANCE * RANGED_DISTANCE;

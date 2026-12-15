@@ -1051,8 +1051,9 @@ pub fn hostile_species(s: Species) -> bool {
 pub(super) fn drop_invalid_player_target(m: &mut Mob, w: &MobWorld) {
     let phantom = m.species() == Species::Phantom;
     if m.ai.target == Some(Who::Player)
-        && w.selected_player()
-            .is_some_and(|p| p.spectator || w.difficulty.base == 0 || (p.creative && !phantom))
+        && w.selected_player().is_some_and(|p| {
+            p.spectator || p.hidden || w.difficulty.base == 0 || (p.creative && !phantom)
+        })
     {
         m.set_ai_target(w, None);
         if matches!(m.species(), Species::ZombifiedPiglin | Species::IronGolem) {

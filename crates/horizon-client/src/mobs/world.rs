@@ -801,7 +801,7 @@ impl MobWorld<'_> {
                     p.bounds
                 },
                 alive: p.alive,
-                can_be_seen_as_enemy: true,
+                can_be_seen_as_enemy: !p.hidden,
                 is_player: true,
                 creative: p.creative,
                 passenger: p.passenger,
@@ -1339,6 +1339,7 @@ pub(crate) fn test_player(position: Vec3) -> super::PlayerView {
         armor_cover: 0.0,
         invisible: false,
         spectator: false,
+        hidden: false,
         on_climbable: false,
         gold_armor: false,
         hurt_by: None,

@@ -246,7 +246,7 @@ pub(super) struct AdvState {
     /// unlocked and the announcements, for their client and everyone's.
     pub(super) changed: BTreeSet<usize>,
     pub(super) unlocked: Vec<String>,
-    pub(super) announced: Vec<Text>,
+    pub(super) announced: Vec<(Option<u128>, Text)>,
     /// The tree being read on another thread since the world opened
     /// (`prefetch_advancement_tree`), taken by the first `advancement_tree`.
     pub(super) pending_tree: Option<std::thread::JoinHandle<Arc<Tree>>>,
@@ -1689,16 +1689,23 @@ impl Game<'_> {
                         let player = self.target_name(super::commands::Target::Player);
                         self.adv
                             .announced
-                            .push(Text::translate(key, &[player, name]));
+                            .push((self.lan_acting_uuid, Text::translate(key, &[player, name])));
                     }
                     None => {
                         let text = Text::translate(key, &[self.player_display_text(), name]);
-                        // The guests hear of the host's advancement too.
+                        // The guests hear of the host's advancement too, unless the host is hidden.
                         if let Some(host) = &self.lan {
-                            host.hub
-                                .system_message(horizon_client::lan::data::component_nbt(
-                                    &text.component(),
-                                ));
+                            let content =
+                                horizon_client::lan::data::component_nbt(&text.component());
+                            if let Some(uuid) = self
+                                .level
+                                .player_uuid
+                                .map(horizon_client::lan::playerdata::ints_uuid)
+                            {
+                                host.hub.system_message_about(uuid, content, |_| true);
+                            } else {
+                                host.hub.system_message(content);
+                            }
                         }
                         self.system_message(text);
                     }

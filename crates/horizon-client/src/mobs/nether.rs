@@ -47,7 +47,7 @@ impl Goal for BlazeAttack {
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         m.ai.target
             .and_then(|t| cx.w.target_info(t))
-            .is_some_and(|t| t.alive && !(t.is_player && t.creative))
+            .is_some_and(|t| t.alive && !(t.is_player && (t.creative || !t.can_be_seen_as_enemy)))
     }
     fn start(&mut self, _: &mut Mob, _: &mut Cx) {
         self.step = 0;
@@ -156,7 +156,7 @@ pub fn blaze_server_ai_step(m: &mut Mob, cx: &mut Cx) {
     }
     if let Some(t) = m.ai.target.and_then(|t| cx.w.target_info(t))
         && t.alive
-        && !(t.is_player && t.creative)
+        && !(t.is_player && (t.creative || !t.can_be_seen_as_enemy))
         && t.eye_y > m.eye_y() + m.extra.vector[0]
     {
         // (0.3F - y) * 0.3F: the floats widened.

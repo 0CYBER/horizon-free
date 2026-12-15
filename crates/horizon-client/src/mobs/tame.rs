@@ -558,7 +558,11 @@ fn owner_target_alive(m: &Mob, w: &MobWorld, record: Option<(HurtWho, i64)>) -> 
                 && w.difficulty.base != 0
                 && owner_view(m, w).is_some_and(|owner| {
                     w.player_by_uuid(uuid).is_some_and(|p| {
-                        p.alive && !p.creative && !p.spectator && !allied(&owner.team, &p.team)
+                        p.alive
+                            && !p.creative
+                            && !p.spectator
+                            && !p.hidden
+                            && !allied(&owner.team, &p.team)
                     })
                 })
         }
@@ -714,6 +718,7 @@ fn player_victim_accepted(
         && victim.alive
         && !victim.creative
         && !victim.spectator
+        && !victim.hidden
         && can_harm_player(pvp, owner, victim)
 }
 /// Whether two players are on the same scoreboard team.
@@ -814,7 +819,7 @@ impl Goal for Beg {
 /// peaceful.
 fn valid_player_target(w: &MobWorld) -> bool {
     w.selected_player()
-        .is_some_and(|p| !p.creative && !p.spectator)
+        .is_some_and(|p| !p.creative && !p.spectator && !p.hidden)
         && w.difficulty.id != 0
 }
 /// `NeutralMob.stopBeingAngry`.
@@ -861,7 +866,7 @@ pub(super) fn update_persistent_anger(m: &mut Mob, w: &MobWorld) {
     let target = m.ai.target.filter(|t| {
         *t != Who::Player
             || w.selected_player()
-                .is_some_and(|p| !p.creative && !p.spectator)
+                .is_some_and(|p| !p.creative && !p.spectator && !p.hidden)
     });
     if let Some(target) = target {
         m.extra.angry_at = Some(target);
@@ -882,7 +887,7 @@ pub(super) fn update_persistent_anger(m: &mut Mob, w: &MobWorld) {
     // joins) keeps the anger.
     if angry_at == Some(Who::Player)
         && w.selected_player()
-            .is_some_and(|p| p.creative || p.spectator || w.difficulty.id == 0)
+            .is_some_and(|p| p.creative || p.spectator || p.hidden || w.difficulty.id == 0)
     {
         stop_being_angry_with_world(m, Some(w));
     }

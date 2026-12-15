@@ -456,7 +456,7 @@ fn find_target(
         && let Some(who) = m.ai.last_hurt_by
         && let Some(t) = w.target_info(who)
         && t.alive
-        && !(t.is_player && t.creative)
+        && !(t.is_player && (t.creative || !t.can_be_seen_as_enemy))
         && in_water_at(w, t.position)
     {
         return Some(who);
@@ -512,7 +512,11 @@ impl Charge {
         let Some(t) = m.ai.target.and_then(|who| cx.w.target_info(who)) else {
             return false;
         };
-        if !t.alive || t.is_player && t.creative || m.extra.tame || m.extra.counter2 > 0 {
+        if !t.alive
+            || (t.is_player && (t.creative || !t.can_be_seen_as_enemy))
+            || m.extra.tame
+            || m.extra.counter2 > 0
+        {
             return false;
         }
         if m.position.distance_squared(self.start) >= 12.0 * 12.0

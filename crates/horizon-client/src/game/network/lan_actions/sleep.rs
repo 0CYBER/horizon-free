@@ -359,21 +359,44 @@ impl Game<'_> {
     }
 
     /// `PlayerList.broadcastSystemMessage` of the advancements guests made
-    /// (their own actions, commands and ticks).
+    /// (their own actions, commands and ticks). Hidden/vanished players'
+    /// announcements are scoped to the player themselves and viewers who can see them.
     pub(in crate::game) fn announce_guest_advancements(&mut self) {
         if self.lan.is_none() {
             return;
         }
-        for text in std::mem::take(&mut self.adv.announced) {
+        for (player, text) in std::mem::take(&mut self.adv.announced) {
+            let hidden = player.filter(|uuid| {
+                self.lan
+                    .as_ref()
+                    .is_some_and(|host| host.hub.hidden.contains_key(uuid))
+            });
+            let content = horizon_client::lan::data::component_nbt(&text.component());
             if let Some(host) = self.lan.as_mut() {
-                host.hub
-                    .system_message(horizon_client::lan::data::component_nbt(&text.component()));
+                if let Some(uuid) = player {
+                    host.hub.system_message_about(uuid, content, |_| true);
+                } else {
+                    host.hub.system_message(content);
+                }
             }
             if self.options.dedicated.is_none() {
-                self.system_message(text);
-            } else {
+                let host_uuid = self
+                    .level
+                    .player_uuid
+                    .map(horizon_client::lan::playerdata::ints_uuid);
+                let host_sees = hidden.is_none_or(|uuid| {
+                    host_uuid == Some(uuid)
+                        || self
+                            .lan
+                            .as_ref()
+                            .is_some_and(|host| host.hub.sees(self.ui.registries.permission, uuid))
+                });
+                if host_sees {
+                    self.system_message(text);
+                }
+            } else if hidden.is_none() {
                 // `PlayerList.broadcastSystemMessage`'s other half:
-                // `MinecraftServer.sendSystemMessage` logs the line.
+                // `MinecraftServer.sendSystemMessage` logs the line only when broadcast to everyone.
                 crate::game::dedicated::log("INFO", &format!("System chat: {}", text.plain()));
             }
         }
@@ -432,8 +455,9 @@ mod sleep_status_tests {
 
         crate::game::native_guest_turn_tests::with_guests(|game| {
             game.options.dedicated = Some(Vec::new());
-            game.adv.announced.push(Text::literal(
-                "guest12 has made the advancement [Stone Age]",
+            game.adv.announced.push((
+                Some(12),
+                Text::literal("guest12 has made the advancement [Stone Age]"),
             ));
             let console =
                 crate::game::dedicated::capture_log(|| game.announce_guest_advancements());
@@ -441,6 +465,28 @@ mod sleep_status_tests {
                 console,
                 ["System chat: guest12 has made the advancement [Stone Age]"]
             );
+            assert!(game.adv.announced.is_empty());
+        });
+    }
+
+    /// A hidden guest's advancement announcement does not reach public chat or the dedicated
+    /// server's public `System chat:` log; only the hidden player and viewers who can see them
+    /// receive it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_hidden_guests_advancement_is_scoped_and_stays_off_public_console() {
+        use horizon_client::text::Text;
+
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.options.dedicated = Some(Vec::new());
+            game.lan.as_mut().unwrap().hub.hidden.insert(12, 3);
+            game.adv.announced.push((
+                Some(12),
+                Text::literal("guest12 has made the advancement [Stone Age]"),
+            ));
+            let console =
+                crate::game::dedicated::capture_log(|| game.announce_guest_advancements());
+            assert!(console.is_empty(), "unexpected console log: {console:?}");
             assert!(game.adv.announced.is_empty());
         });
     }
