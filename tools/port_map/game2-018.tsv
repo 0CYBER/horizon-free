@@ -124,7 +124,7 @@ PistonStructureResolver.isSticky	port	crates/horizon-world/src/level/pistons.rs:
 PistonStructureResolver.canStickToEachOther	port	crates/horizon-world/src/level/pistons.rs::Sim::can_stick
 AmbientDesertBlockSoundsPlayer.columnContainsTriggeringBlock	inline	crates/horizon-client/src/animate_tick.rs::sand_sound_nearby	the column check runs for each of the four sides at eight blocks out
 AmbientLeavesBlockSoundPlayer.of	inline	crates/horizon-client/src/animate_tick.rs::leaves_ambient_sound	the 1 in 300 chance, the poplar log count and the three leaf count are in leaves_ambient_sound
-BlockBehaviour.isPathfindable	port	crates/horizon-client/src/game/mobs/natural_spawning.rs::GameLevel::pathfindable_land	gap: minor: only the LAND type; WATER is read as a fluid state in dolphin.rs and AIR is not used
+BlockBehaviour.isPathfindable	port	crates/horizon-client/src/game/mobs/natural_spawning.rs::Level::pathfindable_land	gap: minor: only the LAND type; WATER is read as a fluid state in dolphin.rs and AIR is not used
 BlockBehaviour.showAsInteractableInSpectatorMode	port	crates/horizon-client/src/game/items/hand.rs::Game::spectator_crosshair	the block branch lists the menu blocks and portals; a chest with a redstone block on top is not interactable
 BlockBehaviour.canBeReplaced	port	crates/horizon-world/src/level/place.rs::Sim::can_be_replaced	default case: replaceable, and not the same item as the one in hand
 BlockBehaviour.getDrops	port	crates/horizon-items/src/items.rs::Items::block_drops	the block's loot table, rolled with its BlockLootRoll

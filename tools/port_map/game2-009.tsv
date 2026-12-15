@@ -86,7 +86,7 @@ WrittenBookContent.markResolved	port	crates/horizon-items/src/item_data.rs::Writ
 WrittenBookContent.resolvePage	port	crates/horizon-items/src/item_data.rs::resolve_page_tag	one page's component with its selectors and scores replaced, recursing into `extra` and `with`
 WrittenBookContent.isPageTooLarge	port	crates/horizon-items/src/item_data.rs::WrittenBook::resolve	a page whose resolved text passes 32767 characters cancels the resolution and only marks the book resolved
 WrittenBookContent.getPages	port	crates/horizon-client/src/game/interface/books.rs::view_pages	gap: minor: returns the stored pages; the filtered-text choice (filterEnabled) is not modelled
-WrittenBookContent.withReplacedPages	port	crates/horizon-world/src/loot.rs::LootData::run	`set_written_book_pages` applies its list operation (replace, append, insert or section) to the stack's `minecraft:written_book_content` pages and keeps the other fields; `set_written_book_pages_applies_the_page_operation` covers append
+WrittenBookContent.withReplacedPages	port	crates/horizon-world/src/loot.rs::Context::run	`set_written_book_pages` applies its list operation (replace, append, insert or section) to the stack's `minecraft:written_book_content` pages and keeps the other fields; `set_written_book_pages_applies_the_page_operation` covers append
 BookCloningRecipe.matches	port	crates/horizon-client/src/crafting.rs::Special::matches	BookCloning arm: one written book within the allowed generations, plus material
 BookCloningRecipe.assemble	port	crates/horizon-client/src/crafting.rs::Special::assemble	copies the book with generation plus one; material count sets the copies
 BookCloningRecipe.getRemainingItems	port	crates/horizon-client/src/crafting/remainders.rs::Recipes::remainders	crafting remainder first per cell, else the first written book kept as one copy and the loop breaks
@@ -95,7 +95,7 @@ CraftingInput.equals	skip:java		value equality
 CraftingInput.hashCode	skip:java		hash for collections
 Ingredient.testOptionalIngredient	inline	crates/horizon-client/src/stations.rs::StationRecipes::smithing_recipe	optional_matches closure verbatim: no ingredient and an empty stack match, a present ingredient tests with Ingredient::test_in, else false; Recipes::assemble_if_matches uses the same (None,None) convention for shaped cells
 Ingredient.equals	skip:java		value equality
-Ingredient.of	port	crates/horizon-client/src/crafting.rs::Ingredient::of	ingredient from item ids
+Ingredient.of	port	crates/horizon-client/src/crafting/ingredient.rs::Ingredient::of	ingredient from item ids
 Ingredient.displayForSingleItem	skip:other		no callers in the vanilla source
 Ingredient.getSingleItem	skip:data		only `BrewingRecipeBuilder.defaultId` (datagen) asks for it; the brewing recipes Horizon reads come from the JSON tables
 PlacementInfo.create	port	crates/horizon-client/src/crafting.rs::Placement::of	placement for one ingredient, none when it is empty
@@ -126,7 +126,7 @@ TransmuteRecipe.createPlacementInfo	port	crates/horizon-client/src/crafting.rs::
 RecipeDisplay.isEnabled	missing		no feature flag check: RecipeIndex::load and Book::build skip the level's enabled_features, so a display of a disabled feature still shows
 SlotDisplay.applyDemoTransformation	port	crates/horizon-client/src/stations.rs::StationRecipes::trim_demo	gap: minor: only the trim demo draws (up to 256 tries); the dyed demo is not modelled
 SlotDisplay.AnyFuel.resolve	port	crates/horizon-client/src/recipe_book.rs::ghost	every item with a cooking fuel component, grouped by component value in registry order
-SlotDisplay.Composite.resolve	port	crates/horizon-client/src/recipe_book.rs::Book::stacks	`Book::stacks` flattens a composite display into its members' stacks (recursively)
+SlotDisplay.Composite.resolve	port	crates/horizon-client/src/recipe_book.rs::PacketNames::stacks	`Book::stacks` flattens a composite display into its members' stacks (recursively)
 SlotDisplay.DyedSlotDemo.resolve	port	crates/horizon-client/src/crafting.rs::book_displays	the targets cycle fastest and the list stops at 16 stacks
 SlotDisplay.ItemSlotDisplay.resolve	port	crates/horizon-client/src/recipe_book.rs::Book::items_of	the item of a single-item slot
 SlotDisplay.ItemStackSlotDisplay.resolve	port	crates/horizon-client/src/recipe_book.rs::Book::items_of	a server packet's `ItemStackSlotDisplay` keeps the item id and count; the stack's components are not carried into the display

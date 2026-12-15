@@ -29,7 +29,7 @@ DragonTakeoffPhase.navigateToNextPathNode	port	crates/horizon-client/src/game/mo
 EnderDragonPhase.create	skip:data		phase registry; the ids are fixed in Phase::id
 EnderDragonPhase.createInstance	port	crates/horizon-client/src/game/mobs/dragon.rs::Phase::from_id	builds the default instance for an id
 EnderDragonPhase.getById	port	crates/horizon-client/src/game/mobs/dragon.rs::Phase::from_id	id to phase, unknown ids fall back to Holding
-Mannequin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::Base::mob_to_nbt	ticked in #3514; `Mannequin.addAdditionalSaveData` is cited at crates/horizon-client/src/entity_nbt.rs:376 (in a comment, so `where` names the enclosing fn)
+Mannequin.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	ticked in #3514; `Mannequin.addAdditionalSaveData` is cited at crates/horizon-client/src/entity_nbt.rs:376 (in a comment, so `where` names the enclosing fn)
 Mannequin.applyImplicitComponent	missing		minor: the profile from a spawning item is not applied; Horizon has no mannequin item, only summon with a profile tag
 Mannequin.defineSynchedData	inline	crates/horizon-client/src/game/network/remote_mob_data.rs::apply	slots 17 to 19: the profile, DATA_IMMOVABLE and DATA_DESCRIPTION are all read now
 Mannequin.get	skip:other		data-component getter for the PROFILE component; the profile is Mob.profile, read directly
@@ -199,7 +199,7 @@ DyeItem.tryApplyToSign	inline	crates/horizon-client/src/game/interface/sign_edit
 EggItem.asProjectile	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	egg kinds in throw_item
 EggItem.use	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	egg throw
 EnderpearlItem.use	inline	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::throw_item	ender pearl throw
-ExperienceBottleItem.asProjectile	port	crates/horizon-client/src/game/items/potions.rs::Game::thrown_kind	thrown bottle entity type
+ExperienceBottleItem.asProjectile	port	crates/horizon-client/src/game/items/potions.rs::thrown_kind	thrown bottle entity type
 ExperienceBottleItem.createDispenseConfig	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::dispense_projectile	dispensed bottle flight
 ExperienceBottleItem.use	inline	crates/horizon-client/src/game/items/potions.rs::Game::use_potion_item	thrown bottle path
 FireChargeItem.asProjectile	port	crates/horizon-client/src/game/blocks/dispenser.rs::Game::shoot_projectile_item	fire charge becomes a small fireball

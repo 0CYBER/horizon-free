@@ -75,13 +75,13 @@ Ease.outBounce	port	crates/horizon-world/src/environment_timeline.rs::out_bounce
 Ease.outElastic	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "out_elastic" entry of EASINGS, run through Easing::apply: 0 and 1 first, else 2^(-10x) * sin((10x-0.75) * 2pi/3) + 1
 Ease.outExpo	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "out_expo" entry of EASINGS, run through Easing::apply: 1 at 1, else 1 - 2^(-10x)
 EasingType.cubicBezier	inline	crates/horizon-client-render/src/environment.rs::Environment::load_dimension	reads the four control points of a cubic_bezier ease; Easing::parse checks x1 and x2 are in 0-1 (horizon-world/src/environment_timeline.rs, EasingType.CubicBezierControls.validate)
-EasingType.CubicBezier.curveFromControls	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	the curve coefficients closure
-EasingType.CubicBezier.solveT	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	Newton steps with the 1e-5 tolerance
-EasingType.CubicBezier.solveTBisect	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	bisection fallback when Newton does not converge
+EasingType.CubicBezier.curveFromControls	inline	crates/horizon-world/src/environment_timeline.rs::Curve::from_controls	the curve coefficients closure
+EasingType.CubicBezier.solveT	inline	crates/horizon-world/src/environment_timeline.rs::solve_t	Newton steps with the 1e-5 tolerance
+EasingType.CubicBezier.solveTBisect	inline	crates/horizon-world/src/environment_timeline.rs::solve_t_bisect	bisection fallback when Newton does not converge
 EasingType.CubicBezier.equals	skip:java		value equality
 EasingType.CubicBezier.toString	skip:debug		debug string
-EasingType.CubicBezier.CubicCurve.sample	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	the sample closure
-EasingType.CubicBezier.CubicCurve.sampleGradient	inline	crates/horizon-client-render/src/environment.rs::Easing::apply	the gradient closure
+EasingType.CubicBezier.CubicCurve.sample	inline	crates/horizon-world/src/environment_timeline.rs::Curve::sample	the sample closure
+EasingType.CubicBezier.CubicCurve.sampleGradient	inline	crates/horizon-world/src/environment_timeline.rs::Curve::gradient	the gradient closure
 EasingType.CubicBezierControls.validate	inline	crates/horizon-world/src/environment_timeline.rs::Easing::parse	rejects x1 or x2 outside [0; 1] with the codec validator error before building the two curves
 EncoderCache.Key.equals	skip:java		cache key equality
 EncoderCache.Key.hashCode	skip:java		cache key hashing

@@ -70,7 +70,7 @@ Tadpole.loadFromBucketTag	port	crates/horizon-client/src/entity_nbt.rs::apply_it
 Tadpole.ageUp	inline	crates/horizon-client/src/mobs/aquatic.rs::ai_step	at 24000 ticks the tadpole converts through `conversion::single` with `After::Finalize`: name, effects, age, flags and position carry over, the frog is finalized and persistent, and the grow_up sound is 0.15
 TadpoleAi.initCoreActivity	inline	crates/horizon-client/src/mobs/aquatic.rs::register	panic at 2.0 as a goal
 TadpoleAi.initIdleActivity	port	crates/horizon-client/src/mobs/animal_brain.rs::tadpole_package	the idle entries: the food tempt, look at players, then the swim stroll at speed 0.5, the walk-from-look and the stay-in-water actions
-Goat.createHorn	port	crates/horizon-client/src/mobs/goat.rs::Goal::create_horn	ticked in #3512; `Goat.createHorn` is cited at crates/horizon-client/src/mobs/goat.rs:512
+Goat.createHorn	port	crates/horizon-client/src/mobs/goat.rs::create_horn	ticked in #3512; `Goat.createHorn` is cited at crates/horizon-client/src/mobs/goat.rs:512
 Goat.createAttributes	skip:data		attributes come from entity-types.json
 Goat.ageBoundaryReached	port	crates/horizon-client/src/mobs/finalize.rs::age_boundary_reached	attack damage 1 for a baby, 2 for an adult
 Goat.getBreedOffspring	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::breed	ticked in arismoko/horizon#3512; `Goat.getBreedOffspring` is cited at crates/horizon-client/src/game/mobs/creatures/mod.rs:2605 (in a comment, so `where` names the enclosing fn)
@@ -104,7 +104,7 @@ IronGolem.registerGoals	port	crates/horizon-client/src/mobs/golem.rs::register_i
 IronGolem.decreaseAirSupply	port	crates/horizon-client/src/mobs/ai.rs::keeps_its_air	iload_1; ireturn: the air is handed back unchanged, so a golem under water never loses a bubble and never reaches the -20 that drowns (moved from ai/air.rs)
 IronGolem.createAttributes	skip:data		attributes come from entity-types.json
 IronGolem.doPush	port	crates/horizon-client/src/mobs/ai.rs::push_entities	a monster that is not a creeper becomes the target one time in 20, drawn only for those, then the push
-IronGolem.canSpawnSprintParticle	port	crates/horizon-client/src/mobs/ai.rs::Mob::base_tick	ticked in #3512; `IronGolem.canSpawnSprintParticle` is cited at crates/horizon-client/src/mobs/ai.rs:862 (in a comment, so `where` names the enclosing fn)
+IronGolem.canSpawnSprintParticle	port	crates/horizon-client/src/mobs/ai.rs::base_tick	ticked in #3512; `IronGolem.canSpawnSprintParticle` is cited at crates/horizon-client/src/mobs/ai.rs:862 (in a comment, so `where` names the enclosing fn)
 IronGolem.canAttack	port	crates/horizon-client/src/mobs/goals.rs::Mob::spares_players	the creator rule: player_created makes every player-target path skip players; gap: minor: the creeper refusal is only golem_prey's nearest-target filter, so HurtByTarget can still target a creeper that hits the golem
 IronGolem.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	PlayerCreated in the iron golem arm; persistent anger writes anger_end_time and angry_at
 IronGolem.readAdditionalSaveData	port	crates/horizon-client/src/entity_nbt/mob_load.rs::mob_from_nbt	PlayerCreated (absent is false); persistent anger reads anger_end_time and angry_at, IronGolem being a persistent_anger species

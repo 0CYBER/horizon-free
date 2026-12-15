@@ -42,7 +42,7 @@ LecternBlock.resetBookState	port	crates/horizon-client/src/game/interface/books.
 LecternBlock.changePowered	port	crates/horizon-client/src/game/interface/books.rs::Game::set_lectern_powered
 LecternBlock.updateBelow	inline	crates/horizon-client/src/game/interface/books.rs::Game::set_lectern_powered	neighbour update below the lectern
 LecternBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	powered lectern updates the block below on removal
-LecternBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal	gap: minor: no Lectern arm; the power of a powered lectern comes from the data table's strong value
+LecternBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	gap: minor: no Lectern arm; the power of a powered lectern comes from the data table's strong value
 LecternBlock.getAnalogOutputSignal	port	crates/horizon-client/src/game/interface/books.rs::lectern_signal	page-based comparator signal, 0 without a book
 LecternBlock.useWithoutItem	port	crates/horizon-client/src/game/interface/books.rs::Game::open_lectern	opens the book view when a book is on the lectern
 LecternBlock.getMenuProvider	port	crates/horizon-client/src/game/interface/books.rs::Game::lectern_menu	the lectern menu over the block entity's book and page
@@ -51,7 +51,7 @@ LeverBlock.useWithoutItem	port	crates/horizon-world/src/level/redstone.rs::Sim::
 LeverBlock.onExplosionHit	port	crates/horizon-client/src/game/interface/wind.rs::Game::wind_trigger_block	the same path toggles a lever, powered or not
 LeverBlock.playSound	inline	crates/horizon-world/src/level/redstone.rs::Sim::lever_pull	click sound at volume 0.3 and pitch 0.6 on or 0.5 off
 LeverBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	powered lever updates neighbours on removal unless moved by a piston
-LeverBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal	powered lever's strong power from the data table
+LeverBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	powered lever's strong power from the data table
 LeverBlock.createBlockStateDefinition	skip:data	-	state properties come from the data tables
 LightBlock.createBlockStateDefinition	skip:data	-	state properties come from the data tables
 LightBlock.useWithoutItem	port	crates/horizon-world/src/level/interact.rs::Sim::use_without_item	game masters cycle the light level
@@ -62,7 +62,7 @@ LightBlock.setLightOnStack	port	crates/horizon-client/src/game/blocks/block_item
 LightningRodBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	facing from clicked face, waterlogged from the replaced fluid
 LightningRodBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	waterlogged tick
 LightningRodBlock.getFluidState	port	crates/horizon-world/src/level/update.rs::Sim::fluid_at	waterlogged fluid from block data
-LightningRodBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal	powered rod's strong power on its facing side
+LightningRodBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	powered rod's strong power on its facing side
 LightningRodBlock.updateNeighbours	inline	crates/horizon-world/src/level/tick.rs::Sim::tick_block	the unpowering tick updates the block in front; the removal path does the same in affect_neighbors_after_removal
 LightningRodBlock.tick	port	crates/horizon-world/src/level/tick.rs::Sim::tick_block	unpowers after 8 ticks and updates the block in front
 LightningRodBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	powered rod updates the block in front on removal

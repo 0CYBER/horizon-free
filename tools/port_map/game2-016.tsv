@@ -65,7 +65,7 @@ TripWireHookBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim
 TripWireHookBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	Hook arm: breaks off when it cannot survive.
 TripWireHookBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class	Hook arm picks a facing that can survive.
 TripWireHookBlock.notifyNeighbors	port	crates/horizon-world/src/level/rails.rs::Sim::tripwire_hook_notify
-TripWireHookBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal	strong power from per-state data (powered and facing)
+TripWireHookBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	strong power from per-state data (powered and facing)
 TripWireHookBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
 TripWireHookBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
 TurtleEggBlock.stepOn	port	crates/horizon-client/src/motion.rs::MotionWorld::effects_from_blocks	ticked in #3516; `TurtleEggBlock.stepOn` is cited at crates/horizon-client/src/motion.rs:1434 (in a comment, so `where` names the enclosing fn)

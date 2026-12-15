@@ -138,7 +138,7 @@ BlockLightEngine.getEmission	port	crates/horizon-client-render/src/light.rs::Lig
 BlockLightEngine.propagateDecrease	port	crates/horizon-client-render/src/light.rs::relight_layer	decrease pass, sky false
 BlockLightEngine.propagateIncrease	port	crates/horizon-client-render/src/light.rs::relight_layer	increase pass, sky false
 BlockLightEngine.propagateLightSources	inline	crates/horizon-client-render/src/light.rs::relight_layer	emission seeds for cleared cells
-BlockLightSectionStorage.getLightValue	port	crates/horizon-client-render/src/light.rs::level
+BlockLightSectionStorage.getLightValue	port	crates/horizon-client-render/src/light.rs::Slot::level_at
 DataLayerStorageMap	skip:java		cache of light data layers keyed by section
 DynamicGraphMinFixedPoint.checkEdge	inline	crates/horizon-client-render/src/light.rs::relight_layer	edge test inside the passes
 DynamicGraphMinFixedPoint.checkNeighbor	inline	crates/horizon-client-render/src/light.rs::relight_layer	neighbour test inside the passes

@@ -133,7 +133,7 @@ LevelLightEngine.retainData	skip:other		no retained light data for unloaded chun
 LevelLightEngine.getRawBrightness	port	crates/horizon-client/src/mobs/spawn_rules.rs::raw_brightness
 LevelLightEngine.lightOnInColumn	skip:other		no per-column light readiness flag; chunks are lit whole
 LightEngine.hasDifferentLightProperties	port	crates/horizon-client-render/src/light.rs::LightTables::differs
-LightEngine.getState	port	crates/horizon-client-render/src/light.rs::Region::state
+LightEngine.getState	inline	crates/horizon-client-render/src/light.rs::relight_layer	block state read via world.slot(...).section.get(i)
 LightEngine.getChunk	port	crates/horizon-client-render/src/light.rs::Region::load	section lookup by key
 LightEngine.runLightUpdates	port	crates/horizon-client-render/src/light.rs::relight_layer	decrease then increase pass
 LightEngine.propagateIncreases	inline	crates/horizon-client-render/src/light.rs::relight_layer	increase queue loop

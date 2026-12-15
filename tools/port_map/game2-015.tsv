@@ -41,7 +41,7 @@ RedstoneWireBlock.makeShapes	skip:data		wire shapes are per-state data from the 
 RedstoneWireBlock.getMissingConnections	inline	crates/horizon-world/src/level/redstone.rs::Sim::wire_connection_state	the missing-side loop of the connection state
 RedstoneWireBlock.updateShape	port	crates/horizon-world/src/level/redstone.rs::Sim::redstone_wire_update_shape
 RedstoneWireBlock.isCross	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_is_cross
-RedstoneWireBlock.isDot	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_is_dot
+RedstoneWireBlock.isDot	port	crates/horizon-world/src/level/redstone.rs::Signals::wire_is_dot
 RedstoneWireBlock.getConnectingSide	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_connecting_side
 RedstoneWireBlock.canSurvive	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_can_survive_on	checks the block below through the same sturdy-face test
 RedstoneWireBlock.canSurviveOn	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_can_survive_on
@@ -52,9 +52,9 @@ RedstoneWireBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_
 RedstoneWireBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	wire arm of the removal hook
 RedstoneWireBlock.updateNeighborsOfNeighboringWires	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_update_neighbors_of_neighboring_wires
 RedstoneWireBlock.neighborChanged	port	crates/horizon-world/src/level/hooks.rs::Sim::neighbor_changed	gap: minor: no block-is-this check for the experimental evaluator
-RedstoneWireBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal	zero while the wire signal is off
-RedstoneWireBlock.getSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::wire_signal
-RedstoneWireBlock.shouldConnectTo	port	crates/horizon-world/src/level/redstone.rs::Sim::should_wire_connect_to
+RedstoneWireBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	zero while the wire signal is off
+RedstoneWireBlock.getSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::wire_signal
+RedstoneWireBlock.shouldConnectTo	port	crates/horizon-world/src/level/redstone.rs::Signals::should_wire_connect_to
 RedstoneWireBlock.spawnParticlesAlongLine	inline	crates/horizon-client/src/animate_tick.rs::block_animate_tick	the dust line closure in the redstone wire arm
 RedstoneWireBlock.animateTick	port	crates/horizon-client/src/animate_tick.rs::block_animate_tick	redstone wire arm: dust per connected side by power colour
 RedstoneWireBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate	rotation from the generated state table, as PoweredRailBlock.rotate
@@ -74,7 +74,7 @@ SculkSensorBlock.onPlace	port	crates/horizon-world/src/level/hooks.rs::Sim::on_p
 SculkSensorBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class	waterlogged water tick
 SculkSensorBlock.updateNeighbours	port	crates/horizon-world/src/level/sculk.rs::Sim::sensor_update_neighbours
 SculkSensorBlock.getTicker	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::tick_sculk_block	the vibration tick: pending vibrations start and are received here; the cooldown is the block tick in horizon-world tick.rs
-SculkSensorBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal	the upward signal comes from the generated strong facts
+SculkSensorBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal	the upward signal comes from the generated strong facts
 SculkSensorBlock.tryResonateVibration	port	crates/horizon-client/src/game/blocks/sculk.rs::Game::activate_sensor	resonator game event and amethyst sound; the sensor activation is in the same fn
 SculkSensorBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
 SculkSensorBlock.spawnAfterBreak	inline	crates/horizon-world/src/level/removal.rs::break_experience	sensor experience of 5 in break_experience

@@ -18,7 +18,7 @@ MapBanner.fromWorld	port	crates/horizon-client/src/game/blocks/banners.rs::Game:
 MapBanner.getDecoration	port	crates/horizon-client/src/game/blocks/maps/mod.rs::MapBanner::sprite	ticked in arismoko/horizon#3517; `MapBanner.getDecoration` is cited at crates/horizon-client/src/game/blocks/maps/mod.rs:50
 MapBanner.getId	inline	crates/horizon-client/src/game/blocks/maps/mod.rs::toggle_banner	a banner marker is filed under Key::Banner(pos): the id as an enum key, so the map keeps one marker per banner
 MapDecorationTypes	skip:data		registry of map decoration types; maps.rs keeps its own DECORATION_TYPES table
-MapId.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::PlayerHeadName::map_id_lines	ticked in #3517; `MapId.addToTooltip` is cited at crates/horizon-client/src/item_tooltip.rs:412
+MapId.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::map_id_lines	ticked in #3517; `MapId.addToTooltip` is cited at crates/horizon-client/src/item_tooltip.rs:412
 MapIndex.getNextMapId	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::next_map_id
 DerivedLevelData	skip:debug		crash report category
 LevelData	skip:debug		crash report category

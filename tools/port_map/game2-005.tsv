@@ -124,15 +124,15 @@ PlayerEquipment.set	port	crates/horizon-world/src/player_equipment.rs::set	main 
 PlayerEquipment.get	port	crates/horizon-world/src/player_equipment.rs::get	main hand reads the selected slot
 ProfilePublicKey.Data.hasExpired	port	crates/horizon-protocol/src/secure_chat.rs::ProfileKey::has_expired	hasExpired() is has_expired; the Duration overload is ProfileKey::has_expired_with, which the chat validator calls with EXPIRY_GRACE_PERIOD (8 hours, ProfilePublicKey.EXPIRY_GRACE_PERIOD)
 ProfilePublicKey.Data.equals	skip:java		value equality of the key record
-StackedContents.take	inline	crates/horizon-client/src/menu/place.rs::Picker::try_pick	the count subtraction when a pick succeeds
+StackedContents.take	inline	crates/horizon-client/src/menu/place.rs::Stacked::try_pick	the count subtraction when a pick succeeds
 StackedContents.getUniqueAvailableIngredientItems	inline	crates/horizon-client/src/menu/place/picker.rs::Picker::new	the stocked candidates (amount over 0) with some ingredient limit over 0 are collected as items
 StackedContents.anyIngredientMatches	inline	crates/horizon-client/src/menu/place/picker.rs::Picker::new	the accepts test is the limit closure (cap over 0) used to filter items in the constructor
 StackedContents.RecipePicker.setInitialConnections	port	crates/horizon-client/src/menu/place/picker.rs::Picker::new	the connection matrix is built in the constructor as the per-pair limits (0 = no connection)
 StackedContents.RecipePicker.findNewItemAssignmentPath	port	crates/horizon-client/src/menu/place/picker.rs::Picker::find_path	the augmenting-path search over unassigned connections and assigned residuals, with per-cell caps
 StackedContents.RecipePicker.getSatisfiedIndex	skip:java		bitset index arithmetic; Horizon keeps satisfied as a plain bool vector
 StackedContents.RecipePicker.getConnectionIndex	port	crates/horizon-client/src/menu/place/picker.rs::Picker::at	flat index item * ingredient_count + ingredient into the limits vec
-StackedContents.RecipePicker.assign	inline	crates/horizon-client/src/menu/place.rs::Picker::try_pick	the assigned flag set along a successful path
-StackedContents.RecipePicker.unassign	inline	crates/horizon-client/src/menu/place.rs::Picker::try_pick	the assigned flag cleared when a path is undone
+StackedContents.RecipePicker.assign	inline	crates/horizon-client/src/menu/place.rs::Stacked::try_pick	the assigned flag set along a successful path
+StackedContents.RecipePicker.unassign	inline	crates/horizon-client/src/menu/place.rs::Stacked::try_pick	the assigned flag cleared when a path is undone
 StackedContents.RecipePicker.getResidualIndex	port	crates/horizon-client/src/menu/place/picker.rs::Picker::at	the same flat index into the assigned vec (the vanilla residual layout)
 StackedContents.RecipePicker.getVisitedIngredientIndex	skip:java		bitset index arithmetic; plain bool vectors in Horizon
 StackedContents.RecipePicker.getVisitiedItemIndex	skip:java		bitset index arithmetic; plain bool vectors in Horizon

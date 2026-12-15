@@ -111,7 +111,7 @@ ItemEnchantments.addToTooltip	port	crates/horizon-client/src/game/blocks/station
 ItemEnchantments.equals	skip:java
 ItemEnchantments.getTagOrEmpty	skip:java
 TargetedConditionalEffect.equipmentDropsCodec	skip:java
-TargetedConditionalEffect.matches	port	crates/horizon-world/src/loot.rs::LootData::equipment_drops	equipment_drops (Looting) checks the requirements per enchanted slot
+TargetedConditionalEffect.matches	port	crates/horizon-world/src/loot.rs::Context::equipment_drops	equipment_drops (Looting) checks the requirements per enchanted slot
 AllOf.codec	skip:java
 AllOf.EntityEffects.apply	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::apply_piercing_effect	gap: minor: nested all_of is walked only for the post-piercing hook
 AllOf.LocationBasedEffects.onChangedBlock	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::location_changed_effects	gap: minor: only the replace_disk effect is handled; the nested list is not walked
@@ -133,7 +133,7 @@ SpawnParticlesEffect.PositionSource.getCoordinate	inline	crates/horizon-client/s
 SpawnParticlesEffect.VelocitySource.getVelocity	inline	crates/horizon-client/src/game/items/enchant_effects.rs::Game::tick_soul_speed	gap: minor: the particle velocity is hardcoded
 SummonEntityEffect.apply	port	crates/horizon-client/src/game/items/trident.rs::Game::channel_lightning	gap: minor: only the lightning bolt of channeling; other summon_entity types are not ported
 EnchantmentProviderTypes.bootstrap	skip:data		registry bootstrap
-EnchantmentsByCost.enchant	port	crates/horizon-world/src/loot.rs::LootData::select_enchantments	EnchantmentHelper.selectEnchantment with a cost budget
+EnchantmentsByCost.enchant	port	crates/horizon-world/src/loot.rs::Context::select_enchantments	EnchantmentHelper.selectEnchantment with a cost budget
 SingleEnchantment.enchant	port	crates/horizon-world/src/loot.rs::enchant	one enchantment at a level
 VanillaEnchantmentProviders.bootstrap	skip:data		registry bootstrap
 ArmorMaterials.makeDefense	skip:data		armour defence values come from item data

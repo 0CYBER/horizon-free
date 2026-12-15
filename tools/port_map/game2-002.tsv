@@ -32,7 +32,7 @@ FallingBlockEntity.getTypeName	skip:data	-	the anvil death text is its damage ty
 FallingBlockEntity.teleport	inline	crates/horizon-client/src/game/blocks/falling_blocks.rs::Game::fall_step	the portal move itself is falling_through_portal; the End-crossing duplicate tick (forceTickAfterTeleportToDuplicate) keeps the source's final placement/drop branch in fall_step (moved from game.rs)
 ItemEntity.restoreFrom	skip:other		the ItemEntity value moves between levels with thrower kept; nothing to copy
 ItemEntity.setFluidMovement	inline	crates/horizon-client/src/entities.rs::ItemEntity::tick	water and lava drag and buoyancy are applied in tick
-ItemEntity.fireImmune	inline	crates/horizon-client/src/entities.rs::ItemEntity::environment_tick	fire immunity via resists_fire in environment_tick
+ItemEntity.fireImmune	inline	crates/horizon-client/src/entities/item_environment.rs::ItemEntity::environment_tick	fire immunity via resists_fire in environment_tick
 ItemEntity.hurtClient	skip:other		client-side hurt prediction; items are not attackable, so there is no client-side hurt path
 ItemEntity.hurtServer	inline	crates/horizon-client/src/game/entities/explosion.rs::Game::explosion_hurt_entities	gap: minor: explosions destroy items at damage 5 without subtracting health; fire and lava hurt are in environment_tick
 ItemEntity.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::item_entity_to_nbt

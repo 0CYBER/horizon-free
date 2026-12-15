@@ -311,6 +311,6 @@ RedstoneWallTorchBlock.rotate	port	crates/horizon-world/src/worldgen/structure.r
 RedstoneWallTorchBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 RepeaterBlock.createBlockStateDefinition	skip:data		block state definition is data (blocks table in horizon-items)
 RepeaterBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
-RepeaterBlock.shouldRedstoneWireConnectTo	port	crates/horizon-world/src/level/redstone.rs::Sim::should_wire_connect_to
+RepeaterBlock.shouldRedstoneWireConnectTo	port	crates/horizon-world/src/level/redstone.rs::Signals::should_wire_connect_to
 RepeaterBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 RepeaterBlock.useWithoutItem	port	crates/horizon-world/src/level/interact.rs::Sim::use_without_item

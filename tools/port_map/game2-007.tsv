@@ -7,7 +7,7 @@ AbstractBoat.tickBubbleColumn	port	crates/horizon-client/src/game/entities/boats
 AbstractBoat.handleEntityEvent	port	crates/horizon-client/src/game/network/remote_vehicles.rs::Game::remote_boat_event	event 71 drags the boat down and 72 throws it up, on the boat the client drives; every other id is left to the super call
 AbstractBoat.handleBubbleColumnEffect	port	crates/horizon-client/src/game/entities/boats/mod.rs::Game::handle_bubble_column_effect	an up column sets vertical velocity 0.6 and a down column adds -0.7, only while the window simulates the boat's movement
 AbstractBoat.setPaddleState	inline	crates/horizon-client/src/game/entities/boats/mod.rs::Game::tick_boat	paddle flags are set from the rider's input inside the controlled branch
-AbstractBoat.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::Holder::boat_leash_offset	1.375 by 0.5625 for a boat or raft
+AbstractBoat.getLeashOffset	port	crates/horizon-client/src/mobs/leash.rs::boat_leash_offset	1.375 by 0.5625 for a boat or raft
 AbstractBoat.getStatus	port	crates/horizon-client/src/game/entities/boats/mod.rs::Game::boat_status	in air, in water, under water or on land
 AbstractBoat.getWaterLevelAbove	port	crates/horizon-client/src/game/entities/boats/mod.rs::Game::water_level_above
 AbstractBoat.getGroundFriction	port	crates/horizon-client/src/game/entities/boats/mod.rs::Game::boat_ground_friction	average friction of blocks whose collision shape meets a thin slab under the hull; lily pads skipped

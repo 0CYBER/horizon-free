@@ -91,7 +91,7 @@ TrapDoorBlock.playSound	port	crates/horizon-world/src/level/redstone.rs::Sim::tr
 TrapDoorBlock.toggle	inline	crates/horizon-world/src/level/interact.rs::Sim::use_without_item	the trapdoor arm cycles the open state
 TrapDoorBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
 TrapDoorBlock.useWithoutItem	port	crates/horizon-world/src/level/interact.rs::Sim::use_without_item
-TrappedChestBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Sim::state_direct_signal
+TrappedChestBlock.getDirectSignal	port	crates/horizon-world/src/level/redstone.rs::Signals::state_direct_signal
 WallBannerBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
 WallBannerBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
 WallBannerBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
@@ -100,11 +100,11 @@ WallHangingSignBlock.canAttachTo	inline	crates/horizon-world/src/level/place.rs:
 WallHangingSignBlock.canPlace	port	crates/horizon-world/src/level/place.rs::Sim::wall_hanging_sign_can_place
 WallHangingSignBlock.createBlockStateDefinition	skip:data		states come from the generated block state table
 WallHangingSignBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
-WallHangingSignBlock.isHittingEditableSide	inline	crates/horizon-world/src/level/interact.rs::Sim::block_use_item_on	the face the sign faces and its opposite are the editable sides (a wall sign's FACING is horizontal, so that is getDirection().getAxis() == FACING.getAxis()); a hanging sign aimed at any other face passes
+WallHangingSignBlock.isHittingEditableSide	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::chains_hanging_sign	the face the sign faces and its opposite are the editable sides (a wall sign's FACING is horizontal, so that is getDirection().getAxis() == FACING.getAxis()); a hanging sign aimed at any other face passes
 WallHangingSignBlock.rotate	port	crates/horizon-world/src/worldgen/structure.rs::StateTransforms::rotate
-WallHangingSignBlock.shouldTryToChainAnotherHangingSign	inline	crates/horizon-world/src/level/interact.rs::Sim::block_use_item_on	gap: player: the HangingSignItem and isHittingEditableSide halves are there, canExecuteClickCommands is read as false because the world sees no sign text; a waxed wall hanging sign whose faced side runs a click command therefore chains a new sign here where vanilla opens its editor (Game::sign_can_execute_click_commands answers it on the client)
+WallHangingSignBlock.shouldTryToChainAnotherHangingSign	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::chains_hanging_sign	chains_hanging_sign checks the hanging-sign item, the free (editable-edge) side, and sign_can_execute_click_commands before chaining
 WallHangingSignBlock.updateShape	port	crates/horizon-world/src/level/shapes.rs::Sim::update_shape_class
-WallHangingSignBlock.useItemOn	port	crates/horizon-world/src/level/interact.rs::Sim::block_use_item_on	gap: player: chaining is there; the click-command condition of shouldTryToChainAnotherHangingSign is not, see that row
+WallHangingSignBlock.useItemOn	port	crates/horizon-client/src/game/interface/sign_edit.rs::Game::chains_hanging_sign	Game-side chaining gate (chains_hanging_sign in use_hand) replaces the Sim arm; see shouldTryToChainAnotherHangingSign row
 WallSignBlock.canSurvive	port	crates/horizon-world/src/level/survive.rs::Sim::can_survive_class
 WallSignBlock.createBlockStateDefinition	skip:data		states come from the generated block state table
 WallSignBlock.getStateForPlacement	port	crates/horizon-world/src/level/place.rs::Sim::placement_class
