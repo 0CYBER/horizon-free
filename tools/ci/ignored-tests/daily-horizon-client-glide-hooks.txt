@@ -1,0 +1,4 @@
+horizon-client game::native_hooks::glide_hooks_tests::tests::a_part_lets_an_item_glide_that_vanilla_refuses lib daily resources
+horizon-client game::native_hooks::glide_hooks_tests::tests::a_part_can_refuse_a_glider_vanilla_allows lib daily resources
+horizon-client game::native_hooks::glide_hooks_tests::tests::a_part_skips_the_wear_the_glide_lands lib daily resources
+horizon-client game::native_hooks::glide_hooks_tests::tests::a_guest_glide_asks_the_tick_hook_once_at_tick_20 lib daily resources

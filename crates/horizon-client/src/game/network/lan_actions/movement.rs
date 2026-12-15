@@ -127,7 +127,7 @@ impl Game<'_> {
                 return;
             }
             if (next / 10) % 2 == 0 && !creative {
-                game.wear_glider(1);
+                game.wear_glider(1, next);
             }
             let ctx = game.player_context(None);
             game.post_game_event("minecraft:elytra_glide", at, ctx);
