@@ -356,10 +356,16 @@ fn stack_matches_in(env: &PredicateEnv<'_>, predicate: &ItemInput, stack: &ItemS
             }
             Some('~') => {
                 let raw = term[split + 1..].trim();
-                let Some(pred) = parse_snbt_arg(raw) else {
-                    return false;
-                };
-                eval_sub_predicate(env, stack, &components, &id, &pred, 0)
+                // A bare `~` carries no sub-predicate: vanilla's empty typed
+                // predicate imposes no bound and matches any stack.
+                if raw.is_empty() {
+                    true
+                } else {
+                    let Some(pred) = parse_snbt_arg(raw) else {
+                        return false;
+                    };
+                    eval_sub_predicate(env, stack, &components, &id, &pred, 0)
+                }
             }
             // `ItemPredicateArgument.PSEUDO_COMPONENTS`: `count` presenceChecker
             // is always true for any stack (`lambda$static$6 -> true`).
@@ -3454,6 +3460,37 @@ mod tests {
                 r#"[minecraft:firework_explosion~{shape:"star",has_trail:true,has_twinkle:true}]"#
             ),
             &float_star
+        ));
+    }
+
+    #[test]
+    fn bare_tilde_sub_predicates_match_any_stack() {
+        let items = test_items();
+        let registries = Registries::default();
+        let no_tags = |_: &str, _: &str| Vec::new();
+        let env = PredicateEnv {
+            items: &items,
+            registries: &registries,
+            tag_lookup: &no_tags,
+        };
+        let plain_stone = stack_with("minecraft:stone", 1, None);
+        let plain_sword = stack_with("minecraft:diamond_sword", 1, None);
+        let plain_rocket = stack_with("minecraft:firework_rocket", 1, None);
+        for (p, stack) in [
+            ("[minecraft:custom_data~]", &plain_stone),
+            ("[minecraft:enchantments~]", &plain_stone),
+            ("[minecraft:damage~]", &plain_sword),
+            ("[minecraft:damage~]", &plain_stone),
+            ("[minecraft:container~]", &plain_stone),
+            ("[minecraft:fireworks~]", &plain_stone),
+            ("[minecraft:fireworks~]", &plain_rocket),
+        ] {
+            assert!(stack_matches_in(&env, &pred(p), stack), "{p}");
+        }
+        assert!(!stack_matches_in(
+            &env,
+            &pred("[!minecraft:damage~]"),
+            &plain_sword
         ));
     }
 }
