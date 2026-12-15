@@ -15,7 +15,11 @@ use horizon_core::{
     random::PositionalRandom,
     ticks::ProtoChunkTicks,
 };
-use std::{cell::RefCell, io};
+use std::{
+    cell::RefCell,
+    io,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 thread_local! {
     static SCRATCH_DENSITY: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
@@ -186,6 +190,12 @@ struct TerrainBlocks<'r, B: TerrainBlockStates> {
     properties: B,
     air: BlockStateId,
     void_air: BlockStateId,
+    /// Last `stage_heightmaps_opaque` result packed as
+    /// `(state id << 2) | (stage << 1) | result` (0 = empty): the surface
+    /// walk asks it for the same fill block at every column. An atomic,
+    /// not a lock: readers take `&self`, a chunk must stay `Sync` for
+    /// `OldWorld`, and a raced store writes the same deterministic value.
+    opaque_cache: AtomicU64,
 }
 impl<B: TerrainBlockStates> HeightmapChunk for TerrainBlocks<'_, B> {
     type State = B::State;
@@ -315,6 +325,7 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
                 properties,
                 air,
                 void_air,
+                opaque_cache: AtomicU64::new(0),
             },
             heightmaps: std::array::from_fn(|_| None),
             postprocessing: vec![Vec::new(); section_count],
@@ -485,13 +496,23 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
     /// raises a map only at the y written (`Heightmap::update` returns below
     /// `first_available - 2`), and no fluid waits for post-processing.
     pub(crate) fn stage_heightmaps_opaque(&self, state: BlockStateId) -> bool {
+        let stage = self.stage as u64;
+        let packed = (u64::from(state.0) << 2) | (stage << 1);
+        let cached = self.blocks.opaque_cache.load(Ordering::Relaxed);
+        if cached == packed || cached == packed | 1 {
+            return cached & 1 == 1;
+        }
         let properties = self.blocks.properties.heightmap_state(state);
-        !properties.has_fluid()
+        let result = !properties.has_fluid()
             && self
                 .stage
                 .heightmaps()
                 .iter()
-                .all(|&kind| kind.is_opaque(properties))
+                .all(|&kind| kind.is_opaque(properties));
+        self.blocks
+            .opaque_cache
+            .store(packed | u64::from(result), Ordering::Relaxed);
+        result
     }
     pub fn position(&self) -> ChunkPos {
         self.position
@@ -595,8 +616,13 @@ impl<'r, B: TerrainBlockStates> TerrainChunk<'r, B> {
                 visit(state, run);
             } else {
                 let storage = &blocks.sections[section];
-                for y in y..=end {
-                    visit(storage.state(local_index(x, y, z)), 1);
+                // `local_index(x, y, z)` for y ascending inside this section:
+                // its y field steps by `1 << 8` and never wraps (the run ends
+                // at the section top at the latest).
+                let mut index = local_index(x, y, z);
+                for _ in y..=end {
+                    visit(storage.state(index), 1);
+                    index += 1 << 8;
                 }
             }
             if end == i32::MAX {
