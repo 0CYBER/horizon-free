@@ -1,8 +1,11 @@
+import contextlib
 import datetime as dt
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
+import time
 import tomllib
 from pathlib import Path
 import tempfile
@@ -13,6 +16,32 @@ from tools import release_train as train
 
 sys.path.insert(0, str(train.ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"))
 import yaml  # noqa: E402
+
+# The bash on PATH, as tests/test_pr_ready.py resolves it (#5383, #16860): a bare "bash" on Windows can be
+# WSL's stub (System32 or a WindowsApps alias), which cannot run the workflow's shell at all.
+BASH = shutil.which("bash")
+POSIX_BASH = BASH is not None and not (
+    os.name == "nt" and os.path.basename(os.path.dirname(os.path.normcase(BASH))) in ("system32", "windowsapps"))
+# The decide step reads a successful decision back with jq (only past python3 exiting 0).
+JQ_IN_BASH = POSIX_BASH and subprocess.run(
+    [BASH, "-c", "command -v jq"], capture_output=True).returncode == 0
+
+
+@contextlib.contextmanager
+def scratch_dir():
+    """A temp folder removed on exit, retrying while a just-exited shell child still holds it (Windows)."""
+    folder = tempfile.mkdtemp()
+    try:
+        yield Path(folder)
+    finally:
+        for attempt in range(50):
+            try:
+                shutil.rmtree(folder)
+                break
+            except PermissionError:
+                if attempt == 49:
+                    raise
+                time.sleep(0.1)
 
 
 def owning_workspace(folder):
@@ -235,14 +264,16 @@ class ReleaseTrainTests(unittest.TestCase):
                          {path + "**" for path in train.LAUNCHER_PATHS} | {".github/workflows/launcher.yml"},
                          "launcher.yml's push paths must be tools/release_train.py's LAUNCHER_PATHS")
 
+    @unittest.skipUnless(POSIX_BASH, "needs a bash that is not WSL's")
     def test_launcher_decision_shell_fails_closed_and_succeeds_normally(self):
         workflow = (train.ROOT / ".github/workflows/launcher.yml").read_text()
         step = workflow.split("      - id: decide\n", 1)[1].split("\n  build:", 1)[0]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         script = script.replace("${{ steps.mode.outputs.dry_run }}", "true")
         for status in (23, 0):
-            with self.subTest(status=status), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+            with self.subTest(status=status), scratch_dir() as root:
+                if status == 0 and not JQ_IN_BASH:
+                    raise unittest.SkipTest("the decide step reads a successful decision with jq, which this bash lacks")
                 (root / "tools").mkdir()
                 # Execute the workflow's real pipeline with a controlled decision subprocess.
                 (root / "tools/release_train.py").write_text(
@@ -254,10 +285,18 @@ class ReleaseTrainTests(unittest.TestCase):
                     "    out.write('tag=launcher@0.2.0\\n')\n")
                 output = root / "output"
                 output.touch()
-                result = subprocess.run(["bash", "-e", "-c", script], cwd=root, capture_output=True,
-                                        text=True, env={**os.environ, "GITHUB_OUTPUT": str(output),
-                                        "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_SHA": "head",
-                                        "HEAD_SHA": "head", "FORCE": ""})
+                env = {**os.environ, "GITHUB_OUTPUT": str(output),
+                       "GITHUB_STEP_SUMMARY": str(root / "summary"), "GITHUB_SHA": "head",
+                       "HEAD_SHA": "head", "FORCE": ""}
+                # python3 as a runner resolves it: on Windows the name can be the Store stub, so a
+                # python3 copy of this interpreter (and the harness bash folder) go first on PATH.
+                harness = root / "harness-bin"
+                harness.mkdir()
+                if os.name == "nt":
+                    shutil.copy(getattr(sys, "base_executable", sys.executable), harness / "python3.exe")
+                env["PATH"] = os.pathsep.join([str(harness), str(Path(BASH).parent), env["PATH"]])
+                result = subprocess.run([BASH, "-e", "-c", script], cwd=root, capture_output=True,
+                                        text=True, env=env)
                 if status:
                     self.assertEqual(result.returncode, status, result.stderr)
                     self.assertEqual(output.read_text(), "")
