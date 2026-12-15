@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use super::{
-    Renderer, SectionGpu, SectionKey, TerrainVertex, arena, flat, lod, texture_bytes, visbuffer,
+    Renderer, SectionGpu, SectionKey, TerrainVertex, arena, flat, texture_bytes, visbuffer,
 };
 
 /// What the backend's allocator holds (`Renderer::gpu_memory_by_label`).
@@ -39,7 +39,7 @@ impl Renderer {
     /// Tiles and quads of the far terrain tiles with GPU buffers, by level.
     pub fn lod_levels(&self) -> Vec<[u64; 2]> {
         let mut levels = Vec::new();
-        for (key, tile) in &self.lods {
+        for (key, tile) in self.lods.iter() {
             let level = usize::from(key.level);
             if levels.len() <= level {
                 levels.resize(level + 1, [0, 0]);
@@ -187,11 +187,7 @@ impl Renderer {
             .sum();
         [
             ("resident_sections", self.sections.heap_bytes() + animated),
-            (
-                "far_tiles",
-                self.lods.capacity()
-                    * (size_of::<crate::lod::TileKey>() + size_of::<lod::Tile>() + 1),
-            ),
+            ("far_tiles", self.lods.heap_bytes()),
             ("block_entities", lists(&self.block_entities)),
             (
                 "light_sources",

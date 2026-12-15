@@ -12,6 +12,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod cells;
+pub(super) use cells::Tiles;
+
 /// Finished tile meshes not uploaded yet, the tiles they replace (removed
 /// once every mesh is in) and the columns they leave out.
 #[derive(Default)]
@@ -60,13 +63,6 @@ pub(super) struct LodTracker {
     previous: FxHashSet<TileKey>,
     /// Resident tiles with `tile.shown.is_none()`.
     unshown: FxHashSet<TileKey>,
-}
-
-trait LodTileState {
-    fn set_shown(&mut self, shown: Instant);
-    fn dying(&self) -> Option<Instant>;
-    fn set_dying(&mut self, since: Instant, alone: bool);
-    fn start_previous(&mut self, since: Instant);
 }
 
 fn ancestors_of<'a>(keys: impl IntoIterator<Item = &'a TileKey>) -> FxHashSet<TileKey> {
@@ -176,11 +172,7 @@ impl LodTracker {
         self.dying.insert(key);
     }
 
-    fn collect_faded<T: LodTileState>(
-        &self,
-        lods: &FxHashMap<TileKey, T>,
-        start: Instant,
-    ) -> Vec<TileKey> {
+    fn collect_faded<M>(&self, lods: &Tiles<M>, start: Instant) -> Vec<TileKey> {
         if self.dying.is_empty() {
             return Vec::new();
         }
@@ -189,19 +181,14 @@ impl LodTracker {
             .copied()
             .filter(|key| {
                 lods.get(key).is_some_and(|tile| {
-                    tile.dying()
+                    tile.dying
                         .is_some_and(|d| start.saturating_duration_since(d) >= FADE)
                 })
             })
             .collect()
     }
 
-    fn expire_previous<T, M>(
-        &mut self,
-        lods: &mut FxHashMap<TileKey, T>,
-        start: Instant,
-        mut take_expired: impl FnMut(&mut T, Instant) -> Option<Option<M>>,
-    ) -> Vec<M> {
+    fn expire_previous<M>(&mut self, lods: &mut Tiles<M>, start: Instant) -> Vec<M> {
         if self.previous.is_empty() {
             return Vec::new();
         }
@@ -210,14 +197,17 @@ impl LodTracker {
             let Some(tile) = lods.get_mut(key) else {
                 return false;
             };
-            match take_expired(tile, start) {
-                Some(Some(mesh)) => {
-                    expired.push(mesh);
-                    false
-                }
-                Some(None) => true,
-                None => false,
+            let Some(previous) = &tile.previous else {
+                return false;
+            };
+            if previous
+                .since
+                .is_some_and(|since| start.saturating_duration_since(since) >= FADE)
+            {
+                expired.push(tile.previous.take().unwrap().mesh);
+                return false;
             }
+            true
         });
         expired
     }
@@ -225,9 +215,9 @@ impl LodTracker {
     /// Completes a drained `Pending` batch using only the tracked sets and
     /// `removed`, skipping all full-map scans of `lods` and skipping
     /// `replaced`/`kept`/`above` construction whenever `removed` is empty.
-    fn finish_batch<T: LodTileState>(
+    fn finish_batch<M>(
         &mut self,
-        lods: &mut FxHashMap<TileKey, T>,
+        lods: &mut Tiles<M>,
         removed: FxHashSet<TileKey>,
         pending_cutout: Option<&FxHashSet<(i32, i32)>>,
         current_cutout: &FxHashSet<(i32, i32)>,
@@ -246,13 +236,13 @@ impl LodTracker {
                 removed
                     .iter()
                     .copied()
-                    .filter(|key| lods.contains_key(key))
+                    .filter(|key| lods.get(key).is_some())
                     .collect()
             };
             if replaced.is_empty() {
                 for &key in &unshown {
                     if let Some(tile) = lods.get_mut(&key) {
-                        tile.set_shown(whole);
+                        tile.shown = Some(whole);
                     }
                 }
             } else {
@@ -264,22 +254,22 @@ impl LodTracker {
                         } else {
                             whole
                         };
-                        tile.set_shown(shown);
+                        tile.shown = Some(shown);
                     }
                 }
             }
         }
 
         for &key in &self.previous {
-            if let Some(tile) = lods.get_mut(&key) {
-                tile.start_previous(start);
+            if let Some(previous) = lods.get_mut(&key).and_then(|tile| tile.previous.as_mut()) {
+                previous.since.get_or_insert(start);
             }
         }
 
         if !removed.is_empty() {
             let newly_dying: Vec<TileKey> = removed
                 .into_iter()
-                .filter(|key| lods.get(key).is_some_and(|tile| tile.dying().is_none()))
+                .filter(|key| lods.get(key).is_some_and(|tile| tile.dying.is_none()))
                 .collect();
             if !newly_dying.is_empty() {
                 // A removed tile no new tile overlaps, and no near chunk takes
@@ -296,9 +286,10 @@ impl LodTracker {
                 for key in newly_dying {
                     let alone = !overlaps_set(key, &kept, &above);
                     if let Some(tile) = lods.get_mut(&key)
-                        && tile.dying().is_none()
+                        && tile.dying.is_none()
                     {
-                        tile.set_dying(start, alone);
+                        tile.dying = Some(start);
+                        tile.alone = alone;
                         self.mark_dying(key);
                     }
                 }
@@ -307,10 +298,10 @@ impl LodTracker {
     }
 }
 
-/// Small, its meshes boxed: `draw_frame` walks every tile each frame (thousands at long far
-/// distances), and that walk is bound by the memory it reads.
-pub(super) struct Tile {
-    pub mesh: Box<SectionGpu>,
+/// Small, its meshes boxed: the visible cells' walk is memory bound.
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
+pub(super) struct Tile<M = SectionGpu> {
+    pub mesh: Box<M>,
     bounds: Bounds,
     /// When it began to fade in; none while the rest of its job uploads.
     shown: Option<Instant>,
@@ -321,10 +312,17 @@ pub(super) struct Tile {
     /// Its mesh before near chunks took some of its columns, drawn in its
     /// place until they have faded in (from the job's end, the instant), so
     /// no hole shows through them.
-    previous: Option<Box<(SectionGpu, Option<Instant>)>>,
+    previous: Option<Box<StandIn<M>>>,
     /// Its slot in occlusion culling's results (`cull::TILE`), kept while
     /// meshes of the same tile replace one another.
     pub cull_slot: u32,
+}
+
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
+struct StandIn<M> {
+    mesh: M,
+    bounds: Bounds,
+    since: Option<Instant>,
 }
 
 /// How long a tile takes to fade in over the ones it replaces.
@@ -358,13 +356,18 @@ pub(super) fn fade_out_code(since: Instant, level: u8, now: Instant) -> u32 {
     1 + u32::from(level) * 129 + 64 + ((faded * 64.0) as u32 + 1).min(64)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Bounds {
     min: Vec3,
     max: Vec3,
 }
 
 impl Bounds {
+    fn include(&mut self, other: Self) {
+        self.min = self.min.min(other.min);
+        self.max = self.max.max(other.max);
+    }
+
     fn mesh(mesh: &SectionMesh) -> Option<Self> {
         let [min, max] = mesh.bounds?;
         Some(Self { min, max })
@@ -373,6 +376,7 @@ impl Bounds {
     /// In view: the plan alone decides which tiles are in range (a circle),
     /// so a tile leaving it fades out (`upload_lods`). Cut here at the range,
     /// tiles popped out as the player moved, before the plan dropped them.
+    #[inline]
     fn visible(self, origin: DVec3, frustum: &Frustum) -> Option<u64> {
         let min = origin + self.min.as_dvec3();
         let max = origin + self.max.as_dvec3();
@@ -414,13 +418,11 @@ pub(super) struct Visible {
 impl Tile {
     /// The mesh drawn this frame: the previous one while it stands in.
     pub fn drawn(&self) -> &SectionGpu {
-        self.previous
-            .as_deref()
-            .map_or(&self.mesh, |(mesh, _)| mesh)
+        self.previous.as_deref().map_or(&self.mesh, |p| &p.mesh)
     }
     pub fn drawn_mut(&mut self) -> &mut SectionGpu {
         match self.previous.as_deref_mut() {
-            Some((mesh, _)) => mesh,
+            Some(p) => &mut p.mesh,
             None => &mut self.mesh,
         }
     }
@@ -439,49 +441,45 @@ impl Tile {
     /// Whether either mesh it holds is in the compact layout: a stand-in drawn in its place can
     /// hide a compact replacement (`Renderer::follow_packed_layout`).
     pub fn holds_packed(&self) -> bool {
-        self.mesh.packed || self.previous.as_ref().is_some_and(|p| p.0.packed)
+        self.mesh.packed || self.previous.as_ref().is_some_and(|p| p.mesh.packed)
     }
     /// Both meshes it holds in the arena: its own and the stand-in, if any.
     pub fn meshes_mut(&mut self) -> impl Iterator<Item = &mut SectionGpu> {
-        std::iter::once(&mut *self.mesh).chain(self.previous.as_deref_mut().map(|(mesh, _)| mesh))
+        std::iter::once(&mut *self.mesh).chain(self.previous.as_deref_mut().map(|p| &mut p.mesh))
     }
-    pub fn visible(
+}
+
+impl<M> Tile<M> {
+    #[inline]
+    fn visible(
         &self,
         key: TileKey,
         camera: DVec3,
         frustum: &Frustum,
         now: Instant,
+        whole: Option<Instant>,
     ) -> Option<Visible> {
+        if self.shown.is_none() && (!self.alone || self.dying.is_none()) {
+            return None;
+        }
+        // Keep the leaf test and distance on the replacement bounds, even
+        // while a previous mesh stands in. Only the cell includes both.
+        let origin = DVec3::from(key.origin().map(f64::from)) - camera;
+        let distance = self.bounds.visible(origin, frustum)?;
         let fade = match self.dying {
             Some(since) if self.alone => fade_out_code(since, key.level, now),
+            // Past FADE the code is always zero. Compare against one
+            // cutoff per frame instead of converting every age to seconds.
+            _ if self.shown <= whole => 0,
             _ => fade_code(self.shown, key.level, now)?,
         };
-        let origin = DVec3::from(key.origin().map(f64::from)) - camera;
         Some(Visible {
             key,
-            distance: self.bounds.visible(origin, frustum)?,
+            distance,
             origin: origin.as_vec3().to_array(),
             fade,
             old: self.dying.is_some() || self.previous.is_some(),
         })
-    }
-}
-
-impl LodTileState for Tile {
-    fn set_shown(&mut self, shown: Instant) {
-        self.shown = Some(shown);
-    }
-    fn dying(&self) -> Option<Instant> {
-        self.dying
-    }
-    fn set_dying(&mut self, since: Instant, alone: bool) {
-        self.dying = Some(since);
-        self.alone = alone;
-    }
-    fn start_previous(&mut self, since: Instant) {
-        if let Some((_, started)) = self.previous.as_deref_mut() {
-            started.get_or_insert(since);
-        }
     }
 }
 
@@ -501,7 +499,14 @@ impl Renderer {
                     self.release_mesh(*old.mesh);
                     (old.shown, Some(previous))
                 }
-                None if keep => (old.shown, Some(Box::new((*old.mesh, None)))),
+                None if keep => (
+                    old.shown,
+                    Some(Box::new(StandIn {
+                        mesh: *old.mesh,
+                        bounds: old.bounds,
+                        since: None,
+                    })),
+                ),
                 None => {
                     self.release_mesh(*old.mesh);
                     (old.shown, None)
@@ -538,8 +543,8 @@ impl Renderer {
             }
             None => {
                 self.lod_tracker.remove(&key);
-                if let Some((previous, _)) = previous.map(|p| *p) {
-                    self.release_mesh(previous);
+                if let Some(previous) = previous {
+                    self.release_mesh(previous.mesh);
                 }
                 self.lod_cull_free.extend(old_slot);
             }
@@ -548,8 +553,8 @@ impl Renderer {
 
     fn release_tile(&mut self, tile: Tile) {
         self.release_mesh(*tile.mesh);
-        if let Some((previous, _)) = tile.previous.map(|p| *p) {
-            self.release_mesh(previous);
+        if let Some(previous) = tile.previous {
+            self.release_mesh(previous.mesh);
         }
     }
 
@@ -570,7 +575,7 @@ impl Renderer {
         }
         self.lod_pending = None;
         self.lod_tracker.clear();
-        for (_, tile) in std::mem::take(&mut self.lods) {
+        for tile in std::mem::take(&mut self.lods).into_tiles() {
             self.release_tile(tile);
         }
         self.lod_cull_free.clear();
@@ -621,18 +626,7 @@ impl Renderer {
         for key in self.lod_tracker.collect_faded(&self.lods, start) {
             self.remove_lod(key);
         }
-        let stood_in = self
-            .lod_tracker
-            .expire_previous(&mut self.lods, start, |tile, now| {
-                match tile.previous.as_deref() {
-                    Some((_, Some(since))) if now.saturating_duration_since(*since) >= FADE => {
-                        Some(tile.previous.take().map(|p| *p))
-                    }
-                    Some(_) => Some(None),
-                    None => None,
-                }
-            });
-        for (previous, _) in stood_in {
+        for previous in self.lod_tracker.expire_previous(&mut self.lods, start) {
             self.release_mesh(previous);
         }
         let Some(pending) = self.lod_pending.as_ref() else {
@@ -647,7 +641,7 @@ impl Renderer {
             let new = pending
                 .meshes
                 .keys()
-                .filter(|key| !self.lods.contains_key(key))
+                .filter(|key| self.lods.get(key).is_none())
                 .chain(self.lod_tracker.unshown.iter());
             let around_new = ancestors_of(new);
             let taken = TakenColumns::new(pending.cutout.as_ref(), &self.lod_cutout);
@@ -810,30 +804,100 @@ mod tests {
         assert!(Bounds::mesh(&SectionMesh::default()).is_none());
     }
 
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    struct MockTile {
-        shown: Option<Instant>,
-        dying: Option<Instant>,
-        alone: bool,
-        previous: Option<(u32, Option<Instant>)>,
+    type MockTile = Tile<u32>;
+
+    fn whole_tile(id: u32, shown: Option<Instant>) -> MockTile {
+        Tile {
+            mesh: Box::new(id),
+            bounds: Bounds {
+                min: Vec3::ZERO,
+                max: Vec3::splat(16.0),
+            },
+            shown,
+            dying: None,
+            alone: false,
+            previous: None,
+            cull_slot: id,
+        }
     }
 
-    impl LodTileState for MockTile {
-        fn set_shown(&mut self, shown: Instant) {
-            self.shown = Some(shown);
-        }
-        fn dying(&self) -> Option<Instant> {
-            self.dying
-        }
-        fn set_dying(&mut self, since: Instant, alone: bool) {
-            self.dying = Some(since);
-            self.alone = alone;
-        }
-        fn start_previous(&mut self, since: Instant) {
-            if let Some((_, started)) = &mut self.previous {
-                started.get_or_insert(since);
+    #[test]
+    fn cell_walk_matches_individual_mesh_tests_through_replacement_and_removal() {
+        let start = Instant::now();
+        let now = start + Duration::from_millis(150);
+        let mut lods = Tiles::default();
+        let key = |x, level| TileKey { x, z: -1, level };
+        let edge = key(-1, 0);
+        let mut tile = whole_tile(1, Some(start));
+        // A stand-in can be wider than its replacement. The replacement
+        // extends past the nominal cell too; both share the tile's origin.
+        tile.bounds.max = Vec3::new(32.0, 96.0, 24.0);
+        tile.previous = Some(Box::new(StandIn {
+            mesh: 2,
+            bounds: Bounds {
+                min: Vec3::splat(-80.0),
+                max: Vec3::splat(192.0),
+            },
+            since: Some(start),
+        }));
+        lods.insert(edge, tile);
+        lods.insert(key(-8, 0), whole_tile(3, Some(start)));
+        lods.insert(key(-2, 1), whole_tile(4, None));
+        let mut leaving = whole_tile(5, Some(start));
+        leaving.alone = true;
+        leaving.dying = Some(start);
+        lods.insert(key(-9, 0), leaving);
+        lods.insert(key(-10, 0), whole_tile(6, Some(start)));
+        lods.insert(key(1, 3), whole_tile(7, Some(start)));
+
+        let check = |lods: &Tiles<u32>, camera: DVec3, view: Frustum| {
+            let mut actual = Vec::new();
+            lods.visible(camera, &view, now, &mut actual);
+            let mut expected = Vec::new();
+            for (&k, tile) in lods.iter() {
+                let origin = DVec3::from(k.origin().map(f64::from)) - camera;
+                let Some(distance) = tile.bounds.visible(origin, &view) else {
+                    continue;
+                };
+                let fade = match tile.dying {
+                    Some(since) if tile.alone => fade_out_code(since, k.level, now),
+                    _ => match fade_code(tile.shown, k.level, now) {
+                        Some(code) => code,
+                        None => continue,
+                    },
+                };
+                expected.push((
+                    distance,
+                    k,
+                    origin.as_vec3().to_array(),
+                    fade,
+                    tile.previous.is_some() || tile.dying.is_some(),
+                ));
             }
+            expected.sort_unstable_by_key(|&(d, k, ..)| (d, k));
+            actual.sort_unstable_by_key(|v| (v.distance, v.key));
+            let got: Vec<_> = actual
+                .iter()
+                .map(|v| (v.distance, v.key, v.origin, v.fade, v.old))
+                .collect();
+            assert_eq!(got, expected);
+            actual.into_iter().map(|v| v.key).collect::<Vec<_>>()
+        };
+        // Exactly touching the replacement; then only the stand-in touches:
+        // the broad phase must not change the original leaf decision.
+        let slice = |x| Frustum::boxed(Vec3::new(x, 90.0, 0.0), Vec3::new(x + 1.0, 92.0, 1.0));
+        assert_eq!(check(&lods, DVec3::ZERO, slice(16.0)), [edge]);
+        assert!(check(&lods, DVec3::ZERO, slice(17.0)).is_empty());
+        let view = Frustum::boxed(Vec3::splat(-100.0), Vec3::splat(100.0));
+        for x in [-260.0, -128.25, 0.5, 147.0] {
+            check(&lods, DVec3::new(x, 0.0, -64.0), view);
         }
+        lods.remove(&edge);
+        assert!(check(&lods, DVec3::ZERO, slice(16.0)).is_empty());
+    }
+
+    fn snapshot(lods: &Tiles<u32>) -> FxHashMap<TileKey, MockTile> {
+        lods.iter().map(|(&k, t)| (k, t.clone())).collect()
     }
 
     fn reference_finish_batch(
@@ -866,8 +930,8 @@ mod tests {
                     whole
                 });
             }
-            if let Some((_, since)) = &mut tile.previous {
-                since.get_or_insert(start);
+            if let Some(previous) = &mut tile.previous {
+                previous.since.get_or_insert(start);
             }
         }
         for &key in removed {
@@ -881,7 +945,7 @@ mod tests {
         }
     }
 
-    fn assert_tracker_matches(tracker: &LodTracker, lods: &FxHashMap<TileKey, MockTile>) {
+    fn assert_tracker_matches(tracker: &LodTracker, lods: &Tiles<u32>) {
         let dying: FxHashSet<_> = lods
             .iter()
             .filter(|(_, t)| t.dying.is_some())
@@ -906,20 +970,12 @@ mod tests {
     fn tracker_calm_frame_is_o1_and_expires_only_tracked_fades() {
         let base = Instant::now();
         let whole = base.checked_sub(FADE).unwrap_or(base);
-        let mut lods = FxHashMap::default();
+        let mut lods = Tiles::default();
         let mut tracker = LodTracker::default();
         for x in 0..50 {
             for z in 0..50 {
                 let key = TileKey { x, z, level: 0 };
-                lods.insert(
-                    key,
-                    MockTile {
-                        shown: Some(whole),
-                        dying: None,
-                        alone: false,
-                        previous: None,
-                    },
-                );
+                lods.insert(key, whole_tile(0, Some(whole)));
                 tracker.record_uploaded(key, true, false);
             }
         }
@@ -932,14 +988,7 @@ mod tests {
         let faded = tracker.collect_faded(&lods, base);
         assert!(faded.is_empty());
         assert_eq!(faded.capacity(), 0);
-        let expired = tracker.expire_previous(&mut lods, base, |tile, now| match tile.previous {
-            Some((id, Some(since))) if now.saturating_duration_since(since) >= FADE => {
-                tile.previous = None;
-                Some(Some(id))
-            }
-            Some(_) => Some(None),
-            None => None,
-        });
+        let expired = tracker.expire_previous(&mut lods, base);
         assert!(expired.is_empty());
         assert_eq!(expired.capacity(), 0);
 
@@ -954,23 +1003,23 @@ mod tests {
             z: 8,
             level: 0,
         };
-        lods.get_mut(&dying_key).unwrap().set_dying(base, true);
+        let dying = lods.get_mut(&dying_key).unwrap();
+        dying.dying = Some(base);
+        dying.alone = true;
         tracker.mark_dying(dying_key);
-        lods.get_mut(&standin_key).unwrap().previous = Some((42, Some(base)));
+        let standin = lods.get_mut(&standin_key).unwrap();
+        standin.previous = Some(Box::new(StandIn {
+            mesh: 42,
+            bounds: standin.bounds,
+            since: Some(base),
+        }));
         tracker.record_uploaded(standin_key, true, true);
         assert_tracker_matches(&tracker, &lods);
 
         // Before FADE elapses, neither expires.
         let before = base + FADE - Duration::from_millis(1);
         assert!(tracker.collect_faded(&lods, before).is_empty());
-        let still = tracker.expire_previous(&mut lods, before, |tile, now| match tile.previous {
-            Some((id, Some(since))) if now.saturating_duration_since(since) >= FADE => {
-                tile.previous = None;
-                Some(Some(id))
-            }
-            Some(_) => Some(None),
-            None => None,
-        });
+        let still = tracker.expire_previous(&mut lods, before);
         assert!(still.is_empty());
         assert_tracker_matches(&tracker, &lods);
 
@@ -982,14 +1031,7 @@ mod tests {
             lods.remove(&key);
             tracker.remove(&key);
         }
-        let released = tracker.expire_previous(&mut lods, after, |tile, now| match tile.previous {
-            Some((id, Some(since))) if now.saturating_duration_since(since) >= FADE => {
-                tile.previous = None;
-                Some(Some(id))
-            }
-            Some(_) => Some(None),
-            None => None,
-        });
+        let released = tracker.expire_previous(&mut lods, after);
         assert_eq!(released, vec![42]);
         assert!(tracker.dying.is_empty());
         assert!(tracker.previous.is_empty());
@@ -1033,9 +1075,9 @@ mod tests {
             level: 0,
         };
 
-        let mut fast = FxHashMap::default();
+        let mut fast = Tiles::default();
         let mut tracker = LodTracker::default();
-        let upload = |lods: &mut FxHashMap<TileKey, MockTile>,
+        let upload = |lods: &mut Tiles<u32>,
                       tracker: &mut LodTracker,
                       key: TileKey,
                       keep: bool,
@@ -1043,7 +1085,14 @@ mod tests {
             let (shown, previous) = match lods.remove(&key) {
                 Some(old) if old.dying.is_none() => match old.previous {
                     Some(prev) => (old.shown, Some(prev)),
-                    None if keep => (old.shown, Some((mesh_id, None))),
+                    None if keep => (
+                        old.shown,
+                        Some(Box::new(StandIn {
+                            mesh: mesh_id,
+                            bounds: old.bounds,
+                            since: None,
+                        })),
+                    ),
                     None => (old.shown, None),
                 },
                 _ => (None, None),
@@ -1051,11 +1100,9 @@ mod tests {
             tracker.record_uploaded(key, shown.is_some(), previous.is_some());
             lods.insert(
                 key,
-                MockTile {
-                    shown,
-                    dying: None,
-                    alone: false,
+                Tile {
                     previous,
+                    ..whole_tile(mesh_id, shown)
                 },
             );
         };
@@ -1065,7 +1112,8 @@ mod tests {
         upload(&mut fast, &mut tracker, distant, false, 2);
         upload(&mut fast, &mut tracker, cutout_tile, false, 3);
         upload(&mut fast, &mut tracker, parent, true, 10);
-        let mut ref_lods = fast.clone();
+        let mut ref_lods = snapshot(&fast);
+        assert!(tracker.waiting_for_batch(&fast));
 
         let empty_removed = FxHashSet::default();
         let cutout_a: FxHashSet<(i32, i32)> = [(-3, -4), (0, 1)].into_iter().collect();
@@ -1084,12 +1132,14 @@ mod tests {
             &current_cutout,
             t0,
         );
-        assert_eq!(fast, ref_lods);
+        assert_eq!(snapshot(&fast), ref_lods);
         assert_tracker_matches(&tracker, &fast);
+        assert!(!tracker.waiting_for_batch(&fast));
         // Empty removal shows new tiles whole immediately and arms stand-ins.
         let whole_t0 = t0.checked_sub(FADE).unwrap_or(t0);
         assert_eq!(fast[&parent].shown, Some(whole_t0));
-        assert_eq!(fast[&parent].previous, Some((10, Some(t0))));
+        let previous = fast[&parent].previous.as_ref().unwrap();
+        assert_eq!((previous.mesh, previous.since), (10, Some(t0)));
 
         // Batch 2: non-empty removed covering:
         // - `parent` replaced by finer `child0` & `child1` (over_replaced=true, alone=false)
@@ -1100,7 +1150,7 @@ mod tests {
         upload(&mut fast, &mut tracker, child0, false, 20);
         upload(&mut fast, &mut tracker, child1, false, 21);
         upload(&mut fast, &mut tracker, both_unshown_and_removed, false, 22);
-        let mut ref_lods = fast.clone();
+        let mut ref_lods = snapshot(&fast);
         let removed: FxHashSet<TileKey> = [
             parent,
             distant,
@@ -1116,7 +1166,7 @@ mod tests {
         .collect();
         tracker.finish_batch(&mut fast, removed.clone(), None, &cutout_a, t1);
         reference_finish_batch(&mut ref_lods, &removed, None, &cutout_a, t1);
-        assert_eq!(fast, ref_lods);
+        assert_eq!(snapshot(&fast), ref_lods);
         assert_tracker_matches(&tracker, &fast);
         assert_eq!(
             fast[&child0].shown,
@@ -1134,10 +1184,10 @@ mod tests {
         assert!(!fast[&both_unshown_and_removed].alone);
 
         // Batch 3: re-removing already-dying keys must not overwrite dying timestamps.
-        let mut ref_lods = fast.clone();
+        let mut ref_lods = snapshot(&fast);
         tracker.finish_batch(&mut fast, removed.clone(), None, &cutout_a, t2);
         reference_finish_batch(&mut ref_lods, &removed, None, &cutout_a, t2);
-        assert_eq!(fast, ref_lods);
+        assert_eq!(snapshot(&fast), ref_lods);
         assert_tracker_matches(&tracker, &fast);
         assert_eq!(fast[&distant].dying, Some(t1));
     }
