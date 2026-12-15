@@ -1446,6 +1446,18 @@ pub(crate) fn write_value(kind: i32, c: &Component, w: &mut Writer) {
     if renumbered && either && quirks.either_holders_and_tag_resistance {
         w.bool(true);
     }
+    // A direct TrimMaterial is a MaterialAssetGroup for these clients, as the trim component's is
+    // (`Component::TrimDirect`): the 26.3 palette form fails their decoder.
+    if kind == PROVIDES_TRIM_MATERIAL
+        && renumbered
+        && quirks.trim_material_asset_group
+        && let Component::Raw(bytes) = c
+        && let Some(material) = direct_trim_material(bytes)
+    {
+        w.varint(0);
+        material.write_asset_group(w);
+        return;
+    }
     // Before 1.21.2 a potion has no custom name, which the generic writer below adds (see v1_21_1::write_potion).
     if kind == POTION_CONTENTS && v1_21_1::writing() {
         let mut potion = Writer::new();
@@ -1467,6 +1479,17 @@ pub(crate) fn write_value(kind: i32, c: &Component, w: &mut Writer) {
         Ok(bytes) => w.bytes(&bytes),
         Err(_) => w.bytes(&pinned),
     }
+}
+
+/// The material of a pinned `provides_trim_material` holder that is direct (a 0, the palette id, the description);
+/// None for a registry id or anything longer.
+fn direct_trim_material(bytes: &[u8]) -> Option<TrimMaterial> {
+    let mut r = Reader::new(bytes);
+    if r.varint().ok()? != 0 {
+        return None;
+    }
+    let material = TrimMaterial::read(&mut r).ok()?;
+    (r.remaining() == 0).then_some(material)
 }
 
 /// A stack template as the pinned version wrote it.
@@ -2830,6 +2853,57 @@ mod tests {
             writer.data,
             &b"\x04gold\x01\x0eminecraft:gold\x0bgold_darker\x08\x00\x0fInline material"[..]
         );
+    }
+
+    #[test]
+    fn a_direct_provides_trim_material_is_an_asset_group_for_1_21_5_to_26_2() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        let mut pinned = Writer::new();
+        pinned.varint(0);
+        TrimMaterial {
+            palette_id: "minecraft:gold".into(),
+            description: Tag::String("Inline material".into()),
+        }
+        .write(&mut pinned);
+        let written = |version: ServerVersion| {
+            let mut stack = Stack::new(1012, 1);
+            stack.added = vec![(
+                component::PROVIDES_TRIM_MATERIAL,
+                Component::Raw(pinned.data.clone()),
+            )];
+            let mut w = Writer::new();
+            let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
+            Slot::write(&Some(stack), &mut w);
+            w.data
+        };
+        let contains = |bytes: &[u8], needle: &[u8]| {
+            bytes.windows(needle.len()).any(|window| window == needle)
+        };
+        for version in [
+            ServerVersion::V1_21_5,
+            ServerVersion::V1_21_11,
+            ServerVersion::V26_2,
+        ] {
+            let bytes = written(version);
+            assert!(
+                contains(
+                    &bytes,
+                    b"\x00\x04gold\x01\x0eminecraft:gold\x0bgold_darker\x08\x00\x0fInline material"
+                ),
+                "{version:?}"
+            );
+            assert!(!contains(
+                &bytes,
+                b"\x0eminecraft:gold\x08\x00\x0fInline material"
+            ));
+        }
+        // 1.21.4 has no asset group (the quirk is off): the change leaves its bytes as they were, not pinned here.
+        assert!(!contains(
+            &written(ServerVersion::V1_21_4),
+            b"\x04gold\x01\x0eminecraft:gold\x0bgold_darker"
+        ));
+        // A registry id stays an id.
+        assert_eq!(direct_trim_material(&[7]), None);
     }
 
     #[test]
