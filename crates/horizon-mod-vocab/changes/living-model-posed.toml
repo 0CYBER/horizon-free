@@ -1,0 +1,3 @@
+ids = ["hook:living_model_posed"]
+why = "Add living_model_posed so client mods can read, edit, or reset individual living model part poses after base, arm_pose_transform, swing, species, and pack animation."
+migrate = "New client hook; existing mods are unaffected."

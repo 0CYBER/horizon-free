@@ -411,3 +411,212 @@ fn a_sleeping_upside_down_mob_is_not_flipped() {
         "the sleeper is laid down, not standing"
     );
 }
+
+#[test]
+fn living_model_posed_edits_and_resets_parts_refuses_bad_edits_and_skips_when_unlistened() {
+    use std::sync::{Arc, Mutex};
+
+    let (mut mob, data) = humanoid_zombie();
+    // Give the zombie head rotation and an active swing so post-animation poses differ from bind.
+    mob.head_yaw = 35.0;
+    mob.previous_head_yaw = 35.0;
+    mob.head_pitch = -20.0;
+    mob.previous_head_pitch = -20.0;
+    mob.swing();
+    let atlas = |_: &str| Some([0.0, 0.0, 1.0, 1.0]);
+    let ctx =
+        crate::test_resources::loop_context(horizon_world::native_load_context::LoopSide::Client);
+
+    let draw_cpu = |mob: &Mob, worn: &WornArmor<'_>| {
+        let (mut out, mut parts) = (Vec::new(), None);
+        render_with_hidden(
+            mob,
+            0.5,
+            glam::DVec3::ZERO,
+            &atlas,
+            0xf0f0,
+            &data,
+            worn,
+            &[],
+            Default::default(),
+            Some(&mut parts),
+            &mut out,
+        );
+        (
+            out.iter().map(|v| format!("{v:?}")).collect::<Vec<_>>(),
+            parts.expect("humanoid zombie"),
+        )
+    };
+
+    // Baseline without any listener or scope.
+    let (baseline_verts, baseline_parts) = draw_cpu(&mob, &Default::default());
+    assert!(
+        baseline_parts
+            .get(mod_api::HumanoidPart::RightArm)
+            .unwrap()
+            .pose
+            .x_rot
+            != 0.0,
+        "zombie arms should be animated before the late hook"
+    );
+
+    // With no listener registered, entering the scope leaves the draw completely unchanged.
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        let _scope = ModelPosedScope::enter(ctx.clone(), None);
+        let (verts, parts) = draw_cpu(&mob, &Default::default());
+        assert_eq!(verts, baseline_verts);
+        assert_eq!(parts, baseline_parts);
+    });
+
+    #[derive(Default)]
+    struct Seen {
+        layers: Vec<String>,
+        entity_ids: Vec<u32>,
+        saw_animated_arm_x_rot: Option<f32>,
+        nan_refused: bool,
+        unknown_refused: bool,
+        oob_refused: bool,
+    }
+
+    struct PoseEditor {
+        seen: Arc<Mutex<Seen>>,
+        head_override: mod_api::PartPose,
+    }
+
+    impl mod_api::Hooks for PoseEditor {
+        fn subscribed(&self) -> &'static [Option<mod_api::HookId>] {
+            &[Some(mod_api::HookId::LivingModelPosed)]
+        }
+        fn living_model_posed(
+            &self,
+            _context: &dyn mod_api::LoopContext,
+            event: &mut mod_api::LivingModelPosedEvent<'_>,
+        ) {
+            let mut seen = self.seen.lock().unwrap();
+            seen.layers.push(event.layer.to_owned());
+            seen.entity_ids.push(event.entity.id);
+            if event.layer == "minecraft:zombie#main" {
+                seen.saw_animated_arm_x_rot =
+                    event.model.pose_by_name("right_arm").map(|pose| pose.x_rot);
+                assert!(event.model.set_pose_by_name("head", self.head_override));
+                assert!(event.model.reset_pose_by_name("right_arm"));
+                seen.nan_refused = !event
+                    .model
+                    .set_pose_by_name("right_arm", mod_api::PartPose::rotation(f32::NAN, 0.0, 0.0));
+                seen.unknown_refused = !event
+                    .model
+                    .set_pose_by_name("no_such_part", mod_api::PartPose::ZERO);
+                seen.oob_refused = !event.model.set_pose(999, mod_api::PartPose::ZERO);
+            }
+        }
+    }
+
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let head_override = mod_api::PartPose::offset_and_rotation(0.0, 2.0, 0.0, 0.75, -0.5, 0.25);
+    let mods = vec![mod_api::ModEntry::new(
+        "pose_editor",
+        Box::new(PoseEditor {
+            seen: seen.clone(),
+            head_override,
+        }),
+    )];
+
+    mod_platform::testing::with_mods(mods.into(), || {
+        let _scope = ModelPosedScope::enter(ctx.clone(), None);
+        let (edited_verts, edited_parts) = draw_cpu(&mob, &Default::default());
+        assert_ne!(
+            edited_verts, baseline_verts,
+            "final pose edit must change the drawn CPU vertices"
+        );
+        assert_eq!(
+            edited_parts.get(mod_api::HumanoidPart::Head).unwrap().pose,
+            head_override
+        );
+        let arm_bind = mod_api::PartPose::from_array(
+            mob.kind
+                .model
+                .children
+                .iter()
+                .find(|part| part.name == "right_arm")
+                .unwrap()
+                .pose,
+        );
+        assert_eq!(
+            edited_parts
+                .get(mod_api::HumanoidPart::RightArm)
+                .unwrap()
+                .pose,
+            arm_bind,
+            "reset_pose restores the bind pose and a refused NaN write does not overwrite it"
+        );
+
+        let base = base_transform(&mob, 0.5, glam::DVec3::ZERO);
+        let expected_head = base
+            * glam::Mat4::from_translation(glam::Vec3::Y * (2.0 / 16.0))
+            * glam::Mat4::from_rotation_z(0.25)
+            * glam::Mat4::from_rotation_y(-0.5)
+            * glam::Mat4::from_rotation_x(0.75);
+        let expected_arm = base * glam::Mat4::from_translation(glam::Vec3::X * (-5.0 / 16.0));
+        let arm = part_transform(&mob, 0.5, glam::DVec3::ZERO, &data, "right_arm").unwrap();
+        assert!(arm.abs_diff_eq(expected_arm, 1e-5));
+        assert_eq!(
+            seen.lock().unwrap().layers.len(),
+            1,
+            "attachments reuse the body edit"
+        );
+
+        // GPU skinning path receives the exact same final pose edits.
+        let mut models = super::super::skin::SkinModels::default();
+        let mut frame = crate::gfx::entity_skin::SkinFrame::default();
+        let mut skin = super::super::skin::Skin::new(&mut models, &mut frame);
+        let mut skinned_parts = None;
+        render_skinned(
+            &mob,
+            0.5,
+            glam::DVec3::ZERO,
+            &atlas,
+            0xf0f0,
+            &data,
+            &Default::default(),
+            Default::default(),
+            Some(&mut skinned_parts),
+            &mut Vec::new(),
+            &mut skin,
+        );
+        assert_eq!(skinned_parts, Some(edited_parts));
+        assert!(!frame.jobs.is_empty(), "the body must reach GPU submission");
+        // SkinFrame records parts in model preorder, including the root and head's hat.
+        fn count(part: &Part) -> usize {
+            1 + part.children.iter().map(count).sum::<usize>()
+        }
+        let submitted = |name| {
+            let index = 1 + mob
+                .kind
+                .model
+                .children
+                .iter()
+                .take_while(|part| part.name != name)
+                .map(count)
+                .sum::<usize>();
+            glam::Mat4::from_cols_array(&frame.parts[frame.jobs[0].part as usize + index].matrix)
+        };
+        assert!(submitted("head").abs_diff_eq(expected_head, 1e-5));
+        assert!(submitted("right_arm").abs_diff_eq(expected_arm, 1e-5));
+    });
+
+    let seen = seen.lock().unwrap();
+    assert!(seen.layers.iter().all(|l| l == "minecraft:zombie#main"));
+    assert!(seen.entity_ids.iter().all(|&id| id == mob.id));
+    assert_eq!(
+        seen.saw_animated_arm_x_rot,
+        Some(
+            baseline_parts
+                .get(mod_api::HumanoidPart::RightArm)
+                .unwrap()
+                .pose
+                .x_rot
+        ),
+        "listener sees the pose after base, swing, and species animation"
+    );
+    assert!(seen.nan_refused && seen.unknown_refused && seen.oob_refused);
+}

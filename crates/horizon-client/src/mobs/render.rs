@@ -156,6 +156,181 @@ impl Drop for EquipmentScope {
 pub fn shown_equipment() -> mod_api::EquipmentRender {
     SHOWN_EQUIPMENT.get()
 }
+
+struct ModelPosedContext {
+    context: std::sync::Arc<horizon_world::native_load_context::LoopContext>,
+    entity_id_override: Option<u32>,
+    body: Option<AcceptedBody>,
+}
+
+struct AcceptedBody {
+    id: u32,
+    alpha: f32,
+    model: std::sync::Arc<Part>,
+    poses: anim::PooledPoses,
+}
+
+thread_local! {
+    /// Active `LoopContext` and optional entity-id override for `living_model_posed` hooks fired
+    /// while posing living models on this thread ([`ModelPosedScope`]).
+    static MODEL_POSED_SCOPE: std::cell::RefCell<Option<ModelPosedContext>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Scope during which posed living models fire `living_model_posed` with the active client
+/// `LoopContext` and optional entity-id override (for this window's own player model, whose
+/// synthetic `Mob` carries id 0).
+#[must_use]
+pub struct ModelPosedScope(Option<ModelPosedContext>);
+
+impl ModelPosedScope {
+    /// Enables `living_model_posed` dispatch on this thread until the scope is dropped.
+    pub fn enter(
+        context: std::sync::Arc<horizon_world::native_load_context::LoopContext>,
+        entity_id_override: Option<u32>,
+    ) -> Self {
+        let prev = MODEL_POSED_SCOPE.replace(Some(ModelPosedContext {
+            context,
+            entity_id_override,
+            body: None,
+        }));
+        Self(prev)
+    }
+}
+
+impl Drop for ModelPosedScope {
+    fn drop(&mut self) {
+        MODEL_POSED_SCOPE.replace(self.0.take());
+    }
+}
+
+/// Hook point for native mods (declared in `hooks/render_living_model_posed.rs`): fired at the end of
+/// a living model's posing with the client's [`LoopContext`](mod_api::LoopContext).
+#[inline(never)]
+pub fn native_living_model_posed(
+    context: &horizon_world::native_load_context::LoopContext,
+    entity: &mod_api::EntityRenderState,
+    layer: &str,
+    model: &mut mod_api::FrameModelPoseEdit,
+) {
+    if !mod_api::__private::listened(mod_api::HookId::LivingModelPosed) {
+        return;
+    }
+    mod_api::dispatch_living_model_posed(
+        &horizon_client_render::api_context::LoopReader(context).context(),
+        entity,
+        layer,
+        model,
+    );
+}
+
+/// The frame of `m` at `partial` an entity renderer, layer, or `living_model_posed` listener
+/// reads, told as entity `id`: `LivingEntityRenderer.extractRenderState`'s
+/// `LivingEntityRenderState`.
+pub fn entity_render_state(m: &Mob, id: u32, partial: f32) -> mod_api::EntityRenderState {
+    let body_rot = anim::body_rot(m, partial);
+    let pose = anim::state(m, partial);
+    // `isEntityUpsideDown` turns the head's angles over with the body.
+    let upside_down = anim::upside_down(m);
+    let flip = if upside_down { -1.0 } else { 1.0 };
+    let baby = m.is_baby();
+    let living = mod_api::__private::built::LivingRenderState {
+        body_rot,
+        y_rot: pose.y_rot * flip,
+        x_rot: pose.x_rot * flip,
+        death_time: if m.death_time > 0 {
+            m.death_time as f32 + partial
+        } else {
+            0.0
+        },
+        walk_animation_pos: pose.pos,
+        walk_animation_speed: pose.speed,
+        scale: m.model_scale(),
+        age_scale: if baby { 0.5 } else { 1.0 },
+        is_upside_down: upside_down,
+        is_baby: baby,
+        is_in_water: m.fluids.in_water,
+        has_red_overlay: red_overlay(m),
+        pose: m.pose(),
+        // A sleeping villager, or a player or mannequin lying in a bed, as the model lays it.
+        bed_orientation: (m.species() == Species::Villager || avatar(m))
+            .then(|| super::villager::bed_orientation(m))
+            .flatten(),
+    };
+    mod_api::__private::built::EntityRenderState {
+        id,
+        partial,
+        age: pose.age,
+        yaw: m.previous_yaw + super::living::wrap(m.yaw - m.previous_yaw) * partial,
+        pitch: pose.x_rot,
+        living: Some(living.into()),
+        values: Default::default(),
+    }
+    .into()
+}
+
+fn layer_location_name(model_key: &str) -> Cow<'_, str> {
+    let key = cem_key(model_key);
+    if key.contains(':') {
+        Cow::Borrowed(key)
+    } else {
+        interned(format_args!("minecraft:{key}"))
+    }
+}
+
+fn build_pose_edit(part: &Part, poses: &Poses) -> mod_api::FrameModelPoseEdit {
+    fn walk(
+        p: &Part,
+        poses: &Poses,
+        out: &mut Vec<(String, mod_api::PartPose, mod_api::PartPose)>,
+    ) {
+        if !out.iter().any(|(name, _, _)| name == &p.name) {
+            let current = poses.pose_of(&p.name).unwrap_or(p.pose);
+            out.push((
+                p.name.clone(),
+                mod_api::PartPose::from_array(current),
+                mod_api::PartPose::from_array(p.pose),
+            ));
+        }
+        for child in &p.children {
+            walk(child, poses, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(part, poses, &mut out);
+    mod_api::FrameModelPoseEdit::new(out)
+}
+
+pub fn fire_living_model_posed(
+    m: &Mob,
+    alpha: f32,
+    model_key: &str,
+    part: &Part,
+    poses: &mut Poses,
+) {
+    if !mod_api::__private::listened(mod_api::HookId::LivingModelPosed) {
+        return;
+    }
+    let Some((context, id_override)) = MODEL_POSED_SCOPE.with_borrow(|scope| {
+        scope
+            .as_ref()
+            .map(|s| (s.context.clone(), s.entity_id_override))
+    }) else {
+        return;
+    };
+    let id = id_override.unwrap_or(m.id);
+    let entity = entity_render_state(m, id, alpha);
+    let layer = layer_location_name(model_key);
+    let mut edit = build_pose_edit(part, poses);
+    native_living_model_posed(&context, &entity, &layer, &mut edit);
+    if edit.is_modified() {
+        for (name, pose) in edit.edited() {
+            if pose.is_finite() && poses.has(name) {
+                *poses.get(name) = pose.to_array();
+            }
+        }
+    }
+}
 /// A vertex colour (RGBA8, red in the low byte) times a mod's tint `rgb` (`0xRRGGBB`), each
 /// channel times the tint's over 255; the alpha stays.
 pub fn tinted(color: u32, rgb: u32) -> u32 {
@@ -2448,11 +2623,15 @@ fn resolve_layer<'a>(
     };
     Some((custom, part))
 }
-/// Resets `poses` onto `part`, applies vanilla animations, then any custom CEM animation.
+/// Resets `poses` onto `part`, applies vanilla animations, any custom CEM animation, and finally
+/// `living_model_posed` listeners when any mod subscribes.
+#[allow(clippy::too_many_arguments)]
 fn pose_layer(
+    model_key: &str,
     part: &std::sync::Arc<Part>,
     custom: Option<&super::cem::CemLayer>,
     m: &Mob,
+    alpha: f32,
     s: &anim::State,
     data: &MobData,
     skin: Option<&super::skin::Skin>,
@@ -2469,6 +2648,7 @@ fn pose_layer(
     if let Some(animation) = custom.and_then(|c| c.animation.as_ref()) {
         animation.run(m, s, poses);
     }
+    fire_living_model_posed(m, alpha, model_key, part, poses);
 }
 /// A bone of a `.jem` that names a texture of its own: the sprite it draws with (the variant
 /// the mob wears) and that sprite's emissive overlay. `uv` is `None` when the atlas lacks the
@@ -2580,16 +2760,28 @@ fn posed_body(
     let custom = (!cem.is_empty())
         .then(|| cem.layer_of(cem_key(&model_key), m))
         .flatten();
-    let model = match custom {
-        Some(c) => c.model.clone(),
-        None => m
-            .kind
-            .layer(&model_key)
-            .cloned()
-            .unwrap_or_else(|| m.kind.model.clone()),
-    };
+    let model = custom
+        .map(|c| &c.model)
+        .or(m.skin_3d.as_ref())
+        .or_else(|| m.kind.layer(&model_key))
+        .unwrap_or(&m.kind.model)
+        .clone();
     let mut poses = Poses::pooled();
-    pose_layer(&model, custom, m, &s, data, None, &mut poses);
+    let reused = MODEL_POSED_SCOPE.with_borrow(|scope| {
+        let Some(body) = scope.as_ref().and_then(|scope| scope.body.as_ref()) else {
+            return false;
+        };
+        if body.id != m.id || body.alpha != alpha || !std::sync::Arc::ptr_eq(&body.model, &model) {
+            return false;
+        }
+        poses.copy_from(&body.poses);
+        true
+    });
+    if !reused {
+        pose_layer(
+            &model_key, &model, custom, m, alpha, &s, data, None, &mut poses,
+        );
+    }
     let anchors = custom.map_or(Vec::new(), |c| c.anchors.clone());
     (model, poses, anchors)
 }
@@ -2770,7 +2962,31 @@ fn render_visible_with_packs(
         atlas(emissive.overlay(drawn)?)
     };
     let mut poses = Poses::pooled();
-    pose_layer(model, custom_body, m, &s, data, skin.as_deref(), &mut poses);
+    pose_layer(
+        &model_key,
+        model,
+        custom_body,
+        m,
+        alpha,
+        &s,
+        data,
+        skin.as_deref(),
+        &mut poses,
+    );
+    // Attachment helpers run later in this draw, after other layers have been posed.
+    // Preserve the accepted body, not the most recently posed layer.
+    MODEL_POSED_SCOPE.with_borrow_mut(|scope| {
+        if let Some(scope) = scope {
+            let mut accepted = Poses::pooled();
+            accepted.copy_from(&poses);
+            scope.body = Some(AcceptedBody {
+                id: m.id,
+                alpha,
+                model: model.clone(),
+                poses: accepted,
+            });
+        }
+    });
     // An ordinary armed humanoid used to resolve the model, walk its rest poses and
     // run setupAnim once again per occupied hand. Here the base and *unhidden* body
     // pose are exactly the ones posed_body would build. Leave custom animations,
@@ -3052,7 +3268,17 @@ fn render_visible_with_packs(
             if reuse_body {
                 lp.copy_from(&poses);
             } else {
-                pose_layer(part, custom, m, &s, data, skin.as_deref(), lp);
+                pose_layer(
+                    &layer.model,
+                    part,
+                    custom,
+                    m,
+                    alpha,
+                    &s,
+                    data,
+                    skin.as_deref(),
+                    lp,
+                );
             }
             if !type_hat_shown {
                 lp.visible("head", false);
@@ -3216,7 +3442,7 @@ fn render_visible_with_packs(
         }
     {
         let lp = layer_poses.get_or_insert_with(Poses::pooled);
-        pose_layer(part, custom, m, &s, data, skin.as_deref(), lp);
+        pose_layer(model, part, custom, m, alpha, &s, data, skin.as_deref(), lp);
         // `RenderTypes.energySwirl`'s texture offset, as the sprite-local UV.
         let (du, dv) = (x_offset % 1.0, s.age * 0.01 % 1.0);
         let start = out.len();

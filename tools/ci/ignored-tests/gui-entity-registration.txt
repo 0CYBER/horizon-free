@@ -1,2 +1,3 @@
 horizon-client game::native_goal_ticks::tests::a_screens_entity_registers_no_mod_goals lib daily resources
 horizon-client game::native_living_renderers_tests::a_screens_entity_keeps_the_layers_beside_a_registered_renderer lib daily resources
+horizon-client game::native_living_renderers_tests::a_screens_local_player_draw_reports_the_server_id_to_living_model_posed lib daily resources

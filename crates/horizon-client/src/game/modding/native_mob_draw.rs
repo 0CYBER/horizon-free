@@ -16,7 +16,7 @@ use horizon_client::{
     block_entity_render::diffuse_lights,
     fast_hash::{FxHashMap, FxHashSet},
     mesher::Vertex,
-    mobs::{Mob, Species, anim, render, villager},
+    mobs::{Mob, anim, render},
 };
 use mod_api::{
     EntityRenderState, EquipmentRender, FirstPersonBody, HiddenParts, HookId, PosedParts,
@@ -54,6 +54,7 @@ impl MobRenderHooks {
 struct EntityFrame {
     listened: MobRenderHooks,
     equipment: bool,
+    model_posed: bool,
     canceled: FxHashSet<u32>,
     mob_states: FxHashMap<(usize, usize, u32, u32), EntityRenderState>,
 }
@@ -73,9 +74,11 @@ pub(in crate::game) fn begin_entity_frame() {
         player_post: mod_api::__private::listened(HookId::RenderPlayerPost),
     };
     let equipment = mod_api::__private::listened(HookId::RenderWornEquipment);
+    let model_posed = mod_api::__private::listened(HookId::LivingModelPosed);
     FRAME.with_borrow_mut(|frame| {
         frame.listened = hooks;
         frame.equipment = equipment;
+        frame.model_posed = model_posed;
         frame.canceled.clear();
         frame.mob_states.clear();
     });
@@ -120,45 +123,7 @@ pub(super) fn mob_render<'a>(m: &'a Mob, id: u32, partial: f32) -> MobRender<'a>
 /// The frame of `m` at `partial` an entity renderer or layer reads, told as entity `id`:
 /// `LivingEntityRenderer.extractRenderState`'s `LivingEntityRenderState`.
 pub(super) fn entity_render_state(m: &Mob, id: u32, partial: f32) -> EntityRenderState {
-    let body_rot = anim::body_rot(m, partial);
-    let pose = anim::state(m, partial);
-    // `isEntityUpsideDown` turns the head's angles over with the body.
-    let upside_down = anim::upside_down(m);
-    let flip = if upside_down { -1.0 } else { 1.0 };
-    let baby = m.is_baby();
-    let living = mod_api::__private::built::LivingRenderState {
-        body_rot,
-        y_rot: pose.y_rot * flip,
-        x_rot: pose.x_rot * flip,
-        death_time: if m.death_time > 0 {
-            m.death_time as f32 + partial
-        } else {
-            0.0
-        },
-        walk_animation_pos: pose.pos,
-        walk_animation_speed: pose.speed,
-        scale: m.model_scale(),
-        age_scale: if baby { 0.5 } else { 1.0 },
-        is_upside_down: upside_down,
-        is_baby: baby,
-        is_in_water: m.fluids.in_water,
-        has_red_overlay: render::red_overlay(m),
-        pose: m.pose(),
-        // A sleeping villager, or a player or mannequin lying in a bed, as the model lays it.
-        bed_orientation: (m.species() == Species::Villager || render::avatar(m))
-            .then(|| villager::bed_orientation(m))
-            .flatten(),
-    };
-    mod_api::__private::built::EntityRenderState {
-        id,
-        partial,
-        age: pose.age,
-        yaw: m.previous_yaw + horizon_client::mobs::living::wrap(m.yaw - m.previous_yaw) * partial,
-        pitch: pose.x_rot,
-        living: Some(living.into()),
-        values: Default::default(),
-    }
-    .into()
+    render::entity_render_state(m, id, partial)
 }
 
 /// The pose a mod's mob model starts from: at the feet, `at` (relative to the
@@ -331,6 +296,22 @@ impl Game<'_> {
         let mut equipment = EquipmentRender::new();
         self.native_render_worn_equipment(&entity, &mut equipment);
         (!equipment.is_empty()).then(|| render::EquipmentScope::enter(equipment))
+    }
+    /// Enables `living_model_posed` for living models posed while the returned scope is held,
+    /// returning `None` when no mod listens so the no-mod path allocates nothing.
+    pub(super) fn mod_model_posed_scope(&self, local: bool) -> Option<render::ModelPosedScope> {
+        if !FRAME.with_borrow(|frame| frame.model_posed)
+            && !mod_api::__private::listened(HookId::LivingModelPosed)
+        {
+            return None;
+        }
+        let id_override = local
+            .then(|| u32::try_from(self.own_entity_id()).ok())
+            .flatten();
+        Some(render::ModelPosedScope::enter(
+            self.loop_context.clone(),
+            id_override,
+        ))
     }
     /// The renderer a mod registered for `mob`'s type (`register_entity_renderers`), drawn in place
     /// of its model and its vanilla layers, from a draw at its feet, not turned: true when it

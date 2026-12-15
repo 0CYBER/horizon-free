@@ -2553,6 +2553,8 @@ impl Game<'_> {
         // WingsLayer: ArmorStandRenderer adds it after the armour layers. A stand
         // never crouches or glides, so its wings rest folded.
         self.wings_geometry(
+            None,
+            1.0,
             a.equipment[4].as_ref().map(|s| &*s.item),
             a.equipment[4].as_ref(),
             None,

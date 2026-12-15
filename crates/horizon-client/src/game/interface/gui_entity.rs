@@ -474,6 +474,12 @@ impl Game<'_> {
         let lookup = |name: &str| atlas.sprites.get(name).map(|r| [r.u0, r.v0, r.u1, r.v1]);
         // A screen's entity: custom entity model animations see is_in_gui = 1.
         let worn = self.mob_armor_layers(mob);
+        // The local player's own model cloned for a screen carries the synthetic
+        // id 0 (`Mob::new(0, ..)` in `tick_player_model`): tell a listener the
+        // player's server id for it, as the world draw does. Screen-made kinds
+        // carry `u32::MAX` and cloned world mobs their server id, so only the
+        // local player matches here.
+        let _model_posed = self.mod_model_posed_scope(mob.id == 0);
         horizon_client::mobs::cem_anim::in_gui(|| {
             if modded {
                 return;

@@ -143,6 +143,41 @@ impl PartPose {
             ..self
         }
     }
+
+    /// Whether every position, rotation and scale component is finite.
+    pub fn is_finite(self) -> bool {
+        self.to_array().into_iter().all(f32::is_finite)
+    }
+
+    /// Packs the nine pose numbers in `[x, y, z, x_rot, y_rot, z_rot, x_scale, y_scale, z_scale]` order.
+    pub const fn to_array(self) -> [f32; 9] {
+        [
+            self.x,
+            self.y,
+            self.z,
+            self.x_rot,
+            self.y_rot,
+            self.z_rot,
+            self.x_scale,
+            self.y_scale,
+            self.z_scale,
+        ]
+    }
+
+    /// Unpacks the nine pose numbers from `[x, y, z, x_rot, y_rot, z_rot, x_scale, y_scale, z_scale]`.
+    pub const fn from_array(v: [f32; 9]) -> Self {
+        Self {
+            x: v[0],
+            y: v[1],
+            z: v[2],
+            x_rot: v[3],
+            y_rot: v[4],
+            z_rot: v[5],
+            x_scale: v[6],
+            y_scale: v[7],
+            z_scale: v[8],
+        }
+    }
 }
 
 /// One box of a part (`CubeDefinition`), as a [`CubeListBuilder`] adds it.
