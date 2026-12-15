@@ -1,0 +1,11 @@
+ids = [
+  "call:ClientHost::panel_recipes",
+  "method:Hooks::panel_event",
+  "hook:panel_event",
+  "type:PanelEvent",
+  "type:PanelEvent.SlotClicked",
+  "type:RecipeView",
+  "type:RecipeWell",
+  "type:WellIcon",
+]
+why = "Add generic extra input and output wells (RecipeWell and WellIcon, up to RecipeView::MAX_WELLS per side) to RecipeView so recipe panels can display arbitrary resources such as energy, chemicals, or custom sprites with amounts, units, and tooltips; PanelEvent::SlotClicked::stack becomes Option<Stack> (Some for item slots/results/resolved WellIcon::Item wells, None for non-item extra wells) and panel_event bumps to contract version 2."

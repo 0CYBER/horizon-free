@@ -1,6 +1,9 @@
 use super::*;
 use mod_api::prelude::RecipesClientHost;
-use mod_api::{PanelStyle, RecipeLayout, RecipeResult, RecipeTransferCheck, RecipeView, Stack};
+use mod_api::{
+    PanelStyle, RecipeLayout, RecipeResult, RecipeTransferCheck, RecipeView, RecipeWell, Stack,
+    Text, WellIcon,
+};
 use std::cell::RefCell;
 
 thread_local! {
@@ -73,7 +76,30 @@ fn a_recipe_page_reaches_the_game_as_the_mod_sent_it() {
     (grid.width, grid.height, grid.action) = (3, 2, Some(false));
     let mut lucky = RecipeResult::new(Vec::new());
     lucky.chance = Some(25.0);
-    let mut cooking = RecipeView::new(RecipeLayout::Cooking, vec![Vec::new()], vec![lucky]);
+    let mut cooking = RecipeView::new(RecipeLayout::Cooking, vec![Vec::new()], vec![lucky])
+        .with_extra_wells(
+            vec![
+                RecipeWell::new(
+                    WellIcon::Sprite {
+                        name: "mymod:gui/energy".into(),
+                        tint: 0xFF00CCFF,
+                    },
+                    1_250_000,
+                )
+                .with_unit("FE")
+                .with_tooltip(vec![Text::literal("Energy: 1250000 FE")]),
+            ],
+            vec![
+                RecipeWell::new(
+                    WellIcon::Sprite {
+                        name: "mymod:gui/gas".into(),
+                        tint: 0xFF88FF44,
+                    },
+                    500,
+                )
+                .with_unit("mB"),
+            ],
+        );
     cooking.note = "10 s, 0.1 XP".into();
     let views = vec![grid, cooking];
     guest::Guest.panel_recipes("recipes", "Recipes: Stick", Vec::new(), 1, views.clone());

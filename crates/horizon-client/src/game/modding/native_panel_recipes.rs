@@ -1,7 +1,7 @@
 //! A mod's recipes shown in its item panel's place (`native_panel_recipes`,
 //! or `browser.set-recipes` of a WebAssembly mod, docs/modding/src/how-to/content-mods.md), laid out by the game with its own slots, arrows and
 //! buttons, paged to the panel's height, under a title and a back button.
-//! The mod hears clicks on their slots, their action buttons, the back
+//! The mod hears clicks on their slots, extra wells, action buttons, the back
 //! button and page turns.
 use super::{
     Game,
@@ -9,14 +9,14 @@ use super::{
         NativeRecipeLayout as BrowserLayout, NativeRecipeResult as BrowserResult,
         NativeRecipeView as BrowserRecipe, PanelEvent as BrowserEvent,
     },
-    native_panel::{Layout, Owner, browser_stack, inside},
+    native_panel::{BrowserTooltip, Layout, Owner, browser_stack, inside},
 };
 use horizon_client::{
     hud::{HudBatch, rgba},
     items::ItemStack,
 };
 use mod_api::Stack as BrowserStack;
-use std::time::Instant;
+use std::{cell::RefCell, time::Instant};
 
 const SLOT: f32 = 18.0;
 /// The title row's height, and the gap under each recipe.
@@ -24,10 +24,12 @@ const TITLE: f32 = 18.0;
 /// A tab's step: an 18 px slot and a gap.
 const TAB: f32 = 20.0;
 const GAP: f32 = 6.0;
-/// A fluid well's step along a row (its slot, and room for "16000 mB" under
+/// A well's step along a row (its slot, and room for compact amount text under
 /// it) and the row's height under the slot.
 const FLUID_WELL: f32 = 44.0;
 const FLUID_TEXT: f32 = 10.0;
+/// Maximum display width for a well's under-slot amount text before compacting.
+const WELL_TEXT_WIDTH: f32 = FLUID_WELL - 2.0;
 /// The room a line of chances takes under the results, and the step between
 /// results when one has a chance and the panel has room: the widest chance
 /// text ("99.5%") is 26 px.
@@ -39,6 +41,7 @@ const RECIPES: usize = 256;
 const RECIPE_SLOTS: usize = 27;
 const RESULTS: usize = 4;
 const FLUIDS: usize = 8;
+const EXTRA_WELLS: usize = mod_api::RecipeView::MAX_WELLS;
 const SLOT_STACKS: usize = 64;
 const TABS: usize = 16;
 
@@ -84,6 +87,8 @@ impl RecipePage {
                     .collect(),
                 fluid_inputs: r.fluid_inputs.into_iter().take(FLUIDS).collect(),
                 fluid_outputs: r.fluid_outputs.into_iter().take(FLUIDS).collect(),
+                extra_inputs: r.extra_inputs.into_iter().take(EXTRA_WELLS).collect(),
+                extra_outputs: r.extra_outputs.into_iter().take(EXTRA_WELLS).collect(),
                 ..r
             })
             .collect();
@@ -109,8 +114,58 @@ pub(super) struct Shown {
     chances: Vec<Option<String>>,
     fluid_inputs: Vec<Well>,
     fluid_outputs: Vec<Well>,
+    extra_inputs: Vec<ExtraWell>,
+    extra_outputs: Vec<ExtraWell>,
     note: String,
     action: Option<bool>,
+}
+
+/// A single page of the recipe panel: either a range of recipes that fit
+/// together, or a vertical slice (`offset`) of one tall recipe.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PageSlice {
+    start: usize,
+    end: usize,
+    offset: f32,
+    has_wells: bool,
+}
+
+type LayoutKey = [u32; 4];
+
+fn layout_key(layout: &Layout) -> LayoutKey {
+    [
+        layout.grid.0.to_bits(),
+        layout.grid.1.to_bits(),
+        layout.width().to_bits(),
+        layout.search[1].to_bits(),
+    ]
+}
+
+/// Pagination, recipe heights, and viewport bounds cached per layout size.
+struct CachedPages {
+    key: LayoutKey,
+    top: f32,
+    bottom: f32,
+    heights: Vec<f32>,
+    slices: Vec<PageSlice>,
+}
+
+/// What the pointer is over inside the recipe viewport.
+enum RecipeHover<'a> {
+    Slot {
+        recipe: usize,
+        slot: usize,
+        sent: BrowserStack,
+        stack: ItemStack,
+    },
+    FluidWell {
+        fluid: mod_api::FluidStack,
+    },
+    ExtraWell {
+        recipe: usize,
+        slot: usize,
+        well: &'a ExtraWell,
+    },
 }
 
 /// The recipes a panel shows, and its page.
@@ -122,6 +177,7 @@ pub(super) struct Pages {
     recipes: Vec<Shown>,
     page: usize,
     since: Instant,
+    cache: RefCell<Option<CachedPages>>,
 }
 
 impl Pages {
@@ -129,6 +185,8 @@ impl Pages {
         items: &horizon_client::items::Items,
         shown: &RecipePage,
         old: Option<Pages>,
+        display_item: impl Fn(&str) -> String,
+        measure_width: impl Fn(&str) -> f32,
     ) -> Self {
         let (title, list, tab) = (&shown.title, &shown.recipes, shown.tab as usize);
         let kept = old.filter(|o| o.title == *title && o.tab == tab);
@@ -155,6 +213,16 @@ impl Pages {
                         .collect(),
                     fluid_inputs: r.fluid_inputs.iter().map(Well::new).collect(),
                     fluid_outputs: r.fluid_outputs.iter().map(Well::new).collect(),
+                    extra_inputs: r
+                        .extra_inputs
+                        .iter()
+                        .map(|w| ExtraWell::new(items, w, &display_item, &measure_width))
+                        .collect(),
+                    extra_outputs: r
+                        .extra_outputs
+                        .iter()
+                        .map(|w| ExtraWell::new(items, w, &display_item, &measure_width))
+                        .collect(),
                     note: r.note.clone(),
                     action: r.action,
                 }
@@ -171,46 +239,314 @@ impl Pages {
             recipes,
             page: kept.as_ref().map_or(0, |o| o.page),
             since: kept.map_or_else(Instant::now, |o| o.since),
+            cache: RefCell::new(None),
+        }
+    }
+
+    fn cached(&self, layout: &Layout) -> std::cell::Ref<'_, CachedPages> {
+        let key = layout_key(layout);
+        let needs_rebuild = self
+            .cache
+            .borrow()
+            .as_ref()
+            .is_none_or(|cached| cached.key != key);
+        if needs_rebuild {
+            let top = recipes_top(self, layout);
+            let bottom = layout.search[1] - 4.0;
+            let room = (bottom - top).max(1.0);
+            let width = layout.width();
+            let heights: Vec<f32> = self.recipes.iter().map(|r| r.height(width)).collect();
+            let mut slices = Vec::new();
+            let mut page_start = 0usize;
+            let mut used = 0.0f32;
+            let mut page_wells = false;
+            let row = SLOT + FLUID_TEXT;
+            let step = if room >= row {
+                (room - row).max(1.0)
+            } else {
+                SLOT.min(room)
+            };
+            for (i, (&h, r)) in heights.iter().zip(&self.recipes).enumerate() {
+                let has_wells = r.has_wells();
+                if h > room {
+                    if used > 0.0 {
+                        slices.push(PageSlice {
+                            start: page_start,
+                            end: i,
+                            offset: 0.0,
+                            has_wells: page_wells,
+                        });
+                        used = 0.0;
+                        page_wells = false;
+                    }
+                    let max_offset = (h - room).max(0.0);
+                    let mut offset = 0.0f32;
+                    loop {
+                        slices.push(PageSlice {
+                            start: i,
+                            end: i + 1,
+                            offset,
+                            has_wells,
+                        });
+                        if offset >= max_offset - 0.5 {
+                            break;
+                        }
+                        let next = (offset + step).min(max_offset);
+                        if next <= offset + 0.5 {
+                            break;
+                        }
+                        offset = next;
+                    }
+                    page_start = i + 1;
+                    continue;
+                }
+                if used > 0.0 && used + h > room {
+                    slices.push(PageSlice {
+                        start: page_start,
+                        end: i,
+                        offset: 0.0,
+                        has_wells: page_wells,
+                    });
+                    page_start = i;
+                    used = 0.0;
+                    page_wells = false;
+                }
+                used += h;
+                page_wells |= has_wells;
+            }
+            if page_start < self.recipes.len() {
+                slices.push(PageSlice {
+                    start: page_start,
+                    end: self.recipes.len(),
+                    offset: 0.0,
+                    has_wells: page_wells,
+                });
+            }
+            if slices.is_empty() {
+                slices.push(PageSlice {
+                    start: 0,
+                    end: 0,
+                    offset: 0.0,
+                    has_wells: false,
+                });
+            }
+            *self.cache.borrow_mut() = Some(CachedPages {
+                key,
+                top,
+                bottom,
+                heights,
+                slices,
+            });
+        }
+        std::cell::Ref::map(self.cache.borrow(), |opt| opt.as_ref().unwrap())
+    }
+
+    fn slot_now(&self, recipe: usize, slot: usize) -> Option<&(BrowserStack, ItemStack)> {
+        let stacks = self.recipes.get(recipe)?.slots.get(slot)?;
+        let n = self.since.elapsed().as_secs() as usize;
+        stacks.get(n % stacks.len().max(1))
+    }
+
+    /// Hit-test slots, fluid wells, and extra wells inside the clipped recipe viewport.
+    fn hover_at(&self, layout: &Layout, cursor: (f32, f32)) -> Option<RecipeHover<'_>> {
+        let cached = self.cached(layout);
+        if cursor.0 < layout.grid.0
+            || cursor.0 >= layout.grid.0 + layout.width()
+            || cursor.1 < cached.top
+            || cursor.1 >= cached.bottom
+        {
+            return None;
+        }
+        let page = self.page.min(cached.slices.len() - 1);
+        let slice = cached.slices[page];
+        let x = layout.grid.0;
+        let width = layout.width();
+        let mut y = cached.top - slice.offset;
+        for i in slice.start..slice.end {
+            let r = &self.recipes[i];
+            let h = cached.heights[i];
+            if y + h >= cached.top && y < cached.bottom {
+                let slots = r.slot_layout(width);
+                for k in 0..r.slots.len() {
+                    let Some((sx, sy)) = slots.slot_pos(k) else {
+                        continue;
+                    };
+                    if inside(cursor, [x + sx, y + sy, SLOT, SLOT])
+                        && let Some((sent, stack)) = self.slot_now(i, k).cloned()
+                    {
+                        return Some(RecipeHover::Slot {
+                            recipe: i,
+                            slot: k,
+                            sent,
+                            stack,
+                        });
+                    }
+                }
+                if slice.has_wells && r.has_wells() {
+                    let wells = r.well_layout(width);
+                    for (j, well) in r.fluid_inputs.iter().enumerate() {
+                        let (sx, sy) = wells.fluid_input_pos(j);
+                        if inside(cursor, [x + sx, y + sy, SLOT, SLOT]) {
+                            return Some(RecipeHover::FluidWell {
+                                fluid: well.stack.clone(),
+                            });
+                        }
+                    }
+                    for (j, well) in r.extra_inputs.iter().enumerate() {
+                        let (sx, sy) = wells.extra_input_pos(j);
+                        if inside(cursor, [x + sx, y + sy, SLOT, SLOT]) {
+                            return Some(RecipeHover::ExtraWell {
+                                recipe: i,
+                                slot: r.slots.len() + j,
+                                well,
+                            });
+                        }
+                    }
+                    for (j, well) in r.fluid_outputs.iter().enumerate() {
+                        let (sx, sy) = wells.fluid_output_pos(j);
+                        if inside(cursor, [x + sx, y + sy, SLOT, SLOT]) {
+                            return Some(RecipeHover::FluidWell {
+                                fluid: well.stack.clone(),
+                            });
+                        }
+                    }
+                    for (j, well) in r.extra_outputs.iter().enumerate() {
+                        let (sx, sy) = wells.extra_output_pos(j);
+                        if inside(cursor, [x + sx, y + sy, SLOT, SLOT]) {
+                            return Some(RecipeHover::ExtraWell {
+                                recipe: i,
+                                slot: r.slots.len() + r.extra_inputs.len() + j,
+                                well,
+                            });
+                        }
+                    }
+                }
+            }
+            y += h;
+        }
+        None
+    }
+}
+
+/// Placement calculator for a recipe's input slots, result slots, arrow, and
+/// action button without allocating per call.
+#[derive(Clone, Copy, Debug)]
+struct SlotLayout {
+    layout: BrowserLayout,
+    grid_w: usize,
+    grid_h: usize,
+    input_count: usize,
+    result_count: usize,
+    arrow: (f32, f32),
+    first_result: (f32, f32),
+    result_step: f32,
+    result_columns: usize,
+    chance_lines: f32,
+    action: (f32, f32),
+    block_height: f32,
+}
+
+impl SlotLayout {
+    fn input_pos(&self, i: usize) -> Option<(f32, f32)> {
+        if i >= self.input_count {
+            return None;
+        }
+        match self.layout {
+            BrowserLayout::Grid => (i < self.grid_w * self.grid_h).then(|| {
+                (
+                    (i % self.grid_w) as f32 * SLOT,
+                    (i / self.grid_w) as f32 * SLOT,
+                )
+            }),
+            BrowserLayout::Cooking | BrowserLayout::Single => (i == 0).then_some((0.0, 0.0)),
+            BrowserLayout::Smithing => (i < 3).then_some((i as f32 * SLOT, 0.0)),
+            BrowserLayout::Brewing => (i < 2).then_some((i as f32 * SLOT, 0.0)),
+        }
+    }
+
+    fn result_pos(&self, j: usize) -> (f32, f32) {
+        (
+            self.first_result.0 + (j % self.result_columns) as f32 * self.result_step,
+            self.first_result.1
+                + (j / self.result_columns) as f32 * (SLOT + self.chance_lines * CHANCE_TEXT),
+        )
+    }
+
+    fn slot_pos(&self, k: usize) -> Option<(f32, f32)> {
+        if k < self.input_count {
+            self.input_pos(k)
+        } else if k < self.input_count + self.result_count {
+            Some(self.result_pos(k - self.input_count))
+        } else {
+            None
         }
     }
 }
 
+/// Placement calculator for fluid wells and generic extra wells without
+/// allocating per call. Extra wells flow seamlessly after fluid wells on each
+/// side (inputs before outputs).
+#[derive(Clone, Copy, Debug)]
+struct WellLayout {
+    per_row: usize,
+    inputs_top: f32,
+    outputs_top: f32,
+    fluid_inputs_len: usize,
+    fluid_outputs_len: usize,
+    used_height: f32,
+}
+
+impl WellLayout {
+    fn flow_pos(&self, top: f32, index: usize) -> (f32, f32) {
+        (
+            (index % self.per_row) as f32 * FLUID_WELL,
+            top + (index / self.per_row) as f32 * (SLOT + FLUID_TEXT),
+        )
+    }
+
+    fn fluid_input_pos(&self, i: usize) -> (f32, f32) {
+        self.flow_pos(self.inputs_top, i)
+    }
+
+    fn extra_input_pos(&self, i: usize) -> (f32, f32) {
+        self.flow_pos(self.inputs_top, self.fluid_inputs_len + i)
+    }
+
+    fn fluid_output_pos(&self, i: usize) -> (f32, f32) {
+        self.flow_pos(self.outputs_top, i)
+    }
+
+    fn extra_output_pos(&self, i: usize) -> (f32, f32) {
+        self.flow_pos(self.outputs_top, self.fluid_outputs_len + i)
+    }
+}
+
 impl Shown {
-    /// The inputs' block: its size and each input slot's place in it.
-    fn inputs(&self) -> ((f32, f32), Vec<(f32, f32)>) {
-        let row = |n: usize| (0..n).map(|i| (i as f32 * SLOT, 0.0)).collect();
+    fn has_wells(&self) -> bool {
+        !self.fluid_inputs.is_empty()
+            || !self.fluid_outputs.is_empty()
+            || !self.extra_inputs.is_empty()
+            || !self.extra_outputs.is_empty()
+    }
+
+    /// The inputs' block size and grid dimensions.
+    fn input_block_size(&self) -> ((f32, f32), usize, usize) {
+        let inputs = self.slots.len() - self.chances.len();
         match self.layout {
             BrowserLayout::Grid => {
                 // Slots past the grid continue in rows under it.
                 let w = self.width.max(1);
-                let h = self
-                    .height
-                    .max(1)
-                    .max((self.slots.len() - self.chances.len()).div_ceil(w));
-                let at = (0..w * h)
-                    .map(|i| ((i % w) as f32 * SLOT, (i / w) as f32 * SLOT))
-                    .collect();
-                ((w as f32 * SLOT, h as f32 * SLOT), at)
+                let h = self.height.max(1).max(inputs.div_ceil(w));
+                ((w as f32 * SLOT, h as f32 * SLOT), w, h)
             }
             // The input over the flame.
-            BrowserLayout::Cooking => ((SLOT, 2.0 * SLOT), vec![(0.0, 0.0)]),
-            BrowserLayout::Single => ((SLOT, SLOT), row(1)),
-            BrowserLayout::Smithing => ((3.0 * SLOT, SLOT), row(3)),
-            BrowserLayout::Brewing => ((2.0 * SLOT, SLOT), row(2)),
+            BrowserLayout::Cooking => ((SLOT, 2.0 * SLOT), 1, 1),
+            BrowserLayout::Single => ((SLOT, SLOT), 1, 1),
+            BrowserLayout::Smithing => ((3.0 * SLOT, SLOT), 3, 1),
+            BrowserLayout::Brewing => ((2.0 * SLOT, SLOT), 2, 1),
         }
     }
-    /// The height of its slots, arrow and button, `room` wide; a chance is
-    /// written under its result, so the results' row has room for it.
-    fn block(&self, room: f32) -> f32 {
-        let h = self.inputs().0.1;
-        let (_, _, action) = self.places(room);
-        let lines = self.result_step(room).1;
-        let h = h.max(((h - SLOT) / 2.0).floor() + SLOT + lines * CHANCE_TEXT);
-        match self.action {
-            Some(_) => h.max(action.1 + 12.0),
-            None => h,
-        }
-    }
+
     /// The step between results and the lines of chances under them, `room`
     /// wide: with a chance they step wide enough for its text when that fits,
     /// else slot to slot with every other chance a line lower, so two never
@@ -220,116 +556,103 @@ impl Shown {
         if !self.chances.iter().any(Option::is_some) {
             return (SLOT, 0.0);
         }
-        let first = self.inputs().0.0 + 32.0;
+        let first = self.input_block_size().0.0 + 32.0;
         if first + n.saturating_sub(1) as f32 * CHANCE_STEP + SLOT <= room {
             (CHANCE_STEP, 1.0)
         } else {
             (SLOT, if n > 1 { 2.0 } else { 1.0 })
         }
     }
-    /// The fluid wells' places from the recipe's corner, `room` wide: the
-    /// inputs' rows under the slots, then the outputs' rows; and the height they take.
-    fn fluid_places(&self, room: f32) -> (Vec<(f32, f32)>, Vec<(f32, f32)>, f32) {
-        let per_row = ((room / FLUID_WELL).floor() as usize).max(1);
-        let mut top = self.block(room) + 2.0;
-        let mut rows = |n: usize| {
-            let at: Vec<(f32, f32)> = (0..n)
-                .map(|i| {
-                    (
-                        (i % per_row) as f32 * FLUID_WELL,
-                        top + (i / per_row) as f32 * (SLOT + FLUID_TEXT),
-                    )
-                })
-                .collect();
-            top += n.div_ceil(per_row) as f32 * (SLOT + FLUID_TEXT);
-            at
-        };
-        let inputs = rows(self.fluid_inputs.len());
-        let outputs = rows(self.fluid_outputs.len());
-        let used = if inputs.is_empty() && outputs.is_empty() {
-            0.0
+
+    fn slot_layout(&self, room: f32) -> SlotLayout {
+        let ((w, h), grid_w, grid_h) = self.input_block_size();
+        let input_count = self.slots.len() - self.chances.len();
+        let result_count = self.chances.len();
+        // A narrow panel may not fit even one result beside the inputs. In
+        // that case start the arrow and results on a new line below them.
+        let below = w + 32.0 + SLOT > room;
+        let (first_result, arrow) = if room < 32.0 + SLOT {
+            ((room - SLOT, h + 20.0), (0.0, h + 2.0))
+        } else if below {
+            ((32.0, h + 2.0), (4.0, h + 3.0))
         } else {
-            top - self.block(room)
+            let y = ((h - SLOT) / 2.0).floor();
+            ((w + 32.0, y), (w + 4.0, y + 1.0))
         };
-        (inputs, outputs, used)
-    }
-    fn height(&self, room: f32) -> f32 {
-        let note = if self.note.is_empty() { 0.0 } else { 11.0 };
-        self.block(room) + self.fluid_places(room).2 + note + GAP
-    }
-    /// Every slot's place from the recipe's corner (the results last, in a
-    /// row), the arrow's and the action button's: beside the last result, or
-    /// under it when the panel is `room` wide and that doesn't fit.
-    fn places(&self, room: f32) -> (Vec<(f32, f32)>, (f32, f32), (f32, f32)) {
-        let ((w, h), mut at) = self.inputs();
-        // The mod's slots beyond the layout's are not shown.
-        let inputs = self.slots.len() - self.chances.len();
-        at.truncate(inputs);
-        let arrow = (w + 4.0, ((h - 16.0) / 2.0).floor());
-        let first = (w + 32.0, ((h - SLOT) / 2.0).floor());
-        let (step, lines) = self.result_step(room);
-        let result = (
-            first.0 + self.chances.len().saturating_sub(1) as f32 * step,
-            first.1,
+        let (result_step, chance_lines) = self.result_step(room);
+        let result_columns = 1 + ((room - first_result.0 - SLOT) / result_step).floor() as usize;
+        let last = result_count.saturating_sub(1);
+        let last_result = (
+            first_result.0 + (last % result_columns) as f32 * result_step,
+            first_result.1 + (last / result_columns) as f32 * (SLOT + chance_lines * CHANCE_TEXT),
         );
-        let action = if result.0 + SLOT + 16.0 <= room {
-            (result.0 + SLOT + 4.0, ((h - 12.0) / 2.0).floor())
+        let action = if result_count <= result_columns && last_result.0 + SLOT + 16.0 <= room {
+            (last_result.0 + SLOT + 4.0, first_result.1 + 3.0)
         } else {
             // Under the result, past the lines its chance is written on.
-            (result.0 + 3.0, result.1 + SLOT + lines * CHANCE_TEXT + 2.0)
+            (
+                last_result.0 + 3.0,
+                last_result.1 + SLOT + chance_lines * CHANCE_TEXT + 2.0,
+            )
         };
-        while at.len() < inputs {
-            at.push((f32::NAN, f32::NAN));
+        let block_h = h.max(last_result.1 + SLOT + chance_lines * CHANCE_TEXT);
+        let block_height = match self.action {
+            Some(_) => block_h.max(action.1 + 12.0),
+            None => block_h,
+        };
+        SlotLayout {
+            layout: self.layout,
+            grid_w,
+            grid_h,
+            input_count,
+            result_count,
+            arrow,
+            first_result,
+            result_step,
+            result_columns,
+            chance_lines,
+            action,
+            block_height,
         }
-        at.extend((0..self.chances.len()).map(|j| (first.0 + j as f32 * step, first.1)));
-        (at, arrow, action)
     }
-}
 
-/// A fluid well as it is drawn: its look and its texts, made once when the
-/// page is set.
-#[derive(Clone, Debug)]
-struct Well {
-    /// The fluid the well shows, for its tooltip.
-    stack: mod_api::FluidStack,
-    /// The fluid's atlas sprite; none draws a flat square of the tint.
-    sprite: Option<String>,
-    tint: u32,
-    /// "250 mB", under the well.
-    amount: String,
-    /// The fluid's name and amount, for the widget list.
-    label: String,
-}
-
-impl Well {
-    fn new(fluid: &mod_api::FluidStack) -> Self {
-        let id = mod_api::__private::fluid_identity_name(fluid.fluid);
-        let look = horizon_client::mod_content::fluid_look(&id);
-        let tint = fluid_tint(&id, look.as_ref().and_then(|l| l.tint));
-        let amount = format!("{} mB", fluid.amount);
-        let name = if fluid.key().is_some() {
-            horizon_client::fluid_tooltip::fluid_name(&id)
+    fn well_layout(&self, room: f32) -> WellLayout {
+        let block = self.slot_layout(room).block_height;
+        let per_row = ((room / FLUID_WELL).floor() as usize).max(1);
+        let inputs_top = block + 2.0;
+        let total_inputs = self.fluid_inputs.len() + self.extra_inputs.len();
+        let total_outputs = self.fluid_outputs.len() + self.extra_outputs.len();
+        let outputs_top = inputs_top + total_inputs.div_ceil(per_row) as f32 * (SLOT + FLUID_TEXT);
+        let end = outputs_top + total_outputs.div_ceil(per_row) as f32 * (SLOT + FLUID_TEXT);
+        let used_height = if total_inputs == 0 && total_outputs == 0 {
+            0.0
         } else {
-            horizon_client::lang::get("horizon.fluid.unknown")
+            end - block
         };
-        Self {
-            stack: fluid.clone(),
-            sprite: look.and_then(|l| l.sprite),
-            tint,
-            label: format!("{name} {amount}"),
-            amount,
+        WellLayout {
+            per_row,
+            inputs_top,
+            outputs_top,
+            fluid_inputs_len: self.fluid_inputs.len(),
+            fluid_outputs_len: self.fluid_outputs.len(),
+            used_height,
         }
+    }
+
+    fn height(&self, room: f32) -> f32 {
+        let note = if self.note.is_empty() { 0.0 } else { 11.0 };
+        self.slot_layout(room).block_height + self.well_layout(room).used_height + note + GAP
     }
 }
 
-/// A fluid's colour: its look's tint, else vanilla water's and lava's, else grey.
-pub(super) fn fluid_tint(fluid: &str, look: Option<u32>) -> u32 {
-    look.unwrap_or(match fluid {
-        "minecraft:water" => 0xFF3F76E4,
-        "minecraft:lava" => 0xFFFF6A00,
-        _ => 0xFF9A9A9A,
-    })
-}
+#[path = "native_panel_recipes/wells.rs"]
+mod wells;
+pub(in crate::game) use wells::fluid_tint;
+use wells::{ExtraWell, ExtraWellIcon, Well};
+
+#[cfg(test)]
+#[path = "native_panel_recipes/tests.rs"]
+mod tests;
 
 /// A chance as the panel writes it: a whole percent as "25%", else "12.5%".
 fn chance_text(chance: f32) -> String {
@@ -360,50 +683,10 @@ fn recipes_top(pages: &Pages, layout: &Layout) -> f32 {
 }
 
 impl Game<'_> {
-    /// The first recipe of each page, filling the panel from the tabs to
-    /// the search box.
-    fn recipe_pages(pages: &Pages, layout: &Layout) -> Vec<usize> {
-        let room = layout.search[1] - 4.0 - recipes_top(pages, layout);
-        let mut starts = vec![0];
-        let mut used = 0.0;
-        for (i, r) in pages.recipes.iter().enumerate() {
-            let h = r.height(layout.width());
-            if used > 0.0 && used + h > room {
-                starts.push(i);
-                used = 0.0;
-            }
-            used += h;
-        }
-        starts
-    }
-    /// The recipes on the open page, each with its corner.
-    fn recipes_shown(&self, layout: &Layout) -> Vec<(usize, (f32, f32))> {
-        let Some(pages) = &self.panel.recipes else {
-            return Vec::new();
-        };
-        let starts = Self::recipe_pages(pages, layout);
-        let page = pages.page.min(starts.len() - 1);
-        let end = starts.get(page + 1).copied().unwrap_or(pages.recipes.len());
-        let mut y = recipes_top(pages, layout);
-        (starts[page]..end)
-            .map(|i| {
-                let at = (layout.grid.0, y);
-                y += pages.recipes[i].height(layout.width());
-                (i, at)
-            })
-            .collect()
-    }
     fn back_button(&self, layout: &Layout) -> ([f32; 4], String) {
         let label = self.translate_with_fallback("gui.back", "Back");
         let w = HudBatch::text_width(&self.gui.atlas, &label) + 8.0;
         ([layout.grid.0, layout.grid.1, w, 14.0], label)
-    }
-    /// What a slot of a shown recipe holds now: its stacks cycle once a second.
-    fn recipe_slot_now(&self, recipe: usize, slot: usize) -> Option<&(BrowserStack, ItemStack)> {
-        let pages = self.panel.recipes.as_ref()?;
-        let stacks = pages.recipes.get(recipe)?.slots.get(slot)?;
-        let n = pages.since.elapsed().as_secs() as usize;
-        stacks.get(n % stacks.len().max(1))
     }
     /// The tab under the pointer: its index and icon.
     pub(super) fn recipe_tab_hovered(
@@ -420,39 +703,30 @@ impl Game<'_> {
             Some((i, sent.clone(), stack.clone()?))
         })
     }
-    /// The fluid in the well under the pointer.
-    pub(super) fn recipe_fluid_hovered(&self, layout: &Layout) -> Option<mod_api::FluidStack> {
-        let pages = self.panel.recipes.as_ref()?;
-        self.recipes_shown(layout)
-            .into_iter()
-            .find_map(|(i, (x, y))| {
-                let r = pages.recipes.get(i)?;
-                let (wells_in, wells_out, _) = r.fluid_places(layout.width());
-                [(wells_in, &r.fluid_inputs), (wells_out, &r.fluid_outputs)]
-                    .into_iter()
-                    .flat_map(|(places, wells)| places.into_iter().zip(wells))
-                    .find(|&((sx, sy), _)| inside(self.cursor, [x + sx, y + sy, SLOT, SLOT]))
-                    .map(|(_, well)| well.stack.clone())
-            })
-    }
-    /// The recipe slot under the pointer: recipe, slot, and its stack now.
-    pub(super) fn recipe_slot_hovered(
+    /// The item stack under the pointer on the recipe panel (slot or resolved
+    /// `WellIcon::Item` extra well), for `PanelEvent::Key`.
+    pub(super) fn recipe_pointed_stack(
         &self,
         layout: &Layout,
-    ) -> Option<(usize, usize, BrowserStack, ItemStack)> {
+    ) -> Option<(BrowserStack, ItemStack)> {
         let pages = self.panel.recipes.as_ref()?;
-        self.recipes_shown(layout)
-            .into_iter()
-            .find_map(|(i, (x, y))| {
-                let (at, _, _) = pages.recipes[i].places(layout.width());
-                at.iter().enumerate().find_map(|(k, &(sx, sy))| {
-                    if !inside(self.cursor, [x + sx, y + sy, SLOT, SLOT]) {
-                        return None;
-                    }
-                    let (mod_stack, stack) = self.recipe_slot_now(i, k)?.clone();
-                    Some((i, k, mod_stack, stack))
-                })
-            })
+        match pages.hover_at(layout, self.cursor)? {
+            RecipeHover::Slot { sent, stack, .. } => Some((sent, stack)),
+            RecipeHover::ExtraWell { well, .. } => well.pointed_stack(),
+            RecipeHover::FluidWell { .. } => None,
+        }
+    }
+    /// The tooltip for whatever the pointer is hovering on the recipe panel.
+    pub(super) fn recipe_panel_tooltip(&self, layout: &Layout) -> Option<BrowserTooltip> {
+        if let Some((_, _, stack)) = self.recipe_tab_hovered(layout) {
+            return Some(BrowserTooltip::Stack(stack));
+        }
+        let pages = self.panel.recipes.as_ref()?;
+        match pages.hover_at(layout, self.cursor)? {
+            RecipeHover::Slot { stack, .. } => Some(BrowserTooltip::Stack(stack)),
+            RecipeHover::FluidWell { fluid } => Some(BrowserTooltip::Fluid(fluid)),
+            RecipeHover::ExtraWell { well, .. } => well.tooltip_value(),
+        }
     }
 
     /// Draws the title row, the page's recipes and the page arrows.
@@ -461,9 +735,27 @@ impl Game<'_> {
             return;
         };
         let cursor = self.cursor;
-        let starts = Self::recipe_pages(pages, layout);
-        let page = pages.page.min(starts.len() - 1);
-        let (title, pages_n) = (pages.title.clone(), starts.len());
+        let (title, pages_n, page, slice, view_top, view_bottom, shown_recipes) = {
+            let cached = pages.cached(layout);
+            let pages_n = cached.slices.len();
+            let page = pages.page.min(pages_n - 1);
+            let slice = cached.slices[page];
+            let mut y = cached.top - slice.offset;
+            let mut shown = Vec::with_capacity(slice.end.saturating_sub(slice.start));
+            for i in slice.start..slice.end {
+                shown.push((i, (layout.grid.0, y)));
+                y += cached.heights[i];
+            }
+            (
+                pages.title.clone(),
+                pages_n,
+                page,
+                slice,
+                cached.top,
+                cached.bottom,
+                shown,
+            )
+        };
         let (back, label) = self.back_button(layout);
         let atlas = &self.gui.atlas;
         let hover = inside(cursor, back);
@@ -537,19 +829,28 @@ impl Game<'_> {
             let x = (layout.grid.0 + (layout.width() - w) / 2.0).floor();
             batch.text(atlas, &text, x, layout.arrows_y + 5.0, u32::MAX, true);
         }
-        for (i, (x, y)) in self.recipes_shown(layout) {
+        let cursor_in_viewport = cursor.0 >= layout.grid.0
+            && cursor.0 < layout.grid.0 + layout.width()
+            && cursor.1 >= view_top
+            && cursor.1 < view_bottom;
+        let clip_start = batch.vertices.len();
+        let widget_mark = horizon_client::widgets::frame_mark();
+        let _ = slice;
+        for (i, (x, y)) in shown_recipes {
             let Some(r) = self.panel.recipes.as_ref().map(|p| &p.recipes[i]) else {
                 break;
             };
-            let (at, arrow, action) = r.places(layout.width());
-            let h = r.block(layout.width());
+            let slots = r.slot_layout(layout.width());
+            let wells = r.well_layout(layout.width());
+            let h = slots.block_height;
             let (cooking, button) = (r.layout == BrowserLayout::Cooking, r.action);
-            let inputs = r.slots.len() - r.chances.len();
-            let staggered = r.result_step(layout.width()).1 > 1.0;
-            let (wells_in, wells_out, wells_h) = r.fluid_places(layout.width());
+            let inputs = slots.input_count;
+            let staggered = slots.chance_lines > 1.0;
             let atlas = &self.gui.atlas;
-            for &(sx, sy) in at.iter().filter(|p| p.0.is_finite()) {
-                batch.sprite(atlas, "gui/sprites/container/slot", x + sx, y + sy);
+            for k in 0..r.slots.len() {
+                if let Some((sx, sy)) = slots.slot_pos(k) {
+                    batch.sprite(atlas, "gui/sprites/container/slot", x + sx, y + sy);
+                }
             }
             if cooking {
                 batch.sprite(
@@ -562,14 +863,14 @@ impl Game<'_> {
             batch.sprite(
                 atlas,
                 "gui/sprites/container/furnace/burn_progress",
-                x + arrow.0,
-                y + arrow.1,
+                x + slots.arrow.0,
+                y + slots.arrow.1,
             );
             if self.screen != super::Screen::Creative
                 && let Some(enabled) = button
             {
-                let rect = [x + action.0, y + action.1, 12.0, 12.0];
-                let sprite = match (enabled, inside(cursor, rect)) {
+                let rect = [x + slots.action.0, y + slots.action.1, 12.0, 12.0];
+                let sprite = match (enabled, cursor_in_viewport && inside(cursor, rect)) {
                     (false, _) => "gui/sprites/widget/button_disabled",
                     (true, true) => "gui/sprites/widget/button_highlighted",
                     (true, false) => "gui/sprites/widget/button",
@@ -597,13 +898,21 @@ impl Game<'_> {
                     atlas,
                     &r.note,
                     x,
-                    y + h + wells_h + 2.0,
+                    y + h + wells.used_height + 2.0,
                     rgba(224, 224, 224, 255),
                     true,
                 );
             }
-            for (k, &(sx, sy)) in at.iter().enumerate().filter(|(_, p)| p.0.is_finite()) {
-                let Some((_, stack)) = self.recipe_slot_now(i, k).cloned() else {
+            for k in 0..r.slots.len() {
+                let Some((sx, sy)) = slots.slot_pos(k) else {
+                    continue;
+                };
+                let Some((_, stack)) = self
+                    .panel
+                    .recipes
+                    .as_ref()
+                    .and_then(|p| p.slot_now(i, k).cloned())
+                else {
                     continue;
                 };
                 self.draw_item(batch, &stack, x + sx + 1.0, y + sy + 1.0);
@@ -617,12 +926,12 @@ impl Game<'_> {
                         0.0
                     };
                     let at = (
-                        x + sx + ((SLOT - w) / 2.0).floor(),
+                        x + (sx + ((SLOT - w) / 2.0).floor()).min(layout.width() - w),
                         y + sy + SLOT + 1.0 + line,
                     );
                     batch.text(atlas, text, at.0, at.1, rgba(255, 255, 85, 255), true);
                 }
-                if inside(cursor, [x + sx, y + sy, SLOT, SLOT]) {
+                if cursor_in_viewport && inside(cursor, [x + sx, y + sy, SLOT, SLOT]) {
                     batch.fill(
                         &self.gui.atlas,
                         x + sx + 1.0,
@@ -640,12 +949,78 @@ impl Game<'_> {
                     horizon_client::widgets::Kind::Button,
                 );
             }
-            for (places, wells) in [(wells_in, &r.fluid_inputs), (wells_out, &r.fluid_outputs)] {
-                for (&(sx, sy), well) in places.iter().zip(wells) {
+            let fluid_inputs_n = r.fluid_inputs.len();
+            let extra_inputs_n = r.extra_inputs.len();
+            let fluid_outputs_n = r.fluid_outputs.len();
+            let extra_outputs_n = r.extra_outputs.len();
+            let slots_n = r.slots.len();
+            for j in 0..fluid_inputs_n {
+                let (sx, sy) = wells.fluid_input_pos(j);
+                if let Some(well) = self
+                    .panel
+                    .recipes
+                    .as_ref()
+                    .and_then(|p| p.recipes[i].fluid_inputs.get(j))
+                {
                     self.draw_fluid_well(batch, well, x + sx, y + sy);
                 }
             }
+            for j in 0..extra_inputs_n {
+                let (sx, sy) = wells.extra_input_pos(j);
+                let Some(well) = self
+                    .panel
+                    .recipes
+                    .as_ref()
+                    .and_then(|p| p.recipes[i].extra_inputs.get(j).cloned())
+                else {
+                    continue;
+                };
+                self.draw_extra_well(
+                    batch,
+                    &well,
+                    (x + sx, y + sy),
+                    (i, slots_n + j),
+                    cursor_in_viewport.then_some(cursor),
+                );
+            }
+            for j in 0..fluid_outputs_n {
+                let (sx, sy) = wells.fluid_output_pos(j);
+                if let Some(well) = self
+                    .panel
+                    .recipes
+                    .as_ref()
+                    .and_then(|p| p.recipes[i].fluid_outputs.get(j))
+                {
+                    self.draw_fluid_well(batch, well, x + sx, y + sy);
+                }
+            }
+            for j in 0..extra_outputs_n {
+                let (sx, sy) = wells.extra_output_pos(j);
+                let Some(well) = self
+                    .panel
+                    .recipes
+                    .as_ref()
+                    .and_then(|p| p.recipes[i].extra_outputs.get(j).cloned())
+                else {
+                    continue;
+                };
+                self.draw_extra_well(
+                    batch,
+                    &well,
+                    (x + sx, y + sy),
+                    (i, slots_n + extra_inputs_n + j),
+                    cursor_in_viewport.then_some(cursor),
+                );
+            }
         }
+        batch.clip_since(
+            clip_start,
+            layout.grid.0,
+            view_top,
+            layout.grid.0 + layout.width(),
+            view_bottom,
+        );
+        horizon_client::widgets::clip_frame(widget_mark, view_top, view_bottom);
         if let Some((key, fallback)) = self.panel.transfer_warning {
             let warning = horizon_client::lang::get_or(key, fallback);
             let lines = [(
@@ -664,31 +1039,37 @@ impl Game<'_> {
         }
     }
 
+    fn draw_sprite_or_tint(
+        &self,
+        batch: &mut HudBatch,
+        sprite: Option<&str>,
+        tint: u32,
+        dst: [f32; 4],
+    ) {
+        let atlas = &self.gui.atlas;
+        let found = sprite.and_then(|s| self.gui_sprite_pixels(s).map(|size| (s, size)));
+        match found {
+            Some((name, size)) => {
+                self.native_sprite(batch, name, [0.0, 0.0, size[0], size[1]], dst, Some(tint));
+            }
+            None => {
+                let [a, r, g, b] = tint.to_be_bytes();
+                batch.fill(atlas, dst[0], dst[1], dst[2], dst[3], rgba(r, g, b, a));
+            }
+        }
+    }
+
     /// A fluid's well, no clicks: its slot, the sprite or colour in it and
     /// its amount under it.
     fn draw_fluid_well(&self, batch: &mut HudBatch, well: &Well, x: f32, y: f32) {
         let atlas = &self.gui.atlas;
         batch.sprite(atlas, "gui/sprites/container/slot", x, y);
-        let dst = [x + 1.0, y + 1.0, 16.0, 16.0];
-        let sprite = well
-            .sprite
-            .as_deref()
-            .and_then(|s| self.gui_sprite_pixels(s).map(|size| (s, size)));
-        match sprite {
-            Some((name, size)) => {
-                self.native_sprite(
-                    batch,
-                    name,
-                    [0.0, 0.0, size[0], size[1]],
-                    dst,
-                    Some(well.tint),
-                );
-            }
-            None => {
-                let [a, r, g, b] = well.tint.to_be_bytes();
-                batch.fill(atlas, dst[0], dst[1], dst[2], dst[3], rgba(r, g, b, a));
-            }
-        }
+        self.draw_sprite_or_tint(
+            batch,
+            well.sprite.as_deref(),
+            well.tint,
+            [x + 1.0, y + 1.0, 16.0, 16.0],
+        );
         batch.text(
             atlas,
             &well.amount,
@@ -701,6 +1082,64 @@ impl Game<'_> {
             &well.label,
             [x, y, FLUID_WELL, SLOT + FLUID_TEXT],
             false,
+            horizon_client::widgets::Kind::Button,
+        );
+    }
+
+    /// A generic extra well: its slot, icon (item, fluid, or sprite/tint),
+    /// compact amount text under it, hover highlight, and clickable widget.
+    fn draw_extra_well(
+        &mut self,
+        batch: &mut HudBatch,
+        well: &ExtraWell,
+        (x, y): (f32, f32),
+        (recipe, slot_index): (usize, usize),
+        cursor: Option<(f32, f32)>,
+    ) {
+        batch.sprite(&self.gui.atlas, "gui/sprites/container/slot", x, y);
+        let dst = [x + 1.0, y + 1.0, 16.0, 16.0];
+        match &well.icon {
+            ExtraWellIcon::Item(Some((_, stack))) => {
+                self.draw_item(batch, stack, dst[0], dst[1]);
+            }
+            ExtraWellIcon::Item(None) => {}
+            ExtraWellIcon::Fluid { sprite, tint, .. } => {
+                self.draw_sprite_or_tint(batch, sprite.as_deref(), *tint, dst);
+            }
+            ExtraWellIcon::Sprite { name, tint } => {
+                self.draw_sprite_or_tint(batch, Some(name.as_str()), *tint, dst);
+            }
+        }
+        if !well.amount.is_empty() {
+            batch.text(
+                &self.gui.atlas,
+                &well.amount,
+                x,
+                y + SLOT + 1.0,
+                rgba(224, 224, 224, 255),
+                true,
+            );
+        }
+        let clickable = well.clickable();
+        if clickable && cursor.is_some_and(|c| inside(c, [x, y, SLOT, SLOT])) {
+            batch.fill(
+                &self.gui.atlas,
+                dst[0],
+                dst[1],
+                dst[2],
+                dst[3],
+                rgba(255, 255, 255, 128),
+            );
+        }
+        let label = if well.label.is_empty() {
+            format!("{recipe}:{slot_index}")
+        } else {
+            format!("{} {recipe}:{slot_index}", well.label)
+        };
+        horizon_client::widgets::record_as(
+            &label,
+            dst,
+            clickable,
             horizon_client::widgets::Kind::Button,
         );
     }
@@ -759,23 +1198,28 @@ impl Game<'_> {
             return false;
         };
         let cursor = self.cursor;
-        let starts = Self::recipe_pages(pages, layout);
-        let page = pages.page.min(starts.len() - 1);
-        let [back_arrow, forward] = layout.arrows();
-        let turn = if page > 0 && inside(cursor, [back_arrow.0, back_arrow.1, 12.0, 17.0]) {
-            Some(page - 1)
-        } else if page + 1 < starts.len() && inside(cursor, [forward.0, forward.1, 12.0, 17.0]) {
-            Some(page + 1)
-        } else {
-            None
+        let (pages_n, page, turn_target) = {
+            let cached = pages.cached(layout);
+            let pages_n = cached.slices.len();
+            let page = pages.page.min(pages_n - 1);
+            let [back_arrow, forward] = layout.arrows();
+            let turn = if page > 0 && inside(cursor, [back_arrow.0, back_arrow.1, 12.0, 17.0]) {
+                Some((page - 1, cached.slices[page - 1].start as u32))
+            } else if page + 1 < pages_n && inside(cursor, [forward.0, forward.1, 12.0, 17.0]) {
+                Some((page + 1, cached.slices[page + 1].start as u32))
+            } else {
+                None
+            };
+            (pages_n, page, turn)
         };
-        if let Some(to) = turn {
+        let _ = (pages_n, page);
+        if let Some((to, first_recipe)) = turn_target {
             if let Some(p) = self.panel.recipes.as_mut() {
                 p.page = to;
             }
             self.audio
                 .play("minecraft:ui.button.click", None, 0.25, 1.0);
-            self.panel_event(owner, BrowserEvent::Page(starts[to] as u32));
+            self.panel_event(owner, BrowserEvent::Page(first_recipe));
             return true;
         }
         if let Some((tab, _, _)) = self.recipe_tab_hovered(layout) {
@@ -790,25 +1234,61 @@ impl Game<'_> {
             self.panel_event(owner, BrowserEvent::Back);
             return true;
         }
-        if let Some((recipe, slot, stack, _)) = self.recipe_slot_hovered(layout) {
-            let event = BrowserEvent::SlotClicked {
-                recipe: recipe as u32,
-                slot: slot as u32,
-                stack,
-                right,
-            };
+        let slot_click =
+            self.panel
+                .recipes
+                .as_ref()
+                .and_then(|pages| match pages.hover_at(layout, cursor)? {
+                    RecipeHover::Slot {
+                        recipe, slot, sent, ..
+                    } => Some(BrowserEvent::SlotClicked {
+                        recipe: recipe as u32,
+                        slot: slot as u32,
+                        stack: Some(sent),
+                        right,
+                    }),
+                    RecipeHover::ExtraWell { recipe, slot, well } if well.clickable() => {
+                        Some(BrowserEvent::SlotClicked {
+                            recipe: recipe as u32,
+                            slot: slot as u32,
+                            stack: well.click_stack(),
+                            right,
+                        })
+                    }
+                    RecipeHover::FluidWell { .. } | RecipeHover::ExtraWell { .. } => None,
+                });
+        if let Some(event) = slot_click {
             self.panel_event(owner, event);
             return true;
         }
-        let action = self.recipes_shown(layout).into_iter().find(|&(i, (x, y))| {
-            let r = &pages.recipes[i];
-            let (_, _, (ax, ay)) = r.places(layout.width());
-            self.screen != super::Screen::Creative
-                && r.action.is_some()
-                && inside(cursor, [x + ax, y + ay, 12.0, 12.0])
+        let action = self.panel.recipes.as_ref().and_then(|pages| {
+            let cached = pages.cached(layout);
+            if cursor.0 < layout.grid.0
+                || cursor.0 >= layout.grid.0 + layout.width()
+                || cursor.1 < cached.top
+                || cursor.1 >= cached.bottom
+            {
+                return None;
+            }
+            let page = pages.page.min(cached.slices.len() - 1);
+            let slice = cached.slices[page];
+            let x = layout.grid.0;
+            let mut y = cached.top - slice.offset;
+            for i in slice.start..slice.end {
+                let r = &pages.recipes[i];
+                let slots = r.slot_layout(layout.width());
+                if self.screen != super::Screen::Creative
+                    && r.action.is_some()
+                    && inside(cursor, [x + slots.action.0, y + slots.action.1, 12.0, 12.0])
+                {
+                    return Some((i, r.action));
+                }
+                y += cached.heights[i];
+            }
+            None
         });
-        if let Some((i, _)) = action {
-            if pages.recipes[i].action == Some(true) {
+        if let Some((i, enabled)) = action {
+            if enabled == Some(true) {
                 self.audio
                     .play("minecraft:ui.button.click", None, 0.25, 1.0);
                 self.panel_event(owner, BrowserEvent::Action(i as u32));
@@ -816,203 +1296,5 @@ impl Game<'_> {
             return true;
         }
         false
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Water and lava keep vanilla's colours, a look's tint wins, anything else is grey.
-    #[test]
-    fn a_fluid_has_a_colour() {
-        assert_eq!(fluid_tint("minecraft:water", None), 0xFF3F76E4);
-        assert_eq!(fluid_tint("minecraft:water", Some(0xFF112233)), 0xFF112233);
-        assert_eq!(fluid_tint("mymod:oil", None), 0xFF9A9A9A);
-    }
-
-    /// The results sit in a row after the arrow, numbered after the inputs.
-    #[test]
-    fn results_form_a_row_after_the_inputs() {
-        let shown = Shown {
-            layout: BrowserLayout::Single,
-            width: 1,
-            height: 1,
-            slots: vec![Vec::new(); 4],
-            chances: vec![None, Some("25%".into()), None],
-            fluid_inputs: Vec::new(),
-            fluid_outputs: Vec::new(),
-            note: String::new(),
-            action: None,
-        };
-        let (at, _, action) = shown.places(200.0);
-        assert_eq!(at.len(), 4);
-        assert_eq!(at[0], (0.0, 0.0));
-        // One has a chance, so they step wide enough for its text.
-        assert_eq!(
-            (at[2].0 - at[1].0, at[3].0 - at[2].0),
-            (CHANCE_STEP, CHANCE_STEP)
-        );
-        assert_eq!(at[1].1, at[3].1);
-        assert!(action.0 > at[3].0);
-    }
-
-    fn fluid(amount: u32) -> Well {
-        mod_platform::__private::part_tests::game_thread();
-        Well::new(&mod_api::FluidStack::new(
-            mod_api::__private::fluid_key("minecraft:water").unwrap(),
-            amount,
-        ))
-    }
-
-    /// Inputs past the grid continue in rows under it, and the block grows with them.
-    #[test]
-    fn inputs_grow_the_grid_downwards() {
-        let shown = Shown {
-            layout: BrowserLayout::Grid,
-            width: 3,
-            height: 3,
-            slots: vec![Vec::new(); 16],
-            chances: vec![None],
-            fluid_inputs: Vec::new(),
-            fluid_outputs: Vec::new(),
-            note: String::new(),
-            action: None,
-        };
-        let (at, _, _) = shown.places(200.0);
-        assert_eq!(at[9], (0.0, 3.0 * SLOT));
-        assert_eq!(at[14], (2.0 * SLOT, 4.0 * SLOT));
-        assert!(shown.block(200.0) >= 5.0 * SLOT);
-    }
-
-    /// Wells sit under the slots, inputs before outputs, wrapping to the room; a chance
-    /// is written under its slot, which the block has room for.
-    #[test]
-    fn fluid_wells_sit_under_the_slots() {
-        let mut shown = Shown {
-            layout: BrowserLayout::Single,
-            width: 1,
-            height: 1,
-            slots: vec![Vec::new(); 2],
-            chances: vec![Some("10%".into())],
-            fluid_inputs: vec![fluid(1000); 3],
-            fluid_outputs: vec![fluid(250)],
-            note: String::new(),
-            action: None,
-        };
-        let block = shown.block(200.0);
-        assert!(block >= SLOT + CHANCE_TEXT);
-        let (inputs, outputs, used) = shown.fluid_places(200.0);
-        assert_eq!((inputs.len(), outputs.len()), (3, 1));
-        assert!(inputs.iter().all(|p| p.1 >= block));
-        assert!(outputs[0].1 > inputs[0].1);
-        assert_eq!(inputs[1].0 - inputs[0].0, FLUID_WELL);
-        assert_eq!(shown.height(200.0), block + used + GAP);
-        // Too narrow for three: they wrap.
-        let (wrapped, _, _) = shown.fluid_places(2.0 * FLUID_WELL);
-        assert_eq!(wrapped[2], (0.0, wrapped[0].1 + SLOT + FLUID_TEXT));
-        shown.fluid_inputs.clear();
-        shown.fluid_outputs.clear();
-        assert_eq!(shown.fluid_places(200.0).2, 0.0);
-    }
-
-    /// In a panel too narrow for the action beside the results, it goes under
-    /// them, past their chance line; the block has room for it.
-    #[test]
-    fn a_fallback_action_sits_below_the_chance_line() {
-        let shown = Shown {
-            layout: BrowserLayout::Single,
-            width: 1,
-            height: 1,
-            slots: vec![Vec::new(); 2],
-            chances: vec![Some("25%".into())],
-            fluid_inputs: Vec::new(),
-            fluid_outputs: Vec::new(),
-            note: String::new(),
-            action: Some(true),
-        };
-        let (at, _, action) = shown.places(72.0);
-        let result = at[1];
-        // The chance is written from one pixel under the slot, CHANCE_TEXT tall.
-        assert!(
-            action.1 >= result.1 + SLOT + CHANCE_TEXT,
-            "{action:?} under {result:?}"
-        );
-        assert!(shown.block(72.0) >= action.1 + 12.0);
-    }
-
-    #[test]
-    fn an_unresolved_fluid_uses_the_unknown_label() {
-        mod_platform::__private::initialize().unwrap();
-        let handle = mod_api::__private::intern_unresolved_fluid("missing:panel_fluid").unwrap();
-        let well = Well::new(&mod_api::FluidStack {
-            fluid: mod_api::FluidIdentity::Unresolved(handle),
-            amount: 250,
-            components: None,
-        });
-        assert!(well.label.contains("250 mB"));
-        assert!(!well.label.contains("Panel Fluid"));
-    }
-
-    /// A well's texts are made once: its amount and its name, which falls back
-    /// to the prettified path.
-    #[test]
-    fn a_well_names_its_fluid_and_amount() {
-        mod_platform::__private::part_tests::game_thread();
-        let well = Well::new(&mod_api::FluidStack::new(
-            mod_api::__private::fluid_key("test:potion").unwrap(),
-            250,
-        ));
-        assert_eq!(well.amount, "250 mB");
-        assert_eq!(well.label, "Potion 250 mB");
-        assert_eq!(well.tint, 0xFF9A9A9A);
-    }
-
-    /// Too narrow for the wide step, results with chances sit slot to slot and
-    /// write every other chance a line lower; the block and a fallback action
-    /// make room for both lines.
-    #[test]
-    fn narrow_results_stagger_their_chances() {
-        let shown = Shown {
-            layout: BrowserLayout::Single,
-            width: 1,
-            height: 1,
-            slots: vec![Vec::new(); 4],
-            chances: vec![None, Some("25%".into()), Some("12.5%".into())],
-            fluid_inputs: Vec::new(),
-            fluid_outputs: Vec::new(),
-            note: String::new(),
-            action: Some(true),
-        };
-        assert_eq!(shown.result_step(100.0), (SLOT, 2.0));
-        let (at, _, action) = shown.places(100.0);
-        assert_eq!(at[2].0 - at[1].0, SLOT);
-        assert!(action.1 >= at[3].1 + SLOT + 2.0 * CHANCE_TEXT);
-        assert!(shown.block(100.0) >= at[3].1 + SLOT + 2.0 * CHANCE_TEXT);
-        assert_eq!(shown.result_step(200.0), (CHANCE_STEP, 1.0));
-    }
-
-    /// Without a chance the results sit slot to slot, as a crafting result does.
-    #[test]
-    fn results_without_chances_step_by_a_slot() {
-        let shown = Shown {
-            layout: BrowserLayout::Single,
-            width: 1,
-            height: 1,
-            slots: vec![Vec::new(); 3],
-            chances: vec![None, None],
-            fluid_inputs: Vec::new(),
-            fluid_outputs: Vec::new(),
-            note: String::new(),
-            action: None,
-        };
-        let (at, _, _) = shown.places(200.0);
-        assert_eq!(at[2].0 - at[1].0, SLOT);
-    }
-
-    #[test]
-    fn chance_and_fluid_names_read_well() {
-        assert_eq!(chance_text(25.0), "25%");
-        assert_eq!(chance_text(12.5), "12.5%");
     }
 }

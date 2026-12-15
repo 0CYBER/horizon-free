@@ -66,6 +66,7 @@ pub mod particles;
 #[doc(hidden)]
 pub mod player_chat;
 pub(crate) mod posed_parts;
+pub(crate) mod recipe_view;
 pub(crate) mod recording;
 pub(crate) mod recordings;
 pub(crate) mod render_pipeline;

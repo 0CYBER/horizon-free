@@ -37,6 +37,7 @@ pub(super) enum BrowserTooltip {
     Text(String),
     Stack(ItemStack),
     Fluid(mod_api::FluidStack),
+    Lines(Vec<(horizon_client::text::Text, u32)>),
 }
 
 /// Whose panel it is: a native mod's id.
@@ -241,6 +242,21 @@ impl Layout {
             (self.grid.0 + self.width() - 12.0, self.arrows_y),
         ]
     }
+    #[cfg(test)]
+    pub(super) fn for_test(columns: usize, search_y: f32) -> Self {
+        let width = columns as f32 * SLOT;
+        Self {
+            area: [0.0, 0.0, width, search_y + 20.0],
+            grid: (0.0, 20.0),
+            columns,
+            rows: 8,
+            arrows_y: 0.0,
+            search: [0.0, search_y, width, 16.0],
+            settings: None,
+            classic: false,
+            nav: (0.0, width),
+        }
+    }
 }
 
 /// The classic look's parts (`PanelStyle::Classic`, JEI 1.12's
@@ -398,9 +414,17 @@ impl Game<'_> {
             self.panel.stacks = stacks;
             // The same title again (the mod updating its buttons) keeps the page.
             let old = self.panel.recipes.take();
-            self.panel.recipes = shown
-                .as_ref()
-                .map(|shown| super::native_panel_recipes::Pages::new(items, shown, old));
+            let atlas = &self.gui.atlas;
+            let names = &self.pack.names;
+            self.panel.recipes = shown.as_ref().map(|shown| {
+                super::native_panel_recipes::Pages::new(
+                    items,
+                    shown,
+                    old,
+                    |id| names.display_item(id),
+                    |text| atlas.font.width(text),
+                )
+            });
             self.panel.of = Some(of.clone());
         }
         Some(of.0)
@@ -508,8 +532,7 @@ impl Game<'_> {
             if let Some((_, sent, stack)) = self.recipe_tab_hovered(layout) {
                 return Some((sent, stack));
             }
-            let (_, _, sent, stack) = self.recipe_slot_hovered(layout)?;
-            return Some((sent, stack));
+            return self.recipe_pointed_stack(layout);
         }
         let (index, stack) = self.browser_hovered(layout)?;
         let items = &self.panel_shown()?.items;
@@ -754,11 +777,12 @@ impl Game<'_> {
         }
         if self.carried.is_some() {
             None
+        } else if self.panel.recipes.is_some() {
+            self.recipe_panel_tooltip(&layout)
         } else if let Some(stack) = self.browser_pointed_stack(&layout) {
             Some(BrowserTooltip::Stack(stack.1))
         } else {
-            self.recipe_fluid_hovered(&layout)
-                .map(BrowserTooltip::Fluid)
+            None
         }
     }
 
@@ -776,6 +800,9 @@ impl Game<'_> {
             }
             BrowserTooltip::Fluid(fluid) => {
                 self.draw_fluid_tooltip(batch, &fluid, self.cursor.0, self.cursor.1);
+            }
+            BrowserTooltip::Lines(lines) => {
+                self.draw_tooltip_lines(batch, &lines, self.cursor.0, self.cursor.1);
             }
         }
     }
@@ -1062,6 +1089,24 @@ mod tests {
                 .collect(),
             fluid_inputs: vec![fluid("minecraft:water", 1000); 10],
             fluid_outputs: vec![fluid("minecraft:lava", 250)],
+            extra_inputs: vec![
+                mod_api::RecipeWell::new(
+                    mod_api::WellIcon::Sprite {
+                        name: "test:energy".into(),
+                        tint: 0xFF00CCFF,
+                    },
+                    1000,
+                )
+                .with_unit("FE");
+                10
+            ],
+            extra_outputs: vec![mod_api::RecipeWell::new(
+                mod_api::WellIcon::Sprite {
+                    name: "test:gas".into(),
+                    tint: 0xFF88FF44,
+                },
+                50,
+            )],
             note: String::new(),
             action: Some(true),
         }
@@ -1197,6 +1242,7 @@ mod tests {
             [(1, None), (1, Some(100.0)), (1, None), (1, None)]
         );
         assert_eq!((r.fluid_inputs.len(), r.fluid_outputs.len()), (8, 1));
+        assert_eq!((r.extra_inputs.len(), r.extra_outputs.len()), (8, 1));
 
         // Another mod clearing its own (empty) panel leaves this one.
         panel.show_items("other", Vec::new());
