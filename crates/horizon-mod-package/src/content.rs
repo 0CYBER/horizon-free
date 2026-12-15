@@ -165,6 +165,124 @@ pub struct BlockProperties {
     /// block broken by use; unset or `true`, it is drawn. Only the overlay: the break and the
     /// destroy-progress packets are vanilla's.
     pub destroy_overlay: Option<bool>,
+    /// Vanilla's `NoteBlockInstrument` constant name, or the template's when unset.
+    #[serde(default, deserialize_with = "deserialize_note_instrument")]
+    pub instrument: Option<NoteInstrument>,
+    /// Whether lava can ignite this block (`BlockBehaviour.Properties.ignitedByLava`); unset
+    /// inherits the template.
+    pub ignited_by_lava: Option<bool>,
+    /// Whether this block can be replaced by placement and features
+    /// (`BlockBehaviour.Properties.replaceable`); unset inherits the template.
+    pub replaceable: Option<bool>,
+    /// `true`: hide faces against another state of the same block (`same_block`); `false`:
+    /// disable same-block face skipping (`never`); unset inherits the template's render rule.
+    pub skip_same_block_faces: Option<bool>,
+}
+
+/// Vanilla's `NoteBlockInstrument`, by its constant's name.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum NoteInstrument {
+    Harp,
+    Basedrum,
+    Snare,
+    Hat,
+    Bass,
+    Flute,
+    Bell,
+    Guitar,
+    Chime,
+    Xylophone,
+    IronXylophone,
+    CowBell,
+    Didgeridoo,
+    Bit,
+    Banjo,
+    Pling,
+    Trumpet,
+    TrumpetExposed,
+    TrumpetOxidized,
+    TrumpetWeathered,
+    Zombie,
+    Skeleton,
+    Creeper,
+    Dragon,
+    WitherSkeleton,
+    Piglin,
+    CustomHead,
+}
+
+impl NoteInstrument {
+    /// Every vanilla instrument, in `NoteBlockInstrument` declaration order.
+    pub const ALL: [Self; 27] = [
+        Self::Harp,
+        Self::Basedrum,
+        Self::Snare,
+        Self::Hat,
+        Self::Bass,
+        Self::Flute,
+        Self::Bell,
+        Self::Guitar,
+        Self::Chime,
+        Self::Xylophone,
+        Self::IronXylophone,
+        Self::CowBell,
+        Self::Didgeridoo,
+        Self::Bit,
+        Self::Banjo,
+        Self::Pling,
+        Self::Trumpet,
+        Self::TrumpetExposed,
+        Self::TrumpetOxidized,
+        Self::TrumpetWeathered,
+        Self::Zombie,
+        Self::Skeleton,
+        Self::Creeper,
+        Self::Dragon,
+        Self::WitherSkeleton,
+        Self::Piglin,
+        Self::CustomHead,
+    ];
+
+    /// The constant's name, as `block-behaviours.json` writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Harp => "HARP",
+            Self::Basedrum => "BASEDRUM",
+            Self::Snare => "SNARE",
+            Self::Hat => "HAT",
+            Self::Bass => "BASS",
+            Self::Flute => "FLUTE",
+            Self::Bell => "BELL",
+            Self::Guitar => "GUITAR",
+            Self::Chime => "CHIME",
+            Self::Xylophone => "XYLOPHONE",
+            Self::IronXylophone => "IRON_XYLOPHONE",
+            Self::CowBell => "COW_BELL",
+            Self::Didgeridoo => "DIDGERIDOO",
+            Self::Bit => "BIT",
+            Self::Banjo => "BANJO",
+            Self::Pling => "PLING",
+            Self::Trumpet => "TRUMPET",
+            Self::TrumpetExposed => "TRUMPET_EXPOSED",
+            Self::TrumpetOxidized => "TRUMPET_OXIDIZED",
+            Self::TrumpetWeathered => "TRUMPET_WEATHERED",
+            Self::Zombie => "ZOMBIE",
+            Self::Skeleton => "SKELETON",
+            Self::Creeper => "CREEPER",
+            Self::Dragon => "DRAGON",
+            Self::WitherSkeleton => "WITHER_SKELETON",
+            Self::Piglin => "PIGLIN",
+            Self::CustomHead => "CUSTOM_HEAD",
+        }
+    }
+}
+
+fn deserialize_note_instrument<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<NoteInstrument>, D::Error> {
+    Option::<NoteInstrument>::deserialize(deserializer)
+        .map_err(|e| serde::de::Error::custom(format!("instrument: {e}")))
 }
 
 /// Vanilla's `PushReaction`, by its constant's name.
@@ -3354,6 +3472,24 @@ capabilities = ["registries"]
     }
 
     #[test]
+    fn blocks_choose_vanilla_instruments_and_property_flags() {
+        for expected in NoteInstrument::ALL {
+            let name = expected.name();
+            let text = format!(
+                r#"{{"template":"minecraft:stone","properties":{{"instrument":"{name}","ignited_by_lava":true,"replaceable":true,"skip_same_block_faces":true}}}}"#
+            );
+            let files: &[(&str, &[u8])] = &[("data/ruby/horizon/block/tone.json", text.as_bytes())];
+            let content = hmod("instrument", MANIFEST_TEXT, files).unwrap();
+            let props = &content.blocks[0].properties;
+            assert_eq!(props.instrument, Some(expected));
+            assert_eq!(props.instrument.unwrap().name(), name);
+            assert_eq!(props.ignited_by_lava, Some(true));
+            assert_eq!(props.replaceable, Some(true));
+            assert_eq!(props.skip_same_block_faces, Some(true));
+        }
+    }
+
+    #[test]
     fn blocks_pick_the_states_that_tick_randomly() {
         let own = r#""state_properties": {"grown": {"type": "boolean"}}"#;
         let block = |ticks: &str| {
@@ -4328,6 +4464,14 @@ capabilities = ["registries"]
             )],
         );
         assert!(e.contains("push_reaction"), "{e}");
+        let e = refused(
+            "instrument",
+            &[(
+                "data/ruby/horizon/block/a.json",
+                br#"{"template":"minecraft:stone","properties":{"instrument":"KAZOO"}}"#,
+            )],
+        );
+        assert!(e.contains("instrument") && e.contains("KAZOO"), "{e}");
         refused("shape-reversed", &[("data/ruby/horizon/block/a.json", br#"{"template":"minecraft:stone","shapes":{"properties":["axis"],"values":{"x":[[1,0,0,0,1,1]]}}}"#)]);
         refused("shape-malformed", &[("data/ruby/horizon/block/a.json", br#"{"template":"minecraft:stone","shapes":{"properties":["axis"],"values":{"x":[[0,0,0,1,1]]}}}"#)]);
         refused(

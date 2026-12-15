@@ -309,6 +309,23 @@ Unset or `true` preserves the template's ability to occlude, using the declared 
 is skipped: the mining progress, the server's progress and the destroy-progress packets other players see stay
 vanilla's. Unset or `true`, the crack is drawn.
 
+`instrument` sets vanilla's `BlockBehaviour.Properties.instrument` to any uppercase `NoteBlockInstrument` constant
+(`"HARP"`, `"BELL"`, `"ZOMBIE"`, `"CUSTOM_HEAD"`, and so on; `NoteInstrument` in code declarations). Ordinary
+instruments are read from below a note block; head instruments (`"ZOMBIE"` through `"CUSTOM_HEAD"`) are read from
+above. `"CUSTOM_HEAD"` needs a skull above the note block with a configured note block sound. Unset inherits the
+template.
+
+`ignited_by_lava` sets `BlockBehaviour.Properties.ignitedByLava` (`true` or `false`); unset inherits the template.
+The per-position `ignited_by_lava` hook still answers first when a part is attached.
+
+`replaceable` sets `BlockBehaviour.Properties.replaceable` (`true` or `false`) for both gameplay placement and
+worldgen/feature block-property checks; unset inherits the template. The held-own-item placement rule stays unchanged.
+
+`skip_same_block_faces` controls same-block face skipping in the block's render definition: `true` sets the rule to
+`same_block` (hiding faces between states of the same block, as glass does), `false` sets it to `never`, and unset
+inherits the template's rule. Setting the field replaces the template's rule outright (even a leaves or bars
+rule), so leaf and ice graphics modes then follow the declared rule instead of the template class.
+
 `dynamic_light: true` makes a block's light depend on where it is, not only on its state
 (`IBlockExtension.hasDynamicLightEmission`): a lamp that glows only on a powered rail, a crystal brighter deeper
 down. Its parts answer `BlockPart::light_emission` with the light a cell emits, and `light` (or `state_light`) is

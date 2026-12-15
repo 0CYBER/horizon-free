@@ -1,7 +1,7 @@
 //! Load-time content declarations. These are drafts: the game admits a namespace atomically
 //! using the same checks as content JSON files. Registry-dependent validity is not promised
 //! by these records; no engine state is written by constructing or editing them.
-use crate::ArmPose;
+use crate::{ArmPose, NoteInstrument};
 use std::collections::BTreeMap;
 
 /// BlockProperties in a load-time content declaration.
@@ -39,6 +39,18 @@ pub struct BlockProperties {
     /// block broken by use; unset or `true`, it is drawn. Only the overlay: the break and the
     /// destroy-progress packets are vanilla's.
     pub destroy_overlay: Option<bool>,
+    /// Vanilla's `NoteBlockInstrument`, or the template's when unset. Ordinary instruments are
+    /// read from below a note block; head instruments are read from above.
+    pub instrument: Option<NoteInstrument>,
+    /// Whether lava can ignite this block (`BlockBehaviour.Properties.ignitedByLava`); unset
+    /// inherits the template. The per-position `ignited_by_lava` hook still answers first.
+    pub ignited_by_lava: Option<bool>,
+    /// Whether this block can be replaced by placement and worldgen features
+    /// (`BlockBehaviour.Properties.replaceable`); unset inherits the template.
+    pub replaceable: Option<bool>,
+    /// `true`: hide faces against another state of the same block (`same_block`); `false`:
+    /// disable same-block face skipping (`never`); unset inherits the template's render rule.
+    pub skip_same_block_faces: Option<bool>,
 }
 
 /// PushReaction in a load-time content declaration.

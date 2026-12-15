@@ -19,6 +19,39 @@ pub fn push_reaction(
     }
 }
 
+fn note_instrument(value: mod_api::NoteInstrument) -> Result<engine::NoteInstrument, String> {
+    Ok(match value {
+        mod_api::NoteInstrument::Harp => engine::NoteInstrument::Harp,
+        mod_api::NoteInstrument::Basedrum => engine::NoteInstrument::Basedrum,
+        mod_api::NoteInstrument::Snare => engine::NoteInstrument::Snare,
+        mod_api::NoteInstrument::Hat => engine::NoteInstrument::Hat,
+        mod_api::NoteInstrument::Bass => engine::NoteInstrument::Bass,
+        mod_api::NoteInstrument::Flute => engine::NoteInstrument::Flute,
+        mod_api::NoteInstrument::Bell => engine::NoteInstrument::Bell,
+        mod_api::NoteInstrument::Guitar => engine::NoteInstrument::Guitar,
+        mod_api::NoteInstrument::Chime => engine::NoteInstrument::Chime,
+        mod_api::NoteInstrument::Xylophone => engine::NoteInstrument::Xylophone,
+        mod_api::NoteInstrument::IronXylophone => engine::NoteInstrument::IronXylophone,
+        mod_api::NoteInstrument::CowBell => engine::NoteInstrument::CowBell,
+        mod_api::NoteInstrument::Didgeridoo => engine::NoteInstrument::Didgeridoo,
+        mod_api::NoteInstrument::Bit => engine::NoteInstrument::Bit,
+        mod_api::NoteInstrument::Banjo => engine::NoteInstrument::Banjo,
+        mod_api::NoteInstrument::Pling => engine::NoteInstrument::Pling,
+        mod_api::NoteInstrument::Trumpet => engine::NoteInstrument::Trumpet,
+        mod_api::NoteInstrument::TrumpetExposed => engine::NoteInstrument::TrumpetExposed,
+        mod_api::NoteInstrument::TrumpetOxidized => engine::NoteInstrument::TrumpetOxidized,
+        mod_api::NoteInstrument::TrumpetWeathered => engine::NoteInstrument::TrumpetWeathered,
+        mod_api::NoteInstrument::Zombie => engine::NoteInstrument::Zombie,
+        mod_api::NoteInstrument::Skeleton => engine::NoteInstrument::Skeleton,
+        mod_api::NoteInstrument::Creeper => engine::NoteInstrument::Creeper,
+        mod_api::NoteInstrument::Dragon => engine::NoteInstrument::Dragon,
+        mod_api::NoteInstrument::WitherSkeleton => engine::NoteInstrument::WitherSkeleton,
+        mod_api::NoteInstrument::Piglin => engine::NoteInstrument::Piglin,
+        mod_api::NoteInstrument::CustomHead => engine::NoteInstrument::CustomHead,
+        _ => return Err(format!("unknown note instrument: {value:?}")),
+    })
+}
+
 impl TryIntoEngine<()> for mod_api::BlockProperties {
     type Engine = engine::BlockProperties;
     type Error = String;
@@ -52,6 +85,10 @@ impl TryIntoEngine<()> for mod_api::BlockProperties {
                 .map(|value| push_reaction(value).0),
             occludes: self.occludes,
             destroy_overlay: self.destroy_overlay,
+            instrument: self.instrument.map(note_instrument).transpose()?,
+            ignited_by_lava: self.ignited_by_lava,
+            replaceable: self.replaceable,
+            skip_same_block_faces: self.skip_same_block_faces,
         })
     }
 }

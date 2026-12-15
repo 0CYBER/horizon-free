@@ -681,6 +681,172 @@ fn block_compiles_ordinary_bindings_without_changing_components() {
 }
 
 #[test]
+fn plain_block_properties_replace_template_facts_and_face_rule() {
+    let scratch = std::env::temp_dir().join(format!(
+        "horizon-mod-block-props-facts-faces-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(
+        base.join("facts.json"),
+        r#"{"states":[
+            ["minecraft:stone",false,false,"",{"id":"minecraft:stone","properties":{"axis":"x"}}],
+            ["minecraft:stone",false,false,"",{"id":"minecraft:stone","properties":{"axis":"y"}}],
+            ["minecraft:glass",false,false,"",{"id":"minecraft:glass"}]
+        ],"defaults":{"minecraft:stone":0,"minecraft:glass":2}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states":[
+            {"item":"minecraft:stone","ignited_by_lava":false,"replaceable":false},
+            {"item":"minecraft:stone","ignited_by_lava":false,"replaceable":false},
+            {"item":"minecraft:glass","ignited_by_lava":true,"replaceable":true}
+        ]}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("items.json"),
+        r#"{"minecraft:stone":{},"minecraft:glass":{}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        r#"{"minecraft:item":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:glass":{"protocol_id":1}}},
+            "minecraft:block":{"entries":{"minecraft:stone":{"protocol_id":0},"minecraft:glass":{"protocol_id":1}}}}"#,
+    )
+    .unwrap();
+    let mods = vec![folder_mod(
+        &scratch.join("mod0"),
+        &[
+            ("horizon-mod.toml", &manifest("testmod", "")),
+            (
+                "data/testmod/horizon/block/enabled.json",
+                r#"{"template":"minecraft:stone","properties":{
+                    "instrument":"ZOMBIE","ignited_by_lava":true,"replaceable":true,"skip_same_block_faces":true
+                }}"#,
+            ),
+            (
+                "data/testmod/horizon/block/cleared.json",
+                r#"{"template":"minecraft:glass","properties":{
+                    "instrument":"BELL","ignited_by_lava":false,"replaceable":false,"skip_same_block_faces":false
+                }}"#,
+            ),
+            (
+                "data/testmod/horizon/block/inherited.json",
+                r#"{"template":"minecraft:stone"}"#,
+            ),
+        ],
+    )];
+    let plan = Plan::new(&base, &mods).unwrap();
+
+    // Gameplay facts: both true and false override opposite template flags; unset inherits.
+    let mut gameplay: J = serde_json::from_str(
+        r#"{"states":[
+            {"id":0,"item":"minecraft:stone","ignited_by_lava":false,"replaceable":false},
+            {"id":1,"item":"minecraft:stone","ignited_by_lava":false,"replaceable":false},
+            {"id":2,"item":"minecraft:glass","ignited_by_lava":true,"replaceable":true}
+        ]}"#,
+    )
+    .unwrap();
+    plan.json("gameplay-facts.json", &mut gameplay).unwrap();
+    let gameplay = serde_json::to_value(gameplay).unwrap();
+    let states = gameplay["states"].as_array().unwrap();
+    // States 3, 4: cleared (1 state) or enabled (2 states) in BTreeMap/file order: cleared, enabled, inherited.
+    let by_item = |name: &str| {
+        states
+            .iter()
+            .filter(|row| row["item"] == name)
+            .collect::<Vec<_>>()
+    };
+    let enabled_rows = by_item("testmod:enabled");
+    assert_eq!(enabled_rows.len(), 2);
+    for row in &enabled_rows {
+        assert_eq!(row["ignited_by_lava"], true);
+        assert_eq!(row["replaceable"], true);
+    }
+    let cleared_rows = by_item("testmod:cleared");
+    assert_eq!(cleared_rows.len(), 1);
+    assert_eq!(cleared_rows[0]["ignited_by_lava"], false);
+    assert_eq!(cleared_rows[0]["replaceable"], false);
+    let inherited_rows = by_item("testmod:inherited");
+    assert_eq!(inherited_rows.len(), 2);
+    for row in &inherited_rows {
+        assert_eq!(row["ignited_by_lava"], false);
+        assert_eq!(row["replaceable"], false);
+    }
+
+    // Compact behaviour instrument column: head instrument on every copied state.
+    let mut behaviours: J = serde_json::from_str(
+        r#"{"states":[
+            [0,0,0,0,false,0,0,0,"BASEDRUM"],
+            [0,0,0,0,false,0,0,0,"BASEDRUM"],
+            [0,0,0,0,false,0,0,0,"HAT"]
+        ],"blocks":[],"items":{}}"#,
+    )
+    .unwrap();
+    plan.json("block-behaviours.json", &mut behaviours).unwrap();
+    let behaviours = serde_json::to_value(behaviours).unwrap();
+    let b_states = behaviours["states"].as_array().unwrap();
+    for row in &enabled_rows {
+        let id = row["id"].as_u64().unwrap() as usize;
+        assert_eq!(b_states[id][8], "ZOMBIE");
+    }
+    let cleared_id = cleared_rows[0]["id"].as_u64().unwrap() as usize;
+    assert_eq!(b_states[cleared_id][8], "BELL");
+    for row in &inherited_rows {
+        let id = row["id"].as_u64().unwrap() as usize;
+        assert_eq!(b_states[id][8], "BASEDRUM");
+    }
+
+    // Render definitions: true -> "same_block", false -> "never", unset -> template rule.
+    let mut render_defs: J = serde_json::from_str(
+        r#"{
+            "minecraft:stone":{"rule":"never","can_occlude":true,"bars_tag":false,"states":[0,1]},
+            "minecraft:glass":{"rule":"same_block","can_occlude":false,"bars_tag":false,"states":[2]}
+        }"#,
+    )
+    .unwrap();
+    plan.json("render-definitions.json", &mut render_defs)
+        .unwrap();
+    let render_defs = serde_json::to_value(render_defs).unwrap();
+    assert_eq!(render_defs["testmod:enabled"]["rule"], "same_block");
+    assert_eq!(render_defs["testmod:cleared"]["rule"], "never");
+    assert_eq!(render_defs["testmod:inherited"]["rule"], "never");
+
+    // Feature-facing block-properties NBT: flag 4 (bit 2, replaceable) set and cleared cleanly.
+    let mut nbt = Tag::Compound(Compound::from([(
+        JavaString::from("blocks"),
+        Tag::Compound(Compound::from([
+            (JavaString::from("minecraft:stone"), Tag::Byte(16)), // can_occlude=1, replaceable=0
+            (JavaString::from("minecraft:glass"), Tag::Byte(4)),  // can_occlude=0, replaceable=1
+        ])),
+    )]));
+    plan.nbt(&mut nbt);
+    let Tag::Compound(root) = &nbt else {
+        panic!("expected root compound");
+    };
+    let Some(Tag::Compound(blocks)) = root.get(&JavaString::from("blocks")) else {
+        panic!("expected blocks compound");
+    };
+    assert_eq!(
+        blocks.get(&JavaString::from("testmod:enabled")),
+        Some(&Tag::Byte(16 | 4))
+    );
+    assert_eq!(
+        blocks.get(&JavaString::from("testmod:cleared")),
+        Some(&Tag::Byte(0))
+    );
+    assert_eq!(
+        blocks.get(&JavaString::from("testmod:inherited")),
+        Some(&Tag::Byte(16))
+    );
+    fs::remove_dir_all(&scratch).unwrap();
+}
+
+#[test]
 fn renames_ids_keys_and_states() {
     let mut r = Rename::new("minecraft:iron_block", "ruby:ruby_block");
     r.states = 10..12;

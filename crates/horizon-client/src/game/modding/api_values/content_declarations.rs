@@ -355,6 +355,10 @@ mod tests {
                 occludes: Some(false),
                 destroy_overlay: Some(false),
                 dynamic_light: Some(true),
+                instrument: Some(mod_api::NoteInstrument::Zombie),
+                ignited_by_lava: Some(true),
+                replaceable: Some(true),
+                skip_same_block_faces: Some(true),
                 ..Default::default()
             };
             draft.state_properties =
@@ -385,6 +389,10 @@ mod tests {
                 occludes: Some(false),
                 destroy_overlay: Some(false),
                 dynamic_light: Some(true),
+                instrument: Some(engine::NoteInstrument::Zombie),
+                ignited_by_lava: Some(true),
+                replaceable: Some(true),
+                skip_same_block_faces: Some(true),
                 ..Default::default()
             }
         );

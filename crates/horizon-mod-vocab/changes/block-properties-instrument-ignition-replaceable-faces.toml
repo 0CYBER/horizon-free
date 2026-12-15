@@ -1,0 +1,3 @@
+ids = ["type:Block", "type:BlockProperties", "method:Hooks::blocks"]
+why = "Adds optional instrument, ignited_by_lava, replaceable, and skip_same_block_faces fields to BlockProperties (embedded in Block) so declared blocks can override their template's note block instrument, lava ignition, replaceability, and same-block face-skipping render rule."
+migrate = "Rebuild native and wasm mods against the new SDK; BlockProperties::default() leaves all four fields as None, preserving template inheritance."
