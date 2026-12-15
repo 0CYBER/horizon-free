@@ -849,11 +849,48 @@ fn data_packs_go_into_a_world_when_something_in_them_runs() {
     fake.release("bad", "1", &[], &runs, true);
     let bad = fake.project("bad").unwrap();
     assert!(install_datapack(&fake, &bad, false, &world, off).is_err());
+    // A combined version (mod jar primary, data-pack zip beside it)
+    // installs the zip, not the jar.
+    let mut combined = project("combined", Kind::Mod);
+    combined.loaders = vec!["datapack".into(), "fabric".into()];
+    fake.add(combined);
+    fake.release("combined", "1", &[], &runs, false);
+    let jar_url = "https://cdn.modrinth.com/data/combined/versions/1/combined-1.jar";
+    let jar_bytes = b"jar-bytes".to_vec();
+    fake.bytes
+        .lock()
+        .unwrap()
+        .insert(jar_url.into(), jar_bytes.clone());
+    {
+        use sha2::Digest;
+        let mut versions = fake.versions.lock().unwrap();
+        let files = &mut versions.get_mut("combined").unwrap()[0].files;
+        files[0].primary = false;
+        files.push(FileRef {
+            url: jar_url.into(),
+            name: "combined-1.jar".into(),
+            size: jar_bytes.len() as u64,
+            sha512: Some(
+                sha2::Sha512::digest(&jar_bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+            ),
+            sha256: None,
+            sha1: None,
+            primary: true,
+        });
+    }
+    let combined = fake.project("combined").unwrap();
+    let done = install_datapack(&fake, &combined, false, &world, off).unwrap();
+    assert_eq!(done.pack.file, "combined-1.zip");
+    assert!(world.join("datapacks/combined-1.zip").is_file());
+    assert!(!world.join("datapacks/combined-1.jar").exists());
     let names: Vec<String> = fs::read_dir(world.join("datapacks"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
-    assert_eq!(names.len(), 4, "{names:?}");
+    assert_eq!(names.len(), 5, "{names:?}");
     fs::remove_dir_all(world.parent().unwrap().parent().unwrap()).unwrap();
 }
 

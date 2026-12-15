@@ -688,7 +688,16 @@ pub fn install_datapack(
                     }
                 )
             })?;
-            let file = version.file().expect("pick keeps versions with a file");
+            // A combined version may list the mod jar first (primary) with
+            // the data-pack zip beside it: only the zip installs as a data
+            // pack. A version with no zip keeps the old pick (and its error).
+            let file = version
+                .files
+                .iter()
+                .find(|f| f.primary && f.name.ends_with(".zip"))
+                .or_else(|| version.files.iter().find(|f| f.name.ends_with(".zip")))
+                .or_else(|| version.file())
+                .expect("pick keeps versions with a file");
             source
                 .fetch(file, folder, progress)
                 .map(|zip| (zip, version.number.clone()))
