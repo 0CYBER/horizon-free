@@ -17,7 +17,17 @@ import net.minecraft.client.model.geom.LayerDefinitions;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityEquipment;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
+import net.minecraft.world.entity.monster.piglin.Piglin;
+import net.minecraft.world.entity.monster.piglin.PiglinBrute;
+import net.minecraft.world.item.ItemStack;
 
 /**
  * Original oracle for the client's entity model animation: bakes each vanilla model layer, builds
@@ -204,16 +214,8 @@ public final class VanillaEntityAnimOracle {
         else if (t == boolean.class) f.setBoolean(state, value.getAsBoolean());
         else if (t.isEnum()) {
             for (Object c : t.getEnumConstants()) if (((Enum<?>) c).name().equals(value.getAsString())) f.set(state, c);
-        } else if (t == net.minecraft.world.item.ItemStack.class) {
-            // value = an item id. The item components are not bound outside a level, so the stack
-            // carries none: models only test that it is not empty.
-            var item = net.minecraft.core.registries.BuiltInRegistries.ITEM.wrapAsHolder(net.minecraft.core.registries.BuiltInRegistries.ITEM.getValue(
-                net.minecraft.resources.Identifier.parse(value.getAsString())));
-            var ctor = net.minecraft.world.item.ItemStack.class.getDeclaredConstructor(net.minecraft.core.Holder.class, int.class,
-                net.minecraft.core.component.PatchedDataComponentMap.class);
-            ctor.setAccessible(true);
-            f.set(state, ctor.newInstance(item, 1, new net.minecraft.core.component.PatchedDataComponentMap(
-                net.minecraft.core.component.DataComponentMap.EMPTY)));
+        } else if (t == ItemStack.class) {
+            f.set(state, stack(value));
         } else if (t.getSimpleName().equals("AnimationState")) {
             // value = age in ticks since start (negative = stopped)
             var a = (net.minecraft.world.entity.AnimationState) f.get(state);
@@ -222,8 +224,67 @@ public final class VanillaEntityAnimOracle {
         } else throw new IllegalArgumentException("unsupported type " + t + " for " + name);
     }
 
+    // Item components are not bound outside a level. The model cases need only identity and tags.
+    private static ItemStack stack(JsonElement value) throws Exception {
+        if (value.isJsonNull()) return ItemStack.EMPTY;
+        var items = net.minecraft.core.registries.BuiltInRegistries.ITEM;
+        var item = items.wrapAsHolder(items.getValue(net.minecraft.resources.Identifier.parse(value.getAsString())));
+        var ctor = ItemStack.class.getDeclaredConstructor(net.minecraft.core.Holder.class, int.class,
+            net.minecraft.core.component.PatchedDataComponentMap.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(item, 1, new net.minecraft.core.component.PatchedDataComponentMap(
+            net.minecraft.core.component.DataComponentMap.EMPTY));
+    }
+
+    /** Give the shipped getArmPose its equipment, tags and synced fields without constructing a level. */
+    private static void piglinPose(net.minecraft.client.renderer.entity.state.PiglinRenderState state, JsonObject kase) throws Exception {
+        AbstractPiglin mob = state.isBrute ? allocate(PiglinBrute.class) : allocate(Piglin.class);
+        var equipment = new EntityEquipment();
+        var bind = net.minecraft.core.Holder.Reference.class.getDeclaredMethod("bindTags", Collection.class);
+        bind.setAccessible(true);
+        for (var slot : List.of(EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND)) {
+            var id = kase.get(slot == EquipmentSlot.MAINHAND ? "@mainhand" : "@offhand");
+            var held = stack(id);
+            if (!held.isEmpty()) {
+                bind.invoke(held.typeHolder(), id.equals(kase.get("@piglinLoved"))
+                    ? List.of(net.minecraft.tags.ItemTags.PIGLIN_LOVED) : List.of());
+                equipment.set(slot, held);
+            }
+        }
+        var gear = LivingEntity.class.getDeclaredField("equipment");
+        gear.setAccessible(true);
+        gear.set(mob, equipment);
+        var builder = new SynchedEntityData.Builder(mob);
+        var define = LivingEntity.class.getDeclaredMethod("defineSynchedData", SynchedEntityData.Builder.class);
+        define.setAccessible(true);
+        define.invoke(mob, builder);
+        // The base Entity constructor's fields are absent, so use only the defined living/mob entries.
+        var entries = SynchedEntityData.Builder.class.getDeclaredField("itemsById");
+        entries.setAccessible(true);
+        var ctor = SynchedEntityData.class.getDeclaredConstructors()[0];
+        ctor.setAccessible(true);
+        var data = Entity.class.getDeclaredField("entityData");
+        data.setAccessible(true);
+        var values = (SynchedEntityData.DataItem<?>[]) entries.get(builder);
+        if (state.ticksUsingItem > 0) {
+            var flags = LivingEntity.class.getDeclaredField("DATA_LIVING_ENTITY_FLAGS");
+            flags.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            var key = (EntityDataAccessor<Byte>) flags.get(null);
+            values[key.id()] = new SynchedEntityData.DataItem<>(key, (byte) 1);
+        }
+        data.set(mob, ctor.newInstance(mob, values));
+        if (mob instanceof Piglin piglin) {
+            piglin.setDancing(kase.has("@dancing") && kase.get("@dancing").getAsBoolean());
+            piglin.setChargingCrossbow(kase.has("@charging") && kase.get("@charging").getAsBoolean());
+        }
+        state.armPose = mob.getArmPose();
+    }
+
     /** Render-state values vanilla derives from entity state; the case gives the entity-side input. */
     private static void hooks(EntityRenderState state, JsonObject kase) throws Exception {
+        if (state instanceof net.minecraft.client.renderer.entity.state.PiglinRenderState piglin && kase.has("@piglinLoved"))
+            piglinPose(piglin, kase);
         if (state instanceof net.minecraft.client.renderer.entity.state.BatRenderState bat && kase.has("@batTicks"))
             batHistory(bat, kase.getAsJsonArray("@batTicks"));
         if (state instanceof net.minecraft.client.renderer.entity.state.SheepRenderState sheep && kase.has("eatTick")) {
@@ -251,12 +312,15 @@ public final class VanillaEntityAnimOracle {
         @Override public boolean isResting() { return (flags & 1) != 0; }
     }
 
-    private static void batHistory(net.minecraft.client.renderer.entity.state.BatRenderState state, JsonArray ticks) throws Exception {
-        // Allocate without a world, as the other controlled entity oracles do.
+    private static <T> T allocate(Class<T> type) throws Exception {
         var allocator = Class.forName("sun.misc.Unsafe");
         var field = allocator.getDeclaredField("theUnsafe");
         field.setAccessible(true);
-        var bat = (AnimationBat) allocator.getMethod("allocateInstance", Class.class).invoke(field.get(null), AnimationBat.class);
+        return type.cast(allocator.getMethod("allocateInstance", Class.class).invoke(field.get(null), type));
+    }
+
+    private static void batHistory(net.minecraft.client.renderer.entity.state.BatRenderState state, JsonArray ticks) throws Exception {
+        var bat = allocate(AnimationBat.class);
         var type = net.minecraft.world.entity.ambient.Bat.class;
         // The animation states are final fields that allocateInstance left null: only an accessible Field may set them.
         for (var name : new String[] {"flyAnimationState", "restAnimationState"}) {

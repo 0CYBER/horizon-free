@@ -1748,8 +1748,10 @@ impl Game<'_> {
         // so a goal this tick still read the flag as of the last sync, and
         // an effect a splash potion applied in the projectile phase above
         // reaches the next tick's goals and this tick's sync packets.
+        let items = world_items!(self);
         for m in &mut self.mobs {
             horizon_client::mobs::ai::update_data_before_sync(m);
+            horizon_client::mobs::piglin::extract_admiration(m, items);
         }
         Ok(())
     }

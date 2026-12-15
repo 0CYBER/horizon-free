@@ -1,0 +1,1 @@
+horizon-client game::remote_tags::tests::piglin_admiration_tracks_server_tags_and_equipment_without_item_use lib daily resources

@@ -153,6 +153,7 @@ impl Game<'_> {
     }
     /// Humanoid held arm poses, once the tick has set equipment and use state.
     pub(super) fn tick_remote_arm_poses_body(&mut self) {
+        let items = world_items!(self);
         for i in 0..self.mobs.len() {
             let m = &self.mobs[i];
             if !horizon_client::mobs::anim::extracts_humanoid(m) {
@@ -187,6 +188,7 @@ impl Game<'_> {
                     })
             });
             self.mobs[i].extra.held_arm_pose = poses;
+            horizon_client::mobs::piglin::extract_admiration(&mut self.mobs[i], items);
             if let Some(duration) = charge_duration {
                 self.mobs[i].extra.ints[5] = duration;
             }

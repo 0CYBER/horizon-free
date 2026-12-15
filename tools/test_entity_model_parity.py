@@ -285,6 +285,21 @@ def species_cases(layer, base_cases):
     for extra in SPECIES.get(name, []):
         for index in (2, 3, 6):
             yield {**base_cases[index], **extra}
+    if name in ('piglin', 'piglin_brute'):
+        # Live arm-pose selection, not an injected armPose. Include a replacement
+        # item tag and ensure neither an active hand nor a main-hand ingot suffices.
+        for offhand, loved, ticks in [
+                ('gold_ingot', 'gold_ingot', 0), ('gold_ingot', 'gold_ingot', 12), ('stone', 'gold_ingot', 12),
+                ('gold_ingot', 'emerald', 0), ('emerald', 'emerald', 0), (None, 'gold_ingot', 0)]:
+            yield {**base_cases[2], 'isBrute': name == 'piglin_brute',
+                   '@piglinLoved': 'minecraft:' + loved, 'ticksUsingItem': ticks,
+                   '@offhand': 'minecraft:' + offhand if offhand else None,
+                   '@mainhand': 'minecraft:gold_ingot'}
+        if name == 'piglin':
+            for dancing in (False, True):
+                yield {**base_cases[2], '@piglinLoved': 'minecraft:gold_ingot',
+                       '@offhand': 'minecraft:gold_ingot', '@mainhand': 'minecraft:crossbow',
+                       '@dancing': dancing, '@charging': True}
     if name == 'bat':
         # Entity clocks, rather than injected render clocks: flight, rest, transitions and
         # unrelated flag bits. Exercise the server's tick and the client's visual update.

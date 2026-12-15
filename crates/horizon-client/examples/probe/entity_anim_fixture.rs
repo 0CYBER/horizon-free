@@ -577,6 +577,24 @@ pub fn main() -> horizon_client::Result<()> {
                     relax_one: num("relaxStateOneAmount"),
                 },
             ),
+            Species::Piglin | Species::PiglinBrute if case["@piglinLoved"].is_string() => {
+                let mut items = horizon_client::items::Items::empty();
+                items.item_tags.insert(
+                    "minecraft:piglin_loved".into(),
+                    [case["@piglinLoved"].as_str().unwrap().to_owned()].into(),
+                );
+                mob.extra
+                    .set_main_hand(case["@mainhand"].as_str().map(Into::into));
+                mob.extra.set_slot_id(
+                    horizon_items::equipment::OFFHAND,
+                    case["@offhand"].as_str().map(Into::into),
+                );
+                mob.extra.using_item = num("ticksUsingItem") as i32;
+                mob.extra.scratch[0] = i32::from(flag("@dancing"));
+                mob.extra.flag = flag("@charging");
+                horizon_client::mobs::piglin::extract_admiration(&mut mob, &items);
+                anim::setup(&mob, s, p, &animations);
+            }
             Species::Piglin | Species::PiglinBrute => {
                 use horizon_client::mobs::piglin::{PiglinPose, piglin_pose};
                 let pose = match case["armPose"].as_str() {
