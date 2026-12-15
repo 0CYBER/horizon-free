@@ -19,7 +19,7 @@ impl Game<'_> {
                 self.move_cart_once(c, rest);
             }
         } else {
-            self.cart_block_effects(c);
+            self.cart_block_effects(c, None);
         }
     }
     /// One `Entity.move` for a cart: collisions zero the blocked

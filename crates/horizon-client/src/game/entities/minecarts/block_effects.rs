@@ -6,7 +6,11 @@ use super::*;
 impl Game<'_> {
     /// `applyEffectsFromBlocks` for a cart: a bubble column lifts or drags it
     /// and resets the fall distance.
-    pub(in crate::game) fn cart_block_effects(&self, c: &mut Minecart) {
+    pub(in crate::game) fn cart_block_effects(
+        &self,
+        c: &mut Minecart,
+        movement: Option<(Vec3, Option<Vec3>)>,
+    ) {
         if c.push_by_bubble_column(
             &self.world,
             self.pack.assets.registry,
@@ -23,12 +27,25 @@ impl Game<'_> {
         let (lo, hi) = (b.min_position(), b.max_position());
         let facts = self.res.facts();
         let mut froze = false;
+        let mut cauldrons = 0;
         for x in lo.x.floor() as i32..=hi.x.floor() as i32 {
             for y in lo.y.floor() as i32..=hi.y.floor() as i32 {
                 for z in lo.z.floor() as i32..=hi.z.floor() as i32 {
                     let name = &*facts.get(self.world.block(x, y, z)).name;
                     if name == "minecraft:powder_snow" {
                         froze = true;
+                    }
+                    // `AbstractMinecart.applyEffectsFromBlocks` in the old
+                    // behavior tests only the current position, even on move.
+                    if movement.is_none()
+                        && name == "minecraft:lava_cauldron"
+                        && horizon_client::entities::touches_lava_cauldron(
+                            BlockPos::new(x, y, z),
+                            c.bounds(),
+                            Vec3::ZERO,
+                        )
+                    {
+                        cauldrons += 1;
                     }
                     if name == "minecraft:cactus" && self.remote.is_none() {
                         c.cactus_hits += 1;
@@ -40,7 +57,22 @@ impl Game<'_> {
                 }
             }
         }
-        if froze {
+        if let Some((from, original)) = movement {
+            let at = c.position;
+            let bounds = c.bounds();
+            cauldrons = horizon_client::entities::swept_lava_cauldrons(
+                &self.world,
+                self.pack.assets.registry,
+                |p| bounds.move_by(p.subtract(at)),
+                from,
+                at,
+                original,
+            );
+        }
+        if cauldrons != 0 && self.remote.is_none() {
+            c.ticks_frozen = 0;
+            c.lava_cauldron_hits += cauldrons;
+        } else if froze {
             // InsideBlockEffectType.FREEZE: once per applyEffectsFromBlocks.
             c.ticks_frozen = (c.ticks_frozen + 1)
                 .min(horizon_client::motion::PlayerMotion::TICKS_REQUIRED_TO_FREEZE);

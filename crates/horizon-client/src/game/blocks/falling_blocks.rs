@@ -281,7 +281,7 @@ impl Game<'_> {
         let facts = self.res.facts();
         let (registry, collision) = (self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
-        let stuck = horizon_client::falling_block::apply_effects_from_blocks(
+        let effects = horizon_client::falling_block::apply_effects_from_blocks(
             from,
             f.position,
             recorded.then_some(wanted),
@@ -290,8 +290,11 @@ impl Game<'_> {
             &mut tops,
             |p| {
                 use horizon_client::falling_block::Inside;
-                if &*facts.get(world.block(p.x, p.y, p.z)).name == "minecraft:cobweb" {
+                let name = &*facts.get(world.block(p.x, p.y, p.z)).name;
+                if name == "minecraft:cobweb" {
                     Inside::Cobweb
+                } else if name == "minecraft:lava_cauldron" {
+                    Inside::LavaCauldron
                 } else if let Some(column) =
                     horizon_client::motion::bubble_column_at(world, registry, facts, collision, p)
                 {
@@ -301,8 +304,54 @@ impl Game<'_> {
                 }
             },
         );
-        if let Some(multiplier) = stuck {
+        if let Some(multiplier) = effects.stuck {
             f.stuck = multiplier;
+        }
+        // `LavaCauldronBlock.entityInside`: ignite before hurt. A falling
+        // block skips baseTick; `FallingBlockEntity.hurtServer` always
+        // returns false, so there is no burn sound, drop or early discard.
+        let mut sync_velocity = false;
+        if self.remote.is_none() && effects.lava_cauldrons != 0 {
+            use horizon_core::nbt::{Compound, Tag};
+            let raw = &mut f
+                .saved
+                .get_or_insert_with(|| {
+                    Box::new((self.uuid_for(f.id), Tag::Compound(Compound::new())))
+                })
+                .1;
+            if let Tag::Compound(fields) = raw {
+                fields.remove(&"TicksFrozen".into());
+                let fire = fields
+                    .get(&"Fire".into())
+                    .and_then(horizon_client::nbt_path::int_value);
+                if fire.unwrap_or(0) < 300 {
+                    fields.insert("Fire".into(), Tag::Short(300));
+                }
+            }
+            let vanilla = horizon_client::entity_nbt::flag(raw, "Invulnerable")
+                || horizon_client::save::number(raw.get("invulnerable_time")).unwrap_or(0) > 0;
+            for _ in 0..effects.lava_cauldrons {
+                let source = horizon_client::health::HurtSource {
+                    damage_type: "minecraft:lava",
+                    causing: 0,
+                    direct: 0,
+                    position: None,
+                };
+                sync_velocity |= !self.native_nonliving_invulnerable(
+                    f.id,
+                    "minecraft:falling_block",
+                    source,
+                    vanilla,
+                );
+            }
+            let top = horizon_client::falling_block::bounds(f.position)
+                .max_position()
+                .y;
+            if self.in_rain(f.position, top)
+                && let Tag::Compound(fields) = raw
+            {
+                fields.remove(&"Fire".into());
+            }
         }
         for pos in tops {
             self.bubble_column_particles(pos);
@@ -366,6 +415,22 @@ impl Game<'_> {
         }
         // Entity.scale(getAirDrag()): 0.98F, widened before it scales motion.
         f.velocity = horizon_client::entity_rules::scale_air_drag(f.velocity);
+        // `Entity.markHurt` sets syncVelocity even though hurtServer
+        // returns false. Only a continuing fall has a tracker to update.
+        if sync_velocity
+            && teleported.is_none()
+            && let Some(host) = &self.lan
+        {
+            use horizon_protocol::packets::play::{Clientbound, SetEntityMotion};
+            let id = f.id as i32;
+            host.hub.send_to_tracking(
+                id,
+                &Clientbound::SetEntityMotion(SetEntityMotion {
+                    id,
+                    velocity: f.velocity.components(),
+                }),
+            );
+        }
         Ok(if teleported.is_some() {
             FallStep::Gone
         } else {

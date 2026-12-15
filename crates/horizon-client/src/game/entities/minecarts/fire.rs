@@ -67,7 +67,7 @@ impl Game<'_> {
         }
     }
     /// `Entity.igniteForTicks` for a cart: the saved `Fire` rises to `ticks`.
-    fn ignite_cart(&mut self, id: u32, ticks: i16) {
+    pub(super) fn ignite_cart(&mut self, id: u32, ticks: i16) {
         let raw = self
             .persist
             .raw

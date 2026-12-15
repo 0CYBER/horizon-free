@@ -185,10 +185,12 @@ pub struct Minecart {
     /// `Entity.noGravity` (`NoGravity` in its save).
     pub no_gravity: bool,
     /// `Entity.ticksFrozen` (`TicksFrozen` in its save): powder snow builds
-    /// it up (`InsideBlockEffectType.FREEZE`), a cart never melts it.
+    /// it up (`InsideBlockEffectType.FREEZE`), lava cauldrons clear it.
     pub ticks_frozen: i32,
     /// The cactus hits its `applyEffectsFromBlocks` met this tick, taken once it is stored.
     pub cactus_hits: u32,
+    /// `LavaCauldronBlock.entityInside` hurts pending on the stored cart.
+    pub lava_cauldron_hits: usize,
     pub items: Vec<Option<ItemStack>>,
     /// Furnace minecarts: fuel ticks and `MinecartFurnace.push`. Its y part
     /// stays between ticks (it sets the push's length), only saving drops it.
@@ -624,6 +626,7 @@ impl Minecart {
             no_gravity: false,
             ticks_frozen: 0,
             cactus_hits: 0,
+            lava_cauldron_hits: 0,
             items: vec![None; kind.slots()],
             fuel: 0,
             push: Vec3::ZERO,

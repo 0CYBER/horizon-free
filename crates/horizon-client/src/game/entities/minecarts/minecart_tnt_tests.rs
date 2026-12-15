@@ -235,7 +235,10 @@ fn a_tnt_cart_blasts_as_whoever_lit_it() {
         None,
         556,
     );
-    assert!(game.carts[0].fuse >= 0, "the destroying hit primed the cart");
+    assert!(
+        game.carts[0].fuse >= 0,
+        "the destroying hit primed the cart"
+    );
     assert_eq!(
         game.carts[0].ignition.as_ref().map(|i| i.entity),
         Some(556),
@@ -296,6 +299,37 @@ fn lava_hurts_a_cart_once_on_its_first_tick() {
     let cart = still(&game, 43);
     assert_eq!(cart.damage, 80.0, "both lava hurts on a later tick");
     assert_eq!(cart.fall_distance, 2.0, "the tick's branch halves the fall");
+}
+
+/// A cauldron has two block passes but no `isInLava` pass. A TNT cart
+/// survives both hits so we can also observe the unhalved fall.
+#[test]
+fn a_lava_cauldron_primes_a_cart_without_fluid_immersion() {
+    let mut resources = None;
+    let Some(mut game) = server(&mut resources) else {
+        return;
+    };
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    let lava = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:lava_cauldron")
+        .unwrap();
+    game.world.set(8, 64, 8, lava).unwrap();
+    let mut cart = Minecart::new(42, CartKind::Tnt, Vec3::new(8.5, 64.5, 8.5));
+    cart.first_tick = false;
+    cart.no_gravity = true;
+    cart.fall_distance = 4.0;
+    game.carts.push(cart);
+    game.tick_carts();
+    let cart = &game.carts[0];
+    assert!(cart.fuse >= 0);
+    assert_eq!(cart.damage, 80.0);
+    assert_eq!(cart.fall_distance, 4.0);
 }
 
 /// The same first-tick lava gate through the unridden server loop: the tick
@@ -387,7 +421,10 @@ fn a_blast_from_an_ownerless_arrow_lit_cart_primes_the_next_cart_as_the_arrow() 
     game.tick_carts();
     assert_eq!(game.carts.len(), 1, "only the primed neighbour remains");
     let ignition = game.carts[0].ignition.clone().expect("the blast primed it");
-    assert_eq!(ignition.entity, 557, "the neighbour took the arrow as igniter");
+    assert_eq!(
+        ignition.entity, 557,
+        "the neighbour took the arrow as igniter"
+    );
     assert_eq!(ignition.who, Who::Mob(557), "the species-less carrier");
     assert_eq!(ignition.species, None, "no mob species for an arrow");
     assert_eq!(

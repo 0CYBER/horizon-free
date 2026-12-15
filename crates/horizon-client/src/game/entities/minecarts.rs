@@ -624,8 +624,8 @@ impl Game<'_> {
                 self.come_off_track(c);
                 self.finish_cart_step(c, step_start, initial);
                 if first || c.position.distance(step_start) > f64::from(1.0e-5_f32) {
-                    self.cart_block_effects(c);
-                    self.cart_block_effects(c);
+                    self.cart_block_effects(c, Some((step_start, Some(initial))));
+                    self.cart_block_effects(c, Some((step_start, None)));
                 }
                 return;
             };
@@ -729,8 +729,8 @@ impl Game<'_> {
             // NewMinecartBehavior.moveAlongTrack applies block effects twice,
             // after recording the step, including a stationary first step.
             if first || c.position.distance(step_start) > f64::from(1.0e-5_f32) {
-                self.cart_block_effects(c);
-                self.cart_block_effects(c);
+                self.cart_block_effects(c, Some((step_start, Some(v))));
+                self.cart_block_effects(c, Some((step_start, None)));
             }
             first = false;
         }
@@ -861,8 +861,7 @@ impl Game<'_> {
             );
         }
     }
-    /// `Entity.clearFire` for a cart. The only fire a cart has here is the
-    /// `Fire` it was loaded with, which its save writes back.
+    /// `Entity.clearFire` for a cart. Loaded and newly lit fire share `Fire`.
     fn clear_cart_fire(&mut self, id: u32) {
         if let Some(horizon_core::nbt::Tag::Compound(map)) = self.persist.raw.get_mut(&id) {
             map.remove(&"Fire".into());
@@ -980,7 +979,7 @@ impl Game<'_> {
             c.pitch %= 360.0;
         }
         if !self.minecart_improvements() {
-            self.cart_block_effects(c);
+            self.cart_block_effects(c, None);
             // OldMinecartBehavior.tick: applyEffectsFromBlocks() once settled.
             let here = c.position;
             self.cart_inside_blocks(c, slot, here, here);
@@ -1765,13 +1764,13 @@ impl Game<'_> {
                 hint = i + 1;
                 let p = self.carts[i].position;
                 if ticking(p.x.floor() as i32, p.z.floor() as i32) {
-                    self.cart_fire_tick(id, i);
-                    self.cart_cactus_tick(id, i);
                     // `Entity.isInLava` is false while `firstTick` stands.
                     // The tick recorded whether it was the cart's first
                     // (`first_tick_now`), on the server and rider paths
                     // alike, before clearing the flag itself.
                     let first_tick = self.carts[i].first_tick_now;
+                    self.cart_fire_tick(id, i);
+                    self.cart_cactus_tick(id, i);
                     self.cart_lava_tick(id, i, first_tick);
                 }
             }
@@ -1785,11 +1784,25 @@ impl Game<'_> {
     /// tick `isInLava` is false (`Entity.firstTick`): no second hurt, and no
     /// halving of the fall distance the tick's branch does after its hurt.
     fn cart_lava_tick(&mut self, id: u32, slot: usize, first_tick: bool) {
-        for _ in 0..if first_tick { 1 } else { 2 } {
+        let Some(i) = cart_at(&self.carts, id, slot) else {
+            return;
+        };
+        // Cauldrons queue a hurt per block and pass, even on the first
+        // tick. Only actual fluid gets the extra isInLava hurt and fall reset.
+        let hits = self.carts[i].lava_cauldron_hits;
+        if hits != 0 {
+            self.carts.update(i, |c| c.lava_cauldron_hits = 0);
+            self.ignite_cart(id, 300);
+            let c = &self.carts[i];
+            if c.in_water || self.in_rain(c.position, c.position.y + HEIGHT) {
+                self.clear_cart_fire(id);
+            }
+        }
+        for pass in 0..hits + if first_tick { 1 } else { 2 } {
             let Some(i) = cart_at(&self.carts, id, slot) else {
                 return;
             };
-            if !self.in_lava(self.carts[i].bounds()) {
+            if pass >= hits && !self.in_lava(self.carts[i].bounds()) {
                 return;
             }
             let p = self.carts[i].position;
@@ -1801,10 +1814,13 @@ impl Game<'_> {
                 position: None,
             };
             let vanilla = self.saved_refuses_damage(id, "minecraft:lava", false);
-            if !self.native_nonliving_invulnerable(id, kind, source, vanilla) {
-                self.hurt_cart(i, 4.0, false, true, CartHit::default());
+            let silent = self.entity_silent(id);
+            if !self.native_nonliving_invulnerable(id, kind, source, vanilla)
+                && self.hurt_cart_result(i, 4.0, false, true, CartHit::default())
+                && !silent
+            {
+                self.lava_hurt_sound([p.x, p.y, p.z]);
             }
-            self.lava_hurt_sound([p.x, p.y, p.z]);
         }
         if !first_tick
             && let Some(i) = cart_at(&self.carts, id, slot)

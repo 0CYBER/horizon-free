@@ -136,14 +136,22 @@ pub enum Inside {
     PowderSnow,
     /// `BubbleColumnBlock`: lifts or drags it.
     BubbleColumn(BubbleColumn),
+    LavaCauldron,
     Nothing,
+}
+
+/// Effects held until `Entity.checkInsideBlocks` finishes the move.
+#[derive(Default)]
+pub struct BlockEffects {
+    pub stuck: Option<Vec3>,
+    pub lava_cauldrons: usize,
 }
 /// `Entity.applyEffectsFromBlocks` after a falling block's move this tick
 /// (`from` to `to`; `original` the move it asked for, when the move was
 /// recorded; `velocity` already zeroed on the axes `Entity.move` collided on):
 /// the blocks it went through (`block` says what each is) push it and reset
-/// its fall. Returns the multiplier of the last block that made it stuck
-/// (`Entity.makeStuckInBlock`), and adds to `surfaces` the column blocks it is
+/// its fall. Returns the last stuck multiplier and the number of lava
+/// cauldrons touched, and adds to `surfaces` the column blocks it is
 /// at the top of (`Entity.sendBubbleColumnParticles`).
 pub fn apply_effects_from_blocks(
     from: Vec3,
@@ -153,7 +161,7 @@ pub fn apply_effects_from_blocks(
     fall_distance: &mut f64,
     surfaces: &mut Vec<BlockPos>,
     block: impl FnMut(BlockPos) -> Inside,
-) -> Option<Vec3> {
+) -> BlockEffects {
     let effects = Effects {
         bounds,
         from,
@@ -177,14 +185,14 @@ pub fn apply_effects_from_blocks_of(
     fall_distance: &mut f64,
     surfaces: &mut Vec<BlockPos>,
     mut block: impl FnMut(BlockPos) -> Inside,
-) -> Option<Vec3> {
+) -> BlockEffects {
     let Effects {
         bounds,
         from,
         to,
         original,
     } = move_;
-    let mut stuck = None;
+    let mut effects = BlockEffects::default();
     inside_blocks(
         bounds,
         from,
@@ -194,7 +202,7 @@ pub fn apply_effects_from_blocks_of(
             Inside::Cobweb => {
                 // makeStuckInBlock forgets the fall.
                 *fall_distance = 0.0;
-                stuck = Some(web_multiplier());
+                effects.stuck = Some(web_multiplier());
                 true
             }
             Inside::PowderSnow => {
@@ -209,7 +217,7 @@ pub fn apply_effects_from_blocks_of(
                     || bounds(step_from).collided_along_vector(step_to.subtract(step_from), &[top]);
                 if entered {
                     *fall_distance = 0.0;
-                    stuck = Some(powder_snow_multiplier());
+                    effects.stuck = Some(powder_snow_multiplier());
                 }
                 entered
             }
@@ -223,10 +231,19 @@ pub fn apply_effects_from_blocks_of(
                 }
                 true
             }
+            Inside::LavaCauldron => {
+                let inside = crate::entities::touches_lava_cauldron(
+                    p,
+                    bounds(step_from),
+                    step_to.subtract(step_from),
+                );
+                effects.lava_cauldrons += usize::from(inside);
+                inside
+            }
             Inside::BubbleColumn(_) | Inside::Nothing => true,
         },
     );
-    stuck
+    effects
 }
 /// Each block `checkInsideBlocks` reaches, in order, with whether its
 /// `entityInside` counts the block as intersected (every block of a movement a
@@ -235,7 +252,7 @@ pub fn apply_effects_from_blocks_of(
 /// iterations, then the end alone. `visit` says whether the box was inside the
 /// block's `getEntityInsideCollisionShape`; only a block it was inside is not
 /// visited again.
-fn inside_blocks(
+pub(crate) fn inside_blocks(
     bounds: impl Fn(Vec3) -> Aabb,
     from: Vec3,
     to: Vec3,
@@ -413,7 +430,7 @@ mod tests {
         is_web: impl Fn(BlockPos) -> bool,
     ) -> bool {
         let (mut velocity, mut fall) = (Vec3::ZERO, 3.0);
-        let stuck = apply_effects_from_blocks(
+        let effects = apply_effects_from_blocks(
             from,
             to,
             original,
@@ -428,8 +445,8 @@ mod tests {
                 }
             },
         );
-        assert_eq!(fall == 0.0, stuck.is_some());
-        stuck.is_some()
+        assert_eq!(fall == 0.0, effects.stuck.is_some());
+        effects.stuck.is_some()
     }
     #[test]
     fn a_cobweb_on_the_path_or_at_the_end_holds_a_falling_block() {
@@ -483,7 +500,7 @@ mod tests {
             let mut velocity = Vec3::new(0.0, vy, 0.0);
             let mut fall = 2.0;
             let original = Some(to.subtract(from));
-            let stuck = apply_effects_from_blocks(
+            let effects = apply_effects_from_blocks(
                 from,
                 to,
                 original,
@@ -492,7 +509,7 @@ mod tests {
                 &mut tops.borrow_mut(),
                 block,
             );
-            assert!(stuck.is_none());
+            assert!(effects.stuck.is_none());
             (velocity.y, fall)
         };
         let near = |a: f64, b: f64| (a - b).abs() < 1.0e-9;

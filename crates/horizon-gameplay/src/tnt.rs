@@ -141,7 +141,7 @@ impl PrimedTnt {
         // Entity.checkInsideBlocks: a column pushes it from every block the
         // move went through, not only those its box ends in.
         let mut tops = Vec::new();
-        let stuck = horizon_client::falling_block::apply_effects_from_blocks(
+        let effects = horizon_client::falling_block::apply_effects_from_blocks(
             from,
             self.position,
             original,
@@ -169,7 +169,7 @@ impl PrimedTnt {
                 }
             },
         );
-        if let Some(multiplier) = stuck {
+        if let Some(multiplier) = effects.stuck {
             self.stuck = multiplier;
         }
         tops
