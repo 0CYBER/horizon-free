@@ -386,7 +386,8 @@ impl Floods {
 
 static LOGGER: std::sync::OnceLock<Logger> = std::sync::OnceLock::new();
 
-/// The most lines the tap keeps between two drains (`take_tapped`); older ones are dropped.
+/// The most lines the tap keeps between two drains (`take_tapped`); later lines are counted in
+/// `TappedBatch::dropped` while still written to the log.
 pub const TAP_LINES: usize = 4096;
 
 /// The most bytes of a line's message the tap keeps; the rest is cut off at a character boundary.
@@ -402,10 +403,46 @@ pub struct TappedLine {
     pub message: String,
 }
 
+/// The lines the tap kept since the last drain, oldest first, and how many later tap copies were
+/// dropped because the queue was already at `TAP_LINES`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TappedBatch {
+    pub lines: Vec<TappedLine>,
+    pub dropped: u64,
+}
+
+struct TapState {
+    lines: Vec<TappedLine>,
+    dropped: u64,
+}
+
+impl TapState {
+    const fn new() -> Self {
+        Self {
+            lines: Vec::new(),
+            dropped: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+        self.dropped = 0;
+    }
+}
+
 /// Whether the tap keeps lines (`set_tap`), read before its lock is taken.
 static TAPPING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The lines kept for the native mods' `console_line` hook, oldest first.
-static TAP: Mutex<VecDeque<TappedLine>> = Mutex::new(VecDeque::new());
+/// The lines kept for the native mods' `console_line` hook, oldest first, plus overflow count.
+static TAP: Mutex<TapState> = Mutex::new(TapState::new());
+
+#[cfg(test)]
+static TAP_LOCKS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn lock_tap() -> std::sync::MutexGuard<'static, TapState> {
+    #[cfg(test)]
+    TAP_LOCKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    TAP.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 thread_local! {
     /// Set while this thread runs `untapped`: its lines are not kept.
@@ -414,18 +451,22 @@ thread_local! {
 
 /// Keeps every line logged from now on for `take_tapped` (`on`), or stops and forgets them.
 pub fn set_tap(on: bool) {
-    TAPPING.store(on, std::sync::atomic::Ordering::Relaxed);
-    if !on {
-        TAP.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    let was = TAPPING.swap(on, std::sync::atomic::Ordering::AcqRel);
+    if !on && was {
+        lock_tap().clear();
     }
 }
 
-/// The lines the tap kept since the last call, oldest first.
-pub fn take_tapped() -> Vec<TappedLine> {
-    TAP.lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .drain(..)
-        .collect()
+/// The lines the tap kept since the last call, oldest first, with the count of later lines dropped.
+pub fn take_tapped() -> TappedBatch {
+    if !TAPPING.load(std::sync::atomic::Ordering::Acquire) {
+        return TappedBatch::default();
+    }
+    let mut state = lock_tap();
+    TappedBatch {
+        lines: std::mem::take(&mut state.lines),
+        dropped: std::mem::take(&mut state.dropped),
+    }
 }
 
 /// Runs `f` without tapping the lines this thread logs meanwhile (a `console_line`
@@ -451,14 +492,18 @@ fn capped(text: &str, max: usize) -> String {
 }
 
 fn tap(thread: &str, level: log::Level, message: &str) {
-    if !TAPPING.load(std::sync::atomic::Ordering::Relaxed) || UNTAPPED.get() {
+    if !TAPPING.load(std::sync::atomic::Ordering::Acquire) || UNTAPPED.get() {
         return;
     }
-    let mut lines = TAP.lock().unwrap_or_else(|e| e.into_inner());
-    if lines.len() >= TAP_LINES {
-        lines.pop_front();
+    let mut state = lock_tap();
+    if !TAPPING.load(std::sync::atomic::Ordering::Acquire) {
+        return;
     }
-    lines.push_back(TappedLine {
+    if state.lines.len() >= TAP_LINES {
+        state.dropped = state.dropped.saturating_add(1);
+        return;
+    }
+    state.lines.push(TappedLine {
         level,
         thread: capped(thread, TAP_THREAD_BYTES),
         message: capped(message, TAP_MESSAGE_BYTES),
@@ -503,24 +548,24 @@ impl log::Log for Logger {
         let level = record.level();
         match gate {
             Gate::Skip => return,
-            Gate::Write { left_out } if left_out > 0 => self.write(
-                thread,
-                level,
-                &format!(
+            Gate::Write { left_out } if left_out > 0 => {
+                let notice = format!(
                     "{left_out} more lines like the next one were not logged in the last minute"
-                ),
-            ),
+                );
+                tap(thread, level, &notice);
+                self.write(thread, level, &notice);
+            }
             _ => {}
         }
         let stderr = horizon.then(|| message.clone());
         tap(thread, level, &message);
         self.send(thread, level, &message, stderr);
         if gate == Gate::Last {
-            self.write(
-                thread,
-                level,
-                &format!("{FLOOD_LINES} lines like this one in a minute: the next ones are counted, not logged"),
+            let notice = format!(
+                "{FLOOD_LINES} lines like this one in a minute: the next ones are counted, not logged"
             );
+            tap(thread, level, &notice);
+            self.write(thread, level, &notice);
         }
     }
 
@@ -731,10 +776,13 @@ mod tests {
         assert_eq!(one_line("plain § text"), "plain § text");
     }
 
-    /// The tap keeps lines only while on, never a line logged inside `untapped`, and at most
-    /// `TAP_LINES`, dropping the oldest.
+    static TAP_TEST_GUARD: Mutex<()> = Mutex::new(());
+
+    /// The tap keeps lines only while on, never a line logged inside `untapped`, retains the
+    /// earliest `TAP_LINES` lines on overflow, reports the drop count once, and caps long text.
     #[test]
     fn the_tap_keeps_lines_while_on_and_skips_untapped_ones() {
+        let _guard = TAP_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let probes = |lines: Vec<TappedLine>| -> Vec<String> {
             lines
                 .into_iter()
@@ -742,14 +790,17 @@ mod tests {
                 .map(|l| format!("{}/{}: {}", l.thread, l.level, l.message))
                 .collect()
         };
+        set_tap(false);
         write_as("Server thread", log::Level::Info, "tap probe off");
         set_tap(true);
         write_as("Server thread", log::Level::Warn, "tap probe 1");
         untapped(|| write_as("Server thread", log::Level::Info, "tap probe hidden"));
         write_only(log::Level::Error, "tap probe 2");
         let thread = std::thread::current().name().unwrap_or("main").to_owned();
+        let batch = take_tapped();
+        assert_eq!(batch.dropped, 0);
         assert_eq!(
-            probes(take_tapped()),
+            probes(batch.lines),
             [
                 "Server thread/WARN: tap probe 1".to_owned(),
                 format!("{thread}/ERROR: tap probe 2"),
@@ -758,18 +809,29 @@ mod tests {
         for i in 0..TAP_LINES + 5 {
             write_as("Server thread", log::Level::Info, &format!("tap probe {i}"));
         }
-        let kept = take_tapped();
-        assert!(kept.len() <= TAP_LINES);
+        let batch = take_tapped();
+        assert_eq!(batch.lines.len(), TAP_LINES);
+        assert_eq!(batch.lines.first().unwrap().message, "tap probe 0");
         assert_eq!(
-            kept.last().unwrap().message,
-            format!("tap probe {}", TAP_LINES + 4)
+            batch.lines.last().unwrap().message,
+            format!("tap probe {}", TAP_LINES - 1)
+        );
+        assert_eq!(batch.dropped, 5);
+        // The drop count resets after drain.
+        write_as("Server thread", log::Level::Info, "tap probe next");
+        let next = take_tapped();
+        assert_eq!(next.dropped, 0);
+        assert_eq!(
+            probes(next.lines),
+            ["Server thread/INFO: tap probe next".to_owned()]
         );
         // An oversized line is cut to the stated caps, at a character boundary: the message
         // ends in a three-byte character that straddles the cap, the thread name is long.
         let long = format!("tap probe long {}", "\u{20ac}".repeat(TAP_MESSAGE_BYTES));
         write_as(&"t".repeat(TAP_THREAD_BYTES + 50), log::Level::Info, &long);
         let kept = take_tapped();
-        let line = kept.last().unwrap();
+        assert_eq!(kept.dropped, 0);
+        let line = kept.lines.last().unwrap();
         assert_eq!(line.thread, "t".repeat(TAP_THREAD_BYTES));
         assert!(line.message.starts_with("tap probe long \u{20ac}"));
         assert!(line.message.len() <= TAP_MESSAGE_BYTES);
@@ -777,14 +839,140 @@ mod tests {
             TAP_MESSAGE_BYTES - line.message.len() < 3,
             "cut at the last whole character"
         );
+        // Turning the tap off discards queued lines and overflow counts.
+        for i in 0..TAP_LINES + 3 {
+            write_as("Server thread", log::Level::Info, &format!("tap drop {i}"));
+        }
         set_tap(false);
         write_as("Server thread", log::Level::Info, "tap probe after");
-        assert!(probes(take_tapped()).is_empty());
+        let after = take_tapped();
+        assert_eq!(after.dropped, 0);
+        assert!(probes(after.lines).is_empty());
+    }
+
+    #[test]
+    fn the_tap_skips_locking_when_idle() {
+        use log::Log;
+        let _guard = TAP_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        set_tap(false);
+        let (out, _receive) = mpsc::channel();
+        let logger = Logger {
+            out,
+            recent: Mutex::new(VecDeque::new()),
+            main_thread: "Server thread",
+            floods: Mutex::new(Floods::default()),
+        };
+        let before = TAP_LOCKS.load(std::sync::atomic::Ordering::Relaxed);
+        set_tap(false);
+        assert_eq!(take_tapped(), TappedBatch::default());
+        write_as("Server thread", log::Level::Info, "idle line");
+        write_only(log::Level::Warn, "idle write_only");
+        logger.log(
+            &log::Record::builder()
+                .args(format_args!("idle logger"))
+                .level(log::Level::Info)
+                .target("horizon_client::test")
+                .build(),
+        );
+        let after = TAP_LOCKS.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(before, after, "idle tap paths must not take the tap lock");
+    }
+
+    #[test]
+    fn the_log_still_records_lines_dropped_from_the_tap() {
+        use log::Log;
+        let _guard = TAP_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let (out, receive) = mpsc::channel();
+        let logger = Logger {
+            out,
+            recent: Mutex::new(VecDeque::new()),
+            main_thread: "Server thread",
+            floods: Mutex::new(Floods::default()),
+        };
+        set_tap(true);
+        let _ = take_tapped();
+        let total = TAP_LINES + 7;
+        for i in 0..total {
+            logger.log(
+                &log::Record::builder()
+                    .args(format_args!("overflow record {i}"))
+                    .level(log::Level::Info)
+                    .target("horizon_client::test")
+                    .build(),
+            );
+        }
+        let batch = take_tapped();
+        set_tap(false);
+        assert_eq!(batch.lines.len(), TAP_LINES);
+        assert_eq!(batch.dropped, 7);
+        assert_eq!(batch.lines.first().unwrap().message, "overflow record 0");
+        assert_eq!(
+            batch.lines.last().unwrap().message,
+            format!("overflow record {}", TAP_LINES - 1)
+        );
+        drop(logger);
+        let logged: Vec<String> = receive
+            .into_iter()
+            .flat_map(|msg| match msg {
+                Out::Write { lines, .. } => lines,
+                Out::Flush(_) => Vec::new(),
+            })
+            .collect();
+        assert_eq!(logged.len(), total);
+        assert!(
+            logged
+                .last()
+                .unwrap()
+                .contains(&format!("overflow record {}", total - 1))
+        );
+    }
+
+    #[test]
+    fn the_tap_follows_flood_notices_and_skips_suppressed_records() {
+        use log::Log;
+        let _guard = TAP_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
+        let (out, _receive) = mpsc::channel();
+        let logger = Logger {
+            out,
+            recent: Mutex::new(VecDeque::new()),
+            main_thread: "Server thread",
+            floods: Mutex::new(Floods::default()),
+        };
+        set_tap(true);
+        let _ = take_tapped();
+        for i in 0..FLOOD_LINES + 3 {
+            logger.log(
+                &log::Record::builder()
+                    .args(format_args!("flood warn {i}"))
+                    .level(log::Level::Warn)
+                    .target("horizon_client::test")
+                    .file(Some("flood_test.rs"))
+                    .line(Some(42))
+                    .build(),
+            );
+        }
+        let batch = take_tapped();
+        set_tap(false);
+        assert_eq!(batch.dropped, 0);
+        let flood_lines = FLOOD_LINES as usize;
+        let messages: Vec<&str> = batch.lines.iter().map(|l| l.message.as_str()).collect();
+        assert_eq!(messages.len(), flood_lines + 1);
+        assert_eq!(messages[0], "flood warn 0");
+        assert_eq!(
+            messages[flood_lines - 1],
+            format!("flood warn {}", FLOOD_LINES - 1)
+        );
+        assert!(
+            messages[flood_lines].contains("the next ones are counted, not logged"),
+            "{:?}",
+            messages[flood_lines]
+        );
     }
 
     #[test]
     fn native_mod_records_reach_the_file_with_their_targets() {
         use log::Log;
+        let _guard = TAP_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let dir =
             std::env::temp_dir().join(format!("horizon-native-log-test-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
@@ -834,6 +1022,7 @@ mod tests {
     #[test]
     fn horizon_stderr_and_external_file_records_stay_separate() {
         use log::Log;
+        let _guard = TAP_TEST_GUARD.lock().unwrap_or_else(|e| e.into_inner());
         let (out, receive) = mpsc::channel();
         let logger = Logger {
             out,

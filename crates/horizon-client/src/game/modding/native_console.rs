@@ -5,21 +5,30 @@ use horizon_client::logging;
 use mod_api::{CommandResult, ConsoleLevel, ConsoleLogRefusal};
 
 impl Game<'_> {
-    /// `console_line` for each line logged since the last server tick, while
-    /// a mod listens; the lines its listeners log are not kept.
+    /// `console_line` (and `console_line_v2`, with the batch's overflow
+    /// count on its first event) for each line logged since the last server
+    /// tick, while a mod listens to either; the lines its listeners log are
+    /// not kept.
     pub(super) fn native_console_lines(&mut self) {
-        let listened = mod_api::__private::listened(mod_api::HookId::ConsoleLine);
+        let listened = mod_api::__private::listened(mod_api::HookId::ConsoleLine)
+            || mod_api::__private::listened(mod_api::HookId::ConsoleLineV2);
         logging::set_tap(listened);
         if !listened {
             return;
         }
-        for line in logging::take_tapped() {
+        let batch = logging::take_tapped();
+        let mut dropped = batch.dropped;
+        for line in batch.lines {
             let level = match line.level {
                 log::Level::Error => "ERROR",
                 log::Level::Warn => "WARN",
                 _ => "INFO",
             };
-            logging::untapped(|| self.native_console_line(level, &line.thread, &line.message));
+            let line_dropped = std::mem::take(&mut dropped);
+            logging::untapped(|| {
+                self.native_console_line(level, &line.thread, &line.message);
+                self.native_console_line_v2(level, &line.thread, &line.message, line_dropped);
+            });
         }
     }
 
