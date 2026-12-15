@@ -728,6 +728,9 @@ fn mutate_metadata(scene: &mut Scene, s: u64) {
                     p.name = Some(format!("bench-{}", s % 5));
                     p.slim = Some(s.is_multiple_of(2));
                 }
+                Value::VillagerType(v) => {
+                    *v = Some(format!("bench:villager_{}", s % 5).into());
+                }
             }
         }
     }

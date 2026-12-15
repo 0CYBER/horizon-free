@@ -2059,7 +2059,10 @@ impl<L: FinalizeLevel + ?Sized, R: RandomSource> Ctx<'_, L, R> {
     fn villager_type(&mut self, m: &mut Mob) {
         if !super::villager::ext(m).is_some_and(|e| e.data_finalized) {
             let at = block(m);
-            m.extra.variant = self.level.mob_maps().villager_type(&self.level.biome(at));
+            self.level
+                .mob_maps()
+                .villager_type(&self.level.biome(at))
+                .apply(m);
             super::villager::ext_mut(m).data_finalized = true;
         }
     }

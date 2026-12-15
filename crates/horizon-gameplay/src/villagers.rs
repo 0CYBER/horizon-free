@@ -6,7 +6,7 @@ use horizon_client::{
     entities::ItemEntity,
     gossip::{self, GossipType},
     items::{ItemStack, Items},
-    mobs::{Mob, Species, Who, spawning, villager, villager_brain},
+    mobs::{Mob, Species, Who, villager, villager_brain, villager_types::VillagerType},
 };
 use horizon_core::{geometry::Vec3, position::BlockPos};
 
@@ -204,7 +204,7 @@ pub fn villager_birth<L: VillagerLevel + ?Sized>(
     l: &mut L,
     parent: u32,
     partner: u32,
-    child: Option<([i32; 3], Option<u8>)>,
+    child: Option<([i32; 3], Option<u32>)>,
 ) {
     let (Some(ia), Some(ib)) = (l.villager_index(parent), l.villager_index(partner)) else {
         return;
@@ -212,7 +212,7 @@ pub fn villager_birth<L: VillagerLevel + ?Sized>(
     let p = l.parts();
     villager::ext_mut(&mut p.mobs[ib]).eat_and_digest(p.items);
     let from = p.mobs[ia].position;
-    let Some((bed, variant)) = child else {
+    let Some((bed, inherited_from)) = child else {
         // VillagerMakeLove: entity event 13 for the partner, then the parent.
         for i in [ib, ia] {
             let id = l.mobs()[i].id;
@@ -220,14 +220,12 @@ pub fn villager_birth<L: VillagerLevel + ?Sized>(
         }
         return;
     };
-    let variant = variant.unwrap_or_else(|| {
-        let facts = l.biome_facts(
-            from.x.floor() as i32,
-            from.y.floor() as i32,
-            from.z.floor() as i32,
-        );
-        spawning::villager_type(&facts)
-    });
+    // `Villager.getBreedOffspring`: resolve the biome at the initiating parent
+    // or copy the chosen parent's identity, not its vanilla fallback slot.
+    let variant = match inherited_from {
+        Some(id) => VillagerType::of(&p.mobs[if id == partner { ib } else { ia }]),
+        None => l.biome_villager_type(block_of(from)),
+    };
     l.parts().mobs[ib].extra.age = 6000;
     let Some(id) = l.spawn_mob_raw("minecraft:villager", [from.x, from.y, from.z], true) else {
         // `VillagerMakeLove.tryToGiveBirth` releases the child's bed when
@@ -555,8 +553,12 @@ pub fn kick_villager_out_of_bed<L: VillagerLevel + ?Sized>(l: &mut L, head: [i32
 
 /// `Villager.getBreedOffspring`: sets the child's type, clears its profession,
 /// marks its data finalized, and sets baby age and claimed bed.
-fn init_bred_child(child: &mut Mob, variant: u8, bed: [i32; 3]) {
-    child.extra.variant = variant;
+fn init_bred_child(
+    child: &mut Mob,
+    variant: horizon_client::mobs::villager_types::VillagerType,
+    bed: [i32; 3],
+) {
+    variant.apply(child);
     child.extra.profession = Default::default();
     child.extra.age = -24000;
     child.extra.bed = Some(bed);
@@ -633,7 +635,7 @@ mod tests {
             Vec3::ZERO,
             0.0,
         );
-        init_bred_child(&mut child, 2, [4, 64, 8]);
+        init_bred_child(&mut child, VillagerType::Vanilla(2), [4, 64, 8]);
         assert_eq!(child.extra.variant, 2);
         assert_eq!(child.extra.age, -24000);
         assert_eq!(child.extra.bed, Some([4, 64, 8]));

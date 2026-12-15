@@ -439,9 +439,16 @@ pub fn jeb_wool_rgb(age: f32) -> u32 {
     };
     mix(16) | mix(8) | mix(0)
 }
-pub const VILLAGER_TYPES: [&str; 7] = [
-    "plains", "desert", "jungle", "savanna", "snow", "swamp", "taiga",
-];
+macro_rules! vanilla_villager_types {
+    ($($name:literal),+ $(,)?) => {
+        pub const VILLAGER_TYPES: [&str; 7] = [$($name),+];
+        pub(super) const VILLAGER_TYPE_IDS: [&str; VILLAGER_TYPES.len()] =
+            [$(concat!("minecraft:", $name)),+];
+    };
+}
+vanilla_villager_types!(
+    "plains", "desert", "jungle", "savanna", "snow", "swamp", "taiga"
+);
 fn baby_or<'a>(
     m: &Mob,
     adult: impl Into<Cow<'a, str>>,
@@ -1267,7 +1274,13 @@ fn layers_into(m: &Mob, age: f32, worn: &WornArmor, v: &mut Vec<Layer>) {
                 (true, false) => ZOMBIE_TYPE_ADULT[ti],
                 (true, true) => ZOMBIE_TYPE_BABY[ti],
             };
-            push(v, model, type_tex, white, false);
+            let texture = m
+                .extra
+                .villager_type
+                .as_deref()
+                .and_then(|id| villager_client::type_texture(id, zombie))
+                .unwrap_or(Cow::Borrowed(type_tex));
+            push(v, model, texture, white, false);
             let nitwit = m.extra.profession.index() == Some(11);
             if !baby && let Some(texture) = villager_client::texture(&m.extra.profession, zombie) {
                 push(v, model, texture, white, false);
@@ -3244,6 +3257,7 @@ fn render_visible_with_packs(
         // VillagerProfessionLayer: the type layer under a profession's full hat draws on
         // `noHatModel`, a model of its own, the others on the parent model.
         let type_hat_shown = if matches!(m.species(), Species::Villager | Species::ZombieVillager)
+            && m.extra.villager_type.is_none()
             && let Some((folder, _variant)) = layer
                 .texture
                 .split_once("/type/")

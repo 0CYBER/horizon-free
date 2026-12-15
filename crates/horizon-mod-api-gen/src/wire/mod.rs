@@ -72,6 +72,7 @@ pub(super) const IMPORTS: &[&str] = &[
     "EnchantmentDamageEffects",
     "PoiTypeExtensions",
     "VillagerProfessions",
+    "VillagerTypes",
     "LoadConditions",
     "CauldronFluidContents",
     "BlockAndTintGetter",

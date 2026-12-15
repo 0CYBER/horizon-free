@@ -296,6 +296,7 @@ horizon_client::game::tnt::Game<'_>::tnt_geometry  #22815
 horizon_client::game::native_entity_invulnerable::Game<'_>::saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_invulnerable::Game<'_>::set_saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_state::Body::Other::0  #22673
+horizon_client::game::native_merchant_refs::registry_index  #19382
 horizon_client::game::native_hooks::NativeRecipeLayout  #22932
 horizon_client::game::native_hooks::NativeRecipeResult  #22932
 horizon_client::game::native_hooks::NativeRecipeResult::chance  #22932
