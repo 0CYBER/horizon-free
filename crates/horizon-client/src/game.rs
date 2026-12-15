@@ -1313,6 +1313,9 @@ struct Game<'a> {
     >,
     /// Frames drawn with the player in the world, for `--world-frames`.
     world_frames: u64,
+    /// The last frame `render_with` presented was the startup loading overlay shown while a
+    /// shader pack compiles, not the world: it doesn't count as a world frame.
+    shader_overlay_frame: bool,
     fps: f32,
     fps_frames: u64,
     fps_at: Instant,
@@ -8886,6 +8889,7 @@ impl Game<'_> {
         &mut self,
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
+        self.shader_overlay_frame = false;
         // Every read of `hud_layer_bounds` in this frame sees the last HUD pass's boxes.
         self.hud_layers_drawn.frame_start();
         self.begin_frame_draws();
@@ -8908,6 +8912,12 @@ impl Game<'_> {
             self.apply_ui_settings();
         }
         self.follow_frame();
+        // Begin compiling the selected shader pack while the world-opening screen is still
+        // covering the frame. Otherwise the first gameplay frame can be shown without the pack
+        // while its pipelines compile in the background.
+        if self.title.is_none() && self.player.is_some() {
+            self.tick_shader_pack_loading();
+        }
         self.observe_screen();
         // `Gui.setScreen` clears the focus of the screen it leaves: a menu
         // that comes back starts with no widget highlighted.
@@ -9561,6 +9571,29 @@ impl Game<'_> {
         } else {
             self.shader_pack_inputs(camera, alpha as f32, &sky)
         };
+        if !title
+            && self.screen == Screen::Playing
+            && self.player.is_some()
+            && let Some(renderer) = &mut self.renderer
+            && renderer.shader_pack_loading()
+        {
+            // The pack was started from the level-loading screen but the server may finish
+            // first. Keep showing a loading frame instead of presenting the world without its
+            // shader for one or more redraws. The title and disconnect screens never show it:
+            // their own frames leave the pack's build alone, so the overlay would never lift.
+            self.shader_overlay_frame = true;
+            Self::draw_native_loading_overlay(
+                &mut hud,
+                &self.gui.atlas,
+                "",
+                0.0,
+                self.settings.file.bool("darkMojangStudiosBackground"),
+                mod_api::LoadingOverlayPhase::Startup,
+            );
+            pr.lap("pr_loading");
+            drop(prepare);
+            return renderer.render(&loading_frame(&hud));
+        }
         if !title {
             let (built, static_sections, visible_static_sections, static_stats) =
                 spans::time("entity_geometry", || {
@@ -11469,6 +11502,7 @@ impl Game<'_> {
                     let ticked = Instant::now();
                     self.flush_immediate_meshes();
                     let rendered = if exporting {
+                        self.shader_overlay_frame = false;
                         self.export.is_some() && self.export_draw()
                     } else {
                         self.render_and_flip(elapsed)?
@@ -11646,6 +11680,7 @@ impl Game<'_> {
                         if self.title.is_none()
                             && self.screen == Screen::Playing
                             && self.player.is_some()
+                            && !self.shader_overlay_frame
                         {
                             if let Some(presented) = presented_elapsed {
                                 self.perf
@@ -11980,6 +12015,7 @@ impl<'a> Game<'a> {
             mod_view_distances: Default::default(),
             item_level_cache: Default::default(),
             world_frames: 0,
+            shader_overlay_frame: false,
             fps: 0.0,
             fps_frames: 0,
             fps_at: now,
