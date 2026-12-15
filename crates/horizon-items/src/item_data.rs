@@ -1709,6 +1709,36 @@ fn canonical_other_component(id: &str, tag: &Tag) -> Tag {
             }
         }
     }
+    // Codec defaults are elided on encode: an empty `death_effects` list
+    // and an attribute modifier's default `slot:"any"`.
+    match id {
+        "minecraft:death_protection" => {
+            if let Tag::Compound(fields) = &mut value
+                && matches!(fields.get(&JavaString::from("death_effects")), Some(Tag::List(effects)) if effects.is_empty())
+            {
+                fields.remove(&JavaString::from("death_effects"));
+            }
+        }
+        "minecraft:attribute_modifiers" => {
+            // Both the compound form and the retained bare-list form elide it.
+            let modifiers = match &mut value {
+                Tag::Compound(fields) => fields.get_mut(&JavaString::from("modifiers")),
+                list @ Tag::List(_) => Some(list),
+                _ => None,
+            };
+            if let Some(Tag::List(modifiers)) = modifiers {
+                for modifier in modifiers.iter_mut() {
+                    if let Some(Tag::String(slot)) = modifier.get("slot")
+                        && slot.to_string_lossy() == "any"
+                        && let Tag::Compound(entry) = modifier
+                    {
+                        entry.remove(&JavaString::from("slot"));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
     value
 }
 /// The saved `DataComponentPatch.CODEC` compound, or None when default.
@@ -1888,6 +1918,12 @@ fn normalize_saved_stack(stack: &mut ItemStack) {
     for (key, value) in &mut data.other {
         match key.as_str() {
             "minecraft:map_decorations" => *value = canonical_other_component(key, value),
+            // The save elides these codec defaults; comparison must see the
+            // same forms or a reloaded stack would not match the saved one.
+            "minecraft:death_protection" | "minecraft:attribute_modifiers" => {
+                *value = canonical_other_component(key, value);
+                crate::item_nbt::canonicalize_component_for_comparison(key, value);
+            }
             "minecraft:lodestone_tracker" => canonical_lodestone_tracker(value),
             _ => crate::item_nbt::canonicalize_component_for_comparison(key, value),
         }
