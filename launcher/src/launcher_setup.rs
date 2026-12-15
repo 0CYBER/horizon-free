@@ -2,6 +2,12 @@
 //! launcher's own updates and the release list.
 use super::*;
 
+/// Whether a launcher download page may be offered: a package-managed copy updates through
+/// its package manager, and a blank website is "hide the link" (see `Links`): no page.
+fn download_page_offered(website: &str, package_managed: bool) -> bool {
+    !package_managed && !website.trim().is_empty()
+}
+
 impl Launcher {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let migration_error = instances::absorb_held_selection().err();
@@ -552,7 +558,7 @@ impl Launcher {
     }
 
     pub(crate) fn launcher_download_available(&self) -> bool {
-        !backend::package_managed_launcher()
+        download_page_offered(&self.links.website, backend::package_managed_launcher())
     }
 
     pub(crate) fn update_launcher(&mut self, release: Release) {
@@ -757,6 +763,21 @@ mod tests {
         assert!(
             notifications.get() > notifications_after_blur,
             "reactivating the window should notify to repaint"
+        );
+    }
+
+    #[test]
+    fn a_blank_website_offers_no_download_page() {
+        assert!(!download_page_offered("", false), "no website, no page");
+        assert!(
+            !download_page_offered("   ", false),
+            "whitespace hides the link too"
+        );
+        assert!(download_page_offered("https://example.com", false));
+        assert!(download_page_offered("  https://example.com  ", false));
+        assert!(
+            !download_page_offered("https://example.com", true),
+            "package-managed copies update through their package manager"
         );
     }
 }
