@@ -62,6 +62,95 @@ fn home(name: &str) -> PathBuf {
     home
 }
 
+/// A toggle rewrites the whole settings file beside it and renames it into
+/// place: the other lines stay, and no temporary file is left behind.
+#[test]
+fn a_toggle_rewrites_options_without_leaving_a_temp_file() {
+    let home = home("atomic-toggle");
+    let glass = find(&home, Kind::Resource, "Glass.zip").unwrap();
+    set_enabled(&home, &glass, true).unwrap();
+    let text = fs::read_to_string(home.join("options.txt")).unwrap();
+    assert!(text.contains("lang:fr_ch\n"), "other lines stay: {text}");
+    assert!(text.contains("file/Glass.zip"), "{text}");
+    let names: Vec<String> = fs::read_dir(&home)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        names.iter().all(|name| !name.contains(".tmp")),
+        "no temp file left: {names:?}"
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
+/// A settings file that is a link to shared settings stays a link, and the
+/// shared file is the one rewritten.
+#[cfg(unix)]
+#[test]
+fn a_linked_options_file_stays_linked_and_updates_its_target() {
+    let home = home("linked-options");
+    let shared = home.join("shared/options.txt");
+    fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    fs::write(
+        &shared,
+        "version:4786\nresourcePacks:[\"vanilla\"]\nlang:fr_ch\n",
+    )
+    .unwrap();
+    let link = home.join("options.txt");
+    fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(&shared, &link).unwrap();
+    let glass = find(&home, Kind::Resource, "Glass.zip").unwrap();
+    set_enabled(&home, &glass, true).unwrap();
+    assert!(
+        fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link itself is kept"
+    );
+    let text = fs::read_to_string(&shared).unwrap();
+    assert!(
+        text.contains("file/Glass.zip"),
+        "the target changed: {text}"
+    );
+    assert!(text.contains("lang:fr_ch"), "other lines stay: {text}");
+    fs::remove_dir_all(&home).unwrap();
+}
+
+/// A link chain past the resolution limit is refused, not renamed over: the
+/// shared target and every link in the chain stay as they were.
+#[cfg(unix)]
+#[test]
+fn a_link_chain_past_the_limit_is_refused() {
+    let home = home("linked-options-long-chain");
+    let shared = home.join("shared/options.txt");
+    fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    fs::write(&shared, "resourcePacks:[\"vanilla\"]\n").unwrap();
+    let mut previous = shared.clone();
+    for n in 0..17 {
+        let link = home.join(format!("link{n}"));
+        std::os::unix::fs::symlink(&previous, &link).unwrap();
+        previous = link;
+    }
+    let options = home.join(OPTIONS);
+    fs::remove_file(&options).unwrap();
+    std::os::unix::fs::symlink(&previous, &options).unwrap();
+    assert!(set_line(&options, "resourcePacks", "[]").is_err());
+    assert_eq!(
+        fs::read_to_string(&shared).unwrap(),
+        "resourcePacks:[\"vanilla\"]\n",
+        "the shared target is untouched"
+    );
+    assert!(
+        fs::symlink_metadata(&options)
+            .unwrap()
+            .file_type()
+            .is_symlink(),
+        "the link itself is kept"
+    );
+    fs::remove_dir_all(&home).unwrap();
+}
+
 #[test]
 fn lists_what_the_game_reads_and_which_are_on() {
     let home = home("list");

@@ -308,8 +308,37 @@ fn read_text(path: impl AsRef<Path>) -> String {
         .unwrap_or_default()
 }
 
+/// `path` with any links followed to the file they name: renaming over a link
+/// itself would replace the link and leave the shared settings it points at
+/// unchanged (the write beside it must also be on the target's folder).
+fn resolve_link(path: &Path) -> Result<PathBuf, String> {
+    let mut current = path.to_path_buf();
+    for _ in 0..16 {
+        let Ok(meta) = fs::symlink_metadata(&current) else {
+            return Ok(current);
+        };
+        if !meta.file_type().is_symlink() {
+            return Ok(current);
+        }
+        let link = fs::read_link(&current).map_err(|e| format!("{}: {e}", current.display()))?;
+        current = if link.is_absolute() {
+            link
+        } else {
+            current.parent().map_or(link.clone(), |dir| dir.join(&link))
+        };
+    }
+    // Still a link after the limit (a longer chain, or a loop): refuse rather
+    // than rename over the link itself and leave its target unchanged.
+    if fs::symlink_metadata(&current).is_ok_and(|m| m.file_type().is_symlink()) {
+        return Err(format!("{}: too many links", path.display()));
+    }
+    Ok(current)
+}
+
 /// Sets `key:value` in the file, or adds the line; every other line stays.
 fn set_line(path: &Path, key: &str, value: &str) -> Result<(), String> {
+    let resolved = resolve_link(path)?;
+    let path = resolved.as_path();
     // Rewriting a file too large to read would replace it with one line.
     if fs::metadata(path).is_ok_and(|m| m.len() > crate::instances::MAX_TEXT_FILE) {
         return Err(trf(
@@ -353,7 +382,19 @@ fn set_line(path: &Path, key: &str, value: &str) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    fs::write(path, text).map_err(|e| format!("{}: {e}", path.display()))
+    // Beside the file, flushed, then renamed into place: truncating options.txt
+    // in place would leave the game's settings half-written if the write is
+    // interrupted, and a second writer's bytes could be mixed into it.
+    let dir = path.parent().unwrap_or(Path::new("."));
+    let mut tmp =
+        tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("{}: {e}", path.display()))?;
+    use std::io::Write as _;
+    tmp.write_all(text.as_bytes())
+        .and_then(|()| tmp.as_file().sync_all())
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    tmp.persist(path)
+        .map(drop)
+        .map_err(|e| format!("{}: {}", path.display(), e.error))
 }
 
 /// Turns a pack on or off. A resource pack turned on goes on top; a shader pack turned on
