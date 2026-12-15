@@ -1,0 +1,2 @@
+# The server reads the box of the player whose turn runs from its body (scale, pose), not the guest record it left.
+horizon-client game::native_entity_motion::tests::the_server_reads_the_acting_players_own_box lib daily resources
