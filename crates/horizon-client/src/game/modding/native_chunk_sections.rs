@@ -333,6 +333,7 @@ impl Game<'_> {
                     && !self.world.chunks.contains_key(&(x, z))
                     && !self.streaming.commanded().contains(&(x, z))
                     && !self.streaming.mod_tickets().holds((x, z))
+                    && !self.chunk_owned_elsewhere((x, z))
             })
             .collect();
         erase.sort_unstable();

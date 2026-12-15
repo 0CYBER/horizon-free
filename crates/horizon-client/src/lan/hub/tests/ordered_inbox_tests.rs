@@ -798,3 +798,131 @@ fn a_players_anticheat_state_follows_them_across_hubs() {
     second.copy_region_settings(&hub);
     assert_eq!(second.anticheat.as_ref().unwrap().config, changed);
 }
+
+/// Unsigned `/say`, `/me`, and console/source chat reach players in other regions via the shared
+/// roster while honoring `chat_recipient` hidden lists and client `chat_visibility`.
+#[test]
+fn unsigned_command_and_source_chat_reach_remote_regions_and_honor_hidden() {
+    use crate::lan::Out;
+    use horizon_protocol::packets::configuration::ClientInformation;
+    use std::sync::atomic::AtomicI32;
+
+    let (mut server, server_out) = hub_with_a_guest();
+    let remote_uuid = server.guests[0].uuid;
+    server.publish_roster();
+
+    let mut region = server.region_shell();
+    let (sender_tx, _sender_rx) = std::sync::mpsc::channel();
+    let mut sender = Guest::new(
+        Joined {
+            conn: 99,
+            uuid: 999,
+            name: "Alice".into(),
+            properties: Vec::new(),
+            info: ClientInformation::new(2),
+            brand: "test".into(),
+            sender: PlayerSender::new(sender_tx, Arc::default()),
+            latency: Arc::new(AtomicI32::new(0)),
+            address: "127.0.0.1:25565".parse().unwrap(),
+            expected: false,
+        },
+        200,
+        [0.0, 64.0, 0.0],
+        2,
+    );
+    sender.placed = true;
+    sender.loaded = true;
+    region.guests.push(sender);
+    region.publish_roster();
+
+    let disguised_texts = |rx: &std::sync::mpsc::Receiver<Out>| -> Vec<String> {
+        let mut out = Vec::new();
+        for item in rx.try_iter() {
+            let bodies = match item {
+                Out::Packet(b) => vec![b],
+                Out::Packets(bs) => bs,
+                Out::Disconnect(_) => continue,
+            };
+            for body in bodies {
+                let mut reader = horizon_protocol::buf::Reader::new(&body);
+                let id = reader.varint().unwrap();
+                if let C::DisguisedChat(p) = C::decode(id, reader.rest()).unwrap() {
+                    out.push(horizon_protocol::text::plain(
+                        &p.message,
+                        &Default::default(),
+                    ));
+                }
+            }
+        }
+        out
+    };
+
+    // Unsigned `/say` from region reaches remote player on server hub.
+    region.broadcast_command_chat(0, "say_command", None, "hello all", &[], &mut Vec::new());
+    assert_eq!(disguised_texts(&server_out), vec!["hello all"]);
+
+    // Unsigned `/me` hidden by `chat_recipient` does NOT reach the hidden remote player.
+    region.broadcast_command_chat(
+        0,
+        "emote_command",
+        None,
+        "secret emote",
+        &[remote_uuid],
+        &mut Vec::new(),
+    );
+    assert!(disguised_texts(&server_out).is_empty());
+
+    // Source chat (console `/say`) reaches remote players.
+    region.broadcast_source_chat(
+        "say_command",
+        horizon_protocol::text::literal("Server"),
+        horizon_protocol::text::literal("console hi"),
+        None,
+        &[],
+    );
+    assert_eq!(disguised_texts(&server_out), vec!["console hi"]);
+
+    // Remote player with chat hidden (`chat_visibility != 0`) is skipped.
+    server.guests.update(0, |g| g.info.chat_visibility = 2);
+    server.publish_roster();
+    region.broadcast_command_chat(0, "say_command", None, "filtered", &[], &mut Vec::new());
+    assert!(disguised_texts(&server_out).is_empty());
+}
+
+/// `Hub::broadcast_system_all` (`ServerHost::broadcast`) delivers system chat to remote-region
+/// players even when the caller's hub has no local guests (e.g. global tick / console).
+#[test]
+fn broadcast_system_all_reaches_remote_region_guests_with_empty_local_hub() {
+    use crate::lan::Out;
+
+    let (region_a, out_a) = hub_with_a_guest();
+    region_a.publish_roster();
+
+    // Global hub has zero local guests, sharing the same roster.
+    let global = region_a.region_shell();
+    assert!(global.guests.is_empty());
+    global.broadcast_system_all(&C::SystemChat(play::SystemChat {
+        content: horizon_protocol::text::literal("Server restart in 5m"),
+        overlay: false,
+    }));
+
+    let mut texts = Vec::new();
+    for item in out_a.try_iter() {
+        let bodies = match item {
+            Out::Packet(b) => vec![b],
+            Out::Packets(bs) => bs,
+            Out::Disconnect(_) => continue,
+        };
+        for body in bodies {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            if let C::SystemChat(p) = C::decode(id, reader.rest()).unwrap() {
+                texts.push(horizon_protocol::text::plain(
+                    &p.content,
+                    &Default::default(),
+                ));
+            }
+        }
+    }
+    assert_eq!(texts, vec!["Server restart in 5m"]);
+}

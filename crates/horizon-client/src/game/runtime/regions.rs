@@ -1133,9 +1133,10 @@ impl Game<'_> {
         // The task queues are the server's, one set for all its games, and so is the global tick.
         self.regions.tasks = Arc::clone(&from.regions.tasks);
         self.regions.global = Arc::clone(&from.regions.global);
-        // The native mods' open world: the same handles and delayed tasks on every thread.
+        // The native mods' open world: the same handles, delayed tasks, HTTP queue and detached command replies on every thread.
         self.native_lifecycle
             .share_world_from(&from.native_lifecycle);
+        self.native_commands.replies = from.native_commands.replies.clone();
         self.world_flat = from.world_flat;
         self.world_debug = from.world_debug;
         // The server's tables, shared: building them reads every item and recipe file from disk.
@@ -1149,6 +1150,24 @@ impl Game<'_> {
         self.copy_tick_settings_from(from);
         self.lend_scoreboard_from(from);
         self.copy_command_tables_from(from);
+    }
+
+    /// Whether `chunk` of the current dimension is owned or held by another game of this server
+    /// (another resident region, the server's still-held set, a lent region on the server, or a
+    /// section this region is leaving): saved-chunk deletion (`level_delete_chunks`) must never
+    /// erase it from disk.
+    pub(in crate::game) fn chunk_owned_elsewhere(&self, chunk: (i32, i32)) -> bool {
+        let leaving = self
+            .regions
+            .leaving
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        is_chunk_owned_elsewhere(
+            self.regions.link.as_ref(),
+            &leaving,
+            self.regions.resident.get(&self.dim),
+            chunk,
+        )
     }
 
     /// What a command is parsed against, as the server's game has it: the command tree and the registries (item
@@ -3847,6 +3866,99 @@ impl Game<'_> {
             });
         }
         LevelSplit { parts, chunks }
+    }
+}
+
+/// Pure ownership check behind [`Game::chunk_owned_elsewhere`].
+fn is_chunk_owned_elsewhere(
+    link: Option<&RegionLink>,
+    leaving: &FxHashSet<super::region_map::Section>,
+    resident: Option<&ResidentSet>,
+    chunk: (i32, i32),
+) -> bool {
+    if leaving.contains(&(chunk.0 >> SECTION_SHIFT, chunk.1 >> SECTION_SHIFT)) {
+        return true;
+    }
+    if let Some(link) = link
+        && (link
+            .shared
+            .map
+            .owner_of_chunk(chunk)
+            .is_some_and(|o| o.id != link.id)
+            || link.shared.server_holds(chunk))
+    {
+        return true;
+    }
+    if let Some(set) = resident
+        && (set.shared.map.owner_of_chunk(chunk).is_some() || set.lent.contains(&chunk))
+    {
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod ownership_tests {
+    use super::*;
+
+    /// `level_delete_chunks` skips chunks owned by any other resident region, held by the server,
+    /// lent to a resident region, or in a section this region is leaving.
+    #[test]
+    fn chunk_owned_elsewhere_protects_other_regions_and_server_held_chunks() {
+        let shared = Arc::new(SetShared::default());
+        let sec_a = (0 >> SECTION_SHIFT, 0 >> SECTION_SHIFT);
+        let sec_b = (64 >> SECTION_SHIFT, 0 >> SECTION_SHIFT);
+        shared.map.claim(1, sec_a, Kind::Ticking);
+        shared.map.claim(2, sec_b, Kind::Ticking);
+        shared.set_server_held([(1, 1)].into_iter());
+
+        let empty_leaving = FxHashSet::default();
+        let link_a = RegionLink {
+            id: 1,
+            shared: Arc::clone(&shared),
+            spares: Arc::new(Spares::default()),
+            ids: Arc::new(AtomicU64::new(2)),
+            pool: Arc::new(AtomicU32::new(1)),
+        };
+        assert!(
+            is_chunk_owned_elsewhere(Some(&link_a), &empty_leaving, None, (64, 0)),
+            "region A must not delete region B's chunk"
+        );
+        assert!(
+            is_chunk_owned_elsewhere(Some(&link_a), &empty_leaving, None, (1, 1)),
+            "region A must not delete a chunk still held by the server"
+        );
+        assert!(
+            !is_chunk_owned_elsewhere(Some(&link_a), &empty_leaving, None, (0, 0)),
+            "region A may delete its own unloaded chunk"
+        );
+
+        let mut leaving = FxHashSet::default();
+        leaving.insert(sec_a);
+        assert!(
+            is_chunk_owned_elsewhere(Some(&link_a), &leaving, None, (0, 0)),
+            "region A must not delete a chunk in a section it is leaving"
+        );
+
+        let mut lent = horizon_client::fast_hash::FxHashSet::default();
+        lent.insert((128, 0));
+        let resident = ResidentSet {
+            games: Vec::new(),
+            lent: Arc::new(lent),
+            shared: Arc::clone(&shared),
+        };
+        assert!(
+            is_chunk_owned_elsewhere(None, &empty_leaving, Some(&resident), (64, 0)),
+            "server must not delete a resident region's chunk"
+        );
+        assert!(
+            is_chunk_owned_elsewhere(None, &empty_leaving, Some(&resident), (128, 0)),
+            "server must not delete a lent chunk"
+        );
+        assert!(
+            !is_chunk_owned_elsewhere(None, &empty_leaving, Some(&resident), (256, 0)),
+            "server may delete an unowned, unloaded chunk"
+        );
     }
 }
 

@@ -43,7 +43,7 @@ pub(in crate::game) struct NativeCommandState {
     /// Bumped each time the mods are asked; a hub holds the one it was given.
     generation: u64,
     /// The command sources mods kept to answer later (`Commands::detach_reply`).
-    pub(super) replies: super::command_reply::ReplyBook,
+    pub(in crate::game) replies: super::command_reply::SharedReplyBook,
     /// The connections of held arrivals whose first tree a deferred placement left out: sent at
     /// confirmation whatever the gate is then (`send_held_initial_tree`).
     pub(in crate::game) held_trees: Vec<u32>,

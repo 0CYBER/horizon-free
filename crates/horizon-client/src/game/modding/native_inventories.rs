@@ -24,7 +24,50 @@ use mod_api::{
     __private::game::Fields, PlayerInventoryError as Error, PlayerInventoryKind,
     PlayerInventoryMove, PlayerInventorySnapshot, PlayerRef, TransactionLifecycle,
 };
-use std::path::Path;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
+
+/// Per-(world, UUID) locks serializing offline playerdata read-modify-write mutations across
+/// concurrent regions so two regions cannot both read the same `.dat` stack, pass the expected
+/// check, and duplicate items into live recipients.
+static OFFLINE_INVENTORY_LOCKS: LazyLock<Mutex<HashMap<(PathBuf, u128), Weak<Mutex<()>>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn offline_inventory_lock(world_root: &Path, uuid: u128) -> Arc<Mutex<()>> {
+    let mut map = OFFLINE_INVENTORY_LOCKS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let key = (world_root.to_path_buf(), uuid);
+    if let Some(existing) = map.get(&key).and_then(Weak::upgrade) {
+        return existing;
+    }
+    if map.len() > 256 {
+        map.retain(|_, v| v.strong_count() > 0);
+    }
+    let lock = Arc::new(Mutex::new(()));
+    map.insert(key, Arc::downgrade(&lock));
+    lock
+}
+
+fn with_offline_inventory_locks<R>(
+    world_root: &Path,
+    uuids: &[u128],
+    f: impl FnOnce() -> R,
+) -> R {
+    let mut sorted = uuids.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let locks: Vec<Arc<Mutex<()>>> = sorted
+        .into_iter()
+        .map(|uuid| offline_inventory_lock(world_root, uuid))
+        .collect();
+    let _guards: Vec<_> = locks
+        .iter()
+        .map(|l| l.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+        .collect();
+    f()
+}
 
 /// Which of the two inventories to inspect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,10 +374,13 @@ impl Game<'_> {
     fn finish_inventory_autosaves(&mut self, players: &[u128]) -> Result<(), Error> {
         let host = self.lan.as_ref().ok_or(Error::NoServer)?;
         // A player another region holds is live there: neither their file nor this game's guests are theirs.
-        if players
-            .iter()
-            .any(|&uuid| host.hub.far_player(uuid).is_some())
-        {
+        // Local guests take precedence so a stale remote `seen.players` report right after a handoff
+        // cannot reject a player who is already held locally.
+        if players.iter().any(|&uuid| {
+            !host.hub.guests.iter().any(|g| g.uuid == uuid)
+                && (host.hub.far_player(uuid).is_some()
+                    || self.away_server_players().any(|p| p.uuid == uuid))
+        }) {
             return Err(Error::Elsewhere);
         }
         if players
@@ -360,9 +406,6 @@ impl Game<'_> {
         if host.hub.player_logout_pending(uuid) {
             return Err(Error::LoggingIn);
         }
-        if host.hub.far_player(uuid).is_some() {
-            return Err(Error::Elsewhere);
-        }
         if let Some(i) = host.hub.guests.iter().position(|g| g.uuid == uuid) {
             let g = &host.hub.guests[i];
             return if !g.placed {
@@ -378,6 +421,11 @@ impl Game<'_> {
             } else {
                 Ok(Side::Live(i))
             };
+        }
+        if host.hub.far_player(uuid).is_some()
+            || self.away_server_players().any(|p| p.uuid == uuid)
+        {
+            return Err(Error::Elsewhere);
         }
         if host.hub.player_logout_save_failed(uuid) {
             return Err(Error::File("the player's last logout save failed".into()));
@@ -433,11 +481,10 @@ impl Game<'_> {
 
     /// The side of one player for a single-inventory change: live here, or their file, never one another
     /// region holds and never a backup that a write would replace.
-    fn single_side(&mut self, uuid: u128) -> Result<Side, Error> {
+    fn single_side(&self, uuid: u128) -> Result<Side, Error> {
         if self.transaction_lifecycle() != TransactionLifecycle::None {
             return Err(Error::Transaction);
         }
-        self.finish_inventory_autosaves(&[uuid])?;
         let side = self.inventory_side(uuid)?;
         if matches!(&side, Side::File(saved) if saved.backup_only) {
             return Err(Error::BackupOnly);
@@ -483,18 +530,30 @@ impl Game<'_> {
         slot: u32,
         expected: &ItemStack,
     ) -> Result<(), Error> {
-        let kind = kind.into();
-        let side = self.single_side(uuid)?;
-        let mut slots = match &side {
-            Side::Live(i) => guest_slots(&self.lan.as_ref().expect("live").hub.guests[*i], kind),
-            Side::File(saved) => level_slots(&saved.level, kind),
-        };
-        let cell = slots.get_mut(slot as usize).ok_or(Error::StackChanged)?;
-        let stack = cell.take().ok_or(Error::StackChanged)?;
-        if stack != *expected {
-            return Err(Error::StackChanged);
+        if self.transaction_lifecycle() != TransactionLifecycle::None {
+            return Err(Error::Transaction);
         }
-        self.store_single_side(side, kind, uuid, slots)
+        // Drain autosave completions and their synchronous mod listeners before taking the
+        // per-UUID offline inventory mutex so a listener reentering the inventory API cannot
+        // deadlock on the same mutex.
+        self.finish_inventory_autosaves(&[uuid])?;
+        let world_root = self.world_root.clone();
+        with_offline_inventory_locks(&world_root, &[uuid], || {
+            let kind = kind.into();
+            let side = self.single_side(uuid)?;
+            let mut slots = match &side {
+                Side::Live(i) => {
+                    guest_slots(&self.lan.as_ref().expect("live").hub.guests[*i], kind)
+                }
+                Side::File(saved) => level_slots(&saved.level, kind),
+            };
+            let cell = slots.get_mut(slot as usize).ok_or(Error::StackChanged)?;
+            let stack = cell.take().ok_or(Error::StackChanged)?;
+            if stack != *expected {
+                return Err(Error::StackChanged);
+            }
+            self.store_single_side(side, kind, uuid, slots)
+        })
     }
 
     /// Puts `stack` into `uuid`'s inventory `kind` where it fits whole, onto equal stacks first and then empty
@@ -505,21 +564,30 @@ impl Game<'_> {
         kind: PlayerInventoryKind,
         stack: &ItemStack,
     ) -> Result<(), Error> {
-        let kind = kind.into();
-        let side = self.single_side(uuid)?;
-        let mut slots = match &side {
-            Side::Live(i) => guest_slots(&self.lan.as_ref().expect("live").hub.guests[*i], kind),
-            Side::File(saved) => level_slots(&saved.level, kind),
-        };
-        let room = match kind {
-            NativeInventoryKind::Player => 36,
-            NativeInventoryKind::Ender => 27,
-        };
-        let max = |s: &ItemStack| s.max_stack_size(self.items());
-        if !super::native_menus::fit(&mut slots[..room], std::slice::from_ref(stack), &max) {
-            return Err(Error::NoRoom);
+        if self.transaction_lifecycle() != TransactionLifecycle::None {
+            return Err(Error::Transaction);
         }
-        self.store_single_side(side, kind, uuid, slots)
+        self.finish_inventory_autosaves(&[uuid])?;
+        let world_root = self.world_root.clone();
+        with_offline_inventory_locks(&world_root, &[uuid], || {
+            let kind = kind.into();
+            let side = self.single_side(uuid)?;
+            let mut slots = match &side {
+                Side::Live(i) => {
+                    guest_slots(&self.lan.as_ref().expect("live").hub.guests[*i], kind)
+                }
+                Side::File(saved) => level_slots(&saved.level, kind),
+            };
+            let room = match kind {
+                NativeInventoryKind::Player => 36,
+                NativeInventoryKind::Ender => 27,
+            };
+            let max = |s: &ItemStack| s.max_stack_size(self.items());
+            if !super::native_menus::fit(&mut slots[..room], std::slice::from_ref(stack), &max) {
+                return Err(Error::NoRoom);
+            }
+            self.store_single_side(side, kind, uuid, slots)
+        })
     }
 
     fn move_inventory_stack(
@@ -528,12 +596,26 @@ impl Game<'_> {
         to: (u128, NativeInventoryKind),
         matches: impl FnOnce(&ItemStack) -> Result<bool, Error>,
     ) -> Result<(), Error> {
-        let (from_uuid, from_kind, from_slot) = from;
+        let (from_uuid, from_kind, _) = from;
         let (to_uuid, to_kind) = to;
         if from_uuid == to_uuid && from_kind == to_kind {
             return Err(Error::SameInventory);
         }
         self.finish_inventory_autosaves(&[from_uuid, to_uuid])?;
+        let world_root = self.world_root.clone();
+        with_offline_inventory_locks(&world_root, &[from_uuid, to_uuid], || {
+            self.move_inventory_stack_locked(from, to, matches)
+        })
+    }
+
+    fn move_inventory_stack_locked(
+        &mut self,
+        from: (u128, NativeInventoryKind, usize),
+        to: (u128, NativeInventoryKind),
+        matches: impl FnOnce(&ItemStack) -> Result<bool, Error>,
+    ) -> Result<(), Error> {
+        let (from_uuid, from_kind, from_slot) = from;
+        let (to_uuid, to_kind) = to;
         let a = self.inventory_side(from_uuid)?;
         let b = if from_uuid == to_uuid {
             None
@@ -1324,5 +1406,80 @@ mod tests {
         assert!(slots.iter().all(Option::is_none));
         assert_eq!(again.xp_level, 7);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Concurrent offline inventory moves against the same target UUID serialize per-(world, UUID)
+    /// so only one region succeeds and the second observes the emptied slot (no item duplication).
+    #[test]
+    fn concurrent_offline_inventory_moves_serialize_per_uuid_without_duplication() {
+        use std::sync::Barrier;
+
+        let dir = tempfile::tempdir().unwrap();
+        let offline_uuid = 0xCAFE_u128;
+        let file = playerdata::path(dir.path(), offline_uuid);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+
+        let expected = stack("minecraft:diamond", 64);
+        let mut level = Level::default();
+        let mut slots = vec![None; 41];
+        slots[0] = Some(expected.clone());
+        set_level_slots(&mut level, NativeInventoryKind::Player, slots);
+        write_dat(&file, level.player_tag()).unwrap();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let world_root = dir.path().to_path_buf();
+        let handles: Vec<_> = [101_u128, 202_u128]
+            .into_iter()
+            .map(|recipient_uuid| {
+                let barrier = Arc::clone(&barrier);
+                let world_root = world_root.clone();
+                let expected = expected.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    with_offline_inventory_locks(
+                        &world_root,
+                        &[offline_uuid, recipient_uuid],
+                        || {
+                            let mut saved = read_level(&world_root, offline_uuid)
+                                .expect("offline playerdata exists");
+                            let mut inv = level_slots(&saved.level, NativeInventoryKind::Player);
+                            let Some(found) = inv[0].take() else {
+                                return Err(Error::StackChanged);
+                            };
+                            if found != expected {
+                                return Err(Error::StackChanged);
+                            }
+                            // Yield briefly inside the critical section to widen any race window.
+                            std::thread::sleep(std::time::Duration::from_millis(15));
+                            set_level_slots(&mut saved.level, NativeInventoryKind::Player, inv);
+                            write_inventories(
+                                &playerdata::path(&world_root, offline_uuid),
+                                &saved.level,
+                                true,
+                                false,
+                            )?;
+                            Ok(found)
+                        },
+                    )
+                })
+            })
+            .collect();
+
+        let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let successes = results.iter().filter(|r| r.is_ok()).count();
+        let changed = results
+            .iter()
+            .filter(|r| matches!(r, Err(Error::StackChanged)))
+            .count();
+        assert_eq!(successes, 1, "exactly one concurrent move may succeed");
+        assert_eq!(
+            changed, 1,
+            "the second concurrent move must see StackChanged"
+        );
+        let after = read_level(dir.path(), offline_uuid).unwrap().level;
+        assert!(
+            level_slots(&after, NativeInventoryKind::Player)[0].is_none(),
+            "slot 0 must be empty on disk after the winning move"
+        );
     }
 }

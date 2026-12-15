@@ -4,6 +4,7 @@ use super::{Game, execute, system_chat};
 use horizon_client::text::Text;
 use mod_api::{CommandReplyHandle, CommandReplyRefusal};
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 /// How many kept sources the session holds; the oldest is let go for a newer one.
 pub(super) const KEPT_SOURCES: usize = 64;
@@ -42,6 +43,27 @@ impl ReplyBook {
             .iter()
             .find(|(kept, _)| *kept == id)
             .map(|(_, source)| *source)
+    }
+}
+
+/// Shared handle to a server's [`ReplyBook`]: a region game clones the server game's handle
+/// (`copy_world_settings_from`), so a handle issued in Region A can be replied to on the global
+/// game or Region B with globally monotonic IDs.
+#[derive(Clone, Default)]
+pub(in crate::game) struct SharedReplyBook(Arc<Mutex<ReplyBook>>);
+
+impl SharedReplyBook {
+    fn keep(&self, source: Kept) -> u64 {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .keep(source)
+    }
+    fn get(&self, id: u64) -> Option<Kept> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(id)
     }
 }
 
@@ -163,5 +185,18 @@ mod tests {
         let long = "é".repeat(MAX_REPLY_LINE_BYTES);
         let cut = &console_lines(&long)[0];
         assert!(cut.len() <= MAX_REPLY_LINE_BYTES && cut.chars().all(|c| c == 'é'));
+    }
+
+    /// A `ReplyBook` cloned across regions keeps handles issued in a worker region resolvable from
+    /// the global game (or another region) with globally monotonic IDs.
+    #[test]
+    fn shared_reply_book_resolves_worker_handle_on_global_game() {
+        let global = SharedReplyBook::default();
+        let worker = global.clone();
+        let worker_id = worker.keep(Kept::Player(42));
+        let global_id = global.keep(Kept::Console);
+        assert!(global_id > worker_id);
+        assert!(matches!(global.get(worker_id), Some(Kept::Player(42))));
+        assert!(matches!(worker.get(global_id), Some(Kept::Console)));
     }
 }

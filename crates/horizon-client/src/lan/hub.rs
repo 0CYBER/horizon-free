@@ -1545,6 +1545,7 @@ impl Hub {
             info: self.player_info(g.uuid, &g.name, g.game_mode, 0),
             latency: g.latency.clone(),
             permission: g.permission,
+            chat_visibility: g.info.chat_visibility,
             scoreboard: None,
             place: Some(super::RosterPlace {
                 dimension: g.dimension,
@@ -6325,9 +6326,10 @@ impl Hub {
                     }
                 }
                 S::ClientInformation(info) => {
-                    let (was_hat, hat) = self.guests.update(i, |g| {
+                    let (was_hat, hat, chat_vis_changed) = self.guests.update(i, |g| {
                         // PlayerModelPart.HAT (bit 6): the tab list shows the hat layer.
                         let was_hat = g.info.model_customisation & 0x40 != 0;
+                        let was_chat_vis = g.info.chat_visibility;
                         // max(2).min(view), not clamp: a live management value
                         // below 2 would cross the bounds and panic (horizon-rust/horizon#8118).
                         g.view_distance = i32::from(info.view_distance)
@@ -6341,10 +6343,17 @@ impl Hub {
                         }
                         g.center = None;
                         let hat = g.info.model_customisation & 0x40 != 0;
+                        let chat_vis_changed = g.info.chat_visibility != was_chat_vis;
                         // The status sample lists the player only if they allow it.
                         self.lan.shared.set_listed(g.uuid, g.info.allows_listing);
-                        (was_hat, hat)
+                        (was_hat, hat, chat_vis_changed)
                     });
+                    if chat_vis_changed
+                        && self.guests[i].placed
+                        && self.guests[i].participates_online()
+                    {
+                        self.publish_guest(&self.guests[i]);
+                    }
                     // ServerGamePacketListenerImpl.handleClientInformation: UPDATE_HAT to everyone.
                     if hat != was_hat {
                         self.broadcast_tab(&C::PlayerInfoUpdate(play::PlayerInfoUpdate {

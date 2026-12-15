@@ -68,7 +68,7 @@ pub(super) struct NativeLifecycle {
     /// The mods' delayed tasks (`schedule_task`): dropped whenever a world opens or closes.
     pub(super) tasks: SharedTasks,
     /// The mods' HTTP requests (`http_get`): dropped whenever a world opens or closes.
-    http: super::native_http::HttpQueue,
+    pub(super) http: super::native_http::SharedHttpQueue,
     /// The section `entity_entering_section` files each entity under, for this epoch's world.
     pub(super) entity_sections: super::entity_sections::EntitySections,
     pub(super) section_observer: super::entity_sections::observer_cache::ObserverCache,
@@ -113,6 +113,7 @@ impl NativeLifecycle {
             ..a
         });
         self.tasks = from.tasks.clone();
+        self.http = from.http.clone();
     }
 
     /// The open starts: a fresh process-wide epoch, never reused.

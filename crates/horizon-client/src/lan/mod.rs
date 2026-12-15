@@ -964,6 +964,8 @@ pub struct RosterEntry {
     pub info: play::PlayerInfo,
     pub latency: Arc<std::sync::atomic::AtomicI32>,
     pub permission: u8,
+    /// The player's client chat visibility (`0` = full chat, `1` = system only, `2` = hidden).
+    pub chat_visibility: i32,
     /// The scoreboard as this player's client has it, while the player is in another hub than the one whose tick
     /// sends the scoreboard (None: the player's own hub keeps it).
     pub scoreboard: Option<scoreboard::View>,
