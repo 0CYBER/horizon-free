@@ -1836,6 +1836,7 @@ mod part_hook_tests {
             let installed = native_worldgen_hooks::install(NativeWorldgenHooks {
                 alter_ground: |_, _| {},
                 on_tree_grow: |_, _| None,
+                mirror: |_, _, _, table| table,
                 rotate: |_, _, _, table| table,
                 can_survive: hook_can_survive,
                 may_place_on: hook_may_place_on,

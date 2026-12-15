@@ -218,6 +218,12 @@ impl StateTransforms {
     ) -> BlockStateId {
         crate::native_worldgen_hooks::rotate(state, pos, rotation, self.rotate(state, rotation))
     }
+    /// `BlockState.mirror(mirror)` as a template places `state` at `pos`, before
+    /// [`Self::rotate_at`]: this table's mirrored state, or another state of the block its
+    /// parts answer (`mirror`). Every template placement mirrors its states through here.
+    pub fn mirror_at(&self, state: BlockStateId, pos: [i32; 3], mirror: Mirror) -> BlockStateId {
+        crate::native_worldgen_hooks::mirror(state, pos, mirror, self.mirror(state, mirror))
+    }
     pub fn mirror(&self, state: BlockStateId, mirror: Mirror) -> BlockStateId {
         match mirror {
             Mirror::None => state,

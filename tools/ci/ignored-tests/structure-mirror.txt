@@ -1,0 +1,1 @@
+horizon-client game::native_mirror::tests::a_part_mirrors_its_block_as_a_template_places_it lib daily resources

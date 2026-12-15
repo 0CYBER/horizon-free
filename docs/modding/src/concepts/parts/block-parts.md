@@ -86,6 +86,16 @@ state whose parts are asked. The host is a read-only `LevelSide`.
 | `block_changed` | The global server hook hears a change earlier, right after the state is written, and also for replaced writes. |
 | Panics | A panicking part is contained with a warning. |
 
+## Mirroring
+
+`BlockPart::mirror` answers how a structure template mirrors your block, before
+`BlockPart::rotate` turns it: use it when the block's own property has a left or a right, such
+as a hinge or a half. `event.state` is the template's state, `event.pos` is where it goes and
+`event.mirror` the template's mirror (`LeftRight` swaps north and south, `FrontBack` east and
+west; `None` when the template is not mirrored, where the state stays as it is).
+`event.mirrored` starts at the game's own mirrored state; set it to another state of the same
+block. Its context, refusals and panics are those of `rotate` below.
+
 ## Rotation
 
 `BlockPart::rotate` answers how a structure template turns your block as it places it: world
@@ -106,7 +116,7 @@ template block writes still call the rotation Part at their placed world positio
 | --- | --- |
 | Context | A worldgen Part method: a `WorldgenHost` on the worldgen workers or the server thread, no `Host`, no writes. Keep it a pure function of the event. |
 | Refusals | A state of another block, or one the game does not have, is refused with a warning; the game's state is placed. |
-| Mirroring | Stays the game's: vanilla's table, or the template's for a mod block. |
+| Mirroring | Asked first, of `BlockPart::mirror`. |
 | Panics | A panicking part is contained with a warning, and the game's state is placed. |
 
 ## Landing writes

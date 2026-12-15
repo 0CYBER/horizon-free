@@ -17,43 +17,63 @@ pub(crate) fn rotate(
     rotation: Rotation,
     table: EngineState,
 ) -> EngineState {
-    if !mod_api::__private::has_part_hook(HookId::Rotate) {
-        return table;
-    }
-    let Some(index) = native_worldgen_parts::index() else {
-        return table;
-    };
-    if !index.worldgen_listens(HookId::Rotate, state) {
-        return table;
-    }
-    let (Ok(asked), Ok(mut rotated)) = (index.to_api(state), index.to_api(table)) else {
-        return table;
-    };
     let rotation = match rotation {
         Rotation::None => StructureRotation::None,
         Rotation::Clockwise90 => StructureRotation::Clockwise90,
         Rotation::Clockwise180 => StructureRotation::Clockwise180,
         Rotation::Counterclockwise90 => StructureRotation::Counterclockwise90,
     };
-    if let Err(error) = horizon_client::crash::contain(|| {
-        native_worldgen_parts::with_host(|host| {
-            mod_api::world::rotation::native_rotate(host, asked, pos, rotation, &mut rotated);
-        });
-    }) {
-        log::warn!("rotate callback failed: {error}; the template places the game's state");
+    ask(HookId::Rotate, "rotate", state, table, |host, asked, out| {
+        mod_api::world::rotation::native_rotate(host, asked, pos, rotation, out);
+    })
+}
+
+/// Asks the parts of `state`'s block for the state a template places, starting from the game's
+/// `table`, through `dispatch` of the hook `id`, logged as `name` (`rotate` and `mirror`).
+/// Nothing is read or converted while no part answers the hook; a refused answer or a panicking
+/// part keeps `table`.
+pub(super) fn ask(
+    id: HookId,
+    name: &str,
+    state: EngineState,
+    table: EngineState,
+    dispatch: impl FnOnce(&mod_api::OwningWorldgen<'_>, BlockState, &mut BlockState),
+) -> EngineState {
+    if !mod_api::__private::has_part_hook(id) {
         return table;
     }
-    turned(&index, asked, rotated).unwrap_or(table)
+    let Some(index) = native_worldgen_parts::index() else {
+        return table;
+    };
+    if !index.worldgen_listens(id, state) {
+        return table;
+    }
+    let (Ok(asked), Ok(mut answer)) = (index.to_api(state), index.to_api(table)) else {
+        return table;
+    };
+    if let Err(error) = horizon_client::crash::contain(|| {
+        native_worldgen_parts::with_host(|host| dispatch(host, asked, &mut answer));
+    }) {
+        log::warn!("{name} callback failed: {error}; the template places the game's state");
+        return table;
+    }
+    turned(id, name, &index, asked, answer).unwrap_or(table)
 }
 
 /// The parts' answer for `state`, as the engine places it: None for a state of another block or
 /// one the game's registry does not have, naming the mods whose parts answer for `state`'s
 /// block.
-fn turned(index: &Index, state: BlockState, answer: BlockState) -> Option<EngineState> {
+fn turned(
+    id: HookId,
+    name: &str,
+    index: &Index,
+    state: BlockState,
+    answer: BlockState,
+) -> Option<EngineState> {
     let refused = |why: &str| {
         log::warn!(
-            "rotate: a part of {} answered {why}; the template places the game's state",
-            mod_api::__private::worldgen_part_mods(HookId::Rotate, state).join(", ")
+            "{name}: a part of {} answered {why}; the template places the game's state",
+            mod_api::__private::worldgen_part_mods(id, state).join(", ")
         );
         None
     };
