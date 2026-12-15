@@ -1,0 +1,2 @@
+# Escaping a grindstone station restores play and held movement (#21433), using prepared vanilla resources.
+horizon-client game::station_control::close_tests::escaping_a_grindstone_station_restores_play_and_held_movement lib daily resources
