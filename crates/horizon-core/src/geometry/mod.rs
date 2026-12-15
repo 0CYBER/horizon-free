@@ -327,6 +327,12 @@ impl Aabb {
             ),
         }
     }
+    /// An `Aabb` from corners already ordered (`min` no greater than `max` on
+    /// every axis): stored as given, without `new`'s per-axis Java min/max.
+    #[inline]
+    pub const fn new_ordered(min: Vec3, max: Vec3) -> Self {
+        Self { min, max }
+    }
     #[inline]
     pub fn block(pos: BlockPos) -> Self {
         Self::new(Vec3::from_block(pos), Vec3::from_block(pos.offset(1, 1, 1)))
