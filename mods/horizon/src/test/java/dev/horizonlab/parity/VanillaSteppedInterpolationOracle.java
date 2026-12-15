@@ -20,13 +20,14 @@ import net.minecraft.world.phys.Vec3;
  * getNewPositionAndRotation, advance, reset), driven the way
  * {@code AbstractInterpolationHandler.interpolateTo} / {@code interpolate} and
  * {@code SteppedInterpolationHandler.startInterpolating} / {@code doInterpolate} drive it, with the
- * entity's own {@code setPos} / {@code setRot}. The handler's entity hooks are out of scope: the
- * entity moves only by its interpolation (no deltas to adjust) at the normal tick rate.
+ * entity's own {@code setPos} / {@code setRot}. A steering delta exercises the path adjustments
+ * directly; the world collision check deciding whether to apply it is outside this oracle.
  *
  * <p>Input (args[0]), one event a line: {@code case STEPS X Y Z YAW PITCH} (a fresh entity there
  * with a handler of that many interpolation steps), {@code move L X Y Z} or {@code move S N
  * (X Y Z TICKS)xN} or {@code move N} (no position), then {@code R YAW PITCH} or {@code -} (no
- * rotation), and {@code tick}. Output (args[1]): the entity after every event.
+ * rotation), {@code shift DX DY DZ DYAW DPITCH}, and {@code tick}. Output (args[1]): the
+ * adjusted destination for a shift, the entity itself after other events.
  */
 public final class VanillaSteppedInterpolationOracle {
     private static Method method(Class<?> owner, String name, Class<?>... types) throws Exception {
@@ -124,6 +125,14 @@ public final class VanillaSteppedInterpolationOracle {
                             target.set(end, y, x);
                             what = "i";
                         }
+                    }
+                    case "shift" -> {
+                        PositionAndRotation.Mutable target = (PositionAndRotation.Mutable) data;
+                        target.addDelta(new Vec3(Double.parseDouble(f[1]), Double.parseDouble(f[2]), Double.parseDouble(f[3])));
+                        target.addRotation(Float.parseFloat(f[4]), Float.parseFloat(f[5]));
+                        Vec3 end = target.position();
+                        out.println("d " + hex(end.x) + " " + hex(end.y) + " " + hex(end.z) + " " + hex(target.yRot()) + " " + hex(target.xRot()));
+                        continue;
                     }
                     case "tick" -> {
                         // AbstractInterpolationHandler.interpolate.

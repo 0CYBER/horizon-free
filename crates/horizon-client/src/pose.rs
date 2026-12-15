@@ -300,8 +300,8 @@ impl MotionWorld<'_, '_, '_> {
         self.player.refresh_attributes()?;
         self.update_player_pose()
     }
-    /// The pose part of `Player.tick` for a passenger (`Entity.rideTick` runs
-    /// `tick`, not the travel): `Entity.updateSwimming` stops a swim, since it
+    /// The pose part of `Player.tick` for a passenger:
+    /// `Entity.updateSwimming` stops a swim, since it
     /// needs `!isPassenger()`, and `updatePlayerPose` follows. A player who
     /// boards a boat while swimming sits up instead of lying under it (#3308).
     /// The server's `LivingEntity.updateFallFlying` ends a glide the same way
@@ -314,8 +314,7 @@ impl MotionWorld<'_, '_, '_> {
     pub fn passenger_pose_tick(&mut self) -> Result<()> {
         self.player.fluids.was_eye_in_water = self.player.is_eye_in_fluid(crate::motion::WATER);
         self.update_fluids()?;
-        // Player.tick: a passenger is never on the ground (setOnGround(false)
-        // clears the supporting block too), so its look packets say so.
+        // Player.tick: clear the ground and support before passenger travel.
         self.player.ground.on_ground = false;
         self.player.ground.on_ground_no_blocks = false;
         self.player.ground.supporting_block = None;

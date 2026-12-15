@@ -180,6 +180,7 @@ impl Game<'_> {
                 r.lerps.clear();
                 r.cart_lerps.clear();
                 r.stepped.clear();
+                r.vehicle_step = None;
                 r.head_lerps.clear();
                 r.pending_items.clear();
                 // The entity ids are the old world's; the new dimension's

@@ -1,4 +1,4 @@
-//! How a client moves a living entity it doesn't simulate along the
+//! How a client moves a living entity along the
 //! positions its server sends (vanilla `SteppedInterpolationHandler`, which
 //! `LivingEntity.createInterpolationHandler` gives every living entity on a
 //! client): each position is a step the entity walks to in the type's update
@@ -174,11 +174,24 @@ impl SteppedInterpolation {
         self.remaining_ticks = 0.0;
         self.speed = 1.0;
     }
+    /// `SteppedInterpolationHandler.InterpolationData.addDelta` and `addRotation`:
+    /// keep the entire path relative to the motion of the client-driven entity.
+    pub fn shift(&mut self, delta: PosRot) {
+        let shift = |at: &mut PosRot| {
+            for (p, d) in at.position.iter_mut().zip(delta.position) {
+                *p += d;
+            }
+            at.yaw += delta.yaw;
+            at.pitch += delta.pitch;
+        };
+        shift(&mut self.target);
+        shift(&mut self.last);
+        for (at, _) in &mut self.remaining {
+            shift(at);
+        }
+    }
     /// `AbstractInterpolationHandler.interpolate`, once a client tick: where
-    /// the entity is put, or None when there is nothing to walk (and the
-    /// handler resets). The client moves the entity only this way, so the
-    /// target never needs the deltas `adjustInterpolationTargetFromDeltas`
-    /// would add.
+    /// the entity is put, or None when there is nothing to walk.
     pub fn interpolate(&mut self) -> Option<PosRot> {
         if !self.active() {
             self.cancel();

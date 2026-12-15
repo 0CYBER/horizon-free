@@ -114,7 +114,8 @@ pub trait EntityMoveWorld {
 fn java_zero(v: Vec3) -> bool {
     v.x.to_bits() == 0 && v.y.to_bits() == 0 && v.z.to_bits() == 0
 }
-fn different(a: f64, b: f64) -> bool {
+/// `Entity.move`: horizontal collision is the negation of `Mth.equal(double, double)`.
+pub fn horizontal_axis_blocked(a: f64, b: f64) -> bool {
     let delta = (b - a).abs();
     delta >= f64::from(1.0e-5f32) || delta.is_nan()
 }
@@ -167,8 +168,8 @@ pub fn move_entity<W: EntityMoveWorld>(
         world.set_position(to)?;
         world.record_movement(mover, resolved)?;
     }
-    let x = different(movement.x, resolved.x);
-    let z = different(movement.z, resolved.z);
+    let x = horizontal_axis_blocked(movement.x, resolved.x);
+    let z = horizontal_axis_blocked(movement.z, resolved.z);
     let mut flags = world.collision_flags();
     flags.horizontal = x || z;
     world.set_collision_flags(flags);

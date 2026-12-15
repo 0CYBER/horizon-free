@@ -13,9 +13,8 @@ impl Game<'_> {
     /// `LivingEntity.pushEntities`, and of the boats' pushes: on a client
     /// `EntitySelector.pushableBy` lets entities push only the local player,
     /// so the server never sends these pushes. `doPush(player)` is
-    /// `player.push(entity)`. `before_player`: the mobs that tick before the
-    /// player (`ticked_before_player`) and the boats, else the mobs that tick
-    /// after it.
+    /// `player.push(entity)`. `before_player` selects the mobs and boats
+    /// added before the player, or those added after it.
     pub(super) fn remote_pushes_body(&self, before_player: bool) -> Vec3 {
         let (Some(p), Some(r)) = (self.player.as_ref(), self.remote.as_ref()) else {
             return Vec3::ZERO;
@@ -87,30 +86,25 @@ impl Game<'_> {
             za *= f64::from(0.05_f32);
             push = Vec3::new(push.x - xa, push.y, push.z - za);
         }
-        // AbstractBoat.push(player) from the boat's own tick (its box grown
-        // by 0.2 sideways) and from the player's pushEntities (its box).
+        // AbstractBoat.push(player) from the boat's own tick only.
+        // ClientLevel.getPushableEntities never gives the player a boat.
         let area = Vec3::new(f64::from(0.2_f32), f64::from(-0.01_f32), f64::from(0.2_f32));
-        // The boats' pushes stay where they were measured: with the entities
-        // that tick before the player.
-        let boats = if before_player {
-            &self.boats[..]
-        } else {
-            &[][..]
-        };
-        for b in boats.iter().filter(|b| self.riding != Some(b.id)) {
+        for b in self
+            .boats
+            .iter()
+            .filter(|b| self.riding != Some(b.id) && order(b.id))
+        {
             let bb = b.bounds();
-            let times = usize::from(
-                bounds.intersects(bb.inflate(area))
-                    && horizon_client::scoreboard::pushable_by(None, player_team, true),
-            ) + usize::from(
-                bounds.intersects(bb)
-                    && horizon_client::scoreboard::pushable_by(player_team, None, true),
-            );
-            if times > 0
+            if bounds.intersects(bb.inflate(area))
                 && super::super::boat_passengers::boat_pushes(bb, bounds, false)
+                && horizon_client::scoreboard::pushable_by(
+                    teams.of(Who::Mob(b.id)),
+                    player_team,
+                    true,
+                )
                 && let Some(v) = super::super::boat_passengers::push_impulse(b.position, p.position)
             {
-                push = push.add_vector(v.scale(times as f64));
+                push = push.add_vector(v);
             }
         }
         push
@@ -379,6 +373,8 @@ impl Game<'_> {
             });
             own.into_iter().chain(others).collect()
         };
+        // Carry the final local move even if control changed this tick.
+        self.adjust_vehicle_target();
         // The mount this client moves ticks in `remote_ride` instead, as its
         // authoritative side (LivingEntity.tick with travelRidden).
         let driven = self.driven_mount().map(|m| m.id);

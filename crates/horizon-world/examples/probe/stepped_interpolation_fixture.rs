@@ -67,6 +67,14 @@ pub fn main() {
                     Start::Interpolating => "i",
                 }
             }
+            "shift" => {
+                handler.shift(PosRot {
+                    position: [num(1), num(2), num(3)],
+                    yaw: f[4].parse().expect("delta yaw"),
+                    pitch: f[5].parse().expect("delta pitch"),
+                });
+                "d"
+            }
             "tick" => match handler.interpolate() {
                 Some(at) => {
                     entity.position = at.position;
@@ -77,15 +85,20 @@ pub fn main() {
             },
             other => panic!("unknown event {other}"),
         };
-        let p = entity.position;
+        let reported = if what == "d" {
+            handler.heading(entity)
+        } else {
+            entity
+        };
+        let p = reported.position;
         writeln!(
             out,
             "{what} {:x} {:x} {:x} {:x} {:x}",
             p[0].to_bits(),
             p[1].to_bits(),
             p[2].to_bits(),
-            entity.yaw.to_bits(),
-            entity.pitch.to_bits()
+            reported.yaw.to_bits(),
+            reported.pitch.to_bits()
         )
         .expect("write");
     }

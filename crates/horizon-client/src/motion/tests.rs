@@ -1111,7 +1111,7 @@ fn standing_in_a_wither_rose_asks_for_its_effect() {
     assert_eq!(roses(&away), 0);
 }
 
-/// #8156: a window's own player carried by a boat does not travel, but it still freezes
+/// #8156: a window's own player carried by a boat still freezes
 /// in powder snow and thaws out of it (`LivingEntity.aiStep`), or the frostbite overlay,
 /// which reads `ticks_frozen`, never shows.
 #[test]
@@ -1132,7 +1132,7 @@ fn a_passenger_in_powder_snow_freezes_and_thaws() {
     let mut player = PlayerMotion::new(resources, in_snow).unwrap();
     player.client_side = true;
     let tick = |player: &mut PlayerMotion, scene: &mut World| {
-        MotionWorld {
+        let mut motion = MotionWorld {
             tag_items: None,
             block_registries: None,
             loop_context: crate::test_resources::server_loop_context(),
@@ -1144,9 +1144,9 @@ fn a_passenger_in_powder_snow_freezes_and_thaws() {
             collision_binding: binding,
             resources,
             health: &resources.health,
-        }
-        .passenger_block_effects_tick()
-        .unwrap();
+        };
+        motion.begin_passenger_tick(Default::default()).unwrap();
+        motion.passenger_movement_tick(Default::default()).unwrap();
     };
     // One tick of frost for each tick in powder snow, up to the 140 that freeze fully.
     for expected in 1..=5 {

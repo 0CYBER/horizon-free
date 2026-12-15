@@ -1,3 +1,10 @@
 # A server's vehicle correction and teleport of the driven mount (#20862), using prepared vanilla resources.
+horizon-client game::boats::friction_tests::boat_keeps_sub_epsilon_side_speed_but_stops_on_a_tiny_vertical_clip lib daily resources
+horizon-client game::remote::tests::vehicle_tick_groups_boat_pushes_and_preserves_the_drivers_codec lib daily resources
+horizon-client game::remote::tests::vehicle_tick_missing_seat_still_collides_with_a_boat lib daily resources
+horizon-client game::remote::tests::vehicle_tick_travels_before_seating_and_crouches_after_dismount lib daily resources
 horizon-client game::remote_vehicles::correction_tests::a_corrected_vehicle_keeps_its_speed_and_answers_with_its_place lib daily resources
+horizon-client game::remote_vehicles::correction_tests::a_reused_mount_id_does_not_inherit_the_previous_riders_travel lib daily resources
 horizon-client game::remote_vehicles::correction_tests::a_teleported_driven_mount_takes_the_packets_motion lib daily resources
+horizon-client game::remote_vehicles::correction_tests::driven_boat_eases_while_reporting_the_destination lib daily resources
+horizon-client game::remote_vehicles::correction_tests::driven_mount_tracks_relative_targets_through_corrections lib daily resources

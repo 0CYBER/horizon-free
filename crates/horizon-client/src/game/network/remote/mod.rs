@@ -727,6 +727,8 @@ pub(super) struct Remote {
     pub(super) cart_lerps: HashMap<i32, CartLerp>,
     /// Living entities' `SteppedInterpolationHandler`s.
     pub(super) stepped: HashMap<i32, SteppedInterpolation>,
+    /// Last interpolated pose before the controlling client's own travel.
+    vehicle_step: Option<(i32, PosRot)>,
     /// `LivingEntity.lerpHeadTo`: the head yaw and the ticks left to reach it.
     pub(super) head_lerps: HashMap<i32, (f32, u32)>,
     /// The happy ghast the player just got off, until the server's teleport
@@ -967,6 +969,7 @@ mod skins;
 mod tick;
 mod tick_entities;
 mod use_prediction;
+mod vehicle_interpolation;
 mod wire;
 
 // The `Game` methods moved into the files above stay here as the mod points they were, by name, module path and

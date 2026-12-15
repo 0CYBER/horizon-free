@@ -38,9 +38,9 @@ RegenerationMobEffect.shouldApplyEffectTickThisTick	port	crates/horizon-client-r
 SaturationMobEffect.applyEffectTick	port	crates/horizon-client-render/src/effects.rs::periodic	Eat(level + 1, 1.0) applied to the food data; player only
 WeavingMobEffect.onMobRemoved	inline	crates/horizon-client/src/game/items/potions.rs::Game::effects_on_death	weaving branch (killed, player or mob_griefing) calls spawn_cobwebs_around: 2 or 3 cobwebs among 15 random blocks
 WitherMobEffect.shouldApplyEffectTickThisTick	port	crates/horizon-client-render/src/effects.rs::periodic	40 >> level interval; mobs in mobs/ai.rs::tick_effects take magic damage, not wither damage
-AbstractInterpolationHandler.adjustInterpolationPosition	skip:other		Horizon moves a remote entity only through SteppedInterpolation, so there is no client-side move to add to the target
-AbstractInterpolationHandler.adjustInterpolationTargetFromDeltas	skip:other		same: the entity never drifts from where the interpolation put it (see SteppedInterpolation::interpolate)
-AbstractInterpolationHandler.setLastPositionAndRotation	skip:other		only feeds the delta adjustments above; Horizon's own last is the start of the step
+AbstractInterpolationHandler.adjustInterpolationPosition	inline	crates/horizon-client/src/game/network/remote/vehicle_interpolation.rs::Game::adjust_vehicle_target	Move a driven vehicle's path only when the shifted target is clear
+AbstractInterpolationHandler.adjustInterpolationTargetFromDeltas	port	crates/horizon-client/src/game/network/remote/vehicle_interpolation.rs::Game::adjust_vehicle_target	Carry steering and travel into the active boat or mount handler
+AbstractInterpolationHandler.setLastPositionAndRotation	inline	crates/horizon-client/src/game/network/remote/vehicle_interpolation.rs::Game::step_driven_mount	The driven mount and boat save their interpolated pose before local travel
 AgeableMob.defineSynchedData	port	crates/horizon-client/src/game/network/lan/mod.rs::mob_meta	the baby flag (baby_index) and AGE_LOCKED after it; a kind outside baby_index (sulfur cube, nautilus, happy ghast) sends neither
 AgeableMob.getAge	inline	crates/horizon-client/src/game/network/remote_mob_data.rs::apply	m.extra.age on the host; a remote client only learns baby or not (-1 or 0)
 AgeableMob.addAdditionalSaveData	port	crates/horizon-client/src/entity_nbt.rs::mob_to_nbt	modeled Age, ForcedAge and AgeLocked for baby-capable creatures; zombie nautiluses omit ignored raw age keys

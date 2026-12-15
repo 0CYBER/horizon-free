@@ -502,13 +502,13 @@ fn a_rider_flight_toggle_sends_one_ability_packet_from_the_client_tick() {
                     .insert_remote(&mut game.world, Chunk::empty(x, z));
             }
         }
-        let remote = game.remote.as_mut().unwrap();
-        remote.joined = true;
-        remote.level_load.finish();
+        game.remote.as_mut().unwrap().joined = true;
         let mut player = PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 0.5)).unwrap();
         player.may_fly = true;
         player.flying = false;
         game.player = Some(player);
+        // LocalPlayer.tick requires PlayerLoaded, not just a closed load screen.
+        game.poll_stationary_client().unwrap();
         game.screen = Screen::Playing;
         let kind = game.res.mob_types().get("minecraft:horse").unwrap().clone();
         let mut horse = Mob::new(7, kind, Vec3::new(0.5, 64.0, 0.5), 0.0);
@@ -538,6 +538,7 @@ fn a_rider_flight_toggle_sends_one_ability_packet_from_the_client_tick() {
             tick(game, &mut reader, true).is_empty(),
             "the first press only opens the double-tap window"
         );
+        assert!(game.player.as_ref().unwrap().was_jumping);
         assert!(tick(game, &mut reader, false).is_empty());
         assert_eq!(
             tick(game, &mut reader, true),

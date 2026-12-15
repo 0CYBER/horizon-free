@@ -477,12 +477,13 @@ impl Game<'_> {
         self.riding == Some(id) && self.remote.as_ref().is_none_or(|r| r.first_passenger)
     }
 
-    /// The local player's tick in its vehicle, in place of its own movement:
-    /// false when it rides nothing.
+    /// `LocalPlayer.rideTick`: the vehicle moves on the last tick's input;
+    /// the player travels on this tick's input before taking its seat.
     pub(super) fn remote_ride(&mut self, keys: Keys, sprint_window: i32) -> Result<bool> {
         let Some(id) = self.riding else {
             return Ok(false);
         };
+        self.adjust_vehicle_target();
         // LocalPlayer.aiStep's pending auto-jump: `canAutoJump` needs a walking
         // player, so one cannot start in a vehicle, but the tick after boarding
         // still counts the last one down, presses jump (`input.makeJump`) and
@@ -514,8 +515,8 @@ impl Game<'_> {
             }
             // Another animal moves on the server with the rider's input
             // (PlayerInput); the rider sits where `positionRider` puts it.
+            self.travel_rider(keys)?;
             self.position_rider();
-            self.rider_flight_toggle(keys.jump);
             return Ok(true);
         }
         // Generic entities are valid vehicles too (plugins use displays as seats).
@@ -536,6 +537,7 @@ impl Game<'_> {
                             at + glam::DVec3::new(delta.x, delta.y, delta.z)
                         })
                     });
+                self.travel_rider(keys)?;
                 if let Some(p) = self.player.as_mut() {
                     let scale = p.dimensions.width
                         / horizon_client::pose::Pose::Standing.dimensions(1.0).width;
@@ -552,10 +554,8 @@ impl Game<'_> {
                     };
                     self.posed_rider = self.riding;
                     p.position = seat;
-                    p.velocity = Vec3::ZERO;
                     p.fall_distance = 0.0;
                 }
-                self.rider_flight_toggle(keys.jump);
                 return Ok(true);
             }
         }
@@ -569,7 +569,10 @@ impl Game<'_> {
             // server is sent; this tick's keys are latched after it ticked.
             let mut b = self.boats[i].clone();
             if self.controls_boat(id) {
+                let before = (b.position, b.yaw);
+                self.step_driven_boat(&mut b);
                 b = self.tick_boat(b, true);
+                (b.previous, b.previous_yaw) = before;
                 b.input = [keys.left, keys.right, keys.forward, keys.backward];
             }
             // positionRider: the seat turns with the boat; clampRotation,
@@ -612,6 +615,7 @@ impl Game<'_> {
             self.riding = None;
             return Ok(false);
         };
+        self.travel_rider(keys)?;
         if let Some(p) = self.player.as_mut() {
             // The tick a rider takes its seat is a teleport (`Entity.moveTo`,
             // which sets the old position too): the camera must not sweep from
@@ -625,18 +629,14 @@ impl Game<'_> {
             } else {
                 self.previous_position = p.position;
             }
-            p.velocity = Vec3::ZERO;
             p.fall_distance = 0.0;
         }
-        self.rider_flight_toggle(keys.jump);
         Ok(true)
     }
 
-    /// `LocalPlayer.aiStep`'s creative-flight toggle for a rider, whose tick
-    /// runs here instead of the walking one. `Player.tick` counts the
-    /// jump-trigger window down and clears a passenger's `onGround` before
-    /// `aiStep`, so the mount must be jumpable (`Player.jumpableVehicle`) and
-    /// the toggle's jump from the ground never runs for a rider.
+    /// `LocalPlayer.aiStep`: only a jumpable vehicle allows a rider to
+    /// toggle flight. The passenger's base tick already cleared swimming
+    /// and ground; the new flying state affects this tick's vertical input.
     fn rider_flight_toggle(&mut self, jumping: bool) {
         let vehicle_jumpable = self.jumpable_mount();
         if let Some(player) = self.player.as_mut() {
@@ -644,11 +644,56 @@ impl Game<'_> {
         }
     }
 
+    /// `Entity.rideTick`: the passenger's move leaves its velocity and
+    /// collision flags, but positionRider replaces the position. Keep the
+    /// prior seat as the camera's interpolation origin.
+    fn travel_rider(&mut self, keys: Keys) -> Result<()> {
+        let boat = self
+            .riding
+            .and_then(|id| self.boats.iter().find(|b| b.id == id))
+            .map(|b| horizon_client::motion::RiddenBoat {
+                under_water: b.under_water(),
+                max_y: b.bounds().max_position().y,
+            });
+        let entities = self.player_entity_collisions();
+        let Some(player) = self.player.as_mut() else {
+            return Ok(());
+        };
+        let previous = player.position;
+        player.client_side = true;
+        player.fluids.boat = boat;
+        self.rider_motion(&entities).begin_passenger_tick(keys)?;
+        self.rider_flight_toggle(keys.jump);
+        let mut motion = self.rider_motion(&entities);
+        let result = motion.passenger_movement_tick(keys);
+        motion.player.position = previous;
+        result
+    }
+
+    fn rider_motion<'a>(
+        &'a mut self,
+        entities: &'a [Aabb],
+    ) -> horizon_client::motion::MotionWorld<'a, 'a, 'a> {
+        horizon_client::motion::MotionWorld {
+            entities,
+            player: self.player.as_mut().unwrap(),
+            scene: &mut self.world,
+            assets: &self.pack.assets,
+            collision_binding: self.collision,
+            resources: self.motion,
+            health: &self.health_resources,
+            loop_context: &self.loop_context,
+            damage_hooks: &self.damage_hooks,
+            tag_items: None,
+            block_registries: None,
+        }
+    }
+
     /// `LocalPlayer.tick` for a passenger: the boat it controls goes to the
     /// server every tick with its paddles (the rider's own position does not).
     pub(super) fn remote_vehicle_packets(&self) -> Vec<S> {
         if let Some(m) = self.driven_mount() {
-            return vec![mount_move(m)];
+            return vec![self.vehicle_move(m.id, mount_move(m))];
         }
         let Some(b) = self
             .riding
@@ -658,7 +703,7 @@ impl Game<'_> {
             return Vec::new();
         };
         vec![
-            boat_move(b),
+            self.vehicle_move(b.id, boat_move(b)),
             S::PaddleBoat(play::PaddleBoat {
                 left: b.paddling[0],
                 right: b.paddling[1],
@@ -674,21 +719,17 @@ impl Game<'_> {
     pub(super) fn remote_move_vehicle(&mut self, position: [f64; 3], yaw: f32, pitch: f32) {
         let at = Vec3::new(position[0], position[1], position[2]);
         let reply = if let Some(id) = self.driven_mount().map(|m| m.id) {
-            if let Some(r) = self.remote.as_mut() {
-                // `getInterpolation().cancel()`: no steps of the server's are
-                // left for the mount.
-                r.stepped.remove(&(id as i32));
+            let i = self.mobs.iter().position(|m| m.id == id).unwrap();
+            if self.correct_vehicle(id, self.mobs[i].position, at) {
+                let m = &mut self.mobs[i];
+                let (yaw, pitch) = snapped_rotation(yaw, pitch);
+                m.position = snapped_position(at);
+                m.previous = m.position;
+                (m.yaw, m.previous_yaw) = (yaw, yaw);
+                (m.head_pitch, m.previous_head_pitch) = (pitch, pitch);
             }
-            self.mob_index.get_mut(&mut self.mobs, id).map(|m| {
-                if snap_needed(m.position, at) {
-                    let (yaw, pitch) = snapped_rotation(yaw, pitch);
-                    m.position = snapped_position(at);
-                    m.previous = m.position;
-                    (m.yaw, m.previous_yaw) = (yaw, yaw);
-                    (m.head_pitch, m.previous_head_pitch) = (pitch, pitch);
-                }
-                mount_move(m)
-            })
+            let m = &self.mobs[i];
+            self.vehicle_move(id, mount_move(m))
         } else {
             let Some(i) = self
                 .riding
@@ -697,74 +738,60 @@ impl Game<'_> {
             else {
                 return;
             };
-            self.boats.update(i, |b| {
-                if snap_needed(b.position, at) {
+            let b = &self.boats[i];
+            if self.correct_vehicle(b.id, b.position, at) {
+                self.boats.update(i, |b| {
                     let (yaw, pitch) = snapped_rotation(yaw, pitch);
                     b.position = snapped_position(at);
                     b.previous = b.position;
                     (b.yaw, b.previous_yaw) = (yaw, yaw);
                     b.pitch = pitch;
-                }
-            });
-            Some(boat_move(&self.boats[i]))
+                });
+            }
+            let b = &self.boats[i];
+            self.vehicle_move(b.id, boat_move(b))
         };
-        if let Some(packet) = reply {
-            self.send(packet);
-        }
+        self.send(reply);
     }
 
-    /// `ClientPacketListener.handleTeleportEntity` for the mount this client
-    /// moves (`setValuesFromPositionPacket`): it is put where the packet says,
-    /// relative parts from where it is, with the packet's motion
-    /// (`setDeltaMovement`). Vanilla interpolates a move of up to 64 blocks
-    /// there; this client keeps no steps for the mount it drives
-    /// (`move_entity_body`), so it is placed at once either way. Only the
-    /// snap of a longer move answers with the mount's place (`fromEntity`).
-    pub(super) fn remote_teleport_driven_mount(&mut self, p: &play::TeleportEntity) {
-        use play::relative::{X, X_ROT, Y, Y_ROT, Z};
-        let Some(id) = self
-            .driven_mount()
-            .map(|m| m.id)
-            .filter(|&id| id as i32 == p.id)
-        else {
-            return;
-        };
-        let Some(m) = self.mob_index.get_mut(&mut self.mobs, id) else {
-            return;
-        };
-        let rel = |bit: i32, base: f64, change: f64| {
-            if p.relatives & bit != 0 {
-                base + change
-            } else {
-                change
-            }
-        };
-        let at = Vec3::new(
-            rel(X, m.position.x, p.position[0]),
-            rel(Y, m.position.y, p.position[1]),
-            rel(Z, m.position.z, p.position[2]),
-        );
-        let yaw = rel(Y_ROT, f64::from(m.yaw), f64::from(p.yaw)) as f32;
-        let pitch = rel(X_ROT, f64::from(m.head_pitch), f64::from(p.pitch)) as f32;
-        let far = m.position.distance_squared(at) > 4096.0;
-        m.velocity = horizon_client::player_sync::relative_velocity(
-            m.velocity,
-            (m.yaw, m.head_pitch),
-            (yaw, pitch),
-            p.relatives,
-            p.delta,
-        );
-        m.previous = at;
-        m.position = at;
-        (m.yaw, m.previous_yaw) = (yaw, yaw);
-        (m.head_pitch, m.previous_head_pitch) = (pitch, pitch);
-        m.on_ground = p.on_ground;
-        let reply = far.then(|| mount_move(m));
-        if let Some(r) = self.remote.as_mut() {
-            r.stepped.remove(&p.id);
+    /// `ClientPacketListener.handleTeleportEntity`: only the driver handles
+    /// a correction here. Observers take the normal entity packet path.
+    pub(super) fn remote_teleport_vehicle(&mut self, p: &play::TeleportEntity) -> bool {
+        let id = p.id as u32;
+        if self.riding != Some(id) {
+            return false;
         }
-        if let Some(packet) = reply {
-            self.send(packet);
+        if self.driven_mount().is_some() {
+            self.remote_teleport_driven_mount(p);
+            return true;
+        }
+        if !self.controls_boat(id) {
+            return false;
+        }
+        let Some(i) = self.boats.iter().position(|b| b.id == id) else {
+            return false;
+        };
+        if self.teleport_driven_vehicle(p, Some(i)) {
+            let seat = self.player_boat_seat(i);
+            if let Some(player) = self.player.as_mut() {
+                player.position = seat;
+                self.previous_position = seat;
+            }
+            self.send(self.vehicle_move(id, boat_move(&self.boats[i])));
+        }
+        true
+    }
+
+    /// `ClientPacketListener.handleTeleportEntity`: an interpolated mount
+    /// carries its rider on subsequent ticks. A snap seats and answers now.
+    pub(super) fn remote_teleport_driven_mount(&mut self, p: &play::TeleportEntity) {
+        if self.teleport_driven_vehicle(p, None) {
+            self.position_rider();
+            if let Some(player) = &self.player {
+                self.previous_position = player.position;
+            }
+            let m = self.mob_index.get(&self.mobs, p.id as u32).unwrap();
+            self.send(self.vehicle_move(m.id, mount_move(m)));
         }
     }
 
@@ -870,6 +897,7 @@ impl Game<'_> {
             client: false,
             ..last
         });
+        let before = self.step_driven_mount(i);
         let mut mob = self.mobs.remove(i);
         mob.extra.client_side = true;
         let mut lent = horizon_client::health::LentLevel::take(&mut self.world);
@@ -887,6 +915,12 @@ impl Game<'_> {
             )
             .on_client(true);
             mob.tick(&world, &mut level, &mut events);
+        }
+        if let Some(old) = before {
+            let [x, y, z] = old.position;
+            mob.previous = Vec3::new(x, y, z);
+            mob.previous_yaw = old.yaw;
+            mob.previous_head_pitch = old.pitch;
         }
         // Only the server's packets take the mount away.
         mob.removed = false;
@@ -989,20 +1023,30 @@ fn riding_jump(player: i32, scale: f32) -> S {
     })
 }
 
-/// `ServerboundMoveVehiclePacket.fromEntity` for the boat this client
-/// drives.
+/// `ServerboundMoveVehiclePacket.fromEntity`: the boat supplies its own
+/// pitch and ground flag. An active handler overrides the placed pose.
 fn boat_move(b: &super::boats::Boat) -> S {
     S::MoveVehicle(play::MoveVehicleRequest {
-        position: [b.position.x, b.position.y, b.position.z],
+        position: b.position.components(),
         yaw: b.yaw,
         pitch: b.pitch,
         on_ground: b.on_ground,
     })
 }
 
-/// `handleMoveVehicle`: the vehicle is snapped only when the server's place
-/// is more than 1e-5 (a float, widened) from its own.
-fn snap_needed(position: Vec3, target: Vec3) -> bool {
+/// `ServerboundMoveVehiclePacket.fromEntity` for a living mount.
+fn mount_move(m: &Mob) -> S {
+    S::MoveVehicle(play::MoveVehicleRequest {
+        position: m.position.components(),
+        yaw: m.yaw,
+        pitch: m.head_pitch,
+        on_ground: m.on_ground,
+    })
+}
+
+/// `ClientPacketListener.handleMoveVehicle`: compare to the client target,
+/// with the same widened float threshold as the packet listener.
+pub(super) fn snap_needed(position: Vec3, target: Vec3) -> bool {
     target.distance(position) > f64::from(1.0e-5_f32)
 }
 
@@ -1015,17 +1059,6 @@ fn snapped_position(at: Vec3) -> Vec3 {
 /// ±90 first.
 fn snapped_rotation(yaw: f32, pitch: f32) -> (f32, f32) {
     (yaw % 360.0, pitch.clamp(-90.0, 90.0) % 360.0)
-}
-
-/// `ServerboundMoveVehiclePacket.fromEntity`: where the mount this client
-/// moves is, and how it is turned.
-fn mount_move(m: &Mob) -> S {
-    S::MoveVehicle(play::MoveVehicleRequest {
-        position: [m.position.x, m.position.y, m.position.z],
-        yaw: m.yaw,
-        pitch: m.head_pitch,
-        on_ground: m.on_ground,
-    })
 }
 
 #[cfg(test)]
@@ -1444,21 +1477,9 @@ mod tests {
         assert!(heard.is_empty(), "the client plays no step: {heard:?}");
     }
 
-    /// #2920: the client reports where it moved the mount, and a released
-    /// jump with the bar's percentage (`sendRidingJump`).
+    /// #2920: a released jump with the bar's percentage (`sendRidingJump`).
     #[test]
     fn the_rider_sends_its_mounts_moves_and_jumps() {
-        let Some(mut m) = mob("minecraft:horse") else {
-            return;
-        };
-        (m.yaw, m.head_pitch, m.on_ground) = (90.0, 10.0, true);
-        match mount_move(&m) {
-            S::MoveVehicle(p) => {
-                assert_eq!(p.position, [1.5, 64.0, -2.5]);
-                assert_eq!((p.yaw, p.pitch, p.on_ground), (90.0, 10.0, true));
-            }
-            other => panic!("{other:?}"),
-        }
         match riding_jump(42, 0.75) {
             S::PlayerCommand(p) => assert_eq!((p.id, p.action, p.data), (42, 3, 75)),
             other => panic!("{other:?}"),

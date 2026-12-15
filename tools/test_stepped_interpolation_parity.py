@@ -7,8 +7,8 @@ client ticks: move packets with and without a position or rotation, straight or 
 repeats of the one the entity is headed for, packets a tick apart that pile up and others after it
 stopped, for update intervals of 1 to 3 ticks, plus a punched pig's knockback as the server sends it
 (its first move at once, `needsSync`, then every update interval). The entity's position and rotation
-after every event must match bit for bit. The handler's entity hooks (deltas, passengers) are out of
-scope.
+after every event, including the target after a rider steers a queued path, must match bit for bit.
+The world collision query and passenger seating are out of scope.
 """
 import os
 import random
@@ -35,7 +35,15 @@ def rotation(rng):
 
 def cases(count, seed):
     rng = random.Random(seed)
-    lines = []
+    # A mount takes control mid-step, then steers while two corrections are in flight.
+    lines = [
+        'case 3 0.5 64.0 0.5 0 0',
+        'move L 3.5 64.0 0.5 R 30 5', 'tick',
+        'move L 6.5 64.0 0.5 R 50 10',
+        'shift 0.1 0.5 -0.2 -10 -2', 'tick',
+        'shift 0.125 0.0 0.25 12 4', 'tick',
+        'shift 0.0 0.0 0.0 18 2', 'tick', 'tick', 'tick',
+    ]
     for interval in (1, 2, 3):
         # The knockback: a packet for the hit tick's move, then every interval (each phase).
         for phase in range(interval):

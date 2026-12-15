@@ -802,7 +802,9 @@ impl Game<'_> {
         if let Some(p) = self.player.as_mut() {
             self.previous_position = if first { at } else { p.position };
             p.position = at;
-            p.velocity = Vec3::ZERO;
+            if self.remote.is_none() {
+                p.velocity = Vec3::ZERO;
+            }
             p.fall_distance = 0.0;
         }
     }

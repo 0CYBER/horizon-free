@@ -3,6 +3,32 @@ use std::sync::atomic::Ordering;
 
 #[test]
 #[ignore = "daily"]
+fn boat_keeps_sub_epsilon_side_speed_but_stops_on_a_tiny_vertical_clip() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+        let stone = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:stone")
+            .unwrap();
+        game.world.set(5, 64, 5, stone).unwrap();
+        game.world.set(6, 65, 5, stone).unwrap();
+        let mut boat = Boat::new(12, "oak".into(), Vec3::new(5.3125, 65.0, 5.5), 0.0);
+        boat.no_gravity = true;
+        boat.velocity = Vec3::new(5.0e-6, -5.0e-8, 0.0);
+        let boat = game.tick_boat(boat, true);
+        assert_eq!(boat.position, Vec3::new(5.3125, 65.0, 5.5));
+        assert!(boat.velocity.x > 0.0);
+        assert_eq!(boat.velocity.y, 0.0);
+        assert!(boat.on_ground);
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn ice_beside_bottom_slabs_keeps_vanilla_boat_speed() {
     crate::game::native_entity_refs::tests::with_game(|game| {
         game.world

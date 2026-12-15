@@ -1879,24 +1879,30 @@ impl MotionWorld<'_, '_, '_> {
             }
         }
         let flying_y = self.player.flying.then_some(self.player.velocity.y);
+        self.living_travel(&mut gate, input)?;
+        if let Some(y) = flying_y {
+            self.player.velocity.y = y * 0.6;
+        }
+        Ok(())
+    }
+    /// `LivingEntity.travel`: passengers take this path directly, without
+    /// `Player.travel`'s swimming steering or creative-flight velocity keep.
+    fn living_travel(&mut self, gate: &mut MoveGate, input: Vec3) -> Result<()> {
         if !self.player.flying
             && (self.player.fluids.was_touching_water || self.player.is_in_lava())
         {
-            horizon_world::living_fluid::travel_in_fluid(self, &mut gate, input)?;
+            horizon_world::living_fluid::travel_in_fluid(self, gate, input)?;
         } else if self.player.fall_flying {
             // LivingEntity.travelFallFlying: on a climbable the glide ends and
             // the player moves like in the air.
             if self.climbable()? {
-                self.travel_in_air(&mut gate, input)?;
+                self.travel_in_air(gate, input)?;
                 self.player.fall_flying = false;
             } else {
-                self.travel_fall_flying(&mut gate)?;
+                self.travel_fall_flying(gate)?;
             }
         } else {
-            self.travel_in_air(&mut gate, input)?;
-        }
-        if let Some(y) = flying_y {
-            self.player.velocity.y = y * 0.6;
+            self.travel_in_air(gate, input)?;
         }
         Ok(())
     }
@@ -2347,15 +2353,49 @@ impl MotionWorld<'_, '_, '_> {
         }
         Ok(())
     }
-    /// The block effects and the frost of a window's own player while a vehicle carries it. Its
-    /// client does not travel (`passenger_pose_tick` is all it runs), but `LivingEntity.aiStep`
-    /// still applies the effects of the blocks a passenger is in (`applyEffectsFromBlocks`: powder
-    /// snow's FREEZE adds a tick of frost) and thaws it when it is out of powder snow. The
-    /// frostbite overlay reads these ticks. The server's copy does this in `server_block_damage`.
-    pub fn passenger_block_effects_tick(&mut self) -> Result<()> {
-        // Entity.baseTick
+    /// `Entity.rideTick`: clear motion and run the passenger's base tick
+    /// before the local player's flight toggle and travel.
+    pub fn begin_passenger_tick(&mut self, keys: crate::sprint::Keys) -> Result<()> {
+        self.player.is_passenger = true;
+        self.player.velocity = Vec3::ZERO;
+        self.player.old_position = self.player.position;
+        self.player.health.advance_clock();
         self.player.was_in_powder_snow = self.player.in_powder_snow;
         self.player.in_powder_snow = false;
+        self.player.shift_key_down = keys.shift;
+        self.player.local_crouching = false;
+        self.passenger_pose_tick()
+    }
+
+    /// `LivingEntity.aiStep`: travel before seating. The first walking tick
+    /// inherits the resulting velocity, collision flags and sneak input.
+    pub fn passenger_movement_tick(&mut self, keys: crate::sprint::Keys) -> Result<()> {
+        if self.player.flying {
+            let up = i32::from(keys.jump) - i32::from(keys.shift);
+            self.player.velocity.y += f64::from(up as f32 * self.player.flying_speed * 3.0);
+        } else if keys.shift && self.touching_swimmable_fluid() {
+            self.player.velocity.y += f64::from(-0.04_f32);
+        }
+        let direction = keys.direction();
+        self.player.move_vector = direction;
+        let [x, z] = crate::input::modify_input(direction, None, None);
+        self.player.applied_input = [x, z];
+        self.player.jumping = keys.jump;
+        if self.player.no_jump_delay > 0 {
+            self.player.no_jump_delay -= 1;
+        }
+        self.player.drop_tiny_velocity();
+        self.jump_phase()?;
+        self.living_travel(
+            &mut MoveGate::new(),
+            Vec3::new(f64::from(x), 0.0, f64::from(z)),
+        )?;
+        self.passenger_block_effects_tick()
+    }
+
+    /// `LivingEntity.aiStep`: apply block contacts along the passenger's
+    /// move, including powder snow, before the vehicle replaces its position.
+    pub fn passenger_block_effects_tick(&mut self) -> Result<()> {
         if self.player.block_effects {
             self.apply_effects_from_blocks()?;
         }
@@ -3116,7 +3156,7 @@ impl EntityMoveWorld for MotionWorld<'_, '_, '_> {
         <Self as MovementEmissionWorld>::movement_emission(self)
     }
     fn passenger(&mut self) -> Result<bool> {
-        Ok(false)
+        Ok(self.player.is_passenger)
     }
     /// `Entity.applyMovementEmissionAndPlaySound`: a footstep (`Emission`)
     /// only once the walked distance passes `nextStep`. Emitting on every
