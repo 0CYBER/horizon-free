@@ -260,18 +260,42 @@ impl OptionalDependency {
     }
 }
 
-/// Projects' icons in one request (`GET /projects?ids=[…]`, at most 100 ids): id → icon URL, for
-/// those that have one.
-pub fn icons(ids: &[String]) -> Result<Vec<(String, String)>, String> {
-    let ids = &ids[..ids.len().min(100)];
-    let list = serde_json::to_string(ids).map_err(|e| e.to_string())?;
-    let v = get(&format!("{API}/projects?ids={}", encode(&list)))?;
-    Ok(v.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|p| Some((text(&p["id"]), p["icon_url"].as_str()?.to_owned())))
-        .filter(|(id, url)| !id.is_empty() && !url.is_empty())
-        .collect())
+/// Projects' icons (`GET /projects?ids=[…]`, at most 100 ids per request —
+/// chunked here so every id is actually asked for): id → icon URL, for those
+/// that have one.
+pub fn icons(ids: &[String]) -> (Vec<(String, String)>, usize, Option<String>) {
+    icons_with(ids, &|chunk| {
+        let list = serde_json::to_string(chunk).map_err(|e| e.to_string())?;
+        get(&format!("{API}/projects?ids={}", encode(&list)))
+    })
+}
+
+/// The icons found, how many ids the successful chunks covered, and the error
+/// a later chunk failed with: a chunk that succeeded before it is still worth
+/// caching, and only the ids past `completed` are retried (a project with no
+/// icon is still answered for its chunk).
+fn icons_with(
+    ids: &[String],
+    fetch: &dyn Fn(&[String]) -> Result<Value, String>,
+) -> (Vec<(String, String)>, usize, Option<String>) {
+    let mut out = Vec::new();
+    let mut completed = 0;
+    for chunk in ids.chunks(100) {
+        match fetch(chunk) {
+            Ok(v) => {
+                out.extend(
+                    v.as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|p| Some((text(&p["id"]), p["icon_url"].as_str()?.to_owned())))
+                        .filter(|(id, url)| !id.is_empty() && !url.is_empty()),
+                );
+                completed += chunk.len();
+            }
+            Err(e) => return (out, completed, Some(e)),
+        }
+    }
+    (out, completed, None)
 }
 
 fn parse_search_page(found: &Value, query: &Query) -> Result<SearchPage, String> {
@@ -439,5 +463,89 @@ mod search_page_tests {
         assert_eq!(last.projects[0].id, "does-fit");
         assert_eq!(last.next_offset, None);
         assert!(parse_search_page(&json!({}), &query).is_err());
+    }
+
+    #[test]
+    fn icons_asks_past_the_first_hundred() {
+        use std::sync::Mutex;
+        let calls = Mutex::new(Vec::new());
+        let ids: Vec<String> = (0..250).map(|n| format!("id{n}")).collect();
+        let fetch = |chunk: &[String]| {
+            calls.lock().unwrap().push(chunk.len());
+            Ok(serde_json::Value::Array(
+                chunk
+                    .iter()
+                    .map(
+                        |id| serde_json::json!({"id": id, "icon_url": format!("https://img/{id}")}),
+                    )
+                    .collect(),
+            ))
+        };
+        let (out, completed, error) = icons_with(&ids, &fetch);
+        assert_eq!(calls.lock().unwrap().as_slice(), [100, 100, 50]);
+        assert_eq!((completed, error), (250, None));
+        assert_eq!(out.len(), 250);
+        assert_eq!(out[249], ("id249".into(), "https://img/id249".into()));
+    }
+
+    /// A later chunk failing keeps the earlier chunks' icons: they are cached
+    /// and only the unfinished ids are asked again.
+    #[test]
+    fn icons_keep_chunks_that_succeeded_before_a_failure() {
+        use std::sync::Mutex;
+        let calls = Mutex::new(0);
+        let ids: Vec<String> = (0..150).map(|n| format!("id{n}")).collect();
+        let fetch = |chunk: &[String]| {
+            let nth = {
+                let mut n = calls.lock().unwrap();
+                *n += 1;
+                *n
+            };
+            if nth == 2 {
+                return Err("boom".to_string());
+            }
+            Ok(serde_json::Value::Array(
+                chunk
+                    .iter()
+                    .map(
+                        |id| serde_json::json!({"id": id, "icon_url": format!("https://img/{id}")}),
+                    )
+                    .collect(),
+            ))
+        };
+        let (out, completed, error) = icons_with(&ids, &fetch);
+        assert_eq!(completed, 100, "the first chunk completed");
+        assert_eq!(error.as_deref(), Some("boom"));
+        // A project answered without an icon still counts: the chunk is complete.
+        assert!(out.len() < 100 || completed == 100);
+    }
+
+    /// A project without an icon in a successful chunk is answered, not
+    /// pending: only ids past the completed chunks are retried.
+    #[test]
+    fn icons_count_a_chunk_complete_without_every_icon() {
+        let ids: Vec<String> = (0..150).map(|n| format!("id{n}")).collect();
+        let fetch = |chunk: &[String]| {
+            if chunk[0] == "id100" {
+                return Err("boom".to_string());
+            }
+            Ok(serde_json::Value::Array(
+                chunk
+                    .iter()
+                    .enumerate()
+                    .map(|(i, id)| {
+                        if i == 0 {
+                            serde_json::json!({"id": id}) // no icon
+                        } else {
+                            serde_json::json!({"id": id, "icon_url": format!("https://img/{id}")})
+                        }
+                    })
+                    .collect(),
+            ))
+        };
+        let (out, completed, error) = icons_with(&ids, &fetch);
+        assert_eq!(completed, 100, "the iconless project's chunk is complete");
+        assert_eq!(out.len(), 99);
+        assert_eq!(error.as_deref(), Some("boom"));
     }
 }

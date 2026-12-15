@@ -18,6 +18,7 @@ use servers_page::Field;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use theme::night;
 
 /// A turned-off jar's suffix, which the loaders don't read.
@@ -69,13 +70,45 @@ impl ModRow {
     }
 }
 
+/// How long a failed icon request waits before its ids may be asked again, so a
+/// failure plus the render it triggers cannot re-ask on every draw.
+const ICON_RETRY_DELAY: Duration = Duration::from_secs(60);
+
 /// Modrinth projects' icon URLs by project id, kept on disk beside the image cache so the icons
-/// show offline too; each id is asked for once a session.
+/// show offline too; each id is asked for once a session unless its request failed, in which
+/// case it becomes due again after [`ICON_RETRY_DELAY`].
 #[derive(Default)]
 pub(super) struct ProjectIcons {
     urls: HashMap<String, String>,
     loaded: bool,
     asked: HashSet<String>,
+    retry_after: HashMap<String, Instant>,
+}
+
+impl ProjectIcons {
+    /// The ids worth asking for now: not cached, not already asked (or in
+    /// flight), and past any failed ask's retry deadline.
+    fn todo(&mut self, ids: Vec<String>, now: Instant) -> Vec<String> {
+        self.retry_after.retain(|_, deadline| *deadline > now);
+        ids.into_iter()
+            .filter(|id| {
+                !self.urls.contains_key(id)
+                    && !self.retry_after.contains_key(id)
+                    && self.asked.insert(id.clone())
+            })
+            .collect()
+    }
+
+    /// Unfinished ids past the completed chunks are asked again later, but
+    /// only once the retry delay passes; ids in a completed chunk stay asked
+    /// even when the project has no icon.
+    fn failed(&mut self, retry: &[String], completed: usize, now: Instant) {
+        let deadline = now + ICON_RETRY_DELAY;
+        for id in &retry[completed.min(retry.len())..] {
+            self.asked.remove(id);
+            self.retry_after.insert(id.clone(), deadline);
+        }
+    }
 }
 
 fn project_icons_file() -> PathBuf {
@@ -462,27 +495,28 @@ impl Launcher {
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
         }
-        let todo: Vec<String> = ids
-            .into_iter()
-            .filter(|id| !icons.urls.contains_key(id) && icons.asked.insert(id.clone()))
-            .collect();
+        let todo: Vec<String> = icons.todo(ids, Instant::now());
         if todo.is_empty() {
             return;
         }
+        let retry = todo.clone();
         let task = cx
             .background_executor()
             .spawn(async move { modrinth::icons(&todo) });
         cx.spawn(async move |this, cx| {
-            let Ok(found) = task.await else {
-                return;
-            };
+            let (found, completed, error) = task.await;
             let _ = this.update(cx, |this, cx| {
-                let urls = &mut this.project_icons.urls;
-                urls.extend(found);
-                if let Ok(json) = serde_json::to_vec(urls) {
+                this.project_icons.urls.extend(found);
+                if let Ok(json) = serde_json::to_vec(&this.project_icons.urls) {
                     let file = project_icons_file();
                     let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
                     let _ = std::fs::write(file, json);
+                }
+                // A failed chunk's ids are asked again after the retry delay;
+                // the chunks that succeeded stay cached instead of being
+                // thrown away, and only ids past them become due again.
+                if error.is_some() {
+                    this.project_icons.failed(&retry, completed, Instant::now());
                 }
                 cx.notify();
             });
@@ -886,6 +920,27 @@ mod tests {
 
     fn read(home: &Path, java_instance: bool) -> Vec<ModRow> {
         read_reporting(home, java_instance, |_| {}).unwrap()
+    }
+
+    #[test]
+    fn failed_icon_ids_wait_out_the_retry_delay_then_become_due_again() {
+        let now = Instant::now();
+        let mut icons = ProjectIcons::default();
+        let ids = vec!["done".to_string(), "pending".to_string()];
+        assert_eq!(icons.todo(ids.clone(), now), ids);
+        // The first id's chunk completed (it may have no icon); the rest failed.
+        icons.failed(&ids, 1, now);
+        assert!(
+            icons
+                .todo(ids.clone(), now + Duration::from_secs(1))
+                .is_empty(),
+            "the render a failure triggers must not re-ask at once"
+        );
+        assert_eq!(
+            icons.todo(ids, now + ICON_RETRY_DELAY + Duration::from_secs(1)),
+            ["pending"],
+            "only the unfinished id is retried, and only after the delay"
+        );
     }
 
     struct TestHome(PathBuf);
