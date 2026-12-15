@@ -1187,10 +1187,10 @@ pub fn create(spec: &NewServer, tag: Option<&str>, log: &dyn Fn(String)) -> Resu
     .map_err(undo)?;
     let entry = Entry {
         name,
-        dir,
+        dir: dir.clone(),
         host: None,
     };
-    add(entry.clone()).map_err(Problem::plain)?;
+    add(entry.clone()).map_err(|e| undo(Problem::plain(e)))?;
     Ok(entry)
 }
 

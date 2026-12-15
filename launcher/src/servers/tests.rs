@@ -245,6 +245,69 @@ fn the_engine_finds_every_unit_it_leases_registered() {
     );
 }
 
+/// When the server list cannot be saved, the just-initialized folder goes
+/// away with the failure instead of staying orphaned and unlisted (its ports
+/// would not be reserved either, as `ports_taken` reads the list).
+#[cfg(unix)]
+#[test]
+fn a_server_whose_listing_fails_leaves_no_folder_behind() {
+    use std::os::unix::fs::PermissionsExt;
+    // A child process's own launcher home, like the lease test's.
+    const ACTOR: &str = "HORIZON_SERVER_CREATE_TEST_ACTOR";
+    if std::env::var_os(ACTOR).is_none() {
+        let launcher_home = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--include-ignored",
+                "--exact",
+                "servers::tests::a_server_whose_listing_fails_leaves_no_folder_behind",
+                "--nocapture",
+            ])
+            .env(ACTOR, "1")
+            .env("HORIZON_LAUNCHER_HOME", launcher_home.path())
+            .env("HORIZON_HOME", launcher_home.path().join("home"))
+            .env("XDG_DATA_HOME", launcher_home.path().join("xdg-data"))
+            .env("XDG_CONFIG_HOME", launcher_home.path().join("xdg-config"))
+            .env("HORIZON_LAUNCHER_NO_SELF_UPDATE", "1")
+            .env("HORIZON_NO_AUDIO", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stdout}\n{stderr}");
+        assert!(
+            stdout.contains("test result: ok. 1 passed;"),
+            "exact-name child did not run one test:\n{stdout}\n{stderr}"
+        );
+        return;
+    }
+    // A prepared version laid out as the lease test's, with a stub server
+    // program that accepts every command.
+    let data = backend::data_dir();
+    let version = data.join("versions/v1");
+    let prepared = version.join(".local/horizon-client/26.3");
+    fs::create_dir_all(&prepared).unwrap();
+    fs::write(version.join(PROGRAM), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(version.join(PROGRAM), fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(version.join(crate::backend::CLIENT), "game").unwrap();
+    fs::write(version.join(".installed"), "").unwrap();
+    fs::write(prepared.join("horizon-resources.json"), "{}").unwrap();
+    set_up_in(&runtime_root(), &version, "v1", "26.3").unwrap();
+    assert!(program().is_some() && game_files_ready());
+    // The list save writes `servers.json.tmp` first: a directory there fails it.
+    fs::create_dir_all(data.join("servers.json.tmp")).unwrap();
+    let spec = NewServer {
+        name: "Friends".into(),
+        eula: true,
+        ..NewServer::default()
+    };
+    let error = create(&spec, Some("v1"), &|_| {}).unwrap_err();
+    assert!(
+        !data.join("servers/friends").exists(),
+        "no orphan folder behind the failed listing: {error:?}"
+    );
+}
+
 #[cfg(windows)]
 #[test]
 fn an_engine_from_outside_the_launcher_is_left_alone() {
