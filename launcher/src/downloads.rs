@@ -27,7 +27,6 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use std::{
     collections::{HashMap, HashSet},
-    fmt::Write as _,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
@@ -37,7 +36,7 @@ use std::{
 };
 use tokio::{
     fs,
-    io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufWriter},
+    io::{AsyncReadExt, AsyncWriteExt, BufWriter},
     sync::{OwnedSemaphorePermit, Semaphore},
 };
 
@@ -305,28 +304,45 @@ impl Downloader {
         cancel: &AtomicBool,
     ) -> Result<Connection<'_>, Failure> {
         let mut url = Url::parse(url).map_err(Failure::permanent)?;
-        if !crate::proxy::secure_url(url.as_str()) {
+        // The already-parsed URL answers both questions `secure_url` would re-parse for: https is
+        // secure anywhere, http only on a loopback host (as parsed and normalised by `Url`).
+        // Anything else keeps the original check on the serialised URL.
+        let secure = match url.scheme() {
+            "https" => true,
+            "http" => loopback_host(url.host_str()),
+            _ => crate::proxy::secure_url(url.as_str()),
+        };
+        if !secure {
             return Err(Failure::permanent(tr("Initial URL must use HTTPS")));
         }
         for _ in 0..=10 {
             let host = url
                 .host_str()
-                .ok_or_else(|| Failure::permanent("URL has no host"))?
-                .to_owned();
+                .ok_or_else(|| Failure::permanent("URL has no host"))?;
             let budget = {
                 let mut hosts = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
-                hosts
-                    .entry(host)
-                    .or_insert_with(|| Arc::new(Semaphore::new(self.config.per_host)))
-                    .clone()
+                // Borrowed lookup first: the common case (host already known) allocates nothing.
+                match hosts.get(host) {
+                    Some(budget) => budget.clone(),
+                    None => {
+                        let budget = Arc::new(Semaphore::new(self.config.per_host));
+                        hosts.insert(host.to_owned(), budget.clone());
+                        budget
+                    }
+                }
             };
             let host = cancellable(cancel, budget.acquire_owned()).await?.unwrap();
             let global = cancellable(cancel, self.network.clone().acquire_owned())
                 .await?
                 .unwrap();
             let count = Count::new(&self.metrics.counters.connections);
-            let client =
-                self.client_for_proxy(crate::proxy::spec_for(url.as_str()).map(proxy_address))?;
+            // A loopback host is reached directly whatever the proxy setting (`spec_for`'s
+            // `direct` check on the same parsed host), so it needs no re-parse or env reads.
+            let client = if loopback_host(url.host_str()) {
+                self.client_for_proxy(None)?
+            } else {
+                self.client_for_proxy(crate::proxy::spec_for(url.as_str()).map(proxy_address))?
+            };
             let mut request = client
                 .get(url.clone())
                 .header(header::ACCEPT_ENCODING, "identity");
@@ -479,31 +495,53 @@ impl Downloader {
                 {
                     return Err(Failure::range("Inconsistent Content-Length"));
                 }
-                let mut file = fs::OpenOptions::new()
-                    .create(true)
-                    .write(true)
-                    .truncate(!ranged)
-                    .open(&partial.data)
-                    .await?;
-                if save_single_meta && !meta_saved {
-                    if let Some(etag) = validator.as_ref() {
-                        let meta = PartialMeta {
-                            sha1: artifact.sha1.to_ascii_lowercase(),
-                            size: artifact.size,
-                            etag: Some(etag.clone()),
-                            chunk: None,
-                            completed: Vec::new(),
-                        };
-                        save_meta(&partial.meta, &meta).await;
-                        meta_saved = true;
+                let meta_to_save = if save_single_meta && !meta_saved {
+                    validator.as_ref().map(|etag| PartialMeta {
+                        sha1: artifact.sha1.to_ascii_lowercase(),
+                        size: artifact.size,
+                        etag: Some(etag.clone()),
+                        chunk: None,
+                        completed: Vec::new(),
+                    })
+                } else {
+                    None
+                };
+                meta_saved = meta_to_save.is_some() || meta_saved;
+                // Open, the meta write and the seek are three sequential steps on the same two
+                // paths before the first byte: one blocking task instead of three dispatches.
+                let data_path = partial.data.clone();
+                let meta_path = partial.meta.clone();
+                let truncate = !ranged;
+                let seek_to = start + copied;
+                let file = tokio::task::spawn_blocking(move || -> Result<fs::File, Failure> {
+                    let mut file = std::fs::OpenOptions::new()
+                        .create(true)
+                        .write(true)
+                        .truncate(truncate)
+                        .open(&data_path)?;
+                    if let Some(meta) = &meta_to_save {
+                        if let Ok(bytes) = serde_json::to_vec(meta) {
+                            let _ = std::fs::write(&meta_path, bytes);
+                        }
                     }
-                }
-                file.seek(std::io::SeekFrom::Start(start + copied)).await?;
-                let mut writer = BufWriter::with_capacity(self.config.buffer, file);
+                    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(seek_to))?;
+                    Ok(fs::File::from_std(file))
+                })
+                .await
+                .map_err(|e| Failure::permanent(e.to_string()))??;
+                // A stream that will only ever carry `expected` bytes needs no larger buffer than
+                // that (still at least 1 KiB, still capped by the configured per-stream buffer):
+                // most files are far smaller than the buffer, and its allocation is per file.
+                let capacity = expected.map_or(self.config.buffer, |n| {
+                    (n as usize).clamp(1024, self.config.buffer)
+                });
+                let mut writer = BufWriter::with_capacity(capacity, file);
                 let mut hasher = (!ranged).then(Sha1::new);
                 let mut received = 0;
+                // One cancellation race around the whole stream instead of one per chunk: the
+                // biased select still drops the stream at the next await point when cancelled.
                 let body = async {
-                    while let Some(chunk) = cancellable(cancel, response.chunk()).await?? {
+                    while let Some(chunk) = response.chunk().await? {
                         if expected.is_some_and(|n| received + chunk.len() as u64 > n) {
                             return Err(Failure::range("Response exceeds expected length"));
                         }
@@ -521,11 +559,11 @@ impl Downloader {
                         return Err(Failure::transient("Truncated response"));
                     }
                     Ok(())
-                }
-                .await;
+                };
+                let body = cancellable(cancel, body).await;
                 writer.flush().await?;
                 copied += received;
-                body?;
+                body??;
                 Ok(hasher.map(|h| (received, format!("{:x}", h.finalize()))))
             }
             .await;
@@ -544,8 +582,8 @@ impl Downloader {
         artifact: &Artifact,
         partial: &PartialPaths,
         cancel: &AtomicBool,
+        mut saved_meta: Option<PartialMeta>,
     ) -> Result<Option<(u64, String)>, Failure> {
-        let mut saved_meta = load_meta(&partial.meta, artifact).await;
         if let Some(size) = artifact.size.filter(|&size| {
             size >= self.config.threshold
                 && size > self.config.minimum_segment
@@ -789,12 +827,53 @@ impl Downloader {
                 .filter(|p| !p.as_os_str().is_empty())
                 .unwrap_or(Path::new("."));
             cancellable(cancel, self.sweep(parent)).await?;
-            if cancellable(cancel, valid(artifact, &artifact.path, self.config.buffer)).await?? {
+            let partial = PartialPaths::for_artifact(parent, artifact);
+            // The pre-transfer checks — is the destination already the right file, is there a
+            // resumable partial, does the parent directory exist — are sequential reads of three
+            // known paths: one blocking task instead of three-plus dispatches, in the same order
+            // and with the same outcomes (an already-valid destination still skips everything).
+            let dest = artifact.path.clone();
+            let meta_path = partial.meta.clone();
+            let parent_path = parent.to_path_buf();
+            let sha1 = artifact.sha1.clone();
+            let expected_size = artifact.size;
+            let buffer = self.config.buffer;
+            // Dropping the `JoinHandle` in `cancellable` would detach the blocking task, which
+            // then hashed on to the end of the file nobody wants any more. The guard signals the
+            // stop flag when this future goes away (cancelled or otherwise finished), and the
+            // hash loop checks it between reads, so a cancelled validation actually stops.
+            let stop = Arc::new(AtomicBool::new(false));
+            let _stop_on_drop = StopOnDrop(stop.clone());
+            let (already_valid, saved_meta, parent_is_dir) = cancellable(
+                cancel,
+                tokio::task::spawn_blocking(move || -> Result<_, Failure> {
+                    let already_valid = valid_sync(&sha1, expected_size, &dest, buffer, &stop)?;
+                    let (saved_meta, parent_is_dir) = if already_valid {
+                        (None, false)
+                    } else {
+                        (
+                            std::fs::read(&meta_path)
+                                .ok()
+                                .and_then(|bytes| parse_meta(&bytes, &sha1, expected_size)),
+                            std::fs::metadata(&parent_path).is_ok_and(|m| m.is_dir()),
+                        )
+                    };
+                    Ok((already_valid, saved_meta, parent_is_dir))
+                }),
+            )
+            .await?
+            .map_err(|e| Failure::permanent(e.to_string()))??;
+            if already_valid {
                 return Ok(());
             }
-            fs::create_dir_all(parent).await?;
-            let partial = PartialPaths::for_artifact(parent, artifact);
-            let streaming = self.transfer(artifact, &partial, cancel).await?;
+            // Anything but an existing directory (missing, deleted since, not a directory) takes
+            // the original create path, errors included.
+            if !parent_is_dir {
+                fs::create_dir_all(parent).await?;
+            }
+            let streaming = self
+                .transfer(artifact, &partial, cancel, saved_meta)
+                .await?;
             let verified = match streaming {
                 Some((size, digest)) => {
                     artifact.size.is_none_or(|expected| size == expected)
@@ -816,8 +895,20 @@ impl Downloader {
             if cancel.load(Relaxed) {
                 return Err(Failure::permanent(CANCELLED));
             }
-            fs::rename(&partial.data, &artifact.path).await?;
-            let _ = fs::remove_file(&partial.meta).await;
+            // Publish and meta cleanup are one blocking task: two sequential path operations,
+            // no dispatch between them.
+            let PartialPaths {
+                data: partial_data,
+                meta: partial_meta,
+            } = partial;
+            let dest = artifact.path.clone();
+            tokio::task::spawn_blocking(move || -> Result<(), Failure> {
+                std::fs::rename(&partial_data, &dest)?;
+                let _ = std::fs::remove_file(&partial_meta);
+                Ok(())
+            })
+            .await
+            .map_err(|e| Failure::permanent(e.to_string()))??;
             Ok(())
         }
         .await;
@@ -1040,25 +1131,39 @@ fn partial_key(artifact: &Artifact) -> String {
         hash.update(name.as_encoded_bytes());
     }
     hash.update(b"\0");
-    hash.update(artifact.sha1.to_ascii_lowercase().as_bytes());
+    // The manifest SHA-1 lower-cased, hashed a stack-sized piece at a time: no allocation for a
+    // string whose lowercase form is thrown away right after.
+    let mut lower = [0u8; 64];
+    for piece in artifact.sha1.as_bytes().chunks(lower.len()) {
+        for (slot, &byte) in lower.iter_mut().zip(piece) {
+            *slot = byte.to_ascii_lowercase();
+        }
+        hash.update(&lower[..piece.len()]);
+    }
     hash.update(b"\0");
     if let Some(size) = artifact.size {
         hash.update(size.to_le_bytes());
     }
     let digest = hash.finalize();
-    let mut key = String::with_capacity(32);
-    for byte in &digest[..16] {
-        let _ = write!(&mut key, "{byte:02x}");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = [0u8; 32];
+    for (index, &byte) in digest[..16].iter().enumerate() {
+        encoded[index * 2] = HEX[(byte >> 4) as usize];
+        encoded[index * 2 + 1] = HEX[(byte & 0xf) as usize];
     }
-    key
+    String::from_utf8(encoded.to_vec()).expect("hex digits are ASCII")
 }
 fn is_strong_etag_value(value: &str) -> bool {
     value.len() >= 2 && value.starts_with('"') && value.ends_with('"')
 }
+#[cfg(test)]
 async fn load_meta(path: &Path, artifact: &Artifact) -> Option<PartialMeta> {
     let bytes = fs::read(path).await.ok()?;
-    let meta: PartialMeta = serde_json::from_slice(&bytes).ok()?;
-    if !meta.sha1.eq_ignore_ascii_case(&artifact.sha1) || meta.size != artifact.size {
+    parse_meta(&bytes, &artifact.sha1, artifact.size)
+}
+fn parse_meta(bytes: &[u8], sha1: &str, size: Option<u64>) -> Option<PartialMeta> {
+    let meta: PartialMeta = serde_json::from_slice(bytes).ok()?;
+    if !meta.sha1.eq_ignore_ascii_case(sha1) || meta.size != size {
         return None;
     }
     if meta
@@ -1194,6 +1299,22 @@ fn strong_etag(response: &Response) -> Option<String> {
         .filter(|s| is_strong_etag_value(s))
         .map(str::to_owned)
 }
+/// Whether a parsed URL's host is this computer, allocation-free: the host of a parsed `Url` is
+/// already normalised (lower-case domain, canonical IP spellings), so the brackets, trailing dot
+/// and case that `proxy::loopback`/`net::local` strip from a re-parsed host are handled in place.
+fn loopback_host(host: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return false;
+    };
+    let host = host.trim_matches(['[', ']']).trim_end_matches('.');
+    host.eq_ignore_ascii_case("localhost")
+        || host.len() >= b".localhost".len()
+            && host.as_bytes()[host.len() - b".localhost".len()..]
+                .eq_ignore_ascii_case(b".localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
 async fn cancellable<T, F>(cancel: &AtomicBool, future: F) -> Result<T, Failure>
 where
     F: std::future::Future<Output = T>,
@@ -1214,6 +1335,49 @@ async fn cancelled(cancel: &AtomicBool) {
         }
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
+}
+/// Signals its flag on drop: held by the awaiting side of a blocking task, so a cancelled or
+/// dropped future tells the (detached) worker to stop at its next check.
+struct StopOnDrop(Arc<AtomicBool>);
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Relaxed);
+    }
+}
+/// `valid`'s synchronous twin, for the one-blocking-task preflight in `one` (same outcomes:
+/// missing file is `false`, other open errors propagate, size then SHA-1 must match).
+/// `stop` is checked between reads: once signalled, validation fails as cancelled instead of
+/// hashing the rest of a file the caller has already given up on.
+fn valid_sync(
+    sha1: &str,
+    expected_size: Option<u64>,
+    path: &Path,
+    buffer: usize,
+    stop: &AtomicBool,
+) -> Result<bool, Failure> {
+    use std::io::Read as _;
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e.into()),
+    };
+    let size = file.metadata()?.len();
+    if expected_size.is_some_and(|expected| size != expected) {
+        return Ok(false);
+    }
+    let mut hash = Sha1::new();
+    let mut buffer = vec![0; buffer];
+    loop {
+        if stop.load(Relaxed) {
+            return Err(Failure::permanent(CANCELLED));
+        }
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(format!("{:x}", hash.finalize()).eq_ignore_ascii_case(sha1))
 }
 async fn valid(artifact: &Artifact, path: &Path, buffer: usize) -> Result<bool, Failure> {
     let mut file = match fs::File::open(path).await {

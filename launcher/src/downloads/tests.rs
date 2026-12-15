@@ -1134,3 +1134,22 @@ fn sweep_partials_removes_stale_and_mismatched_without_touching_recent_valid() {
     assert!(!recent_part.exists() && !recent_meta.exists());
     assert!(unrelated.exists());
 }
+#[test]
+fn valid_sync_stops_hashing_once_the_stop_flag_is_signalled() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("file");
+    let body = b"already downloaded";
+    std::fs::write(&path, body).unwrap();
+    let sha1 = format!("{:x}", Sha1::digest(body));
+    let stop = AtomicBool::new(false);
+    // Unsignalled, validation is unchanged.
+    assert!(
+        valid_sync(&sha1, Some(body.len() as u64), &path, 8, &stop).unwrap(),
+        "matching file validates"
+    );
+    // Signalled (the awaiting future was cancelled/dropped), hashing stops as cancelled
+    // instead of running to the end of the file.
+    stop.store(true, Relaxed);
+    let error = valid_sync(&sha1, Some(body.len() as u64), &path, 8, &stop).unwrap_err();
+    assert_eq!(error.message, CANCELLED);
+}
