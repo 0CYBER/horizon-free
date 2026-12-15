@@ -699,6 +699,19 @@ pub trait EntitiesBackend {
     /// direction, as it keeps one. None for another kind or a stale handle.
     #[access(WorldOnly)]
     fn entity_hanging_direction(&self, entity: EntityRef) -> Option<Direction>;
+    /// Side: both.
+    /// An armor stand's six limb rotations (`ArmorStand.getHeadPose` through
+    /// `getRightLegPose`), in degrees. On a client, reads the rotations last synced by
+    /// the server (`DATA_HEAD_POSE` through `DATA_RIGHT_LEG_POSE`). None for another
+    /// entity kind or a stale handle.
+    #[access(WorldOnly)]
+    fn entity_armor_stand_pose(&self, entity: EntityRef) -> Option<ArmorStandPose>;
+    /// Side: both.
+    /// An armor stand's synced display flags (`ArmorStand.DATA_CLIENT_FLAGS`: `isSmall`,
+    /// `showArms`, `showBasePlate`, `isMarker`). On a client, reads the flags last synced
+    /// by the server. None for another entity kind or a stale handle.
+    #[access(WorldOnly)]
+    fn entity_armor_stand_flags(&self, entity: EntityRef) -> Option<ArmorStandFlags>;
 }
 /// The handles' writes of the `entities` area, implemented by the game and reached through [`BackendMut`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

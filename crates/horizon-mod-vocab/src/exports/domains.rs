@@ -17,6 +17,7 @@ pub use backend::{
 pub use block::types::*;
 pub use client::types::*;
 pub use command::types::*;
+pub use entity::armor_stand::{ArmorStandFlags, ArmorStandPose};
 pub use entity::effect_category::EffectCategory;
 pub use entity::types::*;
 pub use item::types::*;

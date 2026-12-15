@@ -1,0 +1,9 @@
+ids = [
+    "handle:EntityRef::armor_stand_pose",
+    "handle:EntityRef::armor_stand_flags",
+    "handle:ArmorStandPose::new",
+    "handle:ArmorStandFlags::new",
+    "type:ArmorStandPose",
+    "type:ArmorStandFlags",
+]
+why = "Allow mods on either side to read an armor stand's synced pose rotations and display flags from an EntityRef."
