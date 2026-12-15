@@ -556,9 +556,55 @@ impl Game<'_> {
     }
     /// `BlockBehaviour.getDestroyProgress` with `Player.getDestroySpeed`, whose
     /// end asks the mods' `native_player_break_speed`. Every dig's progress comes from
-    /// here: single player's, a host's for each guest, a remote client's own.
+    /// here: single player's, a host's for each guest, a remote client's own. A block's
+    /// part may answer first (`native_destroy_progress`), as a block overriding
+    /// `getDestroyProgress` replaces the whole rule; it is told vanilla's answer, the
+    /// override's `super.getDestroyProgress(...)`.
     pub(super) fn destroy_progress(&mut self, pos: [i32; 3]) -> f32 {
+        self.destroy_progress_parts(pos).0
+    }
+    /// The part's answer alone, when it answers: `tick_mining` must tell an answered
+    /// dig on an unbreakable block (the answer replaces the whole rule, hardness
+    /// included) from an unanswered one, whose ticks it still counts without a swing.
+    /// A state with no `destroy_progress` part answers nothing here and vanilla's
+    /// rule is not worked out, so no hook fires for it on this path.
+    pub(super) fn destroy_progress_answered(&mut self, pos: [i32; 3]) -> Option<f32> {
         let state = self.world.block(pos[0], pos[1], pos[2]);
+        if !crate::game::api_values::block_state::block_listens(
+            mod_api::HookId::DestroyProgress,
+            state,
+        ) {
+            return None;
+        }
+        let (progress, answered) = self.destroy_progress_parts(pos);
+        answered.then_some(progress)
+    }
+    /// `destroy_progress` as (progress, whether a block part answered it): an answered
+    /// `0.0` differs from vanilla's unanswered `0.0` only in this flag.
+    fn destroy_progress_parts(&mut self, pos: [i32; 3]) -> (f32, bool) {
+        let state = self.world.block(pos[0], pos[1], pos[2]);
+        let vanilla = self.vanilla_destroy_progress(pos, state);
+        if !crate::game::api_values::block_state::block_listens(
+            mod_api::HookId::DestroyProgress,
+            state,
+        ) {
+            return (vanilla, false);
+        }
+        let mut answered = None;
+        let player = self.own_entity_id() as u32;
+        self.native_destroy_progress(player, pos, state, vanilla, &mut answered);
+        match answered {
+            Some(progress) if progress.is_finite() => (progress.max(0.0), true),
+            Some(_) => (0.0, true),
+            None => (vanilla, false),
+        }
+    }
+    /// `BlockBehaviour.getDestroyProgress`'s own rule, before any block part.
+    fn vanilla_destroy_progress(
+        &mut self,
+        pos: [i32; 3],
+        state: horizon_world::registry::BlockStateId,
+    ) -> f32 {
         let facts = self.res.facts().get(state);
         if facts.hardness == -1.0 {
             return 0.0;

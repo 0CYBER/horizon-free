@@ -4852,7 +4852,15 @@ impl Game<'_> {
             });
         }
         let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
-        if self.res.facts().get(state).hardness < 0.0 {
+        // An unbreakable block counts its destroy ticks without a swing, unless a
+        // block part answers its dig: the answer replaces the whole rule, hardness
+        // included, so an answered dig there runs the normal path below.
+        let answered = if self.res.facts().get(state).hardness < 0.0 {
+            self.destroy_progress_answered(hit.pos)
+        } else {
+            None
+        };
+        if self.res.facts().get(state).hardness < 0.0 && answered.is_none() {
             // The server still counts its destroy ticks on an unbreakable block.
             let m = self.mining.as_mut().ok_or("mining")?;
             m.per_tick = 0.0;
@@ -4861,7 +4869,10 @@ impl Game<'_> {
             self.destroy_progress_event(pos, hit.face, ticks);
             return Ok(());
         }
-        let progress = self.destroy_progress(hit.pos);
+        let progress = match answered {
+            Some(progress) => progress,
+            None => self.destroy_progress(hit.pos),
+        };
         self.swing_arm();
         let m = self.mining.as_mut().ok_or("mining")?;
         m.per_tick = progress;

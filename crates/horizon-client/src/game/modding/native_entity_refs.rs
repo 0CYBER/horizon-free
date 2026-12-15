@@ -1979,6 +1979,109 @@ pub(super) mod tests {
         });
     }
 
+    /// A block part's `destroy_progress` answer replaces the dig's progress, read from the
+    /// state's properties (#21830); a negative answer never breaks the block; a part scaling the
+    /// vanilla answer it is told halves it; a state the part leaves unanswered and a block
+    /// without a part keep vanilla's rule; and an answer on an unbreakable block (hardness
+    /// -1) breaks it on the dig tick, where an unanswered one only counts ticks.
+    #[test]
+    #[ignore = "daily"]
+    fn a_block_part_answers_the_digs_progress_from_the_state() {
+        use horizon_client::{chunk::Chunk, motion::PlayerMotion};
+        use horizon_core::geometry::Vec3;
+        use std::sync::Arc;
+
+        mod_platform::__private::part_tests::destroy_progress_game_thread();
+        with_game(|game| {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(4.5, 62.0, 4.5)).unwrap());
+            game.player.as_mut().unwrap().ground.on_ground = true;
+            game.creative = false;
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+            let registry = game.pack.assets.registry;
+            let pos = [5, 63, 4];
+            let lit = |lit: &str| {
+                registry
+                    .resolve(&horizon_world::chunk::BlockState {
+                        name: "minecraft:furnace".into(),
+                        properties: [("facing", "north"), ("lit", lit)]
+                            .into_iter()
+                            .map(|(key, value)| (key.into(), value.into()))
+                            .collect(),
+                    })
+                    .unwrap()
+            };
+            // (state, progress): vanilla's is 1 / hardness / 100 by hand for a block that
+            // needs a pickaxe (furnace 3.5, cobblestone 2.0).
+            for (state, progress, what) in [
+                (lit("true"), 1.0_f32, "lit furnace: the part's answer"),
+                (lit("false"), 1.0 / 3.5 / 100.0, "unlit furnace: unanswered, vanilla's"),
+                (registry.default_state("minecraft:stone").unwrap(), 0.0, "stone: negative is 0"),
+                // Dirt by hand: 1 / 0.5 / 30 vanilla, halved by the part.
+                (
+                    registry.default_state("minecraft:dirt").unwrap(),
+                    1.0 / 0.5 / 30.0 * 0.5,
+                    "dirt: half the vanilla answer the part is told",
+                ),
+                (
+                    registry.default_state("minecraft:cobblestone").unwrap(),
+                    1.0 / 2.0 / 100.0,
+                    "cobblestone: no part, vanilla's",
+                ),
+                (
+                    registry.default_state("minecraft:bedrock").unwrap(),
+                    1.0,
+                    "bedrock (hardness -1): the part's answer",
+                ),
+                (
+                    registry.default_state("minecraft:barrier").unwrap(),
+                    0.0,
+                    "barrier (hardness -1, no part): vanilla's 0",
+                ),
+            ] {
+                game.world.set(pos[0], pos[1], pos[2], state).unwrap();
+                assert_eq!(game.destroy_progress(pos), progress, "{what}");
+            }
+            // The dig tick itself: an answered unbreakable block breaks at once, an
+            // unanswered one keeps counting ticks and stays.
+            let hit = |pos: [i32; 3]| crate::game::Hit {
+                inside: false,
+                pos,
+                face: [0, 1, 0],
+                point: [f64::from(pos[0]) + 0.5, f64::from(pos[1]) + 1.0, f64::from(pos[2]) + 0.5],
+            };
+            game.left = true;
+            let bedrock = registry.default_state("minecraft:bedrock").unwrap();
+            game.world.set(pos[0], pos[1], pos[2], bedrock).unwrap();
+            game.forced_hit = Some(hit(pos));
+            game.tick_mining().unwrap();
+            game.forced_hit = None;
+            assert_ne!(
+                game.world.block(pos[0], pos[1], pos[2]),
+                bedrock,
+                "bedrock: the part's answer breaks it on the dig tick"
+            );
+            let barrier = registry.default_state("minecraft:barrier").unwrap();
+            game.world.set(pos[0], pos[1], pos[2], barrier).unwrap();
+            game.mining = None;
+            game.destroy_delay = 0;
+            game.forced_hit = Some(hit(pos));
+            game.tick_mining().unwrap();
+            game.forced_hit = None;
+            assert_eq!(
+                game.world.block(pos[0], pos[1], pos[2]),
+                barrier,
+                "barrier: unanswered, the dig tick does not break it"
+            );
+            assert_eq!(
+                game.mining.as_ref().map(|m| m.ticks),
+                Some(1),
+                "barrier: its destroy tick is still counted"
+            );
+        });
+    }
+
     /// A world with block `support` at (5, 64, 5) and a powered lever on its east face.
     fn lever_on(game: &mut super::super::Game<'_>, support: &str) {
         use horizon_client::chunk::Chunk;

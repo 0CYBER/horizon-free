@@ -1,0 +1,2 @@
+# destroy_progress: a block part answers the dig's progress from the state; needs the prepared resources.
+horizon-client game::native_entity_refs::tests::a_block_part_answers_the_digs_progress_from_the_state lib daily resources

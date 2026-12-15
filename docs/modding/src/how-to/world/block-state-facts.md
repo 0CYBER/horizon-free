@@ -31,6 +31,20 @@ Use `StateConstraint` for each partial constraint; `StateMatchError` identifies 
 
 A player's whole answer is `player.has_correct_tool_for_drops(host, state)` (`Player.hasCorrectToolForDrops`: no tool needed, or the selected hotbar stack is a correct one). It is vanilla's rule alone: the `can_harvest_block` and `player_harvest_check` hooks are not asked, so their listeners may call it. Whether the block at a position conducts redstone is `level.is_redstone_conductor(host, pos)` (`BlockState.isRedstoneConductor`), on a server, answered by the game's redstone engine; like the engine it ignores a block entity's live shape today, so an open shulker box still conducts.
 
+A block's own dig time is the block part's `destroy_progress` (`BlockBehaviour.getDestroyProgress`, which a Java block overrides): return the share of the block one tick of the player's dig breaks, from `event.state` (`None` leaves the state to vanilla), and it replaces vanilla's. `event.vanilla` is vanilla's own answer for that player, state and position, with tool, enchantments, effects, water, ground, `can_harvest_block` and `player_break_speed` all included. It is the override's `super.getDestroyProgress(...)`, so the usual Java override, `super.getDestroyProgress(state, player, level, pos) * factor`, is `Some(event.vanilla * factor)`. Read the state through the side's host, so an ore can dig as fast as the rock it sits in:
+
+```rust
+fn destroy_progress(&self, host: HostSide<'_>, event: &mut DestroyProgressEvent) -> Option<f32> {
+    let metadata = match &host {
+        HostSide::Server(host) => host.block_states(),
+        HostSide::Client(host) => host.block_states(),
+    };
+    (event.state.property(&metadata, "lit") == Ok(Some("true"))).then_some(1.0)
+}
+```
+
+ It is asked on both sides every dig tick, so a client predicts its own progress: answer alike on both. `1.0` or more breaks in one tick; a negative or non-finite answer counts as `0.0`, which never breaks.
+
 Queries return `None` for an unknown state or block, including an invalid local ordinal, and on a host with no game behind it (a mod's test double). The ordinal order is defined by the complete canonical property constraints, not by the engine's numeric enumeration.
 
 ## Fluid-state facts
