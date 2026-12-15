@@ -1018,8 +1018,10 @@ impl SyncData {
         {
             return Some(id);
         }
-        if let Some(ids) = self.builtin.get(registry) {
-            return ids.id(name);
+        if let Some(ids) = self.builtin.get(registry)
+            && let Some(id) = ids.id(name)
+        {
+            return Some(id);
         }
         self.dynamic
             .registries

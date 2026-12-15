@@ -335,7 +335,11 @@ pub fn remote_stonecutting(
 ) -> Vec<horizon_client::stations::Stonecutting> {
     let choices = stonecutter_choices(all, sync);
     let ids = sync.builtin.get("minecraft:item");
-    let name = |id: i32| ids.and_then(|ids| ids.name(id)).map(str::to_owned);
+    let name = |id: i32| {
+        ids.and_then(|ids| ids.name(id))
+            .or_else(|| sync.dynamic.name("minecraft:item", id))
+            .map(str::to_owned)
+    };
     let net = NetIds::new(sync);
     let tag = |tag: &str| net.tag(tag).iter().filter_map(|&id| name(id)).collect();
     let names = horizon_client::recipe_book::PacketNames {

@@ -1,0 +1,2 @@
+# Server-synced custom items in tags (#21924): resolving tag members past the builtin registry.
+horizon-client game::remote::tables::tests::a_servers_custom_item_tag_member_survives lib daily resources

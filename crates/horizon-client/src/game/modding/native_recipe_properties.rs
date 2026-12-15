@@ -27,7 +27,13 @@ impl Game<'_> {
                 {
                     let items = ids
                         .iter()
-                        .filter_map(|id| remote.builtin.get("minecraft:item")?.name(*id))
+                        .filter_map(|id| {
+                            remote
+                                .builtin
+                                .get("minecraft:item")
+                                .and_then(|ids| ids.name(*id))
+                                .or_else(|| remote.registries.name("minecraft:item", *id))
+                        })
                         .filter(|name| *name != "minecraft:air")
                         .map(str::to_owned)
                         .collect();

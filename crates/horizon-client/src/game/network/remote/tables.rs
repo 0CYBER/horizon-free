@@ -17,7 +17,14 @@ impl Game<'_> {
                 .get(registry)?
                 .iter()
                 .map(|(name, members)| {
-                    let members = members.iter().filter_map(|&id| ids.name(id));
+                    // A synced custom item has no builtin entry: its name
+                    // comes from the dynamic registry, or the tag loses it
+                    // and every positional list built from the tag shifts
+                    // (#21924).
+                    let members = members.iter().filter_map(|&id| {
+                        ids.name(id)
+                            .or_else(|| registries.name(registry, id))
+                    });
                     (name.clone(), members.map(str::to_owned).collect())
                 });
             Some(tags.collect())
@@ -165,6 +172,45 @@ mod tests {
         let oak_fence = registry.default_state("minecraft:oak_fence").unwrap();
         assert!(game.world_climbing().get(stone).unwrap().is_climbable());
         assert!(!game.world_movement().get(oak_fence).unwrap().fence);
+    }
+
+    /// #21924: a server-synced custom item in an item tag keeps its place:
+    /// resolving tag members through the builtin registry alone dropped it,
+    /// shifting every positional list built from the tag.
+    #[test]
+    #[ignore = "daily"]
+    fn a_servers_custom_item_tag_member_survives() {
+        let mut resources = None;
+        let mut game = client(&mut resources);
+        let builtin = game.remote.as_ref().unwrap().builtin.clone();
+        let base = builtin.get("minecraft:item").unwrap().names.len() as i32;
+        let mut entries: Vec<(String, Option<horizon_core::nbt::Tag>)> =
+            (0..base as usize)
+                .map(|_| ("minecraft:air".to_string(), None))
+                .collect();
+        entries.push(("custom:thing".to_string(), None));
+        let mut registries = std::collections::HashMap::new();
+        registries.insert("minecraft:item".to_string(), entries);
+        game.remote.as_mut().unwrap().registries =
+            std::sync::Arc::new(horizon_protocol::registry::Dynamic {
+                registries,
+                ..Default::default()
+            });
+        game.remote_update_tags(&UpdateTags {
+            registries: vec![RegistryTags {
+                registry: "minecraft:item".into(),
+                tags: vec![TagEntry {
+                    name: "minecraft:planks".into(),
+                    ids: vec![base],
+                }],
+            }],
+        });
+        let items = game.items();
+        assert_eq!(
+            items.item_tag_order["minecraft:planks"],
+            ["custom:thing"],
+            "the custom member resolves through the dynamic registry"
+        );
     }
 
     /// A remote client whose server syncs overridden or custom `minecraft:instrument`
