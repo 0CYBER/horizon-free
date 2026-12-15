@@ -18,3 +18,13 @@ fn external_area_macros_implement_host_unions() {
     let _: &dyn mod_api::ClientHost = &Host;
     assert!(std::hint::black_box(INCLUDED));
 }
+
+#[test]
+fn fluid_look_returns_none_on_partial_client_host() {
+    use mod_api::prelude::ClientRenderClientHost;
+
+    let _ = mod_api::__private::resolve_fluids(&["minecraft:water"], &[]);
+    let water = mod_api::__private::fluid_key("minecraft:water").expect("water key");
+    let stack = mod_api::FluidStack::new(water, 1000);
+    assert_eq!(Host.fluid_look(&stack), None);
+}

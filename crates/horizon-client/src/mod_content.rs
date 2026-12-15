@@ -184,6 +184,17 @@ pub fn fluid_look(id: &str) -> Option<FluidLook> {
         .cloned()
 }
 
+/// A snapshot of every declared fluid look, for a published resource generation: the
+/// geometry built for a pack keeps this copy, so a later reload's staging (which rewrites
+/// [`FLUID_LOOKS`] before the new pack is published, and is not rolled back when a reload
+/// listener fails) cannot pair staged appearances with the still-active atlas.
+pub fn fluid_looks_snapshot() -> BTreeMap<String, FluidLook> {
+    FLUID_LOOKS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
 /// JSON with its object keys in file order, so a rewritten table differs
 /// from the original only by what was added.
 #[derive(Clone, Debug, PartialEq)]

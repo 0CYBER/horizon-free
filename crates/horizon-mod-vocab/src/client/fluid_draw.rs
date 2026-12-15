@@ -1,5 +1,37 @@
 //! Still-fluid boxes drawn by block entity, mob and player submit hooks
-//! ([`BlockEntityDrawContext::fluid_box`](crate::BlockEntityDrawContext::fluid_box)).
+//! ([`BlockEntityDrawContext::fluid_box`](crate::BlockEntityDrawContext::fluid_box)) and
+//! still-fluid appearance queries
+//! ([`ClientRenderClientHost::fluid_look`](crate::prelude::ClientRenderClientHost::fluid_look)).
+
+/// Still-fluid appearance resolved by the engine for
+/// [`BlockEntityDrawContext::fluid_box`](crate::BlockEntityDrawContext::fluid_box) and returned by
+/// [`ClientRenderClientHost::fluid_look`](crate::prelude::ClientRenderClientHost::fluid_look).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct FluidLook {
+    /// Stitched blocks-atlas sprite key (`minecraft:` stripped, e.g. `block/water_still`,
+    /// `block/lava_still`, `missingno`; mod namespaces kept, e.g. `mymod:block/honey`). Pass
+    /// directly to [`ClientRenderClientHost::texture_sprites`](crate::prelude::ClientRenderClientHost::texture_sprites).
+    pub sprite: String,
+    /// `0xAARRGGBB` tint colour.
+    pub tint: u32,
+    /// Block light level (`0..=15`).
+    pub light: u8,
+}
+
+impl FluidLook {
+    /// Construct a [`FluidLook`] from its blocks-atlas sprite key, `0xAARRGGBB` tint, and block
+    /// light level (`0..=15`; a higher level is clamped to 15).
+    #[inline]
+    pub fn new(sprite: impl Into<String>, tint: u32, light: u8) -> Self {
+        Self {
+            sprite: sprite.into(),
+            tint,
+            light: light.min(15),
+        }
+    }
+}
 
 /// How [`BlockEntityDrawContext::fluid_box`](crate::BlockEntityDrawContext::fluid_box) draws a
 /// still fluid: a machine's tank, a basin's contents.

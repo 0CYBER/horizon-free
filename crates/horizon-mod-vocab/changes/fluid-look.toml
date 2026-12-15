@@ -1,0 +1,2 @@
+ids = ["method:prelude::ClientRenderClientHost::fluid_look", "type:FluidLook"]
+why = "Client mods drawing custom fluid geometry or scaling fluid tint alpha can query the still-fluid blocks-atlas sprite key, tint, and light level resolved by the engine."

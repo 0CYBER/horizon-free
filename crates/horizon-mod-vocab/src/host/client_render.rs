@@ -213,6 +213,30 @@ pub trait ClientRenderClientHost {
     fn player_skin(&self, entity: EntityRef) -> Option<PlayerSkin>;
     /// Side: client.
     /// Published asset/data read: available in Setup, Reloading and World.
+    /// Still-fluid appearance (stitched blocks-atlas sprite key, `0xAARRGGBB` tint, and block
+    /// light level `0..=15`) resolved for `fluid`, matching [`BlockEntityDrawContext::fluid_box`].
+    ///
+    /// Returns `None` for empty (`amount == 0` or `minecraft:empty`) or unresolved fluids, before
+    /// the blocks atlas is loaded, or on restricted/partial client hosts without fluid-render
+    /// state. Flowing fluid IDs (`minecraft:flowing_water`, `minecraft:flowing_lava`, and a mod
+    /// fluid's flowing form) resolve to their source fluid's still appearance. Stack components
+    /// do not affect the answer.
+    ///
+    /// A mod fluid's appearance is its declared look alone (`data/<mod>/horizon/fluid/<name>.json`
+    /// sprite and tint, light 0): a registered fluid model does not override the sprite here as it
+    /// does in the world and item fluid rendering, and a look naming no sprite — or one the atlas
+    /// lacks — answers `missingno` at the look's tint. A fluid with no declared look answers
+    /// `None`. `fluid_box` itself still draws only `minecraft:water` and `minecraft:lava`.
+    ///
+    /// Pass `look.sprite` directly to [`texture_sprites`](Self::texture_sprites) (for
+    /// `WorldDrawn::block_sprites`), not `quad`/`cube` (which look up the GUI atlas). Callers
+    /// drawing per frame should cache the result and invalidate when
+    /// [`block_sprites_version`](Self::block_sprites_version) changes.
+    #[access(PublishedResources)]
+    #[default_on_unavailable]
+    fn fluid_look(&self, fluid: &FluidStack) -> Option<FluidLook>;
+    /// Side: client.
+    /// Published asset/data read: available in Setup, Reloading and World.
     /// For a client mod: changes each time the resources load (a resource pack turned on or off can move every
     /// sprite): ask `native_block_sprites` again then. API 380.
     #[access(PublishedResources)]
