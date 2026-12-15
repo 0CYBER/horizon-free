@@ -275,3 +275,7 @@ horizon_client::game::levels::Game<'_>::wait_for_ticket_chunks  #24140
 horizon_client::game::Game<'_>::gui_metrics  kind=method  #11857
 horizon_client::game::Game<'_>::hud_into  kind=method  #11857
 horizon_client::game::Game<'_>::hud_layers_into  kind=method  #11857
+horizon_client::game::persist::save_index::SaveIndex::boats  kind=field  #24543
+horizon_client::game::persist::save_index::SaveIndex::carts  kind=field  #24543
+horizon_client::game::persist::save_index::SaveIndex::mounted  kind=field  #24543
+horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #24543

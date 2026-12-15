@@ -67,11 +67,14 @@ impl Game<'_> {
     /// A boat object, resident or retained by a passenger graph.
     /// Selectors, tracking and ticking keep iterating `boats` instead.
     pub(in crate::game) fn boat_object(&self, id: u32) -> Option<&crate::game::boats::Boat> {
-        let resident = self.save_index().is_none_or(|index| index.has_boat(id));
-        resident
-            .then(|| self.boats.iter().find(|boat| boat.id == id))
-            .flatten()
-            .or_else(|| self.persist.off_level.get(&id).and_then(OffLevel::as_boat))
+        if let Some(index) = self.save_index() {
+            if let Some(position) = index.boat_first(id) {
+                return Some(&self.boats[position]);
+            }
+        } else if let Some(boat) = self.boats.iter().find(|boat| boat.id == id) {
+            return Some(boat);
+        }
+        self.persist.off_level.get(&id).and_then(OffLevel::as_boat)
     }
 
     /// A minecart object, resident or retained by a passenger graph.
@@ -80,11 +83,14 @@ impl Game<'_> {
         &self,
         id: u32,
     ) -> Option<&crate::game::minecarts::Minecart> {
-        let resident = self.save_index().is_none_or(|index| index.has_cart(id));
-        resident
-            .then(|| self.carts.iter().find(|cart| cart.id == id))
-            .flatten()
-            .or_else(|| self.persist.off_level.get(&id).and_then(OffLevel::as_cart))
+        if let Some(index) = self.save_index() {
+            if let Some(position) = index.cart_first(id) {
+                return Some(&self.carts[position]);
+            }
+        } else if let Some(cart) = self.carts.iter().find(|cart| cart.id == id) {
+            return Some(cart);
+        }
+        self.persist.off_level.get(&id).and_then(OffLevel::as_cart)
     }
 
     /// Internal topology only: resident objects followed by retained passengers.
@@ -661,29 +667,31 @@ impl Game<'_> {
     /// `Passengers`, after the passengers it kept from loading. Discarded
     /// passengers cannot save even before their list entry is swept.
     pub(super) fn mob_passenger_objects(&self, id: u32) -> Vec<MobObject> {
-        if self.save_index().is_some_and(|index| !index.is_mounted(id)) {
-            return Vec::new();
-        }
-        let mut riders: Vec<(i64, u32, MobObject)> = self
-            .mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, mob)| mob.extra.mount == Some(id) && !mob.removed)
-            .map(|(index, mob)| (mob.extra.vehicle_order, mob.id, MobObject::Resident(index)))
-            .chain(
-                self.persist
-                    .off_level
-                    .iter()
-                    .filter_map(|(&object_id, object)| {
-                        let mob = object.as_mob()?;
-                        (mob.extra.mount == Some(id) && !mob.removed).then_some((
-                            mob.extra.vehicle_order,
-                            mob.id,
-                            MobObject::OffLevel(object_id),
-                        ))
-                    }),
-            )
-            .collect();
+        // Under a save index the riders are already grouped by vehicle; outside
+        // one (the walks below) every level mob is asked about each vehicle.
+        let mut riders: Vec<(i64, u32, MobObject)> = match self.save_index() {
+            Some(index) => index.riders_of(id).to_vec(),
+            None => self
+                .mobs
+                .iter()
+                .enumerate()
+                .filter(|(_, mob)| mob.extra.mount == Some(id) && !mob.removed)
+                .map(|(index, mob)| (mob.extra.vehicle_order, mob.id, MobObject::Resident(index)))
+                .chain(
+                    self.persist
+                        .off_level
+                        .iter()
+                        .filter_map(|(&object_id, object)| {
+                            let mob = object.as_mob()?;
+                            (mob.extra.mount == Some(id) && !mob.removed).then_some((
+                                mob.extra.vehicle_order,
+                                mob.id,
+                                MobObject::OffLevel(object_id),
+                            ))
+                        }),
+                )
+                .collect(),
+        };
         riders.sort_by_key(|&(order, id, _)| (order, id));
         if let Some(driver) = self.mob_object(id).and_then(|mob| mob.extra.rider)
             && let Some(position) = riders.iter().position(|&(_, id, _)| id == driver)
