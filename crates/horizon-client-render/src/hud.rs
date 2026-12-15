@@ -23,6 +23,7 @@ mod clip_corner;
 pub mod decode_cache;
 pub mod dynamic_textures;
 mod gui_sprite;
+pub use gui_sprite::gui_id;
 #[cfg(test)]
 mod material_name_tests;
 mod menu_pictures;
@@ -124,6 +125,10 @@ pub struct HudAtlas {
     pub width: u32,
     pub height: u32,
     pub sprites: HashMap<String, Rect>,
+    /// GUI sprites published by `minecraft:gui` (`assets/minecraft/atlases/gui.json`, including
+    /// mod sprite sources), keyed by canonical GUI id (`container/slot`, `mymod:panel`): `Some`
+    /// for a live sprite, `None` for one removed by a filter/`Remove` or whose origin failed.
+    pub gui_sprites: HashMap<String, Option<Rect>>,
     /// The controller art filtered to the size a view at GUI scale 1 shows it, by the
     /// sprite it belongs to: the packed art is twice the
     /// drawn size, so scale 2 samples it whole while scale 1 would halve it again and
@@ -982,106 +987,6 @@ fn walked_minecraft_texture(name: &str) -> bool {
         .any(|folder| name.starts_with(folder) && name.as_bytes().get(folder.len()) == Some(&b'/'))
 }
 
-/// Sprites the atlas definitions (`atlases/*.json`) add beyond the texture
-/// files already packed: generated ones (`paletted_permutations` such as the
-/// armour trim sprites, `unstitch` regions) and files listed under another id,
-/// such as other namespaces' item textures; and the animated ones' names.
-fn atlas_sprites(root: &ResourceSource, packed: &[PackedImage]) -> (Vec<PackedImage>, Vec<String>) {
-    use crate::atlas_sources::{self, SpriteOrigin, unasked};
-    let have: std::collections::HashSet<&str> = packed.iter().map(|i| i.0.as_str()).collect();
-    let textures = atlas_sources::list_textures(root);
-    // Each new name with its origins in the atlases' order: the first that
-    // loads is the sprite. They load at once (a content pack's atlases list
-    // tens of thousands of files), and come out in the order a load of one
-    // after another would give.
-    let mut names: Vec<(String, Vec<(usize, SpriteOrigin)>)> = Vec::new();
-    let mut slots = std::collections::HashMap::new();
-    let mut order = 0;
-    for (atlas, sources) in atlas_sources::atlases(root) {
-        // The other atlases' renamed files (GUI sprites, particles...) are
-        // looked up by their texture paths here.
-        let item_models = atlas == "minecraft:blocks" || atlas == "minecraft:items";
-        for (id, origin) in atlas_sources::list(&sources, &textures, &mut unasked) {
-            if !item_models && matches!(origin, SpriteOrigin::File(_)) {
-                continue;
-            }
-            let name = id.strip_prefix("minecraft:").unwrap_or(&id).to_owned();
-            if have.contains(name.as_str()) {
-                continue;
-            }
-            // A file under a walked folder is packed under its own name already:
-            // only a renamed one is new. Other namespaces' files (content mods)
-            // are never in those folders, nor are extra directories a pack adds
-            // to the blocks atlas (`custom/...`).
-            if let SpriteOrigin::File(texture) = &origin
-                && texture.strip_prefix("minecraft:") == Some(name.as_str())
-                && walked_minecraft_texture(name.as_str())
-            {
-                continue;
-            }
-            let slot = *slots.entry(name.clone()).or_insert_with(|| {
-                names.push((name, Vec::new()));
-                names.len() - 1
-            });
-            names[slot].1.push((order, origin));
-            order += 1;
-        }
-    }
-    let load = |texture: &str, directory: &str| {
-        decode_resource(root, &atlas_sources::texture_resource(texture, directory)).ok()
-    };
-    let first = |(name, origins): &(String, Vec<(usize, SpriteOrigin)>)| {
-        origins.iter().find_map(|(order, origin)| {
-            let mut animated = false;
-            let image = match origin {
-                SpriteOrigin::File(texture) => {
-                    // Its path under `textures/` in any namespace (a server
-                    // pack's `lobby:item/...` as well as vanilla's).
-                    let file = atlas_sources::texture_resource(texture, "textures");
-                    decode_resource(root, &file).ok().map(|image| {
-                        // Animated strips keep their first frame and animate, like the
-                        // packed files, under any folder: vanilla animates every sprite of
-                        // these atlases (a server pack's `wynn/...` as well as `item/...`).
-                        // A still texture is the whole image (`SpriteResourceLoader`: the frame
-                        // size is the image's without an animation section), so a 64x32 item
-                        // texture keeps its right half.
-                        let mcmeta = root.read_to_string(&format!("{file}.mcmeta")).ok();
-                        let animation = animation_of(mcmeta.as_deref());
-                        animated = animation.is_some();
-                        if animated {
-                            first_frame(image, animation.as_ref())
-                        } else {
-                            image
-                        }
-                    })
-                }
-                generated => atlas_sources::generate(generated, &load),
-            };
-            let (w, h, pixels) = image?;
-            let gui = is_gui_sprite(name)
-                || matches!(origin, SpriteOrigin::File(texture) if is_gui_sprite(texture));
-            if gui && !gui_sprite_fits_atlas(w, h, false) {
-                log::warn!("skipped GUI atlas sprite {name}: {w}x{h} cannot fit the shared atlas");
-                return None;
-            }
-            Some((*order, (name.clone(), w, h, pixels), animated))
-        })
-    };
-    let mut out: Vec<_> = crate::par::par_map(&names, first)
-        .into_iter()
-        .flatten()
-        .collect();
-    out.sort_unstable_by_key(|(order, ..)| *order);
-    let animated = out
-        .iter()
-        .filter(|(.., animated)| *animated)
-        .map(|(_, image, _)| image.0.clone())
-        .collect();
-    (
-        out.into_iter().map(|(_, image, _)| image).collect(),
-        animated,
-    )
-}
 /// `MissingTextureAtlasSprite`: what a sprite the atlas lacks draws as.
 pub const MISSING_SPRITE: &str = "horizon/missing";
 
@@ -1388,6 +1293,7 @@ impl HudAtlas {
             width: 1,
             height: 1,
             sprites: HashMap::new(),
+            gui_sprites: HashMap::new(),
             at_scale_one: HashMap::new(),
             object_skins: HashMap::new(),
             object_skins_revision: Self::next_revision(),
@@ -1465,6 +1371,7 @@ impl HudAtlas {
             width,
             height,
             sprites,
+            gui_sprites: HashMap::new(),
             at_scale_one: HashMap::new(),
             translucent: HashSet::new(),
             flags: HashMap::new(),
@@ -1843,6 +1750,7 @@ impl HudAtlas {
         let mut flags = HashMap::new();
         let mut gui_sizes = HashMap::new();
         let mut animated: Vec<String> = Vec::new();
+        let mut animated_sources: HashMap<String, String> = HashMap::new();
         let mut images: Vec<PackedImage> = Vec::with_capacity(decoded.len());
         let mut maps: HashMap<String, Box<Maps>> = HashMap::new();
         let mut default_gui_animations = HashSet::new();
@@ -1865,10 +1773,13 @@ impl HudAtlas {
             images.push(image);
         }
         let mut cit_names = HashSet::new();
+        let mut gui_sprite_keys = HashMap::new();
         if full {
-            let (more, more_animated) = atlas_sprites(root, &images);
-            images.extend(more);
-            animated.extend(more_animated);
+            let more = gui_sprite::atlas_sprites(root, &images, true);
+            images.extend(more.images);
+            animated.extend(more.animated);
+            animated_sources = more.animated_sources;
+            gui_sprite_keys = more.gui_sprites;
             // A generated sprite keeps the generation the pack resolved over as
             // its logical size, as a walked file's gui_size does: the pack's
             // own hi-res source (a paletted permutation's palette, a renamed
@@ -1881,8 +1792,8 @@ impl HudAtlas {
                 Some(defaults)
             };
             if let Some(generation) = generation {
-                let (default_generated, _) = atlas_sprites(generation, &[]);
-                for (name, w, h, _) in default_generated {
+                let default_generated = gui_sprite::atlas_sprites(generation, &[], false);
+                for (name, w, h, _) in default_generated.images {
                     gui_sizes.entry(name).or_insert((w, h));
                 }
             }
@@ -2092,10 +2003,13 @@ impl HudAtlas {
                 continue;
             };
             // Another namespace's sprite is named with it (`lobby:item/...`).
-            let id = if name.contains(':') {
-                name.clone()
+            let source_name = animated_sources
+                .get(&name)
+                .map_or(name.as_str(), String::as_str);
+            let id = if source_name.contains(':') {
+                source_name.to_owned()
             } else {
-                format!("minecraft:{name}")
+                format!("minecraft:{source_name}")
             };
             let loader = if default_gui_animations.contains(&name) {
                 let Some(shadow) = shadow else { continue };
@@ -2156,6 +2070,15 @@ impl HudAtlas {
             (glyph_region, height - glyph_region),
             white,
         );
+        let gui_sprites: HashMap<String, Option<Rect>> = gui_sprite_keys
+            .into_iter()
+            .map(|(gui_id, packed_key)| {
+                (
+                    gui_id,
+                    packed_key.and_then(|key| sprites.get(&key).copied()),
+                )
+            })
+            .collect();
         Ok(Self {
             pictures: std::sync::Mutex::new(pictures::Cache::new(root, defaults)),
             revision: Self::next_revision(),
@@ -2166,6 +2089,7 @@ impl HudAtlas {
             width,
             height,
             sprites,
+            gui_sprites,
             at_scale_one,
             object_skins: HashMap::new(),
             object_skins_revision: Self::next_revision(),

@@ -345,7 +345,9 @@ impl DynamicTextures {
         self.rebind(atlas);
         let name = id.to_string();
         if clashes(&name, |key| {
-            self.images.contains_key(key) || atlas.sprites.contains_key(key)
+            self.images.contains_key(key)
+                || atlas.sprites.contains_key(key)
+                || atlas.has_gui_sprite(key)
         }) {
             return Err(DynamicTextureError::NameTaken);
         }
@@ -487,7 +489,10 @@ impl DynamicTextures {
         // Each against the packs' sprites alone, before any image's name goes in.
         for (name, image) in &mut self.images {
             image.dirty = true;
-            image.named = page.is_some() && !clashes(name, |key| atlas.sprites.contains_key(key));
+            image.named = page.is_some()
+                && !clashes(name, |key| {
+                    atlas.sprites.contains_key(key) || atlas.has_gui_sprite(key)
+                });
             if page.is_some() && !image.named {
                 log::warn!(
                     "GUI atlas: dynamic texture {name} is hidden by a resource pack's sprite of that id"
@@ -815,6 +820,15 @@ mod tests {
         assert_eq!(inline(&rebuilt, "a:x"), Some(x));
         let y = texels(rebuilt.sprites["a:gui/sprites/y"]);
         assert_eq!(inline(&rebuilt, "a:y"), Some(y));
+        // A removal with no backing file still blocks the lookup. Don't promise a
+        // drawable name on creation or reinsert a retained image under that name.
+        let mut removed = self::atlas(ORIGIN);
+        removed.gui_sprites.insert("a:x".into(), None);
+        removed.gui_sprites.insert("a:z".into(), None);
+        textures.rebind(&mut removed);
+        assert!(!removed.sprites.contains_key("a:x"));
+        assert!(removed.gui_lookup("a:x").is_none());
+        assert_eq!(create(&mut textures, &mut removed, "a:z"), Err(NameTaken));
         // A pack's sprite under the other form hides an image while that atlas is up, no longer.
         let mut packed = self::atlas(ORIGIN);
         let white = packed.white;

@@ -972,7 +972,7 @@ fn paint_translated_with_scratch(
                 };
                 let found = match effect {
                     true => atlas.sprite_or_missing(key),
-                    false => atlas.sprites.get(key).copied(),
+                    false => atlas.gui_sprite_or_packed(sprite, key),
                 };
                 let Some(mut r) = found else {
                     continue;

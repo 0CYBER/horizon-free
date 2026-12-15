@@ -1131,12 +1131,14 @@ impl Game<'_> {
     }
     fn loaded_last_id(&mut self) -> i32 {
         *self.maps.last_id.get_or_insert_with(|| {
-            horizon_client::save::read_saved_dat(&self.world_root.join("data/minecraft/maps/last_id.dat"))
-                .and_then(|t| match t.get("data")?.get("map")? {
-                    Tag::Int(v) => Some(*v),
-                    _ => None,
-                })
-                .unwrap_or(-1)
+            horizon_client::save::read_saved_dat(
+                &self.world_root.join("data/minecraft/maps/last_id.dat"),
+            )
+            .and_then(|t| match t.get("data")?.get("map")? {
+                Tag::Int(v) => Some(*v),
+                _ => None,
+            })
+            .unwrap_or(-1)
         })
     }
     fn next_map_id(&mut self) -> i32 {
@@ -2043,7 +2045,7 @@ impl Game<'_> {
             if show_only_frame && !shown_on_frame(d.sprite) {
                 continue;
             }
-            let Some(s) = self.gui.atlas.sprites.get(d.sprite).copied() else {
+            let Some(s) = self.gui.atlas.gui_lookup(d.sprite) else {
                 continue;
             };
             let dm = decoration_pose(d, -0.02 - count as f32 * 0.001);
@@ -2107,7 +2109,7 @@ impl Game<'_> {
         }
         // A native mod's own icons, over the vanilla ones.
         for d in self.mod_map_decorations(id, show_only_frame) {
-            let Some(s) = self.gui.atlas.sprites.get(d.sprite.as_str()).copied() else {
+            let Some(s) = self.gui.atlas.gui_lookup(&d.sprite) else {
                 continue;
             };
             let dm = decoration_pose_at(d.x, d.y, d.rot, -0.02 - count as f32 * 0.001);

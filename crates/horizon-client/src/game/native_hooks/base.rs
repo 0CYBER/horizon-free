@@ -4705,10 +4705,11 @@ impl Game<'_> {
         true
     }
     /// Part `src` (`[x, y, w, h]` in the sprite's own pixels) of sprite
-    /// `name` (vanilla's `gui/...`, or a content mod's GUI texture
-    /// `mymod:gui/...`), drawn stretched into `dst` (`[x, y, w, h]` in GUI
-    /// pixels), every texel multiplied by `tint` (`0xAARRGGBB`, a fluid's colour)
-    /// when there is one. False when there is no such sprite.
+    /// `name` (a GUI sprite id such as `container/slot`, `minecraft:container/slot`,
+    /// or `mymod:panel`, as well as dynamic textures and registered atlas sprites),
+    /// drawn stretched into `dst` (`[x, y, w, h]` in GUI pixels), every texel
+    /// multiplied by `tint` (`0xAARRGGBB`, a fluid's colour) when there is one.
+    /// False when there is no such sprite.
     pub(in crate::game) fn native_sprite(
         &self,
         batch: &mut HudBatch,
@@ -4717,17 +4718,7 @@ impl Game<'_> {
         dst: [f32; 4],
         tint: Option<u32>,
     ) -> bool {
-        let Some(mut r) = self.gui.atlas.sprites.get(name).copied() else {
-            return false;
-        };
-        let (du, dv) = ((r.u1 - r.u0) / r.w as f32, (r.v1 - r.v0) / r.h as f32);
-        r.u0 += src[0] * du;
-        r.v0 += src[1] * dv;
-        r.u1 = r.u0 + src[2] * du;
-        r.v1 = r.v0 + src[3] * dv;
-        let [a, red, green, blue] = tint.unwrap_or(u32::MAX).to_be_bytes();
-        batch.rect_uv(dst[0], dst[1], dst[2], dst[3], r, rgba(red, green, blue, a));
-        true
+        draw_gui_sprite(&self.gui.atlas, batch, name, src, dst, tint)
     }
     /// Item `item`'s icon (`mymod:machine`) with its top left at `at`,
     /// `size` GUI pixels square (16 in a slot); false for an unknown item.

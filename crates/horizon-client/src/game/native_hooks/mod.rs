@@ -111,6 +111,27 @@ use std::{
     sync::Arc,
     time::Duration,
 };
+
+pub(in crate::game) fn draw_gui_sprite(
+    atlas: &horizon_client::hud::HudAtlas,
+    batch: &mut HudBatch,
+    name: &str,
+    src: [f32; 4],
+    dst: [f32; 4],
+    tint: Option<u32>,
+) -> bool {
+    let Some(mut r) = atlas.gui_lookup(name) else {
+        return false;
+    };
+    let (du, dv) = ((r.u1 - r.u0) / r.w as f32, (r.v1 - r.v0) / r.h as f32);
+    r.u0 += src[0] * du;
+    r.v0 += src[1] * dv;
+    r.u1 = r.u0 + src[2] * du;
+    r.v1 = r.v0 + src[3] * dv;
+    let [a, red, green, blue] = tint.unwrap_or(u32::MAX).to_be_bytes();
+    batch.rect_uv(dst[0], dst[1], dst[2], dst[3], r, rgba(red, green, blue, a));
+    true
+}
 use winit::{event::MouseButton, keyboard::KeyCode};
 use {
     horizon_core::{

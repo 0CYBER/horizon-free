@@ -149,7 +149,10 @@ turned off again.
 
 ## Sprites made at load instead
 
-An image that does not change while the game runs can be a runtime sprite instead
-(`Hooks::register_runtime_sprites`): a PNG the atlas stitches at every load. Those are capped at 128 for all mods
-together and change only with a resource reload; `mod_image` is one 1024 x 1024 slot shared by every mod. A
-downloaded image set, or anything the mod makes after startup, belongs here.
+An image that does not change while the game runs can be a GUI sprite source instead
+(`Hooks::register_sprite_sources` and `Hooks::sprite_source` listed in `assets/minecraft/atlases/gui.json`): the
+atlas stitches its `SpriteSourceOutput::Pixels` or `SpriteSourceOutput::Texture` entries at every load and reload.
+For example, a source that publishes `mymod:treasure` can use that ID in `gui_sprite`, `DrawContext::sprite`
+and map decorations. A GUI source does not populate the blocks atlas. `Hooks::register_runtime_sprites`
+still accepts PNGs for both the GUI and blocks atlases. Use a dynamic texture for a downloaded image set
+or anything the mod makes after startup.

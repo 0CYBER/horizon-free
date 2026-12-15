@@ -10,7 +10,7 @@ use horizon_core::nbt::Tag;
 use mod_api::{Identifier, SpriteSourceOutput};
 use serde_json::Value;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -279,10 +279,18 @@ pub fn texture_resource(texture: &str, directory: &str) -> String {
 /// object and the sprites listed before it ([`crate::mod_sprite_sources::ask`]).
 pub type Ask<'a> = dyn FnMut(&str, &Tag, &[Identifier]) -> Vec<SpriteSourceOutput> + 'a;
 
-/// The `ask` of an atlas Horizon doesn't stitch from its definition (its block, item and GUI
-/// atlases): a mod's source there adds nothing, so what is listed matches what is stitched.
+/// The `ask` of an atlas Horizon doesn't run mod sprite sources for (or a default-size pass):
+/// a mod's source there adds nothing, so what is listed matches what is stitched.
 pub fn unasked(_: &str, _: &Tag, _: &[Identifier]) -> Vec<SpriteSourceOutput> {
     Vec::new()
+}
+
+/// The outcome of running an atlas definition's `sources` list: every sprite id and its origin,
+/// plus the ids a `filter` or `SpriteSourceOutput::Remove` took out (and no later source put back).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listed {
+    pub sprites: BTreeMap<String, SpriteOrigin>,
+    pub removed: BTreeSet<String>,
 }
 
 /// `SpriteSourceList.list`: every sprite id of the atlas and its origin.
@@ -293,7 +301,17 @@ pub fn list(
     textures: &[String],
     ask: &mut Ask<'_>,
 ) -> BTreeMap<String, SpriteOrigin> {
+    list_with_removed(sources, textures, ask).sprites
+}
+
+/// [`list`], also recording which sprite ids a `filter` or `SpriteSourceOutput::Remove` dropped.
+pub fn list_with_removed(
+    sources: &[SpriteSource],
+    textures: &[String],
+    ask: &mut Ask<'_>,
+) -> Listed {
     let mut out = BTreeMap::new();
+    let mut removed = BTreeSet::new();
     let exists = |t: &str| textures.binary_search_by(|x| x.as_str().cmp(t)).is_ok();
     for source in sources {
         match source {
@@ -303,26 +321,28 @@ pub fn list(
                 for t in textures {
                     let (namespace, path) = t.split_once(':').unwrap_or(("minecraft", t));
                     if let Some(rest) = path.strip_prefix(&dir) {
-                        out.insert(
-                            format!("{namespace}:{prefix}{rest}"),
-                            SpriteOrigin::File(t.clone()),
-                        );
+                        let id = format!("{namespace}:{prefix}{rest}");
+                        removed.remove(&id);
+                        out.insert(id, SpriteOrigin::File(t.clone()));
                     }
                 }
             }
             SpriteSource::Single { resource, sprite } => {
                 if exists(resource) {
-                    out.insert(
-                        sprite.clone().unwrap_or_else(|| resource.clone()),
-                        SpriteOrigin::File(resource.clone()),
-                    );
+                    let id = sprite.clone().unwrap_or_else(|| resource.clone());
+                    removed.remove(&id);
+                    out.insert(id, SpriteOrigin::File(resource.clone()));
                 }
             }
             SpriteSource::Filter { namespace, path } => {
                 out.retain(|id: &String, _| {
                     let (ns, p) = id.split_once(':').unwrap_or(("minecraft", id));
-                    !(namespace.as_ref().is_none_or(|m| m.is_match(ns))
-                        && path.as_ref().is_none_or(|m| m.is_match(p)))
+                    let matched = namespace.as_ref().is_none_or(|m| m.is_match(ns))
+                        && path.as_ref().is_none_or(|m| m.is_match(p));
+                    if matched {
+                        removed.insert(id.clone());
+                    }
+                    !matched
                 });
             }
             SpriteSource::Unstitch {
@@ -333,6 +353,7 @@ pub fn list(
             } => {
                 if exists(resource) {
                     for region in regions {
+                        removed.remove(&region.sprite);
                         out.insert(
                             region.sprite.clone(),
                             SpriteOrigin::Region {
@@ -356,8 +377,10 @@ pub fn list(
                         continue;
                     }
                     for (suffix, palette) in permutations {
+                        let id = format!("{base}{separator}{suffix}");
+                        removed.remove(&id);
                         out.insert(
-                            format!("{base}{separator}{suffix}"),
+                            id,
                             SpriteOrigin::Paletted {
                                 texture: base.clone(),
                                 palette_key: palette_key.clone(),
@@ -373,12 +396,15 @@ pub fn list(
                     .filter_map(|id| Identifier::parse(id).ok())
                     .collect();
                 for output in ask(kind, config, &listed) {
-                    apply(kind, output, &exists, &mut out);
+                    apply(kind, output, &exists, &mut out, &mut removed);
                 }
             }
         }
     }
-    out
+    Listed {
+        sprites: out,
+        removed,
+    }
 }
 
 /// One step of a mod's source on the listed sprites, as `SpriteSource.Output` takes it. What
@@ -388,12 +414,15 @@ fn apply(
     output: SpriteSourceOutput,
     exists: &dyn Fn(&str) -> bool,
     out: &mut BTreeMap<String, SpriteOrigin>,
+    removed: &mut BTreeSet<String>,
 ) {
     match output {
         SpriteSourceOutput::Texture { sprite, texture } => {
             let texture = texture.to_string();
             if exists(&texture) {
-                out.insert(sprite.to_string(), SpriteOrigin::File(texture));
+                let id = sprite.to_string();
+                removed.remove(&id);
+                out.insert(id, SpriteOrigin::File(texture));
             } else {
                 log::warn!("sprite source {kind}: sprite {sprite}: no texture {texture}; skipped");
             }
@@ -422,14 +451,15 @@ fn apply(
                      {MAX_SPRITE_SIDE}-pixel sprite side; skipped"
                 );
             } else {
-                out.insert(
-                    sprite.to_string(),
-                    SpriteOrigin::Pixels((width, height, rgba)),
-                );
+                let id = sprite.to_string();
+                removed.remove(&id);
+                out.insert(id, SpriteOrigin::Pixels((width, height, rgba)));
             }
         }
         SpriteSourceOutput::Remove { sprite } => {
-            out.remove(&sprite.to_string());
+            let id = sprite.to_string();
+            out.remove(&id);
+            removed.insert(id);
         }
     }
 }
