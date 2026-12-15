@@ -35,6 +35,7 @@ use super::structure::start::{NoiseBlock, NoiseColumnTarget, StartContext};
 use crate::heightmap::HeightmapType;
 pub use horizon_core::position::ChunkPos;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 /// A block of a provider's terrain, as structure placement tells them apart.
@@ -224,6 +225,10 @@ fn providers() -> &'static RwLock<Providers> {
     PROVIDERS.get_or_init(|| RwLock::new(Arc::new(Vec::new())))
 }
 
+/// Number of registered providers. Kept beside the lock so the common
+/// no-provider check in chunk generation avoids taking it.
+static REGISTERED: AtomicUsize = AtomicUsize::new(0);
+
 /// Adds `provider` under `id`, or replaces the one registered under it in its
 /// place. Providers are asked in the order they were first registered.
 pub fn register(id: &str, provider: Arc<dyn Provider>) {
@@ -233,7 +238,9 @@ pub fn register(id: &str, provider: Arc<dyn Provider>) {
         Some(entry) => entry.1 = provider,
         None => list.push((id.to_owned(), provider)),
     }
+    let count = list.len();
     *lock = Arc::new(list);
+    REGISTERED.store(count, Ordering::Release);
 }
 
 /// Removes the provider registered under `id`; whether there was one.
@@ -243,16 +250,15 @@ pub fn unregister(id: &str) -> bool {
     let before = list.len();
     list.retain(|(each, _)| each != id);
     let removed = list.len() != before;
+    let count = list.len();
     *lock = Arc::new(list);
+    REGISTERED.store(count, Ordering::Release);
     removed
 }
 
 /// Whether any provider is registered: with none, every answer is [`Answer::Vanilla`].
 pub fn any_registered() -> bool {
-    !providers()
-        .read()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_empty()
+    REGISTERED.load(Ordering::Acquire) != 0
 }
 
 /// The registered ids, in the order they are asked.
@@ -362,14 +368,16 @@ impl<'a> LandContext<'a> {
         self.columns.insert((x, z), column);
         column
     }
-    fn block(&mut self, x: i32, y: i32, z: i32) -> Block {
-        let column = self.column(x, z);
-        self.terrain.block(x, y, z, &column)
+    fn block_in_column(&self, column: &Column, x: i32, y: i32, z: i32) -> Block {
+        self.terrain.block(x, y, z, column)
     }
     fn quart_biome(&mut self, [qx, qy, qz]: [i32; 3]) -> BiomeId {
         let (x, y, z) = (qx * 4 + 2, qy * 4 + 2, qz * 4 + 2);
         let column = self.column(x, z);
-        self.names.id(self.terrain.biome(x, y, z, &column))
+        self.biome_in_column(&column, x, y, z)
+    }
+    fn biome_in_column(&self, column: &Column, x: i32, y: i32, z: i32) -> BiomeId {
+        self.names.id(self.terrain.biome(x, y, z, column))
     }
     /// The ocean floor heightmaps count solid blocks; the others fluids too
     /// (`Heightmap.Types`' predicates on these four kinds of block).
@@ -399,9 +407,10 @@ impl JigsawContext for LandContext<'_> {
         if self.heights.len() >= CACHE {
             self.heights.clear();
         }
+        let column = self.column(x, z);
         let mut height = self.min_y;
         for y in (self.min_y..=self.max_y).rev() {
-            if Self::counts(kind, self.block(x, y, z)) {
+            if Self::counts(kind, self.block_in_column(&column, x, y, z)) {
                 height = y + 1;
                 break;
             }
@@ -417,7 +426,9 @@ impl JigsawContext for LandContext<'_> {
         let Some(valid) = self.valid.clone() else {
             return true;
         };
-        (qmin..=qmax).any(|qy| valid.contains(&self.quart_biome([x >> 2, qy, z >> 2])))
+        let (bx, bz) = ((x >> 2) * 4 + 2, (z >> 2) * 4 + 2);
+        let column = self.column(bx, bz);
+        (qmin..=qmax).any(|qy| valid.contains(&self.biome_in_column(&column, bx, qy * 4 + 2, bz)))
     }
 }
 
@@ -438,8 +449,9 @@ impl StartContext for LandContext<'_> {
         self.inner.generator_min_y()
     }
     fn base_column(&mut self, x: i32, z: i32, kind: HeightmapType) -> Vec<bool> {
+        let column = self.column(x, z);
         (self.min_y..=self.max_y)
-            .map(|y| Self::counts(kind, self.block(x, y, z)))
+            .map(|y| Self::counts(kind, self.block_in_column(&column, x, y, z)))
             .collect()
     }
     fn base_columns_by(
@@ -449,8 +461,9 @@ impl StartContext for LandContext<'_> {
         count: usize,
         kind: &dyn Fn(usize) -> HeightmapType,
     ) -> Vec<Vec<bool>> {
+        let column = self.column(x, z);
         let blocks: Vec<Block> = (self.min_y..=self.max_y)
-            .map(|y| self.block(x, y, z))
+            .map(|y| self.block_in_column(&column, x, y, z))
             .collect();
         (0..count)
             .map(|index| {
@@ -463,8 +476,9 @@ impl StartContext for LandContext<'_> {
     }
     fn noise_column_into(&mut self, x: i32, z: i32, column: &mut dyn NoiseColumnTarget) {
         column.resize(self.min_y, (self.max_y - self.min_y + 1) as usize);
+        let surface = self.column(x, z);
         for (index, y) in (self.min_y..=self.max_y).enumerate() {
-            let block = match self.block(x, y, z) {
+            let block = match self.block_in_column(&surface, x, y, z) {
                 Block::Air => NoiseBlock::Air,
                 Block::Water => NoiseBlock::Water,
                 Block::Lava => NoiseBlock::Lava,
@@ -663,6 +677,7 @@ mod tests {
             "test:c",
             Arc::new(Fixed(SEED, || Answer::Terrain(Arc::new(Land)))),
         );
+        assert!(any_registered());
         assert!(matches!(answer(&request(SEED)), Answer::NoStructures));
         assert!(matches!(answer(&request(SEED + 1)), Answer::Vanilla));
         // Replacing a provider keeps its place in the order.
@@ -672,7 +687,9 @@ mod tests {
         );
         assert!(matches!(answer(&request(SEED)), Answer::Terrain(_)));
         assert!(unregister("test:a") && !unregister("test:a"));
+        assert!(any_registered());
         assert!(unregister("test:b") && unregister("test:c"));
+        assert!(!any_registered());
         assert!(matches!(answer(&request(SEED)), Answer::Vanilla));
     }
 
