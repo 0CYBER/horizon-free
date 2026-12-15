@@ -478,6 +478,25 @@ The flagged states are also climbable, like scaffolding, without adding the bloc
 `#minecraft:climbable`. For movement, the flag takes the place of `collision_shapes`; the outline,
 rendering and lighting are unchanged.
 
+`"suspicious_stew_effects"` (native: `suspicious_stew_effects: Vec<SuspiciousStewEffect>` on
+`mod_api::Block`) declares the suspicious stew effects supplied by the block (`SuspiciousEffectHolder`):
+
+```json
+{
+  "template": "minecraft:poppy",
+  "suspicious_stew_effects": [
+    { "id": "minecraft:night_vision", "duration": 100 },
+    { "id": "minecraft:glowing" }
+  ]
+}
+```
+
+Each entry names a vanilla or mod mob effect `id` and an optional positive `duration` in ticks
+(default `160`). Unknown effect IDs and nonpositive durations are rejected at load. Declared effects feed brown
+mooshroom feeding, client interaction prediction, and creative inventory suspicious stew variants
+(one stack per distinct ordered effect list in item registration order, for blocks that have an item).
+Suspicious stew crafting uses ordinary shapeless recipes in `data/<namespace>/recipe/`.
+
 ### Entity-context shape declarations
 
 Native declarations use the same fields on `mod_api::Block`, with API-owned

@@ -1037,6 +1037,10 @@ struct NewItem {
     arm_pose: Option<horizon_mod_package::content::ArmPose>,
     /// Explicit standing/wall placement: wall block, attachment direction, hanging sign.
     wall_pair: Option<(String, &'static str, bool)>,
+    /// Own mod block id for a generated `BlockItem`, so `block-behaviours.json`
+    /// points `fields.block` at the mod block even when cloning a template with
+    /// a shared item.
+    generated_block: Option<String>,
     template: Option<String>,
 }
 
@@ -1069,6 +1073,8 @@ struct Plan<'a> {
     /// The mods' English names of their items and blocks (`item.<ns>.<path>`,
     /// `block.<ns>.<path>`), for the search tab.
     names: BTreeMap<String, String>,
+    /// Resolved `suspicious_stew_effects` declared by mod blocks, keyed by block id.
+    stew_effects: BTreeMap<String, Vec<(String, i32)>>,
 }
 
 /// Component types present in the vanilla item table.
@@ -1777,6 +1783,7 @@ impl<'a> Plan<'a> {
                         };
                         (wall.clone(), attachment, hanging_sign)
                     }),
+                    generated_block: Some(b.decl.id.clone()),
                     template: None,
                 });
             }
@@ -1800,6 +1807,7 @@ impl<'a> Plan<'a> {
                     block: i.block.clone(),
                     arm_pose: i.arm_pose,
                     wall_pair: None,
+                    generated_block: None,
                     template: i.block.is_none().then(|| i.template.clone()),
                 });
             }
@@ -1812,13 +1820,53 @@ impl<'a> Plan<'a> {
         for m in &sorted {
             tabs.extend(m.content.creative_tabs.iter());
         }
+        let effects = mob_effects(mods);
+        let mut stew_effects = BTreeMap::new();
+        if blocks
+            .iter()
+            .any(|b| !b.decl.suspicious_stew_effects.is_empty())
+        {
+            let mut known_effects: BTreeSet<String> =
+                effects.iter().map(|e| e.id.clone()).collect();
+            if base.join("registries.json").exists() {
+                let registry = read_json(&base.join("registries.json"))?;
+                if let Some(J::Obj(entries)) = registry
+                    .get("minecraft:mob_effect")
+                    .and_then(|r| r.get("entries"))
+                {
+                    known_effects.extend(entries.iter().map(|(id, _)| id.clone()));
+                }
+            }
+            for b in &blocks {
+                if b.decl.suspicious_stew_effects.is_empty() {
+                    continue;
+                }
+                let mut resolved = Vec::with_capacity(b.decl.suspicious_stew_effects.len());
+                for entry in &b.decl.suspicious_stew_effects {
+                    let id = if entry.id.contains(':') {
+                        entry.id.clone()
+                    } else {
+                        format!("minecraft:{}", entry.id)
+                    };
+                    if !known_effects.contains(&id) {
+                        return Err(format!(
+                            "{}: suspicious_stew_effects references unknown mob effect {:?}",
+                            b.decl.id, entry.id
+                        )
+                        .into());
+                    }
+                    resolved.push((id, entry.duration));
+                }
+                stew_effects.insert(b.decl.id.clone(), resolved);
+            }
+        }
         let lang = lang_names::for_mods(&sorted);
         let (vanilla_contexts, warnings) = vanilla_contexts(base, &sorted, &facts, &range)?;
         Ok(Plan {
             blocks,
             items,
             vanilla_items,
-            effects: mob_effects(mods),
+            effects,
             fluids: fluids(mods),
             entity_types: entity_types(mods),
             block_entity_types: block_entity_types
@@ -1834,6 +1882,7 @@ impl<'a> Plan<'a> {
             sounds,
             tabs,
             names: lang,
+            stew_effects,
         })
     }
 
@@ -2090,6 +2139,19 @@ impl<'a> Plan<'a> {
             };
             let mut v = v.clone();
             v.rename(&i.rename, false);
+            // A generated `BlockItem` points at its own mod block in `block-behaviours.json`,
+            // even when its template shares an item whose `fields.block` named another block.
+            if !components
+                && let Some(block) = &i.generated_block
+                && matches!(v.get("class"), Some(J::Arr(classes)) if classes.iter().any(|c| matches!(c, J::Str(name) if name == "BlockItem")))
+            {
+                let mut fields = v
+                    .get("fields")
+                    .cloned()
+                    .unwrap_or(J::Obj(Default::default()));
+                fields.set("block", J::Str(block.clone()));
+                v.set("fields", fields);
+            }
             if components {
                 if i.own_item_name {
                     let key = i.rename.to.replacen(':', ".", 1).replace('/', ".");

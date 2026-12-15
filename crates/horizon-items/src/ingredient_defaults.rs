@@ -12,6 +12,7 @@ impl Items {
         let mut items = Self {
             items: Default::default(),
             block_items: Default::default(),
+            stew_holders: Arc::new(crate::flowers::SuspiciousStewHolders::load(root)?),
             component_registry: component_registry(root, &enchantments, &entity_type_tags)?,
             component_defaults: component_defaults(defaults)?,
             mob_visibility: HashMap::new(),

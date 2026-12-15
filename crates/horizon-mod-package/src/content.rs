@@ -595,6 +595,22 @@ fn state_name(s: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
+/// Vanilla's default suspicious stew effect duration in ticks (`SuspiciousStewEffects.DEFAULT_DURATION`).
+pub const DEFAULT_SUSPICIOUS_STEW_DURATION: i32 = 160;
+
+fn default_stew_duration() -> i32 {
+    DEFAULT_SUSPICIOUS_STEW_DURATION
+}
+
+/// One effect entry in a block's `suspicious_stew_effects` (`SuspiciousStewEffects.Entry`).
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SuspiciousStewEffect {
+    pub id: String,
+    #[serde(default = "default_stew_duration")]
+    pub duration: i32,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BlockFile {
@@ -632,6 +648,8 @@ struct BlockFile {
     base_block: Option<String>,
     #[serde(default)]
     scaffolding_collision: bool,
+    #[serde(default)]
+    suspicious_stew_effects: Vec<SuspiciousStewEffect>,
     #[serde(default = "yes")]
     item: bool,
     #[serde(default = "yes")]
@@ -731,6 +749,8 @@ pub struct Block {
     /// Whether this block uses scaffolding-style collision (stand on top, climb up, descend
     /// through like vanilla scaffolding).
     pub scaffolding_collision: bool,
+    /// Suspicious stew effects supplied by this block (`SuspiciousEffectHolder`), in list order.
+    pub suspicious_stew_effects: Vec<SuspiciousStewEffect>,
 }
 
 /// The paired blocks and vertical direction of a content growing plant.
@@ -1584,6 +1604,7 @@ impl Content {
                 sign_text_glow: file.sign_text_glow,
                 base_block: file.base_block,
                 scaffolding_collision: file.scaffolding_collision,
+                suspicious_stew_effects: file.suspicious_stew_effects,
             };
             check_block(&block).map_err(|e| format!("{name}: {e}"))?;
             if block.item {
@@ -2143,6 +2164,25 @@ fn check_block(file: &Block) -> Result<(), String> {
     }
     if file.sign_text_glow.is_some() && !sign {
         return Err("sign_text_glow needs a vanilla sign template".into());
+    }
+    for effect in &file.suspicious_stew_effects {
+        if effect.duration <= 0 {
+            return Err(format!(
+                "suspicious_stew_effects duration for {:?} must be positive",
+                effect.id
+            ));
+        }
+        let qualified = if effect.id.contains(':') {
+            std::borrow::Cow::Borrowed(effect.id.as_str())
+        } else {
+            std::borrow::Cow::Owned(format!("minecraft:{}", effect.id))
+        };
+        if !namespaced_id(&qualified) {
+            return Err(format!(
+                "suspicious_stew_effects id {:?} is a mob effect id, namespace:path",
+                effect.id
+            ));
+        }
     }
     for (key, sound) in [
         ("open_sound", &file.open_sound),
@@ -2814,6 +2854,7 @@ capabilities = ["registries"]
                 sign_text_glow: None,
                 base_block: None,
                 scaffolding_collision: false,
+                suspicious_stew_effects: Vec::new(),
             }]
         );
         assert_eq!(content.items[0].id, "ruby:ruby");
@@ -4825,6 +4866,48 @@ mod context_shape_tests {
                 .unwrap_err()
                 .contains("no item to name")
         );
+    }
+
+    #[test]
+    fn block_file_parses_and_validates_suspicious_stew_effects() {
+        let plain: BlockFile = serde_json::from_str(r#"{"template":"minecraft:poppy"}"#).unwrap();
+        assert!(plain.suspicious_stew_effects.is_empty());
+
+        let flower: BlockFile = serde_json::from_str(
+            r#"{"template":"minecraft:poppy","suspicious_stew_effects":[{"id":"minecraft:night_vision","duration":100},{"id":"glowing"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            flower.suspicious_stew_effects,
+            vec![
+                SuspiciousStewEffect {
+                    id: "minecraft:night_vision".into(),
+                    duration: 100,
+                },
+                SuspiciousStewEffect {
+                    id: "glowing".into(),
+                    duration: DEFAULT_SUSPICIOUS_STEW_DURATION,
+                },
+            ]
+        );
+
+        let mut block = Block {
+            id: "test:bad_flower".into(),
+            template: "minecraft:poppy".into(),
+            suspicious_stew_effects: vec![SuspiciousStewEffect {
+                id: "BAD:ID".into(),
+                duration: 160,
+            }],
+            ..Default::default()
+        };
+        assert!(check_block(&block).is_err());
+
+        block.suspicious_stew_effects = flower.suspicious_stew_effects;
+        assert!(check_block(&block).is_ok());
+        for duration in [0, -1] {
+            block.suspicious_stew_effects[0].duration = duration;
+            assert!(check_block(&block).unwrap_err().contains("duration"));
+        }
     }
 }
 

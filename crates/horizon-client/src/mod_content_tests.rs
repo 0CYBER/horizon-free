@@ -962,6 +962,7 @@ fn creative_tabs_keep_vanilla_items_missing_from_search() {
         sounds: BTreeMap::new(),
         tabs: vec![&tab],
         names: BTreeMap::new(),
+        stew_effects: BTreeMap::new(),
     };
     let mut doc: J = serde_json::from_str(
         r#"{"tabs":[{"type":"SEARCH","items":["{count:1,id:\"minecraft:stone\"}"]}]}"#,
@@ -4927,6 +4928,388 @@ fn declared_growing_plant_family_reaches_world_behaviours() {
         );
         assert!(data.growing_plant_kelp);
     }
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn suspicious_stew_effects_flow_through_holders_creative_and_block_behaviours() {
+    let scratch = std::env::temp_dir().join(format!("horizon-stew-effects-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    let out = scratch.join("out");
+    fs::create_dir_all(base.join("assets/minecraft/blockstates")).unwrap();
+    fs::write(base.join("assets/minecraft/blockstates/poppy.json"), "{}").unwrap();
+    fs::write(base.join("assets/minecraft/blockstates/wheat.json"), "{}").unwrap();
+    fs::write(
+        base.join("facts.json"),
+        serde_json::json!({
+            "states": [
+                ["minecraft:dandelion"],
+                ["minecraft:poppy"],
+                ["minecraft:wheat"],
+            ],
+            "defaults": {
+                "minecraft:dandelion": 0,
+                "minecraft:poppy": 1,
+                "minecraft:wheat": 2,
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        serde_json::json!({
+            "states": [
+                {"item": "minecraft:dandelion"},
+                {"item": "minecraft:poppy"},
+                {"item": "minecraft:wheat_seeds"},
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        base.join("block-behaviours.json"),
+        serde_json::json!({
+            "states": [{}, {}, {}],
+            "blocks": [
+                {"name": "minecraft:dandelion", "class": ["FlowerBlock", "Block"], "item": "minecraft:dandelion"},
+                {"name": "minecraft:poppy", "class": ["FlowerBlock", "Block"], "item": "minecraft:poppy"},
+                {"name": "minecraft:wheat", "class": ["CropBlock", "Block"], "item": "minecraft:wheat_seeds"},
+            ],
+            "items": {
+                "minecraft:dandelion": {"class": ["BlockItem", "Item"], "fields": {"block": "minecraft:dandelion"}},
+                "minecraft:poppy": {"class": ["BlockItem", "Item"], "fields": {"block": "minecraft:poppy"}},
+                "minecraft:wheat_seeds": {"class": ["BlockItem", "Item"], "fields": {"block": "minecraft:wheat"}},
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        base.join("items.json"),
+        serde_json::json!({
+            "minecraft:dandelion": {"minecraft:max_stack_size": 64},
+            "minecraft:poppy": {"minecraft:max_stack_size": 64},
+            "minecraft:wheat_seeds": {"minecraft:max_stack_size": 64},
+            "minecraft:rabbit_stew": {"minecraft:max_stack_size": 1},
+            "minecraft:suspicious_stew": {"minecraft:max_stack_size": 1},
+            "minecraft:milk_bucket": {"minecraft:max_stack_size": 1},
+            "minecraft:bowl": {"minecraft:max_stack_size": 64},
+            "minecraft:brown_mushroom": {"minecraft:max_stack_size": 64},
+            "minecraft:red_mushroom": {"minecraft:max_stack_size": 64},
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        serde_json::json!({
+            "minecraft:item": {
+                "entries": {
+                    "minecraft:dandelion": {"protocol_id": 0},
+                    "minecraft:poppy": {"protocol_id": 1},
+                    "minecraft:wheat_seeds": {"protocol_id": 2},
+                }
+            },
+            "minecraft:block": {
+                "entries": {
+                    "minecraft:dandelion": {"protocol_id": 0},
+                    "minecraft:poppy": {"protocol_id": 1},
+                    "minecraft:wheat": {"protocol_id": 2},
+                }
+            },
+            "minecraft:mob_effect": {
+                "entries": {
+                    "minecraft:glowing": {"protocol_id": 0},
+                    "minecraft:speed": {"protocol_id": 1},
+                    "minecraft:luck": {"protocol_id": 2},
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        base.join("command-registries.json"),
+        serde_json::json!({
+            "blocks": {},
+            "items": ["minecraft:dandelion", "minecraft:poppy", "minecraft:wheat_seeds"],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        base.join("creative-inventory.json"),
+        serde_json::json!({
+            "tabs": [
+                {
+                    "id": "minecraft:food_and_drinks",
+                    "type": "CATEGORY",
+                    "row": "TOP",
+                    "column": 0,
+                    "title": "Food & Drinks",
+                    "icon": "{count:1,id:\"minecraft:apple\"}",
+                    "items": [
+                        "{count:1,id:\"minecraft:rabbit_stew\"}",
+                        "{components:{\"minecraft:suspicious_stew_effects\":[{duration:7,id:\"minecraft:saturation\"}]},count:1,id:\"minecraft:suspicious_stew\"}",
+                        "{components:{\"minecraft:suspicious_stew_effects\":[{duration:100,id:\"minecraft:night_vision\"}]},count:1,id:\"minecraft:suspicious_stew\"}",
+                        "{count:1,id:\"minecraft:milk_bucket\"}",
+                    ]
+                },
+                {
+                    "id": "minecraft:search",
+                    "type": "SEARCH",
+                    "row": "TOP",
+                    "column": 5,
+                    "title": "Search Items",
+                    "icon": "{count:1,id:\"minecraft:compass\"}",
+                    "items": [
+                        "{count:1,id:\"minecraft:rabbit_stew\"}",
+                        "{components:{\"minecraft:suspicious_stew_effects\":[{duration:7,id:\"minecraft:saturation\"}]},count:1,id:\"minecraft:suspicious_stew\"}",
+                        "{components:{\"minecraft:suspicious_stew_effects\":[{duration:100,id:\"minecraft:night_vision\"}]},count:1,id:\"minecraft:suspicious_stew\"}",
+                        "{count:1,id:\"minecraft:milk_bucket\"}",
+                    ],
+                    "lines": [["Rabbit Stew"], ["Suspicious Stew"], ["Suspicious Stew"], ["Milk Bucket"]],
+                    "tags": [[], [], [], []],
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let m = folder_mod(
+        &scratch.join("flora"),
+        &[
+            ("horizon-mod.toml", &manifest("flora", "")),
+            (
+                "data/flora/horizon/mob_effect/bloom.json",
+                r#"{"category":"beneficial","color":65280}"#,
+            ),
+            (
+                "data/flora/horizon/block/a_glow_flower.json",
+                r#"{"template":"minecraft:poppy","suspicious_stew_effects":[{"id":"glowing"},{"id":"flora:bloom","duration":90}]}"#,
+            ),
+            (
+                "data/flora/horizon/block/b_glow_dup.json",
+                r#"{"template":"minecraft:poppy","suspicious_stew_effects":[{"id":"minecraft:glowing","duration":160},{"id":"flora:bloom","duration":90}]}"#,
+            ),
+            (
+                "data/flora/horizon/block/c_glow_rev.json",
+                r#"{"template":"minecraft:poppy","suspicious_stew_effects":[{"id":"flora:bloom","duration":90},{"id":"minecraft:glowing","duration":160}]}"#,
+            ),
+            (
+                "data/flora/horizon/block/d_glow_crop.json",
+                r#"{"template":"minecraft:wheat","suspicious_stew_effects":[{"id":"minecraft:speed","duration":40}]}"#,
+            ),
+            (
+                "data/flora/horizon/block/e_itemless.json",
+                r#"{"template":"minecraft:poppy","item":false,"suspicious_stew_effects":[{"id":"minecraft:luck","duration":50}]}"#,
+            ),
+            (
+                "data/flora/recipe/glow_stew.json",
+                r#"{"type":"minecraft:crafting_shapeless","category":"misc","ingredients":["minecraft:bowl","minecraft:brown_mushroom","minecraft:red_mushroom","flora:a_glow_flower"],"result":{"id":"minecraft:suspicious_stew","count":1,"components":{"minecraft:suspicious_stew_effects":[{"id":"minecraft:glowing","duration":160},{"id":"flora:bloom","duration":90}]}}}"#,
+            ),
+        ],
+    );
+    build_fixture(&base, Path::new(""), std::slice::from_ref(&m), &out).unwrap();
+
+    // Generated BlockItem from a shared-item template points at its own mod block.
+    let behaviours: serde_json::Value =
+        serde_json::from_slice(&fs::read(out.join("block-behaviours.json")).unwrap()).unwrap();
+    assert_eq!(
+        behaviours["items"]["flora:d_glow_crop"]["fields"]["block"],
+        "flora:d_glow_crop"
+    );
+
+    // Single holder lookup resolves vanilla flowers and mod blocks alike.
+    let holders = horizon_items::flowers::SuspiciousStewHolders::load(&out).unwrap();
+    assert_eq!(
+        holders.get("minecraft:dandelion"),
+        Some([(std::sync::Arc::from("minecraft:saturation"), 7)].as_slice())
+    );
+    assert_eq!(
+        holders.get("flora:a_glow_flower"),
+        Some(
+            [
+                (std::sync::Arc::from("minecraft:glowing"), 160),
+                (std::sync::Arc::from("flora:bloom"), 90),
+            ]
+            .as_slice()
+        )
+    );
+    assert_eq!(
+        holders.get("flora:d_glow_crop"),
+        Some([(std::sync::Arc::from("minecraft:speed"), 40)].as_slice())
+    );
+    assert_eq!(holders.get("flora:e_itemless"), None);
+
+    // Creative tab regenerates stews at the Food & Drinks position and in Search.
+    let mut creative = crate::creative::Creative::load(&out).unwrap();
+    let stew_lists = |items: &[horizon_items::items::ItemStack]| -> Vec<Vec<(String, i32)>> {
+        items
+            .iter()
+            .filter(|s| &*s.item == "minecraft:suspicious_stew")
+            .map(|s| {
+                assert_eq!(s.count, 1);
+                s.extra
+                    .as_ref()
+                    .unwrap()
+                    .stew_effects
+                    .iter()
+                    .map(|(id, d)| (id.to_string(), *d))
+                    .collect()
+            })
+            .collect()
+    };
+    let expected = vec![
+        vec![("minecraft:saturation".into(), 7)],
+        vec![("minecraft:night_vision".into(), 100)],
+        vec![
+            ("minecraft:glowing".into(), 160),
+            ("flora:bloom".into(), 90),
+        ],
+        vec![
+            ("flora:bloom".into(), 90),
+            ("minecraft:glowing".into(), 160),
+        ],
+        vec![("minecraft:speed".into(), 40)],
+    ];
+    let food = creative
+        .tabs
+        .iter()
+        .find(|t| t.id == "minecraft:food_and_drinks")
+        .unwrap();
+    assert_eq!(&*food.items[0].item, "minecraft:rabbit_stew");
+    assert_eq!(
+        &*food.items[food.items.len() - 1].item,
+        "minecraft:milk_bucket"
+    );
+    assert_eq!(stew_lists(&food.items), expected);
+    assert_eq!(stew_lists(creative.search_items()), expected);
+    let speed = creative.search_results("Speed", &crate::creative::Names::default());
+    assert_eq!(speed.len(), 1);
+    assert_eq!(
+        stew_lists(&creative.search_items()[speed[0]..=speed[0]]),
+        [vec![("minecraft:speed".into(), 40)]]
+    );
+
+    // Rebuilding via tab editor preserves the regenerated stews.
+    creative.build(false, Vec::new(), &crate::creative::Names::default());
+    let food = creative
+        .tabs
+        .iter()
+        .find(|t| t.id == "minecraft:food_and_drinks")
+        .unwrap();
+    assert_eq!(stew_lists(&food.items), expected);
+    assert_eq!(stew_lists(creative.search_items()), expected);
+
+    // Packaged shapeless suspicious stew recipe assembles cleanly with the mod flower,
+    // and Items exposes the same resolved holder lookup used by mooshroom feeding and
+    // client interaction prediction.
+    let recipe_bytes = m.content.file("data/flora/recipe/glow_stew.json").unwrap();
+    let files = vec![("recipe/flora:glow_stew".to_owned(), vec![recipe_bytes])];
+    let overlay = PackOverlay::new(&files);
+    let defaults = horizon_world::item_defaults::read(&out).unwrap();
+    let items = Items::catalog(&out, &overlay, &defaults).unwrap();
+    assert_eq!(
+        items.stew_effects("flora:a_glow_flower"),
+        Some(
+            [
+                (std::sync::Arc::from("minecraft:glowing"), 160),
+                (std::sync::Arc::from("flora:bloom"), 90),
+            ]
+            .as_slice()
+        )
+    );
+    assert_eq!(
+        items.stew_effects("minecraft:dandelion"),
+        Some([(std::sync::Arc::from("minecraft:saturation"), 7)].as_slice())
+    );
+    fs::create_dir_all(out.join("data/minecraft/recipe")).unwrap();
+    let recipes = crate::crafting::Recipes::load(
+        &out,
+        &items,
+        &overlay,
+        &crate::test_resources::server_load(),
+    )
+    .unwrap();
+    let grid = [
+        Some(horizon_items::items::ItemStack::new("minecraft:bowl", 1)),
+        Some(horizon_items::items::ItemStack::new(
+            "minecraft:brown_mushroom",
+            1,
+        )),
+        Some(horizon_items::items::ItemStack::new(
+            "minecraft:red_mushroom",
+            1,
+        )),
+        Some(horizon_items::items::ItemStack::new(
+            "flora:a_glow_flower",
+            1,
+        )),
+    ];
+    let (_, crafted) = recipes
+        .find(crate::test_resources::server_loop_context(), &grid, 2)
+        .expect("packaged suspicious stew recipe should match");
+    assert_eq!(&*crafted.item, "minecraft:suspicious_stew");
+    assert_eq!(crafted.count, 1);
+    assert_eq!(
+        crafted
+            .extra
+            .as_ref()
+            .unwrap()
+            .stew_effects
+            .iter()
+            .map(|(id, d)| (&**id, *d))
+            .collect::<Vec<_>>(),
+        vec![("minecraft:glowing", 160), ("flora:bloom", 90)]
+    );
+
+    fs::remove_dir_all(scratch).unwrap();
+}
+
+#[test]
+fn suspicious_stew_effects_refuses_unknown_mob_effect() {
+    let scratch = std::env::temp_dir().join(format!(
+        "horizon-stew-unknown-effect-{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&scratch);
+    let base = scratch.join("base");
+    fs::create_dir_all(&base).unwrap();
+    fs::write(
+        base.join("facts.json"),
+        r#"{"states": [["minecraft:poppy"]], "defaults": {"minecraft:poppy": 0}}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("gameplay-facts.json"),
+        r#"{"states": [{"item": "minecraft:poppy"}]}"#,
+    )
+    .unwrap();
+    fs::write(
+        base.join("registries.json"),
+        r#"{"minecraft:mob_effect": {"entries": {"minecraft:glowing": {"protocol_id": 0}}}}"#,
+    )
+    .unwrap();
+    let m = folder_mod(
+        &scratch.join("flora"),
+        &[
+            ("horizon-mod.toml", &manifest("flora", "")),
+            (
+                "data/flora/horizon/block/bad_flower.json",
+                r#"{"template":"minecraft:poppy","suspicious_stew_effects":[{"id":"minecraft:not_a_real_effect"}]}"#,
+            ),
+        ],
+    );
+    let err = Plan::new(&base, &[m]).err().unwrap().to_string();
+    assert!(
+        err.contains("flora:bad_flower") && err.contains("minecraft:not_a_real_effect"),
+        "expected block and effect in error, got: {err}"
+    );
     fs::remove_dir_all(scratch).unwrap();
 }
 

@@ -539,6 +539,12 @@ pub fn build_with_conditions(
             &serde_json::to_vec(&arm_poses)?,
         )?;
     }
+    if !plan.stew_effects.is_empty() {
+        overlay.write(
+            horizon_items::flowers::MOD_BLOCK_STEW_EFFECTS,
+            &serde_json::to_vec(&plan.stew_effects)?,
+        )?;
+    }
     overlay.write(
         BLOCK_ENTITY_TYPES,
         &serde_json::to_vec(&plan.block_entity_factories)?,

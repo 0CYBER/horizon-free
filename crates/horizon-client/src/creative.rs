@@ -160,6 +160,9 @@ pub struct Creative {
     lines_cache: Mutex<Option<(u64, bool, Arc<[Vec<String>]>)>>,
     /// The packs' Polytone creative tab modifiers, applied by `rebuild`.
     pack: Vec<crate::polytone_creative_tabs::TabModifier>,
+    /// Suspicious stew holders and item registry order, used by `rebuild` to
+    /// regenerate `minecraft:food_and_drinks` suspicious stew variants.
+    stew_holders: Option<(horizon_items::flowers::SuspiciousStewHolders, Vec<Arc<str>>)>,
 }
 /// A text component's text, its colour (a name, or `#rrggbb`) and whether the
 /// text is a `translate` key, to be resolved when drawn.
@@ -374,13 +377,18 @@ impl Creative {
     /// prepared before it fall back to `creative-tabs.json`'s item ids.
     pub fn load(root: &Path) -> Result<Self> {
         let path = root.join("creative-inventory.json");
-        if path.exists() {
-            Self::from_json(&serde_json::from_slice(&fs::read(path)?)?)
+        let mut creative = if path.exists() {
+            Self::from_json(&serde_json::from_slice(&fs::read(path)?)?)?
         } else {
             Self::from_legacy(&serde_json::from_slice(&fs::read(
                 root.join("creative-tabs.json"),
-            )?)?)
+            )?)?)?
+        };
+        if let Some(item_order) = horizon_items::flowers::load_item_registry_order(root) {
+            let holders = horizon_items::flowers::SuspiciousStewHolders::load(root)?;
+            creative.set_stew_holders(holders, item_order);
         }
+        Ok(creative)
     }
     pub fn from_json(raw: &Value) -> Result<Self> {
         let mut tabs = Vec::new();
@@ -522,6 +530,7 @@ impl Creative {
             shown: Mutex::new(None),
             lines_cache: Mutex::new(None),
             pack: Vec::new(),
+            stew_holders: None,
         };
         creative.rebuild();
         creative
@@ -538,6 +547,10 @@ impl Creative {
         let keep = |operator: bool| permissions || !operator;
         let usable = |s: &&ItemStack| s.count > 0 && s.item.as_ref() != "minecraft:air";
         let added = &self.added;
+        let regenerated_stews = self
+            .stew_holders
+            .as_ref()
+            .map(|(holders, order)| holders.creative_stacks(order.iter().map(Arc::as_ref)));
         self.tabs = self
             .exported
             .iter()
@@ -546,6 +559,15 @@ impl Creative {
                     .filter(|(_, o)| keep(**o))
                     .map(|(s, _)| s.clone())
                     .collect();
+                if e.tab.id == "minecraft:food_and_drinks"
+                    && let Some(stews) = &regenerated_stews
+                    && let Some(pos) = items
+                        .iter()
+                        .position(|s| &*s.item == "minecraft:suspicious_stew")
+                {
+                    items.retain(|s| &*s.item != "minecraft:suspicious_stew");
+                    items.splice(pos..pos, stews.iter().cloned());
+                }
                 let stacks = added
                     .iter()
                     .filter(|(tab, _)| *tab == e.tab.id)
@@ -567,6 +589,58 @@ impl Creative {
             .filter(|(_, _, o)| keep(*o))
             .map(|(s, e, _)| (s.clone(), e.clone()))
             .unzip();
+        if let Some(stews) = &regenerated_stews {
+            if let Some(pos) = self
+                .search_items
+                .iter()
+                .position(|s| &*s.item == "minecraft:suspicious_stew")
+            {
+                let fallback_tags = self.search_index[pos].tags.clone();
+                let mut existing_entries = Vec::new();
+                let mut kept_items = Vec::with_capacity(self.search_items.len());
+                let mut kept_index = Vec::with_capacity(self.search_index.len());
+                for (stack, entry) in self.search_items.drain(..).zip(self.search_index.drain(..)) {
+                    if &*stack.item == "minecraft:suspicious_stew" {
+                        existing_entries.push((stack, entry));
+                    } else {
+                        kept_items.push(stack);
+                        kept_index.push(entry);
+                    }
+                }
+                let mut new_items = Vec::with_capacity(stews.len());
+                let mut new_index = Vec::with_capacity(stews.len());
+                for stew in stews {
+                    let entry = existing_entries
+                        .iter()
+                        .find(|(s, _)| s.same_item_same_components(stew))
+                        .map(|(_, e)| e.clone())
+                        .unwrap_or_else(|| {
+                            let (namespace, path) = split_id(&java_lower(&stew.item));
+                            SearchEntry {
+                                namespace,
+                                path,
+                                lines: Vec::new(),
+                                tags: fallback_tags.clone(),
+                            }
+                        });
+                    new_items.push(stew.clone());
+                    new_index.push(entry);
+                }
+                kept_items.splice(pos..pos, new_items);
+                kept_index.splice(pos..pos, new_index);
+                self.search_items = kept_items;
+                self.search_index = kept_index;
+            } else {
+                append_unique_stacks(&mut self.search_items, stews.iter(), |stack| {
+                    let (namespace, path) = split_id(&java_lower(&stack.item));
+                    self.search_index.push(SearchEntry {
+                        namespace,
+                        path,
+                        ..Default::default()
+                    });
+                });
+            }
+        }
         let stacks = added.iter().flat_map(|(_, stacks)| stacks).filter(usable);
         append_unique_stacks(&mut self.search_items, stacks, |stack| {
             // No exported tooltip lines or tags: searched by its name.
@@ -583,6 +657,17 @@ impl Creative {
     /// built again with them.
     pub fn set_pack_modifiers(&mut self, pack: Vec<crate::polytone_creative_tabs::TabModifier>) {
         self.pack = pack;
+        self.rebuild();
+        self.selected = self.selected.min(self.tabs.len().saturating_sub(1));
+    }
+    /// Attach the resolved suspicious stew holders and item registry order, and
+    /// rebuild the Food & Drinks and Search tabs' suspicious stew stacks.
+    pub fn set_stew_holders(
+        &mut self,
+        holders: horizon_items::flowers::SuspiciousStewHolders,
+        item_order: Vec<Arc<str>>,
+    ) {
+        self.stew_holders = Some((holders, item_order));
         self.rebuild();
         self.selected = self.selected.min(self.tabs.len().saturating_sub(1));
     }
@@ -853,7 +938,7 @@ impl Creative {
                     Arc::from([])
                 }
                 None => {
-                    let lines = self.localized_lines(&|k| names.display_get(k));
+                    let lines = self.localized_lines(&|k| names.display_get(k), english);
                     *cache = Some((generation, false, lines.clone()));
                     lines
                 }
@@ -862,11 +947,20 @@ impl Creative {
         self.search_results_in(term, names, &local, english && !provided, provided)
     }
     /// `SessionSearchTrees.getTooltipLines`: the translated tooltip lines for the name search.
-    fn localized_lines(&self, translate: &dyn Fn(&str) -> Option<String>) -> Arc<[Vec<String>]> {
+    fn localized_lines(
+        &self,
+        translate: &dyn Fn(&str) -> Option<String>,
+        english: bool,
+    ) -> Arc<[Vec<String>]> {
         self.search_items
             .iter()
-            .map(|s| {
-                crate::item_tooltip::lines(
+            .zip(&self.search_index)
+            .map(|(s, entry)| {
+                // In English only fill gaps in the export, including regenerated stews.
+                if english && !entry.lines.is_empty() {
+                    return Vec::new();
+                }
+                let mut lines = crate::item_tooltip::lines(
                     s,
                     None,
                     &crate::item_tooltip::NoAttributeListener,
@@ -874,10 +968,25 @@ impl Creative {
                     translate,
                     // The search cache has no attribute catalog: vanilla's look.
                     &|_| None,
-                )
-                .iter()
-                .map(|l| java_lower(l))
-                .collect()
+                );
+                // SuspiciousStewEffects.addToTooltip requires the creative flag.
+                // Keep these out of the recipe book's shared tooltip builder.
+                if &*s.item == "minecraft:suspicious_stew"
+                    || s.data().is_some_and(|d| !d.stew_effects.is_empty())
+                {
+                    lines.extend(
+                        crate::item_tooltip::stew_lines(
+                            s,
+                            true,
+                            &crate::item_tooltip::tooltip_display(s),
+                            20.0,
+                            translate,
+                        )
+                        .into_iter()
+                        .map(|(line, _)| line),
+                    );
+                }
+                lines.iter().map(|l| java_lower(l)).collect()
             })
             .collect()
     }
@@ -2095,7 +2204,7 @@ mod tests {
             ..Default::default()
         };
         let tr = |k: &str| names.get(k).map(str::to_owned);
-        let local = c.localized_lines(&tr);
+        let local = c.localized_lines(&tr, false);
         let q = |s: &str| c.search_results_in(s, &names, &local, false, false);
         assert_eq!(q("铁砧"), [0]);
         assert_eq!(q("木锄"), [2]);
@@ -2110,6 +2219,21 @@ mod tests {
     }
 
     #[test]
+    fn a_stew_without_an_exported_anchor_is_searchable_by_localized_effect() {
+        let mut c = creative(0);
+        c.set_stew_holders(
+            horizon_items::flowers::SuspiciousStewHolders::vanilla(),
+            vec!["minecraft:poppy".into()],
+        );
+        let local = c.localized_lines(
+            &|key| (key == "effect.minecraft.night_vision").then(|| "Vision nocturne".into()),
+            false,
+        );
+        let results = c.search_results_in("nocturne", &Names::default(), &local, false, false);
+        assert_eq!(results, [c.search_items().len() - 1]);
+    }
+
+    #[test]
     fn search_matches_every_localized_tooltip_line() {
         // Vanilla's FullTextSearchTree indexes the selected language's
         // tooltip lines; the export's English lines do not apply.
@@ -2117,7 +2241,7 @@ mod tests {
         let names = Names::default();
         let ru: HashMap<&str, &str> = HashMap::from([("item.minecraft.anvil", "Наковальня")]);
         let tr = |k: &str| ru.get(k).map(|v| (*v).to_owned());
-        let local = c.localized_lines(&tr);
+        let local = c.localized_lines(&tr, false);
         let q = |s: &str, english| c.search_results_in(s, &names, &local, english, false);
         assert_eq!(q("наков", false), [0]);
         assert!(q("anvil", false).is_empty());

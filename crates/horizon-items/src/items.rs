@@ -557,6 +557,8 @@ pub struct Items {
     pub items: Arc<HashMap<Arc<str>, ItemInfo>>,
     /// Shared Block.getItem snapshot, including blocks sharing another block's item.
     pub block_items: Arc<HashMap<String, String>>,
+    /// Resolved `SuspiciousEffectHolder` lookup (vanilla flowers + mod blocks).
+    pub stew_holders: Arc<crate::flowers::SuspiciousStewHolders>,
     /// Registry snapshot used to validate ingredient component payloads.
     pub component_registry: Arc<horizon_client_core::registries::Registries>,
     /// Loaded component prototypes for concrete ingredient predicates.
@@ -1373,9 +1375,11 @@ impl Items {
         let enchantments = Arc::new(crate::enchant::Enchantments::load_with(
             root, overlay, defaults,
         )?);
+        let stew_holders = Arc::new(crate::flowers::SuspiciousStewHolders::load(root)?);
         Ok(Self {
             items: Arc::new(items),
             block_items: Default::default(),
+            stew_holders,
             component_registry: ingredient_defaults::component_registry(
                 root,
                 &enchantments,
@@ -1409,6 +1413,11 @@ impl Items {
 
     pub fn get(&self, id: &str) -> Option<&ItemInfo> {
         self.items.get(id)
+    }
+    /// `SuspiciousEffectHolder.tryGet(item)`: the suspicious stew effects
+    /// supplied by `item`'s bound block (vanilla flowers and mod blocks).
+    pub fn stew_effects(&self, item: &str) -> Option<&[(Arc<str>, i32)]> {
+        self.stew_holders.get(item)
     }
     /// `item`'s `villager_food` nutrition (`DataComponents.VILLAGER_FOOD`) in
     /// this registry: 0 for an item without the component, `None` for an item
@@ -1450,6 +1459,7 @@ impl Items {
         Self {
             items: Default::default(),
             block_items: Default::default(),
+            stew_holders: Arc::new(crate::flowers::SuspiciousStewHolders::vanilla()),
             component_registry: Default::default(),
             component_defaults: Default::default(),
             mob_visibility: HashMap::new(),
