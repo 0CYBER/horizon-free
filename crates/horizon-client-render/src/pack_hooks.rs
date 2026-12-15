@@ -7,6 +7,17 @@
 use crate::resource_source::ResourceSource;
 use std::sync::{Arc, OnceLock};
 
+/// Light contributions for sky levels 0..15 and block levels 0..15, in RGB byte units.
+/// `None` keeps vanilla lighting for this dimension and effect.
+pub trait Lightmaps: Send + Sync {
+    fn columns(
+        &self,
+        sky: &crate::environment::Sky,
+        flicker: f32,
+        night_vision: bool,
+    ) -> Option<[[f32; 3]; 32]>;
+}
+
 /// What the pack formats beyond vanilla's add to a pack. Each method reads one overlay of a pack
 /// (its folder at `root`); the default is "nothing in this format".
 pub trait PackFormats: Send + Sync {
@@ -26,6 +37,11 @@ pub trait PackFormats: Send + Sync {
         &self,
         _root: &crate::resource_source::ResourceSource,
     ) -> Option<Arc<dyn crate::custom_sky::SkyLayers>> {
+        None
+    }
+
+    /// The light palettes the overlay supplies, if any.
+    fn lightmaps(&self, _root: &ResourceSource) -> Option<Arc<dyn Lightmaps>> {
         None
     }
 

@@ -107,6 +107,8 @@ pub struct RenderAssets {
     /// Fusion connected textures (empty without Fusion's connecting textures and models).
     pub fusion: crate::fusion::FusionTextures,
     pub(crate) better_grass: Option<crate::better_grass::BetterGrass>,
+    /// Resource pack light palettes, shared with the renderer for this load.
+    pub lightmaps: Option<Arc<dyn crate::pack_hooks::Lightmaps>>,
     /// The keyframe animations mods and packs ship (`neoforge/animations/entity`), by id.
     pub mod_animations: crate::mod_animations::Animations,
     /// The mods' registered render pipelines as this load built them.
@@ -519,6 +521,11 @@ impl RenderAssets {
             connected,
             fusion,
             better_grass,
+            lightmaps: if draws {
+                crate::pack_hooks::formats().lightmaps(root.source())
+            } else {
+                None
+            },
             mod_animations: crate::mod_animations::Animations::load(root.source()),
             // A required pipeline that doesn't build fails the load: nothing of it is published.
             mod_pipelines: crate::mod_pipelines::Pipelines::load(root.source(), generation)?,

@@ -9266,6 +9266,14 @@ impl Game<'_> {
             post_biome: Some(post_of(biome)),
         });
         self.end_flash_sky(&mut sky, alpha);
+        // Shader pack uniforms can be absent, and use the world's weather rather than the
+        // camera's. Resource pack lighting always follows the view, even without shaders.
+        sky.lightmap_world = match self.dim {
+            Dim::Overworld => 0,
+            Dim::Nether => -1,
+            Dim::End => 1,
+            Dim::Extra(_) => 2,
+        };
         if self.flash > 0 && !self.settings.file.bool("hideLightningFlashes") {
             // ClientLevel's flash layer while skyFlashTime > 0: the sky colour
             // moves 22% of the way to (0.8, 0.8, 1.0).
@@ -9273,6 +9281,7 @@ impl Game<'_> {
             sky.sky_color =
                 std::array::from_fn(|i| sky.sky_color[i] + (flash[i] - sky.sky_color[i]) * 0.22);
             sky.sky_light_factor = 1.0;
+            sky.lightning_flash = true;
         }
         pr.lap("pr_environment");
         // FishingHookRenderer's line, then DebugRenderer: chunk borders and

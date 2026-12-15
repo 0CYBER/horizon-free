@@ -1,8 +1,8 @@
 //! A resource pack's `core/lightmap` shader: the 16x16 lightmap texture the world, the entities
 //! and the items are lit with, drawn on the GPU with the pack's GLSL (`RenderPipelines.LIGHTMAP`,
 //! `Lightmap.render`). A fullbright pack's lightmap fragment shader lights everything, which the
-//! CPU-built vanilla formula can never show. Without a pack shader the lightmap stays the vanilla
-//! formula built on the CPU (`Renderer::update_lightmap`).
+//! CPU-built vanilla formula can never show. Without a pack shader the CPU builds the lightmap
+//! from the resource pack's palettes or the vanilla formula (`Renderer::update_lightmap`).
 
 use crate::core_shader::{CoreProgram, Glue};
 

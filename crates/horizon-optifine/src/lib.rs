@@ -23,6 +23,7 @@ pub mod color;
 pub mod ctm;
 pub mod emissive;
 pub mod fusion;
+pub mod lightmap;
 pub mod matchers;
 pub mod paths;
 pub mod properties;
