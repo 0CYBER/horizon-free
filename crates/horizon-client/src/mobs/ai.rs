@@ -1681,7 +1681,10 @@ pub(crate) fn effects_from_blocks(
                 });
                 // The start box at a standstill: inside only where the shape
                 // says so (a cauldron's filled shape, not its whole cell), as
-                // the sweep below decides for the move itself.
+                // the sweep below decides for the move itself. A start in the
+                // gap above a cauldron's lava stays unvisited, so the sweep
+                // can still hit the filled shape when the mob moves down
+                // into it (#21770).
                 let inside_start = solid
                     && match crate::block_contact::InsideWalk::inside_shape(&mut inside, state, at)
                     {
@@ -7345,6 +7348,52 @@ mod burn_and_rose_tests {
             effects_from_blocks(&mut m, w, level, &mut events);
             assert_eq!(m.health, start - 4.0, "one lava hit");
             assert_eq!(m.fire_ticks, 300, "ignited to the full time");
+        });
+        assert!(ran, "the vanilla test resources must be available");
+    }
+
+    /// `LavaCauldronBlock.entityInside` on the move itself (#21770): a
+    /// chicken that falls into the cauldron this tick is ignited and hurt
+    /// by the inside walk, while one standing on top of it is not.
+    #[test]
+    #[ignore = "daily"]
+    fn a_chicken_falling_into_a_lava_cauldron_burns() {
+        let build = build_with("minecraft:lava_cauldron");
+        let mut test_level = crate::health::TestLevel::new(0);
+        let level = &mut test_level.level();
+        let ran = crate::mobs::world::with_built_test_world(&[], build, |w, types| {
+            let chicken = |at: Vec3| {
+                let kind = Arc::new(types.types["minecraft:chicken"].clone());
+                let mut m = Mob::new(1, kind, at, 0.0);
+                register(&mut m);
+                m
+            };
+            // Falling in: the tick's move ends standing in the lava.
+            let mut falling = chicken(Vec3::new(0.5, 66.0, 0.5));
+            falling.position = Vec3::new(0.5, 64.25, 0.5);
+            let mut events = Vec::new();
+            let start = falling.health;
+            effects_from_blocks(&mut falling, w, level, &mut events);
+            assert_eq!(falling.health, start - 4.0, "one lava hit on landing in");
+            assert_eq!(falling.fire_ticks, 300, "ignited to the full time");
+            // Starting in the gap above the lava must not count as a hit
+            // or mask the contact when the chicken moves down.
+            let mut at_rim = chicken(Vec3::new(0.5, 64.97, 0.5));
+            effects_from_blocks(&mut at_rim, w, level, &mut events);
+            assert_eq!(at_rim.health, start);
+            assert_eq!(at_rim.fire_ticks, 0);
+            at_rim.position = Vec3::new(0.5, 64.25, 0.5);
+            effects_from_blocks(&mut at_rim, w, level, &mut events);
+            assert_eq!(at_rim.health, start - 4.0);
+            assert_eq!(at_rim.fire_ticks, 300);
+
+            // Standing on top is outside the filled shape.
+            let mut on_top = chicken(Vec3::new(0.5, 65.0, 0.5));
+            let top_start = on_top.health;
+            let mut events = Vec::new();
+            effects_from_blocks(&mut on_top, w, level, &mut events);
+            assert_eq!(on_top.health, top_start, "unhurt on top");
+            assert_eq!(on_top.fire_ticks, 0, "not ignited on top");
         });
         assert!(ran, "the vanilla test resources must be available");
     }
