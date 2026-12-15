@@ -1,12 +1,18 @@
 //! Resource-backed resolution of mod recipe displays.
 use crate::game::{Game, api_values::TryIntoEngine};
-use horizon_client::{crafting::Ingredient, items::ItemStack, menu::place::Stacked};
+use horizon_client::{
+    crafting::Ingredient,
+    items::ItemStack,
+    menu::place::{CraftScratch, Stacked},
+};
 use mod_api::{RecipeBookDisplay as Display, RecipeSlotDisplay as Slot};
+use std::cell::RefCell;
 
 pub(super) struct Resolver<'a, 'w> {
     game: &'a Game<'w>,
     stocks: &'a Stacked,
     placement_stocks: &'a [(ItemStack, i32)],
+    scratch: RefCell<CraftScratch>,
 }
 
 impl<'a, 'w> Resolver<'a, 'w> {
@@ -19,6 +25,7 @@ impl<'a, 'w> Resolver<'a, 'w> {
             game,
             stocks,
             placement_stocks,
+            scratch: RefCell::new(CraftScratch::default()),
         }
     }
 
@@ -121,7 +128,7 @@ impl<'a, 'w> Resolver<'a, 'w> {
 
     pub(super) fn craftable(&self, ingredients: &[Ingredient]) -> bool {
         self.stocks
-            .can_craft(&ingredients.iter().collect::<Vec<_>>())
+            .can_craft_with(ingredients, &mut self.scratch.borrow_mut())
     }
 
     pub(super) fn search_text(&self, stacks: &[ItemStack]) -> String {

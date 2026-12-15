@@ -181,7 +181,7 @@ impl Menu {
             self.install_state(next);
             return Ok(PostPlace::Ghost);
         }
-        let mut picker = Picker::new(&mut amounts, ingredients.len(), |candidate, ingredient| {
+        let mut picker = Picker::new(&amounts, ingredients.len(), |candidate, ingredient| {
             limits[candidate * ingredients.len() + ingredient]
         });
         let biggest = picker.try_pick_all(i32::MAX, None);

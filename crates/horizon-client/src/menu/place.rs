@@ -14,7 +14,7 @@ use crate::{
     crafting::{Ingredient, Placement},
     items::ItemStack,
 };
-use std::{collections::HashMap, sync::Arc};
+use std::{borrow::Borrow, collections::HashMap, sync::Arc};
 #[path = "place/predicate.rs"]
 mod predicate;
 pub use predicate::can_craft_matching;
@@ -27,6 +27,12 @@ pub struct Stacked {
     index: HashMap<Arc<str>, usize>,
 }
 
+/// Reusable scratch buffers for repeated read-only craftability checks
+/// ([`Stacked::can_craft_with`]).
+#[derive(Default, Debug)]
+pub struct CraftScratch {
+    picker: Picker,
+}
 /// `Inventory.isUsableForCrafting`: not damaged, enchanted or renamed.
 pub fn usable_for_crafting(stack: &ItemStack) -> bool {
     stack.damage == 0 && stack.enchantments().is_empty() && stack.custom_name().is_none()
@@ -81,23 +87,68 @@ impl Stacked {
     pub fn keys(&self) -> &[Arc<str>] {
         &self.keys
     }
+    fn has_candidate(&self, ingredient: &Ingredient) -> bool {
+        if ingredient.items.len() <= self.keys.len() {
+            ingredient.items.iter().any(|item| {
+                self.index
+                    .get(item.as_str())
+                    .is_some_and(|&i| self.amounts[i] > 0)
+            })
+        } else {
+            self.keys
+                .iter()
+                .enumerate()
+                .any(|(i, key)| self.amounts[i] > 0 && ingredient.items.contains(&**key))
+        }
+    }
     /// `canCraft(ingredients, null)` without touching the counts (the recipe
     /// book's craftable test; the answer does not depend on the order; no
     /// ingredients at all can always be found).
-    pub fn can_craft(&self, ingredients: &[&Ingredient]) -> bool {
-        self.clone().try_pick(ingredients, 1, None)
+    pub fn can_craft<I: Borrow<Ingredient>>(&self, ingredients: &[I]) -> bool {
+        self.can_craft_with(ingredients, &mut CraftScratch::default())
     }
-    fn pick(
+    /// Like [`Self::can_craft`], reusing `scratch` across recipes in a scan to
+    /// avoid per-recipe temporary allocations.
+    pub fn can_craft_with<I: Borrow<Ingredient>>(
+        &self,
+        ingredients: &[I],
+        scratch: &mut CraftScratch,
+    ) -> bool {
+        if ingredients.is_empty() {
+            return true;
+        }
+        if !ingredients
+            .iter()
+            .all(|ingredient| self.has_candidate(ingredient.borrow()))
+        {
+            return false;
+        }
+        if ingredients.len() == 1 {
+            return true;
+        }
+        let keys = &self.keys;
+        scratch
+            .picker
+            .prepare(&self.amounts, ingredients.len(), |key, ingredient| {
+                if ingredients[ingredient].borrow().items.contains(&*keys[key]) {
+                    i32::MAX
+                } else {
+                    0
+                }
+            });
+        scratch.picker.try_pick(1, None)
+    }
+    fn pick<I: Borrow<Ingredient>>(
         &mut self,
-        ingredients: &[&Ingredient],
+        ingredients: &[I],
         amount: i32,
         all: bool,
         output: Option<&mut Vec<Arc<str>>>,
         missing: Option<&mut Vec<usize>>,
     ) -> i32 {
         let keys = &self.keys;
-        let mut picker = Picker::new(&mut self.amounts, ingredients.len(), |key, ingredient| {
-            if ingredients[ingredient].items.contains(&*keys[key]) {
+        let mut picker = Picker::new(&self.amounts, ingredients.len(), |key, ingredient| {
+            if ingredients[ingredient].borrow().items.contains(&*keys[key]) {
                 i32::MAX
             } else {
                 0
@@ -119,9 +170,9 @@ impl Stacked {
     /// When `output` is `None` this is a non-destructive check: `self` is not
     /// mutated. When `output` is `Some`, the matched items are deducted from
     /// `self` and recorded in `output`.
-    pub fn try_pick(
+    pub fn try_pick<I: Borrow<Ingredient>>(
         &mut self,
-        ingredients: &[&Ingredient],
+        ingredients: &[I],
         amount: i32,
         output: Option<&mut Vec<Arc<str>>>,
     ) -> bool {
@@ -129,17 +180,17 @@ impl Stacked {
     }
     /// Like `try_pick(ingredients, 1, None)`, and when it fails, appends the
     /// indices of the ingredients that could not be matched to `missing`.
-    pub fn try_pick_missing(
+    pub fn try_pick_missing<I: Borrow<Ingredient>>(
         &mut self,
-        ingredients: &[&Ingredient],
+        ingredients: &[I],
         missing: &mut Vec<usize>,
     ) -> bool {
         self.pick(ingredients, 1, false, None, Some(missing)) != 0
     }
     /// `tryPickAll` (`getBiggestCraftableStack`).
-    pub fn try_pick_all(
+    pub fn try_pick_all<I: Borrow<Ingredient>>(
         &mut self,
-        ingredients: &[&Ingredient],
+        ingredients: &[I],
         max_size: i32,
         output: Option<&mut Vec<Arc<str>>>,
     ) -> i32 {
@@ -345,8 +396,7 @@ impl Menu {
         if let Some(order) = order {
             stacked.set_order(order);
         }
-        let ingredients: Vec<&Ingredient> = placement.ingredients.iter().collect();
-        let post = if stacked.try_pick(&ingredients, 1, None) {
+        let post = if stacked.try_pick(&placement.ingredients, 1, None) {
             let matches = self.recipe_in_grid(env, id);
             self.place(
                 env,
@@ -441,9 +491,8 @@ impl Menu {
             return Err((TransferError::Unavailable, Vec::new()));
         }
         let mut stacked = self.stacked_for(env, true);
-        let ingredients: Vec<_> = placement.ingredients.iter().collect();
         let mut unfilled = Vec::new();
-        if !stacked.try_pick_missing(&ingredients, &mut unfilled) {
+        if !stacked.try_pick_missing(&placement.ingredients, &mut unfilled) {
             let missing = placement
                 .slots
                 .iter()
@@ -523,8 +572,7 @@ impl Menu {
         viewer: bool,
     ) {
         self.touch();
-        let ingredients: Vec<&Ingredient> = placement.ingredients.iter().collect();
-        let biggest = stacked.try_pick_all(&ingredients, i32::MAX, None);
+        let biggest = stacked.try_pick_all(&placement.ingredients, i32::MAX, None);
         if matches {
             for &s in &grid.inputs {
                 if let Some(stack) = self.slot(s)
@@ -540,7 +588,7 @@ impl Menu {
             return;
         };
         let mut used = Vec::new();
-        if !stacked.try_pick(&ingredients, amount, Some(&mut used)) {
+        if !stacked.try_pick(&placement.ingredients, amount, Some(&mut used)) {
             return;
         }
         // clampToMaxStackSize
@@ -549,7 +597,7 @@ impl Menu {
         });
         if adjusted != amount {
             used.clear();
-            if !stacked.try_pick(&ingredients, adjusted, Some(&mut used)) {
+            if !stacked.try_pick(&placement.ingredients, adjusted, Some(&mut used)) {
                 return;
             }
         }
@@ -845,6 +893,99 @@ mod tests {
         assert_eq!(s.keys().len(), 1);
         assert!(s.can_craft(&[&ing(&["minecraft:stick"]), &ing(&["minecraft:stick"])]));
         assert!(!s.can_craft(&[&ing(&["minecraft:stick"]); 3]));
+    }
+    #[test]
+    fn craftability_scan_with_reused_scratch_matches_reference_path() {
+        let planks = ing(&[
+            "minecraft:oak_planks",
+            "minecraft:spruce_planks",
+            "minecraft:birch_planks",
+            "minecraft:jungle_planks",
+            "minecraft:acacia_planks",
+            "minecraft:dark_oak_planks",
+        ]);
+        let stick = ing(&["minecraft:stick"]);
+        let bone = ing(&["minecraft:bone"]);
+        let stick_or_bone = ing(&["minecraft:stick", "minecraft:bone"]);
+        let bone_or_flint = ing(&["minecraft:bone", "minecraft:flint"]);
+        let diamond = ing(&["minecraft:diamond"]);
+        let impossible = ing(&[]);
+
+        let recipes: Vec<Vec<Ingredient>> = vec![
+            vec![],
+            vec![stick.clone()],
+            vec![planks.clone()],
+            vec![diamond.clone()],
+            vec![impossible.clone()],
+            // Early-rejected: first matches, second missing.
+            vec![stick.clone(), diamond.clone()],
+            // Early-rejected: second matches, first impossible.
+            vec![impossible.clone(), planks.clone()],
+            // Overlapping/shared ingredients requiring augmenting-path reassignment.
+            vec![stick_or_bone.clone(), stick.clone()],
+            vec![stick_or_bone.clone(), bone_or_flint.clone(), stick.clone()],
+            vec![
+                stick_or_bone.clone(),
+                bone_or_flint.clone(),
+                stick.clone(),
+                bone.clone(),
+            ],
+            // Multi-slot craftable / uncraftable shared pool.
+            vec![
+                planks.clone(),
+                planks.clone(),
+                planks.clone(),
+                planks.clone(),
+            ],
+            vec![
+                planks.clone(),
+                planks.clone(),
+                planks.clone(),
+                planks.clone(),
+                planks.clone(),
+            ],
+            // Mixed multi-slot recipe combining distinct and shared ingredients.
+            vec![planks.clone(), planks.clone(), stick.clone(), bone.clone()],
+        ];
+
+        let mut reordered = have(&[
+            ("minecraft:stick", 1),
+            ("minecraft:bone", 1),
+            ("minecraft:flint", 1),
+            ("minecraft:oak_planks", 2),
+            ("minecraft:birch_planks", 2),
+        ]);
+        reordered.set_order(&[
+            "minecraft:birch_planks".to_owned(),
+            "minecraft:bone".to_owned(),
+        ]);
+
+        let stocks = vec![
+            have(&[]),
+            have(&[("minecraft:stick", 1)]),
+            have(&[("minecraft:oak_planks", 0), ("minecraft:stick", 2)]),
+            have(&[("minecraft:stick", 1), ("minecraft:bone", 1)]),
+            have(&[
+                ("minecraft:stick", 1),
+                ("minecraft:bone", 1),
+                ("minecraft:flint", 1),
+                ("minecraft:oak_planks", 2),
+                ("minecraft:birch_planks", 2),
+            ]),
+            reordered,
+        ];
+
+        let mut scratch = CraftScratch::default();
+        for stock in &stocks {
+            let expected_amounts = stock.amounts.clone();
+            // Forward scan, then reverse scan with the same scratch to catch any state leak.
+            for recipe in recipes.iter().chain(recipes.iter().rev()) {
+                let reference = stock.clone().try_pick(recipe, 1, None);
+                assert_eq!(stock.can_craft_with(recipe, &mut scratch), reference);
+                assert_eq!(stock.can_craft(recipe), reference);
+            }
+            assert_eq!(stock.amounts, expected_amounts);
+        }
     }
 }
 

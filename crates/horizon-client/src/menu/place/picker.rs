@@ -1,10 +1,12 @@
 //! Shared augmenting-path recipe assignment.
 /// `StackedContents.RecipePicker`: augmenting paths over item-ingredient pairs.
-pub(in crate::menu) struct Picker<'a> {
-    amounts: &'a mut [i32],
+#[derive(Default, Debug)]
+pub(in crate::menu) struct Picker {
     ingredient_count: usize,
     /// Indices into the stacked keys of the items any ingredient accepts.
     items: Vec<usize>,
+    /// Working counts for each candidate in `items` (parallel to `items`).
+    item_amounts: Vec<i32>,
     limits: Vec<i32>,
     assigned: Vec<bool>,
     satisfied: Vec<bool>,
@@ -13,49 +15,65 @@ pub(in crate::menu) struct Picker<'a> {
     path: Vec<usize>,
 }
 
-impl<'a> Picker<'a> {
+impl Picker {
     /// Compatibility and per-cell stack caps are computed once, before matching.
     /// Candidate identities are caller-owned: item holders for vanilla, exact
     /// component-equal stack classes for predicate-sensitive mod placement.
     pub(in crate::menu) fn new(
-        amounts: &'a mut [i32],
+        amounts: &[i32],
+        ingredient_count: usize,
+        limit: impl FnMut(usize, usize) -> i32,
+    ) -> Self {
+        let mut picker = Self::default();
+        picker.prepare(amounts, ingredient_count, limit);
+        picker
+    }
+    /// Reinitializes all buffers in place for a new match, reusing existing
+    /// vector capacities across calls.
+    pub(in crate::menu) fn prepare(
+        &mut self,
+        amounts: &[i32],
         ingredient_count: usize,
         mut limit: impl FnMut(usize, usize) -> i32,
-    ) -> Self {
-        let mut items = Vec::new();
-        let mut limits = Vec::new();
-        for (candidate, count) in amounts.iter().enumerate() {
-            if *count <= 0 {
+    ) {
+        self.ingredient_count = ingredient_count;
+        self.items.clear();
+        self.item_amounts.clear();
+        self.limits.clear();
+        for (candidate, &count) in amounts.iter().enumerate() {
+            if count <= 0 {
                 continue;
             }
-            let row = (0..ingredient_count)
-                .map(|g| limit(candidate, g))
-                .collect::<Vec<_>>();
-            if row.iter().any(|cap| *cap > 0) {
-                items.push(candidate);
-                limits.extend(row);
+            let start = self.limits.len();
+            let mut any = false;
+            for g in 0..ingredient_count {
+                let cap = limit(candidate, g);
+                any |= cap > 0;
+                self.limits.push(cap);
+            }
+            if any {
+                self.items.push(candidate);
+                self.item_amounts.push(count);
+            } else {
+                self.limits.truncate(start);
             }
         }
-        let (ni, nt) = (ingredient_count, items.len());
-        Self {
-            amounts,
-            ingredient_count,
-            items,
-            limits,
-            assigned: vec![false; ni * nt],
-            satisfied: vec![false; ni],
-            visited_ingredient: vec![false; ni],
-            visited_item: vec![false; nt],
-            path: Vec::new(),
-        }
+        let (ni, nt) = (ingredient_count, self.items.len());
+        self.assigned.clear();
+        self.assigned.resize(ni * nt, false);
+        self.satisfied.clear();
+        self.satisfied.resize(ni, false);
+        self.visited_ingredient.clear();
+        self.visited_ingredient.resize(ni, false);
+        self.visited_item.clear();
+        self.visited_item.resize(nt, false);
+        self.path.clear();
     }
     fn upper_bound(&self) -> i32 {
         (0..self.ingredient_count)
             .map(|g| {
-                self.items
-                    .iter()
-                    .enumerate()
-                    .map(|(t, key)| self.amounts[*key].min(self.limits[self.at(t, g)]))
+                (0..self.items.len())
+                    .map(|t| self.item_amounts[t].min(self.limits[self.at(t, g)]))
                     .max()
                     .unwrap_or(0)
             })
@@ -89,7 +107,7 @@ impl<'a> Picker<'a> {
         }
         let mut satisfied_count = 0;
         loop {
-            let Some(path) = self.try_assigning_new_item(capacity) else {
+            if !self.try_assigning_new_item(capacity) {
                 let valid = satisfied_count == self.ingredient_count;
                 let has_output = valid && output.is_some();
                 if !valid && let Some(unfilled) = missing.as_deref_mut() {
@@ -102,44 +120,42 @@ impl<'a> Picker<'a> {
                         let at = self.at(t, g);
                         if self.assigned[at] {
                             self.assigned[at] = false;
-                            let key = self.items[t];
-                            self.amounts[key] += capacity;
+                            self.item_amounts[t] += capacity;
                             if has_output && let Some(out) = output.as_deref_mut() {
-                                out.push(key);
+                                out.push(self.items[t]);
                             }
                             break;
                         }
                     }
                 }
                 return valid;
-            };
-            let key = self.items[path[0]];
-            self.amounts[key] -= capacity;
-            self.satisfied[path[path.len() - 1]] = true;
+            }
+            let start_item = self.path[0];
+            self.item_amounts[start_item] -= capacity;
+            let last_ingredient = self.path[self.path.len() - 1];
+            self.satisfied[last_ingredient] = true;
             satisfied_count += 1;
-            for i in 0..path.len() - 1 {
+            for i in 0..self.path.len() - 1 {
                 if i & 1 == 0 {
-                    let at = self.at(path[i], path[i + 1]);
+                    let at = self.at(self.path[i], self.path[i + 1]);
                     self.assigned[at] = true;
                 } else {
-                    let at = self.at(path[i + 1], path[i]);
+                    let at = self.at(self.path[i + 1], self.path[i]);
                     self.assigned[at] = false;
                 }
             }
         }
     }
-    fn try_assigning_new_item(&mut self, capacity: i32) -> Option<Vec<usize>> {
+    fn try_assigning_new_item(&mut self, capacity: i32) -> bool {
         self.clear_visited();
         for t in 0..self.items.len() {
-            if self.amounts[self.items[t]] >= capacity
-                && let Some(path) = self.find_path(t, capacity)
-            {
-                return Some(path);
+            if self.item_amounts[t] >= capacity && self.find_path(t, capacity) {
+                return true;
             }
         }
-        None
+        false
     }
-    fn find_path(&mut self, start: usize, capacity: i32) -> Option<Vec<usize>> {
+    fn find_path(&mut self, start: usize, capacity: i32) -> bool {
         self.path.clear();
         self.visited_item[start] = true;
         self.path.push(start);
@@ -161,7 +177,7 @@ impl<'a> Picker<'a> {
             } else {
                 let ingredient = self.path[len - 1];
                 if !self.satisfied[ingredient] {
-                    return Some(self.path.clone());
+                    return true;
                 }
                 for t in 0..self.items.len() {
                     if !self.visited_item[t] && self.assigned[self.at(t, ingredient)] {
@@ -175,7 +191,7 @@ impl<'a> Picker<'a> {
                 self.path.pop();
             }
         }
-        None
+        false
     }
     pub(in crate::menu) fn try_pick_all(
         &mut self,
@@ -207,8 +223,8 @@ mod tests {
     use super::*;
     #[test]
     fn flexible_role_reassigns_its_only_restricted_candidate() {
-        let mut amounts = [1, 1];
-        let mut picker = Picker::new(&mut amounts, 2, |candidate, role| {
+        let amounts = [1, 1];
+        let mut picker = Picker::new(&amounts, 2, |candidate, role| {
             if candidate == 0 || role == 0 {
                 i32::MAX
             } else {
@@ -222,15 +238,15 @@ mod tests {
     }
     #[test]
     fn same_item_component_classes_are_not_pooled_into_one_cell() {
-        let mut amounts = [1, 1];
-        let mut picker = Picker::new(&mut amounts, 1, |_, _| 64);
+        let amounts = [1, 1];
+        let mut picker = Picker::new(&amounts, 1, |_, _| 64);
         assert!(!picker.try_pick(2, None));
         assert!(picker.try_pick(1, None));
     }
     #[test]
     fn maximum_respects_candidate_specific_slot_caps() {
-        let mut amounts = [64, 64];
-        let mut picker = Picker::new(&mut amounts, 2, |candidate, role| {
+        let amounts = [64, 64];
+        let mut picker = Picker::new(&amounts, 2, |candidate, role| {
             if candidate == role {
                 if role == 0 { 5 } else { 64 }
             } else {
@@ -267,8 +283,8 @@ mod tests {
                 })
                 .max()
                 .unwrap_or(0);
-            let mut amounts = [2, 3];
-            let mut picker = Picker::new(&mut amounts, 2, |candidate, role| {
+            let amounts = [2, 3];
+            let mut picker = Picker::new(&amounts, 2, |candidate, role| {
                 limits[candidate * 2 + role] as i32
             });
             assert_eq!(

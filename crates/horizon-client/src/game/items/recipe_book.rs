@@ -16,7 +16,7 @@ use horizon_client::{
     containers::{BlockEntity, FurnaceKind},
     hud::{HudAtlas, HudBatch, Rect, rgba},
     items::ItemStack,
-    menu::place::{PostPlace, Stacked},
+    menu::place::{CraftScratch, PostPlace, Stacked},
     random_source,
     recipe_book::{Book, BookType, ClientBook, Collection, Entry, GhostTarget, Tab},
     recipe_book_screen::{
@@ -652,10 +652,10 @@ impl Game<'_> {
         };
         let filtering = self.book_filtering(book_type);
         let (gw, gh) = self.book_grid();
-        let available = self.book_available(book_type);
-        let shown = |e: &Entry| {
+        let (available, mut scratch) = (self.book_available(book_type), CraftScratch::default());
+        let mut shown = |e: &Entry| {
             (book_type != BookType::Crafting || e.fits(gw, gh))
-                && (!filtering || book.can_craft(e, &available))
+                && (!filtering || book.can_craft_with(e, &available, &mut scratch))
         };
         let new = |level: &Self, e: &Entry| level.level.recipe_book.to_be_displayed.contains(&e.id);
         let mut tabs = Vec::new();
@@ -709,13 +709,11 @@ impl Game<'_> {
         let Some(book) = ui.book.as_ref() else {
             return View::default();
         };
-        let available = self.book_available(book_type);
+        let (available, mut scratch) = (self.book_available(book_type), CraftScratch::default());
         let (gw, gh) = self.book_grid();
-        let selected = |e: &Entry| match book_type {
-            BookType::Crafting => e.fits(gw, gh),
-            _ => true,
-        };
-        let craftable = |e: &Entry| selected(e) && book.can_craft(e, &available);
+        let selected = |e: &Entry| book_type != BookType::Crafting || e.fits(gw, gh);
+        let mut craftable =
+            |e: &Entry| selected(e) && book.can_craft_with(e, &available, &mut scratch);
         let filtering = self.book_filtering(book_type);
         let mut tabs = Vec::new();
         for tab in book_type.tabs() {
