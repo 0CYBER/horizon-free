@@ -93,7 +93,7 @@ def settle(server, names, targets):
 
 
 def final_state(server):
-    """What the players ended with: their data and scores, which the digest does not hash."""
+    """What the players ended with: their full NBT data and scores beside the per-tick `players` digest group."""
     lines = []
     for name in PLAYERS:
         for path in STATE_PATHS:

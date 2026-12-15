@@ -5,10 +5,12 @@
 use super::{
     Dim, FallingBlock, Game, boats,
     entity::{Entity as _, EntityHandle, entity_lists_of, with_entity, with_entity_mut},
-    fireworks, general, minecarts, tnt, trident,
+    fireworks, general, minecarts,
+    persist::{OffLevel, PassengerSlot, RemovedVehicle},
+    tnt, trident,
 };
 use horizon_client::join_seq::JoinSeq;
-use horizon_core::{geometry::Vec3, random::LegacyRandom};
+use horizon_core::{geometry::Vec3, nbt::Tag, random::LegacyRandom};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::Write,
@@ -197,7 +199,7 @@ impl DigestParts for trident::ThrownTrident {
 
 impl Game<'_> {
     /// The end of one level's tick: append its digest line.
-    pub(super) fn state_digest_tick(&mut self, dim: Dim, running: Option<bool>) {
+    pub(super) fn state_digest_tick(&mut self, dim: Dim, running: Option<bool>, local_dim: Dim) {
         // The digest and the dump are independent sinks: either env var alone turns its half on.
         let dumping = dump_sink().is_some();
         let tape_on = tape_active();
@@ -345,6 +347,16 @@ impl Game<'_> {
             }
         }
 
+        let mut player_entries = self.collect_player_digest_entries(dim, dim == local_dim);
+        let (player_count, players_hash) = hash_players(&mut player_entries, detail, &mut details);
+
+        let mut seat_entries = self.collect_seat_digest_entries(dim, dim == local_dim);
+        let (seat_count, seats_hash) = hash_seats(&mut seat_entries, detail, &mut details);
+
+        let mut retained_entries = self.collect_retained_digest_entries();
+        let (retained_count, retained_hash) =
+            hash_retained(&mut retained_entries, detail, &mut details);
+
         let level_random = random_words(&self.world.random);
         let next_join = join_key(JoinSeq::upcoming().get(), count);
         let mut ticks = hasher();
@@ -355,7 +367,9 @@ impl Game<'_> {
 
         let line = format!(
             "tick={} dim={} run={} entities={count}:{:016x} randoms={with_random}:{:016x} \
-             block_entities={be_count}:{:016x} level_random={:012x}/{:?}/{} counters={}/{} \
+             block_entities={be_count}:{:016x} players={player_count}:{players_hash:016x} \
+             seats={seat_count}:{seats_hash:016x} retained={retained_count}:{retained_hash:016x} \
+             level_random={:012x}/{:?}/{} counters={}/{} \
              scheduled={}/{}:{:016x}{}\n",
             self.world.game_time,
             dim.id(),
@@ -1089,6 +1103,666 @@ fn tape_write_report(tape: &TapeReplay) {
     }
 }
 
+impl Game<'_> {
+    fn collect_player_digest_entries(&self, dim: Dim, local: bool) -> Vec<PlayerDigestEntry> {
+        let mut entries = Vec::new();
+        if let Some(p) = self.player.as_ref().filter(|_| local) {
+            entries.push(PlayerDigestEntry {
+                sort_key: (0, 0, 0, 0),
+                label: "local".to_owned(),
+                name: String::new(),
+                entity_id: self.own_entity_id(),
+                placed: true,
+                dead: p.health.health() <= 0.0,
+                death_time: 0,
+                game_mode: self.mode_id(),
+                ticks: p.health.tick_count as u64,
+                pos: [p.position.x, p.position.y, p.position.z],
+                vel: [p.velocity.x, p.velocity.y, p.velocity.z],
+                rot: [self.yaw, self.pitch, p.head_yaw],
+                on_ground: p.ground.on_ground,
+                is_passenger: p.is_passenger,
+                flags: u8::from(p.swimming)
+                    | (u8::from(p.flying) << 1)
+                    | (u8::from(p.spectator) << 2),
+                fire_ticks: p.fire_ticks,
+                air: p.air,
+                fall_distance: p.fall_distance,
+                health: p.health.health(),
+                absorption: p.health.absorption(),
+                food: p.health.food.food,
+                saturation: p.health.food.saturation,
+                xp_level: self.experience.level,
+                xp_total: self.experience.total,
+                score: self.experience.score,
+                vehicle: self.riding,
+                vehicle_order: 0,
+                random: Some(random_words(&p.random)),
+            });
+        }
+        if let Some(host) = &self.lan {
+            for g in host.hub.guests.as_slice() {
+                if g.dimension != dim.id() {
+                    continue;
+                }
+                let motion = g.motion.as_deref();
+                entries.push(PlayerDigestEntry {
+                    sort_key: (1, g.uuid, g.entity_id, g.conn),
+                    label: format!("guest:{:032x}", g.uuid),
+                    name: g.name.clone(),
+                    entity_id: g.entity_id,
+                    placed: g.placed,
+                    dead: g.dead,
+                    death_time: g.death_time,
+                    game_mode: g.game_mode,
+                    ticks: g.ticks,
+                    pos: g.position,
+                    vel: motion.map_or([0.0; 3], |m| [m.velocity.x, m.velocity.y, m.velocity.z]),
+                    rot: [g.yaw, g.pitch, g.head_yaw],
+                    on_ground: g.on_ground,
+                    is_passenger: motion.is_some_and(|m| m.is_passenger),
+                    flags: u8::from(g.sneaking)
+                        | (u8::from(g.sprinting) << 1)
+                        | (u8::from(g.fall_flying) << 2)
+                        | (u8::from(g.sleeping) << 3),
+                    fire_ticks: motion.map_or(0, |m| m.fire_ticks),
+                    air: motion.map_or(0, |m| m.air),
+                    fall_distance: motion.map_or(0.0, |m| m.fall_distance),
+                    health: g.health,
+                    absorption: motion
+                        .map(|m| m.health.absorption())
+                        .or(g.saved_absorption)
+                        .unwrap_or(0.0),
+                    food: g.food,
+                    saturation: g.saturation,
+                    xp_level: g.xp_level,
+                    xp_total: g.xp_total,
+                    score: g.score,
+                    vehicle: g.vehicle,
+                    vehicle_order: g.vehicle_order,
+                    random: motion.map(|m| random_words(&m.random)),
+                });
+            }
+        }
+        entries
+    }
+
+    fn collect_seat_digest_entries(&self, dim: Dim, local: bool) -> Vec<SeatDigestEntry> {
+        let mut entries = Vec::new();
+        for (&vehicle, slots) in &self.persist.passenger_slots {
+            let slot_hashes: Vec<SeatSlotDigest> = slots
+                .iter()
+                .map(|slot| match slot {
+                    PassengerSlot::Live(id) => SeatSlotDigest::Live(*id),
+                    PassengerSlot::Saved(tag) => SeatSlotDigest::Saved(hash_tag(tag)),
+                })
+                .collect();
+            entries.push(SeatDigestEntry::PassengerSlots {
+                vehicle,
+                slots: slot_hashes,
+            });
+        }
+        for m in self.mobs.iter() {
+            if m.extra.mount.is_some() || m.extra.rider.is_some() {
+                entries.push(SeatDigestEntry::MobSeat {
+                    id: m.id,
+                    mount: m.extra.mount,
+                    order: m.extra.vehicle_order,
+                    rider: m.extra.rider,
+                });
+            }
+            if let Some(owner) = m.extra.owner {
+                entries.push(SeatDigestEntry::MobOwner { id: m.id, owner });
+            }
+        }
+        if let Some(vehicle) = self.riding.filter(|_| local) {
+            entries.push(SeatDigestEntry::PlayerSeat {
+                player: "local".to_owned(),
+                vehicle,
+                order: 0,
+            });
+        }
+        if let Some(host) = &self.lan {
+            for g in host.hub.guests.as_slice() {
+                if g.dimension == dim.id()
+                    && let Some(vehicle) = g.vehicle
+                {
+                    entries.push(SeatDigestEntry::PlayerSeat {
+                        player: format!("guest:{:032x}", g.uuid),
+                        vehicle,
+                        order: g.vehicle_order,
+                    });
+                }
+            }
+        }
+        for (&id, obj) in &self.persist.off_level {
+            if let OffLevel::Mob(m) = obj
+                && let Some(owner) = m.extra.owner
+            {
+                entries.push(SeatDigestEntry::MobOwner { id, owner });
+            }
+        }
+        for p in self.tridents.iter() {
+            if p.owner_uuid.is_some() || p.guest.is_some() {
+                entries.push(SeatDigestEntry::ProjectileOwner {
+                    id: p.id,
+                    owner: None,
+                    owner_vehicle: None,
+                    owner_uuid: p.owner_uuid,
+                    guest: p.guest,
+                });
+            }
+        }
+        for p in self.rockets.iter() {
+            if p.owner.is_some() || p.owner_uuid.is_some() || p.guest.is_some() {
+                entries.push(SeatDigestEntry::ProjectileOwner {
+                    id: p.id,
+                    owner: p.owner,
+                    owner_vehicle: None,
+                    owner_uuid: p.owner_uuid,
+                    guest: p.guest,
+                });
+            }
+        }
+        for p in self.creatures.projectiles.iter() {
+            if p.owner.is_some()
+                || p.owner_vehicle.is_some()
+                || p.owner_uuid.is_some()
+                || p.guest.is_some()
+            {
+                entries.push(SeatDigestEntry::ProjectileOwner {
+                    id: p.id,
+                    owner: p.owner,
+                    owner_vehicle: p.owner_vehicle,
+                    owner_uuid: p.owner_uuid,
+                    guest: p.guest,
+                });
+            }
+        }
+        entries
+    }
+
+    fn collect_retained_digest_entries(&self) -> Vec<RetainedDigestEntry> {
+        let mut entries = Vec::new();
+        for (&id, obj) in &self.persist.off_level {
+            let entry = match obj {
+                OffLevel::Mob(m) => RetainedDigestEntry::OffLevel {
+                    id,
+                    kind: "mob",
+                    native_type: m.native_type().into_owned(),
+                    pos: [m.position.x, m.position.y, m.position.z],
+                    vel: [m.velocity.x, m.velocity.y, m.velocity.z],
+                    rot: m.rotation(),
+                    health_bits: m.health_bits(),
+                    removed: m.is_removed(),
+                    mount: m.extra.mount,
+                    vehicle_order: m.extra.vehicle_order,
+                    random: m.own_random().map(random_words),
+                },
+                OffLevel::Boat(b) => RetainedDigestEntry::OffLevel {
+                    id,
+                    kind: "boat",
+                    native_type: b.native_type().into_owned(),
+                    pos: [b.position.x, b.position.y, b.position.z],
+                    vel: [b.velocity.x, b.velocity.y, b.velocity.z],
+                    rot: b.rotation(),
+                    health_bits: b.health_bits(),
+                    removed: b.is_removed(),
+                    mount: None,
+                    vehicle_order: 0,
+                    random: b.own_random().map(random_words),
+                },
+                OffLevel::Cart(c) => RetainedDigestEntry::OffLevel {
+                    id,
+                    kind: "cart",
+                    native_type: c.native_type().into_owned(),
+                    pos: [c.position.x, c.position.y, c.position.z],
+                    vel: [c.velocity.x, c.velocity.y, c.velocity.z],
+                    rot: c.rotation(),
+                    health_bits: c.health_bits(),
+                    removed: c.is_removed(),
+                    mount: None,
+                    vehicle_order: 0,
+                    random: c.own_random().map(random_words),
+                },
+            };
+            entries.push(entry);
+        }
+        for (&id, vehicle) in &self.persist.removed_vehicles {
+            let (kind, native_type, pos, vel, rot) = match vehicle {
+                RemovedVehicle::Boat(b) => (
+                    "boat",
+                    b.native_type().into_owned(),
+                    [b.position.x, b.position.y, b.position.z],
+                    [b.velocity.x, b.velocity.y, b.velocity.z],
+                    b.rotation(),
+                ),
+                RemovedVehicle::Cart(c) => (
+                    "cart",
+                    c.native_type().into_owned(),
+                    [c.position.x, c.position.y, c.position.z],
+                    [c.velocity.x, c.velocity.y, c.velocity.z],
+                    c.rotation(),
+                ),
+            };
+            entries.push(RetainedDigestEntry::RemovedVehicle {
+                id,
+                kind,
+                native_type,
+                pos,
+                vel,
+                rot,
+            });
+        }
+        for target in &self.persist.removals {
+            entries.push(RetainedDigestEntry::PendingRemoval(format!("{target:?}")));
+        }
+        for target in &self.persist.destroying_vehicles {
+            entries.push(RetainedDigestEntry::DestroyingVehicle(format!(
+                "{target:?}"
+            )));
+        }
+        entries
+    }
+}
+
+struct PlayerDigestEntry {
+    sort_key: (u8, u128, i32, u32),
+    label: String,
+    name: String,
+    entity_id: i32,
+    placed: bool,
+    dead: bool,
+    death_time: u32,
+    game_mode: i32,
+    ticks: u64,
+    pos: [f64; 3],
+    vel: [f64; 3],
+    rot: [f32; 3],
+    on_ground: bool,
+    is_passenger: bool,
+    flags: u8,
+    fire_ticks: i32,
+    air: i32,
+    fall_distance: f64,
+    health: f32,
+    absorption: f32,
+    food: i32,
+    saturation: f32,
+    xp_level: i32,
+    xp_total: i32,
+    score: i32,
+    vehicle: Option<u32>,
+    vehicle_order: i64,
+    random: Option<(u64, Option<u64>)>,
+}
+
+fn hash_players(
+    entries: &mut [PlayerDigestEntry],
+    detail: bool,
+    details: &mut String,
+) -> (u64, u64) {
+    entries.sort_by_key(|e| e.sort_key);
+    let mut group = hasher();
+    for entry in entries.iter() {
+        let mut one = hasher();
+        entry.label.hash(&mut one);
+        entry.name.hash(&mut one);
+        entry.entity_id.hash(&mut one);
+        entry.placed.hash(&mut one);
+        entry.dead.hash(&mut one);
+        entry.death_time.hash(&mut one);
+        entry.game_mode.hash(&mut one);
+        entry.ticks.hash(&mut one);
+        for v in entry.pos {
+            v.to_bits().hash(&mut one);
+        }
+        for v in entry.vel {
+            v.to_bits().hash(&mut one);
+        }
+        for v in entry.rot {
+            v.to_bits().hash(&mut one);
+        }
+        entry.on_ground.hash(&mut one);
+        entry.is_passenger.hash(&mut one);
+        entry.flags.hash(&mut one);
+        entry.fire_ticks.hash(&mut one);
+        entry.air.hash(&mut one);
+        entry.fall_distance.to_bits().hash(&mut one);
+        entry.health.to_bits().hash(&mut one);
+        entry.absorption.to_bits().hash(&mut one);
+        entry.food.hash(&mut one);
+        entry.saturation.to_bits().hash(&mut one);
+        entry.xp_level.hash(&mut one);
+        entry.xp_total.hash(&mut one);
+        entry.score.hash(&mut one);
+        entry.vehicle.hash(&mut one);
+        entry.vehicle_order.hash(&mut one);
+        entry.random.hash(&mut one);
+        one.finish().hash(&mut group);
+        if detail {
+            details.push_str(&format!(
+                "  p {} name={} id={} placed={} dead={} death_time={} mode={} ticks={} \
+                 pos={:?} vel={:?} rot={:?} ground={} passenger={} flags={} fire={} air={} \
+                 fall={} health={} absorption={} food={} sat={} xp={}/{} score={} \
+                 vehicle={:?} order={} random={:?}\n",
+                entry.label,
+                entry.name,
+                entry.entity_id,
+                entry.placed,
+                entry.dead,
+                entry.death_time,
+                entry.game_mode,
+                entry.ticks,
+                entry.pos,
+                entry.vel,
+                entry.rot,
+                entry.on_ground,
+                entry.is_passenger,
+                entry.flags,
+                entry.fire_ticks,
+                entry.air,
+                entry.fall_distance,
+                entry.health,
+                entry.absorption,
+                entry.food,
+                entry.saturation,
+                entry.xp_level,
+                entry.xp_total,
+                entry.score,
+                entry.vehicle,
+                entry.vehicle_order,
+                entry.random,
+            ));
+        }
+    }
+    (entries.len() as u64, group.finish())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum SeatSlotDigest {
+    Live(u32),
+    Saved(u64),
+}
+
+enum SeatDigestEntry {
+    PassengerSlots {
+        vehicle: u32,
+        slots: Vec<SeatSlotDigest>,
+    },
+    MobSeat {
+        id: u32,
+        mount: Option<u32>,
+        order: i64,
+        rider: Option<u32>,
+    },
+    PlayerSeat {
+        player: String,
+        vehicle: u32,
+        order: i64,
+    },
+    ProjectileOwner {
+        id: u32,
+        owner: Option<horizon_client_core::who::Who>,
+        owner_vehicle: Option<u32>,
+        owner_uuid: Option<[i32; 4]>,
+        guest: Option<u32>,
+    },
+    MobOwner {
+        id: u32,
+        owner: [i32; 4],
+    },
+}
+
+impl SeatDigestEntry {
+    fn sort_key(&self) -> (u8, u32, &str) {
+        match self {
+            Self::PassengerSlots { vehicle, .. } => (0, *vehicle, ""),
+            Self::MobSeat { id, .. } => (1, *id, ""),
+            Self::PlayerSeat {
+                player, vehicle, ..
+            } => (2, *vehicle, player.as_str()),
+            Self::ProjectileOwner { id, .. } => (3, *id, ""),
+            Self::MobOwner { id, .. } => (4, *id, ""),
+        }
+    }
+}
+
+fn hash_tag(tag: &Tag) -> u64 {
+    let mut h = hasher();
+    tag.hash(&mut h);
+    h.finish()
+}
+
+fn hash_seats(entries: &mut [SeatDigestEntry], detail: bool, details: &mut String) -> (u64, u64) {
+    entries.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    let mut group = hasher();
+    for entry in entries.iter() {
+        let mut one = hasher();
+        match entry {
+            SeatDigestEntry::PassengerSlots { vehicle, slots } => {
+                0u8.hash(&mut one);
+                vehicle.hash(&mut one);
+                slots.hash(&mut one);
+                if detail {
+                    let rendered: Vec<String> = slots
+                        .iter()
+                        .map(|s| match s {
+                            SeatSlotDigest::Live(id) => format!("live:{id}"),
+                            SeatSlotDigest::Saved(h) => format!("saved:{h:016x}"),
+                        })
+                        .collect();
+                    details.push_str(&format!(
+                        "  s slot:{vehicle} count={} entries=[{}]\n",
+                        slots.len(),
+                        rendered.join(","),
+                    ));
+                }
+            }
+            SeatDigestEntry::MobSeat {
+                id,
+                mount,
+                order,
+                rider,
+            } => {
+                1u8.hash(&mut one);
+                id.hash(&mut one);
+                mount.hash(&mut one);
+                order.hash(&mut one);
+                rider.hash(&mut one);
+                if detail {
+                    details.push_str(&format!(
+                        "  s mob_seat:{id} mount={mount:?} order={order} rider={rider:?}\n",
+                    ));
+                }
+            }
+            SeatDigestEntry::PlayerSeat {
+                player,
+                vehicle,
+                order,
+            } => {
+                2u8.hash(&mut one);
+                player.hash(&mut one);
+                vehicle.hash(&mut one);
+                order.hash(&mut one);
+                if detail {
+                    details.push_str(&format!(
+                        "  s player_seat:{player} vehicle={vehicle} order={order}\n",
+                    ));
+                }
+            }
+            SeatDigestEntry::ProjectileOwner {
+                id,
+                owner,
+                owner_vehicle,
+                owner_uuid,
+                guest,
+            } => {
+                3u8.hash(&mut one);
+                id.hash(&mut one);
+                owner.hash(&mut one);
+                owner_vehicle.hash(&mut one);
+                owner_uuid.hash(&mut one);
+                guest.hash(&mut one);
+                if detail {
+                    details.push_str(&format!(
+                        "  s proj_owner:{id} owner={owner:?} owner_vehicle={owner_vehicle:?} \
+                         owner_uuid={:?} guest={guest:?}\n",
+                        owner_uuid.map(uuid_string),
+                    ));
+                }
+            }
+            SeatDigestEntry::MobOwner { id, owner } => {
+                4u8.hash(&mut one);
+                id.hash(&mut one);
+                owner.hash(&mut one);
+                if detail {
+                    details.push_str(&format!(
+                        "  s mob_owner:{id} owner={}\n",
+                        uuid_string(*owner),
+                    ));
+                }
+            }
+        }
+        one.finish().hash(&mut group);
+    }
+    (entries.len() as u64, group.finish())
+}
+
+enum RetainedDigestEntry {
+    OffLevel {
+        id: u32,
+        kind: &'static str,
+        native_type: String,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        rot: [f32; 2],
+        health_bits: Option<u64>,
+        removed: bool,
+        mount: Option<u32>,
+        vehicle_order: i64,
+        random: Option<(u64, Option<u64>)>,
+    },
+    RemovedVehicle {
+        id: u32,
+        kind: &'static str,
+        native_type: String,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        rot: [f32; 2],
+    },
+    PendingRemoval(String),
+    DestroyingVehicle(String),
+}
+
+impl RetainedDigestEntry {
+    fn sort_key(&self) -> (u8, u32, &str) {
+        match self {
+            Self::OffLevel { id, kind, .. } => (0, *id, kind),
+            Self::RemovedVehicle { id, kind, .. } => (1, *id, kind),
+            Self::PendingRemoval(target) => (2, 0, target.as_str()),
+            Self::DestroyingVehicle(target) => (3, 0, target.as_str()),
+        }
+    }
+}
+
+fn hash_retained(
+    entries: &mut [RetainedDigestEntry],
+    detail: bool,
+    details: &mut String,
+) -> (u64, u64) {
+    entries.sort_by(|a, b| a.sort_key().cmp(&b.sort_key()));
+    let mut group = hasher();
+    for entry in entries.iter() {
+        let mut one = hasher();
+        match entry {
+            RetainedDigestEntry::OffLevel {
+                id,
+                kind,
+                native_type,
+                pos,
+                vel,
+                rot,
+                health_bits,
+                removed,
+                mount,
+                vehicle_order,
+                random,
+            } => {
+                0u8.hash(&mut one);
+                id.hash(&mut one);
+                kind.hash(&mut one);
+                native_type.hash(&mut one);
+                for v in *pos {
+                    v.to_bits().hash(&mut one);
+                }
+                for v in *vel {
+                    v.to_bits().hash(&mut one);
+                }
+                for v in *rot {
+                    v.to_bits().hash(&mut one);
+                }
+                health_bits.hash(&mut one);
+                removed.hash(&mut one);
+                mount.hash(&mut one);
+                vehicle_order.hash(&mut one);
+                random.hash(&mut one);
+                if detail {
+                    details.push_str(&format!(
+                        "  r off_level:{id} kind={kind} type={native_type} pos={pos:?} \
+                         vel={vel:?} rot={rot:?} health={health_bits:?} removed={removed} \
+                         mount={mount:?} order={vehicle_order} random={random:?}\n",
+                    ));
+                }
+            }
+            RetainedDigestEntry::RemovedVehicle {
+                id,
+                kind,
+                native_type,
+                pos,
+                vel,
+                rot,
+            } => {
+                1u8.hash(&mut one);
+                id.hash(&mut one);
+                kind.hash(&mut one);
+                native_type.hash(&mut one);
+                for v in *pos {
+                    v.to_bits().hash(&mut one);
+                }
+                for v in *vel {
+                    v.to_bits().hash(&mut one);
+                }
+                for v in *rot {
+                    v.to_bits().hash(&mut one);
+                }
+                if detail {
+                    details.push_str(&format!(
+                        "  r removed_vehicle:{id} kind={kind} type={native_type} pos={pos:?} \
+                         vel={vel:?} rot={rot:?}\n",
+                    ));
+                }
+            }
+            RetainedDigestEntry::PendingRemoval(target) => {
+                2u8.hash(&mut one);
+                target.hash(&mut one);
+                if detail {
+                    details.push_str(&format!("  r pending_removal:{target}\n"));
+                }
+            }
+            RetainedDigestEntry::DestroyingVehicle(target) => {
+                3u8.hash(&mut one);
+                target.hash(&mut one);
+                if detail {
+                    details.push_str(&format!("  r destroying_vehicle:{target}\n"));
+                }
+            }
+        }
+        one.finish().hash(&mut group);
+    }
+    (entries.len() as u64, group.finish())
+}
+
 fn num(value: f64) -> serde_json::Value {
     serde_json::Number::from_f64(value).map_or(serde_json::Value::Null, serde_json::Value::Number)
 }
@@ -1216,9 +1890,11 @@ fn sorted_ticks(ticks: &horizon_core::ticks::LevelTicks) -> Vec<(i64, u32, [i32;
 #[cfg(test)]
 mod tests {
     use super::{
-        TapeReplay, TapeSegment, be_bookkeeping, lcg_steps, parse_tape, tag_json, tape_divergence,
-        tick0_unserved,
+        PlayerDigestEntry, RetainedDigestEntry, SeatDigestEntry, SeatSlotDigest, TapeReplay,
+        TapeSegment, be_bookkeeping, hash_players, hash_retained, hash_seats, lcg_steps,
+        parse_tape, tag_json, tape_divergence, tick0_unserved,
     };
+    use horizon_client_core::who::Who;
     use horizon_core::nbt::{Compound, Tag};
     use horizon_core::random::{LegacyRandom, RandomSource as _};
 
@@ -1358,6 +2034,190 @@ mod tests {
         assert!(unserved[0].1.contains("no own random"), "{unserved:?}");
         assert!(unserved[1].1.contains("source=entity:c"), "{unserved:?}");
         assert!(unserved[1].1.contains("holds no such source"), "{unserved:?}");
+    }
+
+    fn sample_player(uuid: u128, name: &str, vehicle: Option<u32>) -> PlayerDigestEntry {
+        PlayerDigestEntry {
+            sort_key: (1, uuid, uuid as i32, 1),
+            label: format!("guest:{uuid:032x}"),
+            name: name.to_owned(),
+            entity_id: uuid as i32,
+            placed: true,
+            dead: false,
+            death_time: 0,
+            game_mode: 0,
+            ticks: 10,
+            pos: [1.0, 64.0, 2.0],
+            vel: [0.0, 0.0, 0.0],
+            rot: [90.0, 0.0, 90.0],
+            on_ground: true,
+            is_passenger: vehicle.is_some(),
+            flags: 0,
+            fire_ticks: -20,
+            air: 300,
+            fall_distance: 0.0,
+            health: 20.0,
+            absorption: 0.0,
+            food: 20,
+            saturation: 5.0,
+            xp_level: 0,
+            xp_total: 0,
+            score: 0,
+            vehicle,
+            vehicle_order: 1,
+            random: Some((42, None)),
+        }
+    }
+
+    #[test]
+    fn players_digest_is_order_independent_and_localizes_changes() {
+        let mut a = vec![
+            sample_player(2, "Bob0", None),
+            sample_player(1, "Alice0", Some(10)),
+        ];
+        let mut b = vec![
+            sample_player(1, "Alice0", Some(10)),
+            sample_player(2, "Bob0", None),
+        ];
+        let (mut det_a, mut det_b) = (String::new(), String::new());
+        assert_eq!(
+            hash_players(&mut a, true, &mut det_a),
+            hash_players(&mut b, true, &mut det_b)
+        );
+        assert_eq!(det_a, det_b);
+        assert!(det_a.contains("  p guest:00000000000000000000000000000001 "));
+
+        // Changing one player's ticks changes the hash and only that player's detail line.
+        b[1].ticks = 11;
+        let mut det_changed = String::new();
+        let before = hash_players(&mut a, false, &mut String::new());
+        let after = hash_players(&mut b, true, &mut det_changed);
+        assert_ne!(before, after);
+        let lines_a: Vec<&str> = det_a.lines().collect();
+        let lines_c: Vec<&str> = det_changed.lines().collect();
+        assert_eq!(lines_a[0], lines_c[0]);
+        assert_ne!(lines_a[1], lines_c[1]);
+        assert!(lines_c[1].contains("ticks=11"));
+    }
+
+    #[test]
+    fn seats_digest_is_order_independent_and_localizes_seat_and_owner_changes() {
+        let make = |owner_vehicle: Option<u32>, seat_order: i64| {
+            vec![
+                SeatDigestEntry::ProjectileOwner {
+                    id: 50,
+                    owner: Some(Who::Player),
+                    owner_vehicle,
+                    owner_uuid: None,
+                    guest: Some(1),
+                },
+                SeatDigestEntry::PlayerSeat {
+                    player: "guest:00000000000000000000000000000001".to_owned(),
+                    vehicle: 20,
+                    order: seat_order,
+                },
+                SeatDigestEntry::PassengerSlots {
+                    vehicle: 20,
+                    slots: vec![SeatSlotDigest::Live(30), SeatSlotDigest::Saved(0x1234)],
+                },
+                SeatDigestEntry::MobSeat {
+                    id: 30,
+                    mount: Some(20),
+                    order: 1,
+                    rider: None,
+                },
+                SeatDigestEntry::MobOwner {
+                    id: 30,
+                    owner: [1, 2, 3, 4],
+                },
+            ]
+        };
+        let mut a = make(Some(20), 2);
+        let mut b = make(Some(20), 2);
+        b.reverse();
+        let (mut det_a, mut det_b) = (String::new(), String::new());
+        assert_eq!(
+            hash_seats(&mut a, true, &mut det_a),
+            hash_seats(&mut b, true, &mut det_b)
+        );
+        assert_eq!(det_a, det_b);
+
+        let mut changed_order = make(Some(20), 1);
+        assert_ne!(
+            hash_seats(&mut a, false, &mut String::new()),
+            hash_seats(&mut changed_order, false, &mut String::new())
+        );
+        let mut changed_owner = make(Some(21), 2);
+        let mut det_owner = String::new();
+        assert_ne!(
+            hash_seats(&mut a, false, &mut String::new()),
+            hash_seats(&mut changed_owner, true, &mut det_owner)
+        );
+        assert!(det_owner.contains("s proj_owner:50"));
+        assert!(det_owner.contains("owner_vehicle=Some(21)"));
+
+        // A retained/live mob owner change (the MobOwner entry the collector
+        // builds from `mobs` and from `persist.off_level`) must also diverge.
+        let mut changed_mob_owner = make(Some(20), 2);
+        for entry in changed_mob_owner.iter_mut() {
+            if let SeatDigestEntry::MobOwner { owner, .. } = entry {
+                *owner = [5, 6, 7, 8];
+            }
+        }
+        let mut det_mob_owner = String::new();
+        assert_ne!(
+            hash_seats(&mut a, false, &mut String::new()),
+            hash_seats(&mut changed_mob_owner, true, &mut det_mob_owner)
+        );
+        assert!(det_mob_owner.contains("s mob_owner:30"));
+    }
+
+    #[test]
+    fn retained_digest_is_order_independent_and_detects_off_level_changes() {
+        let make = |removed: bool| {
+            vec![
+                RetainedDigestEntry::PendingRemoval("Mob(9)".to_owned()),
+                RetainedDigestEntry::RemovedVehicle {
+                    id: 7,
+                    kind: "boat",
+                    native_type: "minecraft:oak_boat".to_owned(),
+                    pos: [3.0, 64.0, 4.0],
+                    vel: [0.0; 3],
+                    rot: [0.0; 2],
+                },
+                RetainedDigestEntry::OffLevel {
+                    id: 8,
+                    kind: "mob",
+                    native_type: "minecraft:zombie".to_owned(),
+                    pos: [3.0, 64.5, 4.0],
+                    vel: [0.0; 3],
+                    rot: [0.0; 2],
+                    health_bits: Some(u64::from(20.0f32.to_bits())),
+                    removed,
+                    mount: Some(7),
+                    vehicle_order: 1,
+                    random: Some((99, None)),
+                },
+            ]
+        };
+        let mut a = make(false);
+        let mut b = make(false);
+        b.reverse();
+        let (mut det_a, mut det_b) = (String::new(), String::new());
+        assert_eq!(
+            hash_retained(&mut a, true, &mut det_a),
+            hash_retained(&mut b, true, &mut det_b)
+        );
+        assert_eq!(det_a, det_b);
+
+        let mut changed = make(true);
+        let mut det_c = String::new();
+        assert_ne!(
+            hash_retained(&mut a, false, &mut String::new()),
+            hash_retained(&mut changed, true, &mut det_c)
+        );
+        assert!(det_c.contains("r off_level:8"));
+        assert!(det_c.contains("removed=true"));
     }
 
     #[test]
