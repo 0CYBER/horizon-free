@@ -15,6 +15,7 @@ use horizon_core::{
 use horizon_world::registry::BlockStateId;
 use std::{collections::HashMap, sync::Arc};
 
+pub mod cells;
 pub mod seat;
 pub use seat::*;
 

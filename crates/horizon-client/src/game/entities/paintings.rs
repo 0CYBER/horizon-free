@@ -7,12 +7,8 @@ use horizon_client::{
     entities::{ItemFrame, Painting},
     items::ItemStack,
     mesher::Vertex,
-    random_source,
 };
-use horizon_core::{
-    geometry::{Aabb, Vec3},
-    random::RandomSource,
-};
+use horizon_core::geometry::{Aabb, Vec3};
 use std::sync::Arc;
 
 /// A `painting_variant` and whether `#placeable` lists it (in tag order).
@@ -147,23 +143,10 @@ impl Game<'_> {
         if !scene.unobstructed(bounds).unwrap_or(false) {
             return false;
         }
-        // calculateSupportBox: moved half a block into the wall, deflated.
-        let s = p.step().map(f64::from);
-        let (slo, shi) = (
-            std::array::from_fn::<f64, 3, _>(|i| lo[i] - s[i] * 0.5 + 1.0e-7),
-            std::array::from_fn::<f64, 3, _>(|i| hi[i] - s[i] * 0.5 - 1.0e-7),
-        );
-        for x in slo[0].floor() as i32..=shi[0].floor() as i32 {
-            for y in slo[1].floor() as i32..=shi[1].floor() as i32 {
-                for z in slo[2].floor() as i32..=shi[2].floor() as i32 {
-                    let f = self.res.facts().get(self.world.block(x, y, z));
-                    if !(f.legacy_solid || f.has_class("DiodeBlock")) {
-                        return false;
-                    }
-                }
-            }
-        }
-        painting_coexists(p, &self.paintings, &self.item_frames)
+        horizon_gameplay::paintings::wall_support((lo, hi), p.step(), |x, y, z| {
+            let f = self.res.facts().get(self.world.block(x, y, z));
+            f.legacy_solid || f.has_class("DiodeBlock")
+        }) && painting_coexists(p, &self.paintings, &self.item_frames)
     }
     /// `HangingEntityItem.useOn` on a client level: SUCCESS once
     /// `Painting.create` finds a surviving variant (and the stack's
@@ -181,17 +164,8 @@ impl Game<'_> {
             hit.pos[1],
             hit.pos[2] + hit.face[2],
         ];
-        let mut candidate = Painting {
-            attachment_lifetime: Default::default(),
-            join: Default::default(),
-            id: self.next_entity.wrapping_add(1),
-            pos,
-            facing,
-            variant: Arc::from(""),
-            width: 1,
-            height: 1,
-            check_interval: 0,
-        };
+        let mut candidate =
+            horizon_gameplay::paintings::candidate(self.next_entity.wrapping_add(1), pos, facing);
         let mut any = false;
         for id in &self.painting_variants.placeable {
             let Some(v) = self.painting_variants.get(id) else {
@@ -228,40 +202,18 @@ impl Game<'_> {
             hit.pos[2] + hit.face[2],
         ];
         self.next_entity += 1;
-        let mut candidate = Painting {
-            attachment_lifetime: Default::default(),
-            join: Default::default(),
-            id: self.next_entity,
-            pos,
-            facing,
-            variant: Arc::from(""),
-            width: 1,
-            height: 1,
-            check_interval: 0,
-        };
-        // Painting.create: the largest placeable variants that survive, one at random.
-        let mut fitting: Vec<Variant> = Vec::new();
-        for id in self.painting_variants.placeable.clone() {
-            let Some(v) = self.painting_variants.get(&id).cloned() else {
-                continue;
-            };
-            (candidate.width, candidate.height) = (v.width, v.height);
-            if self.painting_survives(&candidate) {
-                fitting.push(v);
-            }
-        }
-        // Nothing fits: CONSUME, which ItemStack.useOn still counts as a use.
-        let Some(largest) = fitting.iter().map(|v| v.width * v.height).max() else {
+        let mut candidate = horizon_gameplay::paintings::candidate(self.next_entity, pos, facing);
+        let variants = self.painting_variants.placeable.iter().filter_map(|id| {
+            let v = self.painting_variants.get(id)?;
+            Some((&v.id, v.width, v.height))
+        });
+        if !horizon_gameplay::paintings::select_variant(&mut candidate, variants, |p| {
+            self.painting_survives(p)
+        }) {
+            // Nothing fits: CONSUME, which ItemStack.useOn still counts as a use.
             self.award_stat("used", &stack.item, 1);
             return true;
-        };
-        fitting.retain(|v| v.width * v.height >= largest);
-        // Util.getRandomSafe(variants, candidate.random): the painting's own random.
-        let pick = random_source::entity()
-            .next_int_bound(fitting.len() as i32)
-            .unwrap_or(0) as usize;
-        let v = &fitting[pick];
-        (candidate.variant, candidate.width, candidate.height) = (v.id.clone(), v.width, v.height);
+        }
         // EntityType.createDefaultStackConfig -> Painting.applyImplicitComponents:
         // the stack's `painting/variant` replaces the random pick, and that
         // painting has to survive where it goes (else the use is CONSUME).

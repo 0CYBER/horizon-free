@@ -13,7 +13,7 @@ use horizon_client::{
     },
 };
 use horizon_core::{
-    geometry::{Aabb, Direction, ShapeOp, Vec3, VoxelShape},
+    geometry::{Aabb, Vec3},
     nbt::Tag,
     position::{BlockPos, ChunkPos},
     random::RandomSource,
@@ -64,11 +64,7 @@ impl SpawnLevel for Columns<'_, '_> {
         ) else {
             return false;
         };
-        shape.face_shape(Direction::Up).is_ok_and(|face| {
-            VoxelShape::block()
-                .join_is_not_empty(&face, ShapeOp::XOR)
-                .is_ok_and(|differs| !differs)
-        })
+        horizon_gameplay::initial_spawn::full_support(&shape)
     }
     fn has_ceiling(&self) -> bool {
         self.has_ceiling
@@ -441,15 +437,12 @@ impl Game<'_> {
     /// PlayerSpawnFinder.fixupSpawnHeight: up out of anything solid, then
     /// down onto the ground.
     fn fixup_spawn_height(&self, pos: [i32; 3]) -> Vec3 {
-        let [x, mut y, z] = pos;
-        while !self.player_fits([x, y, z]) && y < self.world.top_y() - 1 {
-            y += 1;
-        }
-        y -= 1;
-        while self.player_fits([x, y, z]) && y > self.world.bottom_y() {
-            y -= 1;
-        }
-        bottom_center([x, y + 1, z])
+        bottom_center(horizon_gameplay::initial_spawn::fixup_height(
+            pos,
+            self.world.bottom_y(),
+            self.world.top_y(),
+            |at| self.player_fits(at),
+        ))
     }
 }
 

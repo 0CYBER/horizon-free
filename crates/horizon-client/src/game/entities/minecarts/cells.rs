@@ -2,6 +2,7 @@
 //! push without a lookup in the carts' grid.
 use super::*;
 use horizon_core::geometry::Axis;
+use horizon_gameplay::minecarts::cells::covered;
 
 /// Blocks along a side of a coarse cell.
 const SIDE: f64 = 4.0;
@@ -25,13 +26,7 @@ fn span(area: Aabb) -> Option<([i32; 3], [i32; 3])> {
     let axes = [Axis::X, Axis::Y, Axis::Z];
     let lo = axes.map(|a| area.min(a) - eps);
     let hi = axes.map(|a| area.max(a) + eps);
-    if !lo.iter().chain(&hi).all(|v| v.is_finite()) {
-        return None;
-    }
-    let cell = |v: f64| (v / SIDE).floor().clamp(-1.0e9, 1.0e9) as i32;
-    let (a, b) = (lo.map(cell), hi.map(cell));
-    let wide = (0..3).any(|k| i64::from(b[k]) - i64::from(a[k]) >= MAX_SPAN);
-    (!wide).then_some((a, b))
+    horizon_gameplay::minecarts::cells::bounds(lo, hi, SIDE, MAX_SPAN)
 }
 fn slot(x: i32, y: i32, z: i32) -> usize {
     let h = (x as u32).wrapping_mul(0x9E37_79B1)
@@ -51,13 +46,9 @@ impl CartCells {
                 cells.all = true;
                 continue;
             };
-            for x in lo[0]..=hi[0] {
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        let s = slot(x, y, z);
-                        cells.bits[s / 64] |= 1 << (s % 64);
-                    }
-                }
+            for [x, y, z] in covered(lo, hi) {
+                let s = slot(x, y, z);
+                cells.bits[s / 64] |= 1 << (s % 64);
             }
         }
         cells
@@ -70,13 +61,9 @@ impl CartCells {
         let Some((lo, hi)) = span(area) else {
             return true;
         };
-        (lo[0]..=hi[0]).any(|x| {
-            (lo[1]..=hi[1]).any(|y| {
-                (lo[2]..=hi[2]).any(|z| {
-                    let s = slot(x, y, z);
-                    self.bits[s / 64] & (1 << (s % 64)) != 0
-                })
-            })
+        covered(lo, hi).any(|[x, y, z]| {
+            let s = slot(x, y, z);
+            self.bits[s / 64] & (1 << (s % 64)) != 0
         })
     }
 }

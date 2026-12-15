@@ -129,63 +129,17 @@ impl Game<'_> {
         cart: &super::minecarts::Minecart,
         rider: &horizon_client::mobs::Mob,
     ) -> Option<(Vec3, Option<crate::pose::Pose>)> {
-        use horizon_core::geometry::Aabb;
-        let direction =
-            (f64::from(cart.yaw) / 90.0 + 0.5).floor() as i32 + if cart.flipped { 3 } else { 1 };
-        let (fx, fz) = [(0, 1), (-1, 0), (0, -1), (1, 0)][(direction & 3) as usize];
-        let (rx, rz) = (-fz, fx);
-        let offsets = [
-            (rx, rz),
-            (-rx, -rz),
-            (rx - fx, rz - fz),
-            (-rx - fx, -rz - fz),
-            (fx + rx, fz + rz),
-            (fx - rx, fz - rz),
-            (-fx, -fz),
-            (fx, fz),
-        ];
-        let [bx, by, bz] =
-            [cart.position.x, cart.position.y, cart.position.z].map(|v| v.floor() as i32);
         // The search returns the standing pose, so a candidate must fit the
         // standing box, not the rider's current-pose box.
         let (stand_width, stand_height, _) = rider.dims_in_pose(mod_api::Pose::Standing);
-        let half = stand_width.min(1.0) / 2.0;
-        for dy in [0, 1, -1] {
-            for (dx, dz) in offsets {
-                let p = [bx + dx, by + dy, bz + dz];
-                let shape = self.block_collision_shape(p);
-                let below = self.block_collision_shape([p[0], p[1] - 1, p[2]]);
-                let floor = horizon_core::geometry::block_floor_height(&shape, || &below);
-                if !floor.is_infinite() && floor < 1.0 {
-                    let at = Vec3::new(
-                        f64::from(p[0]) + 0.5,
-                        f64::from(p[1]) + floor,
-                        f64::from(p[2]) + 0.5,
-                    );
-                    let bounds = Aabb::new(
-                        Vec3::new(at.x - half, at.y, at.z - half),
-                        Vec3::new(at.x + half, at.y + stand_height, at.z + half),
-                    );
-                    if self.can_dismount_to(bounds) {
-                        return Some((at, Some(crate::pose::Pose::Standing)));
-                    }
-                }
-            }
-        }
-        // On top of the cart, in the standing pose when it fits under the
-        // ceiling there (`DismountHelper.findCeilingFrom`).
-        let top = cart.position.y + super::minecarts::HEIGHT;
-        let ty = top.floor() as i32;
-        let blocks = (top - f64::from(ty) + stand_height).ceil() as i32;
-        let ceiling = (0..blocks)
-            .find_map(|y| {
-                let shape = self.block_collision_shape([bx, ty + y, bz]);
-                (!shape.is_empty())
-                    .then(|| f64::from(ty + y) + shape.min(horizon_core::geometry::Axis::Y))
-            })
-            .unwrap_or(f64::INFINITY);
-        let pose = (top + stand_height <= ceiling).then_some(crate::pose::Pose::Standing);
-        Some((Vec3::new(cart.position.x, top, cart.position.z), pose))
+        let (position, standing) = horizon_gameplay::vehicle_teleport::cart_dismount(
+            cart,
+            stand_width,
+            stand_height,
+            |pos| self.block_collision_shape(pos),
+            |bounds| self.can_dismount_to(bounds),
+        );
+        Some((position, standing.then_some(crate::pose::Pose::Standing)))
     }
 
     /// `Entity.teleportCrossDimension` retains its ordered passenger list before

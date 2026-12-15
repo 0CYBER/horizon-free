@@ -1,8 +1,7 @@
 //! World-local generated class membership, shared by attachment and typed reads.
 use horizon_client::blocks::BlockFacts;
 use horizon_client::crafting::ResolvedSources;
-use horizon_world::level::classes::Class;
-use serde_json::Value;
+use horizon_gameplay::class_tags::{add_memberships, refers_to_class};
 use std::collections::{HashMap, HashSet};
 
 const PREFIX: &str = "horizon:class/";
@@ -10,18 +9,10 @@ const PREFIX: &str = "horizon:class/";
 /// A recipe can read generated membership through a block-tag ingredient.
 /// Keep any such recipe on the world build path, including nested ingredients.
 pub(super) fn used_by_recipes(sources: &ResolvedSources) -> bool {
-    fn refers_to_class(value: &Value) -> bool {
-        match value {
-            Value::String(text) => text.trim_start_matches('#').starts_with(PREFIX),
-            Value::Array(values) => values.iter().any(refers_to_class),
-            Value::Object(entries) => entries.values().any(refers_to_class),
-            _ => false,
-        }
-    }
     sources
         .recipes
         .iter()
-        .any(|recipe| refers_to_class(&recipe.resolved))
+        .any(|recipe| refers_to_class(&recipe.resolved, PREFIX))
 }
 
 pub(super) fn prepare(
@@ -52,20 +43,7 @@ pub(super) fn merge<'a>(
             true
         }
     });
-    for class in Class::ALL {
-        tags.insert(class.tag().to_owned(), HashSet::new());
-    }
-    let mut seen = HashSet::new();
-    for (block, chain) in states {
-        if !seen.insert(block) {
-            continue;
-        }
-        for name in chain {
-            if let Some(class) = Class::from_java(name) {
-                tags.get_mut(class.tag()).unwrap().insert(block.to_owned());
-            }
-        }
-    }
+    add_memberships(&mut tags, states);
     tags
 }
 
