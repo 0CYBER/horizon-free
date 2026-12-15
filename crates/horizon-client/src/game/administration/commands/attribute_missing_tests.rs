@@ -104,3 +104,48 @@ fn modifier_remove_on_an_attribute_the_player_lacks_is_the_no_attribute_error() 
     assert!(!ok, "{said:?}");
     assert!(only(&said).contains("has no modifier"), "{said:?}");
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_failed_modifier_remove_leaves_the_attribute_saved() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    assert!(game.run_command(
+        "summon minecraft:pig 0.5 100 0.5 {NoAI:1b,Tags:[\"attrpig\"]}"
+    ));
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrpig,limit=1] minecraft:movement_efficiency modifier remove fz:x",
+    );
+    assert!(!ok, "{said:?}");
+    assert!(only(&said).contains("has no modifier"), "{said:?}");
+    // Vanilla getInstance created the instance before the remove failed,
+    // so the save now packs movement_efficiency.
+    let (ok, said) = run(
+        &mut game,
+        "data get entity @e[tag=attrpig,limit=1] attributes",
+    );
+    assert!(ok, "{said:?}");
+    assert!(only(&said).contains("movement_efficiency"), "{said:?}");
+    // A pig loaded with a non-default base keeps it: the materialized
+    // instance takes the live base, not the command map's supplier default.
+    assert!(game.run_command(
+        "summon minecraft:pig 2.5 100 0.5 {NoAI:1b,Tags:[\"attrpig2\"],attributes:[{id:\"minecraft:movement_efficiency\",base:0.5}]}"
+    ));
+    let (ok, said) = run(
+        &mut game,
+        "attribute @e[tag=attrpig2,limit=1] minecraft:movement_efficiency modifier remove fz:x",
+    );
+    assert!(!ok, "{said:?}");
+    assert!(only(&said).contains("has no modifier"), "{said:?}");
+    let (ok, said) = run(
+        &mut game,
+        "data get entity @e[tag=attrpig2,limit=1] attributes",
+    );
+    assert!(ok, "{said:?}");
+    let said = only(&said);
+    assert!(
+        said.contains("movement_efficiency") && said.contains("0.5"),
+        "{said:?}"
+    );
+}
