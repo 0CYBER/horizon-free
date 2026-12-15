@@ -49,44 +49,70 @@ impl DensityVolume {
             size,
         })
     }
+    #[inline]
     pub fn sizes(self) -> [usize; 3] {
         self.sizes
     }
+    #[inline]
     pub fn minimum(self) -> [i32; 3] {
         self.minimum
     }
+    #[inline]
     pub fn steps(self) -> [i32; 3] {
         self.steps
     }
+    #[inline]
     pub fn size(self) -> usize {
         self.size
     }
+    #[inline]
     pub fn maximum(self) -> [i32; 3] {
-        std::array::from_fn(|axis| self.coordinate(axis, self.sizes[axis]).wrapping_sub(1))
+        [
+            self.coordinate(0, self.sizes[0]).wrapping_sub(1),
+            self.coordinate(1, self.sizes[1]).wrapping_sub(1),
+            self.coordinate(2, self.sizes[2]).wrapping_sub(1),
+        ]
     }
+    #[inline]
     pub fn index(self, position: [usize; 3]) -> Option<usize> {
-        if (0..3).any(|i| position[i] >= self.sizes[i]) {
+        let [size_x, size_y, size_z] = self.sizes;
+        if position[0] >= size_x || position[1] >= size_y || position[2] >= size_z {
             return None;
         }
-        Some(position[1] + (position[0] + position[2] * self.sizes[0]) * self.sizes[1])
+        Some(position[1] + (position[0] + position[2] * size_x) * size_y)
     }
+    #[inline]
     pub fn block(self, axis: Axis, index: usize) -> Option<i32> {
-        let axis = axis as usize;
-        (index < self.sizes[axis]).then(|| self.coordinate(axis, index))
+        let (size, minimum, step) = match axis {
+            Axis::X => (self.sizes[0], self.minimum[0], self.steps[0]),
+            Axis::Y => (self.sizes[1], self.minimum[1], self.steps[1]),
+            Axis::Z => (self.sizes[2], self.minimum[2], self.steps[2]),
+        };
+        (index < size).then(|| minimum.wrapping_add((index as i32).wrapping_mul(step)))
     }
     /// Find an exact lattice sample, retaining Java's wrapped subtraction and
     /// extent multiplication. Coordinates between samples are cache misses.
+    #[inline]
     pub fn index_of_block(self, position: [i32; 3]) -> Option<usize> {
-        let relative: [i32; 3] = std::array::from_fn(|i| position[i].wrapping_sub(self.minimum[i]));
-        for (axis, value) in relative.iter().enumerate() {
-            let extent = (self.sizes[axis] as i32).wrapping_mul(self.steps[axis]);
-            if *value < 0 || *value >= extent || *value % self.steps[axis] != 0 {
+        // `steps` are positive by construction (`new` rejects non-positive
+        // steps), so for an in-extent `value` the exact-lattice check
+        // `value % step == 0` is the quotient check below, and the quotient
+        // is the lattice index: one division per axis instead of two.
+        #[inline]
+        fn quotient(minimum: i32, step: i32, size: usize, position: i32) -> Option<usize> {
+            let value = position.wrapping_sub(minimum);
+            let extent = (size as i32).wrapping_mul(step);
+            if value < 0 || value >= extent {
                 return None;
             }
+            let quotient = value / step;
+            (quotient.wrapping_mul(step) == value).then_some(quotient as usize)
         }
-        self.index(std::array::from_fn(|i| {
-            (relative[i] / self.steps[i]) as usize
-        }))
+        let x = quotient(self.minimum[0], self.steps[0], self.sizes[0], position[0])?;
+        let y = quotient(self.minimum[1], self.steps[1], self.sizes[1], position[1])?;
+        let z = quotient(self.minimum[2], self.steps[2], self.sizes[2], position[2])?;
+        (x < self.sizes[0] && y < self.sizes[1] && z < self.sizes[2])
+            .then(|| y + (x + z * self.sizes[0]) * self.sizes[1])
     }
     #[inline]
     pub(crate) fn coordinate(self, axis: usize, index: usize) -> i32 {
