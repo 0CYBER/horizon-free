@@ -195,7 +195,6 @@ mod tests {
             loaders: Vec::new(),
             built_for: None,
             blocked: None,
-            built_for: None,
         }
     }
 
