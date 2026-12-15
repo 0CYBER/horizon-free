@@ -320,6 +320,47 @@ fn icons_are_a_texture_name_or_a_colour() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+/// A failure after the folder was made (here: the store cannot be saved into
+/// a read-only data folder) removes it again, instead of leaving an instance
+/// the listing picks up as real.
+#[cfg(unix)]
+#[test]
+fn a_failed_create_removes_the_folder_it_made() {
+    use std::os::unix::fs::PermissionsExt;
+    // Root ignores the read-only mode below, so the save would succeed and
+    // this case would test nothing (pattern as in data_location tests).
+    unsafe extern "C" {
+        fn geteuid() -> u32;
+    }
+    if unsafe { geteuid() } == 0 {
+        eprintln!(
+            "SKIP a_failed_create_removes_the_folder_it_made: root bypasses chmod;              run as an unprivileged user"
+        );
+        return;
+    }
+    let root = scratch("create-cleanup");
+    let (home, data) = (root.join("home"), root.join("data"));
+    player_home(&home);
+    fs::create_dir_all(&data).unwrap();
+    let writable = data.clone();
+    let result = create_checked_in(&home, &data, "Copy", None, None, |_| {
+        fs::set_permissions(&writable, fs::Permissions::from_mode(0o555))
+            .expect("data folder made read-only");
+        Ok(())
+    });
+    fs::set_permissions(&data, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.is_err(), "the store save fails: {result:?}");
+    assert!(
+        !home.join("instances/copy").exists(),
+        "the folder made for the failed instance is gone"
+    );
+    assert!(
+        !list_in(&home, &data).iter().any(|i| i.id == "copy"),
+        "and no instance is listed for it"
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn an_instance_keeps_its_own_version_until_it_follows_updates_again() {
     let root = scratch("version");

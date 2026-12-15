@@ -1361,16 +1361,28 @@ fn create_checked_in(
         let _ = fs::remove_dir_all(&dir);
         return Err(format!("Could not make {}: {e}", dir.display()));
     }
-    crate::run_leases::publish(&dir).map_err(crate::native_mods::cache_error)?;
-    store.save(data)?;
-    find_in(
-        &list_with_store(
-            game_home,
-            own_folders(game_home)?.unwrap_or_default(),
-            &store,
-        ),
-        &slug,
-    )
+    // Past the copy, a failure must not leave the new folder behind either:
+    // listing builds instances from the folders that exist, so a leftover
+    // would reappear as a real instance (named by its slug, with no pin).
+    // A meta that did get saved is forgotten by `forget_missing` on the next
+    // list once its folder is gone.
+    let finished = (|| {
+        crate::run_leases::publish(&dir).map_err(crate::native_mods::cache_error)?;
+        store.save(data)?;
+        find_in(
+            &list_with_store(
+                game_home,
+                own_folders(game_home)?.unwrap_or_default(),
+                &store,
+            ),
+            &slug,
+        )
+    })();
+    if let Err(e) = finished {
+        let _ = fs::remove_dir_all(&dir);
+        return Err(e);
+    }
+    finished
 }
 
 fn copy_home(from: &Path, to: &Path) -> std::io::Result<()> {
