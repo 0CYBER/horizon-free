@@ -113,6 +113,21 @@ fn read_optional_bundle(
         Ok(None)
     }
 }
+/// The biome JSON's `carvers` field as a slice of the original text, so
+/// decoding a biome's carvers need not build a value tree for the rest of
+/// the biome (its climate fields are already read separately). A missing
+/// or `null` field reads as `null`, exactly as indexing a parsed value
+/// and re-serialising it did.
+fn carvers_json(json: &str) -> Result<&str, GeneratorError> {
+    #[derive(serde::Deserialize)]
+    struct BiomeCarvers<'a> {
+        #[serde(borrow)]
+        carvers: Option<&'a serde_json::value::RawValue>,
+    }
+    Ok(serde_json::from_str::<BiomeCarvers<'_>>(json)?
+        .carvers
+        .map_or("null", |raw| raw.get()))
+}
 /// The tags of the bundle `name`, the data packs' tag files after the
 /// prepared ones. A tag naming what is not there fails on its own, as
 /// vanilla's TagLoader leaves it out. Without packs the prepared tags must
@@ -233,8 +248,15 @@ impl GeneratorData {
                 behaviours
             }
         })?;
+        // The loading threads only read the block tags, so they share this
+        // one map instead of each deep-cloning it.
+        let shared_block_tags = Arc::new(block_tags);
         let blocks = loading({
-            let (dir, tags, fluids) = (dir.join("blocks"), block_tags.clone(), fluid_tags.clone());
+            let (dir, tags, fluids) = (
+                dir.join("blocks"),
+                Arc::clone(&shared_block_tags),
+                fluid_tags.clone(),
+            );
             move || {
                 let askers = ground_askers_rx.recv().unwrap_or_default();
                 super::super::generator_blocks::BlockBehavior::load(
@@ -243,7 +265,7 @@ impl GeneratorData {
             }
         })?;
         let structures = loading({
-            let (dir, tags, ov) = (dir.to_owned(), block_tags.clone(), ov.clone());
+            let (dir, tags, ov) = (dir.to_owned(), Arc::clone(&shared_block_tags), ov.clone());
             move || -> Result<_, GeneratorError> {
                 let Ok(json) = fs::read_to_string(dir.join("blocks/structure-blocks.json")) else {
                     return Ok(None);
@@ -261,7 +283,7 @@ impl GeneratorData {
             }
         })?;
         let tag_set = |name: &str| -> Result<BTreeSet<&str>, GeneratorError> {
-            Ok(block_tags
+            Ok(shared_block_tags
                 .get(name)
                 .ok_or_else(|| resource(format!("missing block tag {name}")))?
                 .iter()
@@ -270,18 +292,30 @@ impl GeneratorData {
         };
         let motion = tag_set("minecraft:blocks_motion_in_heightmap")?;
         let no_leaves = tag_set("minecraft:blocks_motion_in_heightmap_no_leaves")?;
-        let states = (0..registry.len())
-            .map(|i| {
-                let state = registry.state(BlockStateId(i as u32)).unwrap();
-                GenBlockState {
-                    air: flags[i].0,
-                    air_block: state.name == "minecraft:air",
-                    fluid: flags[i].1,
-                    motion: motion.contains(state.name.as_str()),
-                    no_leaves: no_leaves.contains(state.name.as_str()),
-                }
-            })
-            .collect::<Vec<_>>();
+        // A block's states are consecutive entries sharing one name, and
+        // the three name answers below are pure functions of that name, so
+        // look each name up once rather than once per state (correct for
+        // any state order: a changed name always recomputes).
+        let mut states = Vec::with_capacity(registry.len());
+        let mut cached_name: Option<&str> = None;
+        let (mut cached_air, mut cached_motion, mut cached_no_leaves) = (false, false, false);
+        for i in 0..registry.len() {
+            let state = registry.state(BlockStateId(i as u32)).unwrap();
+            let name = state.name.as_str();
+            if cached_name != Some(name) {
+                cached_name = Some(name);
+                cached_air = name == "minecraft:air";
+                cached_motion = motion.contains(name);
+                cached_no_leaves = no_leaves.contains(name);
+            }
+            states.push(GenBlockState {
+                air: flags[i].0,
+                air_block: cached_air,
+                fluid: flags[i].1,
+                motion: cached_motion,
+                no_leaves: cached_no_leaves,
+            });
+        }
         let integers = super::super::block_feature::integer_properties(registry);
         let biomes = read_bundle(dir, ov, "biomes")?;
         let biome_tags = build_tags(
@@ -327,18 +361,16 @@ impl GeneratorData {
         let mut biome_json = Vec::new();
         let mut temperatures = Vec::new();
         let mut biome_carvers = Vec::new();
-        for (name, json) in &biomes {
+        for (name, json) in biomes {
             biome_ids.insert(name.clone(), BiomeId(biome_names.len() as u32));
             biome_names.push(Arc::<str>::from(name.as_str()));
-            temperatures.push(BiomeTemperatureSettings::from_json(json)?);
-            let value: Value = serde_json::from_str(json)?;
-            let (set, dropped) =
-                carvers.decode_set_leaving_out(&value["carvers"].to_string(), &left_out)?;
+            temperatures.push(BiomeTemperatureSettings::from_json(&json)?);
+            let (set, dropped) = carvers.decode_set_leaving_out(carvers_json(&json)?, &left_out)?;
             warnings.extend(dropped.into_iter().map(|id| {
                 format!("biome {name}: carver {id} was left out of the mods' content, dropped")
             }));
             biome_carvers.push(set);
-            biome_json.push(json.clone());
+            biome_json.push(json);
         }
         let carving_blocks = CarvingBlocks::from_registry(
             registry,
@@ -404,7 +436,10 @@ impl GeneratorData {
             accepted_registries: OnceLock::new(),
             decoded_structures: OnceLock::new(),
             carving_blocks,
-            block_tags,
+            // Both loading threads have been joined by here, so the shared
+            // map is unwrapped for free; a detached blocks thread (no
+            // feature bundles) still holding it falls back to a clone.
+            block_tags: Arc::try_unwrap(shared_block_tags).unwrap_or_else(|arc| (*arc).clone()),
             biome_tags,
             feature_resources,
             ring_cache: Mutex::new(Vec::new()),
