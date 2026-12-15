@@ -37,10 +37,10 @@ pub(super) fn extend(source: &mut Source, krate: &str, tree: &mut Tree) {
             };
             let mut paths = Vec::new();
             for item in &items {
-                // A `use` under a `cfg` is left out: it may name a module the build does not have,
-                // whose mirror would not compile. None of the game's modules has one that does.
+                // A `cfg`-gated `use` is followed like any other: a module it reaches gets a mirror
+                // carrying the module's own `cfg` guard, and a module the source does not have
+                // resolves to nothing instead of adding a mirror.
                 if let Item::Use(item) = item
-                    && !item.attrs.iter().any(|attr| attr.path().is_ident("cfg"))
                     && item.leading_colon.is_none()
                 {
                     let mut found = Vec::new();
@@ -375,7 +375,8 @@ type Scope = BTreeMap<String, Option<Vec<String>>>;
 /// from the copy's module, with whether it is a glob `use`. A name a `use` of the block or of an
 /// enclosing block binds (`use super::minecarts as carts;`) is followed to what it binds; an
 /// inline module sees only its own. A path that stays inside the inline modules is left out, and
-/// so is an item under a `cfg` attribute: it may name a module the build does not have. An
+/// so is an item under a `cfg` attribute other than a `use`, whose module mirror carries the
+/// same `cfg` guard (it may name a module the build does not have; that resolves to nothing). An
 /// absolute path (`::std::…`) and a macro variable's (`$x::…`) are not the crate's; `$crate::…` is
 /// `crate::…`.
 fn scan(tokens: TokenStream, depth: usize, outer: &Scope, out: &mut Vec<(Vec<String>, bool)>) {
@@ -384,22 +385,18 @@ fn scan(tokens: TokenStream, depth: usize, outer: &Scope, out: &mut Vec<(Vec<Str
     let mut scope = outer.clone();
     let mut index = 0;
     while index < trees.len() {
-        if let Some(end) = gated(&trees, index) {
+        if let Some(start) = gated_use(&trees, index) {
+            let end = statement_end(&trees, start);
+            if let Some(item) = use_statement(&trees[start..end]) {
+                record_use(&item, depth, &mut scope, out);
+            }
+            index = end;
+        } else if let Some(end) = gated(&trees, index) {
             index = end;
         } else if starts_use(&trees, index) {
             let end = statement_end(&trees, index);
             if let Some(item) = use_statement(&trees[index..end]) {
-                let mut found = Vec::new();
-                leaves(&item.tree, &mut Vec::new(), &mut found);
-                for leaf in found {
-                    let path = local(&scope, &leaf.path, depth);
-                    if let Some(name) = &leaf.name {
-                        scope.insert(name.clone(), path.clone());
-                    }
-                    if let Some(path) = path {
-                        out.push((path, leaf.name.is_none()));
-                    }
-                }
+                record_use(&item, depth, &mut scope, out);
             }
             index = end;
         } else {
@@ -452,6 +449,26 @@ fn scan(tokens: TokenStream, depth: usize, outer: &Scope, out: &mut Vec<(Vec<Str
                 index = next;
             }
             _ => index += 1,
+        }
+    }
+}
+
+/// The `use`'s paths and bindings, as the copy's module reads them.
+fn record_use(
+    item: &syn::ItemUse,
+    depth: usize,
+    scope: &mut Scope,
+    out: &mut Vec<(Vec<String>, bool)>,
+) {
+    let mut found = Vec::new();
+    leaves(&item.tree, &mut Vec::new(), &mut found);
+    for leaf in found {
+        let path = local(scope, &leaf.path, depth);
+        if let Some(name) = &leaf.name {
+            scope.insert(name.clone(), path.clone());
+        }
+        if let Some(path) = path {
+            out.push((path, leaf.name.is_none()));
         }
     }
 }
@@ -519,6 +536,21 @@ fn gated(trees: &[TokenTree], at: usize) -> Option<usize> {
         }
     }
     Some(end)
+}
+
+/// Where the `use` keyword is when the `cfg`-gated item at `at` is a `use` statement: a
+/// cfg-gated import is followed under its own `cfg` instead of being left out.
+fn gated_use(trees: &[TokenTree], at: usize) -> Option<usize> {
+    gated(trees, at)?;
+    let attribute = |at: usize| {
+        punct(trees, at, '#')
+            && matches!(trees.get(at + 1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
+    };
+    let mut start = at;
+    while attribute(start) {
+        start += 2;
+    }
+    starts_use(trees, start).then_some(start)
 }
 
 /// `path`, written `depth` inline modules below the copy's module with the names `scope` binds,
@@ -599,12 +631,16 @@ mod tests {
     const HELPER: &str = "pub mod helper { pub fn lane() -> u32 { super::super::lanes::LANE } }";
 
     /// A support module of `game`: a glob that makes `subtitles` a mirror, which must keep the
-    /// rest of `game`'s grouped import of it; an import a disabled `cfg` leaves out, of a module the
-    /// build does not have; a glob of `friends`, which two files declare under opposite `cfg`s;
-    /// and an import of `item_refs`, one file and the fragment it `include!`s.
+    /// rest of `game`'s grouped import of it; `cfg`-gated imports of a module the build has and of
+    /// a module it does not have; a glob of `friends`, which two files declare under opposite
+    /// `cfg`s; and an import of `item_refs`, one file and the fragment it `include!`s.
     const SUPPORT: &str = "pub(crate) mod support {
         #[cfg(any())]
         use crate::game::refs::ray_tests::*;
+        #[cfg(feature = \"extra\")]
+        use crate::game::gated::*;
+        #[cfg(any())]
+        use crate::game::missing::*;
         use super::subtitles::*;
         use crate::game::friends::*;
         pub fn caption() -> super::Subtitles {
@@ -699,6 +735,10 @@ mod tests {
                         #[cfg(test)]
                         pub mod ray_tests {{ use super::*; pub fn entity() {{}} }}
                     }}
+                    pub mod gated {{
+                        #[cfg(feature = \"extra\")]
+                        pub(crate) use super::lanes::LANE as GATED_LANE;
+                    }}
                 }}"
             ),
         )
@@ -755,7 +795,9 @@ mod tests {
         let file: syn::File = syn::parse2(mirrored(dir.path())).unwrap();
         let mut found = BTreeSet::new();
         modules(&file.items, "crate", &mut found);
-        // `quiet` and `refs::ray_tests` are reached only by `use`s a disabled `cfg` leaves out.
+        // `missing` does not exist, so the `use` naming it adds no mirror. `quiet`, `gated`, `refs`
+        // and `refs::ray_tests` are reached through `cfg`-gated `use`s; each mirror carries its
+        // module's own `cfg`, so the build leaves out the ones whose `cfg` is off.
         let expected = [
             "game",
             "game::api_values",
@@ -763,10 +805,14 @@ mod tests {
             "game::execution_role",
             "game::facade",
             "game::friends",
+            "game::gated",
             "game::item_refs",
             "game::lanes",
             "game::minecarts",
+            "game::quiet",
             "game::rails",
+            "game::refs",
+            "game::refs::ray_tests",
             "game::riding",
             "game::riding::helper",
             "game::subtitles",
@@ -785,6 +831,29 @@ mod tests {
                 _ => None,
             })
             .unwrap();
+        // A mirror reached through a `cfg`-gated `use` keeps its own `cfg` guard: `ray_tests` is
+        // left out with `#[cfg(test)]` in a non-test build.
+        let ray_tests = game
+            .1
+            .iter()
+            .find_map(|item| match item {
+                Item::Mod(module) if module.ident == "refs" => Some(module),
+                _ => None,
+            })
+            .and_then(|refs| match &refs.content {
+                Some((_, items)) => items.iter().find_map(|item| match item {
+                    Item::Mod(module) if module.ident == "ray_tests" => Some(module),
+                    _ => None,
+                }),
+                None => None,
+            })
+            .unwrap();
+        assert!(
+            ray_tests
+                .to_token_stream()
+                .to_string()
+                .starts_with("# [cfg (test)]")
+        );
         let mut imported = Vec::new();
         for item in &game.1 {
             if let Item::Use(item) = item {
@@ -997,6 +1066,9 @@ mod tests {
             [
                 expect("super::minecarts", false),
                 expect("super::rails", true),
+                // A `cfg`-gated `use` is followed under its own `cfg`; a `cfg`-gated
+                // block's paths are still left out.
+                expect("super::gone", true),
                 expect("super::minecarts::CartKind::Rideable", false),
                 expect("super::depots", false),
                 expect("super::depots::DEPTH", false),
