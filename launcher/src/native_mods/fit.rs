@@ -742,21 +742,21 @@ pub fn back_up_and_update(worlds: usize) -> &'static str {
     }
 }
 
-/// [`back_up_and_update`] on the Build panel, where nothing is being updated.
-pub fn back_up_and_build(worlds: usize, mods: usize, unbuilt: usize) -> &'static str {
-    match (worlds, unbuilt) {
-        (1, 0) => tr("Back up this world and build without what doesn't fit"),
-        (_, 0) => tr("Back up these worlds and build without what doesn't fit"),
-        (1, n) if n == mods => tr("Back up this world and build without what didn't build"),
-        (_, n) if n == mods => tr("Back up these worlds and build without what didn't build"),
-        (1, _) => tr("Back up this world and build without those mods"),
-        (_, _) => tr("Back up these worlds and build without those mods"),
+/// [`back_up_and_update`] on the Build panel, where nothing is being updated:
+/// the backup, then the build - or the launch, when Build and play stopped
+/// here and its intent is still pending (#24312).
+pub fn back_up_and_build(worlds: usize, play: bool) -> &'static str {
+    match (worlds, play) {
+        (1, false) => tr("Back up this world & build without them"),
+        (_, false) => tr("Back up these worlds & build without them"),
+        (1, true) => tr("Back up this world & play without them"),
+        (_, true) => tr("Back up these worlds & play without them"),
     }
 }
 
 /// The choice on the Build panel that builds nothing.
 pub fn dont_build() -> &'static str {
-    tr("Don't build; keep the game as it is")
+    tr("Don't build")
 }
 
 /// The chip's headline for a mod whose compile failed.

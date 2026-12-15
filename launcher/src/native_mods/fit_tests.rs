@@ -513,20 +513,20 @@ fn a_world_stop_keeps_the_instance_update_directions_without_forecasting_the_bui
 #[test]
 fn the_worlds_buttons_and_the_stopped_mod_say_what_is_so() {
     assert_eq!(
-        back_up_and_build(1, 1, 0),
-        "Back up this world and build without what doesn't fit"
+        back_up_and_build(1, false),
+        "Back up this world & build without them"
     );
     assert_eq!(
-        back_up_and_build(3, 1, 0),
-        "Back up these worlds and build without what doesn't fit"
+        back_up_and_build(3, false),
+        "Back up these worlds & build without them"
     );
     assert_eq!(
-        back_up_and_build(1, 2, 2),
-        "Back up this world and build without what didn't build"
+        back_up_and_build(1, true),
+        "Back up this world & play without them"
     );
     assert_eq!(
-        back_up_and_build(2, 2, 1),
-        "Back up these worlds and build without those mods"
+        back_up_and_build(2, true),
+        "Back up these worlds & play without them"
     );
     assert_eq!(back_up_and_update(1), "Back up this world and update");
     assert_eq!(back_up_and_update(2), "Back up these worlds and update");
