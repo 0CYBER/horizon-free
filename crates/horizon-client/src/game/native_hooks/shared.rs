@@ -4273,6 +4273,10 @@ mod tests {
                 ),
                 (5, 10, 1, false)
             );
+            assert_eq!(
+                sharpness.description,
+                mod_api::Text::translate("enchantment.minecraft.sharpness", Vec::new())
+            );
             let binding = all
                 .iter()
                 .find(|e| e.id == "minecraft:binding_curse")
@@ -4306,12 +4310,17 @@ mod tests {
     #[test]
     #[ignore = "daily"]
     fn a_servers_synced_enchantment_reaches_the_registry_reads() {
-        use crate::game::{execution_role::ExecutionRole, game_tests::tests::server_game};
+        super::super::native_entity_refs::tests::with_game(assert_synced_enchantment_reads);
+    }
+
+    fn assert_synced_enchantment_reads(game: &mut super::Game<'_>) {
+        use crate::game::execution_role::ExecutionRole;
         use horizon_protocol::connection::Pipe;
+        use horizon_protocol::packets::configuration::{
+            RegistryData, RegistryEntry, RegistryTags, TagEntry, UpdateTags,
+        };
         use std::sync::Arc;
 
-        let mut resources = None;
-        let mut game = server_game(&mut resources);
         game.options.execution_role = ExecutionRole::Client;
         let (client, _server) = Pipe::pair();
         game.connect_local(client, "EnchantReadTest").unwrap();
@@ -4343,7 +4352,45 @@ mod tests {
             (drill.max_level, drill.weight, drill.anvil_cost, drill.curse),
             (3, 3, 4, false)
         );
+        assert_eq!(drill.description, mod_api::Text::literal("Drill"));
+        let sharpness = all.iter().find(|e| e.id == "minecraft:sharpness").unwrap();
+        assert_eq!(
+            sharpness.description,
+            mod_api::Text::translate("enchantment.minecraft.sharpness", Vec::new())
+        );
         assert_eq!(game.enchantment_min_cost("fixture:drill", 2), Some(18));
+        let pickaxe = mod_api::__private::item_key("minecraft:diamond_pickaxe").unwrap();
+        assert!(game.enchantment_supports("fixture:drill", pickaxe));
+
+        // The local table doesn't know the server's curse tag. Both its initial
+        // membership and a later replacement use the server's registry order.
+        Arc::make_mut(&mut game.remote.as_mut().unwrap().registries).add(RegistryData {
+            registry: "minecraft:enchantment".into(),
+            entries: vec![
+                RegistryEntry {
+                    id: "minecraft:sharpness".into(),
+                    data: None,
+                },
+                RegistryEntry {
+                    id: "fixture:drill".into(),
+                    data: None,
+                },
+            ],
+        });
+        for (ids, expected) in [(vec![1], true), (vec![], false)] {
+            Arc::make_mut(&mut game.remote.as_mut().unwrap().registries).add_tags(&UpdateTags {
+                registries: vec![RegistryTags {
+                    registry: "minecraft:enchantment".into(),
+                    tags: vec![TagEntry {
+                        name: "minecraft:curse".into(),
+                        ids,
+                    }],
+                }],
+            });
+            let updated = game.enchantments();
+            let drill = updated.iter().find(|e| e.id == "fixture:drill").unwrap();
+            assert_eq!(drill.curse, expected);
+        }
     }
     #[test]
     #[ignore = "daily"]
