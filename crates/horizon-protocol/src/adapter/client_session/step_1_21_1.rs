@@ -410,10 +410,24 @@ pub(super) fn serverbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
             out.push(on_ground & 1);
             Ok(Some(out))
         }
+        sb::CONTAINER_CLOSE => container_close(payload).map(Some),
         sb::PLAYER_INPUT => player_input(payload).map(Some),
         sb::USE_ITEM_ON => use_item_on(payload).map(Some),
         _ => Ok(None),
     }
+}
+
+/// A 1.21.1 client's container_close window id is a byte where 1.21.2 has a VarInt (the
+/// mirror of the clientbound conversion in this module's header list).
+fn container_close(payload: &[u8]) -> Result<Vec<u8>> {
+    let mut r = Reader::new(payload);
+    let window = r.u8()?;
+    if r.remaining() != 0 {
+        return Err(Error::new("1.21.1 container_close with trailing bytes"));
+    }
+    let mut w = Writer::new();
+    w.varint(i32::from(window));
+    Ok(w.data)
 }
 
 /// A 1.21.1 client's use_item_on ends its block hit with `inside` and goes straight to the sequence; 1.21.2 added
@@ -764,6 +778,28 @@ mod tests {
         w.varint(4);
         w.i16(2);
         round_trip(packet_ids::play::clientbound::CONTAINER_SET_SLOT, &w.data);
+    }
+
+    /// A 1.21.1 client's container_close window id is a byte; 200 widens to its VarInt.
+    #[test]
+    fn a_1_21_1_container_close_window_id_widens_to_a_varint() {
+        assert_eq!(
+            serverbound(
+                State::Play,
+                packet_ids::play::serverbound::CONTAINER_CLOSE,
+                &[200]
+            )
+            .unwrap(),
+            Some(vec![0xc8, 0x01])
+        );
+        assert!(
+            serverbound(
+                State::Play,
+                packet_ids::play::serverbound::CONTAINER_CLOSE,
+                &[1, 2]
+            )
+            .is_err()
+        );
     }
 
     #[test]
