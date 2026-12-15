@@ -623,15 +623,29 @@ fn refresh_ms(ep: &Endpoints, client_id: &str, refresh: &str) -> Result<MsTokens
 
 /// The XSTS `XErr` codes, as the official launcher explains them.
 fn xsts_error(code: u64) -> String {
+    let code_str = code.to_string();
+    let args = [("code", code_str.as_str())];
     match code {
-        2148916233 => "This Microsoft account has no Xbox profile yet. Sign in once at xbox.com to create one, then try again.".into(),
-        2148916235 => "Xbox Live is not available in your country or region.".into(),
-        2148916236 | 2148916237 => "This account needs adult verification on xbox.com before it can play.".into(),
-        2148916238 => crate::i18n::trf(
-            "This is a child account (error {code}): an adult needs to add this account to a Microsoft family in Microsoft family settings.",
-            &[("code", &code.to_string())],
+        2148916233 => crate::i18n::trf(
+            "This Microsoft account has no Xbox profile yet (error {code}). Sign in once at xbox.com to create one, then try again.",
+            &args,
         ),
-        other => format!("Xbox Live refused the sign-in (error {other})."),
+        2148916235 => crate::i18n::trf(
+            "Xbox Live is not available in your country or region (error {code}).",
+            &args,
+        ),
+        2148916236 | 2148916237 => crate::i18n::trf(
+            "This account needs adult verification on xbox.com before it can play (error {code}).",
+            &args,
+        ),
+        2148916238 => crate::i18n::trf(
+            "This is a child account (error {code}): an adult needs to add this account to a Microsoft family in Microsoft family settings ({url}).",
+            &[
+                ("code", code_str.as_str()),
+                ("url", horizon_addresses::MICROSOFT_FAMILY),
+            ],
+        ),
+        _ => crate::i18n::trf("Xbox Live refused the sign-in (error {code}).", &args),
     }
 }
 
@@ -674,6 +688,7 @@ fn minecraft_login(
         "Xbox Live",
     )?;
     if let Some(code) = xsts.get("XErr").and_then(Value::as_u64) {
+        log_line(format_args!("Horizon: XSTS refused sign-in: XErr={code}"));
         return Err(xsts_error(code));
     }
     let claims = xsts.pointer("/DisplayClaims/xui/0");

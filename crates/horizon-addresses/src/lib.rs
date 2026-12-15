@@ -35,6 +35,9 @@ pub const LAUNCHER_DOWNLOAD: &str = "https://playhorizon.dev/download";
 pub const MINECRAFT_WEBSITE: &str = "https://minecraft.net";
 pub const MINECRAFT_ISSUES: &str = "https://bugs.mojang.com";
 
+/// Microsoft's family settings page, linked when Xbox Live refuses a sign-in as a child account.
+pub const MICROSOFT_FAMILY: &str = "https://account.microsoft.com/family";
+
 /// The GitHub repository whose main branch is trusted for prebuilt native-mod base commits.
 pub const HORIZON_GITHUB_REPO: &str = "horizon-rust/horizon";
 

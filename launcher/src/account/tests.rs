@@ -790,15 +790,28 @@ fn refusals_have_messages() {
         access: "ms-access-1".into(),
         refresh: "r".into(),
     };
-    let (_, ep) = mock(|m| m.xerr = Some(2148916233));
-    assert!(finish_sign_in(&ep, tokens())
-        .unwrap_err()
-        .contains("no Xbox profile"));
-    let (_, ep) = mock(|m| m.xerr = Some(2148916238));
-    let refused = finish_sign_in(&ep, tokens()).unwrap_err();
-    assert!(refused.contains("child account"), "{refused}");
-    assert!(refused.contains("2148916238"), "{refused}");
-    assert!(refused.contains("Microsoft family settings"), "{refused}");
+    for (code, expected) in [
+        (2148916233, "no Xbox profile"),
+        (2148916235, "not available in your country or region"),
+        (2148916236, "adult verification"),
+        (2148916237, "adult verification"),
+        (2148916238, "child account"),
+        (9999999, "Xbox Live refused the sign-in"),
+    ] {
+        let (_, ep) = mock(|m| m.xerr = Some(code));
+        let refused = finish_sign_in(&ep, tokens()).unwrap_err();
+        assert!(refused.contains(expected), "{code}: {refused}");
+        assert!(
+            refused.contains(&code.to_string()),
+            "{code} missing from {refused}"
+        );
+        if code == 2148916238 {
+            assert!(
+                refused.contains("https://account.microsoft.com/family"),
+                "{refused}"
+            );
+        }
+    }
     let (_, ep) = mock(|m| m.owns_game = false);
     assert_eq!(finish_sign_in(&ep, tokens()).unwrap_err(), DOES_NOT_OWN);
     let (_, ep) = mock(|m| m.no_profile = true);
