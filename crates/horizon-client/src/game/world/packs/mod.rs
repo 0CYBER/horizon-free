@@ -558,6 +558,11 @@ impl Game<'_> {
         self.mods.root_feature_flags = root_feature_flags;
         self.falling_vertices.get_mut().clear();
         self.pack = pack;
+        if let Some(remote) = &mut self.remote
+            && let Some(env) = &mut remote.level_environment
+        {
+            env.reload_packs(&remote.level, self.pack.environment_of(&remote.level));
+        }
         self.settings.packs_override_leaves = Some(self.pack.packs_override_leaves);
         let skip = self
             .settings

@@ -102,13 +102,13 @@ impl Game<'_> {
         world: &World,
         dimension: Dim,
     ) -> (&horizon_client::environment::Environment, (f32, f32), i64) {
-        // A client of a server has the environment its server's type made for a mod's level.
+        // A client of a server has the environment its server's type made for this level.
         let environment = match self
             .remote
             .as_ref()
             .and_then(|r| r.level_environment.as_ref())
         {
-            Some(own) => own,
+            Some(own) => &own.base,
             None => match dimension {
                 Dim::Overworld => self.res.environment(),
                 Dim::Extra(_) => horizon_client::environment::Environment::for_level(

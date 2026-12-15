@@ -559,6 +559,7 @@ impl Scene {
                 texture: &c.texture,
                 uv: c.uv,
                 camera: DVec3::from_array(c.camera),
+                height: f.sky.cloud_height,
                 time: c.time,
                 partial_tick: c.partial_tick,
                 range: c.range,

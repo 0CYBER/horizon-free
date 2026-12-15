@@ -1,6 +1,6 @@
 //! Cloud visibility and flat/fancy cell geometry (`CloudRenderer`).
 /// `EnvironmentAttributes.CLOUD_HEIGHT`'s default, and the overworld's `visual/cloud_height`.
-pub const CLOUD_HEIGHT: f64 = 192.33;
+pub const CLOUD_HEIGHT: f32 = 192.33;
 
 /// Whether the cloud color has any packed alpha (vanilla gates the clouds on it).
 pub fn has_color(alpha: f32) -> bool {
@@ -145,6 +145,8 @@ pub struct Input<'a> {
     pub texture: &'a (u32, u32, Vec<bool>),
     pub uv: [f32; 2],
     pub camera: glam::DVec3,
+    /// Camera-sampled `visual/cloud_height` (`EnvironmentAttributes.CLOUD_HEIGHT`).
+    pub height: f32,
     pub time: i64,
     pub partial_tick: f64,
     pub range: i32,
@@ -193,6 +195,15 @@ pub fn drift(time: i64, partial_tick: f64, width: u32) -> f64 {
 }
 
 impl Input<'_> {
+    /// The vertical offset and exterior face tests for the cloud parity probe.
+    #[cfg(feature = "test-support")]
+    pub fn layer_state(&self) -> (f32, bool, bool) {
+        let (key, uniform) = self.state();
+        (uniform.offset[1], key.top, key.bottom)
+    }
+
+    /// `CloudRenderer.prepare`: offset the sampled layer by the camera's double-precision
+    /// position before narrowing it to a float for both the mesh and the shader.
     fn state(&self) -> (MeshKey, Uniform) {
         let (w, h, _) = self.texture;
         let offset = drift(self.time, self.partial_tick, *w);
@@ -203,7 +214,7 @@ impl Input<'_> {
         z -= (z / th).floor() * th;
         let cell_x = (x / 12.0).floor() as i64 / SNAP_CELLS * SNAP_CELLS;
         let cell_z = (z / 12.0).floor() as i64 / SNAP_CELLS * SNAP_CELLS;
-        let bottom = (CLOUD_HEIGHT - self.camera.y) as f32;
+        let bottom = (f64::from(self.height) - self.camera.y) as f32;
         // In fast mode every filled cell emits the same flat double-sided quad regardless of
         // camera height, so vertical movement through the cloud layer needs no mesh rebuild.
         let (top, bottom_face, sub_x, sub_z) = if self.fast {
@@ -819,6 +830,7 @@ mod tests {
             texture: &texture,
             uv: [0.5; 2],
             camera: glam::DVec3::new(1.0, 100.0, 1.0),
+            height: CLOUD_HEIGHT,
             time: 0,
             partial_tick: 0.0,
             range: 2,
@@ -839,7 +851,10 @@ mod tests {
             assert!(!rebuilt);
             assert_eq!(mesh.vertices.as_ptr(), pointer);
             assert_eq!(bytemuck::cast_slice::<_, u8>(&mesh.vertices), vertices);
-            assert_eq!(uniform.offset[1], (192.33 - input.camera.y) as f32);
+            assert_eq!(
+                uniform.offset[1],
+                (f64::from(192.33_f32) - input.camera.y) as f32
+            );
             assert_eq!(
                 uniform.colors[1],
                 [0.8 * 0.7, 0.7 * 0.7, 0.6 * 0.7, 0.5].map(|v| (v * 255.0) as u8 as f32 / 255.0)
@@ -854,7 +869,7 @@ mod tests {
         for (x, y, z, range, fast) in [
             (far_cell, 101.0, 1.0, 2, false),
             (far_cell, 101.0, -5.0, 2, false),
-            (far_cell, 192.33, -5.0, 2, false),
+            (far_cell, f64::from(CLOUD_HEIGHT), -5.0, 2, false),
             (far_cell, 196.34, -5.0, 2, false),
             (far_cell, 196.34, -5.0, 3, false),
             (far_cell, 196.34, -5.0, 3, true),
@@ -903,6 +918,7 @@ mod tests {
                         texture,
                         uv: [0.5; 2],
                         camera: glam::DVec3::new(30.0, y, -17.0),
+                        height: CLOUD_HEIGHT,
                         time: 0,
                         partial_tick: 0.0,
                         range: 64,
@@ -936,6 +952,7 @@ mod tests {
             texture: &texture,
             uv: [0.5; 2],
             camera: glam::DVec3::new(1.0, 100.0, 1.0),
+            height: CLOUD_HEIGHT,
             time: 0,
             partial_tick: 0.0,
             range: 2,
@@ -977,6 +994,7 @@ mod tests {
             texture: &texture,
             uv: [0.5; 2],
             camera: glam::DVec3::new(1.0, 101.0, 1.0),
+            height: CLOUD_HEIGHT,
             time: 0,
             partial_tick: 0.0,
             range: 2,
@@ -1172,6 +1190,7 @@ mod tests {
                             texture,
                             uv: [0.25, 0.75],
                             camera: glam::DVec3::new(x, y, z),
+                            height: CLOUD_HEIGHT,
                             time: 1234,
                             partial_tick: 0.4,
                             range: 4,
@@ -1200,6 +1219,7 @@ mod tests {
             texture: &texture,
             uv: [0.5; 2],
             camera: glam::DVec3::new(1.0, 100.0, 1.0),
+            height: CLOUD_HEIGHT,
             time: 0,
             partial_tick: 0.0,
             range: 32,
@@ -1210,10 +1230,13 @@ mod tests {
         assert!(mesh.prepare(&input).0);
         let big_cap = mesh.vertices.capacity();
         assert!(big_cap > 4096);
-        // Crossing into and above the cloud layer in fast mode emits identical quads.
-        for y in [192.33, 194.0, 196.33, 250.0] {
+        // The flat plane also moves with the sampled layer without changing its quads.
+        input.height = -12.25;
+        for y in [-13.0, -12.25, -10.0, -8.25, 250.0] {
             input.camera.y = y;
-            assert!(!mesh.prepare(&input).0, "fast clouds rebuilt at y={y}");
+            let (rebuilt, uniform) = mesh.prepare(&input);
+            assert!(!rebuilt, "fast clouds rebuilt at y={y}");
+            assert_eq!(uniform.offset[1], (-12.25 - y) as f32);
         }
         // Shrinking cloud range releases excess vertex buffer capacity.
         input.range = 2;
@@ -1232,6 +1255,7 @@ mod tests {
             texture: &texture,
             uv: [0.5; 2],
             camera: glam::DVec3::new(17.5, 100.0, -42.25),
+            height: CLOUD_HEIGHT,
             time: 100,
             partial_tick: 0.25,
             range: 8,
@@ -1266,5 +1290,38 @@ mod tests {
         }
         assert_eq!(total_indices as usize, quads * 6);
         assert!(seen.into_iter().all(|s| s));
+    }
+
+    #[test]
+    fn cloud_layer_follows_input_height() {
+        let texture = (8, 8, (0..64).map(|i| i % 3 != 0).collect());
+        let mut input = Input {
+            texture: &texture,
+            uv: [0.5; 2],
+            camera: glam::DVec3::new(1.0, 100.0, 1.0),
+            height: 120.0,
+            time: 0,
+            partial_tick: 0.0,
+            range: 2,
+            fast: false,
+            color: [1.0; 4],
+        };
+        let mut mesh = Mesh::default();
+        let (rebuilt, uniform) = mesh.prepare(&input);
+        assert!(rebuilt);
+        assert_eq!(uniform.offset[1], 20.0);
+        // A pack can move the layer through a stationary camera. Rebuild only as the
+        // visible faces change, but update the draw offset even on a cache hit.
+        for (height, offset, rebuild) in [
+            (100.0, 0.0, true),
+            (96.0, -4.0, false),
+            (95.5, -4.5, true),
+            (80.0, -20.0, false),
+        ] {
+            input.height = height;
+            let (rebuilt, uniform) = mesh.prepare(&input);
+            assert_eq!(rebuilt, rebuild);
+            assert_eq!(uniform.offset[1], offset);
+        }
     }
 }

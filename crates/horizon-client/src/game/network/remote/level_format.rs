@@ -17,9 +17,45 @@ pub(in crate::game) struct LevelFormat {
     /// Its facts (what it does to fluids, mobs, beds and time); `None` when the server sent no
     /// type the game takes.
     pub(in crate::game) facts: Option<Arc<DimensionFacts>>,
-    /// The sky, fog and cloud attributes of a level of a mod or a pack; `None` for a built-in
-    /// level, or when the type is refused.
+    /// The joined level's sky, fog and cloud attributes, before client resource packs.
+    /// Terrain-only views and travel shape checks don't need an attribute stack.
     pub(in crate::game) environment: Option<Environment>,
+    /// Keep the synced type for reapplying client packs without another registry decode.
+    pub(super) type_data: Option<serde_json::Value>,
+}
+
+pub(in crate::game) struct LevelEnvironment {
+    pub(in crate::game) base: Environment,
+    packed: Option<Environment>,
+    type_data: serde_json::Value,
+}
+
+impl LevelEnvironment {
+    /// Apply client resource packs over the joined level's synced type for rendering only.
+    pub(super) fn new(
+        base: Environment,
+        type_data: serde_json::Value,
+        level: &str,
+        packed: Option<&Environment>,
+    ) -> Self {
+        let mut env = Self {
+            base,
+            packed: None,
+            type_data,
+        };
+        env.reload_packs(level, packed);
+        env
+    }
+
+    pub(in crate::game) fn reload_packs(&mut self, level: &str, packed: Option<&Environment>) {
+        self.packed = packed.and_then(|pack| {
+            Environment::with_level_type(&self.base, &self.type_data, Some(level), Some(pack))
+        });
+    }
+
+    pub(in crate::game) fn view(&self) -> &Environment {
+        self.packed.as_ref().unwrap_or(&self.base)
+    }
 }
 
 impl crate::game::Game<'_> {
@@ -52,86 +88,111 @@ impl crate::game::Game<'_> {
 }
 
 impl Remote {
-    /// The format and facts of the level `spawn` names, from the server's dimension type; `base`
-    /// is the game's own environment. The facts are cached by level and named type.
+    /// The format and facts of the level `spawn` names, from the server's dimension type.
+    /// The facts are cached by level and named type.
     pub(in crate::game) fn level_format(
         &mut self,
         spawn: &play::SpawnInfo,
         base: &Environment,
     ) -> LevelFormat {
-        let dimension = self.registries.dimension(spawn.dimension_type);
-        // The server's dimension type gives the level's shape, and its
-        // chunks the shape's column.
-        let shape = LevelShape::new(
-            dimension.min_y,
-            dimension.height,
-            dimension.logical_height,
-            dimension.has_skylight,
-            dimension.has_ceiling,
+        level_format_from(
+            &self.registries,
+            &self.chunk_format,
+            &mut self.facts_cache,
+            spawn,
+            Some(base),
         )
-        .unwrap_or_else(|_| Dim::from_id(&dimension.name).shape());
-        let chunk_format = Arc::new(
-            self.chunk_format
-                .with_dimension(&dimension)
-                .in_column(shape.column()),
-        );
-        // The server's dimension type gives the level's facts (what it does to fluids, mobs,
-        // beds and time), not only its shape: a level of a mod the server runs is no
-        // longer taken for the Overworld.
-        let mut facts = None;
-        let mut environment = None;
-        if let Some((name, json)) = self.registries.dimension_json(spawn.dimension_type) {
-            if !matches!(
-                spawn.dimension.as_str(),
-                "minecraft:overworld" | "minecraft:the_nether" | "minecraft:the_end"
-            ) {
-                environment = Environment::with_type(base, &json);
-            }
-            let cached = self
-                .facts_cache
-                .get(&spawn.dimension)
-                .filter(|(old_name, old, _)| *old_name == name && *old == json)
-                .map(|(_, _, facts)| facts.clone());
-            facts = cached.or_else(|| {
-                let base = DimensionFacts::base_for_type(&name);
-                let facts = (|| {
-                    for field in ["coordinate_scale", "ambient_light"] {
-                        if json.get(field).is_some()
-                            && !json[field].as_f64().is_some_and(f64::is_finite)
-                        {
-                            return Err(format!("invalid {field}"));
-                        }
-                    }
-                    if json.get("monster_spawn_block_light_limit").is_some()
-                        && json["monster_spawn_block_light_limit"].as_i64().is_none()
+    }
+
+    pub(in crate::game) fn terrain_format(&mut self, spawn: &play::SpawnInfo) -> LevelFormat {
+        level_format_from(
+            &self.registries,
+            &self.chunk_format,
+            &mut self.facts_cache,
+            spawn,
+            None,
+        )
+    }
+}
+
+type FactsCache =
+    std::collections::HashMap<String, (String, serde_json::Value, Arc<DimensionFacts>)>;
+
+fn level_format_from(
+    registries: &horizon_protocol::registry::Dynamic,
+    base_chunk_format: &ChunkFormat,
+    facts_cache: &mut FactsCache,
+    spawn: &play::SpawnInfo,
+    base: Option<&Environment>,
+) -> LevelFormat {
+    let dimension = registries.dimension(spawn.dimension_type);
+    // The server's dimension type gives the level's shape, and its
+    // chunks the shape's column.
+    let shape = LevelShape::new(
+        dimension.min_y,
+        dimension.height,
+        dimension.logical_height,
+        dimension.has_skylight,
+        dimension.has_ceiling,
+    )
+    .unwrap_or_else(|_| Dim::from_id(&dimension.name).shape());
+    let chunk_format = Arc::new(
+        base_chunk_format
+            .with_dimension(&dimension)
+            .in_column(shape.column()),
+    );
+    // The server's dimension type gives the level's facts (what it does to fluids, mobs,
+    // beds and time), not only its shape: a level of a mod the server runs is no
+    // longer taken for the Overworld.
+    let mut facts = None;
+    let mut type_data = None;
+    if let Some((name, json)) = registries.dimension_json(spawn.dimension_type) {
+        let cached = facts_cache
+            .get(&spawn.dimension)
+            .filter(|(old_name, old, _)| *old_name == name && *old == json)
+            .map(|(_, _, facts)| facts.clone());
+        facts = cached.or_else(|| {
+            let base = DimensionFacts::base_for_type(&name);
+            let facts = (|| {
+                for field in ["coordinate_scale", "ambient_light"] {
+                    if json.get(field).is_some()
+                        && !json[field].as_f64().is_some_and(f64::is_finite)
                     {
-                        return Err("invalid monster_spawn_block_light_limit".into());
+                        return Err(format!("invalid {field}"));
                     }
-                    DimensionFacts::patched(base, &name, &json)
-                })()
-                .map_err(|why| log::warn!("the server's dimension type {name} is refused ({why})"))
-                .unwrap_or_else(|_| base.clone());
-                if !sane_facts(&facts) {
-                    log::warn!(
-                        "the server's dimension type {name} is refused (a value out of range)"
-                    );
-                    return Some(Arc::new(base.clone()));
                 }
-                let facts = Arc::new(facts);
-                self.facts_cache.insert(
-                    spawn.dimension.clone(),
-                    (name.clone(), json.clone(), facts.clone()),
-                );
-                Some(facts)
-            });
-        }
-        LevelFormat {
-            dimension,
-            shape,
-            chunk_format,
-            facts,
-            environment,
-        }
+                if json.get("monster_spawn_block_light_limit").is_some()
+                    && json["monster_spawn_block_light_limit"].as_i64().is_none()
+                {
+                    return Err("invalid monster_spawn_block_light_limit".into());
+                }
+                DimensionFacts::patched(base, &name, &json)
+            })()
+            .map_err(|why| log::warn!("the server's dimension type {name} is refused ({why})"))
+            .unwrap_or_else(|_| base.clone());
+            if !sane_facts(&facts) {
+                log::warn!("the server's dimension type {name} is refused (a value out of range)");
+                return Some(Arc::new(base.clone()));
+            }
+            let facts = Arc::new(facts);
+            facts_cache.insert(
+                spawn.dimension.clone(),
+                (name.clone(), json.clone(), facts.clone()),
+            );
+            Some(facts)
+        });
+        type_data = Some(json);
+    }
+    let environment = base.zip(type_data.as_ref()).and_then(|(base, data)| {
+        Environment::with_level_type(base, data, Some(&spawn.dimension), None)
+    });
+    LevelFormat {
+        dimension,
+        shape,
+        chunk_format,
+        facts,
+        environment,
+        type_data,
     }
 }
 
@@ -167,5 +228,206 @@ mod tests {
         assert!(sane_facts(&facts));
         facts.monster_spawn_block_light_limit = 16;
         assert!(!sane_facts(&facts));
+    }
+
+    #[test]
+    fn builtin_dimension_seeds_environment_from_server_dimension_type() {
+        use super::{FactsCache, LevelEnvironment, level_format_from};
+        use crate::game::remote_chunks::ChunkFormat;
+        use horizon_assets::resource_source::{Resource, ResourceSource};
+        use horizon_client::environment::{Environment, PackModifiers, Sample};
+        use horizon_protocol::{
+            packets::play::SpawnInfo,
+            registry::{DimensionType, Dynamic},
+        };
+        use std::collections::BTreeMap;
+
+        let source = ResourceSource::indexed(BTreeMap::from([
+            (
+                "assets/minecraft/polytone/dimension_modifiers/overworld.json".into(),
+                Resource::bytes(
+                    br#"{"attributes_modifiers":{"post_process":{
+                        "visual/cloud_height":"v * 0.5 + c.y"
+                    }}}"#
+                        .to_vec(),
+                ),
+            ),
+            (
+                "data/minecraft/dimension_type/overworld.json".into(),
+                Resource::bytes(
+                    br##"{"has_skylight":true,"has_ceiling":false,"attributes":{"minecraft:visual/cloud_color":"#ccffffff","minecraft:visual/cloud_height":192.33}}"##
+                        .to_vec(),
+                ),
+            ),
+            (
+                "data/minecraft/dimension_type/the_nether.json".into(),
+                Resource::bytes(
+                    br#"{"has_skylight":false,"has_ceiling":true,"attributes":{}}"#.to_vec(),
+                ),
+            ),
+        ]));
+        let overworld_base = Environment::load_dimension(&source, "overworld").unwrap();
+        let nether_base = Environment::load_dimension(&source, "the_nether").unwrap();
+
+        let overworld_json = serde_json::json!({
+            "min_y": -64,
+            "height": 384,
+            "logical_height": 384,
+            "has_skylight": true,
+            "has_ceiling": false,
+            "attributes": {
+                "minecraft:visual/cloud_height": 120.5
+            }
+        });
+        let nether_json = serde_json::json!({
+            "min_y": 0,
+            "height": 256,
+            "logical_height": 128,
+            "has_skylight": false,
+            "has_ceiling": true,
+            "attributes": {}
+        });
+        let mut registries = Dynamic::default();
+        registries.registries.insert(
+            "minecraft:dimension_type".into(),
+            vec![
+                (
+                    "minecraft:overworld".into(),
+                    Some(horizon_client::scoreboard::json_to_tag(&overworld_json)),
+                ),
+                (
+                    "minecraft:the_nether".into(),
+                    Some(horizon_client::scoreboard::json_to_tag(&nether_json)),
+                ),
+            ],
+        );
+
+        let chunk_format =
+            ChunkFormat::new(&DimensionType::vanilla("minecraft:overworld"), vec![], 0);
+        let mut facts_cache = FactsCache::new();
+        let spawn = SpawnInfo {
+            dimension_type: 0,
+            dimension: "minecraft:overworld".into(),
+            seed: 0,
+            game_type: 1,
+            previous_game_type: None,
+            debug: false,
+            flat: false,
+            last_death: None,
+            portal_cooldown: 0,
+            sea_level: 63,
+        };
+        let format = level_format_from(
+            &registries,
+            &chunk_format,
+            &mut facts_cache,
+            &spawn,
+            Some(&overworld_base),
+        );
+        let packed =
+            Environment::load_dimension_with(&source, "overworld", &PackModifiers::read(&source))
+                .unwrap();
+        let base = format.environment.unwrap();
+        let sky = base.sample(&Sample::default());
+        let mut env = LevelEnvironment::new(
+            base,
+            format.type_data.unwrap(),
+            &spawn.dimension,
+            Some(&packed),
+        );
+        assert_eq!(sky.cloud_height, 120.5);
+        assert!(sky.cloud_color[3] > 0.0);
+        // A post-process sees the synced base, not the local default, and uses the
+        // camera's position rather than the player's.
+        assert_eq!(env.view().sample(&Sample::default()).cloud_height, 60.25);
+        env.view().set_frame(horizon_client::environment::Frame {
+            camera: [0.0, 64.0, 0.0],
+            ..Default::default()
+        });
+        assert_eq!(env.view().sample(&Sample::default()).cloud_height, 124.25);
+        env.reload_packs(&spawn.dimension, None);
+        assert_eq!(env.view().sample(&Sample::default()).cloud_height, 120.5);
+
+        let nether_spawn = SpawnInfo {
+            dimension_type: 1,
+            dimension: "minecraft:the_nether".into(),
+            ..spawn
+        };
+        let format = level_format_from(
+            &registries,
+            &chunk_format,
+            &mut facts_cache,
+            &nether_spawn,
+            Some(&nether_base),
+        );
+        let env = LevelEnvironment::new(
+            format.environment.unwrap(),
+            format.type_data.unwrap(),
+            &nether_spawn.dimension,
+            None,
+        );
+        assert_eq!(env.view().sample(&Sample::default()).cloud_color[3], 0.0);
+
+        // A Nether type on an Overworld level can opt in to weather. Use the level's
+        // post-process on entry and reload without inheriting the Overworld's clouds.
+        let data = serde_json::json!({
+            "has_skylight": true, "has_ceiling": false,
+            "attributes": {"minecraft:visual/cloud_height": 112.0,
+                           "minecraft:visual/fog_color": "#ffffff"}
+        });
+        let level = "minecraft:overworld";
+        let base = Environment::with_level_type(&nether_base, &data, Some(level), None).unwrap();
+        let mut env = LevelEnvironment::new(base, data, level, Some(&packed));
+        let wet = Sample {
+            rain: 1.0,
+            ..Default::default()
+        };
+        assert_ne!(env.base.sample(&wet).fog_color, [1.0; 3]);
+        let check = |env: &LevelEnvironment| {
+            let sky = env.view().sample(&wet);
+            assert_eq!(sky.cloud_height, 56.0);
+            assert_eq!(sky.cloud_color[3], 0.0);
+            assert_eq!(sky.fog_color, env.base.sample(&wet).fog_color);
+        };
+        check(&env);
+        env.reload_packs(level, Some(&packed));
+        check(&env);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn same_level_respawn_changes_sky_without_advancing_the_clock() {
+        use crate::game::viewed_worlds::tests::{client, spawn};
+        use horizon_protocol::{packets::play, registry::Dynamic};
+        use std::sync::Arc;
+
+        let mut resources = None;
+        let mut game = client(&mut resources);
+        let mut registries = Dynamic::default();
+        let types = [("test:day", 15), ("test:night", 0)].map(|(name, light)| {
+            let data = serde_json::json!({
+                "attributes": {"minecraft:gameplay/sky_light_level": light},
+                "timelines": []
+            });
+            (
+                name.into(),
+                Some(horizon_client::scoreboard::json_to_tag(&data)),
+            )
+        });
+        registries
+            .registries
+            .insert("minecraft:dimension_type".into(), types.into());
+        game.remote.as_mut().unwrap().registries = Arc::new(registries);
+        for (dimension_type, darken) in [(0, 0), (1, 15), (0, 0)] {
+            game.handle_packet(play::Clientbound::Respawn(play::Respawn {
+                spawn: play::SpawnInfo {
+                    dimension_type,
+                    ..spawn("minecraft:overworld")
+                },
+                keep: 3,
+            }))
+            .unwrap();
+            assert_eq!(game.sky_darken(), darken);
+        }
     }
 }

@@ -200,6 +200,16 @@ impl UiResources {
 }
 
 impl PackResources {
+    pub(super) fn environment_of(&self, level: &str) -> Option<&Environment> {
+        let environments = self.environments.as_ref()?;
+        match level {
+            "minecraft:overworld" => Some(&environments[0]),
+            "minecraft:the_nether" => Some(&environments[1]),
+            "minecraft:the_end" => Some(&environments[2]),
+            _ => None,
+        }
+    }
+
     /// Everything a pack overlay at `root` provides, over `assets` and `render`
     /// loaded from it.
     pub(super) fn load(

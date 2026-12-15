@@ -907,6 +907,7 @@ impl Game<'_> {
             self.native_client_disconnecting();
         }
         if let Some(mut r) = self.remote.take() {
+            self.sky_darken_memo.set(None);
             r.session.disconnect();
         }
         self.set_server_items(None);
