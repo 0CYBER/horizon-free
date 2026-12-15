@@ -1897,6 +1897,7 @@ use horizon_world::registry::BlockStateId;
 #[test]
 #[ignore = "daily"]
 fn shared_behaviour_document_matches_independent_loaders() {
+    use horizon_world::level::Behaviours;
     let Some(root) = prepared() else { return };
     let assets = Assets::load(&root).expect("assets");
     let doc: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(
@@ -1904,16 +1905,11 @@ fn shared_behaviour_document_matches_independent_loaders() {
     ))
     .unwrap();
     let original = BlockFacts::load(&root, assets.registry).unwrap();
-    let (shared, b) = BlockFacts::load_with_behaviours(&root, assets.registry, &doc).unwrap();
+    let (shared, paired) = BlockFacts::load_with_behaviours(&root, assets.registry, &doc).unwrap();
     let (deferred_facts, projection) =
         BlockFacts::load_with_projection(&root, assets.registry, &doc, true).unwrap();
-    let deferred = horizon_world::level::Behaviours::load_with_gameplay(
-        assets.registry,
-        &root,
-        &doc,
-        &projection,
-    )
-    .unwrap();
+    let deferred =
+        Behaviours::load_with_gameplay(assets.registry, &root, &doc, &projection).unwrap();
     assert_eq!(deferred_facts.states.len(), shared.states.len());
     assert_eq!(original.states.len(), shared.states.len());
     for (a, b) in original.states.iter().zip(&shared.states) {
@@ -1926,33 +1922,43 @@ fn shared_behaviour_document_matches_independent_loaders() {
         assert_eq!(a.sounds.volume, b.sounds.volume);
         assert_eq!(a.sounds.pitch, b.sounds.pitch);
     }
-    let a = horizon_world::level::Behaviours::load(assets.registry, &root).unwrap();
+    let loaded = Behaviours::load(assets.registry, &root).unwrap();
+    // The three loaders share a decoder. Check all of them against unprojected JSON.
+    let from_json = {
+        let gameplay: serde_json::Value =
+            horizon_world::json_file::read(&root.join("gameplay-facts.json")).unwrap();
+        Behaviours::load_with_gameplay(
+            assets.registry,
+            &root,
+            &doc,
+            gameplay["states"].as_array().unwrap(),
+        )
+        .unwrap()
+    };
     for id in 0..assets.registry.len() {
-        let state = horizon_world::registry::BlockStateId(id as u32);
-        let (a_state, b_state) = (a.facts(state), b.facts(state));
-        let deferred_state = deferred.facts(state);
-        assert_eq!(b_state.flags, deferred_state.flags);
-        assert_eq!(b_state.emission, deferred_state.emission);
-        assert_eq!(b_state.dampening, deferred_state.dampening);
-        assert_eq!(b_state.hardness, deferred_state.hardness);
-        assert_eq!(b_state.push, deferred_state.push);
-        assert_eq!(a_state.flags, b_state.flags);
-        assert_eq!(a_state.sturdy, b_state.sturdy);
-        assert_eq!(a_state.weak, b_state.weak);
-        assert_eq!(a_state.strong, b_state.strong);
-        assert_eq!(a_state.fluid, b_state.fluid);
-        assert_eq!(a_state.emission, b_state.emission);
-        assert_eq!(a_state.dampening, b_state.dampening);
-        assert_eq!(a_state.hardness, b_state.hardness);
-        assert_eq!(a_state.push, b_state.push);
-        assert_eq!(a_state.instrument, b_state.instrument);
-        assert_eq!(a_state.shape, b_state.shape);
-        let (a_sound, b_sound) = (&a.data(state).sounds, &b.data(state).sounds);
-        assert_eq!(a_sound.volume, b_sound.volume);
-        assert_eq!(a_sound.pitch, b_sound.pitch);
-        assert_eq!(a_sound.place, b_sound.place);
-        assert_eq!(a_sound.break_, b_sound.break_);
-        assert_eq!(a_sound.fall, b_sound.fall);
+        let state = BlockStateId(id as u32);
+        let expected = from_json.facts(state);
+        let sound = &from_json.data(state).sounds;
+        for tables in [&loaded, &paired, &deferred] {
+            let actual = tables.facts(state);
+            assert_eq!(actual.flags, expected.flags);
+            assert_eq!(actual.sturdy, expected.sturdy);
+            assert_eq!(actual.weak, expected.weak);
+            assert_eq!(actual.strong, expected.strong);
+            assert_eq!(actual.fluid, expected.fluid);
+            assert_eq!(actual.emission, expected.emission);
+            assert_eq!(actual.dampening, expected.dampening);
+            assert_eq!(actual.hardness, expected.hardness);
+            assert_eq!(actual.push, expected.push);
+            assert_eq!(actual.instrument, expected.instrument);
+            assert_eq!(actual.shape, expected.shape);
+            let sounds = &tables.data(state).sounds;
+            assert_eq!(sounds.volume, sound.volume);
+            assert_eq!(sounds.pitch, sound.pitch);
+            assert_eq!(sounds.place, sound.place);
+            assert_eq!(sounds.break_, sound.break_);
+            assert_eq!(sounds.fall, sound.fall);
+        }
     }
 }
 

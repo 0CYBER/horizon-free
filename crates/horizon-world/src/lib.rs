@@ -70,6 +70,7 @@ pub mod food_properties;
 pub mod food_storage;
 pub mod free_space;
 pub mod fs_sync;
+pub mod gameplay_facts;
 pub mod ground_support;
 pub mod heightmap;
 pub mod holder_set;

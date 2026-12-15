@@ -1,20 +1,16 @@
 //! Profile the two mandatory passes over gameplay-facts.json independently.
-//! Build with `cargo build --release -p horizon-client --example gameplay_decode_profile`.
+//! Build with `cargo build --release -p horizon-client-lib --example gameplay_decode_profile`.
 //! Each invocation runs one phase in a separate process for CPU/RSS measurements.
-extern crate horizon_client_lib as horizon_client;
 #[allow(
     dead_code,
-    reason = "this fixture shares another one's source and uses part of it"
+    reason = "the profiler decodes the same fields without consuming the resulting tables"
 )]
-#[path = "../../horizon-items/src/blocks/decode.rs"]
+#[path = "../../horizon-world/src/gameplay_facts/decode.rs"]
 mod decode;
 
 use std::{hint::black_box, path::Path, time::Instant};
 
-// The included private decoder expects the parent crate Result alias.
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-fn main() -> Result<()> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let root = args.next().ok_or("expected resource directory")?;
     let mode = args.next().ok_or("expected validate or typed")?;
