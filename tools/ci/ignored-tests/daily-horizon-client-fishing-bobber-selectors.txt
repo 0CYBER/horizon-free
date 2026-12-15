@@ -1,0 +1,2 @@
+horizon-client game::commands::fishing_bobber_selector_tests::cast_bobbers_are_selected_once_in_their_owners_level lib daily resources
+horizon-client game::commands::fishing_bobber_selector_tests::operator_guest_can_select_and_remove_the_integrated_owners_cast lib daily resources
