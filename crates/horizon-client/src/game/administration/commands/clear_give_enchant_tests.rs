@@ -361,3 +361,45 @@ fn clear_broadcasts_the_mods_craft_result() {
         "the menu shows the mod's result"
     );
 }
+
+#[test]
+fn enchant_reaches_an_armor_stands_main_hand() {
+    let Some(mut game) = game() else { return };
+    assert!(ran(
+        &mut game,
+        "summon minecraft:armor_stand 0 100 0 {equipment:{mainhand:{id:\"minecraft:iron_sword\",count:1}}}"
+    ));
+    assert!(ran(
+        &mut game,
+        "enchant @e[type=minecraft:armor_stand,limit=1] minecraft:sharpness 3"
+    ));
+    let shown = game.armor_stands[0]
+        .equipment
+        .get(horizon_items::equipment::MAINHAND)
+        .cloned()
+        .unwrap();
+    assert_eq!(shown.item.as_ref(), "minecraft:iron_sword");
+    assert_eq!(shown.enchantment_level("minecraft:sharpness"), 3);
+}
+
+#[test]
+fn enchant_an_empty_handed_stand_reports_no_item() {
+    let Some(mut game) = game() else { return };
+    assert!(ran(&mut game, "summon minecraft:armor_stand 0 100 0"));
+    game.chat_capture = Some(Vec::new());
+    let ok = game.run_command(
+        "enchant @e[type=minecraft:armor_stand,limit=1] minecraft:quick_charge 0"
+    );
+    let said = game
+        .chat_capture
+        .take()
+        .unwrap_or_default()
+        .iter()
+        .map(Text::plain)
+        .collect::<Vec<_>>();
+    assert!(!ok, "{said:?}");
+    assert!(
+        said.iter().any(|l| l == "Armor Stand is not holding any item"),
+        "{said:?}"
+    );
+}
