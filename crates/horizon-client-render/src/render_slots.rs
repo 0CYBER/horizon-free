@@ -7,6 +7,10 @@ use glam::{DVec3, Mat4, Vec3};
 use std::sync::OnceLock;
 
 pub mod celestial_sky;
+pub mod vulkan_device;
+pub use vulkan_device::{
+    PickAdapterFn, VulkanDeviceHandles, VulkanDeviceRequest, VulkanGranted, VulkanTextureHandle,
+};
 pub struct WorldDrawn<'a> {
     pub device: &'a wgpu::Device,
     pub queue: &'a wgpu::Queue,

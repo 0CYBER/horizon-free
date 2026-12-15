@@ -14,6 +14,11 @@ pub use generated::{
 pub use horizon_client_render::render_slots::celestial_sky::{
     CelestialDrawError, CelestialSky, CelestialVertex, MAX_CELESTIAL_TRIANGLES,
 };
+pub use horizon_client_render::render_slots::vulkan_device::{
+    PickAdapterFn, VulkanDeviceHandles, VulkanDeviceRequest, VulkanGranted, VulkanTextureHandle,
+    device_handles as vulkan_device_handles, granted_extensions as vulkan_granted_extensions,
+    texture_handle as vulkan_texture_handle,
+};
 pub use wgpu;
 
 /// Whether a mixin build installed a patched copy of the free function `$function` of this
@@ -388,6 +393,19 @@ pub fn celestial_sky(sky: &mut CelestialSky<'_>) {
     let _ = sky;
 }
 
+/// Whether a mixin replaced [`vulkan_device_request`].
+pub fn vulkan_device_request_hooked() -> bool {
+    replaced!(vulkan_device_request)
+}
+
+/// Called at most once on Vulkan startup so native mods can add Vulkan instance/device
+/// extensions or register a physical-device affinity callback ([`VulkanDeviceRequest`]).
+#[inline(never)]
+#[horizon_mod_api_macros::replaceable]
+pub fn vulkan_device_request(req: &mut VulkanDeviceRequest) {
+    let _ = req;
+}
+
 pub use horizon_client_render::render_geometry::{EntitySpan, Vertex};
 pub use horizon_client_render::render_slots::WorldLook;
 
@@ -395,6 +413,9 @@ pub use horizon_client_render::render_slots::WorldLook;
 pub fn install() {
     use horizon_client_render::render_slots as engine;
     engine::celestial_sky::install(|| replaced!(celestial_sky).then_some(celestial_sky));
+    engine::vulkan_device::install(|| {
+        replaced!(vulkan_device_request).then_some(vulkan_device_request)
+    });
     engine::install(engine::Slots {
         world_drawn: |v| {
             world_drawn(&mut WorldDrawn {

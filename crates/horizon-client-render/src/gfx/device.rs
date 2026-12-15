@@ -561,16 +561,31 @@ async fn open_backend(
     allow_cpu: bool,
 ) -> std::result::Result<Opened, NoDevice> {
     let name = backends_name(backends);
+    let vulkan_req = (cfg!(not(target_os = "macos"))
+        && backends.with_env().contains(wgpu::Backends::VULKAN))
+    .then(crate::render_slots::vulkan_device::collect_once);
     let open = |dx12_compiler| {
-        wgpu::Instance::new(instance_descriptor(
-            backends,
-            Some(window),
-            allow_nonconformant,
-            dx12_compiler,
-        ))
+        let desc = instance_descriptor(backends, Some(window), allow_nonconformant, dx12_compiler);
+        if let Some(req) = vulkan_req
+            && !req.instance_extensions().is_empty()
+            && let Some(instance) = horizon_hdr::vulkan_interop::create_vulkan_instance(
+                &desc,
+                req.instance_extensions(),
+            )
+        {
+            return instance;
+        }
+        wgpu::Instance::new(desc)
     };
     let instance = open(wgpu::Dx12Compiler::Fxc);
-    let (surface, adapter) = match surface_and_adapter(&instance, window, offscreen).await {
+    let (surface, adapter) = match surface_and_adapter(
+        &instance,
+        window,
+        offscreen,
+        vulkan_req.and_then(|req| req.adapter_picker()),
+    )
+    .await
+    {
         Ok(found) => found,
         Err(NoDevice::Failed(e)) => return Err(NoDevice::Failed(format!("{name} surface: {e}"))),
         Err(NoDevice::NoAdapter(e)) => return Err(NoDevice::NoAdapter(format!("{name}: {e}"))),
@@ -690,6 +705,7 @@ async fn surface_and_adapter(
     instance: &wgpu::Instance,
     window: &Arc<Window>,
     offscreen: bool,
+    adapter_picker: Option<crate::render_slots::vulkan_device::PickAdapterFn>,
 ) -> std::result::Result<(Option<wgpu::Surface<'static>>, wgpu::Adapter), NoDevice> {
     let surface = if offscreen {
         None
@@ -700,6 +716,24 @@ async fn surface_and_adapter(
                 .map_err(|e| NoDevice::Failed(e.to_string()))?,
         )
     };
+    if let Some(picker) = adapter_picker
+        && let Some(raw_inst) = horizon_hdr::vulkan_interop::instance_raw_handle(instance)
+        && let Some(target_phys) = picker(raw_inst)
+    {
+        let adapters = instance.enumerate_adapters(wgpu::Backends::VULKAN).await;
+        if let Some(picked) = adapters.into_iter().find(|candidate| {
+            horizon_hdr::vulkan_interop::adapter_physical_device(candidate) == Some(target_phys)
+                && surface
+                    .as_ref()
+                    .is_none_or(|s| !s.get_capabilities(candidate).formats.is_empty())
+        }) {
+            return Ok((surface, picked));
+        }
+        log::warn!(
+            "Horizon Vulkan interop: adapter picker returned VkPhysicalDevice {target_phys:#x}, \
+             which matched no compatible Vulkan adapter; falling back to default selection"
+        );
+    }
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -733,7 +767,7 @@ async fn open_dxc(
         return None;
     };
     let instance = open(dx12_compiler::dxc(&dll));
-    let why = match surface_and_adapter(&instance, window, offscreen).await {
+    let why = match surface_and_adapter(&instance, window, offscreen, None).await {
         Ok((surface, adapter)) if dx12_compiler::same_adapter(fxc, &adapter.get_info()) => {
             log::info!(
                 "Horizon renderer: DirectX 12 compiles shaders with DXC ({}) on this {:?}",
