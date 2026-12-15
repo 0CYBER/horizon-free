@@ -69,7 +69,7 @@ impl Launcher {
             self.native_error = Some(error);
             return;
         };
-        if let Err(e) = native_mods_to_build(&instance.home) {
+        if let Err(e) = native_mods::installed_mods(&instance.home).and_then(native_mods_to_build) {
             self.native_log_preflight(&e);
             self.native_error = Some(e);
             return;
@@ -192,7 +192,10 @@ impl Launcher {
                 |deliver| {
                     native_mods::build_then(
                         &base,
-                        || native_mods_to_build(&instance.home),
+                        || {
+                            native_mods::stage_for_build(&instance.home)
+                                .and_then(native_mods_to_build)
+                        },
                         true,
                         &instance,
                         None,
@@ -245,9 +248,8 @@ impl Launcher {
     }
 }
 
-/// The native mods folder of the instance at `home`, refused when its mods can't be read.
-fn native_mods_to_build(home: &std::path::Path) -> Result<std::path::PathBuf, String> {
-    let folder = native_mods::installed_mods(home)?;
+/// Refuse the staged folder when its mods can't be read.
+fn native_mods_to_build(folder: std::path::PathBuf) -> Result<std::path::PathBuf, String> {
     native_mods::bundles(&folder)?;
     Ok(folder)
 }

@@ -157,7 +157,7 @@ pub(super) fn build(
     game: &Path,
     out: &Path,
     projects: &[api::Project<'_>],
-    rlibs: &HashMap<&str, PathBuf>,
+    rlibs: &HashMap<&str, super::prebuilt::Compiled>,
     crates: &HashMap<&str, String>,
     sdk: &Identity,
     rustc: impl Fn(&str) -> std::process::Command,
@@ -177,7 +177,7 @@ pub(super) fn build(
                 super::source_digest(bundle)
                     .ok_or(crate::i18n::tr("Could not hash patch inputs"))?,
             );
-            hash.update(fs::read(&rlibs[bundle.manifest.id.as_str()]).map_err(|e| e.to_string())?);
+            rlibs[bundle.manifest.id.as_str()].hash_link(&mut hash);
         }
         let fingerprint = format!("{:x}", hash.finalize());
         let saved = rlib.with_extension("fingerprint");
@@ -208,7 +208,11 @@ pub(super) fn build(
         }
         for bundle in &prepared.bundles {
             let id = bundle.manifest.id.as_str();
-            externs.push(format!("--extern\n{}={}", crates[id], rlibs[id].display()));
+            externs.push(format!(
+                "--extern\n{}={}",
+                crates[id],
+                rlibs[id].path.display()
+            ));
         }
         let argfile = out.join(format!("{name}.externs"));
         fs::write(&argfile, externs.join("\n"))

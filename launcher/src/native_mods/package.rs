@@ -4,7 +4,13 @@ use horizon_platform::mod_package::mod_surface::uses::USES_FILE;
 use horizon_platform::mod_package::{manifest, Package};
 use std::{fs, path::Path};
 
+type Files = std::collections::BTreeMap<String, Vec<u8>>;
+
 pub(super) fn read(dir: &Path) -> Result<Option<Bundle>, String> {
+    Ok(read_files(dir)?.map(|(bundle, _)| bundle))
+}
+
+fn read_files(dir: &Path) -> Result<Option<(Bundle, Files)>, String> {
     for old in manifest::LEGACY_PATHS {
         if dir.join(old).exists() {
             return Err(format!("{}: unsupported package path {old}", dir.display()));
@@ -28,11 +34,12 @@ pub(super) fn read(dir: &Path) -> Result<Option<Bundle>, String> {
             &[("mod", &package.manifest.id), ("state", &state.id)],
         ));
     }
-    package.directory_files(dir)?;
-    Ok(Some(Bundle {
+    let files = package.directory_files(dir)?;
+    let bundle = Bundle {
         manifest: package.manifest,
         dir: dir.to_owned(),
-    }))
+    };
+    Ok(Some((bundle, files)))
 }
 
 /// Generate tool input in the build's incoming copy, never in a modder's project.
@@ -76,22 +83,48 @@ pub(super) fn tool_manifest(bundle: &Bundle) -> Result<(), String> {
 }
 
 /// The copied package and its compatibility metadata must identify the same installed build.
-fn checked_files(bundle: &Bundle) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
-    let mut files = Package::read(&bundle.dir)?.directory_files(&bundle.dir)?;
-    if let Ok(table) = fs::read(bundle.dir.join(USES_FILE)) {
-        files.insert(USES_FILE.to_owned(), table);
-    }
-    Ok(files)
+pub(super) fn checked_files(bundle: &Bundle) -> Result<Files, String> {
+    let files = Package::read(&bundle.dir)?.directory_files(&bundle.dir)?;
+    Ok(with_uses(&bundle.dir, files))
 }
 
-pub(super) fn files(bundle: &Bundle) -> Result<Vec<(String, std::path::PathBuf)>, String> {
-    Ok(checked_files(bundle)?
-        .into_keys()
-        .map(|name| {
-            let path = bundle.dir.join(&name);
-            (name, path)
-        })
-        .collect())
+fn with_uses(dir: &Path, mut files: Files) -> Files {
+    if let Ok(table) = fs::read(dir.join(USES_FILE)) {
+        files.insert(USES_FILE.to_owned(), table);
+    }
+    files
+}
+
+/// Consent and the build record cover precisely the source bytes written here. Compatibility
+/// metadata belongs to the installed version key, but not the Mods page's source digest.
+pub(super) fn source_digest(files: &Files) -> String {
+    super::digest(
+        files
+            .iter()
+            .filter(|(name, _)| name.as_str() != USES_FILE)
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice())),
+    )
+}
+
+/// Consume the validated package one mod at a time; don't keep whole packs in memory.
+pub(super) fn snapshot(
+    dir: &Path,
+    copy_to: Option<&Path>,
+    digests: &mut std::collections::HashMap<String, String>,
+) -> Result<Option<Bundle>, String> {
+    let Some((mut bundle, files)) = read_files(dir)? else {
+        return Ok(None);
+    };
+    let id = &bundle.manifest.id;
+    if digests.contains_key(id) {
+        return Err(format!("Duplicate native mod id {id:?}."));
+    }
+    digests.insert(id.clone(), source_digest(&files));
+    if let Some(root) = copy_to {
+        bundle.dir = root.join(id);
+        copy_files(&bundle.dir, with_uses(dir, files))?;
+    }
+    Ok(Some(bundle))
 }
 
 /// The package's files and its uses table, which is no source file: a copy is judged against
