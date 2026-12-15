@@ -83,6 +83,21 @@ fn a_section_that_became_uniform_saves_no_data() {
     assert_eq!(saved(&palette), (1, None));
 }
 
+/// Setting a cell to the value it already holds returns that value and
+/// leaves the palette and storage untouched: no second slot, no storage
+/// allocated for a uniform section, no bits growth.
+#[test]
+fn setting_the_current_value_returns_it_and_changes_nothing() {
+    let mut palette = PalettedContainer::uniform(Tag::Int(3), 4096, 4).unwrap();
+    assert_eq!(palette.set(10, Tag::Int(3)).unwrap(), Tag::Int(3));
+    assert_eq!((palette.palette_len(), palette.bits()), (1, 0));
+    assert_eq!(palette.set(10, Tag::Int(4)).unwrap(), Tag::Int(3));
+    assert_eq!(palette.set(10, Tag::Int(4)).unwrap(), Tag::Int(4));
+    assert_eq!((palette.palette_len(), palette.bits()), (2, 4));
+    assert_eq!(palette.get(10).unwrap(), &Tag::Int(4));
+    assert_eq!(palette.get(11).unwrap(), &Tag::Int(3));
+}
+
 #[test]
 fn palette_grows_across_word_widths_and_compacts_to_uniform() {
     let mut palette = PalettedContainer::uniform(Tag::Int(0), 4096, 4).unwrap();

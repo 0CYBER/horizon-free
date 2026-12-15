@@ -105,9 +105,15 @@ impl PalettedContainer {
             result.aliases = duplicate_palette_slots(palette);
             result.storage = Some(storage);
         }
-        result.extra = map.clone();
-        result.extra.remove(&key("palette"));
-        result.extra.remove(&key("data"));
+        // Only the fields beside palette/data are kept: cloning the whole
+        // compound first would clone the palette list and data array too,
+        // the two largest entries, only to drop them.
+        let (palette_key, data_key) = (key("palette"), key("data"));
+        result.extra = map
+            .iter()
+            .filter(|(k, _)| **k != palette_key && **k != data_key)
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
         Ok(result)
     }
 
@@ -126,11 +132,25 @@ impl PalettedContainer {
     }
 
     pub fn set(&mut self, index: usize, value: Tag) -> io::Result<Tag> {
-        let old = self.get(index)?.clone();
+        if index >= self.entries {
+            return Err(invalid("section index out of bounds"));
+        }
         if matches!(value, Tag::End) {
             return Err(invalid("End cannot be a palette entry"));
         }
+        // The slot the cell holds now, without cloning its tag: the old tag
+        // is only materialized when the value actually changes.
+        let current = self
+            .storage
+            .as_ref()
+            .map_or(0, |s| s.get(index).unwrap() as usize);
         let id = if let Some(id) = self.palette.iter().position(|v| *v == value) {
+            if id == current {
+                // The cell already holds this value: the tag moved in is
+                // itself the previous value, so hand it back instead of
+                // cloning the palette slot's copy.
+                return Ok(value);
+            }
             id
         } else {
             if self.palette.len() >= i32::MAX as usize {
@@ -147,9 +167,13 @@ impl PalettedContainer {
                 }
                 self.storage = Some(next);
             }
+            // The pushed value is the one just compared against every slot,
+            // so its id is known without moving it into the palette yet.
+            let id = self.palette.len();
             self.palette.push(value);
-            self.palette.len() - 1
+            id
         };
+        let old = self.palette[current].clone();
         if let Some(storage) = &mut self.storage {
             storage
                 .set(index, id as u32)
@@ -159,27 +183,68 @@ impl PalettedContainer {
     }
 
     /// Maps unpacked cell indices into a minimal first-use palette, hashing each
-    /// distinct palette slot at most once rather than once per cell.
-    fn remap_first_use<'a>(palette_src: &'a [Tag], indices: &mut [u32]) -> Vec<&'a Tag> {
+    /// distinct palette slot at most once rather than once per cell. When
+    /// `dedup` is false the source slots are already pairwise distinct (the
+    /// container records duplicate slots in `aliases`, and `set` never pushes
+    /// a tag equal to an existing slot), so first use alone decides the new
+    /// order and no tag is hashed.
+    fn remap_first_use<'a>(
+        palette_src: &'a [Tag],
+        indices: &mut [u32],
+        dedup: bool,
+    ) -> Vec<&'a Tag> {
         let mut palette: Vec<&'a Tag> = Vec::with_capacity(palette_src.len());
-        let mut seen: HashMap<&'a Tag, u32> = HashMap::with_capacity(palette_src.len());
         let mut old_to_new = vec![u32::MAX; palette_src.len()];
-        for id in indices.iter_mut() {
-            let old = *id as usize;
-            let mapped = old_to_new[old];
-            if mapped != u32::MAX {
-                *id = mapped;
-            } else {
-                let value = &palette_src[old];
-                let new_id = *seen.entry(value).or_insert_with(|| {
-                    palette.push(value);
-                    palette.len() as u32 - 1
-                });
-                old_to_new[old] = new_id;
-                *id = new_id;
+        if dedup {
+            let mut seen: HashMap<&'a Tag, u32> = HashMap::with_capacity(palette_src.len());
+            for id in indices.iter_mut() {
+                let old = *id as usize;
+                let mapped = old_to_new[old];
+                if mapped != u32::MAX {
+                    *id = mapped;
+                } else {
+                    let value = &palette_src[old];
+                    let new_id = *seen.entry(value).or_insert_with(|| {
+                        palette.push(value);
+                        palette.len() as u32 - 1
+                    });
+                    old_to_new[old] = new_id;
+                    *id = new_id;
+                }
+            }
+        } else {
+            for id in indices.iter_mut() {
+                let old = *id as usize;
+                let mapped = old_to_new[old];
+                if mapped != u32::MAX {
+                    *id = mapped;
+                } else {
+                    let new_id = palette.len() as u32;
+                    old_to_new[old] = new_id;
+                    palette.push(&palette_src[old]);
+                    *id = new_id;
+                }
             }
         }
         palette
+    }
+
+    /// Packs cell ids into storage words in bulk: entries never split across
+    /// words and the tail word's unused bits stay zero, exactly as a
+    /// zero-initialised [`PackedStorage`] written entry by entry produces.
+    fn pack_words(ids: &[u32], bits: u8) -> Vec<u64> {
+        let per_word = 64 / usize::from(bits);
+        let mut words = Vec::with_capacity(ids.len().div_ceil(per_word));
+        for chunk in ids.chunks(per_word) {
+            let mut word = 0u64;
+            let mut shift = 0u32;
+            for &id in chunk {
+                word |= u64::from(id) << shift;
+                shift += u32::from(bits);
+            }
+            words.push(word);
+        }
+        words
     }
 
     /// Rebuild a minimal palette in first-use order, preserving every entry.
@@ -198,20 +263,30 @@ impl PalettedContainer {
             heap = storage.unpack();
             &mut heap
         };
-        let new_palette: Vec<Tag> = Self::remap_first_use(&self.palette, indices)
-            .into_iter()
-            .cloned()
-            .collect();
-        let bits = bits_for_palette(new_palette.len(), self.min_bits);
+        let refs = Self::remap_first_use(&self.palette, indices, self.aliases.is_some());
+        let bits = bits_for_palette(refs.len(), self.min_bits);
+        // Already minimal in first-use order at the same width: the palette
+        // and storage the cells came in with are the compacted ones, so
+        // neither the tags nor the packed cells need rebuilding.
+        if refs.len() == self.palette.len()
+            && bits == self.bits()
+            && refs
+                .iter()
+                .zip(&self.palette)
+                .all(|(used, slot)| std::ptr::eq(*used, slot))
+        {
+            self.aliases = None;
+            return Ok(());
+        }
+        let new_palette: Vec<Tag> = refs.into_iter().cloned().collect();
         self.storage = if bits == 0 {
             None
         } else {
-            let mut packed =
-                PackedStorage::new(bits, self.entries).map_err(|e| invalid(e.to_string()))?;
-            for (index, &id) in indices.iter().enumerate() {
-                packed.write(index, id);
-            }
-            Some(packed)
+            let words = Self::pack_words(indices, bits);
+            Some(
+                PackedStorage::from_words(bits, self.entries, words)
+                    .map_err(|e| invalid(e.to_string()))?,
+            )
         };
         self.palette = new_palette;
         // The rebuilt palette holds each tag once, so no slot aliases another.
@@ -230,9 +305,20 @@ impl PalettedContainer {
             map.insert(key("palette"), Tag::List(vec![self.palette[0].clone()]));
             return Tag::Compound(map);
         };
-        let mut ids = storage.unpack();
+        // A section's cells fit the stack buffer a section-sized unpack
+        // needs; only an oversized container pays for the heap copy.
+        let mut stack = [0u32; 4096];
+        let mut heap;
+        let ids: &mut [u32] = if self.entries <= stack.len() {
+            let slice = &mut stack[..self.entries];
+            storage.unpack_into(slice);
+            slice
+        } else {
+            heap = storage.unpack();
+            &mut heap
+        };
         if let Some(aliases) = &self.aliases {
-            for id in &mut ids {
+            for id in ids.iter_mut() {
                 if let Some(&first) = aliases.get(*id as usize) {
                     *id = first;
                 }
@@ -240,7 +326,7 @@ impl PalettedContainer {
         }
         let mut palette = Vec::with_capacity(self.palette.len().min(self.entries));
         let mut remap = vec![u32::MAX; self.palette.len()];
-        for id in &mut ids {
+        for id in ids.iter_mut() {
             let saved = &mut remap[*id as usize];
             if *saved == u32::MAX {
                 *saved = palette.len() as u32;
@@ -251,14 +337,13 @@ impl PalettedContainer {
         let bits = bits_for_palette(palette.len(), self.min_bits);
         map.insert(key("palette"), Tag::List(palette));
         if bits > 0 {
-            let mut storage = PackedStorage::new(bits, self.entries).unwrap();
-            for (index, id) in ids.into_iter().enumerate() {
-                storage.set(index, id).unwrap();
-            }
-            map.insert(
-                key("data"),
-                Tag::LongArray(storage.words().iter().map(|&v| v as i64).collect()),
-            );
+            // Packed fresh rather than copied from the stored words: a loaded
+            // storage keeps its input's padding bits, which a save does not.
+            let words = Self::pack_words(ids, bits)
+                .into_iter()
+                .map(|word| word as i64)
+                .collect();
+            map.insert(key("data"), Tag::LongArray(words));
         }
         Tag::Compound(map)
     }
