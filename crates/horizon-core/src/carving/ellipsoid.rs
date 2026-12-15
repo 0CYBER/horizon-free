@@ -7,6 +7,33 @@ pub trait CarverOutput {
     fn min_y(&self) -> i32;
     fn max_y(&self) -> i32;
     fn carve(&mut self, x: i32, y: i32, z: i32) -> Result<(), Self::Error>;
+    /// True only when `carve` cannot fail for any `x`/`z` in `0..16` and
+    /// `y` in `min_y()..=max_y()`. Ellipsoid traversal may then defer a
+    /// contiguous accepted column run and flush it in one call without
+    /// changing any observable outcome. Defaults to false.
+    fn carves_infallibly_in_bounds(&self) -> bool {
+        false
+    }
+    /// Carve the contiguous column run `y_lo..=y_hi` at `(x, z)` in
+    /// descending Y order, like repeated `carve` calls. Defaults to
+    /// per-cell carving.
+    fn carve_column_run(
+        &mut self,
+        x: i32,
+        z: i32,
+        y_lo: i32,
+        y_hi: i32,
+    ) -> Result<(), Self::Error> {
+        let mut y = y_hi;
+        while y >= y_lo {
+            self.carve(x, y, z)?;
+            if y == y_lo {
+                break;
+            }
+            y -= 1;
+        }
+        Ok(())
+    }
 }
 impl CarverOutput for CarvingMask {
     type Error = CarvingMaskError;
@@ -18,6 +45,20 @@ impl CarverOutput for CarvingMask {
     }
     fn carve(&mut self, x: i32, y: i32, z: i32) -> Result<(), Self::Error> {
         CarvingMask::carve(self, x, y, z)
+    }
+    fn carves_infallibly_in_bounds(&self) -> bool {
+        // In-bounds indices lie in `0..256 * height` with `height <= 4064`,
+        // so they are never negative or at the `2^24` capacity cap.
+        true
+    }
+    fn carve_column_run(
+        &mut self,
+        x: i32,
+        z: i32,
+        y_lo: i32,
+        y_hi: i32,
+    ) -> Result<(), Self::Error> {
+        CarvingMask::carve_range(self, x, y_lo, y_hi, z)
     }
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -99,6 +140,7 @@ pub fn carve_ellipsoid_with_budget<O: CarverOutput>(
         .wrapping_sub(1)
         .max(0);
     let max_z = floor_i32(z + horizontal).wrapping_sub(cz).min(15);
+    let batch = output.carves_infallibly_in_bounds();
     for lx in min_x..=max_x {
         let nx = (f64::from(cx.wrapping_add(lx)) + 0.5 - x) / horizontal;
         for lz in min_z..=max_z {
@@ -106,17 +148,42 @@ pub fn carve_ellipsoid_with_budget<O: CarverOutput>(
             if nx * nx + nz * nz >= 1. {
                 continue;
             }
+            // With an infallible output, accepted cells in this column form
+            // one descending run; defer it until a rejected cell, the column
+            // end, or budget exhaustion, then flush it as a single run. The
+            // predicate and budget are still consumed per candidate in the
+            // original order, and an infallible flush cannot fail, so the
+            // final output is identical. Other outputs carve immediately.
+            let mut run_hi: Option<i32> = None;
             let mut by = max_y;
             while by > min_y {
                 if *remaining == 0 {
+                    if let Some(hi) = run_hi {
+                        output
+                            .carve_column_run(lx, lz, by + 1, hi)
+                            .map_err(CarveError::Output)?;
+                    }
                     return Err(CarveError::IterationLimit);
                 }
                 *remaining -= 1;
                 let ny = (f64::from(by) - 0.5 - y) / vertical;
                 if !skip([nx, ny, nz], by) {
-                    output.carve(lx, by, lz).map_err(CarveError::Output)?;
+                    if batch {
+                        run_hi.get_or_insert(by);
+                    } else {
+                        output.carve(lx, by, lz).map_err(CarveError::Output)?;
+                    }
+                } else if let Some(hi) = run_hi.take() {
+                    output
+                        .carve_column_run(lx, lz, by + 1, hi)
+                        .map_err(CarveError::Output)?;
                 }
                 by -= 1;
+            }
+            if let Some(hi) = run_hi {
+                output
+                    .carve_column_run(lx, lz, min_y + 1, hi)
+                    .map_err(CarveError::Output)?;
             }
         }
     }

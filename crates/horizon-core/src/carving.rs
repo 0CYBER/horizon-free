@@ -83,6 +83,59 @@ impl CarvingMask {
         self.used_words = self.used_words.max(word + 1);
         Ok(())
     }
+    /// Carve the contiguous column run `y_lo..=y_hi` at `(x, z)` by setting
+    /// whole words where possible. Runs outside the in-bounds fast path fall
+    /// back to descending per-cell [`Self::carve`], preserving its exact
+    /// error semantics; an in-bounds run can never fail (its indices lie in
+    /// `0..256 * height`, and `height <= 4064`, well under the `2^24` cap).
+    pub(crate) fn carve_range(
+        &mut self,
+        x: i32,
+        y_lo: i32,
+        y_hi: i32,
+        z: i32,
+    ) -> Result<(), CarvingMaskError> {
+        if !(0..16).contains(&x)
+            || !(0..16).contains(&z)
+            || y_lo < self.min_y
+            || y_hi > self.max_y
+            || y_lo > y_hi
+        {
+            let mut y = y_hi;
+            while y >= y_lo {
+                self.carve(x, y, z)?;
+                if y == y_lo {
+                    break;
+                }
+                y -= 1;
+            }
+            return Ok(());
+        }
+        let column = (z + (x << 4)) as usize;
+        let start = column * self.height as usize + (y_lo - self.min_y) as usize;
+        let end = start + (y_hi - y_lo) as usize;
+        let first_word = start >> 6;
+        let last_word = end >> 6;
+        if last_word >= self.words.len() {
+            self.words.resize(last_word + 1, 0);
+        }
+        let tail_mask = if end & 63 == 63 {
+            u64::MAX
+        } else {
+            (1u64 << ((end & 63) + 1)) - 1
+        };
+        if first_word == last_word {
+            self.words[first_word] |= (u64::MAX << (start & 63)) & tail_mask;
+        } else {
+            self.words[first_word] |= u64::MAX << (start & 63);
+            for word in &mut self.words[first_word + 1..last_word] {
+                *word = u64::MAX;
+            }
+            self.words[last_word] |= tail_mask;
+        }
+        self.used_words = self.used_words.max(last_word + 1);
+        Ok(())
+    }
     /// Traverse ascending packed runs, splitting each run at column boundaries.
     /// No per-cell or per-column allocation is required.
     pub fn columns(&self) -> impl Iterator<Item = CarvingColumn> + '_ {
