@@ -288,6 +288,9 @@ impl Game<'_> {
             .filter_map(|(c, p)| p.mount_window.as_ref().map(|m| (*c, m.window)))
             .collect();
         for (conn, window) in open {
+            if self.player_tick_canceled(conn) {
+                continue;
+            }
             let Some(host) = self.lan.as_ref() else {
                 return;
             };

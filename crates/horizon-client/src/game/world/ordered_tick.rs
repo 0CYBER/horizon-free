@@ -31,6 +31,7 @@ pub(super) struct OrderedTicks {
     suffix_min: [JoinSeq; Batch::COUNT],
     /// The orbs' lava random, made on first use.
     lava_random: Option<horizon_core::random::LegacyRandom>,
+    unsimulated: Option<super::native_ticks::TickRound>,
     /// Scratch schedule reused by each ordered pass in a level tick. The
     /// entity lists can change between passes, so this only retains capacity;
     /// entries are rebuilt from the live lists every time: the place in the
@@ -98,6 +99,13 @@ enum Pending {
     Orb,
     Tnt,
     Falling,
+    Unsimulated,
+}
+
+/// Whether an `OtherEntity` is kept without simulation (displays, markers,
+/// interactions) rather than ticked by its own pass or quarantined.
+fn is_unsimulated_other(o: &super::commands::OtherEntity) -> bool {
+    o.knot_check.is_none() && o.eye.is_none() && !super::general::quarantined_kind(&o.kind)
 }
 
 /// The lowest join number in a batch, or none when it is empty.
@@ -124,6 +132,7 @@ impl Game<'_> {
                 .map(|i| game.tnts[i].position)
                 .or_else(|| game.falling.locate(join).map(|i| game.falling[i].position))
                 .or_else(|| game.orbs.locate(join).map(|i| game.orbs[i].position))
+                .or_else(|| game.others.locate(join).map(|i| game.others[i].position))
         };
         let idle = std::mem::take(&mut self.ordered.restarts.idle);
         let mut woken = Vec::new();
@@ -200,6 +209,7 @@ impl Game<'_> {
             done: None,
             suffix_min,
             lava_random: None,
+            unsimulated: None,
             pending_buf,
             restarts: std::mem::take(&mut self.ordered.restarts),
             falling_ticked,
@@ -222,15 +232,19 @@ impl Game<'_> {
         // for it, however far those went on in the join order: an orb that
         // joined after them ticked there already (#17269).
         let wanted = |j: JoinSeq| (late || done.is_none_or(|d| j > d)) && j < cut && j < born;
+        if !late && !self.others.is_empty() && self.ordered.unsimulated.is_none() {
+            self.ordered.unsimulated = Some(self.native_tick_round());
+        }
+        let mut unsimulated_round = self.ordered.unsimulated.take();
         let mut pending = std::mem::take(&mut self.ordered.pending_buf);
         pending.clear();
         let ordered = &self.ordered;
         let mut offer = |join: JoinSeq, kind: Pending| {
             let j = ordered.tick_key(join);
-            // Orbs are announced after their tick, always; TNT and falling
-            // blocks that joined since the last packets wait for them.
+            // Orbs and unsimulated entities are announced/told on the main pass;
+            // TNT and falling blocks that joined since the last packets wait for them.
             let right_pass = match kind {
-                Pending::Orb => !late,
+                Pending::Orb | Pending::Unsimulated => !late,
                 _ => late == (j >= announced),
             };
             if right_pass && wanted(j) {
@@ -242,6 +256,13 @@ impl Game<'_> {
         self.falling
             .iter()
             .for_each(|e| offer(e.join, Pending::Falling));
+        if let Some(round) = unsimulated_round.as_ref().filter(|r| r.has_each()) {
+            for o in self.others.iter() {
+                if is_unsimulated_other(o) && round.each(&o.kind) {
+                    offer(o.join, Pending::Unsimulated);
+                }
+            }
+        }
         pending.sort_unstable_by_key(|&(j, _, _)| j);
         let has_tnt_or_falling = pending
             .iter()
@@ -486,8 +507,27 @@ impl Game<'_> {
                         self.orbs.remove(i);
                     }
                 }
+                Pending::Unsimulated => {
+                    let Some(i) = self.others.locate(join) else {
+                        continue;
+                    };
+                    let at = self.others[i].position;
+                    if !entity_ticking(at.x.floor() as i32, at.z.floor() as i32) {
+                        self.went_idle(join);
+                        continue;
+                    }
+                    let (id, kind) = (self.others[i].id, self.others[i].kind.clone());
+                    if let Some(round) = unsimulated_round.as_mut()
+                        && self.native_tick_pre_one(round, id, &kind)
+                    {
+                        self.native_tick_post_one(round, id, &kind);
+                    }
+                    // Even a canceling Pre can move a boat.
+                    obstacles = None;
+                }
             }
         }
+        self.ordered.unsimulated = unsimulated_round;
         if let Some(r) = round {
             self.native_tick_post_batch(r);
         }
@@ -507,6 +547,50 @@ impl Game<'_> {
             return Ok(());
         }
         self.run_ordered_ticks(cut, false)
+    }
+
+    /// Drains the remaining ordered ticks and fires batch hooks for unnamed unsimulated entities.
+    pub(super) fn finish_ordered_ticks(&mut self) -> Result<()> {
+        self.run_ordered_ticks(JoinSeq::MAX, false)?;
+        self.tick_unsimulated_others();
+        Ok(())
+    }
+
+    /// Batch `entity_tick_pre`/`entity_tick_post` for unsimulated entities
+    /// (displays, markers, interactions) whose types were not requested via
+    /// `entity_tick_each` (named types are delivered in join order inside
+    /// `run_ordered_ticks`). Nothing simulates between Pre and Post.
+    pub(super) fn tick_unsimulated_others(&mut self) {
+        let Some(mut round) = self.ordered.unsimulated.take() else {
+            return;
+        };
+        if !round.is_listening() {
+            return;
+        }
+        let born = self.ordered.born;
+        let entity_ticking = self.entity_ticking_area();
+        let due: Vec<(JoinSeq, u32, String)> = self
+            .others
+            .iter()
+            .filter(|o| {
+                o.join < born
+                    && is_unsimulated_other(o)
+                    && !round.each(&o.kind)
+                    && entity_ticking(o.position.x.floor() as i32, o.position.z.floor() as i32)
+            })
+            .map(|o| (o.join, o.id, o.kind.clone()))
+            .collect();
+        for (join, id, kind) in due {
+            if self.others.locate(join).is_none() {
+                continue;
+            }
+            self.native_tick_pre_batch(
+                &mut round,
+                id,
+                super::native_ticks::TickKind::Owned(kind.into_boxed_str()),
+            );
+        }
+        self.native_tick_post_batch(round);
     }
 }
 

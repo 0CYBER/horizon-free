@@ -430,7 +430,7 @@ impl Game<'_> {
                     let sleeping = game.sleeping.is_some();
                     // Out of the cell while it runs, as it may reach hooks of the mods.
                     if let Some(mut tail) = MERGED_TAIL.take() {
-                        game.guest_tick_tail(sleeping, &mut tail.recorded);
+                        game.guest_tick_tail(conn, sleeping, &mut tail.recorded);
                         MERGED_TAIL.set(Some(tail));
                     }
                 }

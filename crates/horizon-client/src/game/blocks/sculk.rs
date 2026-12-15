@@ -1303,8 +1303,7 @@ impl Game<'_> {
         let mut laps = horizon_client::spans::laps();
         self.sculk_prepare();
         laps.lap("sculk_prepare");
-        self.load_warden_tracker();
-        self.sculk.tracker.tick();
+        self.tick_warden_tracker();
         self.tick_darkness_blend();
         laps.lap("sculk_wardens");
         // Idle fast path (#14221): with no sculk block listener loaded, no

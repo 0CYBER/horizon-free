@@ -247,6 +247,9 @@ impl Game<'_> {
             .map(|(c, v)| (*c, *v))
             .collect();
         for (conn, camera) in cameras {
+            if self.player_tick_canceled(conn) {
+                continue;
+            }
             let Some(host) = self.lan.as_ref() else {
                 return;
             };

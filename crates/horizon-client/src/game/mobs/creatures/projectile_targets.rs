@@ -162,6 +162,214 @@ impl Game<'_> {
         targets.extend(self.pickable_object_targets());
         targets
     }
+
+    /// Write stamps of every source `projectile_targets` and guest projectile
+    /// target caches read, so a per-entity tick hook rebuilds them only when it
+    /// actually mutated a target source.
+    pub(in crate::game) fn projectile_target_stamp(&self) -> ProjectileTargetStamp {
+        ProjectileTargetStamp {
+            mobs: self.mobs.stamp(),
+            boats: self.boats.stamp(),
+            carts: self.carts.stamp(),
+            tnts: self.tnts.stamp(),
+            item_frames: self.item_frames.stamp(),
+            armor_stands: self.armor_stands.stamp(),
+            player: self.player_view().filter(|p| p.alive).map(|p| p.bounds),
+            special: self.special_targets(),
+            guests: self.lan.as_ref().map_or_else(Vec::new, |h| {
+                h.hub
+                    .guests
+                    .iter()
+                    .filter(|g| h.hub.here(g))
+                    .map(|g| {
+                        (
+                            g.conn,
+                            g.entity_id as u32,
+                            g.position,
+                            g.dead,
+                            g.spectator(),
+                        )
+                    })
+                    .collect()
+            }),
+        }
+    }
+}
+
+/// Snapshot of projectile target sources' write stamps and live bounds.
+#[derive(PartialEq)]
+pub(in crate::game) struct ProjectileTargetStamp {
+    mobs: horizon_client::join_seq::ListStamp,
+    boats: horizon_client::join_seq::ListStamp,
+    carts: horizon_client::join_seq::ListStamp,
+    tnts: horizon_client::join_seq::ListStamp,
+    item_frames: horizon_client::join_seq::ListStamp,
+    armor_stands: horizon_client::join_seq::ListStamp,
+    player: Option<Aabb>,
+    special: Vec<(u32, Aabb)>,
+    guests: Vec<(u32, u32, [f64; 3], bool, bool)>,
+}
+
+/// Cached projectile hit targets and per-pass entity metadata for `tick_projectiles_now`.
+pub(super) struct ProjectileTargetCache {
+    pub(super) targets: Vec<(Who, Aabb)>,
+    pub(super) cells: horizon_client::projectile_reach::TargetCells,
+    pub(super) free_stands: bool,
+    pub(super) breezes: Vec<u32>,
+    pub(super) has_guests: bool,
+    pub(super) guests_due: bool,
+    pub(super) targets_guests: Vec<(Who, Aabb)>,
+    pub(super) cells_guests: horizon_client::projectile_reach::TargetCells,
+    pub(super) guest_entities: Vec<(u32, u32)>,
+    pub(super) host_dead: bool,
+    pub(super) dead_guests: Vec<u32>,
+}
+
+impl Game<'_> {
+    /// Builds the projectile hit target cache for one tick (or rebuilds it after
+    /// a per-entity hook mutated a target source).
+    pub(super) fn projectile_target_cache(&self) -> ProjectileTargetCache {
+        let targets = self.projectile_targets();
+        let free_stands = self
+            .armor_stands
+            .iter()
+            .any(|a| a.no_physics.unwrap_or(a.marker || a.no_gravity));
+        let breezes: Vec<u32> = self
+            .mobs
+            .iter()
+            .filter(|m| m.alive() && m.species() == horizon_client::mobs::Species::Breeze)
+            .map(|m| m.id)
+            .collect();
+        let has_guests = self.lan_has_projectile_targets();
+        let lazy = has_guests && self.lan_projectile_guests_lazy();
+        let (targets_guests, cells_guests) = if has_guests && !lazy {
+            self.lan_projectile_guest_cells(&targets)
+        } else {
+            Default::default()
+        };
+        let cells = horizon_client::projectile_reach::TargetCells::new(&targets);
+        let guest_entities = self.lan_guest_entities();
+        let host_dead = self.player_view().is_some_and(|p| !p.alive);
+        let dead_guests: Vec<u32> = self.lan.as_ref().map_or_else(Vec::new, |h| {
+            h.hub
+                .guests
+                .iter()
+                .filter(|g| g.dead)
+                .map(|g| g.conn)
+                .collect()
+        });
+        ProjectileTargetCache {
+            targets,
+            cells,
+            free_stands,
+            breezes,
+            has_guests,
+            guests_due: lazy,
+            targets_guests,
+            cells_guests,
+            guest_entities,
+            host_dead,
+            dead_guests,
+        }
+    }
+
+    /// Runs batch `entity_tick_pre` for non-`entity_tick_each` projectiles before
+    /// `self.creatures.projectiles.lift()`, returning the round and whether any
+    /// eligible projectile needs per-entity Pre/Post delivery.
+    pub(super) fn native_projectile_pre_batch(
+        &mut self,
+        ticking: &impl Fn(i32, i32) -> bool,
+        through: u32,
+    ) -> (super::super::native_ticks::TickRound, bool) {
+        let mut round = self.native_tick_round();
+        if round.is_listening() {
+            let mut i = 0;
+            while let Some(p) = self.creatures.projectiles.get(i) {
+                let (id, join, at, kind) = (p.id, p.join, p.position, p.entity_type());
+                if id <= through
+                    && ticking(at.x.floor() as i32, at.z.floor() as i32)
+                    && !round.each(kind)
+                {
+                    let before_stamp = self.creatures.projectiles.stamp();
+                    self.native_tick_pre_batch(
+                        &mut round,
+                        id,
+                        super::super::native_ticks::TickKind::Fixed(kind),
+                    );
+                    if self.creatures.projectiles.stamp() != before_stamp {
+                        i = self
+                            .creatures
+                            .projectiles
+                            .iter()
+                            .position(|p| p.id <= through && p.join > join)
+                            .unwrap_or(self.creatures.projectiles.len());
+                        continue;
+                    }
+                }
+                i += 1;
+            }
+        }
+        let has_each = round.has_each()
+            && self
+                .creatures
+                .projectiles
+                .iter()
+                .any(|p| p.id <= through && round.each(p.entity_type()));
+        (round, has_each)
+    }
+
+    /// Hands the lifted projectile list back to `self.creatures.projectiles` for a
+    /// per-entity hook, lifts it again afterwards, and remaps loop state or rebuilds
+    /// target caches only when the hook mutated them. Returns whether the projectile
+    /// list changed membership or order.
+    pub(super) fn projectile_yield_each(
+        &mut self,
+        projectiles: &mut horizon_client::join_seq::JoinList<Projectile, false>,
+        proj_ids: &mut Vec<u32>,
+        keep_flags: &mut Vec<bool>,
+        impacts: &mut Vec<super::super::native_projectiles::Impact>,
+        cache: &mut ProjectileTargetCache,
+        fire: impl FnOnce(&mut Self),
+    ) -> bool {
+        let pass = projectiles.take_owned_pass();
+        self.creatures
+            .projectiles
+            .restore(pass, horizon_client::join_seq::RestoreOrder::SpawnsFirst);
+        let proj_stamp = self.creatures.projectiles.stamp();
+        let target_stamp = self.projectile_target_stamp();
+        fire(self);
+        let proj_changed = self.creatures.projectiles.stamp() != proj_stamp;
+        let targets_changed = self.projectile_target_stamp() != target_stamp;
+        *projectiles = self.creatures.projectiles.lift();
+        let reordered = proj_changed && !proj_ids.iter().copied().eq(projectiles.iter().map(|p| p.id));
+        if reordered {
+            let indices: std::collections::HashMap<_, _> = projectiles
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (p.id, i))
+                .collect();
+            let mut new_keep = vec![true; projectiles.len()];
+            for (id, &keep) in proj_ids.iter().zip(keep_flags.iter()) {
+                if let Some(&i) = indices.get(id) {
+                    new_keep[i] = keep;
+                }
+            }
+            impacts.retain_mut(|imp| {
+                let Some(&i) = indices.get(&proj_ids[imp.index]) else {
+                    return false;
+                };
+                imp.index = i;
+                true
+            });
+            *keep_flags = new_keep;
+            proj_ids.clear();
+            proj_ids.extend(projectiles.iter().map(|p| p.id));
+        }
+        if targets_changed {
+            *cache = self.projectile_target_cache();
+        }
+        reordered
+    }
 }
 
 #[cfg(test)]

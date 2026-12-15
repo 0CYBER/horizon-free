@@ -1,8 +1,10 @@
 //! Entities ticking for native mods (`native_entity_tick_pre`, `native_entity_tick_post`:
 //! NeoForge's `EntityTickEvent.Pre` and `.Post`). A family of entities ticks in its own loop,
-//! and the loops of the mobs and the items hold their lists out of `Game`, so a family hands
-//! its ticking entities to a `TickRound` before the loop and hears the Posts after it; the
-//! minecarts and boats, whose loops can call the hooks, ask for each one in turn.
+//! and the loops of the mobs, items, projectiles, players and unsimulated entities hold their
+//! lists or run batch passes, so a family hands its ticking entities to a `TickRound` before
+//! the loop and hears the Posts after it — or around each entity's own tick when a mod names
+//! its type with `entity_tick_each` / `entity_tick_each_entity`; minecarts, boats and general
+//! entities ask for each one in turn.
 //!
 //! Each entity's position writes are filed for `entity_entering_section`
 //! (`entity_sections.rs`) while its tick is still running: a round keeps its entities while
@@ -12,9 +14,11 @@ use horizon_client::mobs::MobType;
 use std::sync::Arc;
 
 /// The type of an entity in a round, as the hooks name it.
+#[derive(Clone)]
 pub(super) enum TickKind {
     Fixed(&'static str),
     Mob(Arc<MobType>),
+    Owned(Box<str>),
 }
 
 impl TickKind {
@@ -22,12 +26,13 @@ impl TickKind {
         match self {
             Self::Fixed(id) => id,
             Self::Mob(kind) => &kind.id,
+            Self::Owned(id) => id,
         }
     }
 }
 
 /// The entities of one family in one tick.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(in crate::game) struct TickRound {
     /// Whether this game is a server the tick hooks hear: otherwise no Pre or Post is told.
     listening: bool,
@@ -73,6 +78,14 @@ impl TickRound {
     /// Whether `entity_entering_section` is listened to: each entity's position updates are filed.
     pub(super) fn sections(&self) -> bool {
         self.sections
+    }
+    /// Whether `entity_tick_pre`/`entity_tick_post` are listened to on this server.
+    pub(super) fn is_listening(&self) -> bool {
+        self.listening
+    }
+    /// Whether any mod requested per-entity Pre/Post delivery on this server.
+    pub(super) fn has_each(&self) -> bool {
+        self.listening && self.each_any
     }
     /// Whether the round keeps the entities that tick: a mod hears their ticks or their moves.
     pub(super) fn listening(&self) -> bool {
@@ -406,6 +419,625 @@ mod tests {
                     "burning item should be destroyed"
                 );
                 assert_eq!(*log.lock().unwrap(), vec![(301, "pre"), (301, "post")]);
+            });
+        });
+    }
+
+
+
+    #[test]
+    fn entity_tick_projectiles_each_cancel_and_target_refresh() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        use crate::game::api_values::install_parts;
+        use horizon_client::chunk::Chunk;
+        use horizon_client::mobs::Mob;
+        use horizon_client::projectiles::{Projectile, ProjectileKind};
+        use horizon_core::geometry::Vec3;
+        use mod_api::{
+            EntityTickListenedEvent, EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks,
+            ModEntry, Mods, Registrar, RegistrationContext, ServerHost,
+        };
+        use std::sync::{Arc, Mutex};
+
+        /// Records the block contacts a projectile sweeps, with the swept
+        /// entity's position, and pushes it along +x on each contact.
+        #[derive(Clone, Default)]
+        struct ContactPart {
+            contacts: Arc<Mutex<Vec<([i32; 3], [f64; 3])>>>,
+        }
+        #[mod_api::horizon_part]
+        impl mod_api::BlockPart for ContactPart {
+            fn entity_inside(
+                &self,
+                host: &mut dyn mod_api::LevelRandomHost,
+                event: &mut mod_api::EntityInsideEvent<'_>,
+            ) {
+                let swept = host.swept_entity().map(|s| s.position).unwrap_or_default();
+                self.contacts
+                    .lock()
+                    .unwrap()
+                    .push(([event.pos.x, event.pos.y, event.pos.z], swept));
+                event.run_after(
+                    mod_api::InsideEffect::Freeze,
+                    mod_api::EntityWrite::Push([1.0, 0.0, 0.0]),
+                );
+            }
+        }
+
+        struct ProjMod {
+            each: bool,
+            cancel_id: Option<u32>,
+            move_mob_after: Option<(u32, u32, [f64; 3])>,
+            log: Arc<Mutex<Vec<(u32, String, &'static str)>>>,
+            part: Option<ContactPart>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for ProjMod {
+            fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
+                if self.each {
+                    r.entity_tick_each("minecraft:arrow");
+                }
+                if let Some(part) = &self.part {
+                    let stone = r.block_key("minecraft:stone");
+                    r.block_part(stone, part.clone());
+                }
+            }
+            fn entity_tick_listened(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickListenedEvent,
+            ) {
+                event.listened = true;
+            }
+            fn entity_tick_pre(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPreEvent<'_>,
+            ) -> Flow {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.to_owned(), "pre"));
+                if self.cancel_id == Some(event.entity) {
+                    Flow::Cancel
+                } else {
+                    Flow::Continue
+                }
+            }
+            fn entity_tick_post(
+                &self,
+                host: &mut dyn ServerHost,
+                event: &mut EntityTickPostEvent<'_>,
+            ) {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.to_owned(), "post"));
+                if let Some((after_arrow, mob_id, dest)) = self.move_mob_after
+                    && event.entity == after_arrow
+                    && let Some(mob) = host.entity(mob_id)
+                {
+                    let _ = mob.teleport_to(host, dest, None);
+                }
+            }
+        }
+
+        // 1) Named arrows: Pre/Post per arrow, canceling arrow 3 skips its flight and Post,
+        //    and moving a zombie in arrow 1's Post lets arrow 2 hit it on the same tick.
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mods: Mods = vec![ModEntry::new(
+            "proj_each_test",
+            Box::new(ProjMod {
+                each: true,
+                cancel_id: Some(403),
+                move_mob_after: Some((401, 450, [2.0, 64.0, 8.0])),
+                log: log.clone(),
+                part: None,
+            }),
+        )]
+        .into();
+        mod_api::testing::with_parts_scope(|| {
+            mod_platform::testing::with_mods(mods.clone(), || {
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+                game.options.dedicated = Some(Vec::new());
+                install_parts(&mods).unwrap();
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+
+                let zombie_type = game
+                    .res
+                    .mob_types()
+                    .get("minecraft:zombie")
+                    .unwrap()
+                    .clone();
+                let mut zombie = Mob::new(450, zombie_type, Vec3::new(12.0, 64.0, 12.0), 0.0);
+                let start_hp = zombie.health;
+                zombie.invulnerable_time = 0;
+                game.mobs.push(zombie);
+
+                let arrow_kind = || ProjectileKind::Arrow {
+                    base_damage: 2.0,
+                    critical: false,
+                    effect: None,
+                };
+                let mut a1 = Projectile::new(arrow_kind(), Vec3::new(1.0, 65.0, 2.0), None);
+                a1.id = 401;
+                a1.velocity = Vec3::new(1.0, 0.0, 0.0);
+                let mut a2 = Projectile::new(arrow_kind(), Vec3::new(1.0, 65.0, 8.0), None);
+                a2.id = 402;
+                a2.velocity = Vec3::new(2.0, 0.0, 0.0);
+                let mut a3 = Projectile::new(arrow_kind(), Vec3::new(1.0, 65.0, 14.0), None);
+                a3.id = 403;
+                a3.velocity = Vec3::new(2.0, 0.0, 0.0);
+                game.creatures.projectiles.extend([a1, a2, a3]);
+                game.next_entity = 500;
+                game.ticked_entities_through = 500;
+
+                game.tick_projectiles().unwrap();
+
+                assert_eq!(
+                    *log.lock().unwrap(),
+                    vec![
+                        (401, "minecraft:arrow".to_owned(), "pre"),
+                        (401, "minecraft:arrow".to_owned(), "post"),
+                        (402, "minecraft:arrow".to_owned(), "pre"),
+                        (402, "minecraft:arrow".to_owned(), "post"),
+                        (403, "minecraft:arrow".to_owned(), "pre"),
+                    ]
+                );
+                // Canceled arrow 403 did not fly.
+                let a3_after = game
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .find(|p| p.id == 403)
+                    .expect("canceled arrow stays");
+                assert_eq!(a3_after.position, Vec3::new(1.0, 65.0, 14.0));
+                // Zombie moved in arrow 401's Post was struck by arrow 402 on the same tick.
+                let zombie_after = game.mobs.iter().find(|m| m.id == 450).unwrap();
+                assert!(
+                    zombie_after.health < start_hp,
+                    "mob moved in arrow 1 Post should be hit by arrow 2 on the same tick"
+                );
+            });
+        });
+
+        // 2) Unnamed projectiles: batch Pre then batch Post.
+        let batch_log = Arc::new(Mutex::new(Vec::new()));
+        let batch_mods: Mods = vec![ModEntry::new(
+            "proj_batch_test",
+            Box::new(ProjMod {
+                each: false,
+                cancel_id: None,
+                move_mob_after: None,
+                log: batch_log.clone(),
+                part: None,
+            }),
+        )]
+        .into();
+        mod_api::testing::with_parts_scope(|| {
+            mod_platform::testing::with_mods(batch_mods.clone(), || {
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+                game.options.dedicated = Some(Vec::new());
+                install_parts(&batch_mods).unwrap();
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+
+                let mut s1 =
+                    Projectile::new(ProjectileKind::Snowball, Vec3::new(2.0, 65.0, 2.0), None);
+                s1.id = 411;
+                s1.velocity = Vec3::new(0.5, 0.0, 0.0);
+                let mut s2 =
+                    Projectile::new(ProjectileKind::Snowball, Vec3::new(2.0, 65.0, 4.0), None);
+                s2.id = 412;
+                s2.velocity = Vec3::new(0.5, 0.0, 0.0);
+                game.creatures.projectiles.extend([s1, s2]);
+                game.next_entity = 500;
+                game.ticked_entities_through = 500;
+
+                game.tick_projectiles().unwrap();
+
+                assert_eq!(
+                    *batch_log.lock().unwrap(),
+                    vec![
+                        (411, "minecraft:snowball".to_owned(), "pre"),
+                        (412, "minecraft:snowball".to_owned(), "pre"),
+                        (411, "minecraft:snowball".to_owned(), "post"),
+                        (412, "minecraft:snowball".to_owned(), "post"),
+                    ]
+                );
+            });
+        });
+
+        // 3) A canceled projectile is out of the contact sweep: arrow 431 sits
+        //    in stone but its canceled tick records no contact and takes no
+        //    push, while the uncanceled arrow 432 in its own stone block is
+        //    swept and pushed.
+        let contacts: Arc<Mutex<Vec<([i32; 3], [f64; 3])>>> = Arc::new(Mutex::new(Vec::new()));
+        let contact_log: Arc<Mutex<Vec<(u32, String, &'static str)>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let mods3: Mods = vec![ModEntry::new(
+            "proj_cancel_contact_test",
+            Box::new(ProjMod {
+                each: true,
+                cancel_id: Some(431),
+                move_mob_after: None,
+                log: contact_log,
+                part: Some(ContactPart {
+                    contacts: contacts.clone(),
+                }),
+            }),
+        )]
+        .into();
+        mod_api::testing::with_parts_scope(|| {
+            mod_platform::testing::with_mods(mods3.clone(), || {
+                // Parts install before the game opens, so it publishes the
+                // block index with this part (the entity-inside tests' order).
+                install_parts(&mods3).unwrap();
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+                game.options.dedicated = Some(Vec::new());
+                // The dedicated fixture stops short of the open that resolves
+                // parts; publish the by-state part table as with_game does.
+                crate::game::native_entity_refs::tests::resolve_parts(&game).unwrap();
+                let _ = horizon_client::block_contact::HOOKS
+                    .set(crate::game::native_hooks::BLOCK_CONTACT_HOOKS);
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                game.world.set(2, 65, 2, stone).unwrap();
+                game.world.set(5, 65, 2, stone).unwrap();
+
+                let resting_arrow = |id: u32, at: Vec3| {
+                    let mut a = Projectile::new(
+                        ProjectileKind::Arrow {
+                            base_damage: 2.0,
+                            critical: false,
+                            effect: None,
+                        },
+                        at,
+                        None,
+                    );
+                    a.id = id;
+                    a.previous = at;
+                    a.velocity = Vec3::ZERO;
+                    a
+                };
+                game.creatures.projectiles.extend([
+                    resting_arrow(431, Vec3::new(2.5, 65.0, 2.5)),
+                    resting_arrow(432, Vec3::new(5.5, 65.0, 2.5)),
+                ]);
+                game.next_entity = 500;
+                game.ticked_entities_through = 500;
+
+                let dim = game.dim.id();
+                horizon_client::block_contact::in_level(Some(dim), || {
+                    game.tick_projectiles().unwrap();
+                });
+
+                let seen = contacts.lock().unwrap();
+                assert!(
+                    !seen.iter().any(|(pos, _)| *pos == [2, 65, 2]),
+                    "canceled arrow 431 must not be swept: {seen:?}"
+                );
+                assert!(
+                    seen.iter()
+                        .any(|(pos, p)| *pos == [5, 65, 2] && p[0] > 4.0 && p[0] < 6.0),
+                    "control arrow 432 must be swept: {seen:?}"
+                );
+                drop(seen);
+                let canceled = game
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .find(|p| p.id == 431)
+                    .expect("canceled arrow stays");
+                assert_eq!(
+                    canceled.velocity,
+                    Vec3::ZERO,
+                    "no contact push reaches a canceled projectile"
+                );
+                let control = game
+                    .creatures
+                    .projectiles
+                    .iter()
+                    .find(|p| p.id == 432)
+                    .expect("control arrow stays");
+                assert!(
+                    control.velocity.x > 0.0,
+                    "the part's push reaches the uncanceled arrow: {:?}",
+                    control.velocity
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn entity_tick_players_cancel_skips_server_tick_parts_and_keeps_do_tick() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        use crate::game::api_values::install_parts;
+        use crate::game::native_item_places::tests::{guest, open_to_lan};
+        use mod_api::{
+            EntityTickListenedEvent, EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks,
+            HostSide, ModEntry, Mods, PlayerTickPostEvent, PlayerTickPreEvent, Registrar,
+            RegistrationContext, ServerHost,
+        };
+        use std::sync::{Arc, Mutex};
+
+        struct PlayerTickMod {
+            cancel_entity: u32,
+            log: Arc<Mutex<Vec<(u32, &'static str)>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for PlayerTickMod {
+            fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
+                r.entity_tick_each("minecraft:player");
+            }
+            fn entity_tick_listened(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickListenedEvent,
+            ) {
+                event.listened = true;
+            }
+            fn entity_tick_pre(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPreEvent<'_>,
+            ) -> Flow {
+                if event.kind == "minecraft:player" {
+                    self.log.lock().unwrap().push((event.entity, "entity_pre"));
+                    if event.entity == self.cancel_entity {
+                        return Flow::Cancel;
+                    }
+                }
+                Flow::Continue
+            }
+            fn entity_tick_post(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPostEvent<'_>,
+            ) {
+                if event.kind == "minecraft:player" {
+                    self.log.lock().unwrap().push((event.entity, "entity_post"));
+                }
+            }
+            fn player_tick_pre(&self, _host: HostSide<'_>, event: &mut PlayerTickPreEvent) {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push((event.player.entity().id(), "player_pre"));
+            }
+            fn player_tick_post(&self, _host: HostSide<'_>, event: &mut PlayerTickPostEvent) {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push((event.player.entity().id(), "player_post"));
+            }
+        }
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mods: Mods = vec![ModEntry::new(
+            "player_entity_tick_test",
+            Box::new(PlayerTickMod {
+                cancel_entity: 501,
+                log: log.clone(),
+            }),
+        )]
+        .into();
+        mod_api::testing::with_parts_scope(|| {
+            mod_platform::testing::with_mods(mods.clone(), || {
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+                game.options.dedicated = Some(Vec::new());
+                install_parts(&mods).unwrap();
+                open_to_lan(&mut game);
+
+                let mut g1 = guest(1);
+                g1.entity_id = 501;
+                g1.uuid = 1001;
+                g1.position = [100.0, 64.0, 100.0];
+                let mut g2 = guest(2);
+                g2.entity_id = 502;
+                g2.uuid = 1002;
+                g2.position = [100.0, 64.0, 100.0];
+                // Give both guests an invalid crafting-table menu at (0, 64, 0) out of reach.
+                let host = game.lan.as_mut().unwrap();
+                host.owner = Some(crate::game::lan::Owner {
+                    uuid: 1001,
+                    saved: None,
+                });
+                host.hub.guests.push(g1);
+                host.hub.guests.push(g2);
+                *host.menus.entry(1).or_default().crafting.table = Some((
+                    1,
+                    0,
+                    Box::new(horizon_client::menu::Menu::new(
+                        horizon_client::menu::Kind::Crafting,
+                    )),
+                    [0, 64, 0],
+                ));
+                *host.menus.entry(2).or_default().crafting.table = Some((
+                    2,
+                    0,
+                    Box::new(horizon_client::menu::Menu::new(
+                        horizon_client::menu::Kind::Crafting,
+                    )),
+                    [0, 64, 0],
+                ));
+                game.sculk.tracker_loaded = true;
+                game.sculk.tracker.cooldown_ticks = 10;
+
+                game.tick_guests();
+                game.tick_sculk_entities();
+
+                // Canceled guest 1 keeps its invalid table menu and warden cooldown;
+                // non-canceled guest 2 had its out-of-reach table menu closed.
+                let host = game.lan.as_ref().unwrap();
+                assert!(
+                    host.menus
+                        .get(&1)
+                        .and_then(|m| m.crafting.table.as_ref())
+                        .is_some(),
+                    "canceled player should skip menu stillValid"
+                );
+                assert!(
+                    host.menus
+                        .get(&2)
+                        .and_then(|m| m.crafting.table.as_ref())
+                        .is_none(),
+                    "non-canceled player should close invalid menu"
+                );
+                assert_eq!(
+                    game.sculk.tracker.cooldown_ticks, 10,
+                    "canceled owner should skip warden spawn tracker tick"
+                );
+                // Canceled guest 1 still ran doTick (player_pre/player_post) but got no entity_post;
+                // guest 2 got entity_pre, player_pre, player_post, entity_post.
+                assert_eq!(
+                    *log.lock().unwrap(),
+                    vec![
+                        (501, "entity_pre"),
+                        (501, "player_pre"),
+                        (501, "player_post"),
+                        (502, "entity_pre"),
+                        (502, "player_pre"),
+                        (502, "player_post"),
+                        (502, "entity_post"),
+                    ]
+                );
+            });
+        });
+    }
+
+    #[test]
+    fn entity_tick_unsimulated_entities_each_and_batch() {
+        if std::env::var_os("HORIZON_TEST_RESOURCES").is_none() {
+            return;
+        }
+        use crate::game::api_values::install_parts;
+        use crate::game::commands::OtherEntity;
+        use horizon_client::chunk::Chunk;
+        use horizon_client::join_seq::JoinSeq;
+        use horizon_core::geometry::Vec3;
+        use mod_api::{
+            EntityTickListenedEvent, EntityTickPostEvent, EntityTickPreEvent, Flow, Hooks,
+            ModEntry, Mods, Registrar, RegistrationContext, ServerHost,
+        };
+        use std::sync::{Arc, Mutex};
+
+        struct DisplayMod {
+            cancel_id: u32,
+            log: Arc<Mutex<Vec<(u32, String, &'static str)>>>,
+        }
+        #[mod_api::__subscriptions]
+        impl Hooks for DisplayMod {
+            fn register(&self, r: &mut dyn Registrar, _cx: &RegistrationContext) {
+                r.entity_tick_each("minecraft:text_display");
+            }
+            fn entity_tick_listened(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickListenedEvent,
+            ) {
+                event.listened = true;
+            }
+            fn entity_tick_pre(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPreEvent<'_>,
+            ) -> Flow {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.to_owned(), "pre"));
+                if event.entity == self.cancel_id {
+                    Flow::Cancel
+                } else {
+                    Flow::Continue
+                }
+            }
+            fn entity_tick_post(
+                &self,
+                _host: &mut dyn ServerHost,
+                event: &mut EntityTickPostEvent<'_>,
+            ) {
+                self.log
+                    .lock()
+                    .unwrap()
+                    .push((event.entity, event.kind.to_owned(), "post"));
+            }
+        }
+
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let mods: Mods = vec![ModEntry::new(
+            "unsimulated_tick_test",
+            Box::new(DisplayMod {
+                cancel_id: 604,
+                log: log.clone(),
+            }),
+        )]
+        .into();
+        mod_api::testing::with_parts_scope(|| {
+            mod_platform::testing::with_mods(mods.clone(), || {
+                let mut resources = None;
+                let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+                game.options.dedicated = Some(Vec::new());
+                install_parts(&mods).unwrap();
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+
+                let make_other = |id: u32, kind: &str| OtherEntity {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    id,
+                    kind: kind.to_owned(),
+                    position: Vec3::new(2.0, 64.0, 2.0),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    item_transformation: None,
+                    interaction: None,
+                    knot_check: None,
+                    eye: None,
+                };
+                game.others.push(make_other(601, "minecraft:text_display"));
+                game.others.push(make_other(603, "minecraft:marker"));
+                game.others.push(make_other(602, "minecraft:text_display"));
+                game.others.push(make_other(604, "minecraft:marker"));
+
+                game.begin_ordered_ticks();
+                game.run_ordered_ticks(JoinSeq::MAX, false).unwrap();
+                game.tick_unsimulated_others();
+
+                assert_eq!(
+                    *log.lock().unwrap(),
+                    vec![
+                        // Named text displays fire one by one in join order during run_ordered_ticks.
+                        (601, "minecraft:text_display".to_owned(), "pre"),
+                        (601, "minecraft:text_display".to_owned(), "post"),
+                        (602, "minecraft:text_display".to_owned(), "pre"),
+                        (602, "minecraft:text_display".to_owned(), "post"),
+                        // Unnamed markers fire in batch afterwards; 604 is canceled so gets no Post.
+                        (603, "minecraft:marker".to_owned(), "pre"),
+                        (604, "minecraft:marker".to_owned(), "pre"),
+                        (603, "minecraft:marker".to_owned(), "post"),
+                    ]
+                );
             });
         });
     }

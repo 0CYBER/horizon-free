@@ -5081,8 +5081,18 @@ impl Game<'_> {
             self.flush_lan_explosions();
             return self.flush_wind_bursts();
         }
-        let mut projectiles = self.creatures.projectiles.lift();
         let ticking = self.entity_ticking_area();
+        // `EntityTickList.forEach`: a projectile that joined during this
+        // tick's entity pass (a mob's shot) first ticks on the next one; a
+        // player's or a dispenser's, which join before the pass, tick now.
+        let through = self.ticked_entities_through;
+        let (mut round, has_each) = self.native_projectile_pre_batch(&ticking, through);
+        let mut projectiles = self.creatures.projectiles.lift();
+        let mut proj_ids: Vec<u32> = if has_each {
+            projectiles.iter().map(|p| p.id).collect()
+        } else {
+            Vec::new()
+        };
         let mut hits = Vec::new();
         // Shulker bullets a fire hurt destroyed in their tick.
         let mut burned = Vec::new();
@@ -5100,71 +5110,32 @@ impl Game<'_> {
         let hear = self.native_hears_impacts();
         let mut impacts: Vec<Impact> = Vec::new();
         let mut vehicle_winds = self.vehicle_winds();
-        let targets = self.projectile_targets();
-        // A stand without gravity has `noPhysics`: hurting projectiles skip it.
-        let free_stands = self
-            .armor_stands
-            .iter()
-            .any(|a| a.no_physics.unwrap_or(a.marker || a.no_gravity));
-        let breezes: Vec<u32> = self
-            .mobs
-            .iter()
-            .filter(|m| m.alive() && m.species() == Species::Breeze)
-            .map(|m| m.id)
-            .collect();
-        // Mobs' projectiles also hit the guests (game/network/lan_mobs.rs). Their boxes are gathered at the
-        // first projectile that asks for them: a pass of stuck arrows and wind charges asks for none.
-        let has_guests = self.lan_has_projectile_targets();
-        let lazy = has_guests && self.lan_projectile_guests_lazy();
-        let mut guests_due = lazy;
-        let (mut targets_guests, mut cells_guests) = if has_guests && !lazy {
-            self.lan_projectile_guest_cells(&targets)
-        } else {
-            Default::default()
-        };
-        // Each projectile is handed the boxes within its reach and the ones it names (its owner, a
-        // shulker bullet's target), in list order: the same hits as the whole list, which with
-        // thousands of players was players x projectiles boxes and a copy of them per projectile.
-        let mut cells = horizon_client::projectile_reach::TargetCells::new(&targets);
+        let mut cache = self.projectile_target_cache();
         let mut near: Vec<(Who, Aabb)> = Vec::new();
         let border = Some(self.border.bounds());
-        // Every guest, not only the ones a projectile can hit: a dead or
-        // spectating guest's pearl or arrow still resolves to them.
-        let guest_entities = self.lan_guest_entities();
         // ThrownEnderpearl.tick: a dead player's pearl is discarded in
         // place of its tick while ender_pearls_vanish_on_death is on.
         let vanish = self
             .ui
             .rules
             .bool_at(horizon_client::gamerules::vanilla::ENDER_PEARLS_VANISH_ON_DEATH);
-        let host_dead = self.player_view().is_some_and(|p| !p.alive);
-        let dead_guests: Vec<u32> = self.lan.as_ref().map_or_else(Vec::new, |h| {
-            h.hub
-                .guests
-                .iter()
-                .filter(|g| g.dead)
-                .map(|g| g.conn)
-                .collect()
-        });
-        // `EntityTickList.forEach`: a projectile that joined during this
-        // tick's entity pass (a mob's shot) first ticks on the next one; a
-        // player's or a dispenser's, which join before the pass, tick now.
-        let through = self.ticked_entities_through;
         // `#minecraft:redirectable_projectile`'s members this tick: what a
         // pearl, arrow or trident may strike (`Projectile.isPickable`).
         let redirectable_types = self.redirectable_types();
         // The projectiles of those types, listed once for the whole pass
-        // (nothing below adds to or removes from the list until the loop
-        // ends), so each projectile's search goes over these alone.
-        let redirectable_candidates =
+        // (recomputed below if a per-entity hook changes the list), so each
+        // projectile's search goes over these alone.
+        let mut redirectable_candidates =
             redirectable_projectile_indices(&projectiles, &redirectable_types);
-        for i in 0..projectiles.len() {
+        let mut i = 0;
+        while i < projectiles.len() {
             if projectiles[i].id > through {
+                i += 1;
                 continue;
             }
             // ServerLevel.tick: losing an entity-ticking ticket must not
             // advance projectile flags or motion while its chunk unloads.
-            let at = projectiles[i].position;
+            let mut at = projectiles[i].position;
             // `AbstractHurtingProjectile.tick`'s discard, applied here
             // because a projectile outside the ticking area never reaches
             // its tick: on the server a hurting projectile in a chunk that
@@ -5174,11 +5145,67 @@ impl Game<'_> {
                 && !self.world.loaded(at.x.floor() as i32, at.z.floor() as i32)
             {
                 keep_flags[i] = false;
+                i += 1;
                 continue;
             }
             if !ticking(at.x.floor() as i32, at.z.floor() as i32) {
                 projectiles.update(i, |p| p.previous = at);
+                i += 1;
                 continue;
+            }
+            let current_id = projectiles[i].id;
+            if round.canceled(current_id) {
+                i += 1;
+                continue;
+            }
+            let mut current_join = projectiles[i].join;
+            let current_kind = projectiles[i].entity_type();
+            let each_here = has_each && round.each(current_kind);
+            if each_here {
+                let mut canceled = false;
+                let proj_changed = self.projectile_yield_each(
+                    &mut projectiles,
+                    &mut proj_ids,
+                    &mut keep_flags,
+                    &mut impacts,
+                    &mut cache,
+                    |game| {
+                        game.native_entity_tick_pre(
+                            game.dim.id(),
+                            current_id,
+                            current_kind,
+                            &mut canceled,
+                        );
+                    },
+                );
+                if proj_changed {
+                    redirectable_candidates =
+                        redirectable_projectile_indices(&projectiles, &redirectable_types);
+                }
+                if canceled {
+                    round.cancel(current_id);
+                    i = if proj_changed {
+                        projectiles
+                            .iter()
+                            .position(|p| p.id <= through && p.join > current_join)
+                            .unwrap_or(projectiles.len())
+                    } else {
+                        i + 1
+                    };
+                    continue;
+                }
+                if proj_changed {
+                    let Some(new_i) = projectiles.iter().position(|p| p.id == current_id) else {
+                        i = projectiles
+                            .iter()
+                            .position(|p| p.id <= through && p.join > current_join)
+                            .unwrap_or(projectiles.len());
+                        continue;
+                    };
+                    i = new_i;
+                    current_join = projectiles[i].join;
+                }
+                at = projectiles[i].position;
             }
             // A ghast's fireball or a wind charge is pickable, so a pearl, an
             // arrow or a trident can strike it (`Projectile.isPickable`,
@@ -5209,7 +5236,8 @@ impl Game<'_> {
                     if vanish
                         && matches!(p.kind, ProjectileKind::EnderPearl)
                         && p.owner == Some(Who::Player)
-                        && p.guest.map_or(host_dead, |c| dead_guests.contains(&c))
+                        && p.guest
+                            .map_or(cache.host_dead, |c| cache.dead_guests.contains(&c))
                     {
                         keep_flags[i] = false;
                         return;
@@ -5225,12 +5253,12 @@ impl Game<'_> {
                     let shooter = p
                         .guest
                         .filter(|_| pvp)
-                        .and_then(|c| guest_entities.iter().find(|(g, _)| *g == c))
+                        .and_then(|c| cache.guest_entities.iter().find(|(g, _)| *g == c))
                         .map(|&(_, id)| Who::Mob(id));
                     if shooter.is_some() {
                         p.owner = shooter;
                     }
-                    let use_guests = (mob_shot || pvp) && has_guests;
+                    let use_guests = (mob_shot || pvp) && cache.has_guests;
                     if p.arrow.is_some() && !horizon_client::arrows::reads_targets(p) {
                         // A stuck arrow's tick asks no box: none is gathered for it (thousands of
                         // arrows lie in the ground after a battle).
@@ -5252,13 +5280,20 @@ impl Game<'_> {
                             n += 1;
                         }
                         if use_guests {
-                            if std::mem::take(&mut guests_due) {
-                                (targets_guests, cells_guests) =
-                                    self.lan_projectile_guest_cells(&targets);
+                            if std::mem::take(&mut cache.guests_due) {
+                                (cache.targets_guests, cache.cells_guests) =
+                                    self.lan_projectile_guest_cells(&cache.targets);
                             }
-                            cells_guests.select(&targets_guests, reach, &named[..n], &mut near);
+                            cache.cells_guests.select(
+                                &cache.targets_guests,
+                                reach,
+                                &named[..n],
+                                &mut near,
+                            );
                         } else {
-                            cells.select(&targets, reach, &named[..n], &mut near);
+                            cache
+                                .cells
+                                .select(&cache.targets, reach, &named[..n], &mut near);
                         }
                         // The pickable projectiles come after the entities.
                         near.extend_from_slice(&winds);
@@ -5266,7 +5301,7 @@ impl Game<'_> {
                     let (keep, hit) = if p.arrow.is_some() {
                         horizon_client::arrows::tick(p, &scene, &near)
                     } else {
-                        if free_stands {
+                        if cache.free_stands {
                             self.drop_no_physics_stands(&p.kind, &mut near);
                         }
                         p.tick(&ProjWorld {
@@ -5341,7 +5376,7 @@ impl Game<'_> {
                         at,
                     } = hit
                         && !wind
-                        && breezes.contains(&id)
+                        && cache.breezes.contains(&id)
                     {
                         // `Projectile.hitTargetOrDeflectSelf`: the same
                         // deflector again neither deflects (no draw, no
@@ -5422,6 +5457,32 @@ impl Game<'_> {
                     at,
                     keep_flags[i],
                 );
+            if each_here {
+                let proj_changed = self.projectile_yield_each(
+                    &mut projectiles,
+                    &mut proj_ids,
+                    &mut keep_flags,
+                    &mut impacts,
+                    &mut cache,
+                    |game| {
+                        game.native_entity_tick_post(game.dim.id(), current_id, current_kind);
+                    },
+                );
+                if proj_changed {
+                    redirectable_candidates =
+                        redirectable_projectile_indices(&projectiles, &redirectable_types);
+                }
+                i = if proj_changed {
+                    projectiles
+                        .iter()
+                        .position(|p| p.id <= through && p.join > current_join)
+                        .unwrap_or(projectiles.len())
+                } else {
+                    i + 1
+                };
+            } else {
+                i += 1;
+            }
         }
         self.creatures.pickable_projectile_targets = winds;
         for (block, position, movement) in snow_contacts {
@@ -5481,6 +5542,11 @@ impl Game<'_> {
             if last_ticked_join.is_none_or(|last| projectiles[i].join > last) {
                 continue;
             }
+            // A canceled tick skips the flight and its block contacts alike:
+            // `applyEffectsFromBlocks` is part of the tick that did not run.
+            if round.canceled(projectiles[i].id) {
+                continue;
+            }
             let mut swept = None;
             projectiles.update(i, |p| {
                 swept = Some((p.previous, p.position));
@@ -5515,6 +5581,7 @@ impl Game<'_> {
                     .play("minecraft:entity.generic.burn", Some(at), 0.4, pitch);
             }
         }
+        self.native_tick_post_batch(round);
         for (p, hit) in hits {
             let Some((mut p, hit)) = self.broken_vehicle_retick(p, hit, &mut vehicle_winds) else {
                 continue;

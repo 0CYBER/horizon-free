@@ -761,6 +761,9 @@ impl Game<'_> {
                 host.play
                     .iter()
                     .filter_map(|(conn, p)| {
+                        if self.player_tick_canceled(*conn) {
+                            return None;
+                        }
                         let gm = p.merchant.as_ref()?;
                         let id = gm.merchant.mob?;
                         let g = host
