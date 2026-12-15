@@ -503,6 +503,10 @@ impl FixedStep {
     pub fn set_frozen_ticks_to_run(&mut self, ticks: i32) {
         self.manager.base.set_frozen_ticks_to_run(ticks);
     }
+    /// `TickRateManager.frozenTicksToRun`: steps still left to run while frozen.
+    pub fn frozen_ticks_to_run(&self) -> i32 {
+        self.manager.base.frozen_ticks_to_run()
+    }
     pub fn sprinting(&self) -> bool {
         self.manager.is_sprinting()
     }

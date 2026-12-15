@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientViewClientHost::tick_rate", "type:ClientTickRate"]
+why = "Adds a client host read of the client's synchronised tick rate, freeze state, and remaining frozen steps (ClientLevel.tickRateManager) so client mods can inspect ticking state without intercepting packets."
+migrate = "Additive. Call host.tick_rate() on the client; returns None outside a client world."

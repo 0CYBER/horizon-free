@@ -65,6 +65,14 @@ pub trait ClientViewClientHost {
     #[access(ClientSetup)]
     fn clock(&self) -> Option<Clock>;
     /// Side: client.
+    /// The client's tick rate state as the server last synchronised it
+    /// (`ClientLevel.tickRateManager`: `tickrate`, `isFrozen`, `frozenTicksToRun`).
+    /// Readable once a client level exists (from login on, before the player is placed),
+    /// and `None` outside a client world: on the title screen, before login, or while
+    /// reconfiguring.
+    #[access(ClientSetup)]
+    fn tick_rate(&self) -> Option<ClientTickRate>;
+    /// Side: client.
     /// The first block along the view within `distance` (at most 1024), past the loaded chunks over the distant terrain.
     #[access(ClientSetup)]
     fn raycast(&self, distance: f32) -> Option<Hit>;

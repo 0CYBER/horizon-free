@@ -1,0 +1,1 @@
+horizon-client game::remote::client_tick_rate_tests::tick_rate_reads_the_clients_tick_rate_manager lib daily resources
