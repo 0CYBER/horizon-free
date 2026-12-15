@@ -6143,12 +6143,18 @@ impl Hub {
                 }
                 // PlayerChunkSender.onChunkBatchReceivedByClient.
                 S::ChunkBatchReceived(p) => {
+                    const MAX_CHUNKS_PER_TICK: f32 = 64.0;
                     self.guests.update(i, |g| {
                         g.unacknowledged = g.unacknowledged.saturating_sub(1);
-                        g.chunks_per_tick = if p.chunks_per_tick.is_nan() {
+                        // Worker decoding can put a batch's start and finish on different
+                        // frames. Keep the in-process owner at the usual cap so waiting
+                        // for a frame cannot throttle delivery to one column per tick.
+                        g.chunks_per_tick = if g.address == super::conn::MEMORY_ADDRESS {
+                            MAX_CHUNKS_PER_TICK
+                        } else if p.chunks_per_tick.is_nan() {
                             0.01
                         } else {
-                            p.chunks_per_tick.clamp(0.01, 64.0)
+                            p.chunks_per_tick.clamp(0.01, MAX_CHUNKS_PER_TICK)
                         };
                         if g.unacknowledged == 0 {
                             g.batch_quota = 1.0;

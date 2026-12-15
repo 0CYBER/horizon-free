@@ -3630,6 +3630,37 @@ fn the_watch_trio_follows_each_sent_chunk() {
     });
 }
 
+/// On the in-process connection an acknowledgement can span client frames,
+/// even though there is no network to wait for. A loopback socket is still
+/// a network guest and must be able to ask for one column at a time.
+#[test]
+fn slow_batch_feedback_only_paces_socket_guests() {
+    let mut world = floor_at(0);
+    let socket = "127.0.0.1:25565".parse().unwrap();
+    for (address, chunks_per_tick, expected) in [
+        (crate::lan::conn::MEMORY_ADDRESS, 0.25, 4),
+        (socket, 0.25, 1),
+        (socket, 2.0, 2),
+    ] {
+        let (mut hub, _rx) = hub_with_a_guest();
+        hub.ticks = 3;
+        hub.guests.update(0, |g| {
+            g.address = address;
+            g.loaded = true;
+            g.chunk_queue = vec![(0, 0), (-1, 0), (0, -1), (-1, -1)];
+            g.unacknowledged = 1;
+        });
+        assert!(hub.next_batch(0, &world, None).is_none());
+        tick_packet(
+            &mut hub,
+            &mut world,
+            S::ChunkBatchReceived(play::ChunkBatchReceived { chunks_per_tick }),
+        );
+        let batch = hub.next_batch(0, &world, None).expect("ack frees a batch");
+        assert_eq!(batch.near.len(), expected, "{address}");
+    }
+}
+
 /// A single-player memory connection sends every ready view column before
 /// `PlayerLoaded`. After that, on a respawn, and for a socket guest, the
 /// batch is `chunks_per_tick` again (64). An unlit column stays out, and
