@@ -70,6 +70,17 @@ impl Game<'_> {
                 .filter(|m| m.extra.mount == Some(vehicle) && !m.removed)
                 .map(|m| (m.extra.vehicle_order, m.id, false)),
         );
+        // A general row that rides `vehicle` is a passenger too: it counts
+        // toward the admission checks even though no seat place is kept for
+        // it, so it is listed last.
+        seats.extend(
+            self.resident_entities
+                .general
+                .rows
+                .iter()
+                .filter(|row| row.mount == Some(vehicle))
+                .map(|row| (i64::MAX, row.id, false)),
+        );
         seats.sort_by_key(|&(place, ..)| place);
         seats
     }

@@ -58,7 +58,7 @@ impl Game<'_> {
     }
 
     /// The type of the vehicle with entity id `id`.
-    fn native_vehicle_kind(&self, id: u32) -> String {
+    pub(in crate::game) fn native_vehicle_kind(&self, id: u32) -> String {
         if let Some(b) = self.boat_object(id) {
             b.entity_type()
         } else if let Some(c) = self.cart_object(id) {
@@ -69,6 +69,18 @@ impl Game<'_> {
             "minecraft:cushion".into()
         } else if let Some(m) = self.mob_object(id) {
             mob_kind(m)
+        } else if let Some(row) = self
+            .resident_entities
+            .general
+            .rows
+            .iter()
+            .find(|row| row.id == id)
+        {
+            // A declared general entity mounts by its registered type, the
+            // key mount listeners match on.
+            crate::game::general::general_type_catalog()
+                .key(row.type_slot)
+                .to_owned()
         } else if self.armor_stands.iter().any(|a| a.id == id) {
             self.target_type(Target::Stand(id))
         } else if self.others.iter().any(|o| o.id == id) {

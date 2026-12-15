@@ -273,6 +273,17 @@ impl Game<'_> {
                 // it out of its list and drops its UUID and saved compound so a
                 // later row with that UUID starts clean.
                 Target::General(id) => {
+                    if self.riding == Some(id) {
+                        self.stop_riding();
+                        if self.riding == Some(id) {
+                            // A mount hook canceled the dismount: keep the row
+                            // and its state queued until the player can get
+                            // off, instead of deleting the vehicle out from
+                            // under them. The next sweep tries again.
+                            self.persist.removals.push(t);
+                            continue;
+                        }
+                    }
                     let rows = &self.resident_entities.general.rows;
                     if let Some(i) = rows.iter().position(|row| row.id == id) {
                         self.discard_entity(super::entity::EntityHandle::General(i));

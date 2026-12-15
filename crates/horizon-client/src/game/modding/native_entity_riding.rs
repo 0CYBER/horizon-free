@@ -171,18 +171,25 @@ impl Game<'_> {
         self.entity(self.native_root_vehicle_id(entity.id(), target)?)
     }
 
-    /// Follow full object links, returning no root for a cycle. Only mobs can
-    /// be intermediate vehicles. Their object count plus the non-Mob endpoints
-    /// bounds the walk without truncating valid trees or allocating a visited set.
+    /// Follow full object links, returning no root for a cycle. Only mobs and
+    /// general rows can be intermediate vehicles. Their counts plus the
+    /// non-Mob endpoints bounds the walk without truncating valid trees or
+    /// allocating a visited set.
     pub(super) fn native_root_vehicle_id(&self, id: u32, target: Target) -> Option<u32> {
         let mut root = id;
         let mut next = self.native_vehicle_id(target);
-        for _ in 0..=self.mobs.len() + self.persist.off_level.len() + 1 {
+        for _ in 0..=self.mobs.len()
+            + self.resident_entities.general.rows.len()
+            + self.persist.off_level.len()
+            + 1
+        {
             let Some(vehicle) = next else {
                 return Some(root);
             };
             root = vehicle;
-            next = self.native_vehicle_id(Target::Mob(vehicle));
+            next = self
+                .native_vehicle_id(Target::Mob(vehicle))
+                .or_else(|| self.native_vehicle_id(Target::General(vehicle)));
         }
         None
     }
@@ -603,7 +610,7 @@ impl Game<'_> {
                         self.mount.jump_ticks = 0;
                         self.mount.jump_scale = 0.0;
                     }
-                    Target::Stand(id) | Target::Other(id) => {
+                    Target::Stand(id) | Target::Other(id) | Target::General(id) => {
                         let Some(seat) = self.seat(id) else {
                             return false;
                         };
@@ -639,7 +646,8 @@ impl Game<'_> {
             | Target::Boat(id)
             | Target::Cart(id)
             | Target::Stand(id)
-            | Target::Other(id) => id,
+            | Target::Other(id)
+            | Target::General(id) => id,
             _ => return None,
         };
         if self.entity(vehicle_id).is_none()
@@ -652,12 +660,18 @@ impl Game<'_> {
         }
         // Intermediate vehicles can be retained objects, not ordinary handles.
         let mut current = Some(vehicle_id);
-        for _ in 0..=self.mobs.len() + self.persist.off_level.len() + 1 {
+        for _ in 0..=self.mobs.len()
+            + self.resident_entities.general.rows.len()
+            + self.persist.off_level.len()
+            + 1
+        {
             let Some(id) = current else { break };
             if rider == Target::Mob(id) {
                 return None;
             }
-            current = self.native_vehicle_id(Target::Mob(id));
+            current = self
+                .native_vehicle_id(Target::Mob(id))
+                .or_else(|| self.native_vehicle_id(Target::General(id)));
         }
         if current.is_some() {
             return None;
@@ -713,7 +727,7 @@ impl Game<'_> {
                     return None;
                 }
             }
-            Target::Stand(id) | Target::Other(id) => {
+            Target::Stand(id) | Target::Other(id) | Target::General(id) => {
                 if self.seat(id).is_none() || (!force && !self.seated_passengers(id).is_empty()) {
                     return None;
                 }
@@ -1249,12 +1263,9 @@ mod tests {
             let pig = add_mob(game, 62, "minecraft:pig", Vec3::new(1.5, 64.0, 0.5));
             let cow = add_mob(game, 63, "minecraft:cow", Vec3::new(2.5, 64.0, 0.5));
             let heard = |game: &Game, what: &str| {
-                game.audio
-                    .capture
-                    .as_ref()
-                    .map_or(0, |sounds| {
-                        sounds.iter().filter(|s| s.event.ends_with(what)).count()
-                    })
+                game.audio.capture.as_ref().map_or(0, |sounds| {
+                    sounds.iter().filter(|s| s.event.ends_with(what)).count()
+                })
             };
             let clear = |game: &mut Game| {
                 if let Some(c) = game.audio.capture.as_mut() {
@@ -1262,14 +1273,20 @@ mod tests {
                 }
             };
             game.audio.capture = Some(Vec::new());
-            assert!(game.entity_start_riding(pig, ghast, true), "the first mob boards");
+            assert!(
+                game.entity_start_riding(pig, ghast, true),
+                "the first mob boards"
+            );
             assert_eq!(
                 heard(game, "harness_goggles_down"),
                 1,
                 "goggles down for the first rider"
             );
             clear(game);
-            assert!(game.entity_start_riding(cow, ghast, true), "the second mob boards");
+            assert!(
+                game.entity_start_riding(cow, ghast, true),
+                "the second mob boards"
+            );
             assert_eq!(
                 heard(game, "harness_goggles_down"),
                 0,
@@ -2038,6 +2055,161 @@ mod tests {
             assert!(!game.start_riding_target(Target::Mob(30), Target::Mob(32), false));
             assert!(game.start_riding_target(Target::Mob(30), Target::Mob(32), true));
             assert_eq!(game.mobs[0].extra.mount, Some(32));
+        });
+    }
+
+    struct DeclareVehicle(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    #[mod_api::__subscriptions]
+    impl Hooks for DeclareVehicle {
+        fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+            r.declare_general_entity(
+                "vehicle",
+                mod_api::GeneralEntityCategory::Misc,
+                0.8,
+                1.9,
+                mod_api::GeneralSavePolicy::Save,
+                true,
+                8,
+                3,
+                1,
+                &[],
+            )
+            .unwrap();
+        }
+
+        fn entity_mount(&self, _: &mut dyn ServerHost, event: &mut EntityMountEvent<'_>) -> Flow {
+            self.0.lock().unwrap().push(event.vehicle_kind.to_owned());
+            Flow::Continue
+        }
+    }
+
+    fn general_row(id: u32, slot: usize) -> crate::game::general::GeneralRow {
+        crate::game::general::GeneralRow {
+            id,
+            uuid: [9, 9, 9, 9],
+            join: horizon_client::join_seq::JoinSeq::UNJOINED,
+            type_slot: slot,
+            position: Vec3::new(0.5, 64.0, 0.5),
+            previous: Vec3::new(0.5, 64.0, 0.5),
+            velocity: Vec3::ZERO,
+            rotation: [0.0, 0.0],
+            previous_rotation: [0.0, 0.0],
+            age: 0,
+            dimensions_override: None,
+            render_bounds_override: None,
+            fall_distance: 0.0,
+            payload_version: 1,
+            payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
+            mount: None,
+            attachment_lifetime: Default::default(),
+            base: Default::default(),
+        }
+    }
+
+    /// A declared general entity is a seat vehicle: its declared dimensions
+    /// seat the player, a mob mounts it, the root walk follows through it to
+    /// the mob under it, and the dimension/render-bounds setters refuse bad
+    /// values without writing.
+    #[test]
+    #[ignore = "daily"]
+    fn general_vehicle_seat_boarding_root_and_setters() {
+        mod_platform::__private::initialize()
+            .expect("test registration requires the mod API runtime");
+        let _phase =
+            mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Registration);
+        let kinds = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "testvehicle",
+            Box::new(DeclareVehicle(kinds.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            super::super::native_entity_refs::tests::with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                let slot = crate::game::general::general_type_catalog()
+                    .slot("testvehicle:vehicle")
+                    .expect("the fixture declared the vehicle type");
+                game.resident_entities
+                    .general
+                    .rows
+                    .push(general_row(9001, slot));
+                // Declared dimensions seat a rider.
+                let seat = game.seat(9001).expect("a general row is a seat vehicle");
+                assert_eq!((seat.width, seat.height), (0.8, 1.9));
+                // The player boards; a mob under the row makes it an intermediate.
+                assert!(game.start_riding_target(Target::Player, Target::General(9001), true));
+                assert_eq!(game.riding, Some(9001));
+                let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+                for id in [9002, 9003] {
+                    game.mobs.push(Mob::new(id, pig.clone(), Vec3::ZERO, 0.0));
+                }
+                game.resident_entities.general.rows[0].mount = Some(9002);
+                game.resident_entities.general.mount_writes += 1;
+                // A mob mounts the general vehicle, and the root walk follows
+                // mob -> general -> mob instead of stopping at the general row.
+                assert!(game.start_riding_target(Target::Mob(9003), Target::General(9001), true));
+                assert_eq!(
+                    game.mobs.iter().find(|m| m.id == 9003).unwrap().extra.mount,
+                    Some(9001)
+                );
+                assert_eq!(
+                    game.native_root_vehicle_id(9003, Target::Mob(9003)),
+                    Some(9002),
+                    "the root walk stops at the general intermediate"
+                );
+                // The row's passenger counts for admission: a second rider is
+                // refused without force, and the mount hook named the
+                // registered type.
+                assert!(
+                    game.seated_passengers(9001)
+                        .iter()
+                        .any(|&(_, id, _)| id == 9003),
+                    "the general row counts its passenger"
+                );
+                assert_eq!(
+                    game.native_vehicle_kind(9001),
+                    "testvehicle:vehicle",
+                    "mount events carry the registered type"
+                );
+                game.mobs.push(Mob::new(9004, pig.clone(), Vec3::ZERO, 0.0));
+                assert!(
+                    !game.start_riding_target(Target::Mob(9004), Target::General(9001), false),
+                    "the seat already holds a passenger"
+                );
+                assert!(game.start_riding_target(Target::Mob(9004), Target::General(9001), true));
+                assert!(
+                    kinds
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|kind| kind == "testvehicle:vehicle"),
+                    "entity_mount heard the registered type: {:?}",
+                    kinds.lock().unwrap()
+                );
+                // Setters write valid values and refuse invalid ones whole.
+                let vehicle = game.entity(9001).expect("the row resolves");
+                assert!(game.entity_set_dimensions(vehicle, 2.0, 3.0));
+                assert_eq!(game.seat(9001).unwrap().height, 3.0);
+                assert!(!game.entity_set_dimensions(vehicle, -1.0, 3.0));
+                assert!(!game.entity_set_dimensions(vehicle, f64::NAN, 3.0));
+                assert_eq!(game.seat(9001).unwrap().height, 3.0, "a refusal wrote");
+                assert!(game.entity_set_render_bounding_box(
+                    vehicle,
+                    Some([[-1.0, 0.0, -1.0], [1.0, 2.0, 1.0]])
+                ));
+                assert!(!game.entity_set_render_bounding_box(
+                    vehicle,
+                    Some([[1.0, 0.0, 0.0], [-1.0, 2.0, 1.0]])
+                ));
+                assert!(!game.entity_set_dimensions(
+                    EntityRef::new(vehicle.epoch(), 9999),
+                    1.0,
+                    1.0
+                ));
+            });
         });
     }
 }

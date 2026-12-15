@@ -1248,7 +1248,7 @@ impl Game<'_> {
     }
 
     /// A saved mob and, under `Passengers`, the mobs riding it.
-    pub(super) fn load_mob(&mut self, tag: Tag, mount: Option<u32>) -> Option<u32> {
+    pub(in crate::game) fn load_mob(&mut self, tag: Tag, mount: Option<u32>) -> Option<u32> {
         self.load_mob_transferred(tag, mount, None)
     }
 
@@ -1726,7 +1726,7 @@ impl Game<'_> {
         self.riding = id;
     }
     /// A mob's entity tag with the mobs riding it under `Passengers`.
-    pub(super) fn mob_tree_nbt(&mut self, i: usize) -> Tag {
+    pub(in crate::game) fn mob_tree_nbt(&mut self, i: usize) -> Tag {
         self.mob_object_tree_nbt(MobObject::Resident(i))
     }
     /// Forget an entity that left the world (its UUID and loaded compound).
@@ -2576,6 +2576,16 @@ impl Game<'_> {
             && m.extra
                 .mount
                 .is_none_or(|v| self.boat_object(v).is_none() && self.cart_object(v).is_none())
+            // A mob riding a saved general row saves inside that row's tag,
+            // not as a root (see GeneralRow::save_nbt).
+            && !m.extra.mount.is_some_and(|v| {
+                self.resident_entities.general.rows.iter().any(|r| {
+                    r.id == v
+                        && crate::game::general::general_type_catalog()
+                            .save_policy(r.type_slot)
+                            == mod_api::GeneralSavePolicy::Save
+                })
+            })
             && keys.contains(&chunk_of(m.position))
             && !m.removed;
         saves.then(|| (chunk_of(self.mobs[i].position), self.mob_tree_nbt(i)))

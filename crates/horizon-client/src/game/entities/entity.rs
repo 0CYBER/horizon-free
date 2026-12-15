@@ -572,6 +572,17 @@ impl RenderEntityBounds for Cushion {
     }
 }
 
+impl RenderEntityBounds for GeneralRow {
+    fn render_id(&self) -> u32 {
+        self.id
+    }
+
+    fn render_bounds(&self, alpha: f64) -> Aabb {
+        let at = self.previous.lerp(self.position, alpha);
+        self.render_cull_bounds(at)
+    }
+}
+
 /// Whether this projectile still lives its list's tick: an arrow's state was
 /// not removed. A thrown projectile leaves its list through the batch's own
 /// keep flags, not a field of its own.

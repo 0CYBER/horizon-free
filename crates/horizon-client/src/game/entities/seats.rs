@@ -71,6 +71,20 @@ impl Game<'_> {
                 width,
             });
         }
+        if let Some(row) = self.resident_entities.general.rows.iter().find(|row| {
+            row.id == id
+                && !self
+                    .persist
+                    .removals
+                    .contains(&super::commands::Target::General(id))
+        }) {
+            let (width, height) = row.effective_dimensions();
+            return Some(Seat {
+                position: row.position,
+                height,
+                width: width as f32,
+            });
+        }
         let o = self.others.iter().find(|o| o.id == id)?;
         // `Marker.couldAcceptPassenger` is false: not even `/ride`'s forced
         // `startRiding(vehicle, true, true)` puts a rider on a marker.

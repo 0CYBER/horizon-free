@@ -1374,6 +1374,27 @@ pub trait EntitiesBackendMut {
     #[access(WorldOnly)]
     fn entity_set_item_frame_rotation(&mut self, entity: EntityRef, rotation: u8) -> bool;
     /// Side: server.
+    /// Sets a declared general entity's bounding box dimensions (`width` and `height`, in blocks)
+    /// centered horizontally on its feet, overriding its declared type dimensions. Non-finite or
+    /// negative values are refused. Overrides are session-only: they are not saved and revert to
+    /// the declared dimensions on reload. False for any other entity kind, a stale handle, or on
+    /// a client.
+    #[access(WorldOnly)]
+    fn entity_set_dimensions(&mut self, entity: EntityRef, width: f64, height: f64) -> bool;
+    /// Side: server.
+    /// Sets a declared general entity's render culling box (`min` and `max` corners, in blocks
+    /// relative to its position, as `block_entity_render_bounding_box` widens a block entity's
+    /// render box). Non-finite corners (except infinite bounds for never-culled entities) or
+    /// inverted axes (`min > max`) are refused. Pass `None` to return to the entity's bounding box.
+    /// Overrides are session-only: they are not saved and revert to the bounding box on reload.
+    /// False for any other entity kind, a stale handle, or on a client.
+    #[access(WorldOnly)]
+    fn entity_set_render_bounding_box(
+        &mut self,
+        entity: EntityRef,
+        bounds: Option<[[f64; 3]; 2]>,
+    ) -> bool;
+    /// Side: server.
     /// Sets the entity's no-gravity flag (`Entity.setNoGravity`).
     /// Dropped items answer too, and mark themselves for syncing so clients
     /// receive both the set and the clear. False for a stale handle.

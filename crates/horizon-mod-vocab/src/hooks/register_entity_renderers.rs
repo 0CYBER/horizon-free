@@ -8,8 +8,9 @@ pub trait Hooks {
     /// type replaces the earlier one; a type the game does not know is logged with its id and
     /// draws nothing new. Asked once at start on the client, before resources load; the game
     /// resolves each type's renderer on every resource load. This build draws the registered
-    /// renderers of content mods' thrown types and of the living types drawn as mobs (in place of
-    /// the model and its vanilla layers); the other entity families keep their own drawing.
+    /// renderers of content mods' thrown types, the living types drawn as mobs (in place of the
+    /// model and its vanilla layers), item frames, and declared general entity types; the other
+    /// entity families keep their own drawing.
     #[notes = r#"## Entity renderers
 
 An entity renderer (NeoForge's `EntityRenderersEvent.RegisterRenderers` and `EntityRenderer`) gives an
