@@ -3341,6 +3341,7 @@ mod tests {
                 stuck: Vec3::ZERO,
                 damage: Default::default(),
                 saved: None,
+                size_answer: None,
             });
             game.tick_one_falling(0, &[]).unwrap();
             assert!(game.falling.is_empty());
@@ -3388,6 +3389,7 @@ mod tests {
                 stuck: Vec3::ZERO,
                 damage: Default::default(),
                 saved: None,
+                size_answer: None,
             });
             game.tick_one_falling(0, &[]).unwrap();
             assert!(game.falling.is_empty());
