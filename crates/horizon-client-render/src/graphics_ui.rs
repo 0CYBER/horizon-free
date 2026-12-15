@@ -760,6 +760,16 @@ fn hdr_held(s: &Settings) -> &'static str {
     }
 }
 
+const MESH_MEMORY: &str = "horizon.graphics.mesh_memory";
+
+/// A full view is roughly a disc with one chunk of slack (`streaming::in_view_distance`).
+/// Budget about 300 KiB per column (3,200 quads at four 24-byte vertices each). Terrain,
+/// packs, packed meshes and server view limits all affect the actual cost.
+fn estimated_mesh_memory_gb(distance: i32) -> u32 {
+    let columns = std::f64::consts::PI * (f64::from(distance) + 1.0).powi(2);
+    (columns * 300.0 * 1024.0 / 1e9).round() as u32
+}
+
 /// The description beside `item` where it depends on [`setup`]; `text` otherwise.
 fn description(
     item: Item,
@@ -1708,7 +1718,11 @@ fn row(setting: Setting, s: &Settings, out: &EffectiveOutput) -> Row<Item> {
         _ => value.map_or(Value::Press, Value::Choice),
     };
     let about = lang::get(setting.text);
-    let chosen = lang::get(description(item, s, out, setting.text));
+    let chosen = if item == Item::Vanilla(Opt::RenderDistance) && s.render_distance > 48 {
+        lang::tr(MESH_MEMORY, &[&estimated_mesh_memory_gb(s.render_distance)])
+    } else {
+        lang::get(description(item, s, out, setting.text))
+    };
     Row {
         agent_id: match item {
             Item::Vanilla(opt) => opt.agent_id(),
@@ -3302,6 +3316,7 @@ mod tests {
                 "Undo",
                 "Done",
                 "Only with the default resource pack.",
+                MESH_MEMORY,
             ] {
                 lang::get(text);
             }
@@ -3590,6 +3605,50 @@ mod tests {
         set_key(&mut s, "fog", "true").unwrap();
         assert!(s.horizon.fog);
         assert_eq!(s.horizon.workers, 128);
+    }
+
+    #[test]
+    fn render_distance_warns_about_mesh_memory_past_48_chunks() {
+        use crate::hud::{HudAtlas, HudBatch};
+        let atlas = HudAtlas::build(&horizon_assets::resource_source::ResourceSource::directory(
+            "/nonexistent".into(),
+        ))
+        .unwrap();
+        let mut ui = ui();
+        let mut s = Settings::default();
+        let mut strip = |distance, lod| {
+            s.render_distance = distance;
+            s.horizon.lod_distance = lod;
+            let mut batch = HudBatch::scratch([1708, 960]);
+            let size = (batch.width, batch.height);
+            let at = ui.point_at(&s, size, Item::Vanilla(Opt::RenderDistance));
+            ui.draw_test_frame(&s, &mut batch, &atlas, at, false, None, &mut |_, _| {});
+            crate::widgets::end_frame(crate::widgets::generation() + 1);
+            let dock = Columns::of(size.0, size.1).dock;
+            let note = crate::widgets::last_labelled()
+                .into_iter()
+                .find(|w| [w.x, w.y, w.w, w.h] == dock)
+                .unwrap()
+                .label;
+            let lines = atlas.font.split(&Text::literal(&note), dock[2] - 24.0);
+            assert!(lines.len() <= 2, "truncated description: {note}");
+            note
+        };
+        lang::scoped(lang::Language::load(&[], "en_us"), || {
+            let normal = strip(48, 0);
+            assert!(normal.starts_with("Full-detail terrain range."));
+            let warning = strip(49, 0);
+            assert!(warning.contains("~2 GB"), "{warning}");
+            assert!(warning.contains("LOD Distance"), "{warning}");
+            let far = strip(128, 256);
+            assert!(far.contains("~16 GB"), "{far}");
+            assert_eq!(strip(32, 256), normal);
+        });
+        lang::scoped(lang::Language::load(&[], "de_de"), || {
+            let warning = strip(64, 0);
+            assert!(warning.contains("~4 GB"), "{warning}");
+            assert!(warning.contains("LOD-Weite"), "{warning}");
+        });
     }
 }
 
