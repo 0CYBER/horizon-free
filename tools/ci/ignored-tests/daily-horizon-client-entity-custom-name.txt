@@ -1,0 +1,2 @@
+# Entity custom-name read tests use prepared resources.
+horizon-client game::native_entity_data::tests::custom_name_reads_the_styled_name_or_none lib daily resources

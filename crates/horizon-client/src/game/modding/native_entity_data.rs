@@ -5,7 +5,12 @@
 //! stale handle or on a client, which the server sends no saved data or tags;
 //! only the name reads there.
 use super::{Game, commands::Target};
-use horizon_client::{entity_nbt::flag, scoreboard::json_to_tag, text::Text};
+use horizon_client::{
+    entity_nbt::{flag, name_text},
+    mobs::Mob,
+    scoreboard::json_to_tag,
+    text::Text,
+};
 use horizon_core::nbt::{Compound, Tag};
 use mod_api::{EntityRef, MobCategory};
 
@@ -147,6 +152,89 @@ impl Game<'_> {
             }
         }
         Some(self.target_name(t).plain())
+    }
+    /// The entity's custom display name as stored (`Entity.getCustomName`),
+    /// keeping style and click/hover events, or `None` when unnamed, a player,
+    /// or stale. Unlike `entity_name`, never falls back to a player's or
+    /// entity type's name. On a client, reads the server-synced
+    /// `Entity.DATA_CUSTOM_NAME` for a mob, armor stand, or display.
+    pub(super) fn entity_custom_name(&self, entity: EntityRef) -> Option<Text> {
+        if let Some(r) = &self.remote {
+            if !r.logged_in || self.native_lifecycle.epoch() != Some(entity.epoch()) {
+                return None;
+            }
+            let id = i32::try_from(entity.id()).ok()?;
+            if id == r.entity_id || r.level_player(id).is_some() {
+                return None;
+            }
+            if r.tracked(id).is_some()
+                && let Some(display) = self.text_displays.get(&id)
+            {
+                return display.custom_name.clone();
+            }
+            return match self.native_client_entity_target(entity)? {
+                Target::Mob(id) => self
+                    .mobs
+                    .iter()
+                    .find(|m| m.id == id)
+                    .and_then(Mob::display_custom_name),
+                Target::Stand(id) => self
+                    .armor_stands
+                    .iter()
+                    .find(|a| a.id == id)
+                    .and_then(|a| a.custom_name.clone()),
+                _ => None,
+            };
+        }
+        match self.native_entity_target(entity)? {
+            Target::Player | Target::Guest(_) => None,
+            Target::Mob(id) => self
+                .mobs
+                .iter()
+                .find(|m| m.id == id)
+                .and_then(Mob::display_custom_name),
+            Target::Stand(id) => self
+                .armor_stands
+                .iter()
+                .find(|a| a.id == id)
+                .and_then(|a| a.custom_name.clone()),
+            Target::Frame(id) => self
+                .item_frames
+                .iter()
+                .find(|f| f.id == id)
+                .and_then(|f| f.custom_name.as_ref())
+                .or_else(|| self.persist_raw(id).and_then(|r| r.get("CustomName")))
+                .map(name_text),
+            Target::Cushion(id) => self
+                .cushions
+                .iter()
+                .find(|c| c.id == id)
+                .and_then(|c| c.custom_name.as_ref())
+                .or_else(|| self.persist_raw(id).and_then(|r| r.get("CustomName")))
+                .map(name_text),
+            Target::Falling(id) => self
+                .falling
+                .iter()
+                .find(|f| f.id == id)
+                .and_then(|f| f.saved.as_ref())
+                .and_then(|saved| saved.1.get("CustomName"))
+                .or_else(|| self.persist_raw(id).and_then(|r| r.get("CustomName")))
+                .map(name_text),
+            Target::Spawner(id) => self
+                .persist_raw(id)
+                .or_else(|| {
+                    self.ominous_spawners
+                        .iter()
+                        .find(|s| s.id == id)
+                        .and_then(|s| s.raw.as_deref())
+                })
+                .and_then(|r| r.get("CustomName"))
+                .map(name_text),
+            other => super::native_entities::target_id(other)
+                .and_then(|id| self.persist_raw(id))
+                .and_then(|r| r.get("CustomName"))
+                .map(name_text),
+        }
     }
     /// Names the entity (`Entity.setCustomName`), or takes its name away
     /// with `None`: its name, its saved `CustomName` and, for a mob or an
@@ -445,6 +533,120 @@ mod tests {
                     .unwrap()
             );
             assert_eq!(mob.custom_name_visible(game), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn custom_name_reads_the_styled_name_or_none() {
+        use horizon_client::entities::{Cushion, ItemFrame};
+        use horizon_core::random::{EntityRandom, LegacyRandom};
+        use mod_api::text::{TextClick, TextStyle};
+
+        with_game(|game| {
+            // A mob: None until named, keeps style and click events, None when cleared or stale.
+            let mob = push_mob(game, 30, "minecraft:zombie");
+            assert_eq!(mob.custom_name(game), Ok(None));
+            let mut style = TextStyle::default();
+            style.color = Some("#ff5555".into());
+            style.bold = Some(true);
+            style.click = Some(TextClick::CopyToClipboard("grumbles".into()));
+            let styled = mod_api::Text::literal("Grumbles").with_style(style);
+            assert!(mob.set_custom_name(game, Some(styled.clone())).unwrap());
+            assert_eq!(mob.custom_name(game), Ok(Some(styled.clone())));
+            assert!(mob.set_custom_name(game, None).unwrap());
+            assert_eq!(mob.custom_name(game), Ok(None));
+
+            // A mob with only a plain spawn name returns it as literal text.
+            let plain_mob = push_mob(game, 31, "minecraft:pig");
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 31)
+                .unwrap()
+                .custom_name = Some("Porky".into());
+            assert_eq!(
+                plain_mob.custom_name(game),
+                Ok(Some(mod_api::Text::literal("Porky")))
+            );
+
+            // An armor stand keeps its styled name.
+            game.armor_stands.push(ArmorStand::new(32, Vec3::ZERO, 0.0));
+            let stand = game.entity(32).unwrap();
+            assert_eq!(stand.custom_name(game), Ok(None));
+            assert!(stand.set_custom_name(game, Some(styled.clone())).unwrap());
+            assert_eq!(stand.custom_name(game), Ok(Some(styled.clone())));
+
+            // An item frame converts its saved component back to Text.
+            game.item_frames.push(ItemFrame {
+                attachment_lifetime: Default::default(),
+                join: Default::default(),
+                id: 33,
+                pos: [0, 70, 0],
+                facing: 3,
+                glow: false,
+                item: None,
+                rotation: 0,
+                drop_chance: 1.0,
+                fixed: false,
+                invisible: false,
+                check_interval: 0,
+                custom_name: None,
+                random: EntityRandom::own(LegacyRandom::new(1)),
+            });
+            let frame = game.entity(33).unwrap();
+            assert_eq!(frame.custom_name(game), Ok(None));
+            assert!(frame.set_custom_name(game, Some(styled.clone())).unwrap());
+            // The frame keeps its name as a saved component, whose colour
+            // spelling names the vanilla red the hex stands for.
+            let mut frame_style = TextStyle::default();
+            frame_style.color = Some("red".into());
+            frame_style.bold = Some(true);
+            frame_style.click = Some(TextClick::CopyToClipboard("grumbles".into()));
+            let frame_styled = mod_api::Text::literal("Grumbles").with_style(frame_style);
+            assert_eq!(frame.custom_name(game), Ok(Some(frame_styled)));
+
+            // A cushion reads its own custom_name tag.
+            game.cushions.push(Cushion {
+                attachment_lifetime: Default::default(),
+                join: Default::default(),
+                id: 34,
+                position: Vec3::ZERO,
+                pos: [0, 70, 0],
+                yaw: 0.0,
+                color: 0,
+                check_interval: 0,
+                custom_name: Some(Tag::String("Seat".into())),
+            });
+            let cushion = game.entity(34).unwrap();
+            assert_eq!(
+                cushion.custom_name(game),
+                Ok(Some(mod_api::Text::literal("Seat")))
+            );
+
+            // An entity outside set_custom_name's write kinds reads saved CustomName.
+            game.build_registries();
+            assert!(game.as_console(|game| game.run_command(
+                r##"summon minecraft:experience_orb 0.5 70 0.5 {CustomName:{text:"Spark",color:"#55ff55"}}"##
+            )));
+            let orb_id = game.orbs.last().unwrap().id;
+            let orb = game.entity(orb_id).unwrap();
+            let mut orb_style = TextStyle::default();
+            // Saved-component colours likewise name the vanilla green.
+            orb_style.color = Some("green".into());
+            assert_eq!(
+                orb.custom_name(game),
+                Ok(Some(mod_api::Text::literal("Spark").with_style(orb_style)))
+            );
+
+            // Players have no custom name, and stale handles return None.
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(game.motion, Vec3::ZERO).unwrap(),
+            );
+            super::super::native_entity_refs::tests::bind_local_player(game, 20, 123);
+            let player = game.entity(20).unwrap();
+            assert_eq!(player.custom_name(game), Ok(None));
+            assert!(mob.discard(game));
+            assert_eq!(mob.custom_name(game), Ok(None));
         });
     }
 

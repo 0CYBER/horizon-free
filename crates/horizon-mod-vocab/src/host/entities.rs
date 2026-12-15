@@ -159,6 +159,21 @@ pub trait EntitiesBackend {
     /// 386.
     #[access(WorldOnly)]
     fn entity_name(&self, entity: EntityRef) -> Option<String>;
+    /// Side: both.
+    /// The entity's custom display name as stored (`Entity.getCustomName`),
+    /// keeping style and click/hover events, or `None` when the entity has
+    /// none (`Entity.hasCustomName` is `custom_name(..)?.is_some()`), is a
+    /// player, or the handle is stale. Unlike `entity_name`, this never falls
+    /// back to a player's or entity type's name. On a client, reads the
+    /// server-synced `Entity.DATA_CUSTOM_NAME` for a mob, armor stand, or
+    /// display (`text_display`, `item_display`, `block_display`). Refuses
+    /// text deeper than 512 component nodes. Inside a mob goal's
+    /// snapshot-only view, another mob seen only from the tick's snapshot
+    /// reads `None` even when named, so `custom_name(..)?.is_some()` does
+    /// not establish `hasCustomName` there; the ticking mob and live mobs
+    /// read normally.
+    #[access(WorldOnly)]
+    fn entity_custom_name(&self, entity: EntityRef) -> Result<Option<Text>, TextFormError>;
     /// Side: server.
     /// Whether the entity's name shows over it at any distance
     /// (`Entity.isCustomNameVisible`); false for the kinds that keep no name.

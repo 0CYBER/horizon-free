@@ -77,6 +77,17 @@ impl GoalCx<'_, '_> {
         }
     }
 
+    pub(super) fn r_entity_custom_name(
+        &self,
+        entity: EntityRef,
+    ) -> Result<Option<mod_api::Text>, mod_api::TextFormError> {
+        use super::super::api_values::TryIntoApi;
+        match self.entity_mob(entity).and_then(Mob::display_custom_name) {
+            Some(text) => text.try_into_api().map(Some),
+            None => Ok(None),
+        }
+    }
+
     pub(super) fn r_entity_custom_name_visible(&self, entity: EntityRef) -> Option<bool> {
         Some(self.entity_mob(entity)?.name_visible)
     }

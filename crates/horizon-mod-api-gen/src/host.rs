@@ -70,6 +70,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "mob_can_use_portal",
     "mob_target",
     "mob_raid",
+    "entity_custom_name",
     "entity_custom_name_visible",
     "entity_classification",
     "entity_permanently_invulnerable",

@@ -1,0 +1,2 @@
+ids = ["handle:EntityRef::custom_name"]
+why = "Expose a both-sides EntityRef::custom_name read returning the stored styled Text custom name (or None when unnamed, a player, or stale), keeping EntityRef::name unchanged."

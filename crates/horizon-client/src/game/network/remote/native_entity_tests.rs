@@ -126,6 +126,7 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
         me.name(&game as &dyn mod_api::ClientHost).as_deref(),
         Some("Steve")
     );
+    assert_eq!(me.custom_name(&game as &dyn mod_api::ClientHost), Ok(None));
 
     // An armor stand with a custom name and a helmet.
     let uuid = 0x0011_2233_4455_6677_8899_aabb_ccdd_eeff;
@@ -156,6 +157,10 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
         stand.name(&game as &dyn mod_api::ClientHost).as_deref(),
         Some("Greeter")
     );
+    assert_eq!(
+        stand.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(Some(mod_api::Text::literal("Greeter")))
+    );
     // The client keeps the stand's equipment for rendering, but only its own
     // player is exposed as a LivingRef.
     assert_eq!(game.living(stand), None);
@@ -180,6 +185,38 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
     game.handle_packet(add(21, 5, "minecraft:text_display", [4.0, 70.0, -3.0]))
         .unwrap();
     let display = game.entity(21).expect("the display is tracked");
+    assert_eq!(
+        display.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(None)
+    );
+    let styled_tag = horizon_client::scoreboard::json_to_tag(&serde_json::json!({
+        "text": "Banner",
+        "color": "#55ffff",
+        "bold": true
+    }));
+    game.handle_packet(C::SetEntityData(play::SetEntityData {
+        id: 21,
+        values: vec![(2, 6, Value::OptText(Some(styled_tag.clone())))],
+    }))
+    .unwrap();
+    let mut banner_style = mod_api::text::TextStyle::default();
+    // The synced component's colour reads back under its vanilla name.
+    banner_style.color = Some("aqua".into());
+    banner_style.bold = Some(true);
+    let expected_banner = mod_api::Text::literal("Banner").with_style(banner_style);
+    assert_eq!(
+        display.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(Some(expected_banner.clone()))
+    );
+    game.handle_packet(C::SetEntityData(play::SetEntityData {
+        id: 21,
+        values: vec![(2, 6, Value::OptText(None))],
+    }))
+    .unwrap();
+    assert_eq!(
+        display.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(None)
+    );
     assert_eq!(
         game.entity_kind(display)
             .map(|kind| kind.id(&game))
@@ -287,6 +324,33 @@ fn a_client_reads_the_entities_and_menu_the_server_shows_it() {
     assert_eq!(
         game.audio.heard.get("minecraft:entity.enderman.stare"),
         None
+    );
+    let enderman = game.entity(31).expect("the enderman is tracked");
+    assert_eq!(
+        enderman.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(None)
+    );
+    game.handle_packet(metadata(
+        31,
+        vec![(
+            2,
+            serializer::OPTIONAL_COMPONENT,
+            Value::OptText(Some(styled_tag)),
+        )],
+    ))
+    .unwrap();
+    assert_eq!(
+        enderman.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(Some(expected_banner))
+    );
+    game.handle_packet(metadata(
+        31,
+        vec![(2, serializer::OPTIONAL_COMPONENT, Value::OptText(None))],
+    ))
+    .unwrap();
+    assert_eq!(
+        enderman.custom_name(&game as &dyn mod_api::ClientHost),
+        Ok(None)
     );
     game.handle_packet(metadata(32, vec![stared(true), creepy(true)]))
         .unwrap();
