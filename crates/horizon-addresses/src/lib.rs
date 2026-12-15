@@ -48,6 +48,15 @@ pub const ISSUES: &str = "https://github.com/horizon-rust/horizon/issues";
 pub const LAUNCHER_README: &str =
     "https://github.com/horizon-rust/horizon/blob/main/launcher/README.md";
 
+/// This repository under its pre-GitHub host, with the separator GitLab puts after the
+/// project (`/-/blob/...`): the signed release list still carries `links.docs` in this
+/// form, and the launcher moves such links to [`GITHUB_REPO_PREFIX`].
+pub const GITLAB_REPO_PREFIX: &str = "https://gitlab.com/horizon-rust/horizon/-/";
+
+/// This repository on GitHub, with scheme and trailing slash: where
+/// [`GITLAB_REPO_PREFIX`] links move to.
+pub const GITHUB_REPO_PREFIX: &str = "https://github.com/horizon-rust/horizon/";
+
 /// Modpack file hosts, including GitHub's release redirects and the loader's Maven repository.
 /// The launcher and porting CLI pass this policy to the platform's checked downloader.
 pub const MODPACK_DOWNLOAD_HOSTS: &[&str] = &[
