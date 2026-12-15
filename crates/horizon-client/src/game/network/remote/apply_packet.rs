@@ -451,6 +451,10 @@ impl Game<'_> {
                 } else {
                     Holder::Entity(p.id as u32)
                 };
+                let previous_kind = self
+                    .entity_initialization
+                    .constructing_kind
+                    .replace((p.id as u32, kind.clone()));
                 self.initialize_entity(holder, &kind);
                 let replace = self.tracks_remote_entity(p.id);
                 self.spawn_entity(p.id, p.uuid, &kind, p.position, rotation);
@@ -477,6 +481,7 @@ impl Game<'_> {
                 }
                 self.move_remote_text_display(p.id, p.position, Some((rotation[0], rotation[1])));
                 self.move_remote_interaction(p.id, p.position);
+                self.entity_initialization.constructing_kind = previous_kind;
             }
             C::RemoveEntities(p) => {
                 for &id in &p.ids {

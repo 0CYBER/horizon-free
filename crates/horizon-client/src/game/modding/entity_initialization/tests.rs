@@ -400,6 +400,102 @@ fn client_login_tracking_and_retracking_initialize_the_client_store_once() {
 
 #[test]
 #[ignore = "daily"]
+fn client_construction_callbacks_resolve_the_packet_kind() {
+    use horizon_protocol::packets::play::{self, Clientbound as C};
+    type Seen = Arc<Mutex<Vec<(Holder, bool, Option<String>)>>>;
+    struct KindProbe(Seen);
+    #[mod_api::__subscriptions]
+    impl Hooks for KindProbe {
+        fn entity_constructing(&self, host: HostSide<'_>, event: &mut EntityConstructingEvent) {
+            if let HostSide::Client(host) = host
+                && let Holder::Entity(id) = event.holder
+            {
+                let handle = host.entity(id);
+                let kind = handle
+                    .and_then(|e| e.kind(host))
+                    .map(|k| k.id(host));
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((event.holder, handle.is_some(), kind));
+            }
+        }
+    }
+    let seen: Seen = Default::default();
+    let mods = vec![mod_api::ModEntry::new(
+        "kindprobe",
+        Box::new(KindProbe(seen.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(pipe, "Steve").unwrap();
+            game.handle_packet(C::Login(play::Login {
+                player_id: 7,
+                hardcore: false,
+                levels: vec!["minecraft:overworld".into()],
+                max_players: 20,
+                chunk_radius: 8,
+                simulation_distance: 8,
+                reduced_debug_info: false,
+                show_death_screen: true,
+                limited_crafting: false,
+                spawn: spawn_info(),
+                online_mode: false,
+                enforces_secure_chat: false,
+            }))
+            .unwrap();
+            let registry = game
+                .remote
+                .as_ref()
+                .unwrap()
+                .builtin
+                .get("minecraft:entity_type")
+                .unwrap()
+                .clone();
+            let add = |id: i32, uuid: u128, kind: &str| {
+                C::AddEntity(play::AddEntity {
+                    id,
+                    uuid,
+                    kind: registry.id(kind).unwrap(),
+                    position: [1.0, 70.0, 3.0],
+                    velocity: [0.0; 3],
+                    pitch: 0,
+                    yaw: 0,
+                    head_yaw: 0,
+                    data: 0,
+                })
+            };
+            game.handle_packet(add(20, 20, "minecraft:pig")).unwrap();
+            game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![20] }))
+                .unwrap();
+            game.handle_packet(add(20, 21, "minecraft:cow")).unwrap();
+            assert_eq!(
+                seen.lock().unwrap().as_slice(),
+                &[
+                    (
+                        Holder::Entity(20),
+                        true,
+                        Some("minecraft:pig".to_string()),
+                    ),
+                    (
+                        Holder::Entity(20),
+                        true,
+                        Some("minecraft:cow".to_string()),
+                    ),
+                ]
+            );
+            // The pending type is not retained after dispatch/removal.
+            game.handle_packet(C::RemoveEntities(play::RemoveEntities { ids: vec![20] }))
+                .unwrap();
+            assert!(game.entity(20).is_none());
+        })
+    });
+}
+
+#[test]
+#[ignore = "daily"]
 fn server_players_initialize_on_join_and_new_respawn_but_not_rebind() {
     observe(|calls| {
         crate::game::native_guest_turn_tests::with_guests(|game| {

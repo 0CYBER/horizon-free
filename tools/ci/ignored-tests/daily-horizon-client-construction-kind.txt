@@ -1,0 +1,1 @@
+horizon-client game::entity_initialization::tests::client_construction_callbacks_resolve_the_packet_kind lib daily resources

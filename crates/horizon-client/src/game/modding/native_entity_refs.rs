@@ -155,6 +155,9 @@ impl Game<'_> {
     /// this window's own player included. API 373.
     pub(super) fn entity(&self, id: u32) -> Option<EntityRef> {
         let entity = EntityRef::new(self.native_lifecycle.epoch()?, id);
+        if self.constructing_kind(entity).is_some() {
+            return Some(entity);
+        }
         (self.native_entity_read_target(entity).is_some()
             || self.native_client_tracked(entity).is_some())
         .then_some(entity)
@@ -1195,6 +1198,11 @@ impl Game<'_> {
     /// The entity's type (`Entity.getType`): `minecraft:zombie`. API
     /// 373.
     pub(super) fn entity_kind(&self, entity: EntityRef) -> Option<mod_api::EntityTypeKey> {
+        // During its AddEntity dispatch the packet type wins, even over a
+        // stale occupant an id reuse is replacing.
+        if let Some(kind) = self.constructing_kind(entity) {
+            return mod_api::__private::resolved_entity_type_key(kind);
+        }
         match self.native_entity_read_target(entity) {
             Some(target) => self.native_entity_kind_key(target),
             None => {
