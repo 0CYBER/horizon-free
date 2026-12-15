@@ -9,9 +9,9 @@
 //!
 //! This pairs entity textures, those under `textures/entity/` (mobs' and block entities'), by
 //! the entity atlas's names ([`crate::random_textures`]), and through [`Emissive::pair_beside`]
-//! random variants and their blink frames wherever they are. A blink frame glows with its own
-//! overlay only: the texture's would paint its open eyes over the shut ones. Blocks and items
-//! have their own atlas.
+//! random variants, CEM textures and their blink frames wherever they are. A blink frame glows
+//! with its own overlay only: the texture's would paint its open eyes over the shut ones.
+//! Blocks and items have their own atlas.
 //!
 //! Written from OptiFine's `emissive.properties` and ETF's `EMISSIVE_GUIDE.md` and
 //! `emissive.properties`; no mod's source was read.
@@ -30,7 +30,7 @@ use crate::random_textures::{MAX_PROPERTIES, RandomTextures, atlas_name, decode}
 pub struct Emissive {
     pub suffix: String,
     overlays: HashMap<String, String>,
-    /// Overlays outside `textures/` (of random variants): file and atlas name.
+    /// Overlays outside `textures/`: file and atlas name.
     files: Vec<(String, String)>,
 }
 
@@ -64,8 +64,9 @@ impl Emissive {
         out
     }
 
-    /// Pairs each of `files` (file from the root, atlas name: random variants, blink frames)
-    /// with an overlay beside it, and lists those outside `textures/` for the atlas.
+    /// Pairs each of `files` (file from the root, atlas name: random variants, CEM textures,
+    /// blink frames) with an overlay beside it, and lists those outside `textures/` for the
+    /// atlas. Pairing a texture already paired changes nothing.
     pub fn pair_beside<'a>(
         &mut self,
         root: &ResourceSource,
@@ -73,6 +74,9 @@ impl Emissive {
     ) {
         let png = format!("{}.png", self.suffix);
         for (file, name) in files {
+            if self.overlays.contains_key(name) {
+                continue;
+            }
             let Some(stem) = file.strip_suffix(".png") else {
                 continue;
             };
@@ -81,7 +85,7 @@ impl Emissive {
                 let overlay_name = format!("{name}{}", self.suffix);
                 self.overlays.insert(name.to_owned(), overlay_name.clone());
                 // Those under `textures/` are the atlas's already.
-                if !overlay.contains("/textures/") {
+                if !crate::paths::in_textures(&overlay) {
                     self.files.push((overlay, overlay_name));
                 }
             }
@@ -97,8 +101,8 @@ impl Emissive {
         self.overlays.get(texture).map(String::as_str)
     }
 
-    /// The overlays of random variants: file (from the resource root) and atlas name, for the
-    /// entity atlas to pack (it walks `textures/` itself).
+    /// The overlays paired outside `textures/`: file (from the resource root) and atlas name,
+    /// for the entity atlas to pack (it walks `textures/` itself).
     pub fn files(&self) -> impl Iterator<Item = (&str, &str)> {
         self.files.iter().map(|(f, n)| (f.as_str(), n.as_str()))
     }
@@ -291,6 +295,85 @@ mod tests {
         assert!(e.files().any(|(_, name)| name == format!("{frame}_e")));
         // No pig_blink_e: the shut eye doesn't take the pig's glow (its open eyes, mostly).
         assert_eq!(e.overlay("entity/pig/pig_blink"), None);
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn cem_textures_and_their_blink_frames_glow() {
+        let (root, mut e) = pack(
+            "cem",
+            &[
+                "assets/minecraft/optifine/cem/zombie2.png",
+                "assets/minecraft/optifine/cem/zombie2_e.png",
+                "assets/minecraft/optifine/cem/zombie2_blink.png",
+                "assets/minecraft/optifine/cem/zombie2_blink_e.png",
+                "assets/minecraft/optifine/cem/zombie2_blink2.png",
+                "assets/minecraft/emf/cem/enderman.png",
+                "assets/minecraft/emf/cem/enderman_e.png",
+                // A model's own texture that ends in `_e`, with no base beside it: a texture,
+                // not an overlay of anything.
+                "assets/minecraft/optifine/cem/alone_e.png",
+            ],
+            None,
+        );
+        let source = ResourceSource::directory(root.clone());
+        // A scan pairs random variants only; the atlas pairs the CEM folders' textures too,
+        // and a blink frame glows with its own overlay only.
+        assert_eq!(e.overlay("minecraft:optifine/cem/zombie2"), None);
+        let cem = crate::cem::files::texture_files(&source);
+        let mut blinks = crate::blink::Blinks::scan(&source, &RandomTextures::scan(&source));
+        blinks.pair_beside(
+            &source,
+            cem.iter()
+                .map(|(file, name)| (file.as_str(), name.as_str())),
+        );
+        let paired: Vec<(&str, &str)> = cem
+            .iter()
+            .map(|(file, name)| (file.as_str(), name.as_str()))
+            .chain(blinks.files())
+            .collect();
+        e.pair_beside(&source, paired.into_iter());
+        assert_eq!(
+            e.overlay("minecraft:optifine/cem/zombie2"),
+            Some("minecraft:optifine/cem/zombie2_e")
+        );
+        assert_eq!(
+            e.overlay("minecraft:optifine/cem/zombie2_blink"),
+            Some("minecraft:optifine/cem/zombie2_blink_e")
+        );
+        assert_eq!(e.overlay("minecraft:optifine/cem/zombie2_blink2"), None);
+        assert_eq!(
+            e.overlay("minecraft:emf/cem/enderman"),
+            Some("minecraft:emf/cem/enderman_e")
+        );
+        assert_eq!(e.overlay("minecraft:optifine/cem/alone"), None);
+        let mut files: Vec<_> = e.files().collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                (
+                    "assets/minecraft/emf/cem/enderman_e.png",
+                    "minecraft:emf/cem/enderman_e"
+                ),
+                (
+                    "assets/minecraft/optifine/cem/zombie2_blink_e.png",
+                    "minecraft:optifine/cem/zombie2_blink_e"
+                ),
+                (
+                    "assets/minecraft/optifine/cem/zombie2_e.png",
+                    "minecraft:optifine/cem/zombie2_e"
+                ),
+            ]
+        );
+        // Pairing the same textures again lists no overlay twice.
+        let paired: Vec<(&str, &str)> = cem
+            .iter()
+            .map(|(file, name)| (file.as_str(), name.as_str()))
+            .chain(blinks.files())
+            .collect();
+        e.pair_beside(&source, paired.into_iter());
+        assert_eq!(e.files().count(), 3);
         let _ = fs::remove_dir_all(root);
     }
 

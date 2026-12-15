@@ -25,7 +25,8 @@ pub const FREQUENCY: u32 = 150;
 #[derive(Debug, Default)]
 pub struct Blinks {
     blinks: HashMap<String, Blink>,
-    /// The blink frames of random variants: file and atlas name, for the atlas to pack.
+    /// Blink frames outside `textures/` (of random variants and CEM textures): file and atlas
+    /// name, for the atlas to pack.
     files: Vec<(String, String)>,
 }
 
@@ -53,7 +54,22 @@ impl Blinks {
                 }
             }
         }
-        for (file, name) in random.files() {
+        out.pair_beside(root, random.files());
+        out
+    }
+
+    /// Pairs each of `files` (file from the root, atlas name: random variants, CEM textures)
+    /// with the blink frame beside it, and lists those outside `textures/` for the atlas.
+    /// Pairing a texture already paired changes nothing.
+    pub fn pair_beside<'a>(
+        &mut self,
+        root: &ResourceSource,
+        files: impl Iterator<Item = (&'a str, &'a str)>,
+    ) {
+        for (file, name) in files {
+            if self.blinks.contains_key(name) {
+                continue;
+            }
             let Some(stem) = file.strip_suffix(".png") else {
                 continue;
             };
@@ -62,16 +78,17 @@ impl Blinks {
             }
             let frame = |path: &str| format!("{name}{}", &path[stem.len()..]);
             let blink = Blink::read(root, stem, frame);
-            if !file.contains("/textures/") {
-                out.files
+            // Those under `textures/` are the atlas's already.
+            if !crate::paths::in_textures(file) {
+                self.files
                     .push((format!("{stem}_blink.png"), blink.shut.clone()));
                 if let Some(half) = &blink.half {
-                    out.files.push((format!("{stem}_blink2.png"), half.clone()));
+                    self.files
+                        .push((format!("{stem}_blink2.png"), half.clone()));
                 }
             }
-            out.blinks.insert(name.to_owned(), blink);
+            self.blinks.insert(name.to_owned(), blink);
         }
-        out
     }
 
     pub fn is_empty(&self) -> bool {
@@ -82,8 +99,8 @@ impl Blinks {
         self.blinks.get(texture)
     }
 
-    /// The frames of random variants' blinks: file and atlas name, for the entity atlas to pack
-    /// (it walks `textures/` itself).
+    /// The frames paired beside textures outside `textures/`: file and atlas name, for the
+    /// entity atlas to pack (it walks `textures/` itself).
     pub fn files(&self) -> impl Iterator<Item = (&str, &str)> {
         self.files.iter().map(|(f, n)| (f.as_str(), n.as_str()))
     }
@@ -218,6 +235,81 @@ mod tests {
                 format!("{variant}_blink").as_str()
             )]
         );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_cem_texture_blinks_with_the_frame_beside_it() {
+        let (root, mut b) = pack(
+            "cem",
+            &[
+                ("assets/minecraft/optifine/cem/zombie2.png", ""),
+                ("assets/minecraft/optifine/cem/zombie2_blink.png", ""),
+                ("assets/minecraft/optifine/cem/zombie2_blink2.png", ""),
+                (
+                    "assets/minecraft/optifine/cem/zombie2_blink.properties",
+                    "blinkLength=3\nblinkFrequency=90",
+                ),
+                ("assets/minecraft/emf/cem/enderman.png", ""),
+                ("assets/minecraft/emf/cem/enderman_blink.png", ""),
+                // No base texture beside it: nothing to blink over.
+                ("assets/minecraft/emf/cem/ghost_blink.png", ""),
+            ],
+        );
+        let source = ResourceSource::directory(root.clone());
+        // A scan pairs random variants only; the atlas pairs the CEM folders' textures too.
+        assert!(b.get("minecraft:optifine/cem/zombie2").is_none());
+        let cem = crate::cem::files::texture_files(&source);
+        b.pair_beside(
+            &source,
+            cem.iter()
+                .map(|(file, name)| (file.as_str(), name.as_str())),
+        );
+        let zombie = b.get("minecraft:optifine/cem/zombie2").unwrap();
+        assert_eq!((zombie.length, zombie.frequency), (3, 90));
+        assert_eq!(zombie.shut, "minecraft:optifine/cem/zombie2_blink");
+        assert_eq!(
+            zombie.half.as_deref(),
+            Some("minecraft:optifine/cem/zombie2_blink2")
+        );
+        assert_eq!(
+            zombie.frame(0, 0),
+            Some("minecraft:optifine/cem/zombie2_blink2")
+        );
+        assert_eq!(
+            zombie.frame(1, 0),
+            Some("minecraft:optifine/cem/zombie2_blink")
+        );
+        let enderman = b.get("minecraft:emf/cem/enderman").unwrap();
+        assert_eq!(enderman.shut, "minecraft:emf/cem/enderman_blink");
+        assert_eq!(enderman.half, None);
+        assert!(b.get("minecraft:emf/cem/ghost").is_none());
+        let mut files: Vec<_> = b.files().collect();
+        files.sort();
+        assert_eq!(
+            files,
+            [
+                (
+                    "assets/minecraft/emf/cem/enderman_blink.png",
+                    "minecraft:emf/cem/enderman_blink"
+                ),
+                (
+                    "assets/minecraft/optifine/cem/zombie2_blink.png",
+                    "minecraft:optifine/cem/zombie2_blink"
+                ),
+                (
+                    "assets/minecraft/optifine/cem/zombie2_blink2.png",
+                    "minecraft:optifine/cem/zombie2_blink2"
+                ),
+            ]
+        );
+        // Pairing the same textures again lists no frame twice.
+        b.pair_beside(
+            &source,
+            cem.iter()
+                .map(|(file, name)| (file.as_str(), name.as_str())),
+        );
+        assert_eq!(b.files().count(), 3);
         let _ = fs::remove_dir_all(root);
     }
 

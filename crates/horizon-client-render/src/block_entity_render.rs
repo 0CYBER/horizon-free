@@ -5551,6 +5551,133 @@ mod tests {
         );
     }
 
+    /// A chest drawn with its CEM texture draws that texture's emissive overlay over it at
+    /// full brightness, as the atlas pairs the overlay beside the CEM texture.
+    #[test]
+    fn a_chest_cem_texture_glows_with_its_overlay() {
+        use crate::block_entity_cem::tests::{BOX, chest, pack};
+        let root = pack(
+            "render-chest-glow",
+            &[
+                (
+                    "optifine/cem/chest.jem",
+                    format!(
+                        r#"{{"texture": "optifine/cem/chest.png",
+                            "models": [{{"part": "lid", {BOX}}}]}}"#
+                    ),
+                ),
+                ("optifine/cem/chest.png", "png".into()),
+                ("optifine/cem/chest_e.png", "png".into()),
+            ],
+        );
+        let source = ResourceSource::directory(root.to_path_buf());
+        // Pair the CEM folder's textures as the entity atlas does.
+        let mut emissive = horizon_optifine::emissive::Emissive::scan(
+            &source,
+            &horizon_optifine::random_textures::RandomTextures::scan(&source),
+        );
+        let cem = horizon_optifine::cem::files::texture_files(&source);
+        emissive.pair_beside(
+            &source,
+            cem.iter()
+                .map(|(file, name)| (file.as_str(), name.as_str())),
+        );
+        assert_eq!(
+            emissive.overlay("minecraft:optifine/cem/chest"),
+            Some("minecraft:optifine/cem/chest_e")
+        );
+        let vanilla = Arc::new(BlockEntityShapes::new(
+            HashMap::from([("chest", chest())]),
+            HashMap::new(),
+        ));
+        let renderer = BlockEntityRenderer {
+            shapes: RwLock::new(vanilla.clone()),
+            vanilla,
+            kinds: Vec::new(),
+            pot_patterns: HashMap::new(),
+            visibility: None,
+            sign_texts: Mutex::default(),
+            static_geometry: Mutex::default(),
+            sign_cache_enabled: AtomicBool::new(false),
+            static_cache_has_data: AtomicBool::new(false),
+            empty_snapshot_revision: AtomicU64::new(0),
+        };
+        renderer.set_shapes(renderer.shapes_for(&source));
+        let _ = std::fs::remove_dir_all(&root);
+        let rect = |u0: f32| Rect {
+            u0,
+            v0: 0.0,
+            u1: u0 + 0.2,
+            v1: 0.2,
+            w: 16,
+            h: 16,
+        };
+        let sprites: HashMap<String, Rect> = [
+            ("minecraft:optifine/cem/chest", rect(0.0)),
+            ("minecraft:optifine/cem/chest_e", rect(0.4)),
+        ]
+        .map(|(name, r)| (name.to_owned(), r))
+        .into();
+        let world = World::new(BlockStateId(0), 1);
+        let scene = Scene {
+            camera: DVec3::ZERO,
+            spyglass_outline: false,
+            orientation: Quat::IDENTITY,
+            anim: &|_, _| BlockAnim::default(),
+            texts: None,
+            partial: 0.0,
+            game_time: 0,
+            max_y: 320,
+            world: &world,
+            sprites: &sprites,
+            emissive: &emissive,
+            translucent_sprites: &HashSet::new(),
+            atlas_revision: 1,
+            nether: false,
+            lid: &|_| 0.0,
+            sign: &|_| None,
+            sign_revision: None,
+            banner: &|_, _| {},
+            skull: &|_| None,
+            glyph: &|_| Glyph::default(),
+            glyphs: 0,
+            font: None,
+            dynamic_visible: None,
+        };
+        let kind = Kind::Chest {
+            block: "chest".into(),
+            texture: "entity/chest/normal",
+            part: ChestPart::Single,
+            y_rot: 0.0,
+            double_with: None,
+        };
+        let mut out = Vec::new();
+        let shapes = renderer.shapes();
+        renderer.render_one(
+            &shapes,
+            &scene,
+            [0; 3],
+            &kind,
+            Mat4::IDENTITY,
+            0xF0,
+            diffuse_lights(false),
+            false,
+            false,
+            &mut out,
+        );
+        assert!(!out.is_empty());
+        // Every polygon draws again in its overlay, at full brightness and in the overlay's
+        // corner of the atlas, beside its own drawing in the CEM texture's corner.
+        let glow: Vec<_> = out.iter().filter(|v| v.light == FULL_BRIGHT).collect();
+        assert_eq!(glow.len() * 2, out.len());
+        assert!(glow.iter().all(|v| (0.4..=0.6).contains(&v.uv[0])));
+        assert!(
+            out.iter()
+                .filter(|v| v.light != FULL_BRIGHT)
+                .all(|v| v.uv[0] <= 0.2)
+        );
+    }
+
     #[test]
     fn render_state_draws_standalone_special_blocks_without_block_entities() {
         use crate::block_entity_cem::tests::chest;

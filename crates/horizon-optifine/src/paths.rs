@@ -27,6 +27,14 @@ pub fn valid(path: &str) -> bool {
         .all(|segment| !matches!(segment, "" | "." | "..") && !segment.contains('\\'))
 }
 
+/// Whether `path` (from the resource root) is under a namespace's `textures/`
+/// (`assets/<ns>/textures/...`), which the atlas walks itself; `optifine/cem/textures/` is not.
+pub(crate) fn in_textures(path: &str) -> bool {
+    path.strip_prefix("assets/")
+        .and_then(|rest| rest.split_once('/'))
+        .is_some_and(|(_, rest)| rest.starts_with("textures/"))
+}
+
 /// `path` when it stays inside the resource root ([`valid`]).
 pub(crate) fn in_root(path: String) -> Option<String> {
     valid(&path).then_some(path)
@@ -84,6 +92,21 @@ pub fn files_under(root: &ResourceSource, dir: &str, endings: &[&str]) -> Vec<St
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn only_a_namespace_textures_folder_is_the_atlas_walk() {
+        assert!(in_textures(
+            "assets/minecraft/textures/entity/pig/pig_e.png"
+        ));
+        assert!(in_textures("assets/lobby/textures/entity/a.png"));
+        assert!(!in_textures(
+            "assets/minecraft/optifine/cem/textures/a_e.png"
+        ));
+        assert!(!in_textures(
+            "assets/minecraft/emf/cem/textures/a_blink.png"
+        ));
+        assert!(!in_textures("assets/minecraft/optifine/cem/a_e.png"));
+    }
 
     #[test]
     fn resolving() {

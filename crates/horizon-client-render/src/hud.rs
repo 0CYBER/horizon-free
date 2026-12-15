@@ -408,6 +408,63 @@ fn budgeted<'a>(
     files.sort_by_key(|p| (overlays.contains(*p), cem.contains(*p), *p));
     within_budget(source, shadow, named, &files, budget)
 }
+/// The CEM folder textures that budget as model textures: every one of `cem` except the
+/// companions paired beside them (`companions`, the blink frames and emissive overlays the
+/// scans found), which budget with the overlays instead and so never push a model's own
+/// texture out. A texture whose name ends in the emissive suffix with no base beside it is
+/// no companion anyone paired, so it stays a model texture.
+fn cem_base_textures(cem: &[(String, String)], companions: &HashSet<String>) -> HashSet<String> {
+    cem.iter()
+        .map(|(path, _)| path.clone())
+        .filter(|path| !companions.contains(path))
+        .collect()
+}
+/// The companion files of the `named` textures `kept` dropped, walked and named alike: each
+/// dropped texture's own file, its blink frames and the emissive overlay of each. A companion
+/// in `kept` leaves with its base, and its own companions leave with it. A named file is an
+/// orphan only when the scans paired it (`companions`): a model texture or variant whose name
+/// merely looks like a companion's stays with the budget's verdict.
+fn orphaned_companions(
+    named: &HashMap<String, String>,
+    companions: &HashSet<String>,
+    kept: &HashSet<String>,
+    suffix: &str,
+) -> HashSet<String> {
+    let png = format!("{suffix}.png");
+    let png = png.as_str();
+    let mut dropped: HashSet<String> = named
+        .keys()
+        .filter(|p| !kept.contains(*p))
+        .cloned()
+        .collect();
+    let mut orphans: HashSet<String> = HashSet::new();
+    loop {
+        let fresh: Vec<String> = dropped
+            .iter()
+            .filter_map(|p| p.strip_suffix(".png"))
+            .flat_map(|stem| {
+                ["", "_blink", "_blink2"]
+                    .into_iter()
+                    .flat_map(move |frame| {
+                        [format!("{stem}{frame}.png"), format!("{stem}{frame}{png}")]
+                    })
+            })
+            .filter(|p| !named.contains_key(p) || companions.contains(p))
+            .filter(|p| orphans.insert(p.clone()))
+            .collect();
+        // A companion the budget kept is dropped now, so its companions are orphans too.
+        // Every kept companion is dropped now, not just the first `.any` reaches: each one's
+        // own companions leave with it in the next round.
+        if fresh
+            .iter()
+            .filter(|p| kept.contains(*p) && dropped.insert((*p).clone()))
+            .count()
+            == 0
+        {
+            return orphans;
+        }
+    }
+}
 /// The widest image `pack` puts in the atlas, but GUI sprites (and fonts, which may be taller).
 const MAX_PACKED_WIDTH: u32 = 1024;
 /// The tallest image `pack` puts in the atlas, but GUI sprites and fonts.
@@ -1542,20 +1599,47 @@ impl HudAtlas {
         }
         files.retain(|p| !menu_pictures::menu_picture_only(p));
         // OptiFine random entity variants and custom entity models' textures, under the names
-        // their scans give them (those outside `textures/` are `<ns>:optifine/...`).
+        // their scans give them (those outside `textures/` are `<ns>:optifine/...`). Every
+        // extra base texture comes first, so a companion beside any of them pairs the same
+        // way: a CEM texture's `_e` and `_blink` beside it, and its blink frames' own `_e`.
         let random_textures = if folders.contains(&"entity") {
             horizon_optifine::random_textures::RandomTextures::scan(root)
         } else {
             Default::default()
         };
-        let blinks = if folders.contains(&"entity") {
+        // The PNGs beside a `.jem` under `optifine/cem/` or `emf/cem/`: no `textures/` walk
+        // reaches them, and a model's own texture is one the atlas has to pack.
+        let cem_files: Vec<(String, String)> = if folders.contains(&"entity") {
+            horizon_optifine::cem::files::texture_files(root)
+        } else {
+            Vec::new()
+        };
+        let extra_bases: Vec<(String, String)> = random_textures
+            .files()
+            .map(|(file, name)| (file.to_owned(), name.to_owned()))
+            .chain(cem_files.iter().cloned())
+            .collect();
+        let mut blinks = if folders.contains(&"entity") {
             horizon_optifine::blink::Blinks::scan(root, &random_textures)
         } else {
             Default::default()
         };
+        if folders.contains(&"entity") {
+            blinks.pair_beside(
+                root,
+                extra_bases
+                    .iter()
+                    .map(|(file, name)| (file.as_str(), name.as_str())),
+            );
+        }
         let emissive = std::sync::Arc::new(if folders.contains(&"entity") {
             let mut e = horizon_optifine::emissive::Emissive::scan(root, &random_textures);
-            e.pair_beside(root, blinks.files());
+            let paired: Vec<(&str, &str)> = extra_bases
+                .iter()
+                .map(|(file, name)| (file.as_str(), name.as_str()))
+                .chain(blinks.files())
+                .collect();
+            e.pair_beside(root, paired.into_iter());
             e
         } else {
             Default::default()
@@ -1563,19 +1647,23 @@ impl HudAtlas {
         let mut named: HashMap<String, String> = HashMap::new();
         let extra = random_textures
             .files()
+            .chain(
+                cem_files
+                    .iter()
+                    .map(|(file, name)| (file.as_str(), name.as_str())),
+            )
             .chain(emissive.files())
             .chain(blinks.files());
         for (file, name) in extra {
             named.insert(file.to_owned(), name.to_owned());
         }
-        // The PNGs beside a `.jem` under `optifine/cem/` or `emf/cem/`: no `textures/` walk
-        // reaches them, and a model's own texture is one the atlas has to pack.
-        let mut cem_textures: HashSet<String> = HashSet::new();
-        if folders.contains(&"entity") {
-            let textures = horizon_optifine::cem::files::texture_files(root);
-            cem_textures = textures.iter().map(|(path, _)| path.clone()).collect();
-            named.extend(textures);
-        }
+        // A companion the scans paired budgets with the overlays, never as a model texture.
+        let companions: HashSet<String> = emissive
+            .files()
+            .chain(blinks.files())
+            .map(|(file, _)| file.to_owned())
+            .collect();
+        let cem_textures = cem_base_textures(&cem_files, &companions);
         // The layer `root` resolves over: `decode_one` reads a shadowed texture's
         // default size there, and the budget gate reads the same one.
         let shadow = if defaults.same_generation(root) {
@@ -1589,43 +1677,25 @@ impl HudAtlas {
             // before the model textures and both before overlays and blink frames, by name
             // within each; those past the budget stay out (their mobs wear the texture itself),
             // not the whole pack.
-            let overlays: HashSet<String> = emissive
-                .files()
-                .chain(blinks.files())
-                .map(|(f, _)| f.to_owned())
-                .collect();
-            let kept = budgeted(
+            let mut kept = budgeted(
                 root,
                 shadow,
                 &named,
                 named.keys(),
-                &overlays,
+                &companions,
                 &cem_textures,
                 RANDOM_TEXELS,
             );
+            // A dropped texture takes its companions with it, walked and named alike: nothing
+            // would draw an overlay or a blink frame of a texture the atlas left out.
+            let orphans = orphaned_companions(&named, &companions, &kept, &emissive.suffix);
+            kept.retain(|p| !orphans.contains(p));
             if kept.len() < named.len() {
                 log::warn!(
                     "{} entity textures left out of the atlas: too big, or past its budget",
                     named.len() - kept.len()
                 );
             }
-            // A dropped variant beside its texture takes its walked overlay and blink frames
-            // (and theirs) with it: nothing would draw them.
-            let png = format!("{}.png", emissive.suffix);
-            let png = png.as_str();
-            let orphans: HashSet<String> = named
-                .keys()
-                .filter(|p| !kept.contains(*p))
-                .filter_map(|p| p.strip_suffix(".png").map(str::to_owned))
-                .flat_map(|stem| {
-                    ["", "_blink", "_blink2"]
-                        .into_iter()
-                        .flat_map(move |frame| {
-                            [format!("{stem}{frame}.png"), format!("{stem}{frame}{png}")]
-                        })
-                })
-                .filter(|p| !named.contains_key(p))
-                .collect();
             files.retain(|p| (!named.contains_key(p) || kept.contains(p)) && !orphans.contains(p));
             // Those beside their texture are walked already.
             let walked: HashSet<&String> = files.iter().collect();
@@ -5787,6 +5857,113 @@ mod tests {
         assert_eq!(texel_at(&atlas, rect, 0, 0), [0, 200, 0, 255]);
         fs::remove_dir_all(&root).unwrap();
     }
+    /// A CEM texture's emissive overlay and blink frames pack beside it under their names, and
+    /// the atlas registers the overlay and the blink, as it does a random variant's. A texture
+    /// in a CEM folder whose name ends in `_e` with no base beside it packs as a texture.
+    #[test]
+    fn cem_companions_pack_and_register() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-atlas-cem-companions-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let cem = root.join("assets/minecraft/optifine/cem");
+        let emf = root.join("assets/minecraft/emf/cem");
+        fs::create_dir_all(&cem).unwrap();
+        fs::create_dir_all(&emf).unwrap();
+        write_strip(&cem.join("zombie2.png"), 64, 32, &[[0, 200, 0, 255]], None);
+        write_strip(
+            &cem.join("zombie2_e.png"),
+            64,
+            32,
+            &[[200, 0, 0, 255]],
+            None,
+        );
+        write_strip(
+            &cem.join("zombie2_blink.png"),
+            64,
+            32,
+            &[[0, 0, 200, 255]],
+            None,
+        );
+        write_strip(
+            &cem.join("zombie2_blink2.png"),
+            64,
+            32,
+            &[[0, 200, 200, 255]],
+            None,
+        );
+        write_strip(
+            &cem.join("zombie2_blink_e.png"),
+            64,
+            32,
+            &[[9, 9, 9, 255]],
+            None,
+        );
+        fs::write(
+            cem.join("zombie2_blink.properties"),
+            "blinkLength=4\nblinkFrequency=100",
+        )
+        .unwrap();
+        write_strip(
+            &emf.join("enderman.png"),
+            64,
+            32,
+            &[[200, 0, 200, 255]],
+            None,
+        );
+        write_strip(
+            &emf.join("enderman_e.png"),
+            64,
+            32,
+            &[[200, 200, 0, 255]],
+            None,
+        );
+        write_strip(
+            &cem.join("alone_e.png"),
+            64,
+            32,
+            &[[0, 200, 200, 255]],
+            None,
+        );
+        let atlas = HudAtlas::build(&ResourceSource::directory(root.clone())).unwrap();
+        for (name, texel) in [
+            ("minecraft:optifine/cem/zombie2", [0, 200, 0, 255]),
+            ("minecraft:optifine/cem/zombie2_e", [200, 0, 0, 255]),
+            ("minecraft:optifine/cem/zombie2_blink", [0, 0, 200, 255]),
+            ("minecraft:optifine/cem/zombie2_blink2", [0, 200, 200, 255]),
+            ("minecraft:optifine/cem/zombie2_blink_e", [9, 9, 9, 255]),
+            ("minecraft:emf/cem/enderman", [200, 0, 200, 255]),
+            ("minecraft:emf/cem/enderman_e", [200, 200, 0, 255]),
+            ("minecraft:optifine/cem/alone_e", [0, 200, 200, 255]),
+        ] {
+            let rect = atlas.sprites[name];
+            assert_eq!(texel_at(&atlas, rect, 0, 0), texel, "{name}");
+        }
+        assert_eq!(
+            atlas.emissive.overlay("minecraft:optifine/cem/zombie2"),
+            Some("minecraft:optifine/cem/zombie2_e")
+        );
+        assert_eq!(
+            atlas
+                .emissive
+                .overlay("minecraft:optifine/cem/zombie2_blink"),
+            Some("minecraft:optifine/cem/zombie2_blink_e")
+        );
+        assert_eq!(
+            atlas.emissive.overlay("minecraft:emf/cem/enderman"),
+            Some("minecraft:emf/cem/enderman_e")
+        );
+        assert_eq!(atlas.emissive.overlay("minecraft:optifine/cem/alone"), None);
+        let blink = atlas.blinks.get("minecraft:optifine/cem/zombie2").unwrap();
+        assert_eq!((blink.length, blink.frequency), (4, 100));
+        assert_eq!(
+            blink.frame(1, 0),
+            Some("minecraft:optifine/cem/zombie2_blink")
+        );
+        assert!(atlas.blinks.get("minecraft:optifine/cem/alone").is_none());
+        fs::remove_dir_all(&root).unwrap();
+    }
     /// A random variant's emissive overlay packs beside the variant, under its name.
     #[test]
     fn variant_overlays_pack_under_their_names() {
@@ -6014,6 +6191,105 @@ mod tests {
         );
         assert_eq!(kept, [variant].into());
         fs::remove_dir_all(&dir).unwrap();
+    }
+    /// A CEM texture's companions budget with the overlays, after every model texture: a
+    /// budget that holds the model's texture and a standalone `_e` texture holds neither
+    /// companion, and no companion pushes a model texture out.
+    #[test]
+    fn a_cem_glow_budgets_as_an_overlay_not_a_model_texture() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-atlas-cem-companion-budget-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let source = ResourceSource::directory(dir.clone());
+        let base = "assets/minecraft/optifine/cem/zombie2.png";
+        let glow = "assets/minecraft/optifine/cem/zombie2_e.png";
+        let blink = "assets/minecraft/optifine/cem/zombie2_blink.png";
+        let alone = "assets/minecraft/optifine/cem/alone_e.png";
+        for path in [base, glow, blink, alone] {
+            let file = dir.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            write_strip(&file, 16, 16, &[[1, 2, 3, 255]], None);
+        }
+        let cem_files: Vec<(String, String)> = [base, glow, blink, alone]
+            .iter()
+            .map(|path| (path.to_string(), String::new()))
+            .collect();
+        // The companions the scans paired, as the atlas finds them beside the base.
+        let companions: HashSet<String> = [glow.to_owned(), blink.to_owned()].into();
+        let models = cem_base_textures(&cem_files, &companions);
+        assert_eq!(
+            models,
+            [base.to_owned(), alone.to_owned()].into(),
+            "a standalone `_e` texture with no base stays a model texture"
+        );
+        // 256 texels each: 512 holds both model textures and no companion.
+        let named = cem_files.into_iter().collect::<HashMap<_, _>>();
+        let kept = budgeted(
+            &source,
+            None,
+            &named,
+            named.keys(),
+            &companions,
+            &models,
+            512,
+        );
+        assert_eq!(kept, [base.to_owned(), alone.to_owned()].into());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    /// A texture the budget dropped takes its companions out of the kept set and off the
+    /// walked files, named and walked alike, and theirs with them.
+    #[test]
+    fn a_dropped_bases_companions_leave_with_it() {
+        // A named CEM base the budget skipped, with its named companions somehow kept.
+        let base = "assets/minecraft/optifine/cem/zombie2.png".to_owned();
+        let glow = "assets/minecraft/optifine/cem/zombie2_e.png".to_owned();
+        let blink = "assets/minecraft/optifine/cem/zombie2_blink.png".to_owned();
+        let blink_glow = "assets/minecraft/optifine/cem/zombie2_blink_e.png".to_owned();
+        let named: HashMap<String, String> = [base.clone(), glow.clone(), blink.clone()]
+            .into_iter()
+            .map(|p| (p.clone(), p))
+            .collect();
+        let companions: HashSet<String> = [glow.clone(), blink.clone()].into();
+        let mut kept: HashSet<String> = [glow.clone(), blink.clone()].into();
+        let orphans = orphaned_companions(&named, &companions, &kept, "_e");
+        // The glow's own companions leave with it too, whichever of the base's
+        // companions the walk reaches first.
+        let glow_blink = "assets/minecraft/optifine/cem/zombie2_e_blink.png".to_owned();
+        let glow_blink_glow = "assets/minecraft/optifine/cem/zombie2_e_blink_e.png".to_owned();
+        for companion in [&glow, &blink, &blink_glow, &glow_blink, &glow_blink_glow] {
+            assert!(orphans.contains(companion), "{companion}");
+        }
+        kept.retain(|p| !orphans.contains(p));
+        assert!(kept.is_empty());
+        // A named model texture whose name only looks like a dropped texture's companion
+        // (`a_e_blink2.png` with no `a_e_blink.png`, so no blink paired it) keeps its place.
+        let dropped_glow = "assets/minecraft/optifine/cem/a_e.png".to_owned();
+        let lookalike = "assets/minecraft/optifine/cem/a_e_blink2.png".to_owned();
+        let named: HashMap<String, String> = [dropped_glow.clone(), lookalike.clone()]
+            .into_iter()
+            .map(|p| (p.clone(), p))
+            .collect();
+        let companions: HashSet<String> = [dropped_glow.clone()].into();
+        let kept: HashSet<String> = [lookalike.clone()].into();
+        let orphans = orphaned_companions(&named, &companions, &kept, "_e");
+        assert!(!orphans.contains(&lookalike));
+        // A dropped variant beside its texture: its walked companions are orphans too.
+        let walked_base = "assets/minecraft/textures/entity/pig/pig2.png".to_owned();
+        let named: HashMap<String, String> = [(walked_base.clone(), String::new())].into();
+        let kept: HashSet<String> = HashSet::new();
+        let orphans = orphaned_companions(&named, &HashSet::new(), &kept, "_e");
+        for companion in [
+            "assets/minecraft/textures/entity/pig/pig2_e.png",
+            "assets/minecraft/textures/entity/pig/pig2_blink.png",
+            "assets/minecraft/textures/entity/pig/pig2_blink2.png",
+            "assets/minecraft/textures/entity/pig/pig2_blink_e.png",
+            "assets/minecraft/textures/entity/pig/pig2_blink2_e.png",
+        ] {
+            assert!(orphans.contains(companion), "{companion}");
+        }
     }
     #[test]
     fn content_mod_effect_icons_pack_under_their_namespace() {
