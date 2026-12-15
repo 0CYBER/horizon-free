@@ -72,4 +72,73 @@ fn boarding_a_boat_turns_the_view_to_its_heading() {
     game.remote_set_passengers(31, &[7]);
     assert_eq!(game.riding, Some(31));
     assert_eq!(game.yaw, 180.0);
+
+    // An equine mount (camel/horse/llama) snaps every rider to its previous
+    // head view `(yHeadRotO, xRotO)` on every passenger-list rebuild:
+    // `AbstractHorse.addPassenger` calls `absSnapRotationTo` on each passenger
+    // entity, armor stands included.
+    use horizon_client::{entities::ArmorStand, mobs::Mob};
+    let camel_type = game.res.mob_types().get("minecraft:camel").unwrap().clone();
+    let zombie_type = game
+        .res
+        .mob_types()
+        .get("minecraft:zombie")
+        .unwrap()
+        .clone();
+    let mut camel = Mob::new(40, camel_type, Vec3::new(0.5, 64.0, 0.5), 10.0);
+    camel.yaw = 10.0;
+    camel.previous_yaw = 15.0;
+    camel.head_yaw = 20.0;
+    camel.previous_head_yaw = -170.5;
+    camel.head_pitch = 5.0;
+    camel.previous_head_pitch = 100.0;
+    game.mobs.push(camel);
+
+    let mut zombie = Mob::new(41, zombie_type, Vec3::new(0.5, 64.0, 0.5), 45.0);
+    zombie.yaw = 45.0;
+    zombie.previous_yaw = 40.0;
+    zombie.head_yaw = 50.0;
+    zombie.previous_head_yaw = 48.0;
+    zombie.head_pitch = -15.0;
+    zombie.previous_head_pitch = -12.0;
+    game.mobs.push(zombie);
+
+    let mut stand = ArmorStand::new(42, Vec3::new(0.5, 64.0, 0.5), 30.0);
+    stand.pitch = 10.0;
+    game.armor_stands.push(stand);
+
+    game.yaw = 0.0;
+    game.pitch = 25.0;
+    game.rope_rot_old = (0.0, 25.0);
+
+    game.remote_set_passengers(40, &[7, 41, 42]);
+    assert_eq!(game.riding, Some(40));
+    assert_eq!(game.yaw, -170.5);
+    assert_eq!(game.rope_rot_old.0, -170.5);
+    assert_eq!(game.pitch, 90.0);
+    assert_eq!(game.rope_rot_old.1, 90.0);
+    let z = game.mobs.iter().find(|m| m.id == 41).unwrap();
+    assert_eq!(
+        (z.yaw, z.previous_yaw, z.head_pitch, z.previous_head_pitch),
+        (-170.5, -170.5, 90.0, 90.0)
+    );
+    let s = game.armor_stands.iter().find(|a| a.id == 42).unwrap();
+    assert_eq!(s.vehicle, Some(40));
+    assert_eq!((s.yaw, s.previous_yaw, s.pitch), (-170.5, -170.5, 90.0));
+
+    // A subsequent rebuild still snaps every rider, and a non-finite mount
+    // pitch leaves each rider's pitch untouched.
+    game.yaw = 12.0;
+    game.pitch = -5.0;
+    let c = game.mobs.iter_mut().find(|m| m.id == 40).unwrap();
+    c.previous_head_yaw = 42.0;
+    c.previous_head_pitch = f32::NAN;
+    game.remote_set_passengers(40, &[7, 41]);
+    assert_eq!(game.yaw, 42.0);
+    assert_eq!(game.rope_rot_old.0, 42.0);
+    assert_eq!(game.pitch, -5.0, "non-finite mount pitch keeps rider pitch");
+    assert_eq!(game.rope_rot_old.1, -5.0);
+    let z = game.mobs.iter().find(|m| m.id == 41).unwrap();
+    assert_eq!((z.yaw, z.previous_yaw), (42.0, 42.0));
+    assert_eq!((z.head_pitch, z.previous_head_pitch), (90.0, 90.0));
 }
