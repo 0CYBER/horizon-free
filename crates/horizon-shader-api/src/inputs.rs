@@ -329,21 +329,61 @@ uniform! {
         /// wither over raid over other). Only a pack whose files name `boss_battle` has this field.
         boss_battle: u32,
         @pad boss_battle_padding: [u32; 3],
+        /// The player's health over `max_health`, 0..1; -1 in creative and spectator. Only a pack whose files name one of the player state fields (`PLAYER_FIELDS`) has them.
+        health: f32,
+        /// The player's maximum health (vanilla's `minecraft:max_health` attribute); -1 in creative and spectator.
+        max_health: f32,
+        /// The player's food level over 20, 0..1; -1 in creative and spectator.
+        food: f32,
+        /// The player's air supply over 300 ticks, 0..1; -1 in creative and spectator.
+        air: f32,
+        /// The player's armor over 50 points, 0..1; -1 in creative and spectator.
+        armor: f32,
+        /// The player's cave mood, 0..1 (`BiomeAmbientSoundsHandler`'s moodiness).
+        mood: f32,
+        /// 1 while the player's hurt animation is playing, else 0.
+        is_hurt: u32,
+        /// 1 while the player is on fire (and not a spectator), else 0.
+        is_burning: u32,
+        /// 1 while the player is crouching, else 0.
+        is_sneaking: u32,
+        /// 1 while the player is sprinting, else 0.
+        is_sprinting: u32,
+        /// 1 while the player is in the swimming animation, else 0.
+        is_swimming: u32,
+        /// 1 while the player is gliding with elytra, else 0.
+        is_gliding: u32,
+        /// 1 while the player is in spectator mode, else 0.
+        is_spectator: u32,
+        /// 1 while the player is invisible (spectators count as invisible), else 0.
+        is_invisible: u32,
+        /// 1 while the player is riding an entity, else 0.
+        is_riding: u32,
+        /// 1 while the player is on the ground, else 0.
+        is_on_ground: u32,
+        /// 1 when the Main Hand option is right, else 0.
+        right_handed: u32,
+        /// 1 in the first-person camera view, else 0.
+        first_person: u32,
+        @pad player_padding: [u32; 2],
     }
 }
 
 /// Which of the `Frame`'s optional trailing fields a pack's files name, in declaration order:
-/// the End flash's, the nearest lightning bolt, the dynamic lights, and `boss_battle`.
+/// the End flash's, the nearest lightning bolt, the dynamic lights, `boss_battle`, and the
+/// player's state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OptionalFrameFields {
     /// The End flash fields (`END_FLASH_FIELDS`), when a file names either one.
     pub end_flash: bool,
     /// The lightning vector (`LIGHTNING_FIELDS`), when a file names `lightning`.
     pub lightning: bool,
-    /// The boss bar field (`BOSS_BATTLE_FIELDS`), when a file names `boss_battle`.
-    pub boss_battle: bool,
     /// The dynamic light list and count (`DYNAMIC_LIGHT_FIELDS`), when a file names either one.
     pub dynamic_lights: bool,
+    /// The boss bar field (`BOSS_BATTLE_FIELDS`), when a file names `boss_battle`.
+    pub boss_battle: bool,
+    /// The player state fields (`PLAYER_FIELDS`), when a file names any one of them.
+    pub player: bool,
 }
 
 impl Frame {
@@ -384,6 +424,11 @@ impl Frame {
     /// `boss_battle` sits in its own 16-byte slot after the dynamic light list and count.
     pub const BOSS_BATTLE_FIELDS: std::ops::Range<usize> = 79..80;
 
+    /// Where the player state fields (`health`, `max_health`, `food`, `air`, `armor`, `mood` and
+    /// the twelve `u32` flags) sit: on 80 bytes of their own after `boss_battle`, so no earlier
+    /// field moves.
+    pub const PLAYER_FIELDS: std::ops::Range<usize> = 80..98;
+
     /// The fields the prelude declares, by index, for a pack that asks for the scene
     /// (`[ray_tracing]`) or not, keeps resources (`[[resource]]`) or not, and whose files name
     /// `moon_phase` or not, `full_lightmap`/`darkness_factor` or not, the jitter's
@@ -401,8 +446,9 @@ impl Frame {
         let OptionalFrameFields {
             end_flash,
             lightning,
-            boss_battle,
             dynamic_lights,
+            boss_battle,
+            player,
         } = optional;
         let skipped = |i: usize| {
             (!ray_tracing && Self::RAY_FIELDS.contains(&i))
@@ -415,6 +461,7 @@ impl Frame {
                 || (!lightning && Self::LIGHTNING_FIELDS.contains(&i))
                 || (!dynamic_lights && Self::DYNAMIC_LIGHT_FIELDS.contains(&i))
                 || (!boss_battle && Self::BOSS_BATTLE_FIELDS.contains(&i))
+                || (!player && Self::PLAYER_FIELDS.contains(&i))
         };
         (0..Self::WGSL.fields.len())
             .filter(|&i| !skipped(i))
@@ -823,21 +870,22 @@ mod tests {
     #[test]
     fn frame_fields_carry_their_docs() {
         let wgsl = Frame::WGSL;
-        assert_eq!(wgsl.fields.len(), 80);
+        assert_eq!(wgsl.fields.len(), 98);
         assert!(wgsl.fields.iter().all(|f| !f.doc.trim().is_empty()));
         // `luminance` is a `vec3`, on the next 16 bytes, the epochs after it, then the fog's
         // two pairs and the moon's phase and day count, to the end of the next 16; the full
         // light's colour and `darkness_factor` on the 16 after them, the two jitters on the 16
         // after that, the world/camera fields on the 48 after that, the End flash and lightning
-        // on the next 32, the dynamic light list and count on 272 more, and `boss_battle` on
-        // the 16 after that.
+        // on the next 32, the dynamic light list and count on 272 more, `boss_battle` on the
+        // 16 after that, and the player state fields on the 80 after that.
         let size = std::mem::size_of::<Frame>();
-        assert_eq!(size, 1232);
+        assert_eq!(size, 1312);
         assert_eq!(
             Frame::OFFSETS[55..],
             [
                 784, 796, 800, 804, 808, 816, 824, 828, 832, 844, 848, 856, 864, 876, 880, 892,
-                896, 900, 904, 912, 924, 928, 944, 1200, 1216
+                896, 900, 904, 912, 924, 928, 944, 1200, 1216, 1232, 1236, 1240, 1244, 1248, 1252,
+                1256, 1260, 1264, 1268, 1272, 1276, 1280, 1284, 1288, 1292, 1296, 1300
             ]
         );
         // The scene's two fields are only a `[ray_tracing]` pack's, the epochs only a

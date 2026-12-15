@@ -245,6 +245,54 @@ file = "post.wgsl"
 }
 
 #[test]
+fn naming_any_player_field_exposes_the_group() {
+    let manifest = r#"
+schema = 1
+id = "player_state"
+name = "Player state"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+"#;
+    for expression in [
+        "frame.health",
+        "frame.mood",
+        "f32(frame.is_gliding)",
+        "f32(frame.first_person)",
+    ] {
+        let post = format!(
+            "fn post(input: PostInput) -> vec4<f32> {{ return input.color * {expression}; }}"
+        );
+        let files = [(MANIFEST, manifest), ("post.wgsl", post.as_str())]
+            .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+            .into();
+        let pack = Pack::from_files(files).unwrap();
+        check(&pack).unwrap();
+        let composed =
+            horizon_shader_api::stages::compose(&pack, StageKind::Post, "post.wgsl").text;
+        assert!(composed.contains("health: f32"));
+        assert!(composed.contains("max_health: f32"));
+        assert!(composed.contains("food: f32"));
+        assert!(composed.contains("air: f32"));
+        assert!(composed.contains("armor: f32"));
+        assert!(composed.contains("mood: f32"));
+        assert!(composed.contains("is_hurt: u32"));
+        assert!(composed.contains("is_burning: u32"));
+        assert!(composed.contains("is_sneaking: u32"));
+        assert!(composed.contains("is_sprinting: u32"));
+        assert!(composed.contains("is_swimming: u32"));
+        assert!(composed.contains("is_gliding: u32"));
+        assert!(composed.contains("is_spectator: u32"));
+        assert!(composed.contains("is_invisible: u32"));
+        assert!(composed.contains("is_riding: u32"));
+        assert!(composed.contains("is_on_ground: u32"));
+        assert!(composed.contains("right_handed: u32"));
+        assert!(composed.contains("first_person: u32"));
+    }
+}
+
+#[test]
 fn a_pack_can_read_lightning_without_requesting_end_flash() {
     let manifest = r#"
 schema = 1

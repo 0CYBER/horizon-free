@@ -174,9 +174,9 @@ pub struct PlayerStatus {
 }
 
 /// `maxPlayerHunger`, `maxPlayerAir` and `maxPlayerArmor`: Minecraft's own maximums.
-const MAX_HUNGER: f32 = 20.0;
-const MAX_AIR: f32 = 300.0;
-const MAX_ARMOR: f32 = 50.0;
+pub(super) const MAX_HUNGER: f32 = 20.0;
+pub(super) const MAX_AIR: f32 = 300.0;
+pub(super) const MAX_ARMOR: f32 = 50.0;
 
 /// One uniform's value: up to 16 floats or 3 integers.
 #[derive(Clone, Copy, Debug)]

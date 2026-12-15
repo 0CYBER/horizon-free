@@ -2076,6 +2076,50 @@ pub fn frame_inputs(
         dynamic_lights_padding: [0; 3],
         boss_battle: boss_battle(pack.boss_battle),
         boss_battle_padding: [0; 3],
+        health: if pack.status.survival {
+            if pack.status.max_health > 0.0 {
+                (pack.status.health / pack.status.max_health).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        } else {
+            -1.0
+        },
+        max_health: if pack.status.survival {
+            pack.status.max_health
+        } else {
+            -1.0
+        },
+        food: if pack.status.survival {
+            (pack.status.food / super::pack_uniforms::MAX_HUNGER).clamp(0.0, 1.0)
+        } else {
+            -1.0
+        },
+        air: if pack.status.survival {
+            (pack.status.air / super::pack_uniforms::MAX_AIR).clamp(0.0, 1.0)
+        } else {
+            -1.0
+        },
+        armor: if pack.status.survival {
+            (pack.status.armor / super::pack_uniforms::MAX_ARMOR).clamp(0.0, 1.0)
+        } else {
+            -1.0
+        },
+        mood: pack.mood,
+        is_hurt: u32::from(pack.status.hurt),
+        is_burning: u32::from(pack.status.burning),
+        is_sneaking: u32::from(pack.status.sneaking),
+        is_sprinting: u32::from(pack.status.sprinting),
+        is_swimming: u32::from(pack.status.swimming),
+        is_gliding: u32::from(pack.elytra_flying),
+        is_spectator: u32::from(pack.status.spectator),
+        // Spectators count as invisible.
+        is_invisible: u32::from(pack.status.invisible || pack.status.spectator),
+        is_riding: u32::from(pack.status.riding),
+        is_on_ground: u32::from(pack.on_ground),
+        right_handed: u32::from(pack.right_handed),
+        first_person: u32::from(frame.first_person),
+        player_padding: [0; 2],
     }
 }
 
@@ -2446,6 +2490,78 @@ mod tests {
                 super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
             assert_eq!(inputs.boss_battle, expected, "iris bossBattle={iris}");
         }
+    }
+
+    #[test]
+    fn player_state_frame_inputs_match_survival_and_non_survival_modes() {
+        let hud = crate::hud::HudBatch::scratch([4, 4]);
+        let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        frame.first_person = true;
+        frame.pack.right_handed = true;
+        frame.pack.on_ground = true;
+        frame.pack.elytra_flying = true;
+        frame.pack.mood = 0.42;
+        frame.pack.status = crate::gfx::pack_uniforms::PlayerStatus {
+            survival: true,
+            health: 15.0,
+            max_health: 20.0,
+            food: 10.0,
+            air: 150.0,
+            armor: 25.0,
+            spectator: false,
+            riding: true,
+            feet_in_water: true,
+            swimming: true,
+            burning: true,
+            hurt: true,
+            invisible: false,
+            sneaking: true,
+            sprinting: true,
+        };
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+        assert_eq!(inputs.health, 0.75);
+        assert_eq!(inputs.max_health, 20.0);
+        assert_eq!(inputs.food, 0.5);
+        assert_eq!(inputs.air, 0.5);
+        assert_eq!(inputs.armor, 0.5);
+        assert_eq!(inputs.mood, 0.42);
+        assert_eq!(inputs.is_hurt, 1);
+        assert_eq!(inputs.is_burning, 1);
+        assert_eq!(inputs.is_sneaking, 1);
+        assert_eq!(inputs.is_sprinting, 1);
+        assert_eq!(inputs.is_swimming, 1);
+        assert_eq!(inputs.is_gliding, 1);
+        assert_eq!(inputs.is_spectator, 0);
+        assert_eq!(inputs.is_invisible, 0);
+        assert_eq!(inputs.is_riding, 1);
+        assert_eq!(inputs.is_on_ground, 1);
+        assert_eq!(inputs.right_handed, 1);
+        assert_eq!(inputs.first_person, 1);
+
+        frame.pack.status.survival = false;
+        frame.pack.status.spectator = true;
+        frame.first_person = false;
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+        assert_eq!(inputs.health, -1.0);
+        assert_eq!(inputs.max_health, -1.0);
+        assert_eq!(inputs.food, -1.0);
+        assert_eq!(inputs.air, -1.0);
+        assert_eq!(inputs.armor, -1.0);
+        assert_eq!(inputs.mood, 0.42);
+        assert_eq!(inputs.is_spectator, 1);
+        assert_eq!(inputs.is_invisible, 1);
+        assert_eq!(inputs.first_person, 0);
+
+        frame.pack.status.survival = true;
+        frame.pack.status.health = 0.5;
+        frame.pack.status.max_health = 0.5;
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+        assert_eq!(inputs.health, 1.0);
+        assert_eq!(inputs.max_health, 0.5);
+
+        frame.pack.status.max_health = 0.0;
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+        assert_eq!(inputs.health, 0.0);
     }
 
     #[test]

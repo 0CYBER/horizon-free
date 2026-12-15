@@ -905,6 +905,24 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `dynamic_lights` | `array<vec4<f32>, 16>` | 944 | The light-giving items held or dropped and the burning entities nearest the camera while Horizon's dynamic lights are on: xyz the light's camera-relative position in blocks, w its level 1..15 (the light falls off one level per block), nearest first. Entries from `dynamic_light_count` on are zero; all are zero while dynamic lights are off. Only a pack whose files name `dynamic_lights` or `dynamic_light_count` has this field. |
 | `dynamic_light_count` | `u32` | 1200 | How many entries of `dynamic_lights` are set, 0..16. Only a pack whose files name `dynamic_lights` or `dynamic_light_count` has this field. |
 | `boss_battle` | `u32` | 1216 | Which boss bar shows: 0 none, 1 the ender dragon, 2 the Wither, 3 a raid, 4 another. Mapped from Horizon's boss bar classification (`BossOverlay::boss_battle`: dragon over wither over raid over other). Only a pack whose files name `boss_battle` has this field. |
+| `health` | `f32` | 1232 | The player's health over `max_health`, 0..1; -1 in creative and spectator. Only a pack whose files name one of the player state fields (`PLAYER_FIELDS`) has them. |
+| `max_health` | `f32` | 1236 | The player's maximum health (vanilla's `minecraft:max_health` attribute); -1 in creative and spectator. |
+| `food` | `f32` | 1240 | The player's food level over 20, 0..1; -1 in creative and spectator. |
+| `air` | `f32` | 1244 | The player's air supply over 300 ticks, 0..1; -1 in creative and spectator. |
+| `armor` | `f32` | 1248 | The player's armor over 50 points, 0..1; -1 in creative and spectator. |
+| `mood` | `f32` | 1252 | The player's cave mood, 0..1 (`BiomeAmbientSoundsHandler`'s moodiness). |
+| `is_hurt` | `u32` | 1256 | 1 while the player's hurt animation is playing, else 0. |
+| `is_burning` | `u32` | 1260 | 1 while the player is on fire (and not a spectator), else 0. |
+| `is_sneaking` | `u32` | 1264 | 1 while the player is crouching, else 0. |
+| `is_sprinting` | `u32` | 1268 | 1 while the player is sprinting, else 0. |
+| `is_swimming` | `u32` | 1272 | 1 while the player is in the swimming animation, else 0. |
+| `is_gliding` | `u32` | 1276 | 1 while the player is gliding with elytra, else 0. |
+| `is_spectator` | `u32` | 1280 | 1 while the player is in spectator mode, else 0. |
+| `is_invisible` | `u32` | 1284 | 1 while the player is invisible (spectators count as invisible), else 0. |
+| `is_riding` | `u32` | 1288 | 1 while the player is riding an entity, else 0. |
+| `is_on_ground` | `u32` | 1292 | 1 while the player is on the ground, else 0. |
+| `right_handed` | `u32` | 1296 | 1 when the Main Hand option is right, else 0. |
+| `first_person` | `u32` | 1300 | 1 in the first-person camera view, else 0. |
 
 ## Anti-aliasing
 

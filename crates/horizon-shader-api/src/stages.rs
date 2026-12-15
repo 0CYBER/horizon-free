@@ -1836,8 +1836,9 @@ impl StageKind {
     /// camera's block, the world's heights, skylight and ceiling), for a pack whose files name
     /// one of them (`names_world`). `optional`: the `Frame`'s optional trailing fields
     /// (`OptionalFrameFields`): the flash fields, when a file names either one, the nearest
-    /// bolt, when a file names it, the dynamic lights, when a file names either one, and the
-    /// boss bar field, when a file names `boss_battle`.
+    /// bolt, when a file names it, the dynamic lights, when a file names either one, the
+    /// boss bar field, when a file names `boss_battle`, and the player state fields, when a
+    /// file names any field in that group.
     /// `looks`: a terrain hit reads its quad's look (`RAY_LOOKS`), for a stage that
     /// reads one (`check::RAY_LOOK_FIELDS`). With `lights` (the pack's files name the light
     /// functions, `names_lights`) the light sources are there. With `step` (the pack has
@@ -2600,10 +2601,35 @@ pub(crate) fn compose_traced(
     let full_lightmap = names_full_lightmap(pack);
     let jitter = names_jitter(pack);
     let world = names_world(pack);
-    let end_flash = files_name(pack, &["end_flash", "end_flash_direction"]);
-    let lightning = files_name(pack, &["lightning"]);
-    let dynamic_lights = files_name(pack, &["dynamic_lights", "dynamic_light_count"]);
-    let boss_battle = files_name(pack, &["boss_battle"]);
+    let optional = OptionalFrameFields {
+        end_flash: files_name(pack, &["end_flash", "end_flash_direction"]),
+        lightning: files_name(pack, &["lightning"]),
+        dynamic_lights: files_name(pack, &["dynamic_lights", "dynamic_light_count"]),
+        boss_battle: files_name(pack, &["boss_battle"]),
+        player: files_name(
+            pack,
+            &[
+                "health",
+                "max_health",
+                "food",
+                "air",
+                "armor",
+                "mood",
+                "is_hurt",
+                "is_burning",
+                "is_sneaking",
+                "is_sprinting",
+                "is_swimming",
+                "is_gliding",
+                "is_spectator",
+                "is_invisible",
+                "is_riding",
+                "is_on_ground",
+                "right_handed",
+                "first_person",
+            ],
+        ),
+    };
     let lit = names_lit_tint(pack);
     // Only the stages whose own files name them: a pass that doesn't has no binding 80.
     let lights = rays && lights_on(pack) && names_lights(files.iter().map(source));
@@ -2625,12 +2651,7 @@ pub(crate) fn compose_traced(
         full_lightmap,
         jitter,
         world,
-        OptionalFrameFields {
-            end_flash,
-            lightning,
-            boss_battle,
-            dynamic_lights,
-        },
+        optional,
         lit,
         looks,
         lights,
