@@ -83,7 +83,6 @@ READERS = {
     "horizon-mod-api-gen-tests": MOD_API_GEN,
     "horizon-mod-package": [
         "Cargo.lock", "docs/modding/src/how-to/native-mods/07-local-developer-builds.md",
-        "tools/mixins/narrow-reference-rule.patch",
     ],
     "horizon-mod-points": MOD_API_GEN,
     "horizon-mod-render": MOD_API_GEN,

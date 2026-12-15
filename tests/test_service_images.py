@@ -123,7 +123,6 @@ class ServiceImageTests(unittest.TestCase):
     def test_an_image_that_runs_the_generator_copies_and_watches_its_data_files(self):
         # The build script fails when a file the generator reads outside crates/ is missing from the image.
         self.assertIn("tools/layering/mod_vocab_state.json", generator_files())
-        self.assertIn("tools/mixins/narrow-reference-rule.patch", included_files({"horizon-mod-package"}))
         for service in SERVICES:
             crate = ROOT / "crates" / service
             lock = path_packages(crate / "Cargo.lock")

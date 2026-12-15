@@ -1,10 +1,10 @@
 //! The horizon-mixins tool the launcher runs for `[[native.mixin]]` builds: the pinned source
-//! ([`REV`]), the one change carried on it until upstream takes it ([`PATCH`], which narrows the
-//! tool's "calls beneath a reference" rule from the whole function to the site a hook rewrites),
-//! and the names of its prebuilt release. The launcher can consume an existing matching prebuilt,
-//! or build the same patched source once per pin/patch/platform where none exists. The old unsigned
-//! prebuilt-tool publishing workflow is deliberately not enabled; `xtask mixins-tool` retains the
-//! shared pin, patch applier and identity contract for source builds and delivery canaries.
+//! ([`REV`]), any carried patch on top of it ([`PATCH`], currently empty since the narrowed
+//! reference rule was upstreamed in `horizon-mixins#34`), and the names of its prebuilt release.
+//! The launcher can consume an existing matching prebuilt, or build the same source once per
+//! pin/patch/platform where none exists. The old unsigned prebuilt-tool publishing workflow is
+//! deliberately not enabled; `xtask mixins-tool` retains the shared pin, patch applier and
+//! identity contract for source builds and delivery canaries.
 
 use std::fs;
 use std::io::Write;
@@ -13,10 +13,10 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 /// The horizon-mixins commit the tool is built from.
-pub const REV: &str = "e59da9094f0c2fdda6c627fe9eff22dec6a906f0";
+pub const REV: &str = "4b21053b491513f3991272cca1898e39889de06c";
 
-pub const PATCH: &str = include_str!("../../../tools/mixins/narrow-reference-rule.patch");
-pub const PATCH_NAME: &str = "tools/mixins/narrow-reference-rule.patch";
+pub const PATCH: &str = "";
+pub const PATCH_NAME: &str = "";
 
 /// The file inside a prebuilt archive that says what it was built from.
 pub const IDENTITY: &str = "identity.txt";
@@ -46,6 +46,9 @@ pub fn identity(target: &str) -> String {
 /// Applies the unified diff `patch` to the files under `root`. Every hunk must find its old
 /// lines exactly where the diff says; nothing is written unless every file's hunks apply.
 pub fn apply(root: &Path, patch: &str) -> Result<(), String> {
+    if patch.is_empty() {
+        return Ok(());
+    }
     let mut changed = Vec::new();
     let mut lines = patch.lines().peekable();
     while let Some(line) = lines.next() {
@@ -193,6 +196,16 @@ mod tests {
         assert_eq!(
             fs::read_to_string(outside.path().join("src/lib.rs")).unwrap(),
             "one\ntwo\nthree\nfour\n"
+        );
+    }
+
+    #[test]
+    fn empty_patch_is_a_noop() {
+        let dir = tree("one\ntwo\n");
+        apply(dir.path(), "").unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("src/lib.rs")).unwrap(),
+            "one\ntwo\n"
         );
     }
 

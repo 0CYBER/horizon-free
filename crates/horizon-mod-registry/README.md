@@ -121,8 +121,8 @@ to it locally (`REGISTRY_UPSTREAM=http://127.0.0.1:8183` on the website). The ra
 `/var/lib/horizon/registry/registry.sqlite3`, copied nightly to the Mac mini by `horizon-backup`. **A push to `main`
 goes live** when it changes a path in `deploy.json` (`watchPatterns`): the host's `horizon-deploy` timer builds
 `cargo build --release --locked --manifest-path crates/horizon-mod-registry/Cargo.toml` (the build reads all of
-`crates/`, `tools/layering/mod_vocab_state.json` and `tools/mixins/narrow-reference-rule.patch`: `horizon-mod-vocab`'s
-build script reads the game's hook sources and that inventory, and `horizon-mod-package` includes that patch),
+`crates/` and `tools/layering/mod_vocab_state.json`: `horizon-mod-vocab`'s
+build script reads the game's hook sources and that inventory),
 restarts the service, checks `/healthz` and rolls back if it fails. The `Dockerfile` builds the same thing as an image
 (the `mod-registry` workflow checks it). Secrets are one environment file in 1Password (Agents, `Horizon host env
 registry`), written to the host by `horizon-secrets registry`. The service sets `REGISTRY_TRUST_PROXY=1`, so the client
