@@ -3442,6 +3442,21 @@ impl Game<'_> {
     ) {
         self.fire_can_eat(stack, vanilla_can_eat, can_eat);
     }
+    /// `Player.canEat` for `player` and held `stack` (None for an empty hand) for food and cake:
+    /// the additive sibling of `native_can_eat`, asked after it with its answer (or vanilla's)
+    /// as `vanilla_can_eat`. Cake uses `can_always_eat = false`. Answer `Some(false)` to refuse
+    /// the food, `Some(true)` to let a full player eat; `can_eat` left `None` keeps
+    /// `vanilla_can_eat`. Both sides (the client starts eating as the server does), so answer
+    /// from `player`, `stack`, and read-only host state alone.
+    pub(in crate::game) fn native_can_eat_with_player(
+        &self,
+        player: PlayerRef,
+        stack: Option<&ItemStack>,
+        vanilla_can_eat: bool,
+        can_eat: &mut Option<bool>,
+    ) {
+        self.fire_can_eat_with_player(player, stack, vanilla_can_eat, can_eat);
+    }
     /// NeoForge's `LivingEntityUseItemEvent.Start`: `entity` starts using
     /// `stack` in `hand` (`LivingEntity.startUsingItem`), for `duration`
     /// ticks (`native_use_duration`'s answer). `entity` is a mob's

@@ -897,48 +897,49 @@ impl Game<'_> {
         }
     }
 
-    fn player_lookup(&self, uuid: u128) -> Option<(PlayerRead<'_>, u32)> {
-        if self.lan_acting_uuid == Some(uuid) && !self.lan_acting_fake {
-            return Some((
-                PlayerRead::Acting {
-                    mode: self.mode_id(),
-                    body: self.player.as_ref(),
-                    abilities: self.acting_abilities,
-                    last_death: self.level.last_death.as_ref(),
-                },
-                self.lan_acting_entity?,
-            ));
+    /// The identity in place on the server, including a fake during its turn.
+    /// An incomplete actor must not fall through to the integrated host.
+    pub(super) fn server_body_identity(&self) -> Option<(u128, u32)> {
+        if let Some(uuid) = self.lan_acting_uuid {
+            return Some((uuid, self.lan_acting_entity?));
         }
-        if let Some(guest) = self.lan.as_ref().and_then(|host| {
-            host.hub.guests.simulation_iter().find(|guest| {
-                guest.placed
-                    && guest.participates_online()
-                    && guest.uuid == uuid
-                    && !self.lan_guest_swaps.contains(&guest.conn)
+        if self.lan_acting_fake || self.serving.is_none() {
+            return None;
+        }
+        Some((
+            horizon_client::lan::playerdata::ints_uuid(self.level.player_uuid?),
+            u32::try_from(self.player.as_ref()?.entity_id).ok()?,
+        ))
+    }
+
+    fn player_lookup(&self, uuid: u128) -> Option<(PlayerRead<'_>, u32)> {
+        // The real actor takes precedence over its swapped-out record. Otherwise
+        // prefer an online guest to the integrated host; never find a fake by UUID.
+        if (self.lan_acting_uuid != Some(uuid) || self.lan_acting_fake)
+            && let Some(guest) = self.lan.as_ref().and_then(|host| {
+                host.hub.guests.simulation_iter().find(|guest| {
+                    guest.placed
+                        && guest.participates_online()
+                        && guest.uuid == uuid
+                        && !self.lan_guest_swaps.contains(&guest.conn)
+                })
             })
-        }) {
+        {
             return Some((PlayerRead::Guest(guest), guest.entity_id as u32));
         }
-        if self.lan_acting_uuid.is_none()
-            && self.serving.is_some()
-            && self
-                .level
-                .player_uuid
-                .map(horizon_client::lan::playerdata::ints_uuid)
-                == Some(uuid)
-        {
-            let body = self.player.as_ref()?;
-            return Some((
-                PlayerRead::Acting {
-                    mode: self.mode_id(),
-                    body: Some(body),
-                    abilities: self.acting_abilities,
-                    last_death: self.level.last_death.as_ref(),
-                },
-                body.entity_id as u32,
-            ));
+        let (actor, id) = self.server_body_identity()?;
+        if self.lan_acting_fake || actor != uuid {
+            return None;
         }
-        None
+        Some((
+            PlayerRead::Acting {
+                mode: self.mode_id(),
+                body: self.player.as_ref(),
+                abilities: self.acting_abilities,
+                last_death: self.level.last_death.as_ref(),
+            },
+            id,
+        ))
     }
 
     /// The dimension id and block of the player's last death, through the

@@ -1,0 +1,2 @@
+ids = ["hook:can_eat_with_player", "type:CanEatWithPlayerEvent"]
+why = "Additive sibling of can_eat (unchanged): can_eat_with_player carries the eating player (player: PlayerRef) on both sides so listeners can inspect the eater's food level, abilities, and effects; it is asked after can_eat, sees its answer as vanilla_can_eat, and is skipped (keeping the answer so far) when no resident eating player or open lifecycle epoch exists."
