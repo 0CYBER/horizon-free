@@ -168,7 +168,10 @@ fn ticket_order(
     const REACH: i32 = LIGHT_LEVEL - TICKET_LEVEL;
     const DIAM: usize = (2 * REACH + 1) as usize;
     let cell = |(x, z): (i32, i32)| ((x - origin.0) as usize) * side + (z - origin.1) as usize;
-    let mut active: Vec<(i32, i32)> = Vec::new();
+    // In-flight tickets with the number of chunks in their 5x5 still not
+    // full: a ticket is released once that reaches zero, so the per-task
+    // release check is a counter test instead of 25 grid lookups per ticket.
+    let mut active: Vec<((i32, i32), u8)> = Vec::new();
     // Queued task per chunk (level, sequence), `NONE` when there is none;
     // stale entries are skipped.
     const NONE: (i32, u64) = (i32::MAX, 0);
@@ -192,11 +195,20 @@ fn ticket_order(
         })
     });
     let mut add = |ticket: (i32, i32),
-                   active: &mut Vec<(i32, i32)>,
+                   active: &mut Vec<((i32, i32), u8)>,
                    queued: &mut [(i32, u64)],
                    queues: &mut [VecDeque<(i32, i32, u64)>],
                    full: &[bool]| {
-        active.push(ticket);
+        let base = cell((ticket.0 - 2, ticket.1 - 2));
+        let mut remaining = 0u8;
+        for dx in 0..5 {
+            for dz in 0..5 {
+                if !full[base + dx * side + dz] {
+                    remaining += 1;
+                }
+            }
+        }
+        active.push((ticket, remaining));
         for dx in -REACH..=REACH {
             let x = ticket.0 + dx;
             let base = cell((x, ticket.1 - REACH));
@@ -243,8 +255,13 @@ fn ticket_order(
         }
         if l <= FULL_LEVEL {
             full[i] = true;
+            for (t, remaining) in active.iter_mut() {
+                if (chunk.0 - t.0).abs() <= 2 && (chunk.1 - t.1).abs() <= 2 {
+                    *remaining -= 1;
+                }
+            }
         }
-        active.retain(|t| !(-2..=2).all(|dx| (-2..=2).all(|dz| full[cell((t.0 + dx, t.1 + dz))])));
+        active.retain(|&(_, remaining)| remaining > 0);
         while active.len() < in_flight {
             let Some(t) = tickets.pop_front() else { break };
             add(t, &mut active, &mut queued, &mut queues, &full);
