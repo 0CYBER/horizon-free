@@ -438,6 +438,65 @@ impl Settings {
                 }
             }
             look_settings::tidy(fields);
+            // The rest of the fields, each dropped alone when it isn't what it says, for the
+            // same reason: one mistyped value must not lose every setting at the next save.
+            fn drop_bad<T: serde::de::DeserializeOwned>(
+                fields: &mut serde_json::Map<String, serde_json::Value>,
+                key: &str,
+            ) {
+                if fields
+                    .get(key)
+                    .is_some_and(|v| serde_json::from_value::<T>(v.clone()).is_err())
+                {
+                    fields.remove(key);
+                }
+            }
+            drop_bad::<Option<String>>(fields, "selected");
+            drop_bad::<Option<String>>(fields, "following");
+            drop_bad::<bool>(fields, "instance_versions_migrated");
+            drop_bad::<Option<String>>(fields, "instance");
+            drop_bad::<std::path::PathBuf>(fields, "minecraft_dir");
+            drop_bad::<std::path::PathBuf>(fields, "server_dir");
+            drop_bad::<Option<bool>>(fields, "install_new_versions");
+            drop_bad::<Option<bool>>(fields, "prune_old_versions");
+            drop_bad::<Option<usize>>(fields, "keep_versions");
+            drop_bad::<Option<bool>>(fields, "desktop_entry");
+            drop_bad::<String>(fields, "game_args");
+            drop_bad::<Option<String>>(fields, "proxy");
+            drop_bad::<bool>(fields, "ping_notice_seen");
+            drop_bad::<bool>(fields, "ping_off");
+            drop_bad::<bool>(fields, "welcomed");
+            drop_bad::<bool>(fields, "owner_notice_seen");
+            drop_bad::<u64>(fields, "partner_seen_secs");
+            drop_bad::<bool>(fields, "partner_hidden");
+            drop_bad::<Option<String>>(fields, "theme");
+            drop_bad::<Option<bool>>(fields, "performance");
+            drop_bad::<Option<String>>(fields, "background");
+            drop_bad::<Option<bool>>(fields, "mods_auto_update");
+            drop_bad::<Option<u64>>(fields, "native_mods_allowed_at");
+            // A malformed migration flag counts as migrated: dropping it would re-run the
+            // migration and grant consent to enabled mods the player never approved.
+            if fields
+                .get("native_consents_migrated")
+                .is_some_and(|v| !v.is_boolean())
+            {
+                fields.insert(
+                    "native_consents_migrated".into(),
+                    serde_json::Value::Bool(true),
+                );
+            }
+            drop_bad::<Option<u64>>(fields, "cache_limit_gib");
+            // Consents keep the entries that are digest lists; a map that isn't one goes whole.
+            match fields.get_mut("native_mod_consents") {
+                Some(serde_json::Value::Object(consents)) => consents.retain(|_, digests| {
+                    serde_json::from_value::<std::collections::BTreeSet<String>>(digests.clone())
+                        .is_ok()
+                }),
+                Some(_) => {
+                    fields.remove("native_mod_consents");
+                }
+                None => {}
+            }
             // A language this launcher doesn't have yet follows the system's.
             if fields.get("language").is_some_and(|l| {
                 serde_json::from_value::<Option<crate::i18n::Language>>(l.clone()).is_err()
@@ -531,6 +590,31 @@ mod tests {
             native_mod_consents,
             ..Settings::default()
         }
+    }
+
+    /// One mistyped field loses only itself: the rest of the settings (and the good
+    /// consent entries) survive to the next save.
+    #[test]
+    fn mistyped_fields_drop_alone() {
+        let s = Settings::parse(
+            r##"{"game_args":"--x","proxy":42,"keep_versions":"many","ping_off":"no",
+                "partner_seen_secs":-3,"minecraft_dir":7,
+                "native_mod_consents":{"maps":["aaa"],"hud":"bbb"},"theme":"nord"}"##,
+        );
+        assert_eq!(s.game_args, "--x");
+        assert_eq!(s.proxy, None);
+        assert_eq!(s.keep_versions, None);
+        assert!(!s.ping_off);
+        assert_eq!(s.partner_seen_secs, 0);
+        assert_eq!(s.minecraft_dir, None);
+        assert_eq!(s.theme.as_deref(), Some("nord"));
+        assert_eq!(s.native_mod_consents.len(), 1);
+        assert!(s.native_mod_consents["maps"].contains("aaa"));
+        // A mistyped migration flag counts as migrated, never as not-yet-migrated.
+        let s =
+            Settings::parse(r##"{"native_mods_allowed_at":1,"native_consents_migrated":"true"}"##);
+        assert!(s.native_consents_migrated);
+        assert_eq!(s.native_mods_allowed_at, Some(1));
     }
 
     #[test]
