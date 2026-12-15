@@ -824,6 +824,26 @@ impl Game<'_> {
                     });
                 }
             }
+            Target::Orb(id) if yaw.is_finite() => {
+                if let Some(o) = self.orbs.iter_mut().find(|o| o.id == id) {
+                    o.rotation[0] = yaw;
+                    if let Some(pitch) = pitch {
+                        o.rotation[1] = pitch;
+                    }
+                }
+            }
+            Target::Projectile(id) if yaw.is_finite() => {
+                if let Some(i) = self.creatures.projectiles.iter().position(|p| p.id == id) {
+                    self.creatures.projectiles.update(i, |p| {
+                        p.yaw = yaw;
+                        if let Some(pitch) = pitch {
+                            p.pitch = pitch;
+                        }
+                        p.previous_yaw = p.yaw;
+                        p.previous_pitch = p.pitch;
+                    });
+                }
+            }
             Target::Fangs(id) if yaw.is_finite() => {
                 if let Some(i) = self.fangs.list.iter().position(|e| e.id == id) {
                     self.fangs.list.update(i, |f| {
@@ -856,6 +876,45 @@ mod tests {
         assert_eq!(absolute_pitch(f32::NEG_INFINITY), Some(-90.0));
         assert_eq!(absolute_pitch(45.0), Some(45.0));
         assert_eq!(absolute_pitch(f32::NAN), None);
+    }
+    /// `/rotate` is `Entity.forceSetRotation` on every entity: an experience
+    /// orb and a projectile take the turn, and the `Rotation` `/data get`
+    /// reads back (the saved form) is the turn's.
+    #[test]
+    #[ignore = "daily"]
+    fn rotate_turns_orbs_and_projectiles() {
+        use crate::game::game_tests::tests::server_game;
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        assert!(game.run_command("summon minecraft:experience_orb 0.5 100 0.5 {NoGravity:1b}"));
+        assert!(game.run_command(
+            "summon minecraft:arrow 2.5 100 0.5 {NoGravity:1b,inGround:1b}"
+        ));
+        assert!(game.run_command("rotate @e[type=minecraft:experience_orb,limit=1] 90 -45"));
+        assert!(game.run_command("rotate @e[type=minecraft:arrow,limit=1] 90 -45"));
+        let orb_id = game.orbs.last().expect("the orb is in the level").id;
+        assert_eq!(game.orbs.last().unwrap().rotation, [90.0, -45.0]);
+        let orb_tag = game.command_target_nbt(Target::Orb(orb_id)).unwrap();
+        assert_eq!(
+            horizon_client::entity_nbt::rotation(&orb_tag),
+            [90.0, -45.0]
+        );
+        let shot_id = game
+            .creatures
+            .projectiles
+            .last()
+            .expect("the arrow is in the level")
+            .id;
+        let shot = game.creatures.projectiles.last().unwrap();
+        assert_eq!([shot.yaw, shot.pitch], [90.0, -45.0]);
+        assert_eq!([shot.previous_yaw, shot.previous_pitch], [90.0, -45.0]);
+        let arrow_tag = game.command_target_nbt(Target::Projectile(shot_id)).unwrap();
+        assert_eq!(
+            horizon_client::entity_nbt::rotation(&arrow_tag),
+            [90.0, -45.0]
+        );
     }
     #[test]
     fn an_absolute_turn_keeps_the_riders_angle_to_the_vehicle() {

@@ -1,0 +1,2 @@
+# `/rotate` (`Entity.forceSetRotation`) turns experience orbs and projectiles, and the `Rotation` `/data get` reads back follows, with the prepared 26.3 data.
+horizon-client game::vehicle_teleport::tests::rotate_turns_orbs_and_projectiles lib daily resources
