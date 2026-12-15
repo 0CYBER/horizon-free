@@ -1,0 +1,1 @@
+horizon-client game::commands::effects::enchant_mob_tests::enchant_applies_to_targeted_mob_held_item lib daily resources
