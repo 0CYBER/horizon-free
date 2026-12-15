@@ -14,7 +14,17 @@ pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// `bytes` as JSON; a parse error names `path`.
+///
+/// Valid UTF-8 — every prepared file — is checked once for the whole buffer
+/// and parsed as `str`, so `serde_json` does not re-validate every string
+/// token. Anything else takes the `from_slice` path unchanged, so its error,
+/// like every parse error's, is exactly the one `from_slice` reported before.
 pub fn parse<'de, T: Deserialize<'de>>(path: &Path, bytes: &'de [u8]) -> io::Result<T> {
+    if let Ok(text) = std::str::from_utf8(bytes)
+        && let Ok(value) = serde_json::from_str(text)
+    {
+        return Ok(value);
+    }
     serde_json::from_slice(bytes).map_err(|e| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -58,6 +68,11 @@ mod tests {
         fs::write(&broken, br#"{"a": "#).unwrap();
         let error = read::<serde_json::Value>(&broken).unwrap_err().to_string();
         assert!(error.contains("block-tags.json"), "{error}");
+
+        let invalid = dir.join("invalid-utf8.json");
+        fs::write(&invalid, b"{\"a\":\"\xff\"}").unwrap();
+        let error = read::<serde_json::Value>(&invalid).unwrap_err().to_string();
+        assert!(error.contains("invalid-utf8.json"), "{error}");
 
         let missing = dir.join("attributes.json");
         let error = read::<serde_json::Value>(&missing).unwrap_err().to_string();
