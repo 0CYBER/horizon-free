@@ -1239,6 +1239,9 @@ pub fn render(config: &Config) -> String {
         ("transfer", "max_freeze_seconds"),
         ("transfer", "max_hold_seconds"),
         ("transfer", "stop_wait_seconds"),
+        ("discord", "enabled"),
+        ("discord", "webhook"),
+        ("discord", "events"),
     ] {
         set(&mut doc, section, field, &table[section][field]);
     }
@@ -1538,6 +1541,20 @@ fn set(doc: &mut toml_edit::DocumentMut, section: &str, key: &str, value: &toml:
         toml::Value::Integer(n) => toml_edit::value(*n),
         toml::Value::Float(f) => toml_edit::value(*f),
         toml::Value::Boolean(b) => toml_edit::value(*b),
+        // A list stays a list: a quoted `["chat", ...]` would not read back.
+        toml::Value::Array(items) => {
+            let mut array = toml_edit::Array::new();
+            for item in items {
+                array.push(match item {
+                    toml::Value::String(s) => toml_edit::Value::from(s.as_str()),
+                    toml::Value::Integer(n) => toml_edit::Value::from(*n),
+                    toml::Value::Float(f) => toml_edit::Value::from(*f),
+                    toml::Value::Boolean(b) => toml_edit::Value::from(*b),
+                    other => toml_edit::Value::from(other.to_string()),
+                });
+            }
+            toml_edit::Item::Value(toml_edit::Value::Array(array))
+        }
         other => toml_edit::value(other.to_string()),
     };
     if let (Some(old), Some(v)) = (
@@ -1876,6 +1893,17 @@ level-type = "minecraft:amplified"
             ["spawn-protection"]
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn render_keeps_the_discord_section() {
+        let mut config = Config::parse(TEMPLATE).unwrap();
+        config.discord.enabled = false;
+        config.discord.webhook = "https://discord.com/api/webhooks/1/x".into();
+        config.discord.events = vec!["chat".into(), "kick".into()];
+        let rendered = render(&config);
+        assert!(rendered.contains("\"kick\""), "{rendered}");
+        assert_eq!(Config::parse(&rendered).unwrap(), config);
     }
 
     #[test]
