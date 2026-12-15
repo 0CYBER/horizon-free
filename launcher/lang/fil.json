@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} online",
+  "Join Official Horizon SMP ({count} online)": "Sumali sa Opisyal na Horizon SMP ({count} online)",
+  "Join Official Horizon SMP ({address})": "Sumali sa Opisyal na Horizon SMP ({address})",
+  "Wait for the game to finish starting or installing": "Hintaying matapos ang pag-start o pag-install ng laro",
+  "Multiplayer is disabled in offline developer sessions.": "Naka-disable ang multiplayer sa mga offline na session ng developer."
 }

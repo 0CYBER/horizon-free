@@ -985,10 +985,17 @@ impl Launcher {
     /// Launcher settings live in the rail.
     pub(super) fn glass_topbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = self.theme;
+        let has_smp = self.official_smp_address().is_some();
         let compact = self.window_width < crate::glass_home::COMPACT;
         // Near the window's smallest width (960) the page tabs need all the room: the player is
         // only a face and Sign in only its logo, each with a tooltip.
-        let tight = self.window_width < 1000.;
+        let tight = crate::glass_smp::topbar_tight(self.window_width, has_smp);
+        let search_compact = crate::glass_smp::topbar_search_compact(
+            self.window_width,
+            compact,
+            has_smp,
+            self.accounts.selected().is_none(),
+        );
         let mark = div()
             .flex()
             .flex_none()
@@ -1166,9 +1173,9 @@ impl Launcher {
                     .items_center()
                     .gap(px(10.))
                     .h(px(38.))
-                    .w(px(if compact { 38. } else { 230. }))
-                    .when(compact, |d| d.justify_center())
-                    .when(!compact, |d| d.px(px(12.)))
+                    .w(px(if search_compact { 38. } else { 230. }))
+                    .when(search_compact, |d| d.justify_center())
+                    .when(!search_compact, |d| d.px(px(12.)))
                     .rounded(px(radius::CONTROL))
                     .bg(white(fill::FIELD))
                     .border_1()
@@ -1176,7 +1183,7 @@ impl Launcher {
                     .cursor_pointer()
                     .child(ui::hover_edge(&sid, radius::CONTROL, fill::HOVER, true))
                     .child(ui::icon("search-01", 16., white(ink::QUIET)).relative())
-                    .when(!compact, |d| {
+                    .when(!search_compact, |d| {
                         d.child(
                             ui::text(13.5, FontWeight::NORMAL, ink::QUIET)
                                 .relative()
@@ -1199,7 +1206,7 @@ impl Launcher {
                                 .child(key.to_string()),
                         )
                     })
-                    .when(compact, |d| d.tooltip(ui::tip(tr("Search…"))))
+                    .when(search_compact, |d| d.tooltip(ui::tip(tr("Search…"))))
                     .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                         this.palette_toggle(window, cx);
                         cx.notify();
@@ -1208,6 +1215,7 @@ impl Launcher {
             ),
             &t,
         );
+        let smp_pill = self.glass_smp_topbar_pill(cx);
         // The build log isn't a top-bar button: it pushed the pages off the bar during a build.
         // It opens from the build card and from each mod's menu.
         div()
@@ -1229,6 +1237,7 @@ impl Launcher {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
+                    .children(smp_pill)
                     .children(sponsor)
                     .child(search)
                     .child(account)

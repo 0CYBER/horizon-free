@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} ອອນລາຍ",
+  "Join Official Horizon SMP ({count} online)": "ເຂົ້າຮ່ວມ Horizon SMP ທາງການ ({count} ອອນລາຍ)",
+  "Join Official Horizon SMP ({address})": "ເຂົ້າຮ່ວມ Horizon SMP ທາງການ ({address})",
+  "Wait for the game to finish starting or installing": "ລໍຖ້າໃຫ້ເກມເລີ່ມຕົ້ນ ຫຼື ຕິດຕັ້ງໃຫ້ສຳເລັດ",
+  "Multiplayer is disabled in offline developer sessions.": "ໂໝດຫຼິ້ນຫຼາຍຄົນຖືກປິດໃຊ້ງານໃນເຊດຊັນນັກພັດທະນາແບບອອບລາຍ."
 }

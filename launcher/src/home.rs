@@ -60,25 +60,30 @@ impl Launcher {
                 None => div().child(label).into_any_element(),
             }
         });
-        // The official server's own count, from its status ping: opens the Servers page, where
-        // it is listed.
-        let official = self.official_players.map(|count| {
-            div()
-                .id("official-players")
-                .cursor_pointer()
-                .hover(move |s| s.text_color(ink))
-                .child(format!(
-                    "· {}",
-                    trf(
-                        "{count} on the official SMP",
-                        &[("count", &thousands(count))]
-                    )
-                ))
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.go(Page::Servers);
-                    cx.notify();
-                }))
-        });
+        // The official server's own count, from its status ping: suppressed when the top-bar SMP
+        // button already shows it.
+        let official = self
+            .official_smp_address()
+            .is_none()
+            .then_some(self.official_players)
+            .flatten()
+            .map(|count| {
+                div()
+                    .id("official-players")
+                    .cursor_pointer()
+                    .hover(move |s| s.text_color(ink))
+                    .child(format!(
+                        "· {}",
+                        trf(
+                            "{count} on the official SMP",
+                            &[("count", &thousands(count))]
+                        )
+                    ))
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.go(Page::Servers);
+                        cx.notify();
+                    }))
+            });
         let state = div()
             .flex()
             .items_center()

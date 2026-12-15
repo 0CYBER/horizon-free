@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} онлайн",
+  "Join Official Horizon SMP ({count} online)": "Албан ёсны Horizon SMP-д нэгдэх ({count} онлайн)",
+  "Join Official Horizon SMP ({address})": "Албан ёсны Horizon SMP-д нэгдэх ({address})",
+  "Wait for the game to finish starting or installing": "Тоглоом эхлэх эсвэл суулгаж дуусахыг хүлээнэ үү",
+  "Multiplayer is disabled in offline developer sessions.": "Офлайн хөгжүүлэгчийн сешн дээр олон тоглогчийн горим идэвхгүй байна."
 }

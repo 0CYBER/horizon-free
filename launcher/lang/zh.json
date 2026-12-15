@@ -1985,5 +1985,12 @@
   "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.": "Minecraft {version} 已过时且不再受支持。请在实例设置中更改版本。",
   "Show outdated Minecraft versions": "显示过时的 Minecraft 版本",
   "Show older Minecraft versions in Versions and Instance Settings. Older versions are unsupported and do not receive security or bug fixes.": "在“版本”和“实例设置”中显示旧版 Minecraft。旧版本不受支持，不会收到安全或错误修复。",
-  "Older Minecraft versions are hidden by default (Settings).": "旧版 Minecraft 默认隐藏（可在设置中开启）。"
+  "Older Minecraft versions are hidden by default (Settings).": "旧版 Minecraft 默认隐藏（可在设置中开启）。",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} 人在线",
+  "Join Official Horizon SMP ({count} online)": "加入官方 Horizon SMP（{count} 人在线）",
+  "Join Official Horizon SMP ({address})": "加入官方 Horizon SMP（{address}）",
+  "Wait for the game to finish starting or installing": "请等待游戏启动或安装完成",
+  "Multiplayer is disabled in offline developer sessions.": "离线开发者会话中已禁用多人游戏。"
 }

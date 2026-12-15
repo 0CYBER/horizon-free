@@ -1378,5 +1378,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} ออนไลน์",
+  "Join Official Horizon SMP ({count} online)": "เข้าร่วม Horizon SMP ทางการ ({count} ออนไลน์)",
+  "Join Official Horizon SMP ({address})": "เข้าร่วม Horizon SMP ทางการ ({address})",
+  "Wait for the game to finish starting or installing": "รอให้เกมเริ่มทำงานหรือติดตั้งให้เสร็จก่อน",
+  "Multiplayer is disabled in offline developer sessions.": "ปิดใช้งานโหมดผู้เล่นหลายคนในเซสชันนักพัฒนาแบบออฟไลน์"
 }

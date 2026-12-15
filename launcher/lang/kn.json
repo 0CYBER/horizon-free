@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} ಆನ್‌ಲೈನ್",
+  "Join Official Horizon SMP ({count} online)": "ಅಧಿಕೃತ Horizon SMP ಸೇರಿ ({count} ಆನ್‌ಲೈನ್)",
+  "Join Official Horizon SMP ({address})": "ಅಧಿಕೃತ Horizon SMP ಸೇರಿ ({address})",
+  "Wait for the game to finish starting or installing": "ಆಟ ಪ್ರಾರಂಭವಾಗುವ ಅಥವಾ ಸ್ಥಾಪನೆಯಾಗುವವರೆಗೆ ಕಾಯಿರಿ",
+  "Multiplayer is disabled in offline developer sessions.": "ಆಫ್‌ಲೈನ್ ಡೆವಲಪರ್ ಸೆಷನ್‌ಗಳಲ್ಲಿ ಮಲ್ಟಿಪ್ಲೇಯರ್ ನಿಷ್ಕ್ರಿಯಗೊಂಡಿದೆ."
 }

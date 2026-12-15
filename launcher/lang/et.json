@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} võrgus",
+  "Join Official Horizon SMP ({count} online)": "Liitu ametliku Horizon SMP-ga ({count} võrgus)",
+  "Join Official Horizon SMP ({address})": "Liitu ametliku Horizon SMP-ga ({address})",
+  "Wait for the game to finish starting or installing": "Oota, kuni mäng lõpetab käivitamise või paigaldamise",
+  "Multiplayer is disabled in offline developer sessions.": "Mitmikmäng on võrguühenduseta arendajaseanssides keelatud."
 }

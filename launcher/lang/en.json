@@ -1880,5 +1880,12 @@
   "Stable": "Stable",
   "follows the newest {channel} build": "follows the newest {channel} build",
   "not played yet; follows the newest {channel} build": "not played yet; follows the newest {channel} build",
-  "not played yet; stays on {version}": "not played yet; stays on {version}"
+  "not played yet; stays on {version}": "not played yet; stays on {version}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} online",
+  "Join Official Horizon SMP ({count} online)": "Join Official Horizon SMP ({count} online)",
+  "Join Official Horizon SMP ({address})": "Join Official Horizon SMP ({address})",
+  "Wait for the game to finish starting or installing": "Wait for the game to finish starting or installing",
+  "Multiplayer is disabled in offline developer sessions.": "Multiplayer is disabled in offline developer sessions."
 }

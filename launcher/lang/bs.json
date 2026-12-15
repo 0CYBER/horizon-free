@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} na mreži",
+  "Join Official Horizon SMP ({count} online)": "Pridruži se službenom Horizon SMP-u ({count} na mreži)",
+  "Join Official Horizon SMP ({address})": "Pridruži se službenom Horizon SMP-u ({address})",
+  "Wait for the game to finish starting or installing": "Pričekajte da igra završi pokretanje ili instalaciju",
+  "Multiplayer is disabled in offline developer sessions.": "Višeigrački režim je onemogućen u offline razvojnim sesijama."
 }

@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} onlajn",
+  "Join Official Horizon SMP ({count} online)": "Ingħaqad mal-Horizon SMP uffiċjali ({count} onlajn)",
+  "Join Official Horizon SMP ({address})": "Ingħaqad mal-Horizon SMP uffiċjali ({address})",
+  "Wait for the game to finish starting or installing": "Stenna sakemm il-logħba tispiċċa tibda jew tinstalla",
+  "Multiplayer is disabled in offline developer sessions.": "Il-multiplayer huwa diżattivat f'sessjonijiet tal-iżviluppatur offline."
 }

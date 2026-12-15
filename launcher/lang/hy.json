@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} առցանց",
+  "Join Official Horizon SMP ({count} online)": "Միանալ պաշտոնական Horizon SMP-ին ({count} առցանց)",
+  "Join Official Horizon SMP ({address})": "Միանալ պաշտոնական Horizon SMP-ին ({address})",
+  "Wait for the game to finish starting or installing": "Սպասեք, մինչև խաղի գործարկումը կամ տեղադրումն ավարտվի",
+  "Multiplayer is disabled in offline developer sessions.": "Բազմախաղացող ռեժիմն անջատված է օֆլայն մշակողի սեսիաներում:"
 }

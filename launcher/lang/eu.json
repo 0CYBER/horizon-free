@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} linean",
+  "Join Official Horizon SMP ({count} online)": "Sartu Horizon SMP ofizialean ({count} linean)",
+  "Join Official Horizon SMP ({address})": "Sartu Horizon SMP ofizialean ({address})",
+  "Wait for the game to finish starting or installing": "Itxaron jokoa abiarazi edo instalatu arte",
+  "Multiplayer is disabled in offline developer sessions.": "Jokalari anitzeko modua desgaituta dago lineaz kanpoko garatzaile-saioetan."
 }

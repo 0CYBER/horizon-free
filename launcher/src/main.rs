@@ -45,6 +45,7 @@ mod glass_palette;
 mod glass_settings;
 mod glass_sheet;
 mod glass_shot_blur;
+mod glass_smp;
 mod glass_storage;
 mod glass_toast;
 mod glass_ui;

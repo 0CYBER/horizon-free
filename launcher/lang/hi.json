@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} ऑनलाइन",
+  "Join Official Horizon SMP ({count} online)": "आधिकारिक Horizon SMP से जुड़ें ({count} ऑनलाइन)",
+  "Join Official Horizon SMP ({address})": "आधिकारिक Horizon SMP से जुड़ें ({address})",
+  "Wait for the game to finish starting or installing": "गेम के शुरू होने या इंस्टॉल होने की प्रतीक्षा करें",
+  "Multiplayer is disabled in offline developer sessions.": "ऑफ़लाइन डेवलपर सत्रों में मल्टीप्लेयर अक्षम है।"
 }

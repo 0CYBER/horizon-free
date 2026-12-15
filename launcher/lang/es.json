@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "Aún no tienes un mundo de un jugador: juega uno primero o elige Nuevo mundo.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} en línea",
+  "Join Official Horizon SMP ({count} online)": "Unirse a Horizon SMP oficial ({count} en línea)",
+  "Join Official Horizon SMP ({address})": "Unirse a Horizon SMP oficial ({address})",
+  "Wait for the game to finish starting or installing": "Espera a que el juego termine de iniciarse o instalarse",
+  "Multiplayer is disabled in offline developer sessions.": "El multijugador está desactivado en las sesiones de desarrollador sin conexión."
 }

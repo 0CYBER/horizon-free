@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} ஆன்லைன்",
+  "Join Official Horizon SMP ({count} online)": "அதிகாரப்பூர்வ Horizon SMP இல் சேரவும் ({count} ஆன்லைன்)",
+  "Join Official Horizon SMP ({address})": "அதிகாரப்பூர்வ Horizon SMP இல் சேரவும் ({address})",
+  "Wait for the game to finish starting or installing": "விளையாட்டு தொடங்குவது அல்லது நிறுவுவது முடியும் வரை காத்திருக்கவும்",
+  "Multiplayer is disabled in offline developer sessions.": "ஆஃப்லைன் டெவலப்பர் அமர்வுகளில் மல்டிபிளேயர் முடக்கப்பட்டுள்ளது."
 }

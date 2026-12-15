@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} onlayn",
+  "Join Official Horizon SMP ({count} online)": "Rasmiy Horizon SMP ga qo‘shilish ({count} onlayn)",
+  "Join Official Horizon SMP ({address})": "Rasmiy Horizon SMP ga qo‘shilish ({address})",
+  "Wait for the game to finish starting or installing": "O‘yin ishga tushishi yoki o‘rnatilishi tugashini kuting",
+  "Multiplayer is disabled in offline developer sessions.": "Oflayn dasturchi seanslarida ko'p o'yinchili rejim o'chirilgan."
 }

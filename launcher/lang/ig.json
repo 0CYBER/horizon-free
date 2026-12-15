@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} n'ịntanetị",
+  "Join Official Horizon SMP ({count} online)": "Sonye na Horizon SMP gọọmentị ({count} n'ịntanetị)",
+  "Join Official Horizon SMP ({address})": "Sonye na Horizon SMP gọọmentị ({address})",
+  "Wait for the game to finish starting or installing": "Chere ka egwuregwu ahụ mechaa mmalite ma ọ bụ nwụnye",
+  "Multiplayer is disabled in offline developer sessions.": "Akwụsịla ọtụtụ ndị egwuregwu na nnọkọ onye nrụpụta na-anọghị n'ịntanetị."
 }

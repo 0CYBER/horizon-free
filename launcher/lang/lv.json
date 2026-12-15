@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} tiešsaistē",
+  "Join Official Horizon SMP ({count} online)": "Pievienoties oficiālajam Horizon SMP ({count} tiešsaistē)",
+  "Join Official Horizon SMP ({address})": "Pievienoties oficiālajam Horizon SMP ({address})",
+  "Wait for the game to finish starting or installing": "Uzgaidiet, līdz spēle pabeigs palaišanu vai instalēšanu",
+  "Multiplayer is disabled in offline developer sessions.": "Vairākspēlētāju režīms ir atspējots bezsaistes izstrādātāja sesijās."
 }

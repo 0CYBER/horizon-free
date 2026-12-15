@@ -93,8 +93,87 @@ impl Launcher {
             this.go(Page::Settings);
             cx.notify();
         }));
+        // Direct-launch button for Official Horizon SMP (hidden when official_server is empty).
+        let has_build_log = self.native_log.available;
+        let has_sponsor = !self.links.sponsor.is_empty();
+        let signed_out = self.accounts.selected().is_none();
+        let smp = self.official_smp_address().map(|addr| {
+            let addr = addr.to_owned();
+            let players = self.official_smp_players();
+            let action = self.official_smp_action();
+            let layout = crate::glass_smp::BlockySmpLayout::for_window(
+                self.window_width,
+                has_build_log,
+                has_sponsor,
+                signed_out,
+            );
+            let play_icon =
+                div()
+                    .relative()
+                    .child(blocks::icon("play", 14., shell::c(n.accent_hi)));
+            let el = if layout.is_icon_only(players) {
+                shell::action("topbar-smp", shell::Action::Quiet, &t)
+                    .w(px(theme::CONTROL))
+                    .px(px(0.))
+                    .child(play_icon)
+            } else {
+                let count_only = matches!(layout, crate::glass_smp::BlockySmpLayout::CountOnly);
+                let mut el = shell::action("topbar-smp", shell::Action::Quiet, &t)
+                    .px(px(if count_only { 10. } else { 12. }))
+                    .gap(px(if count_only { 6. } else { 7. }))
+                    .child(play_icon);
+                match layout {
+                    crate::glass_smp::BlockySmpLayout::Full => {
+                        el = el
+                            .child(shell::label(tr("Horizon SMP")).whitespace_nowrap())
+                            .children(players.map(|count| {
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.))
+                                    .child(div().text_color(shell::c(n.muted)).child("·"))
+                                    .child(
+                                        crate::glass_ui::tabular(shell::label(thousands(count)))
+                                            .text_color(shell::c(n.ink))
+                                            .whitespace_nowrap(),
+                                    )
+                            }));
+                    }
+                    crate::glass_smp::BlockySmpLayout::Compact => {
+                        el = el
+                            .child(shell::label(tr("SMP")).whitespace_nowrap())
+                            .children(players.map(|count| {
+                                div()
+                                    .relative()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.))
+                                    .child(div().text_color(shell::c(n.muted)).child("·"))
+                                    .child(
+                                        crate::glass_ui::tabular(shell::label(thousands(count)))
+                                            .text_color(shell::c(n.ink))
+                                            .whitespace_nowrap(),
+                                    )
+                            }));
+                    }
+                    crate::glass_smp::BlockySmpLayout::CountOnly => {
+                        if let Some(count) = players {
+                            el = el.child(
+                                crate::glass_ui::tabular(shell::label(thousands(count)))
+                                    .text_color(shell::c(n.ink))
+                                    .whitespace_nowrap(),
+                            );
+                        }
+                    }
+                    crate::glass_smp::BlockySmpLayout::IconOnly => {}
+                }
+                el
+            };
+            self.apply_smp_click(el, action, &addr, players, cx)
+        });
         // Subtle Sponsor link in the top bar so Versions stays focused on builds.
-        let sponsor = (!self.links.sponsor.is_empty()).then(|| {
+        let sponsor = has_sponsor.then(|| {
             let url = self.links.sponsor.clone();
             shell::action("topbar-sponsor", shell::Action::Quiet, &t)
                 .px(px(12.))
@@ -108,7 +187,7 @@ impl Launcher {
                 .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url))
         });
         // The last native build's log, when there is one (`native_log_page`).
-        let build_log = self.native_log.available.then(|| {
+        let build_log = has_build_log.then(|| {
             tab_action("topbar-native-log", "Build log", &t).on_click(cx.listener(
                 |this, _: &ClickEvent, _, cx| {
                     this.native_log_open();
@@ -133,10 +212,14 @@ impl Launcher {
                 div()
                     .ml_auto()
                     .flex()
-                    .flex_none()
+                    .flex_wrap()
+                    .justify_end()
+                    .min_w_0()
+                    .max_w_full()
                     .items_center()
                     .gap(px(8.))
                     .children(build_log)
+                    .children(smp)
                     .children(sponsor)
                     .child(account)
                     .child(settings),

@@ -1370,5 +1370,12 @@
   "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
   "Other builds": "Other builds",
   "Last updated {date}": "Last updated {date}",
-  "Engine version: {label}": "Engine version: {label}"
+  "Engine version: {label}": "Engine version: {label}",
+  "Horizon SMP": "Horizon SMP",
+  "SMP": "SMP",
+  "{count} online": "{count} á netinum",
+  "Join Official Horizon SMP ({count} online)": "Far inn á almenna Horizon SMP ({count} á netinum)",
+  "Join Official Horizon SMP ({address})": "Far inn á almenna Horizon SMP ({address})",
+  "Wait for the game to finish starting or installing": "Bíða til spælið er liðugt at byrja ella leggja inn",
+  "Multiplayer is disabled in offline developer sessions.": "Fleirspælari er óvirkin í offline mennarasetum."
 }
