@@ -31,6 +31,35 @@ pub fn native_client_particle_added(
     );
 }
 
+/// Hook point for native mods (declared in `hooks/` with the game's): a
+/// particle `client_particle_added` let through is about to be created on
+/// this client (`ClientParticleOptionsEvent`, vanilla's
+/// `ParticleEngine.createParticle`). `options` is the particle and its
+/// parameters, `position` where it starts and `velocity` its starting
+/// velocity. Writing `options.color`, `options.to_color` or
+/// `options.scale` recolours or resizes the particle where its provider
+/// reads them (dust, dust transitions, spells and the like); other writes
+/// are not taken, and a non-finite write keeps the game's value. It is
+/// asked for every particle the game creates, after the distance and
+/// Particles-setting thinning, so answer fast.
+#[inline(never)]
+pub fn native_client_particle_options(
+    context: &horizon_world::native_load_context::LoopContext,
+    options: &mut mod_api::ParticleOptions,
+    position: [f64; 3],
+    velocity: [f64; 3],
+) {
+    if !mod_api::__private::listened(mod_api::HookId::ClientParticleOptions) {
+        return;
+    }
+    mod_api::dispatch_client_particle_options(
+        &crate::api_context::LoopReader(context).context(),
+        options,
+        position,
+        velocity,
+    );
+}
+
 /// The API view of an engine particle's options, for `client_particle_added`.
 /// None when the particle registry has not resolved this provider (before the
 /// client's load publishes it, or a provider it does not know): the hook is
@@ -69,27 +98,66 @@ impl ParticleEngine {
         self.loop_context = Some(context);
     }
 
-    /// `client_particle_added`: false when a mod cancelled the particle. With
-    /// no listener, or on a side with no context (a server, a screen scene),
-    /// it costs this one check.
-    pub(super) fn particle_added_allowed(
+    /// `client_particle_added` then `client_particle_options`: the options
+    /// to create with, or None when a mod cancelled the particle. The first
+    /// hook may cancel; the second's writes to `color`, `to_color` and
+    /// `scale` are taken (a non-finite write keeps the game's value), and
+    /// every other field is the game's, whatever a mod writes there. With
+    /// no listener on either, or on a side with no context (a server, a
+    /// screen scene), it costs this one check and borrows the game's
+    /// options unchanged.
+    pub(super) fn particle_added<'a>(
         &self,
-        options: &ParticleOptions,
+        options: &'a ParticleOptions,
         position: [f64; 3],
         velocity: [f64; 3],
-    ) -> bool {
+    ) -> Option<std::borrow::Cow<'a, ParticleOptions>> {
         let Some(context) = &self.loop_context else {
-            return true;
+            return Some(std::borrow::Cow::Borrowed(options));
         };
-        if !mod_api::__private::listened(mod_api::HookId::ClientParticleAdded) {
-            return true;
+        let added_listened = mod_api::__private::listened(mod_api::HookId::ClientParticleAdded);
+        let options_listened = mod_api::__private::listened(mod_api::HookId::ClientParticleOptions);
+        if !added_listened && !options_listened {
+            return Some(std::borrow::Cow::Borrowed(options));
         }
-        let Some(options) = api_options(options) else {
-            return true;
+        let Some(mut view) = api_options(options) else {
+            return Some(std::borrow::Cow::Borrowed(options));
         };
-        let mut cancel = false;
-        native_client_particle_added(context, &options, position, velocity, &mut cancel);
-        !cancel
+        if added_listened {
+            let mut cancel = false;
+            native_client_particle_added(context, &view, position, velocity, &mut cancel);
+            if cancel {
+                return None;
+            }
+        }
+        if !options_listened {
+            return Some(std::borrow::Cow::Borrowed(options));
+        }
+        native_client_particle_options(context, &mut view, position, velocity);
+        let finite = |values: &[f32]| values.iter().all(|value| value.is_finite());
+        let color = if finite(&view.color) {
+            view.color
+        } else {
+            options.color
+        };
+        let to_color = if finite(&view.to_color) {
+            view.to_color
+        } else {
+            options.to_color
+        };
+        let scale = if view.scale.is_finite() {
+            view.scale
+        } else {
+            options.scale
+        };
+        if color == options.color && to_color == options.to_color && scale == options.scale {
+            return Some(std::borrow::Cow::Borrowed(options));
+        }
+        let mut changed = options.clone();
+        changed.color = color;
+        changed.to_color = to_color;
+        changed.scale = scale;
+        Some(std::borrow::Cow::Owned(changed))
     }
 }
 
@@ -128,15 +196,18 @@ mod tests {
     fn engine() -> ParticleEngine {
         // The registry table is process-global and resolved once; a second
         // resolve is refused and leaves the first in place.
-        let _ =
-            mod_api::__private::resolve_particles(["minecraft:smoke", "minecraft:flame"], |id| {
+        let _ = mod_api::__private::resolve_particles(
+            ["minecraft:smoke", "minecraft:flame", "minecraft:dust"],
+            |id| {
                 Some(horizon_mod_runtime::registry_keys::ParticleKind::Vanilla(
                     match id {
                         "minecraft:smoke" => ParticleType::Smoke as u32,
+                        "minecraft:dust" => ParticleType::Dust as u32,
                         _ => ParticleType::Flame as u32,
                     },
                 ))
-            });
+            },
+        );
         let mut engine = ParticleEngine::new(
             &ResourceSource::indexed(Default::default()),
             &HashMap::new(),
@@ -180,6 +251,139 @@ mod tests {
                 (false, [4.0, 5.0, 6.0], [0.0, 0.05, 0.0]),
             ]
         );
+    }
+
+    /// Recolours every particle green and doubles its scale, and tries to
+    /// change its kind, which the engine does not take.
+    struct GreenDouble;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for GreenDouble {
+        fn client_particle_options(
+            &self,
+            _context: &dyn mod_api::LoopContext,
+            event: &mut mod_api::ClientParticleOptionsEvent<'_>,
+        ) {
+            event.options.color = [0.0, 1.0, 0.0, 1.0];
+            event.options.scale *= 2.0;
+            if let Some(flame) = mod_api::__private::particle_named_key("minecraft:flame") {
+                event.options.ty = flame;
+            }
+        }
+    }
+
+    /// Writes non-finite colour and scale, which keep the game's values.
+    struct NonFinite;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for NonFinite {
+        fn client_particle_options(
+            &self,
+            _context: &dyn mod_api::LoopContext,
+            event: &mut mod_api::ClientParticleOptionsEvent<'_>,
+        ) {
+            event.options.color = [f32::NAN, 0.0, 0.0, 1.0];
+            event.options.scale = f32::INFINITY;
+        }
+    }
+
+    fn only_particle(engine: &ParticleEngine) -> &crate::particles::Particle {
+        assert_eq!(engine.pending.len(), 1);
+        engine.pending[0].ordinary().expect("an ordinary particle")
+    }
+
+    #[test]
+    fn a_mod_recolours_and_resizes_a_particle_but_not_its_kind() {
+        let dust = ParticleOptions::dust([1.0, 0.0, 0.0], 1.0);
+        let mut control = engine();
+        control.add(&dust, [0.0; 3], [0.0; 3]);
+        let control = only_particle(&control).clone();
+
+        let mods: Vec<mod_api::ModEntry> = vec![mod_api::ModEntry::new(
+            "green-double",
+            Box::new(GreenDouble),
+        )];
+        mod_platform::testing::with_mods(mods.into(), || {
+            let mut engine = engine();
+            engine.add(&dust, [0.0; 3], [0.0; 3]);
+            let particle = only_particle(&engine);
+            assert_eq!(particle.ty, ParticleType::Dust, "the kind is the game's");
+            assert_eq!(engine.made().get("dust"), Some(&1));
+            assert_eq!(particle.rgba[0], 0.0, "red was written away");
+            assert!(particle.rgba[1] > 0.0, "green reached creation");
+            assert!(
+                (particle.size - control.size * 2.0).abs() < 1e-6,
+                "size {} is double the control {}",
+                particle.size,
+                control.size
+            );
+        });
+    }
+
+    #[test]
+    fn non_finite_writes_keep_the_games_values() {
+        let dust = ParticleOptions::dust([1.0, 0.0, 0.0], 1.0);
+        let mods: Vec<mod_api::ModEntry> =
+            vec![mod_api::ModEntry::new("non-finite", Box::new(NonFinite))];
+        mod_platform::testing::with_mods(mods.into(), || {
+            let engine = engine();
+            let taken = engine
+                .particle_added(&dust, [0.0; 3], [0.0; 3])
+                .expect("not cancelled");
+            assert_eq!(taken.color, dust.color);
+            assert_eq!(taken.scale, dust.scale);
+            assert!(
+                matches!(taken, std::borrow::Cow::Borrowed(_)),
+                "nothing taken, so the game's options pass through unchanged"
+            );
+        });
+    }
+
+    /// Doubles the scale it finds, so two of them quadruple it if the
+    /// second listener sees the first's write.
+    struct DoubleScale;
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for DoubleScale {
+        fn client_particle_options(
+            &self,
+            _context: &dyn mod_api::LoopContext,
+            event: &mut mod_api::ClientParticleOptionsEvent<'_>,
+        ) {
+            event.options.scale *= 2.0;
+        }
+    }
+
+    #[test]
+    fn later_options_listeners_see_earlier_writes() {
+        let dust = ParticleOptions::dust([1.0, 0.0, 0.0], 1.0);
+        let mods: Vec<mod_api::ModEntry> = vec![
+            mod_api::ModEntry::new("double-one", Box::new(DoubleScale)),
+            mod_api::ModEntry::new("double-two", Box::new(DoubleScale)),
+        ];
+        mod_platform::testing::with_mods(mods.into(), || {
+            let engine = engine();
+            let taken = engine
+                .particle_added(&dust, [0.0; 3], [0.0; 3])
+                .expect("not cancelled");
+            assert_eq!(taken.scale, dust.scale * 4.0);
+        });
+    }
+
+    #[test]
+    fn a_cancelled_particle_is_not_asked_for_options() {
+        let log: Log = Log::default();
+        let mods: Vec<mod_api::ModEntry> = vec![
+            mod_api::ModEntry::new("no-smoke", Box::new(NoSmoke(log.clone()))),
+            mod_api::ModEntry::new("green-double", Box::new(GreenDouble)),
+        ];
+        mod_platform::testing::with_mods(mods.into(), || {
+            let mut engine = engine();
+            engine.add(
+                &ParticleOptions::simple(ParticleType::Smoke),
+                [0.0; 3],
+                [0.0; 3],
+            );
+            assert_eq!(engine.pending.len(), 0, "the smoke was cancelled");
+            assert_eq!(engine.made().get("smoke"), None);
+        });
     }
 
     #[test]

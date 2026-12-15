@@ -28,12 +28,18 @@ It allocates a sprite list only when called; it adds no per-tick work.
 runs, for every particle the game creates on this client: the event carries the
 particle's `options`, `position` and `velocity`, and setting `cancelled` keeps
 the particle from being created, as a particle limiter or a
-no-explosion-particles mod does. It is asked after the distance and
-Particles-setting thinning, with the client's `LoopContext`, so answer fast. A
-mod's own `add_particle` is asked too, so spawning from inside the hook asks
-again; particles a mod pushes directly and the vibration signal do not pass
-through it. Recolouring or resizing a particle is not in this cut. Delivery to
-wasm mods is not yet exercised; native mods are the proven path.
+no-explosion-particles mod does. A particle it lets through is then asked
+about on `client_particle_options`, with the same event fields: writing
+`options.color`, `options.to_color` or `options.scale` there recolours or
+resizes the particle where its provider reads them (dust, dust transitions,
+spells and the like); the particle's kind and its other parameters stay the
+game's, whatever a mod writes there, and a non-finite write keeps the game's
+value. Later listeners see earlier listeners' writes. Both are asked after
+the distance and Particles-setting thinning, with the client's `LoopContext`,
+so answer fast. A mod's own `add_particle` is asked too, so spawning from
+inside a hook asks again; particles a mod pushes directly and the vibration
+signal do not pass through either. Delivery to wasm mods is not yet
+exercised; native mods are the proven path.
 
 ## Client fireworks
 
