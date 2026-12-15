@@ -252,6 +252,44 @@ pub fn apply_effects_from_blocks_of(
 /// iterations, then the end alone. `visit` says whether the box was inside the
 /// block's `getEntityInsideCollisionShape`; only a block it was inside is not
 /// visited again.
+/// The blocks a move was inside (`checkInsideBlocks`'s set): a short list on the stack, a set past it. An
+/// entity's box reaches a handful of blocks a tick, and a hashed set made for each cost more than the walk.
+struct Seen {
+    short: [BlockPos; Seen::SHORT],
+    len: usize,
+    set: Option<std::collections::HashSet<BlockPos>>,
+}
+impl Default for Seen {
+    fn default() -> Self {
+        Self {
+            short: [BlockPos::new(0, 0, 0); Seen::SHORT],
+            len: 0,
+            set: None,
+        }
+    }
+}
+impl Seen {
+    const SHORT: usize = 16;
+    fn contains(&self, p: BlockPos) -> bool {
+        match &self.set {
+            Some(set) => set.contains(&p),
+            None => self.short[..self.len].contains(&p),
+        }
+    }
+    fn insert(&mut self, p: BlockPos) {
+        if let Some(set) = &mut self.set {
+            set.insert(p);
+        } else if self.contains(p) {
+        } else if self.len < Self::SHORT {
+            self.short[self.len] = p;
+            self.len += 1;
+        } else {
+            let mut set: std::collections::HashSet<BlockPos> = self.short.iter().copied().collect();
+            set.insert(p);
+            self.set = Some(set);
+        }
+    }
+}
 pub(crate) fn inside_blocks(
     bounds: impl Fn(Vec3) -> Aabb,
     from: Vec3,
@@ -259,7 +297,7 @@ pub(crate) fn inside_blocks(
     original: Option<Vec3>,
     mut visit: impl FnMut(BlockPos, bool, Vec3, Vec3) -> bool,
 ) {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = Seen::default();
     // checkInsideBlocks(from, to, ..): the iterations used plus one.
     let mut check = |from: Vec3, to: Vec3, max: i32| {
         let d = f64::from(1.0e-5_f32);
@@ -272,8 +310,7 @@ pub(crate) fn inside_blocks(
                 return false;
             }
             iterations = iteration;
-            // Most moves note nothing: an empty set is not hashed into.
-            if seen.is_empty() || !seen.contains(&p) {
+            if !seen.contains(p) {
                 let corner = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
                 let inside =
                     target.intersects_corners(corner, corner.add_vector(Vec3::new(1.0, 1.0, 1.0)));
@@ -349,6 +386,25 @@ pub fn hurt_mobs_with_kind<'a>(
 
 #[cfg(test)]
 mod tests {
+    /// The short list answers "was inside before?" as a set does, also past its spill.
+    #[test]
+    fn the_seen_list_answers_as_a_set() {
+        let mut seen = super::Seen::default();
+        let mut set = std::collections::HashSet::new();
+        for k in 0..200i32 {
+            let p = super::BlockPos::new(k % 37, (k * 7) % 5, k % 11);
+            assert_eq!(seen.contains(p), set.contains(&p), "cell {k}");
+            if k % 3 != 0 {
+                seen.insert(p);
+                set.insert(p);
+            }
+        }
+        for k in 0..200i32 {
+            let p = super::BlockPos::new(k % 37, (k * 7) % 5, k % 11);
+            assert_eq!(seen.contains(p), set.contains(&p), "cell {k} after build");
+        }
+        assert!(seen.set.is_some(), "spilled past the short list");
+    }
     use super::*;
     /// `FallingBlockEntity.readAdditionalSaveData` reads `HurtEntities` and
     /// `CancelDrop` with `getBooleanOr`: an int 256 has byte value 0 and is

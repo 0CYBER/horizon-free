@@ -160,7 +160,8 @@ impl PrimedTnt {
                 match &*facts.get(state).name {
                     "minecraft:powder_snow" => Inside::PowderSnow,
                     "minecraft:cobweb" => Inside::Cobweb,
-                    _ => horizon_client::motion::bubble_column_at(
+                    // `bubble_column_at` answers for no other block.
+                    "minecraft:bubble_column" => horizon_client::motion::bubble_column_at(
                         world,
                         assets.registry,
                         facts,
@@ -168,6 +169,7 @@ impl PrimedTnt {
                         p,
                     )
                     .map_or(Inside::Nothing, Inside::BubbleColumn),
+                    _ => Inside::Nothing,
                 }
             },
         );

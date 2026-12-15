@@ -184,7 +184,8 @@ macro_rules! impl_joined {
 /// Game bindings must audit and test every such call site before enabling emission.
 #[derive(Debug)]
 pub struct JoinList<T, const DIRECT: bool = true>(
-    Vec<T>,
+    // One slice like a `Vec`; a removal moves the shorter side (`horizon_core::run`).
+    horizon_core::run::Run<T>,
     Option<residency::Binding<T>>,
     ListStamp,
     Option<visibility::Binding>,
@@ -531,7 +532,7 @@ impl<'a, T> IntoIterator for &'a ResidentList<T> {
 impl<T, const DIRECT: bool> Default for JoinList<T, DIRECT> {
     fn default() -> Self {
         Self(
-            Vec::new(),
+            horizon_core::run::Run::new(),
             None,
             ListStamp::new(),
             None,
@@ -569,16 +570,20 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
             grid.all_dirty = true;
         }
     }
-    /// A removal: the stamp moves, the grid needs nothing (it drops a removed join when a query meets it).
-    fn written_removal(&mut self) {
+    /// A removal of the entity `join`: the stamp moves, and the grid takes it out of its cell now (a join left
+    /// behind would be searched for through the whole list at the next query that met it).
+    fn written_removal(&mut self, join: JoinSeq) {
         self.2.writes += 1;
+        if let Ok(Some(grid)) = self.5.get_mut() {
+            grid.removed(join);
+        }
     }
-    /// A single entity was lent out or pushed: the grid files it again at its next query.
-    fn written_at(&mut self, join: JoinSeq) {
+    /// A single entity was lent out or pushed, at `index` of the list: the grid files it again at its next query.
+    fn written_at(&mut self, join: JoinSeq, index: usize) {
         self.2.writes += 1;
         let len = self.0.len();
         if let Ok(Some(grid)) = self.5.get_mut() {
-            grid.note(join, len);
+            grid.note(join, index, len);
         }
     }
     /// Associate storage with its owning dimension; old membership leaves first.
@@ -721,7 +726,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     }
     pub fn with_capacity(capacity: usize) -> Self {
         Self(
-            Vec::with_capacity(capacity),
+            horizon_core::run::Run::with_capacity(capacity),
             None,
             ListStamp::new(),
             None,
@@ -749,8 +754,12 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
         self.0.append(&mut other.0);
     }
     pub fn remove(&mut self, index: usize) -> T {
-        self.written_removal();
         let entity = self.0.remove(index);
+        // A bound list knows the join of what left; an unbound one has its grid start over.
+        match self.1.as_ref().map(|binding| binding.read(&entity).1) {
+            Some(join) => self.written_removal(join),
+            None => self.written(),
+        }
         if let Some(binding) = &self.1 {
             binding.entity(&entity, residency::Change::Remove);
         }
@@ -766,7 +775,7 @@ impl<T, const DIRECT: bool> JoinList<T, DIRECT> {
     fn extract_where(&mut self, mut take: impl FnMut(&mut T) -> bool) -> impl Iterator<Item = T> {
         self.written();
         let binding = &self.1;
-        self.0.extract_if(.., move |entity| {
+        self.0.extract_if(move |entity| {
             let before = binding.as_ref().map(|binding| binding.read(entity));
             let removed = take(entity);
             if removed && let (Some(binding), Some((id, join))) = (binding, before) {
@@ -909,7 +918,7 @@ impl<T: Joined> JoinList<T> {
     /// ```
     pub fn update<R>(&mut self, index: usize, edit: impl FnOnce(&mut T) -> R) -> R {
         let join = self.0[index].join_seq();
-        self.written_at(join);
+        self.written_at(join, index);
         self.0[index].touch();
         edit(&mut self.0[index])
     }
@@ -933,14 +942,14 @@ impl<T: Joined> JoinList<T> {
     }
     pub fn get_mut(&mut self, index: usize) -> Option<&mut T> {
         let join = self.0.get(index)?.join_seq();
-        self.written_at(join);
+        self.written_at(join, index);
         let t = self.0.get_mut(index)?;
         t.touch();
         Some(t)
     }
     pub fn last_mut(&mut self) -> Option<&mut T> {
         let join = self.0.last()?.join_seq();
-        self.written_at(join);
+        self.written_at(join, self.0.len() - 1);
         let t = self.0.last_mut()?;
         t.touch();
         Some(t)
@@ -981,7 +990,7 @@ impl<T: horizon_mod_runtime::attachments::HasAttachmentLifetime + Joined> JoinLi
     }
     pub fn for_each_mut(&mut self, mut edit: impl FnMut(&mut T)) {
         self.written();
-        for entity in &mut self.0 {
+        for entity in self.0.iter_mut() {
             entity.touch();
             checked_edit(entity, &mut edit);
         }
@@ -1055,7 +1064,7 @@ impl<T, I: SliceIndex<[T]>, const DIRECT: bool> Index<I> for JoinList<T, DIRECT>
 impl<T: Joined> IndexMut<usize> for JoinList<T> {
     fn index_mut(&mut self, index: usize) -> &mut T {
         let join = self.0[index].join_seq();
-        self.written_at(join);
+        self.written_at(join, index);
         let t = &mut self.0[index];
         t.touch();
         t
@@ -1066,7 +1075,22 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     /// Find a resident by its stable join number, or return `None` while absent.
     /// Usually lists are in join order: search them in logarithmic time. Lists
     /// restored out of order, and missing joins, fall back to a linear walk.
+    ///
+    /// A long list that is queried by box keeps, in its grid, the index each entity was last found at: the entity
+    /// is looked for there first (`join_seq/grid.rs`), one or two reads next to each other instead of a search
+    /// across the whole list. What is found there is the entity with this join, so the answer is the search's.
     pub fn locate(&self, join: JoinSeq) -> Option<usize> {
+        if self.0.len() >= grid::HINTED_LEN
+            && let Ok(mut guard) = self.5.try_lock()
+            && let Some(grid) = guard.as_mut()
+            && let Some(index) = grid.hinted(&self.0, join)
+        {
+            return Some(index);
+        }
+        self.locate_plain(join)
+    }
+    /// [`Self::locate`] by the search alone.
+    fn locate_plain(&self, join: JoinSeq) -> Option<usize> {
         match self.0.binary_search_by_key(&join, Joined::join_seq) {
             Ok(i) => Some(i),
             Err(_) => self.0.iter().position(|entity| entity.join_seq() == join),
@@ -1083,7 +1107,8 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
         }
         let mut guard = self.5.lock().ok()?;
         let grid = guard.get_or_insert_with(grid::JoinGrid::unbuilt);
-        grid.indices(&self.0, |join| self.locate(join), lo, hi, reach)
+        // The grid is held here: its own search for a join must not ask it again.
+        grid.indices(&self.0, |join| self.locate_plain(join), lo, hi, reach)
     }
     /// Temporarily lift one numbered owner without treating it as a retirement.
     pub fn extract(&mut self, join: JoinSeq) -> Option<T> {
@@ -1116,7 +1141,7 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     pub fn push(&mut self, mut entity: T) {
         entity.touch();
         Self::number(&mut entity);
-        self.written_at(entity.join_seq());
+        self.written_at(entity.join_seq(), self.0.len());
         self.0.push(entity);
         if let Some(binding) = &self.1 {
             binding.entity(self.0.last().unwrap(), residency::Change::Install);
@@ -1125,7 +1150,7 @@ impl<T: Joined, const DIRECT: bool> JoinList<T, DIRECT> {
     pub fn insert(&mut self, index: usize, mut entity: T) {
         entity.touch();
         Self::number(&mut entity);
-        self.written_at(entity.join_seq());
+        self.written_at(entity.join_seq(), index);
         self.0.insert(index, entity);
         if let Some(binding) = &self.1 {
             binding.entity(&self.0[index], residency::Change::Install);

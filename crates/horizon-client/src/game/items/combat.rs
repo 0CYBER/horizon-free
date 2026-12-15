@@ -77,7 +77,8 @@ pub(super) struct AirMemo {
     pub(super) asked: u32,
     pub(super) built: bool,
     pub(super) lo: [i32; 3],
-    pub(super) stamps: Vec<Option<horizon_client::world::RegionStamp>>,
+    /// `World::section_stamps` of the table's box when it was built.
+    pub(super) stamps: Vec<Option<(u64, u32)>>,
     pub(super) table: horizon_core::geometry::SummedVolume,
 }
 

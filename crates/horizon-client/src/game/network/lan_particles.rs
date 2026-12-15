@@ -353,8 +353,11 @@ impl Game<'_> {
         if self.remote.is_some() || (known_movement.x == 0.0 && known_movement.z == 0.0) {
             return;
         }
+        // Powder snow has a contextual collision rule: a state without one is not looked up by name.
         let snow = horizon_client::powder_snow::contacts(previous, position, bounds, living, |p| {
-            &*self.res.facts().get(self.world.block(p.x, p.y, p.z)).name == "minecraft:powder_snow"
+            let state = self.world.block(p.x, p.y, p.z);
+            self.collision.has_context_rule(state)
+                && &*self.res.facts().get(state).name == "minecraft:powder_snow"
         });
         for block in snow {
             self.powder_snow_particle(block, position, known_movement);

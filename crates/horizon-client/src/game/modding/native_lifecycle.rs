@@ -75,6 +75,9 @@ pub(super) struct NativeLifecycle {
     /// Tossed item entities `item_toss` is still asking about, innermost last: a join flush
     /// stops before them, so a cancel never takes back an entity already announced.
     pub(super) held_joins: Vec<u32>,
+    /// The stamp each id-assigning list had when a pass over it last left no entity without an id
+    /// (`Game::assign_pending_join_ids`): an unwritten list is not walked again.
+    pub(super) ids_assigned: [Option<horizon_client::join_seq::ListStamp>; 5],
     /// Item notices waiting for their join decision.
     pub(super) pending_item_spawns: Vec<(u32, String, i32, [f64; 3])>,
     /// The log has named the entity id exhaustion (`entity_ids_exhausted`).

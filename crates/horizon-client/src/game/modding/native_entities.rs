@@ -310,24 +310,29 @@ impl Game<'_> {
         }
     }
 
+    /// Gives every stored entity without an id its id, list by list. A list that was not written since a pass
+    /// over it left none without an id (its `ListStamp` is the same) holds none now, and is not walked: a blast
+    /// that drops thousands of items flushes the joins once per item.
     fn assign_pending_join_ids(&mut self) {
         self.assign_dragon_and_crystal_ids();
         use super::entity_residency::assign_resident_ids;
-        assign_resident_ids!(self.tnts, t, &mut self.next_entity, None);
-        assign_resident_ids!(
-            self.falling,
-            f,
-            &mut self.next_entity,
-            Some(&f.attachment_lifetime)
-        );
-        assign_resident_ids!(
-            self.creatures.projectiles,
-            p,
-            &mut self.next_entity,
-            Some(&p.attachment_lifetime)
-        );
-        assign_resident_ids!(self.tridents, t, &mut self.next_entity, None);
-        assign_resident_ids!(self.rockets, r, &mut self.next_entity, None);
+        macro_rules! pass {
+            ($slot:expr, $($list:ident).+, $entity:ident, $lifetime:expr) => {
+                let unwritten =
+                    self.native_lifecycle.ids_assigned[$slot] == Some(self.$($list).+.stamp());
+                if !unwritten {
+                    assign_resident_ids!(self.$($list).+, $entity, &mut self.next_entity, $lifetime);
+                    let all = self.$($list).+.iter().all(|entity| entity.id != 0);
+                    self.native_lifecycle.ids_assigned[$slot] =
+                        all.then(|| self.$($list).+.stamp());
+                }
+            };
+        }
+        pass!(0, tnts, t, None);
+        pass!(1, falling, f, Some(&f.attachment_lifetime));
+        pass!(2, creatures.projectiles, p, Some(&p.attachment_lifetime));
+        pass!(3, tridents, t, None);
+        pass!(4, rockets, r, None);
     }
     /// The entity inserted earliest after `mark` (and, with a `through`, no later than it), but
     /// the `skipped`. Through the resident table's join order when it can say, else by a walk of every list.

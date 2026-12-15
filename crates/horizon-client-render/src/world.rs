@@ -1093,6 +1093,33 @@ impl World {
         }
         Some(stamp)
     }
+    /// [`Self::region_stamp`] for a box of any size, without a stamp to keep: `visit` gets the identity and
+    /// write count of every block container the box `lo..=hi` reaches, in a fixed order (chunk x, chunk z, then
+    /// the sections upward), and None in the place of a section of a missing column or of a height outside the
+    /// sections. A reader keeps what it was given and compares at its next visit: the same answers in the same
+    /// order mean every read of the box answers as it did. Stops when `visit` returns false; whether it ran to
+    /// the end.
+    pub fn section_stamps(
+        &self,
+        lo: [i32; 3],
+        hi: [i32; 3],
+        mut visit: impl FnMut(Option<(u64, u32)>) -> bool,
+    ) -> bool {
+        for cx in lo[0] >> 4..=hi[0] >> 4 {
+            for cz in lo[2] >> 4..=hi[2] >> 4 {
+                let chunk = self.chunks.get_chunk(cx, cz);
+                for sy in lo[1] >> 4..=hi[1] >> 4 {
+                    let stamp = chunk.and_then(|chunk| {
+                        Some(chunk.sections[chunk.section_index(sy << 4)?].blocks.stamp())
+                    });
+                    if !visit(stamp) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
     /// Whether a block of the box `lo..=hi` may match, from the palettes of
     /// the sections it reaches (a palette of the whole registry may hold
     /// anything): `false` means [`Self::block`] matches in none of its cells,
