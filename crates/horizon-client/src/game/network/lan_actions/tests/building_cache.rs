@@ -159,11 +159,12 @@ fn a_teleported_guest_blocks_where_it_went_not_where_the_tick_began() {
 
 #[test]
 #[ignore = "daily"]
-fn a_guest_killed_mid_tick_no_longer_blocks() {
-    // The kill takes its health; the guest dies in its own turn of the tick.
+fn a_guest_killed_mid_tick_still_blocks_until_its_body_is_removed() {
+    // The kill takes its health; the guest dies in its own turn of the tick,
+    // and its body remains in the level for 20 death ticks (`LivingEntity.tickDeath`).
     let (before, cached, fresh) = the_mover_changed_mid_tick("kill Mover", true);
     assert!(mover_at(&before, 8.5));
-    assert!(!mover_at(&cached, 8.5));
+    assert!(mover_at(&cached, 8.5));
     assert_eq!(cached, fresh);
 }
 
@@ -213,6 +214,30 @@ fn listed_guest(conn: u32) -> Guest {
     guest.placed = true;
     guest.loaded = true;
     guest
+}
+
+/// Compared with `VanillaEntityObstructionOracle` by the entity obstruction harness.
+#[test]
+fn a_dead_player_blocks_building_until_its_body_is_removed() {
+    let mut guest = listed_guest(2);
+    let probe = |guest: &Guest, state: &str, expected: bool| {
+        let clear = building_player(guest).bounds.is_none();
+        println!("player-clear {state} {clear}");
+        assert_eq!(clear, expected, "{state}");
+    };
+    probe(&guest, "alive", false);
+    guest.game_mode = horizon_client::lan::guest::SPECTATOR;
+    probe(&guest, "spectator", true);
+    guest.game_mode = 0;
+    guest.dead = true;
+    guest.health = 0.0;
+    probe(&guest, "death-0", false);
+    for _ in 0..19 {
+        guest.tick_death();
+    }
+    probe(&guest, "death-19", false);
+    guest.tick_death();
+    probe(&guest, "death-20", true);
 }
 
 /// The bodies kept by write (`built_bodies`, then `refresh_bodies` after each burst of writes)

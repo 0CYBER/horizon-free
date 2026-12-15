@@ -1,11 +1,17 @@
 //! Shape queries for a supplied state without replacing the block in the world.
-use super::{Game, perspective};
+use super::{Dim, Game, perspective};
 use horizon_client::{
     block_entity_anim::BlockEntityAnims, collisions::SceneCollisions, world::World,
 };
-use horizon_core::position::BlockPos;
-use horizon_world::{collision_context::CollisionContext, registry::BlockStateId};
-use mod_api::BlockShapeKind;
+use horizon_core::{
+    geometry::{Aabb, Vec3, VoxelShape},
+    position::BlockPos,
+};
+use horizon_world::{
+    collision_context::CollisionContext, entity_obstruction::shape_meets_box,
+    registry::BlockStateId,
+};
+use mod_api::{BlockShapeKind, LevelReadError, LevelRef};
 
 impl Game<'_> {
     /// The same outline traversal without allocating a box list.
@@ -99,12 +105,100 @@ impl Game<'_> {
             _ => unreachable!("BlockShapeKind: unhandled variant"),
         }
     }
+
+    /// Whether no building-blocking entity in `level` overlaps `shape`
+    /// (`EntityGetter.isUnobstructed(null, shape)`).
+    pub(super) fn is_shape_unobstructed(
+        &self,
+        level: LevelRef,
+        shape: &VoxelShape,
+    ) -> Result<bool, LevelReadError> {
+        if shape.is_empty() {
+            return Ok(true);
+        }
+        let check =
+            |bounds: Aabb| shape_meets_box(shape, bounds).map_err(|_| LevelReadError::Unavailable);
+        let dim = if level.dimension() == self.dim.key() {
+            self.dim
+        } else {
+            Dim::from_id(level.dimension_id())
+        };
+        for bounds in self
+            .level_building_blocker_boxes(dim)
+            .ok_or(LevelReadError::Stale)?
+        {
+            if check(bounds)? {
+                return Ok(false);
+            }
+        }
+        if dim == self.dim
+            && let Some(bounds) = self.acting_building_bounds()
+            && check(bounds)?
+        {
+            return Ok(false);
+        }
+        if self.lan_acting.is_some() {
+            for bounds in self.lan_building_boxes.bounds(dim) {
+                if check(bounds)? {
+                    return Ok(false);
+                }
+            }
+        } else if let Some(host) = self.lan.as_ref() {
+            for guest in host.hub.guests.simulation_iter() {
+                if Dim::from_name(guest.dimension) == dim
+                    && guest.blocks_building()
+                    && check(guest.bounds())?
+                {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// `CollisionGetter.isUnobstructed(state, pos, CollisionContext.empty())`:
+    /// whether no entity that blocks building overlaps the supplied state's
+    /// empty-context collision shape moved to `pos`.
+    pub(super) fn level_is_unobstructed(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockStateId,
+    ) -> Result<bool, LevelReadError> {
+        let world = self.native_level_world_result(level)?;
+        let mut scene = SceneCollisions {
+            world,
+            binding: self.collision,
+            subject: None,
+        };
+        let shape = self
+            .collision
+            .collision_shape_with_context(
+                &mut scene,
+                state,
+                BlockPos::new(pos[0], pos[1], pos[2]),
+                &CollisionContext::empty(false),
+            )
+            .map_err(|_| LevelReadError::Unavailable)?;
+        if shape.is_empty() {
+            return Ok(true);
+        }
+        let shape = shape.moved(Vec3::new(
+            f64::from(pos[0]),
+            f64::from(pos[1]),
+            f64::from(pos[2]),
+        ));
+        self.is_shape_unobstructed(level, &shape)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::game::api_values::TryIntoApi;
+    use crate::game::execution_role::ExecutionRole;
+    use horizon_client::entities::ArmorStand;
+    use mod_api::WorldEpoch;
 
     #[test]
     #[ignore = "daily"]
@@ -141,6 +235,172 @@ mod tests {
                 );
             }
             assert_eq!(game.world.block(pos[0], pos[1], pos[2]), before);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn is_unobstructed_tests_the_supplied_states_shape_against_building_entities() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let overworld = game.level("minecraft:overworld").unwrap();
+            let registry = game.pack.assets.registry;
+            let stone = registry
+                .default_state("minecraft:stone")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let slab = registry
+                .default_state("minecraft:stone_slab")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let air = registry
+                .default_state("minecraft:air")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let pos = [4, 64, 4];
+
+            // An armor stand standing at y = 64.6 overlaps a full block at y = 64,
+            // does not overlap a lower slab (top at 64.5), and never blocks air.
+            game.armor_stands
+                .push(ArmorStand::new(101, Vec3::new(4.5, 64.6, 4.5), 0.0));
+            assert_eq!(overworld.is_unobstructed(game, pos, stone), Ok(false));
+            assert_eq!(overworld.is_unobstructed(game, pos, slab), Ok(true));
+            assert_eq!(overworld.is_unobstructed(game, pos, air), Ok(true));
+            assert_eq!(
+                overworld.is_unobstructed(game, [10, 64, 10], stone),
+                Ok(true)
+            );
+
+            // Moving its feet inside the lower slab blocks the slab too.
+            game.armor_stands.get_mut(0).unwrap().position.y = 64.25;
+            assert_eq!(overworld.is_unobstructed(game, pos, slab), Ok(false));
+
+            // A marker armor stand does not block building.
+            game.armor_stands.get_mut(0).unwrap().marker = true;
+            assert_eq!(overworld.is_unobstructed(game, pos, stone), Ok(true));
+            game.armor_stands.get_mut(0).unwrap().marker = false;
+
+            // The body is still in its list, but a pending discard hides it even
+            // when the level is parked. Aborting must bring the obstruction back.
+            let stand = game.entity(101).unwrap();
+            let seal = game.transaction_open();
+            assert!(stand.discard(game));
+            assert_eq!(overworld.is_unobstructed(game, pos, stone), Ok(true));
+            assert_eq!(game.enter_command_level(Dim::Nether), Some(Dim::Overworld));
+            assert_eq!(overworld.is_unobstructed(game, pos, stone), Ok(true));
+            assert_eq!(game.enter_command_level(Dim::Overworld), Some(Dim::Nether));
+            game.transaction_close(&seal, false);
+            assert_eq!(overworld.is_unobstructed(game, pos, stone), Ok(false));
+
+            // Parking the Overworld by entering the Nether still sees the stand in Overworld.
+            assert!(game.enter_command_level(Dim::Nether).is_some());
+            assert_eq!(overworld.is_unobstructed(game, pos, stone), Ok(false));
+            assert_eq!(overworld.is_unobstructed(game, pos, air), Ok(true));
+
+            // A stale handle returns Err(Stale).
+            let stale = LevelRef::new(
+                WorldEpoch::new(overworld.epoch().get() + 1),
+                overworld.dimension(),
+            );
+            assert_eq!(
+                stale.is_unobstructed(game, pos, stone),
+                Err(LevelReadError::Stale)
+            );
+
+            // On a client, returns Err(Unavailable).
+            game.options.execution_role = ExecutionRole::Client;
+            assert_eq!(
+                overworld.is_unobstructed(game, pos, stone),
+                Err(LevelReadError::Unavailable)
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn is_unobstructed_counts_a_dead_guest_until_its_body_is_removed() {
+        use horizon_client::lan::{Joined, NetConfig, PlayerSender, guest::Guest, hub::HubConfig};
+        use horizon_protocol::packets::configuration::ClientInformation;
+        use std::sync::{Arc, atomic::AtomicI32, mpsc};
+
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let overworld = game.level("minecraft:overworld").unwrap();
+            let stone = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap()
+                .try_into_api()
+                .unwrap();
+            let net = NetConfig {
+                announce: false,
+                ..NetConfig::lan(0, "is-unobstructed-test".into(), 2)
+            };
+            game.lan_host(
+                crate::game::lan::LanSettings {
+                    port: 0,
+                    guest_commands: false,
+                    force_game_mode: false,
+                },
+                net,
+                HubConfig {
+                    default_game_mode: 0,
+                    guest_commands: false,
+                    force_game_mode: false,
+                    hardcore: false,
+                    view_distance: 2,
+                    simulation_distance: 2,
+                    dimension: Dim::Overworld.id().into(),
+                    allow_flight: false,
+                    seed: 0,
+                    max_players: 2,
+                    integrated: false,
+                    levels: Default::default(),
+                    level_seeds: Default::default(),
+                },
+            )
+            .unwrap();
+            for (conn, name, x) in [(2, "Body", 6.5), (3, "Builder", 12.5)] {
+                let (tx, _rx) = mpsc::channel();
+                let mut guest = Guest::new(
+                    Joined {
+                        conn,
+                        uuid: u128::from(conn),
+                        name: name.into(),
+                        properties: Vec::new(),
+                        info: ClientInformation::new(2),
+                        brand: "test".into(),
+                        sender: PlayerSender::new(tx, Arc::default()),
+                        latency: Arc::new(AtomicI32::new(0)),
+                        address: "127.0.0.1:25565".parse().unwrap(),
+                        expected: false,
+                    },
+                    conn as i32,
+                    [x, 64.0, 6.5],
+                    0,
+                );
+                guest.placed = true;
+                guest.loaded = true;
+                game.lan.as_mut().unwrap().hub.guests.push(guest);
+            }
+            for (tick, clear) in [(0, false), (19, false), (20, true)] {
+                game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+                    g.dead = true;
+                    g.health = 0.0;
+                    g.death_time = tick;
+                });
+                let query = |g: &Game<'_>| overworld.is_unobstructed(g, [6, 64, 6], stone);
+                assert_eq!(query(game), Ok(clear));
+                game.as_guest(2, |g| {
+                    assert_eq!(query(g), Ok(clear));
+                    g.as_guest(3, |nested| assert_eq!(query(nested), Ok(clear)))
+                        .unwrap();
+                })
+                .unwrap();
+            }
         });
     }
 }

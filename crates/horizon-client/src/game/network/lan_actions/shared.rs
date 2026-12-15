@@ -351,12 +351,7 @@ fn building_player(g: &horizon_client::lan::guest::Guest) -> BuildingPlayer {
     BuildingPlayer {
         conn: Some(g.conn),
         dimension: Dim::from_name(g.dimension),
-        bounds: (g.participates_in_player_simulation()
-            && g.placed
-            && g.loaded
-            && !g.dead
-            && !g.spectator())
-        .then(|| g.bounds()),
+        bounds: g.blocks_building().then(|| g.bounds()),
         borrowed: false,
     }
 }

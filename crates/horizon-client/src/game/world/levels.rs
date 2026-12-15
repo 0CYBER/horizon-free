@@ -32,6 +32,7 @@ use horizon_client::{
     save::SaveDir, streaming::Streaming, tick_chunk_membership::TickChunkMembership,
     ticket_levels::ChunkTickets, vanillagen::VanillaTerrain, world::World,
 };
+use horizon_core::geometry::Aabb;
 use horizon_world::level::{LevelEvent, Ticks};
 use mod_api::DimensionKey;
 use std::{
@@ -247,6 +248,70 @@ impl Parked {
 }
 
 impl Game<'_> {
+    /// `EntityGetter.isUnobstructed`: non-player bodies in either the active or a parked
+    /// level. A discard hides the body before its list is swept, including in a transaction.
+    pub(super) fn level_building_blocker_boxes(
+        &self,
+        dim: Dim,
+    ) -> Option<impl Iterator<Item = Aabb> + '_> {
+        macro_rules! lists {
+            ($level:ident) => {
+                (
+                    &$level.carts,
+                    &$level.mobs,
+                    &$level.armor_stands,
+                    &$level.boats,
+                    &$level.crystals,
+                    &$level.tnts,
+                    &$level.falling,
+                )
+            };
+        }
+        let (carts, mobs, stands, boats, crystals, tnts, falling) = if dim == self.dim {
+            lists!(self)
+        } else {
+            let parked = self.levels.parked.get(&dim)?;
+            lists!(parked)
+        };
+        let visible = move |target| self.resident_source_target_visible(dim.key(), target);
+        Some(
+            carts
+                .iter()
+                .filter(move |c| visible(Target::Cart(c.id)))
+                .map(minecarts::Minecart::bounds)
+                .chain(mobs.iter().filter(|m| !m.removed).map(Mob::bounds))
+                .chain(
+                    stands
+                        .iter()
+                        .filter(move |s| !s.marker && visible(Target::Stand(s.id)))
+                        .map(|s| s.bounds()),
+                )
+                .chain(
+                    boats
+                        .iter()
+                        .filter(move |b| visible(Target::Boat(b.id)))
+                        .map(boats::Boat::bounds),
+                )
+                .chain(
+                    crystals
+                        .iter()
+                        .filter(move |c| visible(Target::Crystal(c.id)))
+                        .map(dragon::Crystal::bounds),
+                )
+                .chain(
+                    tnts.iter()
+                        .filter(move |t| visible(Target::Tnt(t.id)))
+                        .map(tnt::PrimedTnt::bounds),
+                )
+                .chain(
+                    falling
+                        .iter()
+                        .filter(move |f| visible(Target::Falling(f.id)))
+                        .map(|f| horizon_client::falling_block::bounds(f.position)),
+                ),
+        )
+    }
+
     /// Resolve through the exact owner, never by trying dimension swaps.
     pub(super) fn locate_server_resident_owner(
         &self,

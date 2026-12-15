@@ -887,7 +887,7 @@ horizon-client game::lan_actions::tests::crafting_guest_self_swap_keeps_eight_it
 horizon-client game::lan_actions::tests::fake_body_does_not_count_toward_sleep lib daily resources
 horizon-client game::lan_actions::tests::menu_rules_match_guest_packets_and_prediction lib daily resources
 horizon-client game::lan_actions::tests::replacing_empty_note_block_use_does_not_award_vanilla_stats lib daily resources
-horizon-client game::lan_actions::tick::building_cache_tests::a_guest_killed_mid_tick_no_longer_blocks lib daily resources
+horizon-client game::lan_actions::tick::building_cache_tests::a_guest_killed_mid_tick_still_blocks_until_its_body_is_removed lib daily resources
 horizon-client game::lan_actions::tick::building_cache_tests::a_guest_put_in_spectator_mid_tick_no_longer_blocks lib daily resources
 horizon-client game::lan_actions::tick::building_cache_tests::a_teleported_guest_blocks_where_it_went_not_where_the_tick_began lib daily resources
 horizon-client game::lan_actions::tick::fall_sound_tests::five_block_fall_sends_stone_once_except_guest lib daily resources

@@ -1,0 +1,4 @@
+# Daily resource-backed tests for LevelRef::is_unobstructed.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::native_state_shapes::tests::is_unobstructed_counts_a_dead_guest_until_its_body_is_removed lib daily resources
+horizon-client game::native_state_shapes::tests::is_unobstructed_tests_the_supplied_states_shape_against_building_entities lib daily resources

@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::is_unobstructed"]
+why = "Mods that place blocks from their own code need vanilla's empty-context entity-obstruction test (`CollisionGetter.isUnobstructed(state, pos, CollisionContext.empty())`) without approximating it from `entities_in` and `has_collisions`. `LevelRef::is_unobstructed(host, pos, state)` tests the supplied state's empty-context collision shape moved to `pos` against non-removed, non-spectator entities that block building on active or parked server levels."
+migrate = "Additive: call `level.is_unobstructed(host, pos, state)` when checking whether an entity blocks placing `state` at `pos`."

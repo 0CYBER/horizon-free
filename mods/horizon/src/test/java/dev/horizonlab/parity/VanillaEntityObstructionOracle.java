@@ -18,6 +18,36 @@ public final class VanillaEntityObstructionOracle {
         public Snapshot(){super(null,null);}
         @Override public boolean isSpectator(){return spectator;}
     }
+    private static final class PlayerLevel extends net.minecraft.server.level.ServerLevel {
+        Body body;
+        PlayerLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
+        @Override public void broadcastEntityEvent(Entity entity, byte event) {
+            if (entity != body || event != 60) throw new AssertionError(event);
+        }
+        @Override public List<Entity> getEntities(Entity except, AABB area, Predicate<? super Entity> filter) {
+            return body != except && body.getBoundingBox().intersects(area) && filter.test(body)
+                ? List.of(body) : List.of();
+        }
+    }
+    private static final class Body extends net.minecraft.world.entity.player.Player {
+        PlayerLevel world;
+        boolean spectator;
+        RemovalReason removal;
+        Body() { super(null, null); }
+        @Override public PlayerLevel level() { return world; }
+        @Override public net.minecraft.world.level.GameType gameMode() {
+            return spectator ? net.minecraft.world.level.GameType.SPECTATOR : net.minecraft.world.level.GameType.SURVIVAL;
+        }
+        @Override public void remove(RemovalReason reason) { removal = reason; }
+        void dieTick(Field removed) throws Exception {
+            super.tickDeath();
+            // The real tick decides when to remove; only the level's removal plumbing is omitted.
+            if (removal != null) removed.set(this, removal);
+        }
+        void probe(PrintWriter out, String state) {
+            out.println("player-clear " + state + " " + world.isUnobstructed(null, Shapes.block()));
+        }
+    }
     private static AABB box(JsonElement value) {
         var a=value.getAsJsonArray();double[] v=new double[6];
         for(int i=0;i<6;i++)v[i]=Double.longBitsToDouble(Long.parseUnsignedLong(a.get(i).getAsString(),16));
@@ -29,6 +59,22 @@ public final class VanillaEntityObstructionOracle {
         Class<?> allocator=Class.forName("sun.misc.Unsafe");var field=allocator.getDeclaredField("theUnsafe");field.setAccessible(true);var unsafe=field.get(null);var allocate=allocator.getMethod("allocateInstance",Class.class);
         var removed=Entity.class.getDeclaredField("removalReason");removed.setAccessible(true);var vehicle=Entity.class.getDeclaredField("vehicle");vehicle.setAccessible(true);
         Path dir=Path.of(args[1]);
+        try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+"-players.txt")))) {
+            var body = (Body)allocate.invoke(unsafe, Body.class);
+            body.world = (PlayerLevel)allocate.invoke(unsafe, PlayerLevel.class);
+            body.world.body = body;
+            body.blocksBuilding = true;
+            body.setBoundingBox(new AABB(0.2, 0, 0.2, 0.8, 1.8, 0.8));
+            body.probe(out, "alive");
+            body.spectator = true;
+            body.probe(out, "spectator");
+            body.spectator = false;
+            body.probe(out, "death-0");
+            for (int i = 0; i < 19; i++) body.dieTick(removed);
+            body.probe(out, "death-19");
+            body.dieTick(removed);
+            body.probe(out, "death-20");
+        }
         try(var out=new PrintWriter(Files.newBufferedWriter(dir.resolve(args[0]+".txt")));var inputs=Files.lines(dir.resolve("inputs.txt"))) {
             for(var line:(Iterable<String>)inputs::iterator) {
                 var f=JsonParser.parseString(line).getAsJsonObject();var entities=new ArrayList<Snapshot>();

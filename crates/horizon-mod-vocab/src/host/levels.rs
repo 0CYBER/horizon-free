@@ -1008,6 +1008,32 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_is_redstone_conductor(&self, level: LevelRef, pos: [i32; 3]) -> Option<bool>;
     /// Side: server.
+    /// `CollisionGetter.isUnobstructed(state, pos, CollisionContext.empty())`:
+    /// whether no entity that blocks building overlaps the supplied state's
+    /// empty-context collision shape moved to `pos`.
+    ///
+    /// This is the empty-context form of the obstruction test `BlockItem.canPlace`
+    /// runs before placing a block (no entity is excepted, and shapes that depend on
+    /// an entity context use the empty context). The state need not be the block
+    /// stored at `pos`. On a valid server level an empty collision shape returns
+    /// `Ok(true)`. A fake player acting for a mod has no body in the level.
+    ///
+    /// Counts non-removed, non-spectator entities whose `blocksBuilding` is true
+    /// (players, mobs, minecarts, boats, non-marker armor stands, end crystals,
+    /// primed TNT, falling blocks), testing overlap against the shape itself rather
+    /// than only its bounding box. Reads active and parked server levels. Returns
+    /// `Err(LevelReadError::Stale)` for a stale handle and
+    /// `Err(LevelReadError::Unavailable)` on a client, when the state or its
+    /// collision shape cannot be evaluated, or when the overlap join cannot be
+    /// evaluated.
+    #[access(WorldOnly)]
+    fn level_is_unobstructed(
+        &self,
+        level: LevelRef,
+        pos: [i32; 3],
+        state: BlockState,
+    ) -> Result<bool, LevelReadError>;
+    /// Side: server.
     /// Generates the chunk `chunk` (`[cx, cz]`) as the level's own generator makes a new one and
     /// returns it as sections, bottom to top over the level's build height, without touching the
     /// world: nothing is loaded, replaced or sent, and the chunk need not be loaded. The terrain is

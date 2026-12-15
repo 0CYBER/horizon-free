@@ -175,6 +175,16 @@ impl Game<'_> {
         }
     }
 
+    /// During a turn the motion is live here, but `LivingEntity.tickDeath` advances
+    /// the guest record. The same body must block both here and in a nested turn.
+    pub(in crate::game) fn acting_building_bounds(&self) -> Option<Aabb> {
+        let player = self.player.as_ref()?;
+        (!self.lan_acting_fake
+            && !self.spectator()
+            && !self.player_body_removed(crate::game::commands::Target::Player))
+        .then(|| player.bounds())
+    }
+
     /// The first half of `as_guest`: the guest's state in place of the
     /// game's, which the returned swap keeps until `leave_guest`. The host
     /// stays in `self.lan`, so the guest can reach other players. Guest turns
@@ -213,11 +223,7 @@ impl Game<'_> {
         let outer = BuildingPlayer {
             conn: self.lan_acting,
             dimension: outer_dimension,
-            bounds: self
-                .player
-                .as_ref()
-                .filter(|p| !self.lan_acting_fake && !self.spectator() && !p.health.dead_or_dying())
-                .map(PlayerMotion::bounds),
+            bounds: self.acting_building_bounds(),
             borrowed: true,
         };
         let Some(host) = self.lan.as_mut() else {

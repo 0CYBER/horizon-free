@@ -84,7 +84,7 @@ impl BuildingPlayers {
         }
     }
 
-    pub(super) fn boxes(&self, dimension: Dim) -> Vec<([f64; 3], [f64; 3])> {
+    pub(super) fn bounds(&self, dimension: Dim) -> impl Iterator<Item = Aabb> + '_ {
         // Hub conns are unique, so only the ancestors can already hold one.
         let hub =
             self.hub.iter().map(Body::get).filter(|p| {
@@ -94,8 +94,12 @@ impl BuildingPlayers {
             .iter()
             .copied()
             .chain(hub)
-            .filter(|p| p.dimension == dimension)
+            .filter(move |p| p.dimension == dimension)
             .filter_map(|p| p.bounds)
+    }
+
+    pub(super) fn boxes(&self, dimension: Dim) -> Vec<([f64; 3], [f64; 3])> {
+        self.bounds(dimension)
             .map(|bounds| {
                 (
                     bounds.min_position().components(),

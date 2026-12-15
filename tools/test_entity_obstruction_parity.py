@@ -51,6 +51,9 @@ def main():
     lock,jars,libraries=base.verify_artifacts()
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaEntityObstructionOracle.java'
     sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/entity_obstruction_fixture.rs']
+    client = lab.ROOT / 'crates/horizon-client/src'
+    sources.extend([client / 'lan/guest.rs', client / 'game/network/lan_actions/shared.rs',
+                    client / 'game/network/lan_actions/tests/building_cache.rs'])
     tested_sources=base.source_hashes(sources)
     classes=build/'classes';classes.mkdir(exist_ok=True)
     def run(command,name):
@@ -65,8 +68,15 @@ def main():
     metadata=json.loads(subprocess.check_output(['cargo','metadata','--no-deps','--format-version','1'],cwd=lab.ROOT,text=True))
     binary=Path(metadata['target_directory'])/'fast/examples'/('world_probe.exe' if os.name=='nt' else 'world_probe')
     run([binary,'entity_obstruction_fixture',build],'rust');references=[]
+    run(['cargo', 'test', '--locked', '-p', 'horizon-client', '--lib',
+         'a_dead_player_blocks_building_until_its_body_is_removed', '--', '--nocapture'], 'players')
+    players = build / 'rust-players.txt'
+    with (build / 'players.log').open(encoding='utf-8') as log:
+        players.write_text(''.join(line for line in log if line.startswith('player-clear ')), encoding='utf-8')
     for side,jar in jars.items():
         java(side,side,build);reference=build/f'{side}.txt';matched=base.compare(reference,build/'rust.txt')
+        count = base.compare(build / f'{side}-players.txt', players)
+        print(f'{side}: {count} player obstruction cases match Rust', flush=True)
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(reference,'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} entity-obstruction output lines match Rust',flush=True)
     base.ensure_sources_unchanged(sources,tested_sources);base.ensure_sources_unchanged(fixture_paths,tested_fixtures)
