@@ -155,7 +155,7 @@ impl Game<'_> {
             // features do not enable (`ItemStack.isItemEnabled`) is neither
             // dropped nor cleared — the item stays cooking in its slot, as
             // in the no-result case above.
-            if !self.item_enabled(&result) {
+            if !self.item_enabled(&result.item) {
                 if let Some(BlockEntity::Campfire(c)) = self.world.block_entities.get_mut(&pos)
                     && c.items[slot].is_none()
                 {

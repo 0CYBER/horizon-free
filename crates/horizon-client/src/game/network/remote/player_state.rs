@@ -228,12 +228,21 @@ impl Game<'_> {
             self.send(packet);
         }
         for (slot, stack) in creative_slots {
-            let item = self.to_network(&stack);
-            self.send(S::SetCreativeModeSlot(play::SetCreativeModeSlot {
-                slot,
-                item,
-            }));
+            self.send_creative_slot(slot, stack);
         }
+    }
+    /// `MultiPlayerGameMode.handleCreativeModeItemAdd`: the connection's
+    /// enabled features apply to immediate edits, the tick's diff and drops.
+    pub(super) fn send_creative_slot(&self, slot: i16, stack: Option<ItemStack>) -> bool {
+        let id = stack.as_ref().map_or("minecraft:air", |s| &*s.item);
+        if !self.item_enabled(id) {
+            return false;
+        }
+        let item = self.to_network(&stack);
+        self.send_play(S::SetCreativeModeSlot(play::SetCreativeModeSlot {
+            slot,
+            item,
+        }))
     }
     pub(super) fn creative_stacks_body(&self) -> Vec<Option<ItemStack>> {
         creative_sync_stacks(&self.inventory, &self.offhand, &self.armor)
@@ -259,11 +268,7 @@ impl Game<'_> {
             }
         }
         for (slot, stack) in changed {
-            let item = self.to_network(&stack);
-            self.send(S::SetCreativeModeSlot(play::SetCreativeModeSlot {
-                slot,
-                item,
-            }));
+            self.send_creative_slot(slot, stack);
         }
     }
     /// Inventory as the server last described it.

@@ -959,6 +959,7 @@ impl Menu {
                 selected: 0,
                 drops: Vec::new(),
                 dropped: Vec::new(),
+                throws_left: None,
                 quick_status: 0,
                 quick_type: 0,
                 quick_slots: Vec::new(),

@@ -526,6 +526,15 @@ def main():
                       'ops': g.ops(size, menu, slots)})
     if 'anvil' in chosen:
         cases += blank_name_cases()
+    if 'crafting' in chosen:
+        # Ctrl+Q refills the result after each take. The player's canDropItems
+        # can refuse the first take, a later take, or the next slot's Q.
+        slots = ['-'] * MENUS['crafting']
+        slots[1] = snbt('minecraft:oak_log', 4)
+        slots[10] = snbt('minecraft:stone', 3)
+        for left in (0, 2, 5):
+            cases.append({'menu': 'crafting', 'creative': True, 'throws_left': left, 'slots': slots,
+                          'carried': '-', 'data': [], 'ops': [[0, 1, 'THROW'], [10, 0, 'THROW']]})
     (work / 'cases.jsonl').write_text(''.join(json.dumps(c) + '\n' for c in cases))
     vanilla.run('VanillaMenuOracle', work / 'cases.jsonl', work / 'native.txt')
     lib.cargo_example('horizon-client', 'menu_fixture', lib.RESOURCES, work / 'cases.jsonl', work / 'rust.txt')

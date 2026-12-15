@@ -134,8 +134,10 @@ MultiPlayerGameMode.startPrediction	port	crates/horizon-client/src/game/network/
 MultiPlayerGameMode.ensureHasSentCarriedItem	inline	crates/horizon-client/src/game/network/remote/player_state.rs::Game::remote_send_state_body	the SetCarriedItem check, made on every send
 MultiPlayerGameMode.performUseItemOn	port	crates/horizon-client/src/game/network/remote/mining.rs::Game::remote_use_block_body	gap: minor: no world-border check, and UseItemOn always sends world_border false
 MultiPlayerGameMode.createPlayer	port	crates/horizon-client/src/game/network/remote/entity_updates.rs::Game::remote_teleport_body	gap: minor: the player is created on the first position packet, not at login
-MultiPlayerGameMode.handleCreativeModeItemAdd	inline	crates/horizon-client/src/game/network/remote/player_state.rs::Game::remote_send_state_body	gap: minor: the creative inventory is sent as a per-tick diff, with no feature-flag check
-MultiPlayerGameMode.handleCreativeModeItemDrop	port	crates/horizon-client/src/game/network/remote/menus.rs::Game::remote_creative_drop_body	gap: minor: no check that another container screen is open
+MultiPlayerGameMode.handleCreativeModeItemAdd	port	crates/horizon-client/src/game/network/remote/player_state.rs::Game::send_creative_slot	only sends enabled items
+Player.hasInfiniteMaterials	inline	crates/horizon-client/src/game/network/remote/player_state.rs::Game::send_creative_slot	the client instabuild flag gates both callers' slot diffs and the drop path
+ItemStack.getItem	inline	crates/horizon-client/src/game/network/remote/player_state.rs::Game::send_creative_slot	the stack's item id, or air for an empty slot
+MultiPlayerGameMode.handleCreativeModeItemDrop	port	crates/horizon-client/src/game/network/remote/menus.rs::Game::remote_creative_throw_body	charges the local player for each enabled creative drop sent outside other containers
 MultiPlayerGameMode.getDestroyStage	port	crates/horizon-client/src/first_person.rs::Destroying::stage
 RegistryDataCollector.appendContents	skip:data		registry data for the configuration handshake; Horizon reads its own tables
 RegistryDataCollector.appendTags	skip:data		registry tags for the configuration handshake; Horizon reads its own tables

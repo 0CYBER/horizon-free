@@ -126,7 +126,8 @@ impl Game<'_> {
         // `LevelLoadingScreen`.
         r.level_load.start_client_load(client_millis(), reason);
         r.level_load.set_transition_screen(transition_screen);
-        // A replacement LocalPlayer has a fresh ambient mood and sendPosition baseline.
+        // A replacement LocalPlayer has fresh drop, ambient mood and sendPosition state.
+        r.creative_drops = 0;
         self.ambience.moodiness = 0.0;
         r.position_sender = Default::default();
         r.predictions.clear();

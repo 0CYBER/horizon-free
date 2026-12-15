@@ -2,7 +2,24 @@
 
 use super::*;
 
+const DROP_COST: u32 = 20;
+const LOCAL_DROP_THRESHOLD: u32 = 1280;
+
 impl Game<'_> {
+    /// `LocalPlayer.canDropItems`: check before each take, not after charging it.
+    /// Only creative screen drops cost anything. An ordinary menu still checks
+    /// the player's throttle, but sends ContainerClick even if prediction stops.
+    pub(in crate::game) fn local_throw_limit(&self) -> Option<u32> {
+        let count = self.remote.as_ref()?.creative_drops;
+        if count >= LOCAL_DROP_THRESHOLD {
+            Some(0)
+        } else if self.creative && self.screen == Screen::Creative {
+            Some((LOCAL_DROP_THRESHOLD - count).div_ceil(DROP_COST))
+        } else {
+            None
+        }
+    }
+
     /// The server's open menu: its window id and menu type (0, "inventory"
     /// when none is open).
     pub(super) fn remote_menu_body(&self) -> (i32, String) {
@@ -205,6 +222,9 @@ impl Game<'_> {
     /// one of it) is dropped through `handleCreativeModeItemDrop`, a SetCreativeModeSlot to slot
     /// -1, and the hand swings as `Player.drop` predicts.
     pub(super) fn remote_creative_drop_body(&mut self, right: bool) {
+        if self.local_throw_limit() == Some(0) {
+            return;
+        }
         let one = right && !self.creative_inventory_open();
         let Some(carried) = self.carried.as_mut() else {
             return;
@@ -224,15 +244,20 @@ impl Game<'_> {
     /// screen goes to the server as a SetCreativeModeSlot to slot -1, which drops it from the
     /// player's hand; the client only swings (`Player.drop` on a client).
     pub(super) fn remote_creative_throw_body(&mut self, thrown: ItemStack) {
-        if !self.creative {
+        if !self.instabuild()
+            || self.screen == Screen::Inventory
+            || self.local_throw_limit() == Some(0)
+            || thrown.count == 0
+            || &*thrown.item == "minecraft:air"
+        {
             return;
         }
         self.swing_arm();
-        let item = self.to_network(&Some(thrown));
-        self.send(S::SetCreativeModeSlot(play::SetCreativeModeSlot {
-            slot: -1,
-            item,
-        }));
+        if self.send_creative_slot(-1, Some(thrown))
+            && let Some(remote) = &mut self.remote
+        {
+            remote.creative_drops += DROP_COST;
+        }
     }
     pub(super) fn remote_close_container_body(&mut self) {
         let id = self
@@ -777,16 +802,161 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::{connect_menu_test, spawn_menu_test};
+    use crate::game::{Game, Screen, native_entity_refs::tests::with_game};
+    use horizon_client::{items::ItemStack, menu::Input};
+    use horizon_protocol::{
+        connection::ConnReader,
+        packets::{
+            Empty,
+            play::{self, Clientbound as C, Serverbound as S},
+        },
+    };
+
+    // End the batch with an ordered packet, so absence never depends on a timeout.
+    fn creative_edits(game: &Game<'_>, reader: &mut ConnReader) -> Vec<(i16, i32)> {
+        game.send(S::ClientTickEnd(Empty));
+        let mut edits = Vec::new();
+        loop {
+            let (id, body) = reader.recv().unwrap();
+            match S::decode(id, &body).unwrap() {
+                S::ClientTickEnd(_) => return edits,
+                S::SetCreativeModeSlot(p) => edits.push((p.slot, p.item.map_or(0, |s| s.count))),
+                _ => {}
+            }
+        }
+    }
+
+    fn creative_player(game: &mut Game<'_>) -> play::SpawnInfo {
+        let spawn = spawn_menu_test(game);
+        game.handle_packet(C::PlayerPosition(play::PlayerPosition {
+            teleport: 1,
+            position: [0.5, 65.0, 0.5],
+            delta: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            relatives: 0,
+        }))
+        .unwrap();
+        game.set_mode_id(1);
+        game.screen = Screen::Creative;
+        game.remote.as_mut().unwrap().loaded_sent = true;
+        game.remote_synced();
+        spawn
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn creative_drop_limit_preserves_the_cursor_and_slot_until_a_player_tick() {
+        with_game(|game| {
+            let (mut reader, _writer) = connect_menu_test(game);
+            let mut spawn = creative_player(game);
+            game.inventory[0] = Some(ItemStack::new("minecraft:stone", 5));
+            game.remote_synced();
+            game.carried = Some(ItemStack::new("minecraft:dirt", 64));
+            for _ in 0..63 {
+                game.throw_click(true, Input::Pickup);
+            }
+            assert!(game.click_open_inventory(Some(0), 0, Input::Throw));
+            let mut expected = vec![(-1, 1); 64];
+            expected.push((36, 4));
+            assert_eq!(creative_edits(game, &mut reader), expected);
+
+            game.throw_click(false, Input::Pickup);
+            assert!(game.click_open_inventory(Some(0), 1, Input::Throw));
+            assert_eq!(game.carried, Some(ItemStack::new("minecraft:dirt", 1)));
+            game.carried = None;
+            assert!(game.click_open_inventory(Some(0), 0, Input::Throw));
+            assert_eq!(
+                game.inventory[0],
+                Some(ItemStack::new("minecraft:stone", 4))
+            );
+            assert!(creative_edits(game, &mut reader).is_empty());
+
+            // Outside the creative screen only the prediction is gated.
+            game.screen = Screen::Inventory;
+            assert!(game.click_open_inventory(Some(0), 0, Input::Throw));
+            let (id, body) = reader.recv().unwrap();
+            let S::ContainerClick(click) = S::decode(id, &body).unwrap() else {
+                panic!("expected an ordinary container click");
+            };
+            assert_eq!((click.slot, click.input), (36, 4));
+            assert!(click.changed.is_empty());
+            game.screen = Screen::Creative;
+
+            // 1280 -> 1279 permits one more, then 1299 needs twenty more ticks.
+            game.tick_remote_player(true, false).unwrap();
+            for _ in 0..2 {
+                assert!(game.click_open_inventory(Some(0), 0, Input::Throw));
+            }
+            assert_eq!(creative_edits(game, &mut reader), [(-1, 1), (36, 3)]);
+            for _ in 0..19 {
+                game.tick_remote_player(true, false).unwrap();
+            }
+            assert!(game.click_open_inventory(Some(0), 0, Input::Throw));
+            assert!(creative_edits(game, &mut reader).is_empty());
+            game.tick_remote_player(true, false).unwrap();
+            assert!(game.click_open_inventory(Some(0), 1, Input::Throw));
+            assert_eq!(creative_edits(game, &mut reader), [(-1, 3), (36, 0)]);
+
+            spawn.game_type = 1;
+            game.handle_packet(C::Respawn(play::Respawn { spawn, keep: 3 }))
+                .unwrap();
+            game.screen = Screen::Creative;
+            game.carried = Some(ItemStack::new("minecraft:stone", 5));
+            game.throw_click(false, Input::Pickup);
+            assert_eq!(creative_edits(game, &mut reader), [(-1, 5)]);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn creative_drop_and_slot_edits_follow_connection_features() {
+        use std::sync::Arc;
+
+        with_game(|game| {
+            let (mut reader, _writer) = connect_menu_test(game);
+            creative_player(game);
+            let mut items = game.items().clone();
+            Arc::make_mut(&mut items.items)
+                .get_mut("minecraft:stone")
+                .unwrap()
+                .required_features = vec!["minecraft:redstone_experiments".into()];
+            game.server_items = Some(Arc::new(items));
+            game.level.enabled_features = [
+                "minecraft:vanilla".to_string(),
+                "minecraft:redstone_experiments".to_string(),
+            ]
+            .into();
+            let stone = ItemStack::new("minecraft:stone", 2);
+            game.inventory[0] = Some(stone.clone());
+            game.send_creative_slots();
+            game.inventory[1] = Some(stone.clone());
+            game.remote_send_state(0);
+            game.carried = Some(stone.clone());
+            game.throw_click(true, Input::Pickup);
+            assert!(creative_edits(game, &mut reader).is_empty());
+
+            game.remote.as_mut().unwrap().features = game.level.enabled_features.clone();
+            game.inventory[2] = Some(stone);
+            game.send_creative_slots();
+            game.throw_click(false, Input::Pickup);
+            assert_eq!(creative_edits(game, &mut reader), [(38, 2), (-1, 1)]);
+            game.carried = Some(ItemStack::new("minecraft:dirt", 63));
+            for _ in 0..63 {
+                game.throw_click(true, Input::Pickup);
+            }
+            assert_eq!(creative_edits(game, &mut reader), vec![(-1, 1); 63]);
+        });
+    }
+
     /// `ClientPacketListener.handlePlayerCombatKill` opens the death screen without
     /// closing an open container menu, and `handleRespawn` closes it once for its
     /// window id before building the replacement player.
     #[test]
     #[ignore = "daily"]
     fn death_leaves_open_container_and_respawn_closes_it_once() {
-        use super::super::tests::{connect_menu_test, spawn_menu_test};
-        use crate::game::{Screen, native_entity_refs::tests::with_game};
         use horizon_core::nbt::Tag;
-        use horizon_protocol::packets::play::{self, Clientbound as C, Serverbound as S};
 
         with_game(|game| {
             let (mut reader, _writer) = connect_menu_test(game);

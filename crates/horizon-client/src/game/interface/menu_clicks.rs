@@ -38,6 +38,14 @@ impl Game<'_> {
         button: i32,
         input: horizon_client::menu::Input,
     ) -> bool {
+        // CreativeModeInventoryScreen.slotClicked checks before touching a
+        // display slot, hotbar stack or the Survival Inventory tab.
+        if self.screen == Screen::Creative
+            && input == horizon_client::menu::Input::Throw
+            && self.local_throw_limit() == Some(0)
+        {
+            return true;
+        }
         if let Some(slot) = slot
             && slot >= Creative::DISPLAY
             && self.creative_tab_open()
@@ -633,6 +641,7 @@ impl Game<'_> {
             ..self.menu_env()
         };
         menu.creative = creative;
+        menu.throws_left = self.local_throw_limit();
         menu.selected = self.selected;
         menu.levels = self.experience.level;
         if anvil_open {

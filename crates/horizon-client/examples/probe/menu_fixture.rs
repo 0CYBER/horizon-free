@@ -182,6 +182,7 @@ pub fn main() -> horizon_client::Result<()> {
             .collect();
         let mut menu = Menu::new(kind);
         menu.creative = case["creative"].as_bool().unwrap_or(false);
+        menu.throws_left = case["throws_left"].as_u64().map(|n| n as u32);
         menu.levels = case["levels"].as_i64().unwrap_or(0) as i32;
         for (i, slot) in case["slots"].as_array().ok_or("slots")?.iter().enumerate() {
             menu.set_slot(&env, i, parse_stack(slot.as_str().unwrap_or("-"))?);

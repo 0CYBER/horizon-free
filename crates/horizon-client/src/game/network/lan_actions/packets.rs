@@ -1396,10 +1396,8 @@ impl Game<'_> {
     /// A native mod can raise an item's stack size past 99, and the bound follows it: an ordinary
     /// item's 64 is still bounded to the wire's 99.
     ///
-    /// handleSetCreativeModeSlot's `validData` is the second condition: a stack beyond its own stack
-    /// size is ignored there, not kicked. Neither condition reads the slot or the game mode, so both
-    /// are answered before the callers' filters — where vanilla's decoder stands, ahead of the
-    /// handler's `validSlot` and creative-mode checks.
+    /// `ServerGamePacketListenerImpl.handleSetCreativeModeSlot`: after the codec check,
+    /// ignore disabled items and stacks beyond their own size for both edits and drops.
     pub(super) fn creative_stack_valid(&mut self, gi: usize, s: &ItemStack) -> bool {
         let item_max = self.stack_max_size(s);
         let max = creative_stack_limit(item_max);
@@ -1415,7 +1413,7 @@ impl Game<'_> {
                 .kick(conn, horizon_protocol::text::literal(&reason));
             return false;
         }
-        s.count <= item_max
+        self.item_enabled(&s.item) && s.count <= item_max
     }
 
     pub(super) fn item_from_network(

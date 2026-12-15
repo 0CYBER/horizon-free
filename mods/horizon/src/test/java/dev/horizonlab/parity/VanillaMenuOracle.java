@@ -113,6 +113,11 @@ public final class VanillaMenuOracle {
     static final class FakePlayer extends ServerPlayer {
         World world;
         boolean creative;
+        Integer throwsLeft;
+        @Override public boolean canDropItems() { return throwsLeft == null || throwsLeft > 0; }
+        @Override public void handleCreativeModeItemDrop(ItemStack stack) {
+            if (throwsLeft != null && !stack.isEmpty()) throwsLeft--;
+        }
         Inventory inv;
         // No advancements are granted, so criterion triggers find no listeners.
         net.minecraft.server.PlayerAdvancements advancements;
@@ -285,6 +290,7 @@ public final class VanillaMenuOracle {
                     var player = make(FakePlayer.class);
                     player.world = world;
                     player.creative = f.get("creative").getAsBoolean();
+                    if (f.has("throws_left")) player.throwsLeft = f.get("throws_left").getAsInt();
                     player.advancements = make(net.minecraft.server.PlayerAdvancements.class);
                     set(player.advancements, net.minecraft.server.PlayerAdvancements.class, "activeTriggers", new java.util.IdentityHashMap<>());
                     set(player, ServerPlayer.class, "connection", make(Connection.class));

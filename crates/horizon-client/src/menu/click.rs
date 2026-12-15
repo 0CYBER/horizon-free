@@ -230,19 +230,18 @@ impl Menu {
             } else {
                 self.slot(s).map_or(0, |c| c.count)
             };
-            let mut taken = self.safe_take(env, s, amount, u32::MAX);
-            if let Some(t) = &taken {
-                self.drop_stack(t);
-            }
-            if button == 1 {
-                while let Some(t) = &taken {
-                    if !self.slot(s).is_some_and(|now| same_item(now, t)) {
-                        break;
-                    }
-                    taken = self.safe_take(env, s, amount, u32::MAX);
-                    if let Some(t) = &taken {
-                        self.drop_stack(t);
-                    }
+            // AbstractContainerMenu.doClick: Ctrl+Q may refill the result slot.
+            // Check before every safeTake; the caller sends the drops after prediction.
+            while self.state.throws_left != Some(0) {
+                let Some(taken) = self.safe_take(env, s, amount, u32::MAX) else {
+                    break;
+                };
+                self.drop_stack(&taken);
+                if let Some(left) = &mut self.state.throws_left {
+                    *left -= 1;
+                }
+                if button != 1 || !self.slot(s).is_some_and(|now| same_item(now, &taken)) {
+                    break;
                 }
             }
         } else if input == Input::PickupAll && slot_index >= 0 {

@@ -49,7 +49,7 @@ ServerGamePacketListenerImpl.handleAttack	port	crates/horizon-client/src/game/ne
 ServerGamePacketListenerImpl.handleSpectatorAction	port	crates/horizon-client/src/game/network/lan_camera.rs::Game::guest_spectator_action	a spectator's camera target is taken from SPECTATOR_ACTION
 ServerGamePacketListenerImpl.sendGameRuleValues	port	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	ClientCommand action 2 arm: the game rule list for ops
 ServerGamePacketListenerImpl.addGameRuleValue	inline	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	the value list is built in the same arm
-ServerGamePacketListenerImpl.handleSetCreativeModeSlot	port	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	gap: minor: slot 0 (craft result) is accepted where vanilla takes 1 to 45, and the stack max is not checked for a set
+ServerGamePacketListenerImpl.handleSetCreativeModeSlot	port	crates/horizon-client/src/game/network/lan_actions/packets.rs::Game::lan_guest_packet	enabled stacks within their own size for slots 1 to 45 and throttled creative drops
 ServerGamePacketListenerImpl.updateSignText	inline	crates/horizon-client/src/game/interface/sign_edit.rs::Game::lan_sign_update	the sign write is in lan_sign_update
 ServerGamePacketListenerImpl.handlePlayerAbilities	port	crates/horizon-client/src/lan/hub.rs::Hub::process_inbox	PlayerAbilities arm: flying only when the guest may fly
 ServerGamePacketListenerImpl.handleClientInformation	port	crates/horizon-client/src/lan/hub.rs::Hub::process_inbox	gap: player: the hat-layer change is not sent to the other players (UPDATE_HAT)
