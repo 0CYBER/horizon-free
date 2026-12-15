@@ -61,8 +61,8 @@ DependencySorter.visitDependenciesAndElement	port	crates/horizon-world/src/world
 DependencySorter.isCyclic	port	crates/horizon-world/src/worldgen/tags.rs::reaches	reach test used to refuse a cyclic edge
 DependencySorter.addDependencyIfNotCyclic	inline	crates/horizon-world/src/worldgen/tags.rs::TagDefinitions::build	adds the edge only when reaches is false
 DependencySorter.orderByDependencies	inline	crates/horizon-world/src/worldgen/tags.rs::TagDefinitions::build	required edges first, then optional ones, then the visit order
-DirectoryLock.create	port	crates/horizon-client/src/save.rs::SessionLock::acquire	exclusive file lock on session.lock with the two-byte snowman content
-DirectoryLock.isLocked	port	crates/horizon-client/src/save.rs::SessionLock::is_locked	trying for the world's session.lock tells a locked world; title.rs uses it to flag the entry
+DirectoryLock.create	port	crates/horizon-world/src/session_lock.rs::SessionLock::acquire	exclusive file lock on session.lock with the two-byte snowman content
+DirectoryLock.isLocked	port	crates/horizon-world/src/session_lock.rs::SessionLock::is_locked	trying for the world's session.lock tells a locked world; title.rs uses it to flag the entry
 Ease.inBack	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_back" entry of EASINGS, run through Easing::apply: square(x) * (2.70158x - 1.70158) with both constants as written
 Ease.inElastic	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_elastic" entry of EASINGS, run through Easing::apply: 0 and 1 returned first, else -2^(10x-10) * sin((10x-10.75) * 2pi/3)
 Ease.inExpo	inline	crates/horizon-world/src/environment_timeline.rs::Easing::apply	the "in_expo" entry of EASINGS, run through Easing::apply: 0 at 0, else 2^(10x-10) through jmath::pow

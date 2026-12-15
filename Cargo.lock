@@ -2594,7 +2594,6 @@ dependencies = [
  "miniz_oxide 0.8.9",
  "mio",
  "naga",
- "nix 0.31.4",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -2980,6 +2979,7 @@ name = "horizon-mod-host"
 version = "0.1.0"
 dependencies = [
  "horizon-antidupe",
+ "horizon-chunk-native",
  "horizon-client",
  "horizon-engine-slots",
  "horizon-guest-stack",
@@ -3511,6 +3511,7 @@ dependencies = [
  "libm",
  "log",
  "lz4_flex",
+ "nix 0.31.4",
  "postcard",
  "rustix 1.1.6",
  "serde",

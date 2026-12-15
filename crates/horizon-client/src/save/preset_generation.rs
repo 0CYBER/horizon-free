@@ -413,7 +413,8 @@ pub fn world_gen_settings(world: &Path) -> Option<Tag> {
     {
         return Some(settings);
     }
-    read_dat(&world.join("level.dat"))
+    // A native world's `level.dat` is its guard; its real metadata is `level.horizon.dat`.
+    read_current_level_dat(world)
         .and_then(|root| root.get("Data")?.get("WorldGenSettings").cloned())
         .filter(valid_world_gen_settings)
 }

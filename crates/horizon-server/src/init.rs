@@ -176,7 +176,9 @@ pub fn run(dir: &Path, answers: Answers) -> Result<(), String> {
     cfg.world.name = answers
         .world
         .unwrap_or_else(|| prompt.ask("World name", &cfg.world.name));
-    if dir.join(&cfg.world.name).join("level.dat").exists() {
+    let world = dir.join(&cfg.world.name);
+    if world.join("level.dat").exists() || horizon_platform::world::world_storage::is_native(&world)
+    {
         println!("Using the existing world in {}.", cfg.world.name);
     } else {
         cfg.world.seed = answers

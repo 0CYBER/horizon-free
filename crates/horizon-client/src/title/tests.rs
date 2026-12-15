@@ -2718,6 +2718,25 @@ fn optimizing_without_a_backup_upgrades_chunks_and_returns_to_the_list() {
 }
 
 #[test]
+fn optimize_refuses_a_world_locked_after_selection() {
+    for action in ["Create Backup and Optimize", "I Know What I'm Doing!"] {
+        let mut f = Fixture::new();
+        f.world("World", "World");
+        let file = old_entity_chunk(&f, "World");
+        let before = fs::read(&file).unwrap();
+        f.select();
+        f.click("Edit");
+        f.click("Optimize World");
+        let _lock = crate::save::SessionLock::acquire(&f.title.saves.join("World")).unwrap();
+        f.click(action);
+        assert!(matches!(f.title.mode, Mode::Error { .. }));
+        assert!(f.title.backup.is_none());
+        assert!(f.title.optimize.is_none());
+        assert_eq!(fs::read(&file).unwrap(), before);
+    }
+}
+
+#[test]
 fn optimizing_after_a_backup_starts_when_the_backup_is_done() {
     let mut f = Fixture::new();
     f.world("World", "World");
@@ -2727,10 +2746,14 @@ fn optimizing_after_a_backup_starts_when_the_backup_is_done() {
     f.click("Optimize World");
     f.click("Create Backup and Optimize");
     assert!(matches!(f.title.mode, Mode::Backup { .. }));
+    let dir = f.title.saves.join("World");
+    assert!(crate::save::SessionLock::is_locked(&dir));
     f.finish_backup();
     assert!(matches!(f.title.mode, Mode::Optimize { .. }));
+    assert!(crate::save::SessionLock::is_locked(&dir));
     assert!(f.title.pending_toast.is_some());
     wait_while_optimizing(&mut f);
+    assert!(!crate::save::SessionLock::is_locked(&dir));
     assert_eq!(chunk_version(&file), horizon_world::DATA_VERSION);
 }
 
@@ -2747,6 +2770,9 @@ fn cancel_stops_the_optimization() {
     f.click("Cancel");
     assert!(matches!(f.title.mode, Mode::Select { .. }));
     assert!(f.title.optimize.is_none());
+    assert!(!crate::save::SessionLock::is_locked(
+        &f.title.saves.join("World")
+    ));
 }
 
 #[test]
@@ -3484,6 +3510,81 @@ fn create_world_reads_the_seed_as_java_does() {
         };
         assert_eq!(seed, Some(expected), "{typed:?}");
     }
+}
+
+#[test]
+fn native_world_list_and_rename_use_real_metadata() {
+    let saves = tempfile::tempdir().unwrap();
+    let world = saves.path().join("native");
+    let mut level = crate::save::Level {
+        name: "Native save".into(),
+        ..Default::default()
+    };
+    level.write_new_native(&world).unwrap();
+    let guard = std::fs::read(world.join("level.dat")).unwrap();
+    let worlds = super::list_worlds(saves.path());
+    assert_eq!(worlds.len(), 1);
+    assert_eq!(worlds[0].name, "Native save");
+    assert!(!worlds[0].corrupted);
+    assert!(worlds[0].can_play());
+    let mut title = Title::new(saves.path().to_path_buf(), saves.path(), "");
+    title.begin_optimize(worlds[0].clone(), false);
+    assert!(matches!(title.mode, Mode::Error { message, return_to, .. }
+        if message.contains("native Horizon chunk storage") && matches!(*return_to, Mode::Main)));
+    super::world_management::rename(saves.path(), "native", "Renamed").unwrap();
+    assert_eq!(super::list_worlds(saves.path())[0].name, "Renamed");
+    assert_eq!(std::fs::read(world.join("level.dat")).unwrap(), guard);
+    assert!(!world.join("level.dat_old").exists());
+}
+
+#[test]
+fn native_world_optimize_is_refused_before_its_backup() {
+    let mut f = Fixture::new();
+    crate::save::Level {
+        name: "Native".into(),
+        ..Default::default()
+    }
+    .write_new_native(&f.title.saves.join("Native"))
+    .unwrap();
+    f.select();
+    f.click("Edit");
+    f.click("Optimize World");
+    f.click("Create Backup and Optimize");
+    assert!(matches!(&f.title.mode, Mode::Error { message, .. }
+        if message.contains("native Horizon chunk storage")));
+    assert!(f.title.backup.is_none());
+    assert!(f.title.optimize_after_backup.is_none());
+}
+
+#[test]
+fn direct_open_of_a_corrupted_native_world_shows_whole_world_backup_guidance() {
+    let saves = tempfile::tempdir().unwrap();
+    let world = saves.path().join("native");
+    crate::save::Level::default()
+        .write_new_native(&world)
+        .unwrap();
+    std::fs::write(world.join(crate::save::NATIVE_LEVEL), b"not gzip").unwrap();
+    let mut title = Title::new(saves.path().to_path_buf(), saves.path(), "");
+    assert!(title.open_recover("native"));
+    assert!(matches!(&title.mode, Mode::Error { message, .. }
+        if message.contains("Restore a whole-world backup")));
+}
+
+#[test]
+fn corrupted_native_world_shows_whole_world_backup_guidance() {
+    let saves = tempfile::tempdir().unwrap();
+    let world = saves.path().join("native");
+    crate::save::Level::default()
+        .write_new_native(&world)
+        .unwrap();
+    std::fs::write(world.join(crate::save::NATIVE_LEVEL), b"not gzip").unwrap();
+    let worlds = super::list_worlds(saves.path());
+    assert_eq!(worlds.len(), 1);
+    assert!(worlds[0].corrupted);
+    let mut title = Title::new(saves.path().to_path_buf(), saves.path(), "");
+    let _ = title.play_from(worlds[0].clone(), Mode::Main);
+    assert!(matches!(title.mode, Mode::Error { message, .. }
+        if message.contains("Restore a whole-world backup")));
 }
 
 /// A world opened by its path (a dedicated server's `level-name`, a world named on the command

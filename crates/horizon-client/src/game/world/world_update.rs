@@ -379,7 +379,9 @@ impl Game<'_> {
                 Ok(())
             })
         };
-        if let Err(e) = &saved {
+        if let Err(e) = &saved
+            && !e.is::<horizon_client::save::StorageFailed>()
+        {
             log::warn!("Horizon: failed to save unloaded chunks: {e}");
         }
         if let Some(census) = census {

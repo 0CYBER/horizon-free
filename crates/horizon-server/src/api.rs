@@ -568,11 +568,21 @@ impl Shared {
         self.stop.store(true, Ordering::SeqCst);
     }
 
-    /// A backup while the server runs: the game saves everything and stops writing while the zip is made.
+    /// For a live Anvil backup, the game saves everything and pauses autosaving.
     pub fn back_up(&self, file_name: &str) -> Result<PathBuf, String> {
         let _one = self.backing_up.lock().unwrap();
         let config = Config::load(&self.dir)?;
-        let mut game = match self.phase() {
+        let world = self.dir.join(&config.world.name);
+        let phase = self.phase();
+        if horizon_platform::world::world_storage::is_native(&world) {
+            if phase != Phase::Stopped {
+                return Err(
+                    "Native Horizon worlds can only be backed up with the server stopped".into(),
+                );
+            }
+            return backup::create(&self.dir, &config, file_name);
+        }
+        let mut game = match phase {
             Phase::Running => Some(
                 engine::Control::connect(&self.dir)
                     .map_err(|e| format!("the game didn't answer: {e}"))?,
@@ -1529,6 +1539,36 @@ mod tests {
             "{after:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn native_backup_requires_the_server_to_be_stopped() {
+        use horizon_platform::world::world_storage::NATIVE_LEVEL;
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-api-native-backup-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(dir.join("world")).unwrap();
+        std::fs::write(dir.join(crate::config::FILE), crate::config::TEMPLATE).unwrap();
+        std::fs::write(dir.join("world").join(NATIVE_LEVEL), b"native metadata").unwrap();
+        let shared = Shared::new(&dir);
+        for phase in [Phase::Running, Phase::Restarting] {
+            shared.set_phase(phase);
+            let error = shared.back_up("native.zip").unwrap_err();
+            assert!(error.contains("with the server stopped"), "{error}");
+            assert!(!dir.join(backup::DIR).exists());
+        }
+        shared.set_phase(Phase::Stopped);
+        let backup = shared.back_up("native.zip").unwrap();
+        let mut archive = zip::ZipArchive::new(std::fs::File::open(backup).unwrap()).unwrap();
+        assert_eq!(
+            archive
+                .by_name(&format!("world/{NATIVE_LEVEL}"))
+                .unwrap()
+                .size(),
+            15
+        );
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

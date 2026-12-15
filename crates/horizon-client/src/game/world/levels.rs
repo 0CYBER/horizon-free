@@ -1610,7 +1610,9 @@ impl Game<'_> {
             let _span = horizon_client::spans::guard("close_idle_levels");
             self.close_idle_levels()
         };
-        if let Err(error) = closed {
+        if let Err(error) = closed
+            && !error.is::<horizon_client::save::StorageFailed>()
+        {
             self.native_lifecycle.cancel_server_tick();
             return Err(error);
         }
@@ -1742,9 +1744,11 @@ impl Game<'_> {
         }
         if self.autosaving {
             // `MinecraftServer.tickServer` runs `autoSave` without letting what it throws end the server: a save
-            // that fails is logged and tried again shortly, so a world never goes unsaved for good.
-            match span("autosave", || self.save_game_with(false)) {
-                Ok(()) => {
+            // that fails is logged and tried again shortly, so a world never goes unsaved for good. A latched
+            // storage failure skips the save entirely (the failure is already reported where it latched); the
+            // next autosave still runs at the usual interval.
+            match span("autosave", || self.save_game_if_storage_healthy(false)) {
+                Ok(_) => {
                     self.ticks_until_autosave = self.next_autosave_interval();
                     self.autosave_failures = 0;
                 }
@@ -1945,6 +1949,9 @@ impl Game<'_> {
     /// the tick (`SaveDir::flush`). The level leaves memory on a later tick, once
     /// `SaveDir::writes_finished` says the writer has done everything that save queued.
     pub(super) fn close_idle_levels(&mut self) -> Result<()> {
+        if self.save.storage_failure().is_some() {
+            return Ok(());
+        }
         let mut occupied = self.levels_to_tick();
         // A level a viewed area names, ticked or not, or one a client still holds chunks of.
         occupied.extend(Dim::all().into_iter().filter(|d| self.needs_view_pass(*d)));
@@ -2020,7 +2027,9 @@ impl Game<'_> {
                 if let Some(p) = self.levels.parked.get_mut(&dim) {
                     p.not_closing();
                 }
-                log::warn!("Horizon: closing {} was not saved: {why}", dim.id());
+                if !why.is::<horizon_client::save::StorageFailed>() {
+                    log::warn!("Horizon: closing {} was not saved: {why}", dim.id());
+                }
                 return Err(why);
             }
         }
@@ -2208,7 +2217,12 @@ impl Game<'_> {
             // (a ticket from another level's save hook, a viewed area), so the drop stays with
             // `close_idle_levels`, which checks. It re-saves and re-closes at its next pass.
             self.enter_level(dim)?;
-            self.save_level(wait)?;
+            if let Err(error) = self.save_level(wait) {
+                if error.is::<horizon_client::save::StorageFailed>() {
+                    self.enter_level(back)?;
+                }
+                return Err(error);
+            }
         }
         self.enter_level(back)
     }

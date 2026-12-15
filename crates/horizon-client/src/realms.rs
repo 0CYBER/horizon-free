@@ -4569,6 +4569,10 @@ impl Screen {
             };
             let world_dir = saves.join(&world.folder);
             spawn(move || {
+                let archive = upload::pack_world(&world_dir, &progress)?;
+                if progress.is_cancelled() {
+                    return Err(upload::UploadError::Cancelled);
+                }
                 // `RealmsUploadScreen.init`'s tasks: `RealmCreationTask` (initializeRealm) runs
                 // first, then the slot switch, then the upload itself.
                 if let Some((name, description)) = creation.as_ref() {
@@ -4576,13 +4580,16 @@ impl Screen {
                         .initialize_realm(server.id, name, description)
                         .map_err(|e| upload::UploadError::Failed(e.text()))?;
                 }
+                if progress.is_cancelled() {
+                    return Err(upload::UploadError::Cancelled);
+                }
                 // `RealmsUploadScreen.init`: `SwitchSlotTask` first, when the slot isn't active.
                 if slot != active {
                     client
                         .switch_slot(server.id, slot)
                         .map_err(|e| upload::UploadError::Failed(e.text()))?;
                 }
-                upload::upload_world(&client, server.id, &realm_slot, &world_dir, &progress)
+                upload::upload_archive(&client, server.id, &realm_slot, archive, &progress)
             })
         });
         self.subscreen = SubScreen::Uploading {

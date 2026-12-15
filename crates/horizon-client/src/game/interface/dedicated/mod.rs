@@ -450,6 +450,11 @@ fn force_upgrade_existing_world(
     upgrade: ForceUpgrade,
     _lock: horizon_client::save::SessionLock,
 ) -> Result<()> {
+    // A native world is refused before anything reads or writes it further: its
+    // `level.dat` is a guard, not level data to upgrade. The caller holds the
+    // session lock (and, for an Anvil world, has already recovered or refused
+    // unreadable level data) before this runs.
+    horizon_world::world_storage::require_anvil(world_dir, "force a world upgrade")?;
     if horizon_client::save::incompatible_version(world_dir).is_some() {
         return Ok(());
     }
@@ -2000,13 +2005,27 @@ impl Game<'_> {
                 horizon_client::save::SessionLock::acquire(&world_dir).map(|lock| (upgrade, lock))
             })
             .transpose()?;
-        let new_world = backup_recovery::prepare_dedicated_level_data(
-            self,
-            &world_dir,
-            &level_name,
-            |g| g.write_world_gen(&world_dir, &props, bonus_chest),
-            |g| g.check_missing_mods(&world_dir, allow_missing_mods),
-        )?;
+        // A native world has no `level.dat_old` recovery to run: its guard and
+        // stores are validated read-only first, and only a genuinely new world
+        // gets fresh generator settings written.
+        let new_world = if horizon_client::save::is_native_world(&world_dir) {
+            let new_world = horizon_client::save::dedicated_world_needs_creation(&world_dir)?;
+            if new_world {
+                self.write_world_gen(&world_dir, &props, bonus_chest)?;
+            } else {
+                // Before anything writes the world: a refusal leaves it as it was saved.
+                self.check_missing_mods(&world_dir, allow_missing_mods)?;
+            }
+            new_world
+        } else {
+            backup_recovery::prepare_dedicated_level_data(
+                self,
+                &world_dir,
+                &level_name,
+                |g| g.write_world_gen(&world_dir, &props, bonus_chest),
+                |g| g.check_missing_mods(&world_dir, allow_missing_mods),
+            )?
+        };
         if let Some((upgrade, lock)) = upgrade.filter(|_| !new_world) {
             force_upgrade_existing_world(&world_dir, upgrade, lock)?;
         }
@@ -2461,8 +2480,9 @@ impl Game<'_> {
             ),
         );
         // DedicatedServer.initServer ends with saveEverything(false, true, true).
-        self.save_game()?;
-        self.log_saved_levels();
+        if self.save_game_if_storage_healthy(true)? {
+            self.log_saved_levels();
+        }
         if let Some(host) = self.lan.as_mut() {
             host.hub.entity_range_percent = props.entity_broadcast_range_percentage;
         }
@@ -2598,7 +2618,7 @@ impl Game<'_> {
                         state.pause_when_empty_seconds
                     ),
                 );
-                self.save_game()?;
+                self.save_game_if_storage_healthy(true)?;
             }
             if !paused && !auto_save(&state) {
                 // `MinecraftServer.autoSave` keeps its schedule while every level's
@@ -3652,6 +3672,7 @@ impl Game<'_> {
         self.lan_recorder_stop();
         std::thread::sleep(Duration::from_millis(100));
         log("INFO", "Saving worlds");
+        let save = self.save.clone();
         // Held past the hub, which the save drops before the regions' last writes: the ledger is
         // marked clean only after those, when the stop isn't a crash's. Every other end (a panic,
         // a failed save) leaves it as after a crash, so the next start checks the world again.
@@ -3660,7 +3681,7 @@ impl Game<'_> {
             .as_ref()
             .and_then(|host| host.hub.provenance_sink());
         let result = self.finish_server_save(crashed);
-        if result.is_ok() {
+        if result.is_ok() && save.storage_failure().is_none() {
             self.log_saved_levels();
             if !crashed && let Some(sink) = provenance {
                 // A player whose latest file didn't land (in an autosave, at logout or now) has
@@ -5387,6 +5408,27 @@ mod force_upgrade_tests {
         assert_eq!(
             lines.first().map(String::as_str),
             Some("Forcing world upgrade!")
+        );
+    }
+
+    #[test]
+    fn force_upgrade_refuses_native_world() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-force-upgrade-native-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        horizon_client::save::Level::default()
+            .write_new_native(&dir)
+            .unwrap();
+        let upgrade = ForceUpgrade::requested(true, false, false).unwrap();
+        let lock = horizon_client::save::SessionLock::acquire(&dir).unwrap();
+        let error = force_upgrade_existing_world(&dir, upgrade, lock)
+            .expect_err("native world should refuse --forceUpgrade");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            error.to_string().contains("native Horizon chunk storage"),
+            "{error}"
         );
     }
 }

@@ -347,6 +347,7 @@ impl Region {
         committed: u64,
         abandoned: &std::collections::BTreeSet<u64>,
         recovering: bool,
+        recover_whole_regions: bool,
     ) -> io::Result<Self> {
         let file_len = file.len()?;
         let mut header = vec![0u8; HEADER_BYTES as usize];
@@ -555,6 +556,14 @@ impl Region {
                 used,
             )?;
             return Ok(region.with(info));
+        }
+        // A torn replacement may also have removed a companion record. A deletion
+        // has no payload to verify, so keeping it could split the old pair.
+        if recover_whole_regions {
+            let Some(previous) = p_tables else {
+                return refuse("torn record has no previous region index");
+            };
+            tables = previous;
         }
         info.needs_repair = true;
         let region = Self::build(

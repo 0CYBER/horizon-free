@@ -293,7 +293,7 @@ impl Game<'_> {
         }
         self.lan_close(false);
         self.free_player_beds()?;
-        self.save_game()?;
+        self.save_game_if_storage_healthy(true)?;
         self.saved_for_exit = true;
         Ok(())
     }

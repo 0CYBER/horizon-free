@@ -76,7 +76,7 @@ pub enum UploadError {
     Failed(String),
 }
 
-/// `RealmsWorldUpload.packAndUpload`'s worker: ask where to post, pack, post, save the slot.
+/// `RealmsWorldUpload.packAndUpload`'s worker: pack a closed world, post it, then save the slot.
 pub fn upload_world(
     client: &RealmsClient,
     realm_id: i64,
@@ -84,8 +84,18 @@ pub fn upload_world(
     world_dir: &Path,
     progress: &UploadProgress,
 ) -> Result<(), UploadError> {
-    let info = request_upload_info(client, realm_id, progress)?;
     let archive = pack_world(world_dir, progress)?;
+    upload_archive(client, realm_id, slot, archive, progress)
+}
+
+pub(super) fn upload_archive(
+    client: &RealmsClient,
+    realm_id: i64,
+    slot: &RealmSlot,
+    archive: Archive,
+    progress: &UploadProgress,
+) -> Result<(), UploadError> {
+    let info = request_upload_info(client, realm_id, progress)?;
     progress.set_total(archive.bytes());
     client
         .upload_world(
@@ -160,7 +170,18 @@ impl Drop for Archive {
 }
 
 /// `RealmsUploadWorldPacker.pack`: the folder as a gzip'd tar, `world/` at its root.
+/// A world open in the game or undergoing conversion cannot be packed.
 pub fn pack_world(world: &Path, progress: &UploadProgress) -> Result<Archive, UploadError> {
+    if !world.is_dir() {
+        return Err(UploadError::Failed(format!(
+            "World folder {} does not exist",
+            world.display()
+        )));
+    }
+    let _session = crate::save::SessionLock::acquire(world)
+        .map_err(|error| UploadError::Failed(error.to_string()))?;
+    crate::save::require_anvil_upload(world)
+        .map_err(|error| UploadError::Failed(error.to_string()))?;
     let path = temp_archive_path();
     match write_archive(world, &path, progress) {
         Ok(len) => {
@@ -215,7 +236,14 @@ fn add_tree(
     if progress.is_cancelled() {
         return Err(UploadError::Cancelled);
     }
-    let metadata = std::fs::metadata(path).map_err(|e| UploadError::Failed(e.to_string()))?;
+    let metadata =
+        std::fs::symlink_metadata(path).map_err(|e| UploadError::Failed(e.to_string()))?;
+    if metadata.file_type().is_symlink() {
+        return Err(UploadError::Failed(format!(
+            "Cannot upload to Realms: {} contains a symbolic link",
+            path.display()
+        )));
+    }
     let modified = metadata
         .modified()
         .ok()
@@ -237,6 +265,9 @@ fn add_tree(
             let Some(file_name) = child.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
+            if name == "world" && file_name == "session.lock" {
+                continue;
+            }
             add_tree(tar, &child, &format!("{name}/{file_name}"), progress)?;
         }
     } else {
@@ -500,4 +531,64 @@ mod tests {
         write_octal(&mut field, 600);
         assert_eq!(&field[..11], b"00000001130");
     }
+}
+#[test]
+fn native_world_is_refused_before_realms_packing() {
+    let world = tempfile::tempdir().unwrap();
+    crate::save::Level::default()
+        .write_new_native(world.path())
+        .unwrap();
+    let progress = UploadProgress::default();
+    assert!(
+        matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message)) if message.contains("native Horizon chunk storage"))
+    );
+    assert!(!progress.started());
+}
+
+#[test]
+fn realms_packing_refuses_active_stores_journals_and_open_worlds() {
+    let world = tempfile::tempdir().unwrap();
+    let dimension = crate::save::dimension_dir(world.path(), "minecraft:overworld");
+    let store = dimension.join("chunks.horizon");
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::write(store.join("commit.sec"), b"store").unwrap();
+    let progress = UploadProgress::default();
+    assert!(
+        matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message))
+        if message.contains("native Horizon chunk storage"))
+    );
+    let backup = dimension.join("chunks.horizon.backup");
+    std::fs::create_dir(&backup).unwrap();
+    std::fs::rename(store, backup.join("chunks.horizon")).unwrap();
+    let journal = dimension.join(".chunk-convert-to-anvil");
+    std::fs::create_dir(&journal).unwrap();
+    assert!(
+        matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message))
+        if message.contains("pending conversion"))
+    );
+    std::fs::remove_dir(journal).unwrap();
+    let session = crate::save::SessionLock::acquire(world.path()).unwrap();
+    assert!(
+        matches!(pack_world(world.path(), &progress), Err(UploadError::Failed(message))
+        if message.contains("already open"))
+    );
+    drop(session);
+    assert!(pack_world(world.path(), &progress).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn realms_packing_refuses_symlinked_dimension() {
+    let outer = tempfile::tempdir().unwrap();
+    let linked = outer.path().join("linked-native");
+    std::fs::create_dir_all(linked.join("chunks.horizon")).unwrap();
+    let world = outer.path().join("world");
+    let dimensions = world.join("dimensions/pack");
+    std::fs::create_dir_all(&dimensions).unwrap();
+    std::os::unix::fs::symlink(&linked, dimensions.join("realm")).unwrap();
+    let progress = UploadProgress::default();
+    assert!(
+        matches!(pack_world(&world, &progress), Err(UploadError::Failed(message))
+        if message.contains("symbolic link"))
+    );
 }

@@ -160,6 +160,8 @@ fn far_floating_cells_per_level() {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name}"));
     let root = PathBuf::from(var("HORIZON_TEST_RESOURCES"));
     let world = PathBuf::from(var("HORIZON_FAR_SAVE"));
+    horizon_world::world_storage::require_anvil(&world, "run the far census")
+        .unwrap_or_else(|error| panic!("{error}"));
     let seed: i64 = var("HORIZON_FAR_SEED").parse().unwrap();
     let at: Vec<i32> = var("HORIZON_FAR_AT")
         .split(',')

@@ -1,4 +1,6 @@
 {
+  "horizon.storage.failed": "Native chunk storage failed",
+  "horizon.storage.reopen": "Reopen the world to resume saving. Player files still save on individual disconnects, but not on autosave or shutdown.",
   "horizon.no_resources.title": "No prepared game files",
   "horizon.no_resources.prepare": "Prepare them with horizon-prepare --prepare, or pass --resources <folder>.",
   "horizon.no_resources.looked_in": "No prepared game files in %s",

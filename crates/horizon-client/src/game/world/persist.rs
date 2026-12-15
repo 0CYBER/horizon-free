@@ -2542,7 +2542,9 @@ impl Game<'_> {
         } else {
             self.save.save_entities_later(chunks)
         };
-        if let Err(e) = &saved {
+        if let Err(e) = &saved
+            && !e.is::<horizon_client::save::StorageFailed>()
+        {
             log::warn!("Horizon: failed to save entities: {e}");
         }
         if let Some(census) = census {

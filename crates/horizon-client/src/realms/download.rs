@@ -428,8 +428,7 @@ fn extract_into(
 /// `LevelStorageAccess.renameAndDropPlayer`: the folder's name as the world's, and no
 /// singleplayer owner. A failure only logs, as vanilla's does.
 fn rename_and_drop_player(world: &Path, name: &str) {
-    let path = world.join("level.dat");
-    let Some(mut root) = crate::save::read_dat(&path) else {
+    let Some(mut root) = crate::save::read_current_level_dat(world) else {
         log::warn!("Realms: could not read the downloaded world's level.dat");
         return;
     };
@@ -439,7 +438,7 @@ fn rename_and_drop_player(world: &Path, name: &str) {
     };
     data.insert("LevelName".into(), Tag::String(name.trim().into()));
     data.remove(&"singleplayer_uuid".into());
-    if let Err(e) = crate::save::write_dat(&path, root) {
+    if let Err(e) = crate::save::write_level_dat(world, root) {
         log::warn!("Realms: could not name the downloaded world: {e}");
     }
 }

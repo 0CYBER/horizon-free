@@ -287,6 +287,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
     let mut watch: Option<Watch> = None;
     let (mut program, mut resources) = (program, resources);
     loop {
+        let backup_gate = shared.backing_up.lock().unwrap();
         // Read again before every start: edits to server.toml apply on the next restart, and so does a
         // switch to another release.
         let mut config = Config::load(dir)?;
@@ -318,6 +319,7 @@ pub fn run(dir: &Path) -> Result<(), String> {
             ),
         );
         shared.set_phase(Phase::Starting);
+        drop(backup_gate);
         if force_stop.load(Ordering::SeqCst) {
             handle_force_stop(&shared);
             return Ok(());

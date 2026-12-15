@@ -57,6 +57,9 @@ impl Game<'_> {
         let owner = owner
             .filter(|_| permitted)
             .ok_or(LevelResetError::NotPermitted)?;
+        if horizon_client::save::is_native_world(&self.world_root) {
+            return Err(LevelResetError::Unavailable);
+        }
         if VANILLA.iter().any(|dim| self.level_has_players(*dim)) {
             return Err(LevelResetError::PlayersInside);
         }
@@ -212,6 +215,7 @@ fn terrain_targets(root: &Path, id: &str) -> std::io::Result<Vec<Target>> {
 /// The refusals that can be known before anything changes: a link on the way to any path the reset would remove, in
 /// any of the three levels. A reset that passes this can still fail on the disk, but never on a link.
 fn check_terrain(root: &Path) -> std::io::Result<()> {
+    horizon_world::world_storage::require_anvil(root, "reset vanilla terrain")?;
     for dim in VANILLA {
         for target in terrain_targets(root, dim.id())? {
             let checked = super::runtime_levels::ensure_no_links(

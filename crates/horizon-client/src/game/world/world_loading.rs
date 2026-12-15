@@ -153,6 +153,12 @@ impl WorldRequest {
                 horizon_client::save::DatIssue::Missing => "level.dat is missing".to_owned(),
                 horizon_client::save::DatIssue::Unreadable(why) => why,
             };
+            if horizon_client::save::is_native_world(&save_root) {
+                return Err(format!(
+                    "Failed to load native world \"{folder}\": {why}. Restore a whole-world backup."
+                )
+                .into());
+            }
             return Err(format!(
                 "Failed to load world \"{folder}\": its level data does not read ({why}). \
                  Open it from the world list to try restoring level.dat_old."
@@ -161,7 +167,9 @@ impl WorldRequest {
         }
         // LevelSummary.isCompatible, which the dedicated server's `Main` checks before it fixes
         // a world: a world from another series is refused, never upgraded in place.
-        if let Some(version) = horizon_client::save::incompatible_version(&save_root) {
+        if let Some(version) = horizon_client::save::incompatible_version(&save_root)
+            && !horizon_client::save::native_creation_needs_metadata(&save_root)?
+        {
             let version = if version.is_empty() {
                 "unknown".to_owned()
             } else {
@@ -176,6 +184,7 @@ impl WorldRequest {
         upgrade_world(&save_root, options, upgrade)?;
         horizon_client::save::migrate_legacy(&save_root)?;
         let session_lock = horizon_client::save::SessionLock::acquire(&save_root)?;
+        horizon_client::save::dedicated_world_needs_creation(&save_root)?;
         // A world Paper saved keeps the seed, rules, weather and clocks under the Overworld only.
         horizon_world::datafix::files::adopt_dimension_saved_data(&save_root)
             .map_err(|e| format!("reading {}'s saved data: {e}", save_root.display()))?;
@@ -292,11 +301,22 @@ impl WorldRequest {
             pack,
             options,
         );
+        // Choose storage before the first metadata write: native worlds reserve
+        // level.dat for their guard. Generation below reads the selected data
+        // packs and features from the world's real metadata in either format.
+        horizon_client::save::prepare_world_storage(
+            &save_root,
+            &mut level,
+            created,
+            std::env::var("HORIZON_NATIVE_CHUNKS").is_ok_and(|value| value == "1"),
+        )?;
         // Persist new metadata on the worker too, before publishing the world, and before
         // the generation below reads the world's data pack selection and features from it:
         // a new world's `DataPacks` (Create World's `DataPackConfig`, which `WorldLoader`
-        // loads the new world's registries with) are only in `level` until then.
-        if !save_root.join("level.dat").exists() {
+        // loads the new world's registries with) are only in `level` until then. A native
+        // world's `level.dat` is the guard `prepare_world_storage` just wrote, so the
+        // absence that means "write it" is the real metadata file's.
+        if !horizon_client::save::level_dat_path(&save_root).exists() {
             level.write(&save_root)?;
         }
         // Bone meal's and saplings' features, over the world's data packs like its generator:
@@ -1218,10 +1238,7 @@ pub(super) fn make_streaming(
     Option<Arc<VanillaTerrain>>,
     horizon_core::identifier::Identifier,
 )> {
-    let mut save = SaveDir::new(
-        horizon_client::save::dimension_dir(world_root, dim.id()),
-        shape,
-    );
+    let mut save = SaveDir::for_world(world_root, dim.id(), shape)?;
     save.enable_trusted_fluid_load();
     if let Some(tables) = same_world.and_then(|open| open.tables.get()) {
         let _ = save.tables.set(Arc::clone(tables));

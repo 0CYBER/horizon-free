@@ -443,9 +443,10 @@ fn tree_has_level_shape(folder: &Path) -> bool {
 /// save writes (`region`, `entities`, `poi`, `data`), one of the first three holding a folder, as
 /// the level `mymod:a/region` does under `mymod:a`, or a folder of `data` with a level's shape
 /// somewhere below (`mymod:a/data/ab`). Plain files are not levels, and what else `data` holds
-/// (mods keep their own files there) is not in the way. What cannot be read counts as a level:
-/// the delete is refused rather than remove what it could not look at.
-fn folder_holds_levels(folder: &Path) -> bool {
+/// (mods keep their own files there) is not in the way, nor is a native world level's own
+/// `chunks.horizon` store. What cannot be read counts as a level: the delete is refused rather
+/// than remove what it could not look at.
+fn folder_holds_levels(folder: &Path, native_world: bool) -> bool {
     let entries = match listing(folder) {
         Ok(entries) => entries,
         Err(unreadable) => return unreadable,
@@ -473,6 +474,11 @@ fn folder_holds_levels(folder: &Path) -> bool {
                     }),
                     Err(unreadable) => !unreadable,
                 },
+                // A native level's own store, not a level below named `…/chunks.horizon`.
+                Some(horizon_client::save::NATIVE_STORE) => {
+                    horizon_client::save::is_own_native_store(&entry.path(), native_world)
+                        .unwrap_or(false)
+                }
                 _ => false,
             };
         if !own {
@@ -734,7 +740,10 @@ impl Game<'_> {
         let below = format!("{id}/");
         self.levels.runtime.any_below(id)
             || Dim::all().iter().any(|dim| dim.id().starts_with(&below))
-            || folder_holds_levels(&horizon_client::save::dimension_dir(&self.world_root, id))
+            || folder_holds_levels(
+                &horizon_client::save::dimension_dir(&self.world_root, id),
+                horizon_client::save::is_native_world(&self.world_root),
+            )
     }
 
     /// Whether the structure references file of `id` is also the file of a level that exists. A

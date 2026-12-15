@@ -566,7 +566,7 @@ impl Game<'_> {
         if include_world
             && !world_root
                 .as_ref()
-                .is_some_and(|root| root.join("level.dat").is_file())
+                .is_some_and(|root| horizon_client::save::level_dat_path(root).is_file())
         {
             return Err(format!(
                 "the world's save folder {} is not on disk yet",

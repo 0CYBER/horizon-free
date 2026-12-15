@@ -34,7 +34,7 @@ pub mod world {
     /// Structure placement on a mod's own terrain: register a provider whose
     /// terrain answers the biome and height questions structure starts ask.
     pub use horizon_world::worldgen::structure_terrain;
-    pub use horizon_world::{compression, region};
+    pub use horizon_world::{compression, region, session_lock, world_storage};
 }
 
 /// What a server list and a profile head need of the network protocol.

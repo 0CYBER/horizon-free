@@ -1,22 +1,33 @@
 use super::*;
 use horizon_assets::resource_source::ResourceRoot;
-use horizon_chunk_store::sim::{Crash, FaultPlan, Op, Rng, SimVfs};
+use horizon_chunk_store::{
+    sector::format::HEADER_BYTES,
+    sim::{Crash, FaultPlan, Op, Rng, SimVfs},
+    vfs::{RealVfs, SyncMode, read_exact_at},
+};
 use horizon_client_lib::{
+    assets::{Assets, Properties},
     biome::Biomes,
     block_entities::BlockEntities,
     chunk::{Chunk, SavedProto, set_block_states},
     containers::BlockEntity,
     items::ItemStack,
-    save::{self, SaveDir},
+    save::{self, Persistent, SaveDir},
+    streaming::{ChunkGenerator, Proto},
 };
 use horizon_core::{
     nbt::{Limits, Tag, write_named},
+    position::ChunkPos,
     provenance::StackId,
 };
-use horizon_world::registry::BlockRegistry;
+use horizon_world::{
+    DATA_VERSION,
+    registry::{BlockRegistry, BlockStateId},
+    worldgen::generator::SavedStructureStarts,
+};
 use std::{
     fs,
-    sync::mpsc,
+    sync::{atomic::Ordering, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -33,9 +44,9 @@ fn root() -> &'static Path {
     Path::new("world/chunks.horizon")
 }
 
-fn context() -> BackendContext<'static> {
+fn fixture_tables() -> &'static (BlockRegistry, Arc<Biomes>) {
     static TABLES: OnceLock<(BlockRegistry, Arc<Biomes>)> = OnceLock::new();
-    let (registry, biomes) = TABLES.get_or_init(|| {
+    TABLES.get_or_init(|| {
         let facts = br#"{"states":[
             ["minecraft:air",true,false,"",{"id":"minecraft:air"}],
             ["minecraft:stone",false,false,"",{"id":"minecraft:stone"}],
@@ -52,7 +63,11 @@ fn context() -> BackendContext<'static> {
             registry,
             Arc::new(Biomes::load_for_server(&resources).unwrap()),
         )
-    });
+    })
+}
+
+fn context() -> BackendContext<'static> {
+    let (registry, biomes) = fixture_tables();
     BackendContext {
         registry,
         biomes,
@@ -83,7 +98,7 @@ fn change(chunk: &mut Chunk, time: i64) {
 }
 
 fn open(vfs: Arc<dyn Vfs>) -> NativeBackend {
-    NativeBackend::open(vfs, root(), SHAPE).unwrap()
+    NativeBackend::open(vfs, root(), SHAPE, Arc::default()).unwrap()
 }
 
 fn write_chunk(backend: &dyn Backend, chunk: &Chunk) -> Result<()> {
@@ -167,58 +182,100 @@ fn read_tag_at(backend: &dyn Backend, (x, z): Position) -> Option<Vec<u8>> {
 }
 
 #[test]
-fn factory_selects_native_only_for_empty_or_existing_native_dimensions() {
+fn factory_refuses_unguarded_or_mixed_native_worlds() {
     let directory = tempfile::tempdir().unwrap();
-    let anvil = factory(NewWorlds::Anvil);
-    let native = factory(NewWorlds::Native);
-    let dimension = directory.path().join("new");
-    assert!(anvil(&dimension, SHAPE).unwrap().is_none());
-    assert!(!dimension.exists());
-    assert!(native(&dimension, SHAPE).unwrap().is_some());
-    assert!(anvil(&dimension, SHAPE).unwrap().is_some());
+    let world = directory.path();
+    let factory = factory();
+    let orphan = world.join("orphan");
+    fs::create_dir_all(orphan.join(STORE_DIR)).unwrap();
+    fs::write(orphan.join(STORE_DIR).join("commit.sec"), b"store").unwrap();
+    assert!(factory(world, &orphan, SHAPE).is_err());
+    save::Level::default().write_new_native(world).unwrap();
     for folder in ["region", "entities", "poi"] {
-        let dimension = directory.path().join(folder);
+        let dimension = world.join(folder);
         let records = dimension.join(folder);
         fs::create_dir_all(&records).unwrap();
         fs::write(records.join("r.0.0.mca"), []).unwrap();
-        assert!(native(&dimension, SHAPE).unwrap().is_none());
+        assert!(factory(world, &dimension, SHAPE).is_err());
         assert!(!dimension.join(STORE_DIR).exists());
         fs::create_dir(dimension.join(STORE_DIR)).unwrap();
-        assert!(native(&dimension, SHAPE).is_err());
-        assert!(anvil(&dimension, SHAPE).is_err());
+        assert!(factory(world, &dimension, SHAPE).is_err());
     }
-    let dimension = directory.path().join("invalid");
+    let dimension = world.join("invalid");
     fs::create_dir(&dimension).unwrap();
     fs::write(dimension.join(STORE_DIR), []).unwrap();
-    assert!(anvil(&dimension, SHAPE).is_err());
+    assert!(factory(world, &dimension, SHAPE).is_err());
+    fs::rename(world.join("level.dat"), world.join("missing-guard")).unwrap();
+    let dimension = world.join("unguarded");
+    assert!(factory(world, &dimension, SHAPE).is_err());
+    assert!(!dimension.exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn native_factory_rejects_symlinked_dimension_components() {
+    use std::os::unix::fs::symlink;
+
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path().join("world");
+    let other_world = directory.path().join("other");
+    let local = world.join("local");
+    save::Level::default().write_new_native(&world).unwrap();
+    fs::create_dir(&other_world).unwrap();
+    fs::create_dir(&local).unwrap();
+    symlink(&other_world, world.join("linked_parent")).unwrap();
+    symlink(&local, world.join("linked_leaf")).unwrap();
+    let factory = factory();
+    assert!(factory(&world, &world.join("linked_parent/new"), SHAPE).is_err());
+    assert!(factory(&world, &world.join("linked_leaf"), SHAPE).is_err());
+    assert!(!other_world.join("new").exists());
+    assert!(!local.join(STORE_DIR).exists());
 }
 
 #[test]
 fn canonical_paths_share_one_backend_and_reopen_after_drop() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("dimension");
-    let native = factory(NewWorlds::Native);
-    let existing = factory(NewWorlds::Anvil);
-    let first = native(&root, SHAPE).unwrap().unwrap();
-    let second = existing(&root.join("../dimension"), SHAPE)
+    let world = directory.path();
+    let root = world.join("dimension");
+    save::Level::default().write_new_native(world).unwrap();
+    let native = factory();
+    let existing = factory();
+    let first = native(world, &root, SHAPE).unwrap().unwrap();
+    let second = existing(world, &root.join("../dimension"), SHAPE)
         .unwrap()
         .unwrap();
     assert!(Arc::ptr_eq(&first, &second));
-    assert!(existing(&root, LevelShape::NETHER).is_err());
+    assert!(existing(world, &root, LevelShape::NETHER).is_err());
     let weak = Arc::downgrade(&first);
     drop(first);
     drop(second);
     assert!(weak.upgrade().is_none());
-    assert!(existing(&root, SHAPE).unwrap().is_some());
+    assert!(existing(world, &root, SHAPE).unwrap().is_some());
+}
+
+#[test]
+fn factory_matches_case_aliases_only_when_the_filesystem_does() {
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    save::Level::default().write_new_native(world).unwrap();
+    let native = factory();
+    let first = native(world, &world.join("Dimension"), SHAPE)
+        .unwrap()
+        .unwrap();
+    let alias = world.join("dimension");
+    let same_directory = alias.exists();
+    let second = native(world, &alias, SHAPE).unwrap().unwrap();
+    assert_eq!(Arc::ptr_eq(&first, &second), same_directory);
 }
 
 #[test]
 fn second_open_refuses_a_failed_backend() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("dimension");
-    let native = factory(NewWorlds::Native);
-    let existing = factory(NewWorlds::Anvil);
-    let first = native(&root, SHAPE).unwrap().unwrap();
+    let world = directory.path();
+    let root = world.join("dimension");
+    save::Level::default().write_new_native(world).unwrap();
+    let factory = factory();
+    let first = factory(world, &root, SHAPE).unwrap().unwrap();
     let obstruction = root.join(STORE_DIR).join("r.0.0.sr");
     fs::create_dir(&obstruction).unwrap();
     let tag = NamedTag {
@@ -230,29 +287,36 @@ fn second_open_refuses_a_failed_backend() {
             .write("entities", &[((0, 0), BackendRecord::Tag(&tag))])
             .is_err()
     );
-    let error = existing(&root, SHAPE)
+    let error = factory(world, &root, SHAPE)
         .err()
         .expect("second handle should not reuse a failed backend");
-    assert!(error.to_string().contains("close all dimension handles"));
+    assert!(error.to_string().contains("write entities"), "{error}");
     drop(first);
     fs::remove_dir(&obstruction).unwrap();
-    let reopened = existing(&root, SHAPE).unwrap().unwrap();
+    let reopened = factory(world, &root, SHAPE).unwrap().unwrap();
     reopened
         .write("entities", &[((0, 0), BackendRecord::Tag(&tag))])
         .unwrap();
 }
 
 #[test]
-fn savedir_round_trip_and_simultaneous_open() {
-    assert!(install(NewWorlds::Native));
+fn native_world_savedir_round_trip_and_simultaneous_open() {
+    install_once();
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path().join("dimension");
+    let world = directory.path().join("native");
+    let dimension = "minecraft:overworld";
+    let root = save::dimension_dir(&world, dimension);
+    let mut level = save::Level {
+        name: "Before".into(),
+        ..Default::default()
+    };
+    let guard;
     let expected = Arc::new(chunk(TARGET, 1));
     let mut second = chunk(ANCHOR, 2);
     change(&mut second, 23);
     let second = Arc::new(second);
     let context = context();
-    let biomes = Arc::new(context.biomes.clone());
+    let biomes = fixture_tables().1.clone();
     let load = |directory: &SaveDir, expected: &Chunk| {
         let actual = directory
             .load(expected.x, expected.z, context.registry, &biomes)
@@ -260,8 +324,12 @@ fn savedir_round_trip_and_simultaneous_open() {
         assert_eq!(bytes(&export(&actual)), bytes(&export(expected)));
     };
     {
-        let first = SaveDir::new(root.clone(), SHAPE);
-        let other = SaveDir::new(root.join("."), SHAPE);
+        let _lock = save::SessionLock::acquire(&world).unwrap();
+        save::prepare_world_storage(&world, &mut level, true, true).unwrap();
+        assert!(!save::dedicated_world_needs_creation(&world).unwrap());
+        let first = SaveDir::for_world(&world, dimension, SHAPE).unwrap();
+        guard = fs::read(world.join("level.dat")).unwrap();
+        let other = SaveDir::for_world(&world, dimension, SHAPE).unwrap();
         first
             .save_later(&[Arc::clone(&expected)], context.registry, &biomes)
             .unwrap();
@@ -272,12 +340,87 @@ fn savedir_round_trip_and_simultaneous_open() {
             .unwrap();
         other.flush().unwrap();
         load(&first, &second);
+        level.name = "After".into();
+        level.write_without_player(&world).unwrap();
     }
     assert!(root.join(STORE_DIR).is_dir());
     assert!(!root.join("region").exists());
-    let reopened = SaveDir::new(root, SHAPE);
+    let _lock = save::SessionLock::acquire(&world).unwrap();
+    let mut level = save::Level::read(&world).unwrap();
+    assert_eq!(level.name, "After");
+    save::prepare_world_storage(&world, &mut level, false, false).unwrap();
+    let reopened = SaveDir::for_world(&world, dimension, SHAPE).unwrap();
     load(&reopened, &expected);
     load(&reopened, &second);
+    assert_eq!(fs::read(world.join("level.dat")).unwrap(), guard);
+    assert!(!world.join("level.dat_old").exists());
+    drop(reopened);
+    fs::rename(root.join(STORE_DIR), directory.path().join("missing-store")).unwrap();
+    assert!(save::dedicated_world_needs_creation(&world).is_err());
+}
+
+fn install_once() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| assert!(install()));
+}
+
+#[test]
+fn native_pack_selection_is_readable_before_the_first_dimension_opens() {
+    install_once();
+    let dir = tempfile::tempdir().unwrap();
+    let world = dir.path();
+    let packs = (
+        vec!["vanilla".into(), "file/on".into()],
+        vec!["file/off".into()],
+    );
+    let mut level = save::Level {
+        data_packs: Some(packs.clone()),
+        ..Default::default()
+    };
+    save::prepare_world_storage(world, &mut level, true, true).unwrap();
+    save::validate_native_guard(world).unwrap();
+    assert_eq!(save::data_pack_selection(world), Some(packs));
+}
+
+#[test]
+fn native_world_new_dimension_follows_marker_with_switch_off() {
+    install_once();
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    let mut level = save::Level::default();
+    save::prepare_world_storage(world, &mut level, true, true).unwrap();
+    save::prepare_world_storage(world, &mut level, false, false).unwrap();
+    let custom = SaveDir::for_world(world, "pack:nested/level", SHAPE).unwrap();
+    assert_eq!(custom.root, world.join("dimensions/pack/nested/level"));
+    assert!(custom.root.join(STORE_DIR).is_dir());
+}
+
+#[test]
+fn anvil_world_new_dimension_ignores_the_switch() {
+    install_once();
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    let mut level = save::Level::default();
+    save::prepare_world_storage(world, &mut level, true, false).unwrap();
+    assert!(!world.join("level.dat").exists());
+    level.write(world).unwrap();
+    save::prepare_world_storage(world, &mut level, false, true).unwrap();
+    let nether = SaveDir::for_world(world, "minecraft:the_nether", LevelShape::NETHER).unwrap();
+    assert!(!nether.root.join(STORE_DIR).exists());
+    assert!(!world.join(save::NATIVE_LEVEL).exists());
+}
+
+#[test]
+fn native_world_creation_refuses_an_existing_chunk_without_metadata() {
+    install_once();
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    let dimension = save::dimension_dir(world, "minecraft:the_nether");
+    fs::create_dir_all(dimension.join("entities")).unwrap();
+    fs::write(dimension.join("entities/r.0.0.mca"), []).unwrap();
+    let result = save::prepare_world_storage(world, &mut save::Level::default(), true, true);
+    assert!(result.is_err());
+    assert!(!world.join("level.dat").exists());
 }
 
 #[test]
@@ -330,7 +473,7 @@ fn replacements_remove_delta_and_route_native_deleted_and_proto_reads() {
     backend
         .write("region", &[(TARGET, BackendRecord::Delete)])
         .unwrap();
-    assert!(backend.store.contains_key(part(TARGET)).unwrap());
+    assert!(!backend.store.contains_key(part(TARGET)).unwrap());
     assert_eq!(read(&backend, TARGET), Export::Missing);
     assert_eq!(read_tag_at(&backend, TARGET), None);
 
@@ -339,7 +482,7 @@ fn replacements_remove_delta_and_route_native_deleted_and_proto_reads() {
     backend
         .write("region", &[(TARGET, BackendRecord::Tag(&tag))])
         .unwrap();
-    assert!(backend.store.contains_key(part(TARGET)).unwrap());
+    assert!(!backend.store.contains_key(part(TARGET)).unwrap());
     assert_eq!(read(&backend, TARGET), Export::Tag(bytes(&tag)));
     assert_eq!(read_tag_at(&backend, TARGET), Some(bytes(&tag)));
     backend
@@ -365,6 +508,18 @@ fn region_listing_uses_one_index_and_only_lists_base_records() {
     assert_eq!(backend.region_chunks(0, 0).unwrap(), [(0, 0)]);
     assert!(backend.region_chunks(7, 7).unwrap().is_empty());
     assert_eq!(probe.lists.load(Ordering::Relaxed), lists);
+}
+
+#[test]
+fn invalid_read_folder_does_not_disable_saving() {
+    let backend = open(Arc::new(SimVfs::new()));
+    assert!(backend.read_tag("entity", TARGET.0, TARGET.1).is_err());
+    let chunk = chunk(TARGET, 7);
+    write_chunk(&backend, &chunk).unwrap();
+    assert_eq!(
+        read(&backend, TARGET),
+        Export::Native(bytes(&export(&chunk)))
+    );
 }
 
 #[test]
@@ -418,6 +573,69 @@ fn unrelated_reads_and_listing_finish_during_sync_while_same_position_waits() {
 }
 
 #[test]
+fn rejects_region_tag_with_wrong_coordinates_before_publication() {
+    let backend = open(Arc::new(SimVfs::new()));
+    let wrong = proto(chunk((TARGET.0 + 1, TARGET.1), 2));
+    assert!(
+        backend
+            .write("region", &[(TARGET, BackendRecord::Tag(&wrong))])
+            .is_err()
+    );
+    assert!(
+        backend
+            .read_tag("region", TARGET.0, TARGET.1)
+            .unwrap()
+            .is_none()
+    );
+    assert!(backend.storage_failure().is_none());
+}
+
+#[test]
+fn mismatched_read_context_does_not_latch_world_health() {
+    let backend = open(Arc::new(SimVfs::new()));
+    let mut wrong = context();
+    wrong.shape = LevelShape::NETHER;
+    assert!(backend.load_chunk(TARGET.0, TARGET.1, &wrong).is_err());
+    assert!(backend.storage_failure().is_none());
+    let expected = chunk(TARGET, 5);
+    write_chunk(&backend, &expected).unwrap();
+    assert_eq!(
+        read(&backend, TARGET),
+        Export::Native(bytes(&export(&expected)))
+    );
+}
+
+#[test]
+fn anvil_dimension_with_child_dimension_named_like_native_store_opens() {
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    save::Level::default().write(world).unwrap();
+    let parent = save::dimension_dir(world, "test:a");
+    let child = save::dimension_dir(world, "test:a/chunks.horizon");
+    fs::create_dir_all(parent.join("region")).unwrap();
+    fs::create_dir_all(child.join("region")).unwrap();
+    let factory = factory();
+    assert!(factory(world, &parent, SHAPE).unwrap().is_none());
+    fs::write(child.join("commit.sec"), b"store").unwrap();
+    assert!(factory(world, &parent, SHAPE).is_err());
+}
+
+#[test]
+fn anvil_dimension_with_empty_child_dimension_named_like_native_store_opens() {
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    save::Level::default().write(world).unwrap();
+    let parent = save::dimension_dir(world, "test:a");
+    let child = save::dimension_dir(world, "test:a/chunks.horizon");
+    fs::create_dir_all(parent.join("region")).unwrap();
+    fs::create_dir_all(&child).unwrap();
+    let factory = factory();
+    assert!(factory(world, &parent, SHAPE).unwrap().is_none());
+    fs::write(child.join("r.0.0.sr"), b"store").unwrap();
+    assert!(factory(world, &parent, SHAPE).is_err());
+}
+
+#[test]
 fn write_and_sync_faults_latch_and_reopen_on_the_durable_base() {
     for op in [Op::Write, Op::Sync] {
         let vfs = Arc::new(SimVfs::new());
@@ -452,6 +670,560 @@ fn write_and_sync_faults_latch_and_reopen_on_the_durable_base() {
         drop(backend);
         assert_eq!(read(&open(vfs), TARGET), expected);
     }
+}
+
+#[derive(Default)]
+struct StartsProbe(OnceLock<Arc<SavedStructureStarts>>);
+
+impl ChunkGenerator for StartsProbe {
+    type Worker = ();
+
+    fn worker(&self) {}
+
+    fn set_saved_starts(&self, source: Arc<SavedStructureStarts>) {
+        self.0.set(source).ok().unwrap();
+    }
+
+    fn proto(&self, _: &mut (), x: i32, z: i32) -> Proto {
+        Box::new((x, z))
+    }
+
+    fn finish(&self, proto: Proto) -> Chunk {
+        let (x, z) = *proto.downcast::<Position>().unwrap();
+        Chunk::with_layout(x, z, SHAPE.column())
+    }
+}
+
+fn persistent(save: Arc<SaveDir>) -> Persistent<StartsProbe> {
+    let context = context();
+    Persistent {
+        inner: Arc::default(),
+        save,
+        registry: Arc::new(Assets {
+            registry: context.registry,
+            properties: Properties::for_tests(&[
+                (true, false, false, false),
+                (false, false, true, true),
+                (false, false, true, true),
+            ]),
+            material_states: [BlockStateId(0); 6],
+            blocks_fluid_flow: Default::default(),
+        }),
+        biomes: fixture_tables().1.clone(),
+    }
+}
+
+fn assert_read_failure_preserves_autosave_records(
+    trigger: impl FnOnce(&SaveDir, &StartsProbe),
+    operation: &str,
+) {
+    let vfs = Arc::new(SimVfs::new());
+    let backend = Arc::new(open(vfs.clone()));
+    let save = Arc::new(SaveDir::with_backend(
+        "world".into(),
+        SHAPE,
+        backend.clone(),
+    ));
+    let context = context();
+    let generator = persistent(save.clone());
+    let inner = generator.inner.clone();
+    let biomes = generator.biomes.clone();
+    generator.worker();
+    let mut target = pair_with_delta(&backend, TARGET, 1);
+    Arc::make_mut(target.saved.as_mut().unwrap()).root.insert(
+        "structures".into(),
+        Tag::compound([(
+            "starts",
+            Tag::compound([(
+                "minecraft:village",
+                Tag::compound([("references", Tag::Int(1))]),
+            )]),
+        )]),
+    );
+    write_chunk(backend.as_ref(), &target).unwrap();
+    let anchor = chunk(ANCHOR, 3);
+    write_chunk(backend.as_ref(), &anchor).unwrap();
+    let mob = Tag::compound([("id", Tag::String("minecraft:pig".into()))]);
+    save.save_entities(vec![(TARGET, vec![mob.clone()])])
+        .unwrap();
+    let poi = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([("DataVersion", Tag::Int(DATA_VERSION))]),
+    };
+    backend
+        .write("poi", &[(TARGET, BackendRecord::Tag(&poi))])
+        .unwrap();
+    let starts = inner.0.get().unwrap();
+    assert!(
+        starts(ChunkPos::new(TARGET.0, TARGET.1))
+            .unwrap()
+            .contains_key(&"minecraft:village".into())
+    );
+    assert_eq!(save.load_entities(TARGET.0, TARGET.1), [mob]);
+    assert!(save.load(30, 30, context.registry, &biomes).is_none());
+    assert!(
+        save.storage_failure().is_none(),
+        "a missing record must not latch"
+    );
+    let keys = [
+        Key::chunk(TARGET.0, TARGET.1),
+        part(TARGET),
+        Key::chunk(ANCHOR.0, ANCHOR.1),
+        Key::new(KIND_ENTITIES, TARGET.0, TARGET.1),
+        Key::new(KIND_POI, TARGET.0, TARGET.1),
+    ];
+    let records = |backend: &NativeBackend| keys.map(|key| backend.store.read(key).unwrap());
+    let originals = records(&backend);
+    assert!(originals.iter().all(Option::is_some));
+
+    let replacements = [Arc::new(chunk(TARGET, 8)), Arc::new(chunk(ANCHOR, 9))];
+    let queue_autosave = || {
+        (
+            save.save_later(&replacements, context.registry, &biomes),
+            save.save_entities_later(vec![(TARGET, Vec::new())]),
+        )
+    };
+    let writer = backend.writer.lock().unwrap();
+    save.save_later(&replacements[1..], context.registry, &biomes)
+        .unwrap();
+    vfs.set_faults(FaultPlan {
+        ops: Op::Read.bit(),
+        nth: 1,
+        repeat: 1,
+        ..FaultPlan::NONE
+    });
+    trigger(&save, &inner);
+    assert_eq!(vfs.faults_injected(), 1);
+    vfs.set_faults(FaultPlan::NONE);
+    drop(writer);
+    let flushed = save.flush();
+    assert!(
+        records(&backend) == originals,
+        "{operation} let autosave replace a record"
+    );
+    assert!(flushed.is_err());
+    let failure = save.storage_failure().unwrap();
+    assert!(failure.contains(operation), "{failure}");
+    for folder in ["region", "entities", "poi"] {
+        assert!(
+            backend
+                .write(folder, &[(TARGET, BackendRecord::Delete)])
+                .is_err()
+        );
+    }
+    assert_eq!(save.storage_failure(), Some(failure));
+
+    let (chunks, entities) = queue_autosave();
+    assert!(chunks.unwrap_err().is::<save::StorageFailed>());
+    assert!(entities.unwrap_err().is::<save::StorageFailed>());
+    drop(generator);
+    drop(inner);
+    drop(save);
+    drop(backend);
+    let reopened = open(vfs);
+    assert_eq!(records(&reopened), originals);
+    assert!(reopened.storage_failure().is_none());
+    write_chunk(&reopened, &replacements[0]).unwrap();
+}
+
+#[test]
+fn native_table_mismatch_stops_writes() {
+    let backend = open(Arc::new(SimVfs::new()));
+    write_chunk(&backend, &chunk(TARGET, 1)).unwrap();
+    let (registry, _) = BlockRegistry::from_facts_json_bytes(
+        br#"{
+        "states":[["minecraft:air",true,false,"",{"id":"minecraft:air"}]],
+        "defaults":{"minecraft:air":0}
+    }"#,
+    )
+    .unwrap();
+    let context = BackendContext {
+        registry: &registry,
+        ..context()
+    };
+    assert!(backend.load_chunk(TARGET.0, TARGET.1, &context).is_err());
+    assert!(
+        backend
+            .storage_failure()
+            .unwrap()
+            .contains("block state table mismatch")
+    );
+    assert!(
+        backend
+            .write("region", &[(TARGET, BackendRecord::Delete)])
+            .is_err()
+    );
+}
+
+#[test]
+fn failed_entity_read_cannot_delete_the_record_during_autosave_or_close() {
+    assert_read_failure_preserves_autosave_records(
+        |save, _| {
+            assert!(save.load_entities(TARGET.0, TARGET.1).is_empty());
+        },
+        "read entities",
+    );
+}
+
+#[test]
+fn clearing_per_chunk_read_errors_does_not_resume_native_saves_after_a_bad_entity_list() {
+    let backend = Arc::new(open(Arc::new(SimVfs::new())));
+    let save = SaveDir::with_backend("world".into(), SHAPE, backend.clone());
+    assert!(save.load_entities(TARGET.0, TARGET.1).is_empty());
+    assert!(save.storage_failure().is_none());
+    let tag = NamedTag {
+        name: "".into(),
+        tag: Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            ("Entities", Tag::Int(1)),
+        ]),
+    };
+    backend
+        .write("entities", &[(TARGET, BackendRecord::Tag(&tag))])
+        .unwrap();
+    let key = Key::new(KIND_ENTITIES, TARGET.0, TARGET.1);
+    let original = backend.store.read(key).unwrap().unwrap();
+    assert!(save.load_entities(TARGET.0, TARGET.1).is_empty());
+    assert!(
+        save.storage_failure()
+            .unwrap()
+            .contains("invalid saved entity list")
+    );
+    save.clear_failed_entity_reads();
+    assert!(save.save_entities(vec![(TARGET, Vec::new())]).is_err());
+    assert!(write_chunk(backend.as_ref(), &chunk(ANCHOR, 7)).is_err());
+    assert_eq!(backend.store.read(key).unwrap(), Some(original));
+}
+
+#[test]
+fn failed_structure_start_read_cannot_save_fallback_terrain_during_autosave_or_close() {
+    assert_read_failure_preserves_autosave_records(
+        |_, probe| {
+            assert!(probe.0.get().unwrap()(ChunkPos::new(TARGET.0, TARGET.1)).is_none());
+        },
+        "read region",
+    );
+}
+
+#[test]
+fn failed_chunk_read_cannot_save_regenerated_terrain_during_autosave_or_close() {
+    assert_read_failure_preserves_autosave_records(
+        |save, _| {
+            let ctx = context();
+            assert!(
+                save.load(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                    .is_none()
+            );
+        },
+        "load chunk",
+    );
+}
+
+#[test]
+fn a_rootless_published_region_latches_on_chunk_load_and_listing() {
+    let vfs = Arc::new(SimVfs::new());
+    let backend = open(vfs.clone());
+    pair_with_delta(&backend, TARGET, 1);
+    drop(backend);
+    let (rx, rz) = Key::chunk(TARGET.0, TARGET.1).region();
+    let file = vfs
+        .open(&root().join(format!("r.{rx}.{rz}.sr")), false)
+        .unwrap();
+    file.write_at(&vec![0; HEADER_BYTES as usize], 0).unwrap();
+    file.sync().unwrap();
+    let mut damaged = vec![0; file.len().unwrap() as usize];
+    read_exact_at(&*file, &mut damaged, 0).unwrap();
+
+    for list in [false, true] {
+        let backend = open(vfs.clone());
+        if list {
+            assert!(backend.region_chunks(rx, rz).is_err());
+        } else {
+            assert!(backend.load_chunk(TARGET.0, TARGET.1, &context()).is_err());
+        }
+        assert!(backend.storage_failure().unwrap().contains("no valid root"));
+        assert!(write_chunk(&backend, &chunk(TARGET, 7)).is_err());
+    }
+    let mut after = vec![0; file.len().unwrap() as usize];
+    read_exact_at(&*file, &mut after, 0).unwrap();
+    assert_eq!(after, damaged);
+}
+
+#[test]
+fn an_unknown_terrain_status_latches_on_full_and_proto_reads() {
+    for load_proto in [false, true] {
+        let backend = Arc::new(open(Arc::new(SimVfs::new())));
+        let save = SaveDir::with_backend("world".into(), SHAPE, backend.clone());
+        let mut tag = proto(chunk(TARGET, 1));
+        let ctx = context();
+        let write = |tag: &NamedTag| backend.write("region", &[(TARGET, BackendRecord::Tag(tag))]);
+        write(&tag).unwrap();
+        assert!(
+            save.load(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                .is_none()
+        );
+        assert!(
+            save.load_proto(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                .is_some()
+        );
+        assert!(save.storage_failure().is_none());
+
+        let Tag::Compound(root) = &mut tag.tag else {
+            unreachable!()
+        };
+        root.insert("Status".into(), Tag::String("minecraft:unknown".into()));
+        write(&tag).unwrap();
+        if load_proto {
+            assert!(
+                save.load_proto(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                    .is_none()
+            );
+        } else {
+            assert!(
+                save.load(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                    .is_none()
+            );
+        }
+        assert!(
+            save.storage_failure()
+                .unwrap()
+                .contains("unknown chunk status")
+        );
+        assert!(write_chunk(backend.as_ref(), &chunk(TARGET, 7)).is_err());
+    }
+}
+
+#[test]
+fn undecodable_native_full_and_proto_records_latch() {
+    let ctx = context();
+
+    // Status ":full" passes ChunkStatus::from_nbt but decode_with rejects it.
+    {
+        let backend = Arc::new(open(Arc::new(SimVfs::new())));
+        let save = SaveDir::with_backend("world".into(), SHAPE, backend.clone());
+        let mut tag = export(&chunk(TARGET, 1));
+        let Tag::Compound(root) = &mut tag.tag else {
+            unreachable!()
+        };
+        root.insert("Status".into(), Tag::String(":full".into()));
+        backend
+            .write("region", &[(TARGET, BackendRecord::Tag(&tag))])
+            .unwrap();
+        assert!(
+            save.load(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                .is_none()
+        );
+        assert!(
+            save.storage_failure()
+                .unwrap()
+                .contains("invalid native full chunk record")
+        );
+        assert!(write_chunk(backend.as_ref(), &chunk(TARGET, 7)).is_err());
+    }
+
+    // Missing top-level xPos/zPos (only under Level at current DataVersion) latches on both
+    // full and proto loads, while normal early-status records do not latch.
+    for load_proto in [false, true] {
+        let backend = Arc::new(open(Arc::new(SimVfs::new())));
+        let save = SaveDir::with_backend("world".into(), SHAPE, backend.clone());
+
+        let mut early = proto(chunk(ANCHOR, 1));
+        let Tag::Compound(early_root) = &mut early.tag else {
+            unreachable!()
+        };
+        early_root.insert("Status".into(), Tag::String("minecraft:biomes".into()));
+        backend
+            .write("region", &[(ANCHOR, BackendRecord::Tag(&early))])
+            .unwrap();
+        assert!(
+            save.load(ANCHOR.0, ANCHOR.1, ctx.registry, ctx.biomes)
+                .is_none()
+        );
+        assert!(
+            save.load_proto(ANCHOR.0, ANCHOR.1, ctx.registry, ctx.biomes)
+                .is_none()
+        );
+        assert!(save.storage_failure().is_none());
+
+        let mut tag = if load_proto {
+            proto(chunk(TARGET, 2))
+        } else {
+            export(&chunk(TARGET, 2))
+        };
+        let Tag::Compound(root) = &mut tag.tag else {
+            unreachable!()
+        };
+        let x = root.remove(&"xPos".into()).unwrap();
+        let z = root.remove(&"zPos".into()).unwrap();
+        root.insert("Level".into(), Tag::compound([("xPos", x), ("zPos", z)]));
+        backend
+            .write("region", &[(TARGET, BackendRecord::Tag(&tag))])
+            .unwrap();
+        if load_proto {
+            assert!(
+                save.load_proto(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                    .is_none()
+            );
+            assert!(
+                save.storage_failure()
+                    .unwrap()
+                    .contains("invalid native proto chunk record")
+            );
+        } else {
+            assert!(
+                save.load(TARGET.0, TARGET.1, ctx.registry, ctx.biomes)
+                    .is_none()
+            );
+            assert!(
+                save.storage_failure()
+                    .unwrap()
+                    .contains("invalid native full chunk record")
+            );
+        }
+        assert!(write_chunk(backend.as_ref(), &chunk(TARGET, 7)).is_err());
+    }
+}
+
+#[test]
+fn missing_structure_starts_latch_before_generation_can_save() {
+    for missing_structures in [true, false] {
+        let backend = Arc::new(open(Arc::new(SimVfs::new())));
+        let save = Arc::new(SaveDir::with_backend(
+            "world".into(),
+            SHAPE,
+            backend.clone(),
+        ));
+        let generator = persistent(save.clone());
+        generator.worker();
+        let mut tag = export(&chunk(TARGET, 1));
+        let Tag::Compound(root) = &mut tag.tag else {
+            unreachable!()
+        };
+        if missing_structures {
+            root.remove(&"structures".into());
+        } else {
+            root.insert("structures".into(), Tag::Compound(Default::default()));
+        }
+        backend
+            .write("region", &[(TARGET, BackendRecord::Tag(&tag))])
+            .unwrap();
+        let starts = generator.inner.0.get().unwrap();
+        assert!(starts(ChunkPos::new(TARGET.0, TARGET.1)).is_none());
+        assert!(
+            save.storage_failure()
+                .unwrap()
+                .contains("invalid saved structure starts")
+        );
+        assert!(write_chunk(backend.as_ref(), &chunk(ANCHOR, 7)).is_err());
+    }
+}
+
+#[test]
+fn malformed_poi_sections_cannot_be_replaced_by_a_save() {
+    for sections in [
+        None,
+        Some(Tag::Int(1)),
+        Some(Tag::compound([("0", Tag::Int(1))])),
+    ] {
+        let backend = Arc::new(open(Arc::new(SimVfs::new())));
+        let save = Arc::new(SaveDir::with_backend(
+            "world".into(),
+            SHAPE,
+            backend.clone(),
+        ));
+        let generator = persistent(save.clone());
+        assert!(generator.load(ANCHOR.0, ANCHOR.1).is_none());
+        assert!(save.storage_failure().is_none());
+        let mut fields = vec![("DataVersion", Tag::Int(DATA_VERSION))];
+        if let Some(sections) = sections {
+            fields.push(("Sections", sections));
+        }
+        let tag = NamedTag {
+            name: "".into(),
+            tag: Tag::compound(fields),
+        };
+        backend
+            .write("poi", &[(TARGET, BackendRecord::Tag(&tag))])
+            .unwrap();
+        let key = Key::new(KIND_POI, TARGET.0, TARGET.1);
+        let original = backend.store.read(key).unwrap().unwrap();
+
+        let ctx = context();
+        assert!(
+            save.save(&[Arc::new(chunk(TARGET, 7))], ctx.registry, ctx.biomes)
+                .is_err()
+        );
+        assert!(
+            save.storage_failure()
+                .unwrap()
+                .contains("invalid saved POI sections")
+        );
+        assert_eq!(
+            backend.store.read(key).unwrap().as_deref(),
+            Some(original.as_slice())
+        );
+    }
+}
+
+#[test]
+fn corrupt_record_checksum_latches_all_dimensions_until_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let world = directory.path();
+    save::Level::default().write_new_native(world).unwrap();
+    let native = factory();
+    let open_dim = |dim, shape| {
+        native(world, &save::dimension_dir(world, dim), shape)
+            .unwrap()
+            .unwrap()
+    };
+    let overworld = save::dimension_dir(world, "minecraft:overworld");
+    let key = Key::new(KIND_ENTITIES, TARGET.0, TARGET.1);
+    let tag = NamedTag {
+        name: "".into(),
+        tag: Tag::Int(5),
+    };
+    let mut bytes = encode_tag(&tag, Codec::None).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    {
+        let store = SectorStore::open(
+            Arc::new(RealVfs::new(SyncMode::Full)),
+            &overworld.join(STORE_DIR),
+            SectorOptions::default(),
+        )
+        .unwrap();
+        store.write(&[(key, Some(&bytes))]).unwrap();
+        store.sync().unwrap();
+    }
+    let overworld = open_dim("minecraft:overworld", SHAPE);
+    let nether = open_dim("minecraft:the_nether", LevelShape::NETHER);
+    assert!(overworld.read_tag("entities", TARGET.0, TARGET.1).is_err());
+    assert!(overworld.storage_failure().unwrap().contains("checksum"));
+    assert_eq!(nether.storage_failure(), overworld.storage_failure());
+    assert!(
+        nether
+            .write("entities", &[(TARGET, BackendRecord::Tag(&tag))])
+            .is_err()
+    );
+    let end = open_dim("minecraft:the_end", SHAPE);
+    assert_eq!(end.storage_failure(), overworld.storage_failure());
+    assert!(
+        !save::dimension_dir(world, "minecraft:the_end")
+            .join(STORE_DIR)
+            .exists()
+    );
+    drop(overworld);
+    drop(nether);
+    assert!(
+        open_dim("minecraft:overworld", SHAPE)
+            .storage_failure()
+            .is_some()
+    );
+    drop(end);
+    let reopened = open_dim("minecraft:the_nether", LevelShape::NETHER);
+    assert!(reopened.storage_failure().is_none());
+    reopened
+        .write("entities", &[(TARGET, BackendRecord::Tag(&tag))])
+        .unwrap();
 }
 
 #[test]
@@ -645,6 +1417,79 @@ fn block_entity_cache_does_not_reuse_a_tag_from_another_level_store() {
 }
 
 #[test]
+fn damaged_last_flush_after_power_loss_stops_saves_instead_of_rolling_back() {
+    let vfs = Arc::new(SimVfs::new());
+    let backend = open(vfs.clone());
+    pair_with_delta(&backend, TARGET, 1);
+    let delta = backend.store.read(part(TARGET)).unwrap().unwrap();
+    vfs.lose_power_after(0);
+    drop(backend);
+    let image = Arc::new(vfs.crash(Crash::LoseAll, &mut Rng::new(0)));
+    corrupt_payload(&image, &delta);
+
+    let reopened = open(image);
+    assert!(reopened.load_chunk(TARGET.0, TARGET.1, &context()).is_err());
+    assert!(reopened.storage_failure().unwrap().contains("checksum"));
+    assert!(write_chunk(&reopened, &chunk(ANCHOR, 3)).is_err());
+}
+
+fn corrupt_payload(vfs: &SimVfs, payload: &[u8]) {
+    let (rx, rz) = part(TARGET).region();
+    let path = root().join(format!("r.{rx}.{rz}.sr"));
+    let file = vfs.open(&path, false).unwrap();
+    let mut bytes = vec![0; file.len().unwrap() as usize];
+    read_exact_at(&*file, &mut bytes, 0).unwrap();
+    let offset = bytes
+        .windows(payload.len())
+        .position(|w| w == payload)
+        .unwrap();
+    assert!(vfs.corrupt_bit(&path, offset as u64 * 8));
+}
+
+#[test]
+fn torn_replacement_restores_the_previous_base_and_delta_together() {
+    let vfs = Arc::new(SimVfs::new());
+    let backend = open(vfs.clone());
+    let prior = pair_with_delta(&backend, TARGET, 1);
+    let base = Key::chunk(TARGET.0, TARGET.1);
+    let replacement = b"uncommitted replacement payload";
+    backend
+        .store
+        .write(&[(base, Some(replacement)), (part(TARGET), None)])
+        .unwrap();
+    vfs.lose_power_after(0);
+    drop(backend);
+    let image = Arc::new(vfs.crash(Crash::KeepAll, &mut Rng::new(0)));
+    corrupt_payload(&image, replacement);
+    let reopened = open(image);
+    assert_eq!(
+        read(&reopened, TARGET),
+        Export::Native(bytes(&export(&prior)))
+    );
+}
+
+#[test]
+fn interrupted_full_replacement_never_reads_an_obsolete_damaged_delta() {
+    let probe = Arc::new(Probe::default());
+    let backend = open(probe.clone());
+    pair_with_delta(&backend, TARGET, 1);
+    let delta = backend.store.read(part(TARGET)).unwrap().unwrap();
+    corrupt_payload(&probe.sim, &delta);
+    let replacement = chunk(TARGET, 3);
+    let power = probe.sim.clone();
+    probe.on_next_sync(move || power.lose_power_after(0));
+    let _ = write_chunk(&backend, &replacement);
+    drop(backend);
+
+    let reopened = open(Arc::new(probe.sim.crash(Crash::LoseAll, &mut Rng::new(0))));
+    assert_eq!(
+        read(&reopened, TARGET),
+        Export::Native(bytes(&export(&replacement)))
+    );
+    assert!(!reopened.store.contains_key(part(TARGET)).unwrap());
+}
+
+#[test]
 fn acknowledged_replacement_does_not_depend_on_an_obsolete_part_after_power_loss() {
     for variant in 0..3 {
         let vfs = Arc::new(SimVfs::new());
@@ -675,10 +1520,7 @@ fn acknowledged_replacement_does_not_depend_on_an_obsolete_part_after_power_loss
         vfs.lose_power_after(0);
         drop(backend);
         let recovered = open(Arc::new(vfs.crash(Crash::LoseAll, &mut Rng::new(variant))));
-        assert_eq!(
-            recovered.store.contains_key(part(TARGET)).unwrap(),
-            variant != 0
-        );
+        assert!(!recovered.store.contains_key(part(TARGET)).unwrap());
         assert_eq!(read(&recovered, TARGET), expected);
         assert_eq!(read_tag_at(&recovered, TARGET), rest);
         write_chunk(&recovered, &replacement).unwrap();
@@ -704,15 +1546,21 @@ fn seeded_power_cuts_preserve_acknowledged_records_and_never_mix_versions() {
     let replacement = chunk(TARGET, 91);
     let proto = proto(replacement.clone());
     let mut payload = Rng::new(92);
-    let large = NamedTag {
+    let mut large_record = |(x, z)| NamedTag {
         name: "".into(),
-        tag: Tag::ByteArray((0..16_384).map(|_| payload.next_u64() as u8).collect()),
+        tag: Tag::compound([
+            ("xPos", Tag::Int(x)),
+            ("zPos", Tag::Int(z)),
+            (
+                "payload",
+                Tag::ByteArray((0..16_384).map(|_| payload.next_u64() as u8).collect()),
+            ),
+        ]),
     };
+    let hole = large_record(HOLE);
+    let large = large_record(RELOCATED);
     let large_export = Export::Tag(bytes(&large));
-    let inserted = NamedTag {
-        name: "".into(),
-        tag: Tag::ByteArray((0..16_384).map(|_| payload.next_u64() as u8).collect()),
-    };
+    let inserted = large_record(INSERTED);
     let inserted_export = Export::Tag(bytes(&inserted));
     let mut acknowledged = [0; 4];
     let mut interrupted = [0; 4];
@@ -749,7 +1597,7 @@ fn seeded_power_cuts_preserve_acknowledged_records_and_never_mix_versions() {
             .write(
                 "region",
                 &[
-                    (HOLE, BackendRecord::Tag(&large)),
+                    (HOLE, BackendRecord::Tag(&hole)),
                     (RELOCATED, BackendRecord::Tag(&large)),
                 ],
             )
@@ -775,7 +1623,7 @@ fn seeded_power_cuts_preserve_acknowledged_records_and_never_mix_versions() {
             "seed {seed}"
         );
         assert!(
-            backend.store.contains_key(part(CLEANUP)).unwrap(),
+            !backend.store.contains_key(part(CLEANUP)).unwrap(),
             "seed {seed}"
         );
         vfs.lose_power_after(offset);

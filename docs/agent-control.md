@@ -493,6 +493,13 @@ with captured video. A writer that falls behind its bounded ring, a lost device,
 output ends the capture as failed with what it wrote. The full reply fields are in
 [the API page](api/agent-control.md#audio-capture).
 
+### Experimental world storage
+
+`HORIZON_NATIVE_CHUNKS=1` makes **new** local worlds use Horizon's experimental native chunk
+storage, including worlds created by the dedicated game. This is a developer switch, not for
+player saves. The default is Anvil. Existing worlds keep their format in every dimension,
+regardless of the switch. Native worlds are not playable in vanilla and cannot be uploaded to Realms.
+
 ### Repeatable screenshots
 
 `HORIZON_STILL=1` (a dev switch, off by default) makes a frozen scene draw the same frame in every

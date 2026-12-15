@@ -40,6 +40,9 @@ pub struct SectorOptions {
     /// stops without closing; by default that case cannot be told from a torn write
     /// (see the design note).
     pub commit_each_flush: bool,
+    /// Recover a torn, uncommitted region as a unit instead of keeping individual
+    /// records that passed their checks. Use this for batches with dependent keys.
+    pub recover_whole_regions: bool,
     /// How many region files to keep open at most; 0 for no limit. Past it, opening a
     /// region closes the least recently used clean one, which is loaded from its file
     /// again when next needed. Regions with writes not yet flushed stay open, so the
@@ -51,6 +54,7 @@ impl Default for SectorOptions {
         Self {
             unit_shift: 8,
             commit_each_flush: false,
+            recover_whole_regions: false,
             max_open_regions: 256,
         }
     }
@@ -365,6 +369,7 @@ impl SectorStore {
                     self.committed.load(SeqCst),
                     &abandoned,
                     !ready,
+                    self.options.recover_whole_regions,
                 )?;
                 self.max_flush.fetch_max(region.info.max_flush, SeqCst);
                 if region.info.needs_repair && region.roots_exhausted() {

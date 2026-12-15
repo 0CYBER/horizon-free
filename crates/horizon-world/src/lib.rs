@@ -132,6 +132,7 @@ pub mod registry_fluid;
 pub mod retrogen;
 pub mod server_player_combat;
 pub mod server_player_damage;
+pub mod session_lock;
 pub mod snbt_text;
 pub mod stored_consume;
 pub mod stored_effect_attributes;
@@ -150,6 +151,7 @@ pub mod view_direction;
 pub mod water_splash;
 pub mod world_movement;
 pub mod world_ray;
+pub mod world_storage;
 pub mod worldgen;
 
 pub const DATA_VERSION: i32 = horizon_core::version::DATA_VERSION;

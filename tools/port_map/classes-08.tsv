@@ -22,7 +22,7 @@ MapId.addToTooltip	port	crates/horizon-client/src/item_tooltip.rs::map_id_lines	
 MapIndex.getNextMapId	port	crates/horizon-client/src/game/blocks/maps/mod.rs::Game::next_map_id
 DerivedLevelData	skip:debug		crash report category
 LevelData	skip:debug		crash report category
-LevelStorageSource.createAccess	port	crates/horizon-client/src/save.rs::SessionLock::acquire	gap: minor: takes the folder's session lock; there is no separate access object
+LevelStorageSource.createAccess	port	crates/horizon-world/src/session_lock.rs::SessionLock::acquire	gap: minor: takes the folder's session lock; there is no separate access object
 LevelStorageSource.createDefault	skip:java		factory for the source with its symlink validator
 LevelStorageSource.findLevelCandidates	inline	crates/horizon-client/src/title.rs::list_worlds	folders with a readable level.dat
 LevelStorageSource.getFileModificationTime	inline	crates/horizon-client/src/title.rs::list_worlds	level.dat mtime, used when LastPlayed is absent

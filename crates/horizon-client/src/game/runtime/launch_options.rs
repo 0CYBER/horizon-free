@@ -156,12 +156,8 @@ impl Options {
         // Vanilla's quick play (Main, QuickPlay.joinSingleplayerWorld): only a
         // world that exists opens; else the title screen. --world also creates one.
         if let Some(world) = o.quick_play.take() {
-            if std::env::current_dir()?
-                .join("saves")
-                .join(&world)
-                .join("level.dat")
-                .is_file()
-            {
+            let path = std::env::current_dir()?.join("saves").join(&world);
+            if horizon_client::save::level_dat_path(&path).is_file() {
                 o.world = Some(world);
             } else {
                 eprintln!("Quick play: there is no world {world} in saves/");

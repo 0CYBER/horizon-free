@@ -205,6 +205,7 @@ horizon_client::game::prediction::close  #21543
 horizon_client::game::prediction::entity_near  #21543
 horizon_client::game::prediction::excused  #21543
 horizon_client::game::prediction::player_near  #21543
+horizon_client_lib::save::SessionLock  #19801
 horizon_client::game::native_feature_types::FLAGS_WARNED  #21607
 horizon_client_render::gfx::Renderer::mesh_visible_scratch  kind=field  #11045
 horizon_client_lib::mobs::villager_brain::B::UseBonemeal::repick  kind=field  #21952

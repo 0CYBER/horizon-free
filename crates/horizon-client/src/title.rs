@@ -7,7 +7,7 @@ use crate::{
     game_rules_screen::{Exit, RulesScreen},
     hud::{HudAtlas, HudBatch, rgba},
     lang,
-    save::Level,
+    save::{Level, SessionLock},
     text::{Text, format_translation},
 };
 use horizon_core::random::RandomSource;
@@ -17,7 +17,7 @@ use splash::{rolls_user_splash, splash_lines};
 use std::path::{Path, PathBuf};
 use std::{
     cell::{Cell, RefCell},
-    sync::mpsc,
+    sync::{Arc, mpsc},
 };
 
 mod buffet;
@@ -53,6 +53,16 @@ const LIST_BOTTOM: f32 = 60.0;
 const ROW_HEIGHT: f32 = 36.0;
 const ROW_WIDTH: f32 = 270.0;
 
+/// Native world metadata has no `level.dat_old` to recover from: only a whole-world backup brings
+/// it back, whether the world was picked from the list or opened directly.
+fn native_recovery_message(folder: &str, issue: &crate::save::DatIssue) -> String {
+    let why = match issue {
+        crate::save::DatIssue::Missing => "level.dat is missing",
+        crate::save::DatIssue::Unreadable(why) => why.as_str(),
+    };
+    format!("Failed to load native world \"{folder}\": {why}. Restore a whole-world backup.")
+}
+
 fn edit_top(h: f32) -> f32 {
     ((h.ceil() - 234.0) / 2.0).floor()
 }
@@ -74,7 +84,11 @@ fn recover_info(dir: &Path, old: bool, issue: Option<&crate::save::DatIssue>) ->
     if old && issue == Some(&DatIssue::Missing) {
         return None;
     }
-    let file = dir.join(if old { "level.dat_old" } else { "level.dat" });
+    let file = if old {
+        dir.join("level.dat_old")
+    } else {
+        crate::save::level_dat_path(dir)
+    };
     let date = match std::fs::metadata(file).and_then(|m| m.modified()) {
         Ok(time) => {
             let date: chrono::DateTime<chrono::Local> = time.into();
@@ -527,15 +541,15 @@ pub struct Title {
     open_after_mods_backup: bool,
     /// The backup `OptimizeConfirm` asked for starts the optimization when done (with the
     /// Erase Cached Data choice).
-    optimize_after_backup: Option<bool>,
+    optimize_after_backup: Option<(bool, Arc<SessionLock>)>,
     /// The backup `RecoverWorldDataScreen.attemptRestore` makes first; the restore runs when it
     /// is done, whether the backup worked or not.
     restore_after_backup: bool,
     /// Where a native mod request's open returns to after a recovery (`Main`): set by Yes of
     /// `Mode::WorldRequest`, used by Continue of `Mode::Recovered`, cleared by any ordinary Play.
     recover_return: Option<Mode>,
-    /// The running `WorldUpgrader` of `Mode::Optimize`.
-    optimize: Option<WorldUpgrader>,
+    /// Drop the worker first: it joins before the world lock is released.
+    optimize: Option<(WorldUpgrader, Arc<SessionLock>)>,
     /// The Erase Cached Data box as last drawn: x, y, width, height.
     erase_check: Cell<[f32; 4]>,
     /// The folder to open next, once that backup has finished.
@@ -675,12 +689,16 @@ fn read_world(path: &Path, folder: String) -> Option<WorldEntry> {
             .filter(|m| m.is_file())
     };
     // getFileModificationTime: level.dat's, else level.dat_old's.
-    let file = file("level.dat").or_else(|| file("level.dat_old"))?;
+    let file = if crate::save::is_native_world(path) {
+        file(crate::save::NATIVE_LEVEL).or_else(|| file("level.dat"))?
+    } else {
+        file("level.dat").or_else(|| file("level.dat_old"))?
+    };
     let modified = file.modified().unwrap_or(std::time::UNIX_EPOCH);
     // readLevelSummary reads level.dat alone; when it fails the world is
     // still listed, as a CorruptedLevelSummary named after its folder.
     let level = Level::read_summary(path);
-    let root = crate::save::read_dat(&path.join("level.dat"));
+    let root = crate::save::read_current_level_dat(path);
     let (Some(level), Some(root)) = (level, root) else {
         return Some(WorldEntry::corrupted(folder, modified));
     };
@@ -1816,6 +1834,14 @@ impl Title {
         let Some(issue) = crate::save::level_data_needs_recovery(&dir) else {
             return false;
         };
+        if crate::save::is_native_world(&dir) {
+            self.set_mode(Mode::Error {
+                message: native_recovery_message(folder, &issue),
+                return_to: Box::new(Mode::Main),
+                alert: None,
+            });
+            return true;
+        }
         let world = list_worlds(&self.saves)
             .into_iter()
             .find(|w| w.folder == folder)
@@ -1877,6 +1903,14 @@ impl Title {
         let dir = self.saves.join(&world.folder);
         match crate::save::level_dat_version(&dir, false) {
             Err(issue) => {
+                if crate::save::is_native_world(&dir) {
+                    self.set_mode(Mode::Error {
+                        message: native_recovery_message(&world.folder, &issue),
+                        return_to: Box::new(return_to),
+                        alert: None,
+                    });
+                    return Action::None;
+                }
                 let issues = [Some(issue), crate::save::level_dat_issue(&dir, true)];
                 self.set_mode(Mode::Recover { world, issues });
                 return Action::None;
@@ -1978,12 +2012,42 @@ impl Title {
         *self.recent.borrow_mut() = None;
         self.set_mode(Mode::Recovered { world, success });
     }
+    /// Keep a converter out from the format check through the optional backup,
+    /// the upgrader's last write and the final level.dat update.
+    fn lock_for_optimize(&mut self, world: &WorldEntry) -> Option<Arc<SessionLock>> {
+        let lock = world_management::world_path(&self.saves, &world.folder).and_then(|dir| {
+            let lock = SessionLock::acquire(&dir)?;
+            horizon_world::world_storage::require_anvil(&dir, "optimize world")?;
+            Ok(Arc::new(lock))
+        });
+        match lock {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                self.set_mode(Mode::Error {
+                    message: error.to_string(),
+                    return_to: Box::new(Mode::Main),
+                    alert: None,
+                });
+                None
+            }
+        }
+    }
     /// `OptimizeWorldScreen.create`: a world that still needs its file fixes, whose level data
     /// does not read, or whose enabled data packs' stems do not load can't be optimized (vanilla
     /// logs `Failed to load datapacks, can't optimize world` and `setScreen(null)`, the main menu
     /// here). A world that loads is stamped at the current version here (`saveDataTags`), before
     /// the upgrader runs, so cancelling or stopping part way leaves it stamped.
     fn begin_optimize(&mut self, world: WorldEntry, erase_cache: bool) {
+        if let Some(lock) = self.lock_for_optimize(&world) {
+            self.start_locked_optimize(world, erase_cache, lock);
+        }
+    }
+    fn start_locked_optimize(
+        &mut self,
+        world: WorldEntry,
+        erase_cache: bool,
+        lock: Arc<SessionLock>,
+    ) {
         let dir = self.saves.join(&world.folder);
         // `getUnfixedDataTagWithFallback`: level.dat_old stands in for a level.dat that does not read.
         crate::save::fall_back_to_level_dat_old(&dir);
@@ -2006,7 +2070,7 @@ impl Title {
             return;
         }
         let levels = world_upgrader::world_dimensions(&dir);
-        self.optimize = Some(WorldUpgrader::new(&dir, levels, erase_cache, false));
+        self.optimize = Some((WorldUpgrader::new(&dir, levels, erase_cache, false), lock));
         self.set_mode(Mode::Optimize { world });
     }
     /// `OptimizeWorldScreen.tick`: a finished upgrader ends the screen with `true`.
@@ -2015,7 +2079,7 @@ impl Title {
             && self
                 .optimize
                 .as_ref()
-                .is_some_and(WorldUpgrader::is_finished)
+                .is_some_and(|(upgrader, _)| upgrader.is_finished())
         {
             self.end_optimize(true);
         }
@@ -2027,14 +2091,14 @@ impl Title {
             return;
         };
         let folder = world.folder.clone();
-        if let Some(mut upgrader) = self.optimize.take() {
+        if let Some((mut upgrader, _lock)) = self.optimize.take() {
             upgrader.cancel();
         }
         self.return_to_list(Some(&folder));
     }
     /// `OptimizeWorldScreen.extractRenderState`.
     fn draw_optimize(&self, atlas: &HudAtlas, batch: &mut HudBatch, w: f32, h: f32, name: &str) {
-        let Some(upgrader) = &self.optimize else {
+        let Some((upgrader, _)) = &self.optimize else {
             return;
         };
         let grey = rgba(160, 160, 160, 255);
@@ -2127,8 +2191,15 @@ impl Title {
         let (send, receive) = mpsc::channel();
         let saves = self.saves.clone();
         let folder = world.folder.clone();
+        // A dropped title screen must not unlock the world under the backup worker.
+        let lock = self
+            .optimize_after_backup
+            .as_ref()
+            .map(|(_, lock)| lock.clone());
         std::thread::spawn(move || {
-            let _ = send.send(world_management::backup(&saves, &folder).map_err(|e| e.to_string()));
+            let result = world_management::backup(&saves, &folder).map_err(|e| e.to_string());
+            drop(lock);
+            let _ = send.send(result);
         });
         self.backup_shown.set(false);
         self.backup = Some(receive);
@@ -3040,7 +3111,11 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 Some(43),
             ) => {
                 let (world, erase_cache) = (world.clone(), *erase_cache);
-                self.optimize_after_backup = Some(erase_cache);
+                // Optimize refuses a native world: no backup for an operation that won't run.
+                let Some(lock) = self.lock_for_optimize(&world) else {
+                    return Action::None;
+                };
+                self.optimize_after_backup = Some((erase_cache, lock));
                 self.start_backup(world);
                 Action::None
             }
@@ -3060,9 +3135,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Optimize { .. }, Some(46)) => {
                 // Cancel: `upgrader.cancel()`, then the callback with false.
-                if let Some(upgrader) = self.optimize.as_mut() {
-                    upgrader.cancel();
-                }
                 self.end_optimize(false);
                 Action::None
             }
