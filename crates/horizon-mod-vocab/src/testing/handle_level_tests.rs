@@ -67,3 +67,50 @@ fn an_undeclared_fake_entity_kind_after_resolution_is_a_setup_error() {
     assert_eq!(host.level.entity(20, "test:unused").kind, "test:declared");
     host.level.entity(22, "test:late");
 }
+
+#[test]
+fn level_play_sound_records_excluded_player_and_rejects_stale_handles() {
+    use crate::host::entities::EntitiesHost;
+    use crate::host::players::PlayersHost;
+    let mut host = FakeHost::new();
+    let level = host.level("minecraft:overworld").unwrap();
+    host.join(1, 10);
+    let player = host.player(1).unwrap();
+    let stale = crate::__private::game::player_ref(
+        crate::EntityRef::new(
+            crate::WorldEpoch::new(player.entity().epoch().get() + 1),
+            player.entity().id(),
+        ),
+        player.uuid(),
+    );
+    let at = [1.0, 64.0, 2.0];
+    assert!(level.play_sound(
+        &mut host,
+        "minecraft:block.bell.use",
+        at,
+        crate::SoundSource::Blocks,
+        1.0,
+        1.0,
+    ));
+    assert!(level.play_sound_except(
+        &mut host,
+        "minecraft:block.bell.use",
+        at,
+        crate::SoundSource::Blocks,
+        1.0,
+        1.0,
+        Some(player),
+    ));
+    assert!(!level.play_sound_except(
+        &mut host,
+        "minecraft:block.bell.use",
+        at,
+        crate::SoundSource::Blocks,
+        1.0,
+        1.0,
+        Some(stale),
+    ));
+    assert_eq!(host.sounds.len(), 2);
+    assert_eq!(host.sounds[0].except, None);
+    assert_eq!(host.sounds[1].except, Some(player));
+}

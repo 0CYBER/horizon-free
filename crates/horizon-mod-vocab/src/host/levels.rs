@@ -1723,6 +1723,22 @@ pub trait LevelsBackendMut {
         pitch: f32,
     ) -> bool;
     /// Side: server.
+    /// `level_play_sound`, leaving `except`'s player's client out, as
+    /// `ServerLevel.playSound(except, ...)` does: a fake player has no client
+    /// and leaves no one out; a stale handle queues nothing and returns
+    /// `false`.
+    #[access(WorldOnly)]
+    fn level_play_sound_except(
+        &mut self,
+        level: LevelRef,
+        sound: &str,
+        at: [f64; 3],
+        source: SoundSource,
+        volume: f32,
+        pitch: f32,
+        except: Option<PlayerRef>,
+    ) -> bool;
+    /// Side: server.
     /// Sends `count` particles around `at` to the players in this level
     /// within 32 blocks, as `ServerLevel.sendParticles` does: each offset is
     /// a Gaussian times `spread`, and `speed` scales their motion (a zero

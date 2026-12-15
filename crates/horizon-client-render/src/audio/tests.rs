@@ -1396,6 +1396,48 @@ fn a_mod_sound_fades_to_its_volume_and_a_fade_to_zero_stops_it() {
     assert_eq!(audio.mod_sound_state(other), Stopped);
 }
 
+#[test]
+fn a_mod_sound_moves_and_changes_pitch_on_the_same_instance() {
+    use mod_api::SoundState::*;
+    let mut audio = live_audio();
+    let ctx = TickContext::default();
+    let play = mod_api::SoundPlay::at(
+        "minecraft:ui.button.click",
+        mod_api::SoundSource::Blocks,
+        [1.0, 64.0, 2.0],
+    )
+    .looping(0);
+    let sound = audio.play_mod_sound(&play, 0);
+    assert_eq!(audio.mod_sound_state(sound), Playing);
+    let channel_id = *audio
+        .backend
+        .mixer
+        .lock()
+        .unwrap()
+        .channels
+        .keys()
+        .next()
+        .unwrap();
+
+    audio.move_mod_sound(sound, [8.0, 70.0, -4.0]);
+    audio.pitch_mod_sound(sound, 1.5);
+    audio.tick(false, &ctx);
+
+    let instance = audio.engine.instance(sound).expect("still playing");
+    assert_eq!(instance.position, [8.0, 70.0, -4.0]);
+    assert_eq!(instance.pitch, 1.5);
+    let mixer = audio.backend.mixer.lock().unwrap();
+    assert_eq!(mixer.channels.len(), 1, "same channel, not restarted");
+    let channel = &mixer.channels[&channel_id];
+    assert_eq!(channel.at, [8.0, 70.0, -4.0]);
+    assert_eq!(channel.pitch, 1.5);
+    drop(mixer);
+
+    audio.stop_mod_sound(sound);
+    audio.tick(false, &ctx);
+    assert_eq!(audio.mod_sound_state(sound), Stopped);
+}
+
 /// A sound that repeats after a gap (`looping` with a delay) keeps its handle across the
 /// gap: once its sample ends it waits for the repeat, plays again, and still stops.
 #[test]

@@ -376,8 +376,20 @@ mod tests {
             );
             assert!(!stopped.stop(host), "already over");
             assert!(!stopped.fade(host, 0.5, 10), "already over");
+            assert!(!stopped.set_pitch(host, 1.25), "already over");
+            assert!(
+                !stopped.set_position(host, [1.0, 64.0, 2.0]),
+                "already over"
+            );
             assert!(!faded.fade(host, f32::NAN, 10));
             assert!(!faded.fade(host, -1.0, 10));
+            assert!(!faded.set_pitch(host, f32::NAN));
+            assert!(!faded.set_pitch(host, 0.0));
+            assert!(!faded.set_pitch(host, -0.5));
+            assert!(faded.set_pitch(host, 1.5));
+            assert!(!faded.set_position(host, [f64::NAN, 0.0, 0.0]));
+            assert!(!faded.set_position(host, [30_000_001.0, 0.0, 0.0]));
+            assert!(faded.set_position(host, [4.0, 64.0, -2.0]));
             assert!(faded.fade(host, 0.0, 20));
             assert_eq!(
                 faded.state(host),

@@ -18,6 +18,13 @@ block change. A local player's ordinary sound is an `AtEntity` request but
 plays at the requested position; only a genuinely entity-bound sound
 (such as a goat horn) follows its emitter after playback starts.
 
+Server mods broadcast a level sound with `LevelRef::play_sound(host, sound, at, source, volume, pitch)`.
+To leave one player out, use `LevelRef::play_sound_except(host, sound, at, source, volume, pitch, except)`:
+passing `Some(player)` as `except` matches vanilla's `Level.playSound(except, ...)` and leaves that
+player's client out (for example, when their own client already predicted the sound); a fake player
+has no client and leaves no one out, while a stale handle queues nothing and returns `false`. Pass
+`None` to broadcast to every nearby player.
+
 | Client route | Level event | Vanilla call being represented |
 | --- | --- | --- |
 | Placement confirmation, predicted doors/buttons/levers | AtPosition | `BlockItem.place`, block `useWithoutItem` → `Level.playSound` |

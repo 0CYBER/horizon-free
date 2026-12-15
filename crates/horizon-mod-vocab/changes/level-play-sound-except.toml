@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::play_sound_except", "call:BackendMut::level_play_sound_except"]
+why = "LevelRef::play_sound_except(host, sound, at, source, volume, pitch, except) (server) plays a level sound leaving one player's client out, matching vanilla's Level.playSound(except, ...); LevelRef::play_sound is unchanged."
+migrate = "Additive. Pass None as except to broadcast to all nearby players, or Some(player) to exclude that player's client; a fake player leaves no one out and a stale handle returns false. Existing play_sound calls need no change."

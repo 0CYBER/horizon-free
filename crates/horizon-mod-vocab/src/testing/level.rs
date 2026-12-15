@@ -379,6 +379,8 @@ pub struct FakeSound {
     pub volume: f32,
     /// Its pitch.
     pub pitch: f32,
+    /// The player excluded from hearing it, if any.
+    pub except: Option<crate::PlayerRef>,
 }
 
 // no wire: in-process testing harness state, not a mod boundary payload.

@@ -751,7 +751,9 @@ impl Game<'_> {
             // Wrapped for the level's viewers too: one bound to an entity for those tracking it.
             let (dimension, at) = (sound.dimension, sound.at);
             host.hub
-                .send_viewed_sound(dimension, at, range, sound.entity, || packet.clone());
+                .send_viewed_sound(dimension, at, range, sound.entity, sound.except, || {
+                    packet.clone()
+                });
             send_native_nearby(
                 host,
                 sound.dimension,
