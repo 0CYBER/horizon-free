@@ -79,6 +79,7 @@ pub(super) fn clientbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
         | cb::PLAYER_INFO_UPDATE
         | cb::SET_SCORE
         | cb::RESOURCE_PACK_PUSH
+        | cb::MAP_ITEM_DATA
         | cb::SERVER_LINKS
         | cb::TAG_QUERY
         | cb::SERVER_DATA => match text_packet_down(id, payload).ok().flatten() {
@@ -166,6 +167,15 @@ fn text_packet_down(id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
         P::ResourcePackPush(push) => {
             if let Some(prompt) = &mut push.prompt {
                 down(prompt);
+            }
+        }
+        P::MapItemData(d) => {
+            if let Some(decorations) = &mut d.decorations {
+                for decoration in decorations {
+                    if let Some(name) = &mut decoration.name {
+                        down(name);
+                    }
+                }
             }
         }
         P::ServerLinks(s) => server_links_down(&mut s.links),
@@ -994,6 +1004,44 @@ mod tests {
         };
         assert_eq!(inline.chat.style, click_old());
         assert_eq!(inline.narration.style, click_old());
+    }
+
+    #[test]
+    fn a_map_decoration_name_takes_the_old_event_spelling() {
+        let packet = play::Clientbound::MapItemData(play::MapItemData {
+            map_id: 3,
+            scale: 1,
+            locked: false,
+            decorations: Some(vec![
+                play::MapDecoration {
+                    kind: 1,
+                    x: 1,
+                    y: 2,
+                    rot: 3,
+                    name: Some(click_new()),
+                },
+                play::MapDecoration {
+                    kind: 2,
+                    x: 0,
+                    y: 0,
+                    rot: 0,
+                    name: None,
+                },
+            ]),
+            patch: None,
+        })
+        .encode();
+        let mut r = Reader::new(&packet);
+        let id = r.varint().unwrap();
+        let down = clientbound(State::Play, id, r.rest()).unwrap().unwrap();
+        let Ok(play::Clientbound::MapItemData(d)) = play::Clientbound::decode(id, &down) else {
+            panic!("map item data");
+        };
+        assert_eq!(d.map_id, 3);
+        let decorations = d.decorations.unwrap();
+        assert_eq!(decorations[0].name, Some(click_old()));
+        assert_eq!(decorations[0].kind, 1);
+        assert!(decorations[1].name.is_none());
     }
 
     #[test]
