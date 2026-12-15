@@ -559,7 +559,8 @@ impl Launcher {
                     .gap(px(12.))
                     .p(px(12.))
                     .child(cats)
-                    .child(pane),
+                    // Its own bar: a long tab (Installation's two pickers open) shows that it scrolls.
+                    .child(self.sheet_scroll.wrap(pane, &self.theme).flex_1().min_w_0()),
             )
             .child(foot.border_t_1().border_color(white(0.1)))
             .with_animation(

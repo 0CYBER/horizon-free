@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "ʻAʻole hiki i Horizon ke hoʻohana i kēia pūʻolo waiwai i kēia manawa; haʻi ka ʻike loea i ke kumu.",
   "Horizon crashed": "Horizon hāʻule",
   "Horizon has not worked out what this mod needs yet.": "ʻAʻole i ʻike ʻo Horizon i ka mea e pono ai kēia mod i kēia manawa.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon kūkulu ʻia ma ke ākea. Hāʻawi kālā nā mea kākoʻo i ka hoʻokuʻu hou ʻana.",
   "Horizon mods": "Nā mod Horizon",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Pono ʻo Horizon i kahi moʻokāki Microsoft nona ka Minecraft: Java Edition, e like me nā mea hoʻolaha ʻē aʻe.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Pono ʻo Horizon i kahi moʻokāki Microsoft nona ka Minecraft: Java Edition, e like me nā mea hoʻolaha ʻē aʻe. Hoʻokani pū ia i nā kikowaena pūnaewele me kou inoa a me kou ʻili.",
@@ -972,7 +971,6 @@
   "Stopped": "Ua kū",
   "Stopping": "Ke hooki nei",
   "Storage": "Waihona",
-  "Support the work below": "E kākoʻo i ka hana ma lalo nei",
   "Survival": "Ola",
   "System": "Pūnaehana",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "Hahai ka ʻōnaehana i ka ʻōlelo o kāu kamepiula: {language} maanei. Hōʻike ʻia kahi kaula i unuhi ʻole ʻia ma ka ʻōlelo Pelekania.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "Ke kaha ka ʻano hana i nā pā paʻa, me ka ʻole o ke aniani a me ka blur.",
   "This theme's night draws solid panels, without glass or blur.": "Ke kaha ka pō o kēia kumuhana i nā pā paʻa, me ka ʻole o ke aniani a me ka blur.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

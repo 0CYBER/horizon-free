@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizon이 아직 이 리소스 팩을 사용할 수 없습니다. 자세한 이유는 기술 정보에서 확인할 수 있습니다.",
   "Horizon crashed": "Horizon 충돌 발생",
   "Horizon has not worked out what this mod needs yet.": "Horizon은 아직 이 모드에 무엇이 필요한지 파악하지 못했습니다.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon은 오픈소스로 개발됩니다. 후원금으로 다음 릴리스가 제작됩니다.",
   "Horizon mods": "Horizon 모드",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizon은 다른 런처와 마찬가지로 Minecraft: Java Edition을 소유한 Microsoft 계정이 필요합니다.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizon은 다른 런처와 마찬가지로 Minecraft: Java Edition을 소유한 Microsoft 계정이 필요합니다. 또한 자신의 이름과 스킨으로 온라인 서버를 플레이할 수 있습니다.",
@@ -972,7 +971,6 @@
   "Stopped": "중지됨",
   "Stopping": "중지 중",
   "Storage": "저장 공간",
-  "Support the work below": "아래 작업 후원하기",
   "Survival": "서바이벌",
   "System": "시스템",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "시스템 언어 설정 따름: 현재 {language}. 번역되지 않은 텍스트는 영어로 표시됩니다.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "성능 모드는 유리나 흐림 없이 단색 패널을 그립니다.",
   "This theme's night draws solid panels, without glass or blur.": "이 테마의 밤은 유리나 흐림 없이 단색 패널을 그립니다.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

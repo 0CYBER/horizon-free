@@ -36,20 +36,24 @@ impl Launcher {
                     if let (Ok(_), Some(checked)) = (&r, self.checked) {
                         self.perf.record_since("launcher.release_list_ms", checked);
                     }
+                    let ok = r.is_ok();
                     if let Ok(list) = &r {
                         horizon_launcher::nightly::note_published(list);
-                        // Nightlies of one day are ordered by when they came out, known now.
-                        self.installed = backend::installed();
                     }
                     self.releases = r.map_or_else(Load::Failed, Load::Ready);
+                    if ok {
+                        // Nightlies of one day are ordered by when they came out, known now, and
+                        // installed builds name their Minecraft version where the list doesn't.
+                        self.refresh_installed();
+                    }
                     self.notes.clear();
                     self.stale_list = stale_list();
                 }
                 Msg::ReleasesFromNetwork(list) => {
                     horizon_launcher::nightly::note_published(&list);
-                    self.installed = backend::installed();
                     self.stable_failed = None;
                     self.releases = Load::Ready(list);
+                    self.refresh_installed();
                     self.notes.clear();
                     self.stale_list = stale_list();
                 }
@@ -68,7 +72,7 @@ impl Launcher {
                     self.follow_min_launcher(cx);
                 }
                 // The page reads is_prepared when drawn; `changed` redraws it.
-                Msg::Reused(_) => self.installed = backend::installed(),
+                Msg::Reused(_) => self.refresh_installed(),
                 Msg::Keychain(said) => self.keychain = said,
                 Msg::Owner(owns) => self.owner = Some(owns),
                 Msg::AccountHead(uuid, url, face, failed) => {
@@ -187,7 +191,7 @@ impl Launcher {
                 Msg::Installed(tag, result) => {
                     self.installing = None;
                     self.bar = (0., 0.);
-                    self.installed = backend::installed();
+                    self.refresh_installed();
                     let as_update = self.update_install.take_if(|t| *t == tag);
                     let for_instance = self.instance_install.take_if(|t| *t == tag).is_some();
                     let manual_target = self.manual_install_for.take();
@@ -250,7 +254,7 @@ impl Launcher {
                                         true
                                     }
                                     Err(e) => {
-                                        self.install_error = Some((tag.clone(), e));
+                                        self.record_install_error(tag.clone(), e);
                                         false
                                     }
                                 }
@@ -278,7 +282,7 @@ impl Launcher {
                             // once: this build isn't offered again until the list is read
                             // from the network, not from a kept copy.
                             self.stable_failed = stable.or(self.stable_failed.take());
-                            self.install_error = Some((tag, e));
+                            self.record_install_error(tag, e);
                         }
                     }
                     self.start_next_install();
@@ -288,13 +292,13 @@ impl Launcher {
                 }
                 Msg::Removed(tag, result) => {
                     self.removing.retain(|t| *t != tag);
-                    self.installed = backend::installed();
+                    self.refresh_installed();
                     if self.settings_save_error.is_none() {
                         self.settings.selection_from(&Settings::load());
                     }
                     self.settings.keep_installed_selection(&self.installed);
                     if let Err(e) = result {
-                        self.install_error = Some((tag, e));
+                        self.record_install_error(tag, e);
                     }
                     self.start_next_install();
                 }
@@ -304,7 +308,7 @@ impl Launcher {
                     let dropped_route = self.active_build_import_route.take();
                     let dropped = dropped_route.is_some_and(|route| route.dropped);
                     self.importing_build = false;
-                    self.installed = backend::installed();
+                    self.refresh_installed();
                     match result {
                         // Import already used the build for the selected instance on disk.
                         Ok(tag) => {
@@ -328,7 +332,7 @@ impl Launcher {
                 }
                 Msg::Pruned(gone) => {
                     if !gone.is_empty() {
-                        self.installed = backend::installed();
+                        self.refresh_installed();
                     }
                 }
                 Msg::Updates(Ok(updates)) => {
@@ -372,7 +376,7 @@ impl Launcher {
                         (Err(_), true) => Some(tr(native_mods::CANCELLED).into()),
                         (Err(_), false) => None,
                     };
-                    self.installed = backend::installed();
+                    self.refresh_installed();
                     self.reload_instances();
                     // A build attempt ended: an open panel reads the log it left.
                     self.native_log.stale = true;

@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizonはこのリソースパックをまだ使用できません。理由は技術的な詳細に記載されています。",
   "Horizon crashed": "Horizonがクラッシュしました",
   "Horizon has not worked out what this mod needs yet.": "HorizonはこのModに必要なものをまだ特定できていません。",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon はオープンに開発されています。スポンサーが次のリリースを支えています。",
   "Horizon mods": "Horizon用Mod",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizonは他のランチャーと同様に、Minecraft: Java Editionを所有するMicrosoftアカウントが必要です。",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizonは他のランチャーと同様に、Minecraft: Java Editionを所有するMicrosoftアカウントが必要です。これにより、あなたの名前とスキンでオンラインサーバーに接続できます。",
@@ -972,7 +971,6 @@
   "Stopped": "停止中",
   "Stopping": "停止中",
   "Storage": "ストレージ",
-  "Support the work below": "以下の活動を支援",
   "Survival": "サバイバル",
   "System": "システム",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "システム設定（{language}）に従います。未翻訳のテキストは英語で表示されます。",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "パフォーマンスモードは、ガラスやぼかしのない無地のパネルを描きます。",
   "This theme's night draws solid panels, without glass or blur.": "このテーマの夜は、ガラスやぼかしのない無地のパネルを描きます。",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

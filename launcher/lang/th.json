@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizon ยังใช้รีซอร์สแพ็กนี้ไม่ได้ ดูสาเหตุในรายละเอียดทางเทคนิค",
   "Horizon crashed": "Horizon แครช",
   "Horizon has not worked out what this mod needs yet.": "Horizon ยังไม่ได้ตรวจว่าม็อดนี้ต้องใช้อะไรบ้าง",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon พัฒนาอย่างเปิดเผย ผู้สนับสนุนช่วยให้ทุนรุ่นถัดไป",
   "Horizon mods": "ม็อด Horizon",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizon ต้องใช้บัญชี Microsoft ที่มี Minecraft: Java Edition เหมือนลันเชอร์อื่น",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizon ต้องใช้บัญชี Microsoft ที่มี Minecraft: Java Edition เหมือนลันเชอร์อื่น และใช้ชื่อกับสกินของคุณเล่นเซิร์ฟเวอร์ออนไลน์ด้วย",
@@ -972,7 +971,6 @@
   "Stopped": "หยุดแล้ว",
   "Stopping": "กำลังหยุด",
   "Storage": "การจัดเก็บ",
-  "Support the work below": "สนับสนุนงานด้านล่าง",
   "Survival": "เอาชีวิตรอด",
   "System": "ระบบ",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "ตามระบบ: ใช้ภาษาของคอมพิวเตอร์ ซึ่งตอนนี้คือ {language} ข้อความที่ยังไม่ได้แปลจะแสดงเป็นภาษาอังกฤษ",
@@ -1377,5 +1375,8 @@
   "Performance mode draws solid panels, without glass or blur.": "โหมดประสิทธิภาพวาดแผงทึบ ไม่มีกระจกหรือความเบลอ",
   "This theme's night draws solid panels, without glass or blur.": "กลางคืนของธีมนี้วาดแผงทึบ ไม่มีกระจกหรือความเบลอ",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

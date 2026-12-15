@@ -941,6 +941,7 @@ fn listed_tag(tag: &str, bytes: &[u8]) -> horizon_release_sign::dist::Tag {
             sha256: sha256(bytes),
             size: bytes.len() as u64,
         }],
+        minecraft: None,
     }
 }
 

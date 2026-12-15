@@ -20,6 +20,14 @@ pub(super) const SIDE_BY_SIDE: f32 = 1200.;
 /// Under this window width the top bar's tabs tighten and Settings' sections go above the page.
 pub(super) const COMPACT: f32 = 1180.;
 
+/// Why Home's version chip carries the Outdated warning treatment.
+enum OutdatedChip {
+    /// Known earlier Minecraft version (e.g. `"26.3"`).
+    Minecraft(String),
+    /// Retained listed legacy release without Minecraft metadata in a grouped catalog.
+    Legacy,
+}
+
 /// The Version menu's state (Home's picker).
 #[derive(Default)]
 pub(super) struct PickerState {
@@ -83,6 +91,7 @@ impl Launcher {
                 .items_center()
                 .gap(px(10.))
                 .child(self.play_group(tag, prepared || java.is_some(), cx))
+                .children(self.version_chip(cx))
                 .children(Some(mods))
                 .children(self.folder_group(java.is_none(), cx))
                 .children(settings(self, cx))
@@ -100,6 +109,7 @@ impl Launcher {
                         .items_center()
                         .gap(px(10.))
                         .child(self.play_group(tag, prepared || java.is_some(), cx))
+                        .children(self.version_chip(cx))
                         .children(self.folder_group(java.is_none(), cx))
                         .children(settings(self, cx)),
                 )
@@ -248,7 +258,6 @@ impl Launcher {
             44.,
             FontWeight::SEMIBOLD,
         );
-        let version = self.version_chip(cx);
         let whats_new = self.whats_new_link(cx);
         div()
             .mt(px(16.))
@@ -291,7 +300,6 @@ impl Launcher {
                     .flex_none()
                     .items_center()
                     .gap(px(8.))
-                    .children(version)
                     .children(whats_new),
             )
     }
@@ -984,19 +992,155 @@ impl Launcher {
         )
     }
 
-    /// What the instance plays, at the title's right: "Latest version", "Nov 11 update",
-    /// "26.3 · Fabric 0.17". Its versions are in instance settings, which a click opens on
-    /// Installation.
+    /// A Horizon instance's Minecraft version label (`"26.4 · Latest"` or `"26.3 · Dec 13"`) and,
+    /// when it plays an outdated build (an earlier Minecraft version or a listed legacy untagged
+    /// release in a grouped catalog), the warning reason.
+    fn minecraft_chip(
+        &self,
+        instance: &horizon_launcher::instances::Instance,
+    ) -> Option<(String, Option<OutdatedChip>)> {
+        if instance.java.is_some() {
+            return None;
+        }
+        let Load::Ready(releases) = &self.releases else {
+            return None;
+        };
+        let newest = releases
+            .iter()
+            .find(|r| r.nightly.is_some() && !r.prerelease);
+        let tag = instance
+            .version
+            .as_deref()
+            .or_else(|| self.version_of(instance).map(String::as_str))
+            .or_else(|| newest.map(|r| r.tag.as_str()))?;
+        let grouped = horizon_launcher::version_groups::groups(releases);
+        let build = releases.iter().find(|r| r.tag == tag);
+        if let Some(minecraft) = self.minecraft_of_tag(tag) {
+            let when = match build {
+                Some(build) if newest.is_some_and(|n| n.tag == build.tag) => {
+                    tr("Latest").to_string()
+                }
+                Some(build) => glass_versions::published(&build.date, ""),
+                None => horizon_launcher::nightly::published(tag)
+                    .map(|(date, _)| glass_versions::published(&date, ""))
+                    .unwrap_or_else(|| self.version_label(tag)),
+            };
+            let outdated = grouped
+                .as_ref()
+                .filter(|g| g.current.minecraft != minecraft)
+                .map(|_| OutdatedChip::Minecraft(minecraft.to_owned()));
+            return Some((format!("{minecraft} · {when}"), outdated));
+        }
+        if grouped.is_some() && build.is_some() {
+            return Some((self.sheet_version(instance), Some(OutdatedChip::Legacy)));
+        }
+        None
+    }
+
+    /// What the instance plays, beside Play: "26.4 · Latest", "26.3 · Dec 6" (the Minecraft version
+    /// and, unless it is the newest build, the day its build came out), else "Latest version",
+    /// "Nov 11 update" or "26.3 · Fabric 0.17". When pinned to an outdated Minecraft version, styles
+    /// the button with a clear warning accent and an `Outdated` badge so players never forget.
     fn version_chip(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let instance = self.selected_instance()?.clone();
-        let label = self.sheet_version(&instance);
-        Some(
+        let (label, outdated_chip) = match self.minecraft_chip(&instance) {
+            Some((label, outdated)) => (label, outdated),
+            None => (self.sheet_version(&instance), None),
+        };
+        let button = if let Some(outdated_reason) = outdated_chip {
+            let tip = match outdated_reason {
+                OutdatedChip::Minecraft(mc_ver) => trf(
+                    "Minecraft {version} is outdated and no longer supported. Change the version in instance settings.",
+                    &[("version", &mc_ver)],
+                ),
+                OutdatedChip::Legacy => format!(
+                    "{} — {}",
+                    tr("Outdated · Unsupported"),
+                    tr("Change the version in instance settings"),
+                ),
+            };
+            let id = SharedString::from("home-version");
+            let warn = ui::warn();
+            let danger = ui::danger();
+            track_hover(
+                div()
+                    .id(id.clone())
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(9.))
+                    .h(px(TALL))
+                    .pl(px(14.))
+                    .pr(px(14.))
+                    .rounded(px(radius::CONTROL))
+                    .overflow_hidden()
+                    .bg(danger.opacity(0.20))
+                    .border_1()
+                    .border_color(warn.opacity(0.85))
+                    .cursor_pointer()
+                    .font_family(horizon_theme::glass::FONT)
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(white(ink::FULL))
+                    .active(|s| s.bg(danger.opacity(0.30)))
+                    .shadow(ui::glows(vec![
+                        gpui::BoxShadow {
+                            color: warn.opacity(0.22),
+                            offset: gpui::point(px(0.), px(1.)),
+                            blur_radius: px(0.),
+                            spread_radius: px(0.),
+                            inset: true,
+                        },
+                        gpui::BoxShadow {
+                            color: warn.opacity(0.42),
+                            offset: gpui::point(px(0.), px(4.)),
+                            blur_radius: px(18.),
+                            spread_radius: px(-6.),
+                            inset: false,
+                        },
+                    ]))
+                    .child(ui::hover_edge(&id, radius::CONTROL, 0.06, true))
+                    .child(ui::sheen(&id))
+                    .child(ui::icon("information-circle", 18., warn).relative())
+                    .child(div().relative().child(label))
+                    .child(div().relative().child(glass_versions::outdated_tag()))
+                    .tooltip(ui::tip(tip)),
+                id,
+            )
+        } else {
+            // Picking the Minecraft version matters now (#23669): an accent edge with a soft glow,
+            // and Play's sheen under the pointer, so it reads as the next thing to look at after Play.
+            let accent = ui::color(self.look.accent);
             hero_button("home-version", "package-01", label.into())
+                .h(px(TALL))
+                .overflow_hidden()
+                .border_color(accent.opacity(0.8))
+                .shadow(ui::glows(vec![
+                    gpui::BoxShadow {
+                        color: white(0.14),
+                        offset: gpui::point(px(0.), px(1.)),
+                        blur_radius: px(0.),
+                        spread_radius: px(0.),
+                        inset: true,
+                    },
+                    gpui::BoxShadow {
+                        color: accent.opacity(0.35),
+                        offset: gpui::point(px(0.), px(4.)),
+                        blur_radius: px(18.),
+                        spread_radius: px(-6.),
+                        inset: false,
+                    },
+                ]))
+                .child(ui::sheen(&SharedString::from("home-version")))
                 .tooltip(ui::tip(tr("Change the version in instance settings")))
-                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                    this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
-                    cx.notify();
-                })),
+        };
+        Some(
+            button.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.open_instance_sheet(instance.clone(), glass_sheet::SheetTab::Installation);
+                cx.notify();
+            })),
         )
     }
 

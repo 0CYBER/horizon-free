@@ -324,6 +324,7 @@ mod tests {
                     sha256: horizon_release_sign::sha256_hex(b"tool"),
                     size: 4,
                 }],
+                minecraft: None,
             }],
             objects: Default::default(),
             links: serde_json::Value::Null,

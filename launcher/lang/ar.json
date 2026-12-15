@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "لم يستطع هورايزون استخدام حزمة الموارد هذه بعد؛ توضح التفاصيل التقنية السبب.",
   "Horizon crashed": "تعطل تطبيق هورايزون",
   "Horizon has not worked out what this mod needs yet.": "لم يحدد هورايزون بعد ما يحتاجه هذا التعديل.",
-  "Horizon is built in the open. Sponsors fund the next release.": "يتم تطوير هورايزون بشكل مفتوح. يمول الرعاة الإصدار القادم.",
   "Horizon mods": "تعديلات هورايزون",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "يحتاج هورايزون إلى حساب مايكروسوفت يمتلك ماين كرافت: إصدار جافا، تمامًا مثل المشغلات الأخرى.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "يحتاج هورايزون إلى حساب مايكروسوفت يمتلك ماين كرافت: إصدار جافا، مثل المشغلات الأخرى. كما أنه يدعم الخوادم عبر الإنترنت باسمك ومظهرك (Skin).",
@@ -972,7 +971,6 @@
   "Stopped": "متوقف",
   "Stopping": "جاري الإيقاف",
   "Storage": "التخزين",
-  "Support the work below": "دعم العمل أدناه",
   "Survival": "البقاء",
   "System": "النظام",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "يتبع النظام لغة جهازك: {language} هنا. النص الذي لم يُترجم بعد يظهر باللغة الإنجليزية.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "وضع الأداء يرسم ألواحًا مصمتة، دون زجاج أو تمويه.",
   "This theme's night draws solid panels, without glass or blur.": "ليل هذه السمة يرسم ألواحًا مصمتة، دون زجاج أو تمويه.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

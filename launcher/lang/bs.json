@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizon još nije mogao koristiti ovaj paket resursa; tehnički detalji kažu zašto.",
   "Horizon crashed": "Horizon se srušio",
   "Horizon has not worked out what this mod needs yet.": "Horizon još nije utvrdio šta ovaj mod treba.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon je izgrađen na otvorenom. Sponzori financiraju sljedeće izdanje.",
   "Horizon mods": "Horizon modovi",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizon treba Microsoft nalog koji posjeduje Minecraft: Java Edition, kao i drugi pokretači.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizon treba Microsoft nalog koji posjeduje Minecraft: Java Edition, kao i drugi pokretači. Također reproducira online servere s vašim imenom i kožom.",
@@ -972,7 +971,6 @@
   "Stopped": "Zaustavljeno",
   "Stopping": "Zaustavljanje",
   "Storage": "Pohrana",
-  "Support the work below": "Podržite rad u nastavku",
   "Survival": "Opstanak",
   "System": "Sistem",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "Sistem prati jezik vašeg računara: {language} ovdje. Niz koji još nije preveden prikazuje se na engleskom.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "Režim performansi crta pune panele, bez stakla i zamućenja.",
   "This theme's night draws solid panels, without glass or blur.": "Noć ove teme crta pune panele, bez stakla i zamućenja.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

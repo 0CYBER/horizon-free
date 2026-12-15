@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Το Horizon δεν μπόρεσε να χρησιμοποιήσει ακόμη αυτό το πακέτο πόρων· η τεχνική λεπτομέρεια λέει γιατί.",
   "Horizon crashed": "Το Horizon κατέρρευσε",
   "Horizon has not worked out what this mod needs yet.": "Το Horizon δεν έχει καταλάβει ακόμη τι χρειάζεται αυτό το mod.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Το Horizon είναι χτισμένο στο ύπαιθρο. Οι χορηγοί χρηματοδοτούν την επόμενη κυκλοφορία.",
   "Horizon mods": "Mods του Horizon",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Το Horizon χρειάζεται έναν λογαριασμό Microsoft στον οποίο ανήκει το Minecraft: Java Edition, όπως και άλλοι εκτοξευτές.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Το Horizon χρειάζεται έναν λογαριασμό Microsoft στον οποίο ανήκει το Minecraft: Java Edition, όπως και άλλοι εκτοξευτές. Παίζει επίσης διαδικτυακούς διακομιστές με το όνομα και το δέρμα σας.",
@@ -972,7 +971,6 @@
   "Stopped": "Σταμάτησε",
   "Stopping": "Σταματώντας",
   "Storage": "Αποθήκευση",
-  "Support the work below": "Υποστηρίξτε την παρακάτω εργασία",
   "Survival": "Επιβίωση",
   "System": "Σύστημα",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "Το σύστημα ακολουθεί τη γλώσσα του υπολογιστή σας: {language} εδώ. Μια συμβολοσειρά που δεν έχει μεταφραστεί ακόμα εμφανίζεται στα Αγγλικά.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "Η λειτουργία Performance σχεδιάζει συμπαγή πάνελ, χωρίς γυαλί ή θόλωμα.",
   "This theme's night draws solid panels, without glass or blur.": "Η νύχτα αυτού του θέματος σχεδιάζει συμπαγή πάνελ, χωρίς γυαλί ή θόλωμα.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

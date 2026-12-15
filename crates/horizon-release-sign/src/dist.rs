@@ -495,6 +495,12 @@ pub struct Tag {
     /// SHA-256 of the tag's `SHA256SUMS`.
     pub sums: String,
     pub files: Vec<File>,
+    /// The Minecraft version a game build plays (its `research-lock.json`'s `minecraft.version`), when
+    /// the publisher names it (serialized as `"minecraft"` on `dl.playhorizon.dev/dist/releases.json`,
+    /// also accepting `"minecraft_version"`): the launcher's Versions page groups builds by it
+    /// (#23669). None for other tags and in lists published before it.
+    #[serde(default, alias = "minecraft_version")]
+    pub minecraft: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

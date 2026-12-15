@@ -93,6 +93,20 @@ impl Launcher {
             this.go(Page::Settings);
             cx.notify();
         }));
+        // Subtle Sponsor link in the top bar so Versions stays focused on builds.
+        let sponsor = (!self.links.sponsor.is_empty()).then(|| {
+            let url = self.links.sponsor.clone();
+            shell::action("topbar-sponsor", shell::Action::Quiet, &t)
+                .px(px(12.))
+                .gap(px(7.))
+                .child(
+                    div()
+                        .relative()
+                        .child(blocks::icon("heart", 15., shell::c(n.ink_soft))),
+                )
+                .child(shell::label(tr("Sponsor")))
+                .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url))
+        });
         // The last native build's log, when there is one (`native_log_page`).
         let build_log = self.native_log.available.then(|| {
             tab_action("topbar-native-log", "Build log", &t).on_click(cx.listener(
@@ -123,6 +137,7 @@ impl Launcher {
                     .items_center()
                     .gap(px(8.))
                     .children(build_log)
+                    .children(sponsor)
                     .child(account)
                     .child(settings),
             )
@@ -333,14 +348,6 @@ impl Launcher {
                 side = side.child(hide);
             }
             foot = foot.child(side);
-        }
-        if !self.links.sponsor.is_empty() {
-            foot = foot.child(link(
-                "sponsor",
-                tr("Sponsor"),
-                "heart",
-                self.links.sponsor.clone(),
-            ));
         }
         if !self.links.discord.is_empty() {
             foot = foot.child(link(

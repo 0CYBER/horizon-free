@@ -290,6 +290,9 @@ impl Launcher {
 
     pub(super) fn open_instance_dialog(&mut self, editing: Option<Instance>) {
         self.version_menu = false;
+        self.minecraft_menu = false;
+        // Each instance's sheet opens at its top.
+        self.sheet_scroll = Scrollbar::default();
         // The hook fields start again from the saved instance, not from what was left typed, and
         // so does the memory box.
         self.launch = None;
@@ -601,7 +604,7 @@ impl Launcher {
                         }
                     }
                     Err(e) => {
-                        this.installed = backend::installed();
+                        this.refresh_installed();
                         if let Some(d) = &mut this.instances.dialog {
                             d.busy = false;
                             d.error = Some(e);

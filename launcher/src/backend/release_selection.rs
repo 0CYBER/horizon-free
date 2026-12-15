@@ -37,6 +37,7 @@ pub(super) fn snapshot(tag: &str) -> Result<Vec<Release>, String> {
         asset: asset.map(|a| (a.to_owned(), 0)),
         prerelease: true,
         nightly: Some(tag.to_owned()),
+        minecraft: None,
     }])
 }
 

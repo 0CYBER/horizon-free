@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizon האָט נאָך נישט געקענט ניצן דעם מיטל פּאַק; די טעכנישע פּרטים זאָגן פֿאַר וואָס.",
   "Horizon crashed": "Horizon איז געקראַשט",
   "Horizon has not worked out what this mod needs yet.": "Horizon האָט נאָך נישט דערפֿיגורט וואָס דער מאָד דאַרף.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon איז געבויט אין די עפענען. ספּאָנסאָרס פאָנד די ווייַטער מעלדונג.",
   "Horizon mods": "Horizon מאָדס",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizon דאַרף אַ Microsoft חשבון וואָס אָונז Minecraft: Java אַדישאַן, ווי אנדערע לאַונטשערס.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizon דאַרף אַ Microsoft חשבון וואָס אָונז Minecraft: Java אַדישאַן, ווי אנדערע לאַונטשערס. עס אויך פיעסעס אָנליין סערווערס מיט דיין נאָמען און הויט.",
@@ -972,7 +971,6 @@
   "Stopped": "אפגעשטעלט",
   "Stopping": "שטעלט זיך אָפּ",
   "Storage": "סטאָרידזש",
-  "Support the work below": "שטיצן די אַרבעט אונטן",
   "Survival": "ניצל",
   "System": "סיסטעם",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "סיסטעם גייט דיין קאָמפּיוטער ס שפּראַך: {language} דאָ. א שטריקל וואָס איז נישט איבערגעזעצט נאָך איז געוויזן אין ענגליש.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "פאָרשטעלונג מאָדע צייכנט סאָלידע פּאַנעלן, אָן גלאָז און בלאַר.",
   "This theme's night draws solid panels, without glass or blur.": "די נאכט פון דער טעמע צייכנט סאָלידע פּאַנעלן, אָן גלאָז און בלאַר.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

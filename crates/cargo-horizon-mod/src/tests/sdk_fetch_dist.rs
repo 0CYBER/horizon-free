@@ -22,6 +22,7 @@ fn listing(base: &Path, tags: &[&str]) -> Releases {
                     }
                 })
                 .collect(),
+            minecraft: None,
         })
         .collect();
     Releases {

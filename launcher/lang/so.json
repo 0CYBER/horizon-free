@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizon weli ma isticmaali karin xirmadan kheyraadka; faahfaahinta farsamada ayaa sheegaysa sababta.",
   "Horizon crashed": "Horizon wuu burburay",
   "Horizon has not worked out what this mod needs yet.": "Horizon weli ma ogaanin waxa mod-kanu u baahan yahay.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon waxa lagu dhisay meel banaan ah. Kafiilka ayaa maalgeliya sii deynta soo socota.",
   "Horizon mods": "Mods-ka Horizon",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizon wuxuu u baahan yahay akoon Microsoft ah oo leh Minecraft: Java Edition, sida soosaarayaasha kale.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizon wuxuu u baahan yahay akoon Microsoft ah oo leh Minecraft: Java Edition, sida soosaarayaasha kale. Waxa kale oo ay ku ciyaartaa server-yada khadka ee magacaaga iyo maqaarkaaga.",
@@ -972,7 +971,6 @@
   "Stopped": "Joogsaday",
   "Stopping": "Waa la joojinayaa",
   "Storage": "Kaydinta",
-  "Support the work below": "Taageer shaqada hoose",
   "Survival": "Badbaado",
   "System": "Nidaamka",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "Nidaamku wuxuu raacayaa luqadaada kumbuyuutarka: {language} halkan. Xadhig aan weli latarjumin ayaa ku tuseysa Ingiriis.",
@@ -1369,5 +1367,8 @@
   "Performance mode draws solid panels, without glass or blur.": "Qaabka waxqabadka wuxuu sawiraa baalas adag, oo aan muraayad ama khafiifyeyn lahayn.",
   "This theme's night draws solid panels, without glass or blur.": "Habeenka mowduucan wuxuu sawiraa baalas adag, oo aan muraayad ama khafiifyeyn lahayn.",
   "The server gets a copy: your single-player world stays as it is.": "The server gets a copy: your single-player world stays as it is.",
-  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world."
+  "You have no single-player world yet: play one first, or choose New world.": "You have no single-player world yet: play one first, or choose New world.",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }

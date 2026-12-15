@@ -62,7 +62,7 @@ impl Launcher {
             .map_or_else(|| instances::DEFAULT.into(), |i| i.id.clone());
         match instances::manual_install_target(id) {
             Ok(target) => self.queue_install(release.clone(), InstallSource::Manual(target)),
-            Err(e) => self.install_error = Some((release.tag.clone(), e)),
+            Err(e) => self.record_install_error(release.tag.clone(), e),
         }
     }
 
@@ -83,18 +83,20 @@ impl Launcher {
         let preparing = self
             .prepare_tag
             .as_deref()
-            .map(|tag| (tag, backend::prepared_in(tag)));
+            .map(|tag| (tag.to_owned(), backend::prepared_in(tag)));
         while let Some(QueuedInstall { release, source }) = take_next_install(
             &mut self.install_queue,
             &self.removing,
-            preparing.as_ref().map(|(tag, base)| (*tag, base.as_str())),
+            preparing
+                .as_ref()
+                .map(|(tag, base)| (tag.as_str(), base.as_str())),
         ) {
             match source {
                 InstallSource::Instance => {
                     // A different window may already have supplied an instance's queued build.
                     if backend::is_installed(&release.tag) {
                         if !self.installed.contains(&release.tag) {
-                            self.installed = backend::installed();
+                            self.refresh_installed();
                         }
                         self.stable_install
                             .take_if(|stable| stable.tag == release.tag);
@@ -1116,6 +1118,7 @@ mod tests {
             asset: Some(("fixture".into(), 1)),
             prerelease: false,
             nightly: None,
+            minecraft: None,
         };
         QueuedInstall { release, source }
     }

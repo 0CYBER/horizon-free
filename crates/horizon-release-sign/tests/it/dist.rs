@@ -897,3 +897,72 @@ fn the_tool_makes_signs_and_verifies_a_dist_folder() {
     assert!(String::from_utf8_lossy(&refused.stderr).contains("roles-1.json refused"));
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn releases_tag_reads_minecraft_and_minecraft_version_with_fallback() {
+    let k = keys(2);
+    let r = Roles::from_root(root(&[&k[0]], 1))
+        .next(&signed(
+            Kind::Roles,
+            &roles_payload(
+                1,
+                &Spec {
+                    root: &[&k[0]],
+                    threshold: 1,
+                    releases: public(&[&k[1]]),
+                    launcher: vec![],
+                    registry: vec![],
+                    floors: (1, 0),
+                },
+            ),
+            &[&k[0]],
+        ))
+        .unwrap();
+    let sums = horizon_release_sign::sha256_hex(SUMS);
+    let file = json!({"name": "game.zip", "sha256": "ab".repeat(32), "size": 12});
+    let body = json!({
+        "tags": [
+            {
+                "tag": "nightly-2026-12-15-aaaaaaa",
+                "title": "Nightly 2026-12-15 · aaaaaaa",
+                "sums": sums,
+                "files": [file],
+                "minecraft": "26.4",
+            },
+            {
+                "tag": "nightly-2026-12-13-bbbbbbb",
+                "title": "Nightly 2026-12-13 · bbbbbbb",
+                "sums": sums,
+                "files": [file],
+                "minecraft_version": "26.3",
+            },
+            {
+                "tag": "nightly-2026-11-22-ccccccc",
+                "title": "Nightly 2026-11-22 · ccccccc",
+                "sums": sums,
+                "files": [file],
+            },
+        ],
+        "bases": ["https://dl.example.com/{tag}/{file}"],
+    });
+    let payload = dist::make_payload(
+        Kind::Releases,
+        1,
+        1,
+        "2026-12-15T18:00:00Z",
+        body.to_string().as_bytes(),
+    )
+    .unwrap();
+    let list = dist::check_list(
+        Kind::Releases,
+        &signed(Kind::Releases, &payload, &[&k[1]]),
+        &r,
+    )
+    .unwrap();
+    let Body::Releases(releases) = list.body else {
+        panic!("expected Releases body");
+    };
+    assert_eq!(releases.tags[0].minecraft.as_deref(), Some("26.4"));
+    assert_eq!(releases.tags[1].minecraft.as_deref(), Some("26.3"));
+    assert_eq!(releases.tags[2].minecraft, None);
+}

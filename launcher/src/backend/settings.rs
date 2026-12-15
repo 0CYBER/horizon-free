@@ -85,6 +85,11 @@ pub struct Settings {
     /// (`prune_old_versions`). Only a player who turned it off has `false` here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prune_old_versions: Option<bool>,
+    /// Whether Versions and Instance Settings list older, unsupported Minecraft versions.
+    /// Off by default so only the current Minecraft version (plus any already-installed or
+    /// pinned older version) is shown unless the player opts in.
+    #[serde(default)]
+    pub show_outdated_versions: bool,
     /// How many of the newest release versions pruning keeps. Unset means [`KEEP_NEWEST`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_versions: Option<usize>,
@@ -560,6 +565,7 @@ impl Settings {
             drop_bad::<std::path::PathBuf>(fields, "server_dir");
             drop_bad::<Option<bool>>(fields, "install_new_versions");
             drop_bad::<Option<bool>>(fields, "prune_old_versions");
+            drop_bad::<bool>(fields, "show_outdated_versions");
             drop_bad::<Option<usize>>(fields, "keep_versions");
             drop_bad::<Option<bool>>(fields, "desktop_entry");
             drop_bad::<String>(fields, "game_args");
@@ -864,5 +870,17 @@ mod tests {
             "{}",
             path.display()
         );
+    }
+
+    #[test]
+    fn show_outdated_versions_defaults_off_and_drops_malformed_values() {
+        assert!(!Settings::default().show_outdated_versions);
+        assert!(!Settings::parse("{}").show_outdated_versions);
+        assert!(Settings::parse(r#"{"show_outdated_versions": true}"#).show_outdated_versions);
+        assert!(!Settings::parse(r#"{"show_outdated_versions": false}"#).show_outdated_versions);
+        let parsed =
+            Settings::parse(r#"{"show_outdated_versions": "yes", "install_new_versions": false}"#);
+        assert!(!parsed.show_outdated_versions);
+        assert!(!parsed.auto_install());
     }
 }

@@ -399,7 +399,6 @@
   "Horizon could not use this resource pack yet; the technical detail says why.": "Horizon ne peut pas encore utiliser ce pack de ressources ; le détail technique explique pourquoi.",
   "Horizon crashed": "Horizon a planté",
   "Horizon has not worked out what this mod needs yet.": "Horizon n'a pas encore déterminé ce dont ce mod a besoin.",
-  "Horizon is built in the open. Sponsors fund the next release.": "Horizon est développé en libre accès. Les sponsors financent la prochaine version.",
   "Horizon mods": "Mods Horizon",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers.": "Horizon a besoin d'un compte Microsoft qui possède Minecraft: Java Edition, comme les autres launchers.",
   "Horizon needs a Microsoft account that owns Minecraft: Java Edition, like other launchers. It also plays online servers with your name and skin.": "Horizon a besoin d'un compte Microsoft qui possède Minecraft: Java Edition, comme les autres launchers. Il permet aussi de jouer sur les serveurs en ligne avec votre nom et votre skin.",
@@ -972,7 +971,6 @@
   "Stopped": "Arrêté",
   "Stopping": "Arrêt",
   "Storage": "Stockage",
-  "Support the work below": "Soutenez le projet ci-dessous",
   "Survival": "Survie",
   "System": "Système",
   "System follows your computer's language: {language} here. A string not translated yet shows in English.": "Système suit la langue de votre ordinateur : ici {language}. Un texte pas encore traduit s'affiche en anglais.",
@@ -1370,5 +1368,8 @@
   "Performance mode draws solid panels, without glass or blur.": "Mode performance dessine des panneaux unis, sans verre ni flou.",
   "This theme's night draws solid panels, without glass or blur.": "La nuit de ce thème dessine des panneaux unis, sans verre ni flou.",
   "The server gets a copy: your single-player world stays as it is.": "Le serveur en reçoit une copie, votre monde solo reste tel quel.",
-  "You have no single-player world yet: play one first, or choose New world.": "Vous n'avez pas encore de monde solo : créez-en un ou sélectionnez Nouveau Monde"
+  "You have no single-player world yet: play one first, or choose New world.": "Vous n'avez pas encore de monde solo : créez-en un ou sélectionnez Nouveau Monde",
+  "Other builds": "Other builds",
+  "Last updated {date}": "Last updated {date}",
+  "Engine version: {label}": "Engine version: {label}"
 }
