@@ -1665,6 +1665,20 @@ impl Game<'_> {
         if self.remote.is_some() {
             return;
         }
+        // No gateway block entity in this level: every placement path makes the gateway's
+        // block entity beside its block (the gateway feature, block edits, chunk saves), so
+        // no box the entities sweep through holds a gateway. Travellers already inside a
+        // gateway (removed under them) still advance.
+        if self
+            .world
+            .block_entities
+            .listed(horizon_client::block_entities::Listed::EndGateway)
+            .next()
+            .is_none()
+        {
+            self.handle_end_gateway_portals_phase(true);
+            return;
+        }
         let is_gateway = |game: &Self, p: BlockPos| {
             &*game.res.facts().get(game.world.block(p.x, p.y, p.z)).name == "minecraft:end_gateway"
         };

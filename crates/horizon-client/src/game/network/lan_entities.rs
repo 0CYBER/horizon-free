@@ -809,8 +809,11 @@ impl Game<'_> {
     /// `ClientSuggestionProvider.getSelectedEntities` suggests).
     pub(super) fn lan_entity_uuids(&mut self, states: &mut States) {
         // A bare state is never paired: its UUID is never read.
+        states.resolve_uuids(|id| ints_uuid(self.uuid_for(id)));
+        if self.persist.forced_meta.is_empty() {
+            return;
+        }
         for e in states.as_mut_slice().iter_mut().filter(|e| !e.bare) {
-            e.uuid = ints_uuid(self.uuid_for(e.id as u32));
             if let Some(bits) = self.persist.forced_meta.get(&(e.id as u32)) {
                 e.forced_meta = *bits;
             }

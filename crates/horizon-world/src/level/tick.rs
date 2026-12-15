@@ -2066,8 +2066,9 @@ impl Behaviours {
         });
     }
     /// [`Self::tick_chunk_random`], where `next_ticking` may also give the
-    /// section's [`RandomTickMask`]: a drawn position outside it is not read,
-    /// as its random tick would do nothing. The draws are the same. After a
+    /// section's [`RandomTickMask`]: a drawn position in a clear group is not
+    /// read, as its random tick would do nothing; one in a set group is read
+    /// and checked there, as vanilla does. The draws are the same. After a
     /// position that did tick, the section is asked for again (its blocks may
     /// have changed): a mask is only trusted for the blocks as they are.
     pub fn tick_chunk_random_masked<L: LevelAccess + ?Sized>(
@@ -2200,34 +2201,39 @@ pub enum RandomTickMaskUpdate {
     Replace(Option<RandomTickMask>),
 }
 
-/// Which of a section's 4,096 blocks a random tick can do anything for
-/// ([`Behaviours::random_tick_candidate`]), one bit each in the section's
-/// index order (`y << 8 | z << 4 | x`). Vanilla reads the block at every drawn
-/// position; most hold stone, dirt or air, and the read is a cache miss.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RandomTickMask(pub [u64; 64]);
+/// Which of a section's 16-block groups hold a block a random tick can do anything for
+/// ([`Behaviours::random_tick_candidate`]): one bit per group of 16 in the section's index
+/// order (`y << 8 | z << 4 | x`, group `index >> 4`, one row of a section's `x`). A drawn
+/// position in a clear group is skipped as vanilla's read would do nothing; one in a set
+/// group reads the block and checks it there, as vanilla does. Vanilla reads the block at
+/// every drawn position; most hold stone, dirt or air, and the read is a cache miss. A
+/// set group is the size of what a random tick usually fills (a grass or snow layer, a
+/// leaf row, lava), so the mask stays a cheap filter without letting whole groups through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RandomTickMask(pub [u64; 4]);
 impl RandomTickMask {
     /// The mask of `blocks` (4,096 states in index order).
     pub fn of(blocks: &[u32], mut candidate: impl FnMut(u32) -> bool) -> Self {
-        let mut bits = [0u64; 64];
+        let mut bits = [0u64; 4];
         let mut last = None;
-        for (i, &state) in blocks.iter().enumerate().take(4096) {
-            let hit = match last {
+        for (g, group) in blocks.chunks(16).enumerate().take(256) {
+            let hit = group.iter().any(|&state| match last {
                 Some((s, hit)) if s == state => hit,
                 _ => {
                     let hit = candidate(state);
                     last = Some((state, hit));
                     hit
                 }
-            };
-            bits[i >> 6] |= u64::from(hit) << (i & 63);
+            });
+            bits[g >> 6] |= u64::from(hit) << (g & 63);
         }
         Self(bits)
     }
     #[inline]
     pub fn may_tick(&self, pos: BlockPos) -> bool {
         let i = ((pos.y & 15) << 8 | (pos.z & 15) << 4 | (pos.x & 15)) as usize;
-        self.0[i >> 6] >> (i & 63) & 1 != 0
+        let group = i >> 4;
+        self.0[group >> 6] >> (group & 63) & 1 != 0
     }
 }
 

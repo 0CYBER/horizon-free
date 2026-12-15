@@ -174,6 +174,12 @@ impl EntityState {
 pub struct States {
     list: Vec<EntityState>,
     len: usize,
+    /// For each slot, the entity id and the UUID last resolved for it by
+    /// [`States::resolve_uuids`]: an entity keeps its UUID while its id stays
+    /// the same, so the same slot's next state need not ask for it again.
+    /// None until the slot resolves; every `i32` (including `i32::MIN`) is a
+    /// valid entity id.
+    resolved: Vec<Option<(i32, u128)>>,
 }
 
 impl States {
@@ -185,6 +191,9 @@ impl States {
     pub fn add(&mut self, id: i32, uuid: u128, kind: &str) -> &mut EntityState {
         if self.len == self.list.len() {
             self.list.push(EntityState::default());
+        }
+        if self.len == self.resolved.len() {
+            self.resolved.push(None);
         }
         let e = &mut self.list[self.len];
         self.len += 1;
@@ -202,6 +211,9 @@ impl States {
         if self.len == self.list.len() {
             self.list.push(EntityState::default());
         }
+        if self.len == self.resolved.len() {
+            self.resolved.push(None);
+        }
         let e = &mut self.list[self.len];
         self.len += 1;
         e.reset_reusing_equipment_and_attributes(id, uuid, kind);
@@ -212,7 +224,32 @@ impl States {
             Some(slot) => *slot = e,
             None => self.list.push(e),
         }
+        if self.len == self.resolved.len() {
+            self.resolved.push(None);
+        } else {
+            // A pushed state's UUID is not one `resolve_uuids` resolved.
+            self.resolved[self.len] = None;
+        }
         self.len += 1;
+    }
+    /// Sets each non-bare state's `uuid` to `resolve(id)`, reusing the UUID the
+    /// slot's previous occupant resolved when it was the same entity id.
+    pub fn resolve_uuids(&mut self, mut resolve: impl FnMut(u32) -> u128) {
+        for (slot, e) in self.list[..self.len].iter_mut().enumerate() {
+            if e.bare {
+                continue;
+            }
+            if let Some((id, uuid)) = self.resolved.get(slot).copied().flatten()
+                && id == e.id
+            {
+                e.uuid = uuid;
+                continue;
+            }
+            e.uuid = resolve(e.id as u32);
+            if let Some(entry) = self.resolved.get_mut(slot) {
+                *entry = Some((e.id, e.uuid));
+            }
+        }
     }
     pub fn as_slice(&self) -> &[EntityState] {
         &self.list[..self.len]
@@ -2214,6 +2251,49 @@ mod tests {
             equipment,
             "clearing keeps the allocation"
         );
+    }
+
+    #[test]
+    fn resolve_uuids_reuses_a_slots_uuid_for_the_same_entity_id() {
+        let mut states = States::default();
+        let mut resolved = Vec::new();
+        let mut resolve = |id: u32| {
+            resolved.push(id);
+            100 + u128::from(id)
+        };
+        for _ in 0..2 {
+            states.clear();
+            states.add(7, 0, "minecraft:zombie");
+            states.add(9, 0, "minecraft:cow");
+            states.resolve_uuids(&mut resolve);
+            assert_eq!(states.as_slice()[0].uuid, 107);
+            assert_eq!(states.as_slice()[1].uuid, 109);
+        }
+        // Same ids in the same slots resolve once; a new id in a slot resolves
+        // again, a pushed state resolves even with its slot's id, and a bare
+        // state is never resolved (its UUID is never read).
+        states.clear();
+        states.add(8, 0, "minecraft:pig");
+        states.resolve_uuids(&mut resolve);
+        assert_eq!(states.as_slice()[0].uuid, 108);
+        states.clear();
+        let mut pushed = state(0.0);
+        pushed.id = 8;
+        pushed.uuid = 0;
+        states.push(pushed);
+        states.resolve_uuids(&mut resolve);
+        assert_eq!(states.as_slice()[0].uuid, 108);
+        states.clear();
+        states.add(10, 0, "minecraft:zombie").bare = true;
+        states.resolve_uuids(&mut resolve);
+        assert_eq!(states.as_slice()[0].uuid, 0);
+        // `i32::MIN` is a valid entity id (u32 2^31), not an empty cache slot.
+        states.clear();
+        states.add(i32::MIN, 0, "minecraft:zombie");
+        states.resolve_uuids(&mut resolve);
+        assert_eq!(states.as_slice()[0].uuid, 100 + u128::from(1u32 << 31));
+        drop(resolve);
+        assert_eq!(resolved, [7, 9, 8, 8, 1 << 31]);
     }
 
     /// The entity as added this tick, then its updates (one a tick).

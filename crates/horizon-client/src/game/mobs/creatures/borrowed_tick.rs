@@ -238,6 +238,10 @@ impl Game<'_> {
                 let path_changes = horizon_client::mobs::collision_changes(&base, &path_writes);
                 laps.lap("creature_prepare");
                 let mut cached_difficulty: Option<((i32, i32), spawning::LocalDifficulty)> = None;
+                // The moon brightness of each biome sampled this tick: the
+                // environment sample depends only on the biome, the clocks and
+                // the weather, not on where in a chunk the mob is.
+                let mut cached_moon: Vec<(u16, Option<f32>)> = Vec::new();
                 while cursor < original_len {
                     let slot = cursor;
                     let i = match &positions {
@@ -529,8 +533,28 @@ impl Game<'_> {
                     let difficulty = match cached_difficulty {
                         Some((key, difficulty)) if key == chunk_key => difficulty,
                         _ => {
-                            let difficulty =
-                                self.local_difficulty([m.position.x, m.position.y, m.position.z]);
+                            let at = [m.position.x, m.position.y, m.position.z];
+                            let by = m.position.y.floor() as i32;
+                            let biome = self
+                                .world
+                                .chunks
+                                .get(&chunk_key)
+                                .map(|chunk| chunk.biome(bx, by, bz));
+                            let moon = match biome {
+                                Some(biome) => {
+                                    match cached_moon.iter().find(|(id, _)| *id == biome) {
+                                        Some((_, moon)) => *moon,
+                                        None => {
+                                            let moon =
+                                                self.moon_brightness_at(&self.world, self.dim, at);
+                                            cached_moon.push((biome, moon));
+                                            moon
+                                        }
+                                    }
+                                }
+                                None => None,
+                            };
+                            let difficulty = self.local_difficulty_with_moon(at, moon);
                             cached_difficulty = Some((chunk_key, difficulty));
                             difficulty
                         }

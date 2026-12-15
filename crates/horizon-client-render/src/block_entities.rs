@@ -294,9 +294,11 @@ pub enum Listed {
     Spawner,
     TrialSpawner,
     PotentSulfur,
+    /// End gateways: the server's per-tick entity sweep looks for one of these blocks.
+    EndGateway,
 }
 
-const LISTED_KINDS: usize = 8;
+const LISTED_KINDS: usize = 9;
 
 fn listed_kind(entity: &BlockEntity) -> Option<Listed> {
     match entity {
@@ -308,6 +310,7 @@ fn listed_kind(entity: &BlockEntity) -> Option<Listed> {
         BlockEntity::Spawner(_) => Some(Listed::Spawner),
         BlockEntity::TrialSpawner(_) => Some(Listed::TrialSpawner),
         BlockEntity::PotentSulfur(_) => Some(Listed::PotentSulfur),
+        BlockEntity::EndGateway(_) => Some(Listed::EndGateway),
         _ => None,
     }
 }
@@ -2730,6 +2733,34 @@ mod tests {
         assert_eq!(both, scanned(&b));
         b.clear();
         assert!(b.listed.iter().all(FxHashSet::is_empty));
+    }
+
+    #[test]
+    fn an_end_gateway_is_listed_exactly_while_its_block_entity_is_stored() {
+        let listed = |b: &BlockEntities| {
+            let mut v: Vec<Pos> = b.listed(Listed::EndGateway).map(|(p, _)| *p).collect();
+            v.sort();
+            v
+        };
+        let mut b = level();
+        let p = (4, 64, -9);
+        let gateway = || BlockEntity::for_block("minecraft:end_gateway").expect("a gateway");
+        b.insert(p, gateway());
+        assert_eq!(listed(&b), [p]);
+        let (lease, taken) = b.take(&p).unwrap();
+        assert_eq!(listed(&b), []);
+        b.put(lease, taken);
+        assert_eq!(listed(&b), [p]);
+        b.insert(p, hopper());
+        assert_eq!(listed(&b), []);
+        b.remove(&p);
+        assert_eq!(listed(&b), []);
+        b.load_chunk(vec![(p, gateway())]);
+        assert_eq!(listed(&b), [p]);
+        b.replace(p, BlockEntity::for_block("minecraft:end_gateway").unwrap());
+        assert_eq!(listed(&b), [p]);
+        b.retain(|pos, _| *pos != p);
+        assert_eq!(listed(&b), []);
     }
 
     const HOPPERS: i32 = 8000;

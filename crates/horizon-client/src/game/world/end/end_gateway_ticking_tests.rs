@@ -74,6 +74,14 @@ fn items_past_the_simulation_distance_enter_no_end_gateway() {
             .insert((cx, 0), Arc::new(Chunk::empty(cx, 0)));
         game.load_ticking_neighbourhood(cx, 0);
         game.world.set(x, 64, 8, gateway).unwrap();
+        // Every placement path makes the gateway's block entity beside its block
+        // (`EndGatewayFeature.place`, the block edits); the per-tick sweep skips
+        // entities in a level with none.
+        game.world
+            .block_entities
+            .get_or_insert_with((x, 64, 8), || {
+                horizon_client::containers::BlockEntity::EndGateway(Default::default())
+            });
         game.dropped
             .push(item(id, Vec3::new(f64::from(x) + 0.5, 64.2, 8.5)));
     }
@@ -124,6 +132,12 @@ fn a_fast_item_crosses_an_end_gateway_with_no_other_portal_loaded() {
         .insert((2, 0), Arc::new(Chunk::empty(2, 0)));
     game.load_ticking_neighbourhood(2, 0);
     game.world.set(40, 64, 8, gateway).unwrap();
+    // The block entity every placement path makes beside the gateway block.
+    game.world
+        .block_entities
+        .get_or_insert_with((40, 64, 8), || {
+            horizon_client::containers::BlockEntity::EndGateway(Default::default())
+        });
     game.dropped
         .push(item(1, Vec3::new(38.5, 64.2, 8.5)));
     game.update_chunk_tickets();

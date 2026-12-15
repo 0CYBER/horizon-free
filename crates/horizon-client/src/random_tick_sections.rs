@@ -64,10 +64,9 @@ struct Cached {
     /// reference count: the tick thread takes a mask per ticking section per
     /// tick, and an atomic count on a mask out of cache stalled the whole random
     /// tick loop, while an `Rc` cannot move with the level to a region's thread.
-    /// [`RandomTickSections::next_masked`] hands out a plain copy (512 bytes read
-    /// in a row, which the loop's draws would touch anyway), so nothing in the
-    /// loop counts references.
-    masks: Vec<Option<Box<RandomTickMask>>>,
+    /// [`RandomTickSections::next_masked`] hands out a plain copy (four words),
+    /// so nothing in the loop counts references.
+    masks: Vec<Option<RandomTickMask>>,
 }
 impl Cached {
     /// Re-read `chunk`'s sections whose section (or the chunk carrying them)
@@ -110,12 +109,9 @@ impl Cached {
         let y = self.sections.next_from(from_y)?;
         let index = ((y - self.sections.base) >> 4) as usize;
         let mask = self.masks[index].get_or_insert_with(|| {
-            Box::new(RandomTickSections::candidate_mask(
-                &chunk.sections[index],
-                &mut candidate,
-            ))
+            RandomTickSections::candidate_mask(&chunk.sections[index], &mut candidate)
         });
-        Some((y, (**mask).clone()))
+        Some((y, *mask))
     }
     /// [`Self::masked_from`] after a [`Self::refresh`] of `chunk`.
     fn next_masked(
@@ -141,37 +137,35 @@ impl Cached {
         let index = ((y - self.sections.base) >> 4) as usize;
         if self.masks.get(index).is_some_and(Option::is_none) {
             let chunk = self.chunk.upgrade()?;
-            self.masks[index] = Some(Box::new(RandomTickSections::candidate_mask(
+            self.masks[index] = Some(RandomTickSections::candidate_mask(
                 &chunk.sections[index],
                 &mut candidate,
-            )));
+            ));
         }
         let mask = self.masks.get(index)?.as_ref()?;
-        Some((y, (**mask).clone()))
+        Some((y, *mask))
     }
 }
-/// Set the bits of `bits` in `[i, j)`, `j <= 4096`, a whole word at a time.
-fn set_bits(bits: &mut [u64; 64], i: usize, j: usize) {
-    debug_assert!(i < j && j <= 4096);
-    let word = i >> 6;
-    if j <= (word + 1) * 64 {
-        let high = if j & 63 == 0 {
-            u64::MAX
-        } else {
-            (1u64 << (j & 63)) - 1
-        };
-        bits[word] |= (u64::MAX << (i & 63)) & high;
+/// Set the bits of `bits` for the 16-block groups `first..=last` (`last < 256`),
+/// a whole word at a time.
+fn set_groups(bits: &mut [u64; 4], first: usize, last: usize) {
+    debug_assert!(first <= last && last < 256);
+    let (fw, lw) = (first >> 6, last >> 6);
+    let lo = u64::MAX << (first & 63);
+    let hi = if last & 63 == 63 {
+        u64::MAX
+    } else {
+        (1u64 << ((last & 63) + 1)) - 1
+    };
+    if fw == lw {
+        bits[fw] |= lo & hi;
         return;
     }
-    bits[word] |= u64::MAX << (i & 63);
-    let mut word = word + 1;
-    while word < (j >> 6) {
-        bits[word] = u64::MAX;
-        word += 1;
+    bits[fw] |= lo;
+    for w in fw + 1..lw {
+        bits[w] = u64::MAX;
     }
-    if j & 63 != 0 {
-        bits[j >> 6] |= (1u64 << (j & 63)) - 1;
-    }
+    bits[lw] |= hi;
 }
 
 /// Vanilla keeps a count of randomly ticking blocks and fluids per section,
@@ -309,7 +303,7 @@ impl RandomTickSections {
         });
         for ((key, i, _), mask) in todo.into_iter().zip(masks) {
             if let Some(cached) = self.chunks.get_mut(&key) {
-                cached.masks[i] = Some(Box::new(mask));
+                cached.masks[i] = Some(mask);
             }
         }
     }
@@ -317,9 +311,9 @@ impl RandomTickSections {
         let blocks = &section.blocks;
         if let Some(state) = blocks.uniform() {
             return RandomTickMask(if candidate(state) {
-                [u64::MAX; 64]
+                [u64::MAX; 4]
             } else {
-                [0; 64]
+                [0; 4]
             });
         }
         let mut ids = [0u16; 4096];
@@ -331,8 +325,8 @@ impl RandomTickSections {
             for (i, &state) in palette.iter().enumerate() {
                 candidates[i] = candidate(state);
             }
-            let mut bits = [0u64; 64];
-            // A run of one palette id fills its words at once, which is
+            let mut bits = [0u64; 4];
+            // A run of one palette id fills its groups at once, which is
             // how terrain sections are stored; a run of one block is the
             // per-block loop below it was replaced by.
             let mut i = 0;
@@ -343,7 +337,7 @@ impl RandomTickSections {
                     j += 1;
                 }
                 if candidates[id as usize] {
-                    set_bits(&mut bits, i, j);
+                    set_groups(&mut bits, i >> 4, (j - 1) >> 4);
                 }
                 i = j;
             }
@@ -436,6 +430,13 @@ mod tests {
                         expected.push(p);
                     }
                     let p = after.block_random_pos(-32, y, 48, 15);
+                    let i = ((p.y & 15) << 8 | (p.z & 15) << 4 | (p.x & 15)) as usize;
+                    if candidate(states[i]) {
+                        assert!(
+                            optimized.may_tick(p),
+                            "a candidate block is in a clear group"
+                        );
+                    }
                     if optimized.may_tick(p) {
                         actual.push(p);
                     }
@@ -443,7 +444,17 @@ mod tests {
             }
             assert_eq!(expected, actual);
             assert_eq!(before.random_tick_value, after.random_tick_value);
-            // Independent wrapping i32 LCG oracle, including coordinate bits.
+            // Independent wrapping i32 LCG oracle, including coordinate bits,
+            // against the 16-block groups that hold at least one candidate.
+            let groups: [u64; 4] = std::array::from_fn(|w| {
+                let mut bits = 0u64;
+                for g in w * 64..(w + 1) * 64 {
+                    if states[g * 16..(g + 1) * 16].iter().any(|&s| candidate(s)) {
+                        bits |= 1 << (g & 63);
+                    }
+                }
+                bits
+            });
             let mut value = 12345u32;
             let mut oracle = Vec::new();
             for y in [-48, 16] {
@@ -455,7 +466,8 @@ mod tests {
                         48 + ((value >> 10) & 15) as i32,
                     );
                     let i = ((p.y & 15) << 8 | (p.z & 15) << 4 | (p.x & 15)) as usize;
-                    if candidate(states[i]) {
+                    let g = i >> 4;
+                    if groups[g >> 6] >> (g & 63) & 1 != 0 {
                         oracle.push(p);
                     }
                 }
@@ -491,11 +503,11 @@ mod tests {
         );
         section.blocks = Section::from_blocks(&[7u32; 4096]);
         assert_eq!(
-            RandomTickMask([u64::MAX; 64]),
+            RandomTickMask([u64::MAX; 4]),
             RandomTickSections::candidate_mask(&section, |id| id == 7)
         );
         assert_eq!(
-            RandomTickMask([0; 64]),
+            RandomTickMask([0; 4]),
             RandomTickSections::candidate_mask(&section, |id| id == 8)
         );
     }
@@ -543,6 +555,27 @@ mod tests {
             [MIN_Y, MIN_Y + 16, MIN_Y + 32]
         );
         drop(keep);
+    }
+
+    #[test]
+    fn a_mask_flags_a_group_with_a_candidate_and_clears_the_rest() {
+        use horizon_core::position::BlockPos;
+
+        // One candidate in group `1234 >> 4`: only that group is flagged, and
+        // every position of the group is allowed through (the draw reads and
+        // checks the block there).
+        let states = std::array::from_fn::<_, 4096, _>(|i| i as u32);
+        let mask = RandomTickMask::of(&states, |id| id == 1234);
+        let group = 1234 >> 4;
+        assert_eq!(mask.0[group >> 6], 1u64 << (group & 63));
+        for i in [1234usize, 1234 / 16 * 16, 1234 / 16 * 16 + 15] {
+            let p = BlockPos::new((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
+            assert!(mask.may_tick(p));
+        }
+        let clear = RandomTickMask::of(&states, |_| false);
+        assert_eq!(clear.0, [0; 4]);
+        let p = BlockPos::new(1234 & 15, 1234 >> 8, (1234 >> 4) & 15);
+        assert!(!clear.may_tick(p));
     }
 
     #[test]
