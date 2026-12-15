@@ -344,6 +344,105 @@ fn large_data_is_not_refused() {
 }
 
 #[test]
+fn older_structure_template_upgrades_palettes_block_entities_and_entities() {
+    let mut template = snbt(
+        "{DataVersion: 2500, size: [1, 1, 1], \
+          palette: [{Name: \"minecraft:grass\"}], \
+          palettes: [[{Name: \"minecraft:chain\", Properties: {axis: \"y\"}}]], \
+          blocks: [{pos: [0, 0, 0], state: 0, nbt: {id: \"minecraft:chest\", \
+            Items: [{Slot: 0b, id: \"minecraft:grass\", Count: 1b, \
+              tag: {display: {Name: '{\"text\":\"Old\"}'}}}]}}], \
+          entities: [{pos: [0.5d, 0.0d, 0.5d], blockPos: [0, 0, 0], \
+            nbt: {id: \"minecraft:zombie_pigman\"}}]}",
+    );
+    update_structure(&mut template);
+
+    assert_eq!(template.get("DataVersion"), Some(&Tag::Int(CURRENT)));
+    let palette = dynamic::stream(template.get("palette"));
+    assert_eq!(
+        dynamic::as_str(palette[0].get("id")).as_deref(),
+        Some("minecraft:short_grass")
+    );
+    let palettes = dynamic::stream(template.get("palettes"));
+    let alt = dynamic::stream(palettes.first());
+    assert_eq!(
+        dynamic::as_str(alt[0].get("id")).as_deref(),
+        Some("minecraft:iron_chain")
+    );
+    assert!(alt[0].get("properties").is_some());
+
+    let blocks = dynamic::stream(template.get("blocks"));
+    let chest = blocks[0].get("nbt").expect("chest nbt");
+    let item = &dynamic::stream(chest.get("Items"))[0];
+    assert_eq!(
+        dynamic::as_str(item.get("id")).as_deref(),
+        Some("minecraft:short_grass")
+    );
+    assert_eq!(item.get("count"), Some(&Tag::Int(1)));
+    assert_eq!(
+        item.get("components")
+            .and_then(|c| c.get("minecraft:custom_name")),
+        Some(&Tag::compound([("text", dynamic::string("Old"))]))
+    );
+
+    let entities = dynamic::stream(template.get("entities"));
+    let entity = entities[0].get("nbt").expect("entity nbt");
+    assert_eq!(
+        dynamic::as_str(entity.get("id")).as_deref(),
+        Some("minecraft:zombified_piglin")
+    );
+
+    // Current-version template is left untouched.
+    let mut current = snbt(&format!(
+        "{{DataVersion: {CURRENT}, palette: [{{Name: \"minecraft:grass\"}}]}}"
+    ));
+    let before = current.clone();
+    update_structure(&mut current);
+    assert_eq!(current, before);
+}
+
+#[test]
+fn ancestor_snapshot_does_not_retain_passenger_payloads() {
+    // Bottom-up as the walker visits a `Passengers` chain: the passenger
+    // remembers its own fields, but the ancestor's snapshot must not retain
+    // a copy of the passenger subtree (that would retain the deepest
+    // payload once per ancestor).
+    let passenger = Tag::compound([
+        ("id", dynamic::string("minecraft:zombie")),
+        ("data", Tag::ByteArray(vec![7; 64])),
+    ]);
+    let mut root = Tag::compound([
+        ("id", dynamic::string("minecraft:boat")),
+        ("Passengers", Tag::List(vec![passenger])),
+    ]);
+    let passengers = root.get_mut("Passengers").unwrap();
+    let Tag::List(passengers) = passengers else {
+        panic!("palette list");
+    };
+    mark_read(&mut passengers[0]);
+    mark_read(&mut root);
+
+    let snapshot = root.get(LAST_READ).expect("root snapshot");
+    assert_eq!(
+        snapshot.get("Passengers"),
+        Some(&Tag::List(Vec::new())),
+        "ancestor snapshot drops the passenger subtree"
+    );
+    let live = &dynamic::stream(root.get("Passengers"))[0];
+    assert_eq!(
+        live.get("data"),
+        Some(&Tag::ByteArray(vec![7; 64])),
+        "live passenger payload is untouched"
+    );
+    let passenger_snapshot = live.get(LAST_READ).expect("passenger snapshot");
+    assert_eq!(
+        passenger_snapshot.get("data"),
+        Some(&Tag::ByteArray(vec![7; 64])),
+        "passenger keeps its own snapshot"
+    );
+}
+
+#[test]
 fn uuid_strings_follow_java_from_string_on_both_datafix_paths() {
     // `UUID.fromString` parses each group with `Long.parseLong(group, 16)`: a
     // leading `+` and non-ASCII BMP hex digits are accepted, each group must fit

@@ -839,6 +839,15 @@ fn remove_bed_block_entities(cx: &mut Cx) {
             remove(e, "TileEntityData");
         }
     });
+    cx.each(Ty::Structure, |s| {
+        if let Some(Tag::List(blocks)) = s.get_mut("blocks") {
+            for block in blocks {
+                if block.get("nbt").is_some_and(is_bed) {
+                    remove(block, "nbt");
+                }
+            }
+        }
+    });
     cx.each(Ty::Chunk, |c| {
         if let Some(Tag::List(bes)) = c.get_mut("block_entities") {
             bes.retain(|be| !is_bed(be));

@@ -388,15 +388,44 @@ impl StructureTemplate {
         registry: &BlockRegistry,
         transforms: &StateTransforms,
     ) -> Result<Self, nbt::Error> {
+        Self::from_bytes_inner(bytes, limits, registry, transforms).map(|(template, _)| template)
+    }
+    /// [`from_bytes`](Self::from_bytes), upgrading older templates through
+    /// [`crate::datafix::update_structure`] before loading while keeping
+    /// current-version files on the single-pass streaming path.
+    pub fn from_bytes_upgraded(
+        bytes: &[u8],
+        limits: nbt::Limits,
+        registry: &BlockRegistry,
+        transforms: &StateTransforms,
+    ) -> Result<Self, nbt::Error> {
+        let (template, data_version) = Self::from_bytes_inner(bytes, limits, registry, transforms)?;
+        let version = data_version.unwrap_or(500);
+        if version >= crate::datafix::CURRENT
+            || (version < crate::datafix::FLATTENING && !crate::datafix::tables_available())
+        {
+            return Ok(template);
+        }
+        let (mut named, _) = nbt::read_named(bytes, limits)?;
+        crate::datafix::update_structure(&mut named.tag);
+        Ok(Self::from_nbt(&named.tag, registry, transforms))
+    }
+    fn from_bytes_inner(
+        bytes: &[u8],
+        limits: nbt::Limits,
+        registry: &BlockRegistry,
+        transforms: &StateTransforms,
+    ) -> Result<(Self, Option<i32>), nbt::Error> {
         let Some(mut cursor) = nbt::Cursor::file(bytes, limits)? else {
             // Not a compound: the tree read sees an empty root compound.
-            return Ok(Self::from_nbt(&Tag::End, registry, transforms));
+            return Ok((Self::from_nbt(&Tag::End, registry, transforms), None));
         };
         let mut size = [0; 3];
         let mut blocks = Vec::new();
         let mut palettes: Option<Vec<Vec<Tag>>> = None;
         let mut palette: Option<Vec<Tag>> = None;
         let mut entities = Vec::new();
+        let mut data_version = None;
         // A later key of the same name replaces an earlier one, as the tree's
         // compound map keeps only the last; a `palettes` that is not a list
         // falls back to `palette` in both readers.
@@ -420,8 +449,18 @@ impl StructureTemplate {
             } else if key.is("entities") {
                 entities =
                     list_stream(&mut cursor, id, 1)?.map_or_else(Vec::new, |l| entities_of(&l));
+            } else if key.is("DataVersion") {
+                data_version = match cursor.tag(id, 1)? {
+                    Tag::Byte(v) => Some(i32::from(v)),
+                    Tag::Short(v) => Some(i32::from(v)),
+                    Tag::Int(v) => Some(v),
+                    Tag::Long(v) => Some(v as i32),
+                    Tag::Float(v) => Some(f32::from_bits(v) as i32),
+                    Tag::Double(v) => Some(f64::from_bits(v) as i32),
+                    _ => None,
+                };
             } else {
-                // `DataVersion`, `author`, ...: read (and checked), then dropped.
+                // `author`, ...: read (and checked), then dropped.
                 cursor.tag(id, 1)?;
             }
         }
@@ -437,12 +476,15 @@ impl StructureTemplate {
                 palettes_out.push(load_palette(&states, &blocks, registry, transforms));
             }
         }
-        Ok(Self {
-            location: "".into(),
-            size,
-            palettes: palettes_out,
-            entities,
-        })
+        Ok((
+            Self {
+                location: "".into(),
+                size,
+                palettes: palettes_out,
+                entities,
+            },
+            data_version,
+        ))
     }
     /// StructureTemplate.transform(Vec3, ...): entity positions.
     pub fn transform_vec(
@@ -1067,6 +1109,64 @@ mod save_tests {
                 .unwrap()
                 .size,
             [9, 0, 0]
+        );
+    }
+
+    #[test]
+    fn from_bytes_upgraded_renames_older_template_blocks_and_entities() {
+        let state = |name: &str| Tag::compound([("id", Tag::String(name.into()))]);
+        let registry = BlockRegistry::from_nbt(&Tag::compound([
+            ("DataVersion", Tag::Int(DATA_VERSION)),
+            (
+                "states",
+                Tag::List(vec![state("minecraft:air"), state("minecraft:short_grass")]),
+            ),
+            (
+                "defaults",
+                Tag::compound([
+                    ("minecraft:air", Tag::Int(0)),
+                    ("minecraft:short_grass", Tag::Int(1)),
+                ]),
+            ),
+        ]))
+        .unwrap();
+        let transforms = StateTransforms::from_json(
+            r#"{"rotate":[[0,0,0],[1,1,1]],"mirror":[[0,0],[1,1]],
+                "full_block":[false,false],"loot_containers":[],"block_entities":{}}"#,
+            2,
+        )
+        .unwrap();
+        let tag = horizon_core::nbt::parse_snbt(
+            "{DataVersion: 2500, size: [1, 1, 1], \
+              palette: [{Name: \"minecraft:grass\"}], \
+              blocks: [{pos: [0, 0, 0], state: 0}], \
+              entities: [{pos: [0.5d, 0.0d, 0.5d], blockPos: [0, 0, 0], \
+                          nbt: {id: \"minecraft:zombie_pigman\"}}]}",
+        )
+        .unwrap()
+        .0;
+        let raw = nbt::write_named(
+            &nbt::NamedTag {
+                name: "".into(),
+                tag,
+            },
+            nbt::Limits::templates(),
+        )
+        .unwrap();
+        let loaded = StructureTemplate::from_bytes_upgraded(
+            &raw,
+            nbt::Limits::templates(),
+            &registry,
+            &transforms,
+        )
+        .unwrap();
+        assert_eq!(
+            loaded.palettes()[0].blocks()[0].state,
+            registry.default_state("minecraft:short_grass").unwrap()
+        );
+        assert_eq!(
+            loaded.entities[0].nbt.get(&"id".into()),
+            Some(&Tag::String("minecraft:zombified_piglin".into()))
         );
     }
 }

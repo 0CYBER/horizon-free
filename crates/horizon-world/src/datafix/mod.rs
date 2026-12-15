@@ -136,7 +136,29 @@ pub fn mark_read(e: &mut Tag) {
     if let Tag::Compound(_) = e {
         let mut raw = e.clone();
         strip_last_read(&mut raw);
+        strip_passenger_snapshots(&mut raw);
         dynamic::set(e, LAST_READ, raw);
+    }
+}
+
+/// A passenger subtree in a snapshot would be cloned once per ancestor,
+/// retaining every descendant's payload at every depth: a long `Passengers`
+/// chain in a crafted template (or chunk) amplifies its largest payload by
+/// the chain length. No fix drops the `Passengers` field itself through
+/// [`drop_typed`] (each passenger keeps its own snapshot for its fields), so
+/// the snapshot keeps the field but not the passenger payloads.
+fn strip_passenger_snapshots(v: &mut Tag) {
+    match v {
+        Tag::Compound(c) => {
+            if let Some(Tag::List(passengers)) = c.get_mut(&dynamic::key("Passengers")) {
+                passengers.clear();
+            }
+            for value in c.values_mut() {
+                strip_passenger_snapshots(value);
+            }
+        }
+        Tag::List(items) => items.iter_mut().for_each(strip_passenger_snapshots),
+        _ => {}
     }
 }
 
@@ -396,6 +418,28 @@ pub fn update_player_to(tag: &mut Tag, to: i32) {
 pub fn update_hotbar(tag: &mut Tag) {
     let version = dynamic::as_int(tag.get("DataVersion"), 1343);
     update(Ty::Hotbar, tag, version, CURRENT);
+}
+
+/// `TemplateSource.readStructure`: a structure template (`DataFixTypes.STRUCTURE`,
+/// default `DataVersion` 500 when missing) brought to the current version.
+/// Current-version templates return untouched.
+pub fn update_structure(tag: &mut Tag) {
+    update_structure_to(tag, CURRENT);
+}
+
+/// [`update_structure`] up to a target DataVersion.
+pub fn update_structure_to(tag: &mut Tag, to: i32) {
+    let version = dynamic::as_int(tag.get("DataVersion"), 500);
+    if version >= to {
+        return;
+    }
+    // Data from before 1.13 needs the data fixers' tables of the prepared resources;
+    // without them it stays as it is, as everywhere else.
+    if version < FLATTENING && !tables_available() {
+        return;
+    }
+    update(Ty::Structure, tag, version, to);
+    dynamic::set(tag, "DataVersion", Tag::Int(to));
 }
 
 /// The saved data type of a file below a `data` folder (`namespace/path.dat`).

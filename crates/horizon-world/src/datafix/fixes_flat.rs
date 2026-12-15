@@ -495,6 +495,15 @@ fn remove_block_entity_tags(cx: &mut Cx) {
             remove(e, "TileEntityData");
         }
     });
+    cx.each(Ty::Structure, |s| {
+        if let Some(Tag::List(blocks)) = s.get_mut("blocks") {
+            for block in blocks {
+                if dropped_block_entity(block.get("nbt")) {
+                    remove(block, "nbt");
+                }
+            }
+        }
+    });
 }
 
 fn spawn_eggs(cx: &mut Cx) {

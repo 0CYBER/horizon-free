@@ -37,6 +37,7 @@ pub enum Ty {
     EntityName,
     Biome,
     Recipe,
+    Structure,
     StructureFeature,
     GameEventName,
     Advancements,
@@ -224,6 +225,24 @@ impl Walker<'_> {
                 }
             }
             Ty::EntityChunk => self.list(Ty::EntityTree, v, "Entities"),
+            Ty::Structure => {
+                self.list_of_field(Ty::EntityTree, v, "entities", "nbt");
+                if let Some(Tag::List(blocks)) = v.get_mut("blocks") {
+                    for block in blocks {
+                        if let Some(be) = block.get_mut("nbt")
+                            && block_entity_known(be, k)
+                        {
+                            self.walk(Ty::BlockEntity, be);
+                        }
+                    }
+                }
+                self.list(Ty::BlockState, v, "palette");
+                if let Some(Tag::List(palettes)) = v.get_mut("palettes") {
+                    for palette in palettes {
+                        self.list_in(Ty::BlockState, palette);
+                    }
+                }
+            }
             // What the schema it was read with did not know stays untyped (see `flat::UNTYPED`).
             Ty::EntityTree if v.get(flat::UNTYPED).is_some() => {}
             Ty::EntityTree => {
