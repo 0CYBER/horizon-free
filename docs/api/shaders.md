@@ -323,6 +323,10 @@ no shadow into a pack's shadow map yet, and the first-person hand has no stage.
 
 ## Changelog
 
+- 2026-12-14: API 0.2 (addition, experimental): `frame.dynamic_lights` holds the 16 nearest light-giving items
+  held or dropped and burning entities while Horizon's dynamic lights are on: xyz camera-relative position, w the
+  light's level 1..15, nearest first. `frame.dynamic_light_count` is how many entries are set (0..16, and 0
+  while dynamic lights are off). A pack that names either field gets both.
 - 2026-12-14: API 0.2 (addition, experimental): `frame.boss_battle` (`u32`) reports which boss bar shows:
   0 none, 1 the ender dragon, 2 the Wither, 3 a raid, 4 another, mapped from Horizon's boss bar classification
   (`BossOverlay::boss_battle`). Only a pack whose files name `boss_battle` has the field (#21391).

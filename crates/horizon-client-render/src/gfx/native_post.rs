@@ -1989,6 +1989,15 @@ pub fn frame_inputs(
             .map_or([0.0; 4], |(_, offset)| {
                 offset.as_vec3().extend(1.0).to_array()
             }),
+        dynamic_lights: {
+            let mut lights = [[0.0; 4]; crate::dynamic_light::MAX];
+            for (to, from) in lights.iter_mut().zip(frame.dynamic_lights) {
+                *to = *from;
+            }
+            lights
+        },
+        dynamic_light_count: frame.dynamic_lights.len().min(crate::dynamic_light::MAX) as u32,
+        dynamic_lights_padding: [0; 3],
         boss_battle: boss_battle(pack.boss_battle),
         boss_battle_padding: [0; 3],
     }
@@ -2308,6 +2317,27 @@ mod tests {
         frame.lightning.bolts = &[];
         let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
         assert_eq!(inputs.lightning, [0.0; 4]);
+    }
+
+    #[test]
+    fn dynamic_light_frame_inputs_copy_the_selected_lights_and_their_count() {
+        let lights = [
+            [1.5, -2.0, 0.25, 14.0],
+            [-3.0, 0.0, 4.0, 7.0],
+            [10.0, 5.0, -1.0, 15.0],
+        ];
+        let hud = crate::hud::HudBatch::scratch([4, 4]);
+        let mut frame = crate::gfx::pack_uniforms::initial_history_tests::frame(&hud);
+        frame.dynamic_lights = &lights;
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+        assert_eq!(inputs.dynamic_light_count, 3);
+        assert_eq!(&inputs.dynamic_lights[..3], &lights);
+        assert!(inputs.dynamic_lights[3..].iter().all(|l| *l == [0.0; 4]));
+
+        frame.dynamic_lights = &[];
+        let inputs = super::frame_inputs(&frame, [4, 4], Mat4::IDENTITY, 0.0, 0, None, (0.0, None));
+        assert_eq!(inputs.dynamic_light_count, 0);
+        assert_eq!(inputs.dynamic_lights, [[0.0; 4]; 16]);
     }
 
     #[test]

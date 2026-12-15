@@ -267,6 +267,34 @@ file = "post.wgsl"
 }
 
 #[test]
+fn naming_either_dynamic_light_field_declares_both() {
+    let manifest = r#"
+schema = 1
+id = "dynamic_lights"
+name = "Dynamic lights"
+version = "1"
+api = "0.2"
+[[post]]
+file = "post.wgsl"
+"#;
+    for expression in [
+        "vec4<f32>(f32(frame.dynamic_light_count))",
+        "frame.dynamic_lights[0]",
+    ] {
+        let post = format!("fn post(input: PostInput) -> vec4<f32> {{ return {expression}; }}");
+        let files = [(MANIFEST, manifest), ("post.wgsl", post.as_str())]
+            .map(|(k, v)| (k.to_owned(), v.as_bytes().to_vec()))
+            .into();
+        let pack = Pack::from_files(files).unwrap();
+        check(&pack).unwrap();
+        let composed = horizon_shader_api::compose(&pack, StageKind::Post, "post.wgsl").text;
+        assert!(composed.contains("dynamic_lights: array<vec4<f32>, 16>"));
+        assert!(composed.contains("dynamic_light_count: u32"));
+        assert!(!composed.contains("end_flash: f32"));
+    }
+}
+
+#[test]
 fn overrides_match_the_options() {
     let post = "fn post(input: PostInput) -> vec4<f32> { return input.color; }\n";
     one(

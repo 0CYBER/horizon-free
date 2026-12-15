@@ -53,6 +53,7 @@ wgsl_types! {
     [f32; 4] => "vec4<f32>",
     [[f32; 4]; 4] => "mat4x4<f32>",
     [[f32; 4]; 8] => "array<vec4<f32>, 8>",
+    [[f32; 4]; 16] => "array<vec4<f32>, 16>",
 }
 
 /// A uniform struct: the Rust type the renderer uploads, and its WGSL. `@pad` after a field
@@ -312,6 +313,17 @@ uniform! {
         /// The nearest active lightning bolt's foot relative to the camera, in world axes.
         /// `w` is 1 while a bolt is present. All four components are zero without a bolt.
         lightning: [f32; 4],
+        /// The light-giving items held or dropped and the burning entities nearest the camera
+        /// while Horizon's dynamic lights are on: xyz the light's camera-relative position in
+        /// blocks, w its level 1..15 (the light falls off one level per block), nearest first.
+        /// Entries from `dynamic_light_count` on are zero; all are zero while dynamic lights are
+        /// off. Only a pack whose files name `dynamic_lights` or `dynamic_light_count` has this
+        /// field.
+        dynamic_lights: [[f32; 4]; 16],
+        /// How many entries of `dynamic_lights` are set, 0..16. Only a pack whose files name
+        /// `dynamic_lights` or `dynamic_light_count` has this field.
+        dynamic_light_count: u32,
+        @pad dynamic_lights_padding: [u32; 3],
         /// Which boss bar shows: 0 none, 1 the ender dragon, 2 the Wither, 3 a raid, 4 another.
         /// Mapped from Horizon's boss bar classification (`BossOverlay::boss_battle`: dragon over
         /// wither over raid over other). Only a pack whose files name `boss_battle` has this field.
@@ -321,7 +333,7 @@ uniform! {
 }
 
 /// Which of the `Frame`'s optional trailing fields a pack's files name, in declaration order:
-/// the End flash's, the nearest lightning bolt, and `boss_battle`.
+/// the End flash's, the nearest lightning bolt, the dynamic lights, and `boss_battle`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OptionalFrameFields {
     /// The End flash fields (`END_FLASH_FIELDS`), when a file names either one.
@@ -330,6 +342,8 @@ pub struct OptionalFrameFields {
     pub lightning: bool,
     /// The boss bar field (`BOSS_BATTLE_FIELDS`), when a file names `boss_battle`.
     pub boss_battle: bool,
+    /// The dynamic light list and count (`DYNAMIC_LIGHT_FIELDS`), when a file names either one.
+    pub dynamic_lights: bool,
 }
 
 impl Frame {
@@ -360,11 +374,15 @@ impl Frame {
     /// End flash direction and strength share one 16-byte slot after the world fields.
     pub const END_FLASH_FIELDS: std::ops::Range<usize> = 74..76;
 
-    /// The lightning vector occupies the next 16-byte slot.
+    /// The lightning vector occupies the next 16-byte slot, and the dynamic light list and
+    /// count follow on 272 bytes of their own (an array of 16 `vec4`s, then the count).
     pub const LIGHTNING_FIELDS: std::ops::Range<usize> = 76..77;
 
-    /// `boss_battle` sits in its own 16-byte slot after the lightning vector.
-    pub const BOSS_BATTLE_FIELDS: std::ops::Range<usize> = 77..78;
+    /// The dynamic light list and count sit after the lightning slot, so no earlier field moves.
+    pub const DYNAMIC_LIGHT_FIELDS: std::ops::Range<usize> = 77..79;
+
+    /// `boss_battle` sits in its own 16-byte slot after the dynamic light list and count.
+    pub const BOSS_BATTLE_FIELDS: std::ops::Range<usize> = 79..80;
 
     /// The fields the prelude declares, by index, for a pack that asks for the scene
     /// (`[ray_tracing]`) or not, keeps resources (`[[resource]]`) or not, and whose files name
@@ -384,6 +402,7 @@ impl Frame {
             end_flash,
             lightning,
             boss_battle,
+            dynamic_lights,
         } = optional;
         let skipped = |i: usize| {
             (!ray_tracing && Self::RAY_FIELDS.contains(&i))
@@ -394,6 +413,7 @@ impl Frame {
                 || (!world && Self::WORLD_FIELDS.contains(&i))
                 || (!end_flash && Self::END_FLASH_FIELDS.contains(&i))
                 || (!lightning && Self::LIGHTNING_FIELDS.contains(&i))
+                || (!dynamic_lights && Self::DYNAMIC_LIGHT_FIELDS.contains(&i))
                 || (!boss_battle && Self::BOSS_BATTLE_FIELDS.contains(&i))
         };
         (0..Self::WGSL.fields.len())
@@ -492,6 +512,7 @@ fn layout(ty: &str) -> (usize, usize) {
         "vec4<f32>" => (16, 16),
         "mat4x4<f32>" => (64, 16),
         "array<vec4<f32>, 8>" => (128, 16),
+        "array<vec4<f32>, 16>" => (256, 16),
         _ => panic!("no layout for {ty}"),
     }
 }
@@ -802,21 +823,21 @@ mod tests {
     #[test]
     fn frame_fields_carry_their_docs() {
         let wgsl = Frame::WGSL;
-        assert_eq!(wgsl.fields.len(), 78);
+        assert_eq!(wgsl.fields.len(), 80);
         assert!(wgsl.fields.iter().all(|f| !f.doc.trim().is_empty()));
         // `luminance` is a `vec3`, on the next 16 bytes, the epochs after it, then the fog's
         // two pairs and the moon's phase and day count, to the end of the next 16; the full
         // light's colour and `darkness_factor` on the 16 after them, the two jitters on the 16
-        // after that, the world/camera fields on the 48 after that, the End flash on the 16
-        // after those, the lightning vector on the 16 after that, and `boss_battle` on the
-        // 16 after that.
+        // after that, the world/camera fields on the 48 after that, the End flash and lightning
+        // on the next 32, the dynamic light list and count on 272 more, and `boss_battle` on
+        // the 16 after that.
         let size = std::mem::size_of::<Frame>();
-        assert_eq!(size, 960);
+        assert_eq!(size, 1232);
         assert_eq!(
             Frame::OFFSETS[55..],
             [
                 784, 796, 800, 804, 808, 816, 824, 828, 832, 844, 848, 856, 864, 876, 880, 892,
-                896, 900, 904, 912, 924, 928, 944
+                896, 900, 904, 912, 924, 928, 944, 1200, 1216
             ]
         );
         // The scene's two fields are only a `[ray_tracing]` pack's, the epochs only a
