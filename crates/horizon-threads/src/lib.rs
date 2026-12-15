@@ -64,147 +64,14 @@ pub fn available_parallelism() -> std::io::Result<std::num::NonZeroUsize> {
     server_core::whole_set().map_or_else(std::thread::available_parallelism, Ok)
 }
 
-/// `HORIZON_SERIAL_TICK=all`: every [`par_chunks_mut`] keeps its chunks on the
-/// calling thread, in order — the serial reference a parallel phase of the
+/// `HORIZON_SERIAL_TICK=all`: a parallel phase of the tick keeps its chunks on
+/// the calling thread, in order — the serial reference a parallel phase of the
 /// tick is checked against, tick by tick (#8158).
 pub fn serial_tick_all() -> bool {
     static ALL: OnceLock<bool> = OnceLock::new();
     *ALL.get_or_init(|| {
         std::env::var("HORIZON_SERIAL_TICK").is_ok_and(|v| v.eq_ignore_ascii_case("all"))
     })
-}
-
-/// Runs `f` over `items` in chunks of `chunk`, in place. Helper threads take
-/// the next chunk as they finish one under a scope, the calling thread working
-/// too; a helper the system refuses to start leaves its chunks to the others,
-/// and the calling thread does all of it at worst (the region writer's
-/// `share_out` shape). A chunk runs on whatever thread takes it, so `f` must
-/// not depend on the order; nothing is shared out while one chunk is the
-/// whole slice, or while [`serial_tick_all`] holds the tick serial. The
-/// thread-locals the tick relies on do not follow a helper: set them in `f`,
-/// as `block_contact::in_level` wraps a level's own.
-pub fn par_chunks_mut<T: Send>(items: &mut [T], chunk: usize, f: impl Fn(&mut [T]) + Send + Sync) {
-    par_chunks_mut_with(items, chunk, f, !serial_tick_all());
-}
-
-/// [`par_chunks_mut`] with whether the work is shared out (its test).
-pub fn par_chunks_mut_with<T: Send>(
-    items: &mut [T],
-    chunk: usize,
-    f: impl Fn(&mut [T]) + Send + Sync,
-    parallel: bool,
-) {
-    let chunk = chunk.max(1);
-    let count = items.len().div_ceil(chunk);
-    if !parallel || count < 2 {
-        for slice in items.chunks_mut(chunk) {
-            f(slice);
-        }
-        return;
-    }
-    // A helper takes a chunk whole, so no thread sees another's half of one;
-    // the lock is only held while a chunk is taken, never while it runs.
-    let pending: std::sync::Mutex<Vec<&mut [T]>> =
-        std::sync::Mutex::new(items.chunks_mut(chunk).collect());
-    let work = || {
-        loop {
-            let next = pending.lock().unwrap_or_else(|e| e.into_inner()).pop();
-            let Some(slice) = next else { break };
-            f(slice);
-        }
-    };
-    std::thread::scope(|scope| {
-        let helpers = worker_count().saturating_sub(1).clamp(1, count - 1);
-        let threads: Vec<_> = (0..helpers)
-            .filter_map(|_| {
-                horizon_guest_stack::builder()
-                    .spawn_scoped(scope, || {
-                        server_core::leave_reserved();
-                        work()
-                    })
-                    .ok()
-            })
-            .collect();
-        work();
-        for t in threads {
-            t.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-        }
-    });
-}
-
-#[cfg(test)]
-mod par_chunks_tests {
-    use super::par_chunks_mut_with;
-
-    /// Every item is visited exactly once, in parallel and on the caller
-    /// alone: each adds one to itself, whatever thread its chunk ran on.
-    #[test]
-    fn every_item_runs_once_shared_out_or_not() {
-        for parallel in [true, false] {
-            let mut items: Vec<usize> = (0..10_000).collect();
-            par_chunks_mut_with(
-                &mut items,
-                16,
-                |chunk| {
-                    for i in chunk {
-                        *i += 1;
-                    }
-                },
-                parallel,
-            );
-            assert_eq!(items, (1..=10_000).collect::<Vec<_>>(), "{parallel}");
-        }
-    }
-
-    #[test]
-    fn two_chunk_callbacks_can_run_at_the_same_time() {
-        let mut items = [0, 0];
-        let entered = std::sync::Mutex::new(0);
-        let ready = std::sync::Condvar::new();
-
-        par_chunks_mut_with(
-            &mut items,
-            1,
-            |chunk| {
-                let mut count = entered.lock().unwrap();
-                *count += 1;
-                ready.notify_all();
-                // Let a broken serial path time out instead of hanging the test.
-                let (count, _) = ready
-                    .wait_timeout_while(count, std::time::Duration::from_secs(5), |count| {
-                        *count < 2
-                    })
-                    .unwrap();
-                chunk[0] = *count;
-            },
-            true,
-        );
-
-        assert_eq!(
-            items,
-            [2, 2],
-            "one callback finished before the other entered"
-        );
-    }
-
-    /// A slice one chunk long never starts a helper, whichever way it is
-    /// asked for.
-    #[test]
-    fn one_chunk_stays_whole() {
-        let mut items = vec![0usize; 3];
-        par_chunks_mut_with(
-            &mut items,
-            16,
-            |chunk| {
-                assert_eq!(chunk.len(), 3);
-                for i in chunk {
-                    *i = 7;
-                }
-            },
-            true,
-        );
-        assert_eq!(items, vec![7, 7, 7]);
-    }
 }
 
 /// The chunk worker pool's automatic size (`jobs::default_threads`, Graphics > Worker

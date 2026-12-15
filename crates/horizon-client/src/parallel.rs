@@ -582,8 +582,8 @@ pub fn par_map<T: Sync, R: Send>(
     par_map_on(items, min, lanes(), f)
 }
 
-/// `f` over `items` in chunks of `chunk`, in place, on the pool: the same sharing out as
-/// `horizon_threads::par_chunks_mut`, without starting threads for every call. A chunk runs on
+/// `f` over `items` in chunks of `chunk`, in place, on the pool, without starting threads for
+/// every call. A chunk runs on
 /// whatever thread takes it, so `f` must not depend on the order. Unlike [`par_map`] it does not
 /// wait for the parallel tick's switch (the phases that use it ran shared out before the pool
 /// existed, #8158): it shares out unless `HORIZON_SERIAL_TICK=all` or one thread is all there is.
