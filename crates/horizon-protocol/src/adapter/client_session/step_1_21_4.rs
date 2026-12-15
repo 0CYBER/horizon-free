@@ -74,12 +74,14 @@ pub(super) fn clientbound(state: State, id: i32, payload: &[u8]) -> Result<Optio
             None => return Ok(None),
         },
         // A packet this step can't read goes on as it is, as a chat line does (see PLAYER_CHAT).
-        cb::BOSS_EVENT | cb::PLAYER_INFO_UPDATE | cb::SET_SCORE | cb::RESOURCE_PACK_PUSH => {
-            match text_packet_down(id, payload).ok().flatten() {
-                Some(p) => p,
-                None => return Ok(None),
-            }
-        }
+        cb::BOSS_EVENT
+        | cb::PLAYER_INFO_UPDATE
+        | cb::SET_SCORE
+        | cb::RESOURCE_PACK_PUSH
+        | cb::SERVER_DATA => match text_packet_down(id, payload).ok().flatten() {
+            Some(p) => p,
+            None => return Ok(None),
+        },
         cb::SET_PLAYER_TEAM => team_down(payload)?,
         // The show flag is the last field; 1.21.4 has none. (The display text was
         // already converted by `layout_26_2::advancements`, which rewrites this packet
@@ -163,6 +165,7 @@ fn text_packet_down(id: i32, payload: &[u8]) -> Result<Option<Vec<u8>>> {
                 down(prompt);
             }
         }
+        P::ServerData(d) => down(&mut d.motd),
         _ => return Ok(None),
     }
     let encoded = p.encode();
@@ -963,6 +966,23 @@ mod tests {
         };
         assert_eq!(inline.chat.style, click_old());
         assert_eq!(inline.narration.style, click_old());
+    }
+
+    #[test]
+    fn a_server_data_motd_takes_the_old_event_spelling() {
+        let packet = play::Clientbound::ServerData(play::ServerData {
+            motd: click_new(),
+            icon: Some(vec![1, 2, 3, 4]),
+        })
+        .encode();
+        let mut r = Reader::new(&packet);
+        let id = r.varint().unwrap();
+        let down = clientbound(State::Play, id, r.rest()).unwrap().unwrap();
+        let Ok(play::Clientbound::ServerData(d)) = play::Clientbound::decode(id, &down) else {
+            panic!("server data");
+        };
+        assert_eq!(d.motd, click_old());
+        assert_eq!(d.icon.as_deref(), Some(&[1, 2, 3, 4][..]));
     }
 
     #[test]
