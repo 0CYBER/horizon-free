@@ -210,6 +210,10 @@ impl GoalCx<'_, '_> {
         Some(self.r_entity_pose(entity)? == "crouching")
     }
 
+    pub(super) fn r_entity_is_sitting(&self, entity: EntityRef) -> Option<bool> {
+        self.entity_mob(entity)?.sitting()
+    }
+
     pub(super) fn r_entity_view_vector(&self, entity: EntityRef) -> Option<[f64; 3]> {
         let mob = self.entity_mob(entity)?;
         let v = horizon_world::view_direction::view_vector(mob.head_pitch, mob.yaw);

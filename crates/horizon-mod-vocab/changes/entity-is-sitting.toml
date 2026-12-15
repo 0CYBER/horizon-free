@@ -1,0 +1,2 @@
+ids = ["handle:EntityRef::is_sitting"]
+why = "Additive: EntityRef::is_sitting(host) reads whether a mob is sitting using its own vanilla test (panda, camel, camel husk, fox, and tamable animals) on both server and client, returning None for other kinds and stale handles."

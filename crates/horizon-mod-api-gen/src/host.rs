@@ -52,6 +52,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_direction",
     "entity_pose",
     "entity_is_crouching",
+    "entity_is_sitting",
     "entity_view_vector",
     "entity_up_vector",
     "entity_level",

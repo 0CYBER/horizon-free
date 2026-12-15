@@ -521,6 +521,16 @@ pub trait EntitiesBackend {
     #[access(WorldOnly)]
     fn entity_is_crouching(&self, entity: EntityRef) -> Option<bool>;
     /// Side: both.
+    /// Whether the entity sits, by its own vanilla test: `Panda.isSitting`
+    /// (`DATA_ID_FLAGS`), `Camel.isCamelSitting` (camel and camel husk),
+    /// `Fox.isSitting` (`DATA_FLAGS_ID`), and `TamableAnimal.isInSittingPose`
+    /// (wolf, cat, parrot, nautilus, zombie nautilus). Mod entities answer by
+    /// their template's test. On a client, answers from the flags the server
+    /// synced. `None` for any other kind (players included) and for a stale
+    /// handle.
+    #[access(WorldOnly)]
+    fn entity_is_sitting(&self, entity: EntityRef) -> Option<bool>;
+    /// Side: both.
     /// Whether the entity sprints (`Entity.isSprinting`): a player, or a
     /// cat or ocelot dashing after its target (their shared sprinting flag);
     /// false for the other kinds.

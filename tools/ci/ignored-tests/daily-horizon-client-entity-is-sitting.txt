@@ -1,0 +1,2 @@
+# EntityRef::is_sitting read across wolf, fox, panda, camel, cow, player, and stale handles on server and client (#22365).
+horizon-client game::native_entity_state::sitting_tests::entity_is_sitting_reads_each_mobs_own_test_on_server_and_client lib daily resources

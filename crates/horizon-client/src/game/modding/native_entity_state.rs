@@ -108,6 +108,15 @@ impl Game<'_> {
     pub(super) fn entity_is_crouching(&self, entity: EntityRef) -> Option<bool> {
         Some(self.entity_pose(entity)? == "crouching")
     }
+    /// Whether the entity sits, by its own vanilla test (`Mob::sitting`),
+    /// on either side. `None` for kinds without a sitting test (players
+    /// included) and for stale handles.
+    pub(super) fn entity_is_sitting(&self, entity: EntityRef) -> Option<bool> {
+        let Target::Mob(id) = self.native_entity_read_target(entity)? else {
+            return None;
+        };
+        self.mobs.iter().find(|m| m.id == id && !m.removed)?.sitting()
+    }
     /// Whether the entity sprints (`Entity.isSprinting`): a player, or a
     /// cat or ocelot dashing after its target (their shared sprinting flag);
     /// false for the other kinds.
@@ -1789,5 +1798,153 @@ mod fuse_tests {
         assert_eq!(blaze_ref.is_on_fire(&game), Some(false));
         assert_eq!(zombie_ref.is_under_water(&game), Some(false));
         assert_eq!(blaze_ref.is_under_water(&game), Some(true));
+    }
+}
+
+#[cfg(test)]
+mod sitting_tests {
+    use super::super::{
+        native_client_session::tests::logged_client,
+        native_entity_refs::tests::{with_client_game, with_game},
+    };
+    use horizon_client::mobs::{Mob, camel, fox, panda};
+    use horizon_client::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::packets::play;
+    use mod_api::EntityRef;
+
+    #[test]
+    #[ignore = "daily"]
+    fn entity_is_sitting_reads_each_mobs_own_test_on_server_and_client() {
+        with_game(|game| {
+            let spawn = |game: &mut super::Game<'_>, id: u32, kind_id: &str| {
+                let kind = game.res.mob_types().get(kind_id).unwrap().clone();
+                game.mobs.push(Mob::new(id, kind, Vec3::ZERO, 0.0));
+                game.entity(id).unwrap()
+            };
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            super::super::native_entity_refs::tests::bind_local_player(game, 10, 123);
+            let player = game.entity(10).unwrap();
+            let wolf = spawn(game, 11, "minecraft:wolf");
+            let fox_ref = spawn(game, 12, "minecraft:fox");
+            let panda_ref = spawn(game, 13, "minecraft:panda");
+            let camel_ref = spawn(game, 14, "minecraft:camel");
+            let cow = spawn(game, 15, "minecraft:cow");
+
+            let host = &*game as &dyn mod_api::ServerHost;
+            assert_eq!(player.is_sitting(host), None);
+            assert_eq!(cow.is_sitting(host), None);
+            for handle in [wolf, fox_ref, panda_ref, camel_ref] {
+                assert_eq!(handle.is_sitting(host), Some(false));
+            }
+
+            // Fox crouching is not sitting.
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 12)
+                .unwrap()
+                .extra
+                .ints[0] = fox::CROUCHING;
+            assert_eq!(
+                fox_ref.is_sitting(&*game as &dyn mod_api::ServerHost),
+                Some(false)
+            );
+
+            // Set each species' own sitting flag.
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 11)
+                .unwrap()
+                .extra
+                .sitting_pose = true;
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 12)
+                .unwrap()
+                .extra
+                .ints[0] = fox::SITTING;
+            panda::set_flags(
+                game.mobs.iter_mut().find(|m| m.id == 13).unwrap(),
+                panda::FLAG_SIT,
+            );
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 14)
+                .unwrap()
+                .extra
+                .camel_sitting = true;
+
+            let host = &*game as &dyn mod_api::ServerHost;
+            for handle in [wolf, fox_ref, panda_ref, camel_ref] {
+                assert_eq!(handle.is_sitting(host), Some(true));
+            }
+            let stale = EntityRef::new(mod_api::WorldEpoch::new(0), 11);
+            assert_eq!(stale.is_sitting(host), None);
+
+            // A removal-queued mob is stale on the server too.
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 11)
+                .unwrap()
+                .removed = true;
+            assert_eq!(
+                wolf.is_sitting(&*game as &dyn mod_api::ServerHost),
+                None
+            );
+        });
+
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            let local = game.entity(7).unwrap();
+            game.spawn_entity(21, 21, "minecraft:wolf", [1.0, 0.0, 0.0], [0.0; 3]);
+            game.spawn_entity(22, 22, "minecraft:fox", [2.0, 0.0, 0.0], [0.0; 3]);
+            game.spawn_entity(23, 23, "minecraft:panda", [3.0, 0.0, 0.0], [0.0; 3]);
+            game.spawn_entity(24, 24, "minecraft:camel", [4.0, 0.0, 0.0], [0.0; 3]);
+            game.spawn_entity(25, 25, "minecraft:cow", [5.0, 0.0, 0.0], [0.0; 3]);
+            let wolf = game.entity(21).unwrap();
+            let fox_ref = game.entity(22).unwrap();
+            let panda_ref = game.entity(23).unwrap();
+            let camel_ref = game.entity(24).unwrap();
+            let cow = game.entity(25).unwrap();
+
+            let host = &*game as &dyn mod_api::ClientHost;
+            assert_eq!(local.is_sitting(host), None);
+            assert_eq!(cow.is_sitting(host), None);
+            for handle in [wolf, fox_ref, panda_ref, camel_ref] {
+                assert_eq!(handle.is_sitting(host), Some(false));
+            }
+
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 21)
+                .unwrap()
+                .extra
+                .sitting_pose = true;
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 22)
+                .unwrap()
+                .extra
+                .ints[0] = fox::SITTING;
+            panda::set_flags(
+                game.mobs.iter_mut().find(|m| m.id == 23).unwrap(),
+                panda::FLAG_SIT,
+            );
+            camel::set_synced_pose_tick(game.mobs.iter_mut().find(|m| m.id == 24).unwrap(), -1);
+
+            let host = &*game as &dyn mod_api::ClientHost;
+            for handle in [wolf, fox_ref, panda_ref, camel_ref] {
+                assert_eq!(handle.is_sitting(host), Some(true));
+            }
+            let stale = EntityRef::new(mod_api::WorldEpoch::new(0), 21);
+            assert_eq!(stale.is_sitting(host), None);
+
+            game.handle_packet(play::Clientbound::RemoveEntities(play::RemoveEntities {
+                ids: vec![21],
+            }))
+            .unwrap();
+            assert_eq!(wolf.is_sitting(&*game as &dyn mod_api::ClientHost), None);
+        });
     }
 }

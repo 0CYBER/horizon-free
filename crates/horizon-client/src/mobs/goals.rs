@@ -831,6 +831,19 @@ impl Mob {
     pub fn is_tamable(&self) -> bool {
         self.is_tamable_animal() || super::equine::is_equine(self.species())
     }
+    /// Whether this mob sits, by its own vanilla test: `Panda.isSitting`,
+    /// `Camel.isCamelSitting` (camel and camel husk), `Fox.isSitting`, and
+    /// `TamableAnimal.isInSittingPose` (wolf, cat, parrot, nautilus, zombie
+    /// nautilus). `None` for species with no sitting test of their own.
+    pub fn sitting(&self) -> Option<bool> {
+        match self.species() {
+            Species::Fox => Some(super::fox::flag(self, super::fox::SITTING)),
+            Species::Panda => Some(super::panda::is_sitting(self)),
+            Species::Camel | Species::CamelHusk => Some(super::camel::sitting(self)),
+            _ if self.is_tamable_animal() => Some(self.extra.sitting_pose),
+            _ => None,
+        }
+    }
     /// `IronGolem.isPlayerCreated`: a golem a player built, which
     /// `IronGolem.canAttack` never lets attack a player.
     pub fn built_by_player(&self) -> bool {

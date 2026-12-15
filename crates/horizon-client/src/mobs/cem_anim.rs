@@ -687,12 +687,7 @@ fn params(m: &Mob, s: &State, frame: &Frame, rule_index: f32, slots: &mut [f32])
             ThirdPersonReversed => flag(frame.third_person_reversed),
             RightHanded => flag(!m.main_arm_left()),
             // The tamed animals' DATA_FLAGS_ID, and the species that keep their own.
-            Sitting => flag(match m.species() {
-                super::Species::Fox => super::fox::flag(m, super::fox::SITTING),
-                super::Species::Panda => super::panda::is_sitting(m),
-                super::Species::Camel | super::Species::CamelHusk => super::camel::sitting(m),
-                _ => m.extra.sitting_pose,
-            }),
+            Sitting => flag(m.sitting().unwrap_or(m.extra.sitting_pose)),
             Tamed => flag(m.extra.tame),
             Sprinting => flag(m.extra.sprinting),
             Sneaking => flag(m.extra.crouching),
@@ -1276,5 +1271,62 @@ mod tests {
         set_frame(Frame::default());
         let c = counter();
         assert_eq!([b.wrapping_sub(a), c.wrapping_sub(b)], [1, 1]);
+    }
+
+    #[test]
+    fn is_sitting_expression_matches_each_species_sitting_helper() {
+        use crate::mobs::{Species, fox, panda};
+        let model = bone("root", vec![]);
+        let animation = animate(&model, &[("root.tx", "is_sitting")]);
+        let eval = |m: &Mob| {
+            let mut poses = Poses::new(&model);
+            animation.run_in(&Frame::default(), m, &still(), &mut poses);
+            poses.get("root")[0]
+        };
+        let mob_of = |species| {
+            let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+            kind.species = species;
+            Mob::new(
+                1,
+                std::sync::Arc::new(kind),
+                horizon_core::geometry::Vec3::ZERO,
+                0.0,
+            )
+        };
+
+        let mut fox = mob_of(Species::Fox);
+        assert_eq!(fox.sitting(), Some(false));
+        assert_eq!(eval(&fox), 0.0);
+        fox.extra.ints[0] = fox::CROUCHING;
+        assert_eq!(fox.sitting(), Some(false));
+        assert_eq!(eval(&fox), 0.0);
+        fox.extra.ints[0] = fox::SITTING;
+        assert_eq!(fox.sitting(), Some(true));
+        assert_eq!(eval(&fox), 1.0);
+
+        let mut panda = mob_of(Species::Panda);
+        assert_eq!(panda.sitting(), Some(false));
+        assert_eq!(eval(&panda), 0.0);
+        panda::set_flags(&mut panda, panda::FLAG_SIT);
+        assert_eq!(panda.sitting(), Some(true));
+        assert_eq!(eval(&panda), 1.0);
+
+        let mut camel = mob_of(Species::Camel);
+        assert_eq!(camel.sitting(), Some(false));
+        assert_eq!(eval(&camel), 0.0);
+        camel.extra.camel_sitting = true;
+        assert_eq!(camel.sitting(), Some(true));
+        assert_eq!(eval(&camel), 1.0);
+
+        let mut wolf = mob_of(Species::Wolf);
+        assert_eq!(wolf.sitting(), Some(false));
+        assert_eq!(eval(&wolf), 0.0);
+        wolf.extra.sitting_pose = true;
+        assert_eq!(wolf.sitting(), Some(true));
+        assert_eq!(eval(&wolf), 1.0);
+
+        let cow = mob_of(Species::Cow);
+        assert_eq!(cow.sitting(), None);
+        assert_eq!(eval(&cow), 0.0);
     }
 }
