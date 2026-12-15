@@ -194,7 +194,7 @@ mod tests {
             game.as_guest(2, |g| {
                 (
                     g.main_hand_attack_speed(),
-                    !g.cannot_attack_with_item(g.attack_ticks as i32, 5),
+                    !g.cannot_attack_with_item(g.attack_ticks, 5),
                 )
             })
             .unwrap()

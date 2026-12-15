@@ -1,0 +1,8 @@
+ids = [
+    "handle:PlayerRef::attack",
+    "handle:PlayerRef::attack_strength_ticker",
+    "handle:PlayerRef::set_attack_strength_ticker",
+    "handle:MobRef::do_hurt_target",
+    "type:backend::AttackRefused",
+]
+why = "Let server mods run Player.attack and Mob.doHurtTarget directly with typed refusals, and read and write LivingEntity.attackStrengthTicker as an i32."

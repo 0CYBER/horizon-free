@@ -311,6 +311,9 @@ impl Game<'_> {
     }
     /// `swing(hand)` for the hand that acts, with the default animation.
     pub(super) fn swing_arm(&mut self) {
+        if self.fake_action.suppress_swing() {
+            return;
+        }
         self.swing_hand(self.hand, SwingAnimation::DEFAULT);
     }
     /// `swing_arm` for a use whose result is `SwingSource.PREDICTED`: the

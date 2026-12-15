@@ -68,6 +68,33 @@ impl Game<'_> {
         true
     }
 
+    /// `Entity.isAttackable` as `Player.cannotAttack` checks it: items, experience orbs, falling
+    /// blocks, firework rockets, eyes of ender, and arrows/tridents outside
+    /// `#minecraft:redirectable_projectile` are not attackable.
+    pub(in crate::game) fn entity_is_attackable(
+        &self,
+        target: crate::game::commands::Target,
+    ) -> bool {
+        use crate::game::commands::Target;
+        match target {
+            Target::Item(_) | Target::Orb(_) | Target::Falling(_) | Target::Rocket(_) => false,
+            Target::Projectile(_) | Target::Trident(_) | Target::Other(_) => {
+                let kind = self.target_type(target);
+                if kind == "minecraft:eye_of_ender" {
+                    return false;
+                }
+                if matches!(
+                    kind.as_str(),
+                    "minecraft:arrow" | "minecraft:spectral_arrow" | "minecraft:trident"
+                ) {
+                    return self.is_redirectable_type(&kind);
+                }
+                true
+            }
+            _ => true,
+        }
+    }
+
     /// The main-hand stack has `minecraft:piercing_weapon` (a spear's).
     pub(in crate::game) fn holds_piercing_weapon(&self) -> bool {
         self.held().is_some_and(|stack| {

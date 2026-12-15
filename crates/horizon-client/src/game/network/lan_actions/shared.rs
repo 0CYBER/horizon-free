@@ -37,7 +37,7 @@ pub(in crate::game) struct GuestPlay {
     suggestion_budget: bool,
     /// The guest's `Player.getCooldowns()` (`Game::cooldowns` for its turn).
     pub(super) cooldowns: horizon_client::cooldowns::Cooldowns,
-    attack_ticks: u32,
+    attack_ticks: i32,
     /// The main hand's item at the guest's last tick (`Game::attack_item`).
     attack_item: Option<std::sync::Arc<str>>,
     swing: horizon_client::first_person::SwingState,
@@ -195,7 +195,7 @@ pub(super) struct GuestSwap {
     cooldowns: horizon_client::cooldowns::Cooldowns,
     /// The guest's `takeXpDelay` (`Game::xp_delay` for its turn).
     xp_delay: u32,
-    attack_ticks: u32,
+    attack_ticks: i32,
     attack_item: Option<std::sync::Arc<str>>,
     swing: horizon_client::first_person::SwingState,
     left: bool,
@@ -262,8 +262,11 @@ impl GuestPlay {
     }
 
     /// The guest's `Player.attackStrengthTicker` outside its turn.
-    pub(in crate::game) fn attack_ticks(&self) -> u32 {
+    pub(in crate::game) fn attack_ticks(&self) -> i32 {
         self.attack_ticks
+    }
+    pub(in crate::game) fn set_attack_ticks(&mut self, ticks: i32) {
+        self.attack_ticks = ticks;
     }
     /// Fresh play state for a scoped fake-player action: starts with a full attack charge
     /// (100 ticks, matching a local player's initial `attack_ticks`) so weapon attacks deal
@@ -522,7 +525,7 @@ fn copied_respawn_point(has_config: bool, spawn: Option<[f64; 3]>) -> Option<Opt
 }
 
 /// ServerPlayer.swingAndResetAttackStrength resets only when a use starts a swing.
-fn reset_use_attack_strength(ticker: &mut u32, before: u32, after: u32) {
+fn reset_use_attack_strength(ticker: &mut i32, before: u32, after: u32) {
     if before != after {
         *ticker = 0;
     }

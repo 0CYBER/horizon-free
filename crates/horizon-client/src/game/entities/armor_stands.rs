@@ -1013,6 +1013,10 @@ impl Game<'_> {
         if !self.before_block(d) || self.mob_hit().is_some_and(|m| m.1 < d) {
             return false;
         }
+        self.strike_armor_stand(i)
+    }
+
+    pub(super) fn strike_armor_stand(&mut self, i: usize) -> bool {
         // Quarantine keeps a held stack on the stand, which a second punch would break.
         let mut worn = self.armor_stands[i].equipment.iter().flatten();
         if worn.any(|stack| self.quarantine_holds(stack)) {

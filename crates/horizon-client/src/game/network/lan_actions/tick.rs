@@ -174,7 +174,8 @@ impl Game<'_> {
                 let g = &host.hub.guests[gi];
                 crate::game::spear_players::uses_spear(&g.inventory, g.offhand.as_ref(), slot)
             });
-            let delayed = play.destroy_delay > 0 || play.use_delay > 0 || play.attack_ticks < 100;
+            play.attack_ticks = play.attack_ticks.wrapping_add(1);
+            let delayed = play.destroy_delay > 0 || play.use_delay > 0;
             if digging.is_some() || using || delayed {
                 let players = if stabbing {
                     self.stab_players_for(conn)
@@ -183,7 +184,7 @@ impl Game<'_> {
                 };
                 self.as_guest(conn, |g| {
                     let outer = std::mem::replace(&mut g.stab_players, players);
-                    g.attack_ticks = g.attack_ticks.saturating_add(1);
+
                     if let Some((pos, face)) = digging {
                         g.forced_hit = Some(Hit {
                             pos,

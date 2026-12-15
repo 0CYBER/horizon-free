@@ -414,6 +414,10 @@ impl Game<'_> {
         if !self.before_block(d) || self.mob_hit().is_some_and(|m| m.1 < d) {
             return false;
         }
+        self.strike_cushion(i)
+    }
+
+    pub(super) fn strike_cushion(&mut self, i: usize) -> bool {
         // BlockAttachedEntity.skipAttackInteraction: where `mayInteract`
         // refuses (spawn protection, the world border) the attack goes no
         // further, not even to onAttack.

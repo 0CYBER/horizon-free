@@ -82,7 +82,7 @@ impl Game<'_> {
                     ))?;
                 }
                 self.yaw = attack.yaw;
-                self.attack_ticks = attack.ticks;
+                self.attack_ticks = attack.ticks as i32;
                 self.creative = attack.creative;
                 self.strike_boat(0);
                 let player = self.player.as_ref().unwrap();

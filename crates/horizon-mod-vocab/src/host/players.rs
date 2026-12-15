@@ -580,6 +580,11 @@ pub trait PlayersBackend {
     /// Non-finite partial ticks return `None`; finite partials are not restricted.
     fn player_attack_strength_scale(&self, player: PlayerRef, partial: f32) -> Option<f32>;
     /// Side: server.
+    /// `LivingEntity.attackStrengthTicker`: ticks since the player's last attack or item swap,
+    /// read as an integer (not synced to clients). None for a stale or unavailable player.
+    #[access(WorldOnly)]
+    fn player_attack_strength_ticker(&self, player: PlayerRef) -> Option<i32>;
+    /// Side: server.
     /// `Player.takeXpDelay`: the ticks before the player can take the next
     /// experience orb.
     #[access(WorldOnly)]
@@ -1451,6 +1456,23 @@ pub trait PlayersBackendMut {
     /// change is not reported to `player_exp_cooldown_change`.
     #[access(WorldOnly)]
     fn player_set_exp_cooldown(&mut self, player: PlayerRef, ticks: u32) -> bool;
+    /// Side: server.
+    /// Sets `LivingEntity.attackStrengthTicker` to `ticks` (not synced to clients).
+    /// False for a stale or unavailable player, or on a client.
+    #[access(WorldOnly)]
+    fn player_set_attack_strength_ticker(&mut self, player: PlayerRef, ticks: i32) -> bool;
+    /// Side: server.
+    /// `Player.attack(target)` for a connected or fake player, from its start, on `target`:
+    /// runs the engine's melee path without the packet's spectator, reach, border or kick checks
+    /// and without swinging the arm. Returns `Ok(true)` once past `cannotAttack`, `Ok(false)` when
+    /// canceled by `attack_entity` or stopped by `cannotAttack`, or `Err(AttackRefused)` when
+    /// refused before running.
+    #[access(WorldOnly)]
+    fn player_attack(
+        &mut self,
+        player: PlayerRef,
+        target: EntityRef,
+    ) -> Result<bool, AttackRefused>;
     /// Side: server.
     /// Sets the player's `WardenSpawnTracker.cooldownTicks`: sculk shriekers
     /// they set off, or set off near them, don't warn for `ticks` ticks. Each

@@ -1,8 +1,12 @@
 //! `Mob.doHurtTarget` for native mod handles: a mob's melee blow, run through the same combat path
 //! a melee goal's blow takes.
-use super::{Game, commands::Target};
-use horizon_client::mobs::{self, Who, ai::do_hurt_target, goals::Cx};
-use mod_api::{LivingRef, MobRef};
+use super::{Game, commands::Target, native_server::Acting};
+use horizon_client::mobs::{
+    self, MobEvent, Who,
+    ai::{do_hurt_target, do_hurt_target_any},
+    goals::Cx,
+};
+use mod_api::{AttackRefused, EntityRef, LivingRef, MobRef};
 
 impl Game<'_> {
     /// `Mob.doHurtTarget(target)`, as `MeleeAttack` calls it after its own swing: the blow with
@@ -65,6 +69,112 @@ impl Game<'_> {
         self.handle_mob_events(events).ok();
         true
     }
+
+    /// `Mob.doHurtTarget(target)` for native mods: runs `do_hurt_target_any` (including warden,
+    /// creeper and iron golem overrides) without swinging, returning vanilla's `wasHurt` or a
+    /// typed refusal.
+    pub(super) fn mob_do_hurt_target(
+        &mut self,
+        mob: MobRef,
+        target: EntityRef,
+    ) -> Result<bool, AttackRefused> {
+        if !self.is_logical_server() {
+            return Err(AttackRefused::Stale);
+        }
+        let Some(epoch) = self.native_lifecycle.epoch() else {
+            return Err(AttackRefused::Stale);
+        };
+        if mob.entity().epoch() != epoch || target.epoch() != epoch {
+            return Err(AttackRefused::Stale);
+        }
+        if !self.lan_guest_swaps.is_empty()
+            || !self.transactions.is_empty()
+            || self.fake_action.acting()
+            || self.held_out.contains(&mob.entity().id())
+            || self.held_out.contains(&target.id())
+        {
+            return Err(AttackRefused::Busy);
+        }
+        let Target::Mob(id) = self.attack_target(mob.entity())? else {
+            return Err(AttackRefused::Unsupported);
+        };
+        let Some(index) = self.mobs.iter().position(|m| m.id == id && !m.removed) else {
+            return Err(AttackRefused::Stale);
+        };
+        if target.id() == mob.entity().id() {
+            return Err(AttackRefused::Unsupported);
+        }
+        let (who, guest_conn) = match self.attack_target(target)? {
+            Target::Player => (Who::Player, None),
+            Target::Guest(conn) => (Who::Player, Some(conn)),
+            Target::Mob(other) => (Who::Mob(other), None),
+            _ => return Err(AttackRefused::Unsupported),
+        };
+
+        let _acting = Acting::start_unswung(&self.fake_action);
+        let run_strike = |game: &mut Game<'_>| -> (bool, Vec<MobEvent>) {
+            let snapshot: Vec<_> = game
+                .mobs
+                .iter()
+                .map(|m| super::creatures::seen(m, game.level.player_uuid, game.items()))
+                .collect();
+            let mut mobs = game.mobs.lift();
+            let mut lent = horizon_client::health::LentLevel::take(&mut game.world);
+            let mut w = game.mob_world_base(&snapshot);
+            let pos = mobs[index].position;
+            w.difficulty = game.local_difficulty([pos.x, pos.y, pos.z]);
+            let mut events = Vec::new();
+            let answered_true = {
+                let mut level = horizon_client::health::DamageLevel::lent(
+                    &game.world,
+                    game.pack.assets.registry,
+                    &mut lent,
+                    Some(world_items!(game)),
+                    Some(&game.pack.block_registries),
+                    &game.damage_hooks,
+                );
+                let m = &mut mobs[index];
+                let mut cx = Cx {
+                    w: &w,
+                    level: &mut level,
+                    events: &mut events,
+                };
+                let answered = do_hurt_target_any(m, who, &mut cx);
+                mobs::apply_brain_events(&mut mobs, &mut level, &mut events, 0);
+                answered
+            };
+            drop(w);
+            lent.give_back(&mut game.world);
+            game.mobs
+                .restore(mobs, horizon_client::join_seq::RestoreOrder::SurvivorsFirst);
+            (answered_true, events)
+        };
+
+        let strike = |g: &mut Game<'_>| {
+            let (answered_true, events) = run_strike(g);
+            let prev_hit = std::mem::take(&mut g.combat.hit_landed);
+            let prev_golem = std::mem::replace(&mut g.combat.record_golem_hit, true);
+            let prev_mob = g.combat.melee_mob;
+            if matches!(who, Who::Player) {
+                g.combat.melee_mob = Some(id);
+            }
+            let dispatch = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let _ = g.handle_mob_events(events);
+            }));
+            g.combat.melee_mob = prev_mob;
+            g.combat.record_golem_hit = prev_golem;
+            let landed = std::mem::replace(&mut g.combat.hit_landed, prev_hit);
+            if let Err(panic) = dispatch {
+                std::panic::resume_unwind(panic);
+            }
+            answered_true || landed
+        };
+        if let Some(conn) = guest_conn {
+            self.as_guest(conn, strike).ok_or(AttackRefused::Stale)
+        } else {
+            Ok(strike(self))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -104,6 +214,103 @@ mod tests {
             ));
             assert!(!game.mob_attack(stale, victim));
             assert_eq!(game.mobs[1].health, before - 3.0);
+        });
+    }
+
+    /// `MobRef::do_hurt_target` strikes a mob, applies creeper and iron golem
+    /// overrides, and refuses self, non-mob/player targets, stale handles, and held-out mobs.
+    #[test]
+    #[ignore = "daily"]
+    fn do_hurt_target_strikes_mob_and_player_with_species_overrides() {
+        with_game(|game| {
+            let zombie_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            let creeper_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:creeper")
+                .unwrap()
+                .clone();
+            let golem_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:iron_golem")
+                .unwrap()
+                .clone();
+            // The victim is a pig (no armour) so the zombie's 3.0 damage lands in full:
+            // a zombie victim's 2 armour would reduce it to 2.94.
+            let pig_kind = game
+                .res
+                .mob_types()
+                .get("minecraft:pig")
+                .unwrap()
+                .clone();
+            game.mobs
+                .push(Mob::new(20, zombie_kind, Vec3::new(3.5, 65.0, 3.5), 0.0));
+            game.mobs
+                .push(Mob::new(21, pig_kind, Vec3::new(4.5, 65.0, 3.5), 0.0));
+            game.mobs
+                .push(Mob::new(22, creeper_kind, Vec3::new(5.5, 65.0, 3.5), 0.0));
+            game.mobs
+                .push(Mob::new(23, golem_kind, Vec3::new(6.5, 65.0, 3.5), 0.0));
+
+            let zombie = game.mob(game.entity(20).unwrap()).unwrap();
+            let victim = game.entity(21).unwrap();
+            let creeper = game.mob(game.entity(22).unwrap()).unwrap();
+            let golem = game.mob(game.entity(23).unwrap()).unwrap();
+
+            // Zombie hits the pig for 3.0 damage and returns Ok(true).
+            let before = game.mobs[1].health;
+            assert_eq!(zombie.do_hurt_target(game, victim), Ok(true));
+            assert_eq!(game.mobs[1].health, before - 3.0);
+
+            // Creeper.doHurtTarget returns Ok(true) without hurting the victim.
+            let hp_after_zombie = game.mobs[1].health;
+            assert_eq!(creeper.do_hurt_target(game, victim), Ok(true));
+            assert_eq!(game.mobs[1].health, hp_after_zombie);
+
+            // IronGolem.doHurtTarget hurts the victim (clear invulnerability first) and returns Ok(true).
+            game.mobs[1].hurt_time = 0;
+            game.mobs[1].invulnerable = 0;
+            game.mobs[1].invulnerable_time = 0;
+            assert_eq!(golem.do_hurt_target(game, victim), Ok(true));
+            assert!(game.mobs[1].health < hp_after_zombie);
+
+            // Refusals: self -> Unsupported, dropped item -> Unsupported, stale -> Stale, held_out -> Busy.
+            assert_eq!(
+                zombie.do_hurt_target(game, zombie.entity()),
+                Err(AttackRefused::Unsupported)
+            );
+            let (item_id, _) = game
+                .spawn_item_own(
+                    horizon_client::items::ItemStack::new("minecraft:stone", 1),
+                    [3.5, 65.0, 3.5],
+                    0,
+                )
+                .unwrap();
+            let item_ref = game.entity(item_id).unwrap();
+            assert_eq!(
+                zombie.do_hurt_target(game, item_ref),
+                Err(AttackRefused::Unsupported)
+            );
+            let stale = MobRef::new(EntityRef::new(
+                WorldEpoch::new(zombie.entity().epoch().get() + 1),
+                20,
+            ));
+            assert_eq!(
+                stale.do_hurt_target(game, victim),
+                Err(AttackRefused::Stale)
+            );
+            game.held_out.push(20);
+            assert_eq!(
+                zombie.do_hurt_target(game, victim),
+                Err(AttackRefused::Busy)
+            );
+            game.held_out.pop();
         });
     }
 }

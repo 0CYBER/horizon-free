@@ -38,8 +38,8 @@ impl AttackStrength {
     /// (`!ItemStack.matches` and `!ItemStack.isSameItem`).
     /// Whether they were reset.
     pub fn tick(&mut self, main_hand: Option<HeldStack>) -> bool {
-        self.ticker += 1;
-        self.swap_ticker += 1;
+        self.ticker = self.ticker.wrapping_add(1);
+        self.swap_ticker = self.swap_ticker.wrapping_add(1);
         let mut reset = false;
         if self.last_item != main_hand {
             let same_item = match (&self.last_item, &main_hand) {
@@ -212,5 +212,14 @@ mod tests {
             s.scale(0.5, 1.6),
             true
         ));
+    }
+    #[test]
+    fn ticker_wraps_like_java_int_increment() {
+        let mut s = AttackStrength {
+            ticker: i32::MAX,
+            ..Default::default()
+        };
+        s.tick(None);
+        assert_eq!(s.ticker, i32::MIN);
     }
 }

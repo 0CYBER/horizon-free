@@ -521,6 +521,13 @@ pub trait MobsBackendMut {
     #[access(WorldOnly)]
     fn mob_attack(&mut self, mob: MobRef, target: LivingRef) -> bool;
     /// Side: server.
+    /// `Mob.doHurtTarget(target)`: runs the mob's melee blow (including warden, creeper and iron
+    /// golem overrides) without swinging the arm, returning whether the target was hurt
+    /// (`wasHurt`), or `Err(AttackRefused)` when refused before running.
+    #[access(WorldOnly)]
+    fn mob_do_hurt_target(&mut self, mob: MobRef, target: EntityRef)
+    -> Result<bool, AttackRefused>;
+    /// Side: server.
     /// `Mob.restrictTo(pos, radius)`: the home area the mob keeps to — its
     /// own stroll and wander goals pick their positions inside it, as a
     /// lead's and a guardian's home do. Radius `-1` clears the restriction

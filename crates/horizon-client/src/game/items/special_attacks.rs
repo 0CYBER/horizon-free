@@ -29,6 +29,10 @@ impl Game<'_> {
         if !self.before_block(d) || self.mob_hit().is_some_and(|m| m.1 < d) {
             return false;
         }
+        self.strike_dragon(id)
+    }
+
+    pub(super) fn strike_dragon(&mut self, id: u32) -> bool {
         // A dragon part is no LivingEntity: `canCriticalAttack` is false.
         let ((amount, scale, _, _), admitted) = self.melee_damage_with_admission(
             "minecraft:ender_dragon",
@@ -74,6 +78,10 @@ impl Game<'_> {
         if !self.before_block(d) || self.mob_hit().is_some_and(|m| m.1 < d) {
             return false;
         }
+        self.strike_cart(i)
+    }
+
+    pub(super) fn strike_cart(&mut self, i: usize) -> bool {
         let burning = self
             .held()
             .is_some_and(|s| s.enchantment_level("minecraft:fire_aspect") > 0);

@@ -1,0 +1,2 @@
+horizon-client game::native_player_attack::tests::player_attack_and_ticker_set_read_scale_and_reset lib daily resources
+horizon-client game::native_mob_attack::tests::do_hurt_target_strikes_mob_and_player_with_species_overrides lib daily resources

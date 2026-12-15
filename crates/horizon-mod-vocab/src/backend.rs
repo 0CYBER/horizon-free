@@ -43,6 +43,31 @@ impl NoBackend for ActionRefused {
     }
 }
 
+/// Why a mod-initiated `PlayerRef::attack` or `MobRef::do_hurt_target` did nothing at all:
+/// it was refused before any of the attack ran.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum AttackRefused {
+    /// The attacker or target handle is stale, the entity is gone, or called on a client.
+    Stale,
+    /// The attacker or target is in another level than the one currently in place.
+    OtherLevel,
+    /// Another player's turn, an open transaction, another `attack`, `do_hurt_target` or fake
+    /// `perform_action` is running, or the mob is held out for its own tick.
+    Busy,
+    /// A player attacking itself or an entity with no player-attack path, or a mob attacking
+    /// itself or a target that is neither a player nor a mob.
+    Unsupported,
+}
+
+impl NoBackend for AttackRefused {
+    /// No game: as for a stale handle.
+    fn no_backend() -> Self {
+        Self::Stale
+    }
+}
+
 /// What a fake player's action did once it ran.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

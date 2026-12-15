@@ -2895,13 +2895,18 @@ impl ScopedPlayerState {
 #[derive(Default)]
 pub(super) struct FakeAction {
     acting: AtomicBool,
+    suppress_swing: AtomicBool,
     /// The first effect stopped since the action started.
     blocked: Mutex<Option<FakeEffect>>,
 }
 impl FakeAction {
-    /// Whether a fake player's action is running.
+    /// Whether a fake player's action or mod-initiated attack is running.
     pub(super) fn acting(&self) -> bool {
         self.acting.load(Ordering::Relaxed)
+    }
+    /// Whether arm swings are suppressed for the current mod-initiated attack.
+    pub(super) fn suppress_swing(&self) -> bool {
+        self.suppress_swing.load(Ordering::Relaxed)
     }
     fn block(&self, effect: FakeEffect) {
         // The first effect stopped is the one the action answers.
@@ -2911,14 +2916,25 @@ impl FakeAction {
             .get_or_insert(effect);
     }
 }
-/// Marks a fake player's action as running until it drops.
-struct Acting(Arc<FakeAction>);
+/// Marks a fake player's action or mod-initiated attack as running until it drops.
+pub(super) struct Acting(Arc<FakeAction>);
 impl Acting {
-    fn start(action: &Arc<FakeAction>) -> Self {
+    pub(super) fn start(action: &Arc<FakeAction>) -> Self {
         *action
             .blocked
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        action.suppress_swing.store(false, Ordering::Relaxed);
+        action.acting.store(true, Ordering::Relaxed);
+        Self(Arc::clone(action))
+    }
+    /// Marks a mod-initiated attack as running while suppressing `swing_arm` until dropped.
+    pub(super) fn start_unswung(action: &Arc<FakeAction>) -> Self {
+        *action
+            .blocked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = None;
+        action.suppress_swing.store(true, Ordering::Relaxed);
         action.acting.store(true, Ordering::Relaxed);
         Self(Arc::clone(action))
     }
@@ -2933,6 +2949,7 @@ impl Acting {
 }
 impl Drop for Acting {
     fn drop(&mut self) {
+        self.0.suppress_swing.store(false, Ordering::Relaxed);
         self.0.acting.store(false, Ordering::Relaxed);
     }
 }

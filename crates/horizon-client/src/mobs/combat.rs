@@ -63,6 +63,23 @@ impl Tracker {
     }
 }
 
+/// `Mob.doHurtTarget` with species overrides (`Creeper.doHurtTarget` returns `true` without
+/// hurting; `Warden.doHurtTarget` plays its impact animation/sound and sets sonic-boom cooldown
+/// before calling `Mob.doHurtTarget`). Returns `true` when the species override answered `true`
+/// immediately without emitting a hit event; otherwise the caller reads `combat.hit_landed` after
+/// dispatching `cx.events`.
+pub fn do_hurt_target_any(m: &mut Mob, who: Who, cx: &mut Cx) -> bool {
+    if m.species() == Species::Creeper {
+        return true;
+    }
+    if m.species() == Species::Warden {
+        super::warden::do_hurt_target(m, who, cx.w, cx.level, cx.events);
+        return false;
+    }
+    do_hurt_target(m, who, cx);
+    false
+}
+
 pub fn do_hurt_target(m: &mut Mob, who: Who, cx: &mut Cx) {
     if m.species() == Species::IronGolem {
         return super::golem::iron_hurt_target(m, who, cx);
