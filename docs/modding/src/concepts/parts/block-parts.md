@@ -171,6 +171,18 @@ Bookshelf slot-occupancy flags and the last-interacted slot are transactional st
 not notification effects. Aborting restores them with the items. Changed observers, comparator
 ticks and data-send requests already issued still survive that abort.
 
+## Mining and break debris
+
+On the client, `BlockPart::add_hit_effects` controls the crumb on `event.face` and
+`BlockPart::add_destroy_effects` controls the whole burst, including a predicted break.
+Both receive `event.state` and `event.pos`. Like `ParticleOptions::block`, `*event.material`
+starts with the model's sprite and terrain tint. Set it to `Some(("block/stone".into(), 0xff8800))`
+to change the sprite and RGB tint, or `None` for no debris. Later parts see the edited material.
+A sprite missing from the atlas keeps the original material.
+
+The block's shape, particle motion and `play_hit_sound` and `play_break_sound` rules stay the same.
+Hiding block particles skips both methods.
+
 ## Fluid faces beside a block
 
 Client `BlockPart` methods change how a fluid draws its faces against your block. They are `collect`: set the field to

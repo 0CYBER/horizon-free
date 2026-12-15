@@ -3,8 +3,6 @@
 use super::*;
 
 impl Game<'_> {
-    /// `TerrainParticle` at `pos`: the model's particle sprite and tint source
-    /// 0's `colorAsTerrainParticle` (white when the block has none).
     /// `HoneyBlock.showSlideParticles` (entity event 53): five honey block
     /// particles at the entity.
     pub(super) fn honey_slide_particles(&mut self, at: [f64; 3]) {
@@ -97,7 +95,7 @@ impl Game<'_> {
         if self.settings.extras.hide_block_particles {
             return;
         }
-        let Some((sprite, tint)) = self.particle_sprite(state, pos) else {
+        let Some((sprite, tint)) = self.debris_material(state, pos, None) else {
             return;
         };
         let boxes = self.particle_shape(pos, state);
@@ -114,7 +112,7 @@ impl Game<'_> {
         if self.settings.extras.hide_block_particles {
             return;
         }
-        let Some((sprite, tint)) = self.particle_sprite(state, pos) else {
+        let Some((sprite, tint)) = self.debris_material(state, pos, Some(face)) else {
             return;
         };
         let boxes = self.particle_shape(pos, state);
@@ -128,6 +126,9 @@ impl Game<'_> {
         particle.scale(0.6);
         self.particles.push(particle);
     }
+
+    /// `TerrainParticle` at `pos`: the model's particle sprite and tint source
+    /// 0's `colorAsTerrainParticle` (white when the block has none).
     pub(super) fn particle_sprite(
         &self,
         state: BlockStateId,

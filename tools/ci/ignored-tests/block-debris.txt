@@ -1,0 +1,2 @@
+# Client block-part debris fixture needs the resource pack's models and atlas.
+horizon-client game::native_hooks::block_debris_tests::parts_change_mining_and_break_quads_without_changing_sound lib daily resources

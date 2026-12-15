@@ -1,0 +1,3 @@
+ids = ["hook:add_hit_effects", "type:AddHitEffectsEvent", "hook:add_destroy_effects", "type:AddDestroyEffectsEvent"]
+why = "A client block part can change or omit the debris of a mining hit or a block break without changing the sound."
+migrate = "Additive. Implement BlockPart::add_hit_effects or BlockPart::add_destroy_effects and edit *event.material to supply a sprite and tint, or set it to None for no debris."
