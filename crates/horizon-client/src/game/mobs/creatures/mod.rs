@@ -319,8 +319,31 @@ pub(super) fn pickable_projectile_hit(id: u32) -> Option<usize> {
         .then(|| (id - PICKABLE_PROJECTILE_IDS) as usize)
 }
 
+/// The indices of the projectiles whose entity type is in
+/// `#minecraft:redirectable_projectile` (`members`), in list order: the only
+/// ones [`pickable_projectile_hitboxes_with_tags_into`] can find, so each
+/// projectile's search goes over these instead of the whole list (every
+/// arrow in flight read every other projectile each tick). A projectile's
+/// entity type never changes, so a list made once from the tag set holds
+/// for a whole tick; the stuck check still happens per search.
+fn redirectable_projectile_indices(
+    projectiles: &[Projectile],
+    members: &std::collections::HashSet<String>,
+) -> Vec<usize> {
+    projectiles
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| members.contains(q.entity_type()))
+        .map(|(j, _)| j)
+        .collect()
+}
+
+/// The boxes of the redirectable projectiles a projectile's tick can strike:
+/// of `candidates` ([`redirectable_projectile_indices`] of `projectiles`),
+/// those still alive and redirectable, not `skip` itself.
 fn pickable_projectile_hitboxes_with_tags_into(
     projectiles: &[Projectile],
+    candidates: &[usize],
     alive: &[bool],
     skip: usize,
     redirectable: &std::collections::HashSet<String>,
@@ -328,9 +351,9 @@ fn pickable_projectile_hitboxes_with_tags_into(
 ) {
     out.clear();
     out.extend(
-        projectiles
+        candidates
             .iter()
-            .enumerate()
+            .map(|&j| (j, &projectiles[j]))
             .filter(|(j, q)| {
                 *j != skip && alive[*j] && super::deflect::redirectable_in(q, redirectable)
             })
@@ -346,7 +369,15 @@ fn pickable_projectile_hitboxes(
     redirectable: &std::collections::HashSet<String>,
 ) -> Vec<(Who, Aabb)> {
     let mut out = Vec::new();
-    pickable_projectile_hitboxes_with_tags_into(projectiles, alive, skip, redirectable, &mut out);
+    let candidates = redirectable_projectile_indices(projectiles, redirectable);
+    pickable_projectile_hitboxes_with_tags_into(
+        projectiles,
+        &candidates,
+        alive,
+        skip,
+        redirectable,
+        &mut out,
+    );
     out
 }
 
@@ -5005,6 +5036,11 @@ impl Game<'_> {
         // `#minecraft:redirectable_projectile`'s members this tick: what a
         // pearl, arrow or trident may strike (`Projectile.isPickable`).
         let redirectable_types = self.redirectable_types();
+        // The projectiles of those types, listed once for the whole pass
+        // (nothing below adds to or removes from the list until the loop
+        // ends), so each projectile's search goes over these alone.
+        let redirectable_candidates =
+            redirectable_projectile_indices(&projectiles, &redirectable_types);
         for i in 0..projectiles.len() {
             if projectiles[i].id > through {
                 continue;
@@ -5038,6 +5074,7 @@ impl Game<'_> {
             {
                 pickable_projectile_hitboxes_with_tags_into(
                     &projectiles,
+                    &redirectable_candidates,
                     &keep_flags,
                     i,
                     &redirectable_types,

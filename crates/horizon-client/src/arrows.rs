@@ -15,7 +15,7 @@ use crate::{
 };
 use horizon_core::nbt::Tag;
 use horizon_core::{
-    geometry::{Aabb, Direction, Vec3, sweep_intersected_blocks},
+    geometry::{Aabb, Direction, Vec3, VoxelShape, sweep_intersected_blocks},
     position::BlockPos,
     random::RandomSource,
 };
@@ -444,12 +444,11 @@ impl ArrowScene<'_, '_> {
         let origin = Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z));
         !self.is_air(state)
             && self
-                .collision_boxes(state, p)
-                .iter()
-                .any(|b| b.move_by(origin).contains(at))
+                .collision_shape(state, p)
+                .is_some_and(|s| s.boxes().iter().any(|b| b.move_by(origin).contains(at)))
     }
     /// `BlockState.getCollisionShape(level, pos)` (an empty collision context).
-    fn collision_boxes(&self, state: BlockStateId, p: BlockPos) -> Vec<Aabb> {
+    fn collision_shape(&self, state: BlockStateId, p: BlockPos) -> Option<VoxelShape> {
         let mut scene = SceneCollisions {
             world: self.world,
             binding: self.collision,
@@ -457,6 +456,11 @@ impl ArrowScene<'_, '_> {
         };
         self.collision
             .collision_shape(&mut scene, state, [p.x, p.y, p.z])
+            .ok()
+    }
+    /// [`Self::collision_shape`]'s boxes, copied out.
+    fn collision_boxes(&self, state: BlockStateId, p: BlockPos) -> Vec<Aabb> {
+        self.collision_shape(state, p)
             .map(|s| s.boxes().to_vec())
             .unwrap_or_default()
     }
@@ -517,23 +521,44 @@ impl ArrowScene<'_, '_> {
             None => (hit, false),
         }
     }
-    /// `CollisionGetter.noCollision(null, box)` over blocks.
+    /// `CollisionGetter.noCollision(null, box)` over blocks: no block within
+    /// the box and the one-block ring around it (a fence or a wall reaches
+    /// above its cell) has a collision box that meets `b`. The answer does not
+    /// depend on the order the blocks are asked in, so the blocks the box
+    /// itself reaches go first: a stuck arrow or trident asks this every tick
+    /// (`shouldFall`), and the block it is stuck in, which answers it, is one
+    /// of those few instead of the last of the 27.
     pub fn no_block_collision(&self, b: Aabb) -> bool {
         let (lo, hi) = (b.min_position(), b.max_position());
-        for x in (lo.x.floor() as i32 - 1)..=(hi.x.floor() as i32 + 1) {
-            for y in (lo.y.floor() as i32 - 1)..=(hi.y.floor() as i32 + 1) {
-                for z in (lo.z.floor() as i32 - 1)..=(hi.z.floor() as i32 + 1) {
-                    let p = BlockPos::new(x, y, z);
-                    let state = self.block(p);
-                    if self.is_air(state) {
+        let inner = [lo.x, lo.y, lo.z].map(|v| v.floor() as i32);
+        let inner_hi = [hi.x, hi.y, hi.z].map(|v| v.floor() as i32);
+        let meets = |x: i32, y: i32, z: i32| {
+            let p = BlockPos::new(x, y, z);
+            let state = self.block(p);
+            if self.is_air(state) {
+                return false;
+            }
+            let origin = Vec3::new(f64::from(x), f64::from(y), f64::from(z));
+            self.collision_shape(state, p)
+                .is_some_and(|s| s.boxes().iter().any(|c| c.move_by(origin).intersects(b)))
+        };
+        let within = |v: i32, axis: usize| (inner[axis]..=inner_hi[axis]).contains(&v);
+        for x in inner[0]..=inner_hi[0] {
+            for y in inner[1]..=inner_hi[1] {
+                for z in inner[2]..=inner_hi[2] {
+                    if meets(x, y, z) {
+                        return false;
+                    }
+                }
+            }
+        }
+        for x in (inner[0] - 1)..=(inner_hi[0] + 1) {
+            for y in (inner[1] - 1)..=(inner_hi[1] + 1) {
+                for z in (inner[2] - 1)..=(inner_hi[2] + 1) {
+                    if within(x, 0) && within(y, 1) && within(z, 2) {
                         continue;
                     }
-                    let origin = Vec3::new(f64::from(x), f64::from(y), f64::from(z));
-                    if self
-                        .collision_boxes(state, p)
-                        .iter()
-                        .any(|c| c.move_by(origin).intersects(b))
-                    {
+                    if meets(x, y, z) {
                         return false;
                     }
                 }
