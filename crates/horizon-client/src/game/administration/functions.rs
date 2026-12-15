@@ -1166,7 +1166,7 @@ impl Game<'_> {
             return Err(err("commands.function.scheduled.no_functions", &[&id]));
         }
         let args = if ctx.has("with") {
-            let r = self.data_ref_named(ctx, 0, "source")?;
+            let r = self.data_ref_named(ctx, 0, "source", false)?;
             let data = self.data_of(&r)?;
             let tag = match ctx.get("path") {
                 Some(Arg::Str(p)) => {

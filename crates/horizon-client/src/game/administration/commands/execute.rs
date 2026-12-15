@@ -1317,7 +1317,7 @@ impl Game<'_> {
     fn condition_matches(&mut self, c: &Context) -> R<(bool, i32)> {
         let flag = |b: bool| (b, i32::from(b));
         if c.has("data") {
-            let r = self.data_ref_named(c, 0, "source")?;
+            let r = self.data_ref_named(c, 0, "source", false)?;
             let data = self.data_of(&r)?;
             let Some(Arg::Str(p)) = c.get("path") else {
                 return Ok((false, 0));
