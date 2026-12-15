@@ -869,8 +869,7 @@ impl Launcher {
                 }
                 result
             };
-            play_step::say(&tx, "starting the game", tr("Starting the game…").into());
-            let _ = tx.send(Msg::Session(session));
+            send_game_session(&tx, session);
         });
     }
 
@@ -1011,6 +1010,18 @@ impl Launcher {
     }
 }
 
+/// On refusal, leave the failed sign-in as the last step in both the log and the window.
+fn send_game_session(
+    tx: &Sender<Msg>,
+    session: Result<Option<account::GameSession>, account::NoOwner>,
+) {
+    if session.is_ok() {
+        horizon_launcher::launcher_log::info("Play: starting the game");
+        play_step::say(tx, "starting the game", tr("Starting the game…").into());
+    }
+    let _ = tx.send(Msg::Session(session));
+}
+
 fn clear_install_error_for(error: &mut Option<(String, String)>, tag: &str) {
     error.take_if(|(failed, _)| failed == tag);
 }
@@ -1079,6 +1090,17 @@ mod tests {
         clear_install_error_for, enqueue_install, take_next_install, take_queued_play,
         InstallSource, QueuedInstall, QueuedPlay, Release, VecDeque,
     };
+
+    #[test]
+    fn a_refused_session_never_announces_game_start() {
+        use super::{send_game_session, Msg};
+        let (tx, rx) = std::sync::mpsc::channel();
+        send_game_session(&tx, Err(Default::default()));
+        send_game_session(&tx, Ok(None));
+        assert!(matches!(rx.try_recv(), Ok(Msg::Session(Err(_)))));
+        assert!(matches!(rx.try_recv(), Ok(Msg::PlayStep(_))));
+        assert!(matches!(rx.try_recv(), Ok(Msg::Session(Ok(None)))));
+    }
 
     fn queued() -> Option<(String, String)> {
         Some(("nightly-2026-11-19".into(), "instance-1".into()))

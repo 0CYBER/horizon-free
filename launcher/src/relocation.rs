@@ -304,17 +304,34 @@ impl Worker {
     /// the result. A panic in the move is a failed move, still reported. stop set ends the move
     /// before its next file. The exit code.
     pub fn run_and_finish(&self, mut report: impl FnMut(Update), stop: &AtomicBool) -> i32 {
+        let mut steps = Vec::new();
+        let mut relay = |update| {
+            if let Update::Step(step) = update {
+                steps.push(step);
+            }
+            report(update);
+        };
         let result =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(&mut report, stop)))
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run(&mut relay, stop)))
                 .unwrap_or_else(|_| {
                     Err(crate::i18n::tr("The move stopped unexpectedly").to_string())
                 });
-        self.finish(&result)
+        // Nothing may change the tree while the worker is verifying its copy.
+        if let Ok((_, root)) = &result {
+            crate::launcher_log::moved(root, &steps, true);
+        } else if !steps.is_empty() {
+            crate::launcher_log::moved(&backend::data_dir(), &steps, false);
+        }
+        self.finish(&result.map(|(backup, _)| backup))
     }
 
-    /// Moves the data, telling `report` what it does. Ok holds the old roots, which the
-    /// reopened launcher offers to remove.
-    fn run(&self, report: &mut impl FnMut(Update), stop: &AtomicBool) -> Result<String, String> {
+    /// Returns both the old roots, which the reopened launcher offers to remove, and
+    /// the new launcher root for the worker's diagnostics.
+    fn run(
+        &self,
+        report: &mut impl FnMut(Update),
+        stop: &AtomicBool,
+    ) -> Result<(String, PathBuf), String> {
         let target = self
             .target
             .as_ref()
@@ -360,7 +377,7 @@ impl Worker {
             },
         )?;
         let _ = writeln!(std::io::stdout(), "{}", destination.launcher.display());
-        Ok(backup)
+        Ok((backup, destination.launcher))
     }
 
     /// Reports the result and, for the launcher's move, opens it again to show it. The exit code.

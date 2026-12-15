@@ -143,8 +143,10 @@ pub(crate) fn install_as(
     let staging = staging(&root, tag)?;
     let partial = staging.path();
     let archive = partial.join("download");
+    crate::launcher_log::info("Install: downloading and verifying the archive");
     pinned.download(&archive, &progress)?;
     step("downloaded")?;
+    crate::launcher_log::info("Install: unpacking the archive");
     let unpacked = partial.join("unpacked");
     unpack(&archive, &pinned.name, &unpacked)?;
     progress(0.97);
@@ -179,6 +181,7 @@ pub(crate) fn install_as(
     // No build copies the folder while it is replaced. The old folder is moved aside whole and
     // back if the new one can't go in: a folder half removed (Windows stops at a held file) is
     // never the version.
+    crate::launcher_log::info("Install: publishing the game build");
     let replacing = version_lock(tag, true)?;
     let aside = partial.join(REPLACED);
     let had = match fs::rename(&target, &aside) {

@@ -281,12 +281,13 @@ MCP: `unshare_log`, needs `confirm: true`.
 
 ## `horizon-launcher logs`
 
-Print the end of the game's log (logs/latest.log in the game folder), or its newest crash report.
+Print the end of the game's log (logs/latest.log in the game folder), its newest crash report, or the launcher's local log.
 
     horizon-launcher logs
 
-- `--lines`: How many lines of latest.log
+- `--lines`: How many lines of the log
 - `--crash`: The newest crash report instead
+- `--launcher`: The scrubbed launcher log instead
 
 MCP: `logs`.
 

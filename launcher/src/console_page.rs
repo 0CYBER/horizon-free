@@ -1,17 +1,26 @@
-//! Home's Console tab: the game's output of this run as it comes, with a search, Follow (keep the
-//! newest line in view), Copy, and Share log (`horizon_launcher::game_log`): an upload to mclo.gs
-//! that happens only after the player confirms, without their home folder or names.
+//! Home's Console: live game and launcher logs with search, Follow and Copy. Only the game
+//! log can be shared, and only after confirmation (`horizon_launcher::game_log`).
 use super::servers_page::Field;
 use super::*;
 use crate::scrollbar::TakeWheel;
 use gpui::ClipboardItem;
 use horizon_launcher::game_log::{self, Shared};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Game,
+    Launcher,
+}
+
+const SOURCES: [(Source, &str); 2] = [(Source::Game, "Game"), (Source::Launcher, "Launcher")];
+
 pub(super) struct Console {
+    source: Source,
+    file_revision: u64,
     follow: bool,
     /// Which lines show: every one, warnings and errors, or errors only.
     level: Level,
-    /// The last run's `latest.log`, shown while this run has no lines.
+    /// The launcher's file, or the last game's `latest.log` before a new game starts.
     file: Option<FileLog>,
     /// A read of `file` is running off the UI thread.
     reading: bool,
@@ -43,6 +52,8 @@ struct CopyStamp {
 impl Default for Console {
     fn default() -> Self {
         Console {
+            source: Source::Game,
+            file_revision: 0,
             follow: true,
             level: Level::All,
             file: None,
@@ -59,6 +70,71 @@ impl Default for Console {
 }
 
 impl Console {
+    fn select(&mut self, source: Source) {
+        if self.source != source {
+            self.source = source;
+            self.confirm_share = false;
+            self.level = Level::All;
+            self.file = None;
+            self.copied = None;
+            self.jump_to_newest();
+        }
+    }
+
+    fn watch(&mut self, path: &std::path::Path) {
+        if self.file.as_ref().is_none_or(|f| f.path != path) {
+            self.file = Some(FileLog {
+                path: path.to_owned(),
+                stamp: None,
+                tail: Tail::Loading,
+            });
+            self.checked = None;
+            self.copied = None;
+        }
+    }
+
+    /// Ignore reads that finished after changing tabs or instances. A replacement of the
+    /// same length must still invalidate Follow and the Copy confirmation.
+    fn loaded(&mut self, path: &std::path::Path, loaded: Option<(Option<Stamp>, Tail)>) -> bool {
+        self.reading = false;
+        let Some(file) = self.file.as_mut().filter(|file| file.path == path) else {
+            return false;
+        };
+        let Some((stamp, tail)) = loaded else {
+            return false;
+        };
+        if file.stamp == stamp && file.tail == tail {
+            return false;
+        }
+        file.stamp = stamp;
+        file.tail = tail;
+        self.file_revision += 1;
+        true
+    }
+
+    fn follow_lines(&mut self, stamp: &CopyStamp) {
+        if self.follow
+            && (self.seen.0 != stamp.revision
+                || self.seen.1 != stamp.count
+                || self.seen.2 != stamp.search)
+        {
+            self.scroll.handle.scroll_to_bottom();
+        }
+        self.seen.0 = stamp.revision;
+        self.seen.1 = stamp.count;
+        self.seen.2.clone_from(&stamp.search);
+    }
+
+    fn log_box(&self) -> Stateful<Div> {
+        div()
+            .id("console-lines")
+            .track_scroll(&self.scroll.handle)
+            .overflow_y_scroll()
+            .take_wheel(&self.scroll)
+            .font_family(theme::MONO)
+            .text_size(px(12.))
+    }
+
     fn mark_copied(&mut self, stamp: CopyStamp, now: std::time::Instant) {
         self.copied = Some((now, stamp));
     }
@@ -202,6 +278,170 @@ fn severity(line: &str) -> u8 {
     }
 }
 
+struct View {
+    latest: std::path::PathBuf,
+    note: String,
+    lines: Vec<String>,
+    stamp: CopyStamp,
+    empty: Option<String>,
+    retry: bool,
+    from_file: bool,
+}
+
+impl Launcher {
+    /// Called by the window's timer only while Console is open. Do not rely on unrelated
+    /// repaints: a CLI install can be writing to the log while the window is otherwise idle.
+    pub(super) fn refresh_console(&mut self, cx: &mut Context<Self>) {
+        let console = &mut self.console;
+        let Some(file) = &console.file else {
+            return;
+        };
+        if console.reading
+            || console
+                .checked
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(1))
+        {
+            return;
+        }
+        console.reading = true;
+        console.checked = Some(Instant::now());
+        let known = file.stamp;
+        let path = file.path.clone();
+        let task = cx.background_executor().spawn(async move {
+            let loaded = load_tail(&path, known);
+            (path, loaded)
+        });
+        cx.spawn(async move |this, cx| {
+            let (path, loaded) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.console.loaded(&path, loaded) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn console_view(&mut self, cx: &mut Context<Self>) -> View {
+        let launcher = self.console.source == Source::Launcher;
+        let latest = if launcher {
+            horizon_launcher::launcher_log::path()
+        } else {
+            self.client_home
+                .clone()
+                .or_else(|| self.selected_instance().map(|i| i.home.clone()))
+                .unwrap_or_else(backend::game_home)
+                .join("logs/latest.log")
+        };
+        let from_file = launcher || (self.prepare_log.is_empty() && self.client.is_none());
+        if from_file {
+            self.console.watch(&latest);
+            self.refresh_console(cx);
+        } else {
+            self.console.file = None;
+        }
+        self.console.view(
+            latest,
+            &mut self.prepare_log,
+            self.log_revision,
+            self.client.is_some(),
+            self.servers.value(Field::ConsoleSearch).trim(),
+            if self.theme.glass {
+                self.console.level
+            } else {
+                Level::All
+            },
+        )
+    }
+}
+
+impl Console {
+    fn view(
+        &mut self,
+        latest: std::path::PathBuf,
+        live: &mut VecDeque<String>,
+        revision: u64,
+        running: bool,
+        search: &str,
+        level: Level,
+    ) -> View {
+        let launcher = self.source == Source::Launcher;
+        let tail = self.file.as_ref().map(|file| &file.tail);
+        let from_file = tail.is_some();
+        let source: &[String] = match tail {
+            Some(Tail::Lines(lines)) => lines,
+            Some(_) => &[],
+            None => live.make_contiguous(),
+        };
+        let count = source.len();
+        let note = if launcher {
+            format!("{} · {count}", tr("Launcher"))
+        } else if from_file && count == 0 {
+            tr("Game log").to_string()
+        } else if running {
+            trf(
+                "{count} lines, the game is running",
+                &[("count", &count.to_string())],
+            )
+        } else {
+            trf(
+                "{count} lines from the last run",
+                &[("count", &count.to_string())],
+            )
+        };
+        let floor = match level {
+            Level::All => 0,
+            Level::Warnings => 1,
+            Level::Errors => 2,
+        };
+        let lines: Vec<String> = source
+            .iter()
+            .filter(|l| {
+                (floor == 0 || severity(l) >= floor)
+                    && (search.is_empty() || game_log::matches(l, search))
+            })
+            .cloned()
+            .collect();
+        let empty = lines.is_empty().then(|| match tail {
+            _ if count > 0 => tr("No line matches. Clear the search or pick All.").to_string(),
+            Some(Tail::Failed(e)) if launcher => {
+                trf("Could not read the log: {error}", &[("error", e)])
+            }
+            Some(Tail::Failed(e)) => {
+                trf("Could not read the last game log: {error}", &[("error", e)])
+            }
+            Some(Tail::Loading) if launcher => tr("Loading…").to_string(),
+            Some(Tail::Loading) => tr("Reading the last game log…").to_string(),
+            Some(Tail::Absent) if launcher => tr("Empty").to_string(),
+            Some(Tail::Absent) => {
+                tr("No game log yet. It shows here as soon as the game starts.").to_string()
+            }
+            _ => tr("The game's log shows here as soon as it starts.").to_string(),
+        });
+        let retry = matches!(tail, Some(Tail::Failed(_)));
+        let stamp = CopyStamp {
+            revision: if from_file {
+                self.file_revision
+            } else {
+                revision
+            },
+            count,
+            search: search.to_owned(),
+            level,
+        };
+        self.follow_lines(&stamp);
+        View {
+            latest,
+            note,
+            lines,
+            stamp,
+            empty,
+            retry,
+            from_file,
+        }
+    }
+}
+
 impl Launcher {
     /// Shows Home's Console/Log tab at the newest line once after a crash.
     pub(super) fn open_logs_after_crash(&mut self) {
@@ -209,6 +449,7 @@ impl Launcher {
             self.go(Page::Play);
         }
         self.home_tab = home_tabs::HomeTab::Console;
+        self.console.select(Source::Game);
         self.console.jump_to_newest();
     }
 
@@ -292,48 +533,46 @@ impl Launcher {
         .detach();
     }
 
-    /// Home's Console tab, once the game has said something (or is running): how many lines
-    /// (beside the tabs) and the log.
+    /// Home's Console tab: the count beside the tabs and the selected log.
     pub(super) fn console_section(&mut self, cx: &mut Context<Self>) -> Option<(Div, Div)> {
         let t = self.theme;
-        if self.prepare_log.is_empty() && self.client.is_none() {
-            return None;
-        }
-        let count = self.prepare_log.len();
-        let header = text(theme::CAPTION)
+        let View {
+            latest,
+            note,
+            lines,
+            stamp: copy_stamp,
+            empty,
+            ..
+        } = self.console_view(cx);
+        let game = self.console.source == Source::Game;
+        let header = crate::glass_ui::tabular(text(theme::CAPTION))
             .text_color(t.muted)
-            .child(match self.client {
-                Some(_) => trf(
-                    "{count} lines, the game is running",
-                    &[("count", &count.to_string())],
-                ),
-                None => trf(
-                    "{count} lines from the last run",
-                    &[("count", &count.to_string())],
-                ),
-            });
-        let mut section = div().flex().flex_col().gap(px(10.));
-        let search = self.servers.value(Field::ConsoleSearch).trim().to_string();
-        let lines: Vec<String> = self
-            .prepare_log
-            .iter()
-            .filter(|l| game_log::matches(l, &search))
-            .cloned()
-            .collect();
-        let copy_stamp = CopyStamp {
-            revision: self.log_revision,
-            count,
-            search: search.clone(),
-            level: Level::All,
-        };
-        let copy_confirmed = self
-            .console
-            .is_copied(&copy_stamp, std::time::Instant::now());
-        let now = (self.log_revision, count, search);
-        if self.console.follow && now != self.console.seen {
-            self.console.scroll.handle.scroll_to_bottom();
-        }
-        self.console.seen = now;
+            .child(note);
+        let mut section =
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(4.))
+                        .children(SOURCES.map(|(source, label)| {
+                            shell::tab(
+                                format!("console-source-{label}"),
+                                tr(label),
+                                self.console.source == source,
+                                &t,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.console.select(source);
+                                    cx.notify();
+                                },
+                            ))
+                        })),
+                );
+        let copy_confirmed = self.console.is_copied(&copy_stamp, Instant::now());
         let follow = div()
             .id("console-follow")
             .flex()
@@ -371,27 +610,24 @@ impl Launcher {
                     copy_to_clipboard_quietly(cx, ClipboardItem::new_string(copied.clone()));
                     this.console
                         .mark_copied(copy_stamp.clone(), std::time::Instant::now());
-                    this.console.shared = None;
+                    if game {
+                        this.console.shared = None;
+                    }
                     cx.notify();
                 })),
             )
-            .child({
+            .when(game, |d| {
                 let b = button("console-share", "Share log…", Kind::Ghost, &t);
-                match self.console.sharing {
+                d.child(match self.console.sharing {
                     true => disabled(b),
                     false => b.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                         this.console.confirm_share = true;
                         cx.notify();
                     })),
-                }
+                })
             })
             .child({
-                let logs = self
-                    .client_home
-                    .clone()
-                    .or_else(|| self.selected_instance().map(|i| i.home.clone()))
-                    .unwrap_or_else(backend::game_home)
-                    .join("logs");
+                let logs = latest.parent().unwrap().to_owned();
                 button("console-folder", "Open logs folder", Kind::Ghost, &t).on_click(
                     move |_, _, cx| {
                         let _ = std::fs::create_dir_all(&logs);
@@ -435,6 +671,7 @@ impl Launcher {
             );
         }
         match &self.console.shared {
+            _ if !game => {}
             _ if self.console.sharing => {
                 section = section.child(
                     text(theme::CAPTION)
@@ -479,25 +716,20 @@ impl Launcher {
             None => {}
         }
         let shown = lines.len().saturating_sub(LOG_LINES);
-        let body = div()
-            .id("console-lines")
-            .track_scroll(&self.console.scroll.handle)
+        let body = self
+            .console
+            .log_box()
             .h(px(320.))
-            .overflow_y_scroll()
-            .take_wheel(&self.console.scroll)
             .p(px(10.))
             .border_2()
             .border_color(t.outline)
             .bg(t.well)
-            .font_family(theme::MONO)
-            .text_size(px(12.))
+            .children(empty.map(|note| div().text_color(t.muted).child(note)))
             .children(lines.into_iter().skip(shown).map(|line| {
-                let color = if line.contains("/ERROR]") || line.contains("ERROR:") {
-                    t.danger
-                } else if line.contains("/WARN]") {
-                    t.warn
-                } else {
-                    t.ink_soft
+                let color = match severity(&line) {
+                    2 => t.danger,
+                    1 => t.warn,
+                    _ => t.ink_soft,
                 };
                 div().text_color(color).child(line)
             }));
@@ -514,128 +746,33 @@ impl Launcher {
         use crate::glass_ui::{self as ui, white};
         use horizon_theme::glass::{ink, radius};
         let t = self.theme;
-        let logs = self
-            .client_home
-            .clone()
-            .or_else(|| self.selected_instance().map(|i| i.home.clone()))
-            .unwrap_or_else(backend::game_home)
-            .join("logs");
-        let latest = logs.join("latest.log");
-        // No line from this run: the last run's latest.log, its end read off the UI thread and
-        // again only when it changed.
-        let from_file = self.prepare_log.is_empty() && self.client.is_none();
-        if from_file {
-            if self.console.file.as_ref().is_none_or(|f| f.path != latest) {
-                self.console.file = Some(FileLog {
-                    path: latest.clone(),
-                    stamp: None,
-                    tail: Tail::Loading,
+        let View {
+            latest,
+            note,
+            lines,
+            stamp: copy_stamp,
+            empty,
+            retry,
+            from_file,
+        } = self.console_view(cx);
+        let logs = latest.parent().unwrap().to_owned();
+        let game = self.console.source == Source::Game;
+        let level = copy_stamp.level;
+        let count = copy_stamp.count;
+        let this = cx.entity().downgrade();
+        let sources = ui::segments(
+            "console-source",
+            &SOURCES,
+            self.console.source,
+            &t,
+            move |source, _, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.console.select(source);
+                    cx.notify();
                 });
-                self.console.checked = None;
-            }
-            let due = self
-                .console
-                .checked
-                .is_none_or(|c| c.elapsed() > std::time::Duration::from_secs(2));
-            if due && !self.console.reading {
-                self.console.reading = true;
-                self.console.checked = Some(std::time::Instant::now());
-                let known = self.console.file.as_ref().and_then(|f| f.stamp);
-                let path = latest.clone();
-                let task = cx.background_executor().spawn({
-                    let path = path.clone();
-                    async move { load_tail(&path, known) }
-                });
-                cx.spawn(async move |this, cx| {
-                    let loaded = task.await;
-                    let _ = this.update(cx, |this, cx| {
-                        this.console.reading = false;
-                        match (this.console.file.as_mut(), loaded) {
-                            (Some(file), Some((stamp, tail))) if file.path == path => {
-                                file.stamp = stamp;
-                                file.tail = tail;
-                            }
-                            (Some(file), None) if file.path == path => return,
-                            _ => {}
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
-        }
-        let tail = match (&self.console.file, from_file) {
-            (Some(f), true) => Some(&f.tail),
-            _ => None,
-        };
-        let loading = tail == Some(&Tail::Loading);
-        let absent = tail == Some(&Tail::Absent);
-        let failure = match tail {
-            Some(Tail::Failed(e)) => Some(e.clone()),
-            _ => None,
-        };
-        let file_revision = match (&self.console.file, from_file) {
-            (
-                Some(FileLog {
-                    stamp: Some((len, _)),
-                    ..
-                }),
-                true,
-            ) => *len,
-            _ => 0,
-        };
-        let source: &[String] = match tail {
-            Some(Tail::Lines(lines)) => lines,
-            Some(_) => &[],
-            None => self.prepare_log.make_contiguous(),
-        };
-        let count = source.len();
-        let note = match self.client {
-            _ if from_file && count == 0 => tr("Game log").to_string(),
-            _ if from_file => trf(
-                "{count} lines from the last run",
-                &[("count", &count.to_string())],
-            )
-            .to_string(),
-            Some(_) => trf(
-                "{count} lines, the game is running",
-                &[("count", &count.to_string())],
-            ),
-            None => trf(
-                "{count} lines from the last run",
-                &[("count", &count.to_string())],
-            ),
-        };
-        let search = self.servers.value(Field::ConsoleSearch).trim().to_string();
-        let level = self.console.level;
-        let floor = match level {
-            Level::All => 0,
-            Level::Warnings => 1,
-            Level::Errors => 2,
-        };
-        let lines: Vec<String> = source
-            .iter()
-            .filter(|l| severity(l) >= floor && game_log::matches(l, &search))
-            .cloned()
-            .collect();
-        let revision = match from_file {
-            true => file_revision,
-            false => self.log_revision,
-        };
-        let copy_stamp = CopyStamp {
-            revision,
-            count,
-            search: search.clone(),
-            level,
-        };
-        let copy_confirmed = self
-            .console
-            .is_copied(&copy_stamp, std::time::Instant::now());
-        let now = (revision, count, search);
-        if self.console.follow && now != self.console.seen {
-            self.console.scroll.handle.scroll_to_bottom();
-        }
-        self.console.seen = now;
+            },
+        );
+        let copy_confirmed = self.console.is_copied(&copy_stamp, Instant::now());
         let follow = div()
             .id("console-follow")
             .flex()
@@ -729,12 +866,14 @@ impl Launcher {
                     copy_to_clipboard_quietly(cx, ClipboardItem::new_string(copied.clone()));
                     this.console
                         .mark_copied(copy_stamp.clone(), std::time::Instant::now());
-                    this.console.shared = None;
+                    if game {
+                        this.console.shared = None;
+                    }
                     cx.notify();
                 })),
                 nothing_to_act_on,
             ))
-            .child(inert(share, nothing_to_act_on))
+            .when(game, |d| d.child(inert(share, nothing_to_act_on)))
             .child(
                 ui::icon_button(
                     "console-folder",
@@ -760,7 +899,7 @@ impl Launcher {
         let mut body = div()
             .flex()
             .flex_col()
-            .child(ui::list_head(note))
+            .child(ui::tabular(ui::list_head(note)).child(sources))
             .child(tools);
         // Share log asks first, on a card as the patch log's (white at 4 %, round at 14).
         if self.console.confirm_share {
@@ -802,6 +941,7 @@ impl Launcher {
         }
         let status =
             match &self.console.shared {
+                _ if !game => None,
                 _ if self.console.sharing => Some(ui::list_head(tr("Sending…"))),
                 Some(Ok(shared)) => {
                     let (url, open_url) = (shared.url.clone(), shared.url.clone());
@@ -843,11 +983,15 @@ impl Launcher {
                 None => None,
             };
         let shown = lines.len().saturating_sub(LOG_LINES);
-        let empty = lines.is_empty();
-        let filtered = count > 0;
         // The terminal (the mockup's `logbox`): black under the glass, Geist Mono 12 on 1.7, the
         // warnings and errors in their colours, a caret after the last line while the game runs.
-        let title = if from_file { "latest.log" } else { "horizon" };
+        let title = if !game {
+            "launcher.log"
+        } else if from_file {
+            "latest.log"
+        } else {
+            "horizon"
+        };
         let bar = div()
             .flex()
             .flex_none()
@@ -865,17 +1009,13 @@ impl Launcher {
                     .text_color(white(ink::QUIET))
                     .child(title),
             );
-        let log = div()
-            .id("console-lines")
-            .track_scroll(&self.console.scroll.handle)
+        let log = self
+            .console
+            .log_box()
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .take_wheel(&self.console.scroll)
             .px(px(14.))
             .py(px(10.))
-            .font_family(theme::MONO)
-            .text_size(px(12.))
             .line_height(px(20.))
             .children(lines.into_iter().skip(shown).map(|line| {
                 let color = match severity(&line) {
@@ -885,27 +1025,8 @@ impl Launcher {
                 };
                 div().text_color(color).child(line)
             }))
-            .when(empty, |d| {
-                d.child(
-                    div()
-                        .text_color(white(ink::DIM))
-                        .child(match (&failure, filtered) {
-                            (_, true) => {
-                                tr("No line matches. Clear the search or pick All.").to_string()
-                            }
-                            (Some(e), _) => {
-                                trf("Could not read the last game log: {error}", &[("error", e)])
-                            }
-                            _ if loading => tr("Reading the last game log…").to_string(),
-                            _ if absent => {
-                                tr("No game log yet. It shows here as soon as the game starts.")
-                                    .to_string()
-                            }
-                            _ => tr("The game's log shows here as soon as it starts.").to_string(),
-                        }),
-                )
-            })
-            .when(failure.is_some() && !filtered, |d| {
+            .children(empty.map(|note| div().text_color(white(ink::DIM)).child(note)))
+            .when(retry, |d| {
                 d.child(div().mt(px(10.)).child(
                     ui::quiet("console-retry", tr("Retry"), 36., &t).on_click(cx.listener(
                         |this, _: &ClickEvent, _, cx| {
@@ -915,7 +1036,7 @@ impl Launcher {
                     )),
                 ))
             })
-            .when(self.client.is_some(), |d| {
+            .when(game && self.client.is_some(), |d| {
                 d.child(
                     div()
                         .mt(px(2.))
@@ -944,6 +1065,79 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn launcher_tab_follows_appends_without_showing_game_lines(cx: &mut gpui::TestAppContext) {
+        use std::io::Write;
+
+        struct Panel {
+            console: Console,
+            path: std::path::PathBuf,
+            game: VecDeque<String>,
+            shown: String,
+        }
+
+        impl Render for Panel {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let view = self.console.view(
+                    self.path.clone(),
+                    &mut self.game,
+                    1,
+                    true,
+                    "install",
+                    Level::All,
+                );
+                self.shown = view.lines.join("\n");
+                self.console.log_box().h(px(60.)).children(
+                    view.lines
+                        .into_iter()
+                        .map(|line| div().h(px(20.)).child(line)),
+                )
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("launcher.log");
+        std::fs::write(&path, "INFO install step\n".repeat(12)).unwrap();
+        let (panel, window) = cx.add_window_view(|_, _| {
+            let mut console = Console::default();
+            console.select(Source::Launcher);
+            console.watch(&path);
+            console.loaded(&path, load_tail(&path, None));
+            Panel {
+                console,
+                path: path.clone(),
+                game: VecDeque::from(["game install".into()]),
+                shown: String::new(),
+            }
+        });
+        window.run_until_parked();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(file, "INFO ignored\nERROR install failed").unwrap();
+        window.update_entity(&panel, |panel, cx| {
+            let known = panel.console.file.as_ref().unwrap().stamp;
+            panel.console.loaded(&path, load_tail(&path, known));
+            cx.notify();
+        });
+        window.run_until_parked();
+        window.read_entity(&panel, |panel, _| {
+            assert!(panel.shown.ends_with("ERROR install failed"));
+            assert!(!panel.shown.contains("ignored") && !panel.shown.contains("game"));
+            let handle = &panel.console.scroll.handle;
+            assert!(handle.max_offset().y > px(0.));
+            assert_eq!(handle.offset().y, -handle.max_offset().y);
+        });
+        window.update_entity(&panel, |panel, cx| {
+            panel.console.select(Source::Game);
+            assert!(!panel.console.loaded(&path, load_tail(&path, None)));
+            cx.notify();
+        });
+        window.run_until_parked();
+        window.read_entity(&panel, |panel, _| assert_eq!(panel.shown, "game install"));
+    }
 
     #[test]
     fn follow_sees_new_lines_after_the_buffer_is_full() {

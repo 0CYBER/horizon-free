@@ -2161,7 +2161,9 @@ impl Accounts {
         crate::backend::data_dir().join("accounts.json")
     }
     pub fn load() -> Self {
-        Self::load_from(&Self::path())
+        let accounts = Self::load_from(&Self::path());
+        crate::launcher_log::learn(&accounts);
+        accounts
     }
     pub fn save(&self) -> Result<(), String> {
         self.save_to(&Self::path())

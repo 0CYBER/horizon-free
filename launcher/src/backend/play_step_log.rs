@@ -99,13 +99,15 @@ fn format_failed(step: &str, elapsed: Duration, category: PlayStepFailure) -> St
 }
 
 fn write_stderr(line: String) {
+    crate::launcher_log::timed_play(&line);
     eprintln!("{line}");
 }
 
 /// Says on stderr which step Play is at, one line each: a terminal run shows where it stops when
 /// it never gets to the game (#12179).
 pub fn play_step(step: &str) {
-    write_stderr(format_started(step));
+    // Untimed progress can include third-party project names. Keep these on stderr only.
+    eprintln!("{}", format_started(step));
 }
 
 /// Times a single Play step and emits its start and timed completion or failure line.

@@ -188,9 +188,10 @@ The opening, then Play ([clip](docs/opening.webm)):
   ([docs/translations.md](../docs/translations.md)); a test fails when
   the code asks `tr("…")` for a string a table lacks, or a table keeps one the code dropped.
   `horizon-launcher settings language system|<code>` (for example `en`, `fr`, `de`, `zh`, `pt-br`).
-- **Console**: Home's Console shows the game's output of this run as it comes: a search (every
-  word, any case), Follow to keep the newest line in view, Copy, and Open logs folder. Warnings
-  and errors stand out. **Share log…** uploads the log to [mclo.gs](https://mclo.gs), a paste
+- **Console**: Choose **Game** for game output or **Launcher** for startup, installation, Play
+  and data move diagnostics, even before a game has run. Both have search (every word, any
+  case), Follow to keep the newest line in view, Copy and Open logs folder. Warnings and
+  errors stand out. On **Game** only, **Share log…** uploads the log to [mclo.gs](https://mclo.gs), a paste
   service for Minecraft logs, only after the player confirms; the home folder, the user name and
   the account names are taken out first (`horizon_launcher::game_log`), and **Delete it** removes
   the paste. `horizon-launcher share-log [--instance]` and `unshare-log <id:token>`;
@@ -422,7 +423,7 @@ and don't set `%ERRORLEVEL%` / `$LASTEXITCODE`. Scripts that need the exit code 
     horizon-launcher links                          the Discord, sponsor and website links
     horizon-launcher game-args [<line>]             show or set the extra arguments the game starts with
     horizon-launcher update [--check]               Horizon and the launcher
-    horizon-launcher logs [--lines N] [--crash]     the end of the game's log, or its newest crash report
+    horizon-launcher logs [--lines N] [--crash|--launcher]     the game's log, its newest crash report or the launcher log
     horizon-launcher account [list]                 the Microsoft accounts signed in (* = plays)
     horizon-launcher account sign-in                sign in in your browser with a code
     horizon-launcher account sign-out <name>
@@ -543,6 +544,12 @@ Sign-in needs Horizon's own Azure app registration: its client ID is built in fr
 configured). How it works: [docs/microsoft-account.md](../docs/microsoft-account.md).
 
 ## Logs and crash reports
+
+The launcher keeps `logs/launcher.log` in its data folder, with at most three older files
+(`launcher.log.1` through `launcher.log.3`), each up to 1 MiB. `horizon-launcher logs --launcher`
+prints the newest lines. The launcher scrubs entries before writing and records step names and
+outcomes instead of arguments, paths or raw errors. This log stays separate from game log
+sharing, crash reports and data collection.
 
 The game writes its log to `logs/latest.log` in the game folder (`HORIZON_HOME`, else
 `~/.local/share/horizon`, `~/Library/Application Support/horizon` or `%APPDATA%\horizon`), and

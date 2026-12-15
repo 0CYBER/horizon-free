@@ -109,6 +109,10 @@ fn run_launcher() {
         if let Some(code) = cli::run() {
             std::process::exit(code);
         }
+        // No subcommand, even with global flags: this is a desktop launch. CLI operations
+        // opt in separately so reading the log never appends to it.
+        horizon_launcher::launcher_log::start();
+        horizon_launcher::launcher_log::info("Opening the launcher window");
     }
     // Steam's Game Mode: a scale for its screen, not the one gamescope's made-up monitor size
     // gives. After the CLI/compiler-wrapper exits above, so those non-GUI invocations never
