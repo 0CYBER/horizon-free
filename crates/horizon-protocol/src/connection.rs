@@ -8,7 +8,7 @@
 //! (vanilla's `LocalChannel`, which an integrated server's player uses).
 use crate::{Error, Result, buf::Reader, crypto::Cfb8, frame};
 use std::{
-    io::{Read, Write},
+    io::{IoSlice, Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
     sync::{
         Arc,
@@ -84,6 +84,20 @@ impl Write for Stream {
         match self {
             Self::Tcp(s) => s.write(data),
             Self::Memory(p) => p.write(data),
+            Self::Detached => Err(detached()),
+        }
+    }
+    fn write_vectored(&mut self, bufs: &[IoSlice<'_>]) -> std::io::Result<usize> {
+        match self {
+            Self::Tcp(s) => s.write_vectored(bufs),
+            Self::Memory(p) => {
+                let mut total = 0;
+                for buf in bufs {
+                    p.write_all(buf)?;
+                    total += buf.len();
+                }
+                Ok(total)
+            }
             Self::Detached => Err(detached()),
         }
     }
@@ -823,6 +837,60 @@ impl ConnWriter {
     }
     /// Send a frame whose contents [`Self::contents`] made for this transport.
     pub fn send_contents(&mut self, contents: &[u8]) -> Result<()> {
+        if self.encrypt.is_none() {
+            // No cipher needs the contiguous frame: the length header (on the
+            // stack) and the contents go out in one vectored write, with no
+            // per-packet allocation or copy of the contents.
+            let mut head = [0u8; 8];
+            let head_len = if self.memory {
+                head.copy_from_slice(&(contents.len() as u64).to_le_bytes());
+                8
+            } else {
+                let mut v = contents.len() as u32;
+                let mut n = 0;
+                loop {
+                    if v & !0x7F == 0 {
+                        head[n] = v as u8;
+                        n += 1;
+                        break;
+                    }
+                    head[n] = (v as u8 & 0x7F) | 0x80;
+                    v >>= 7;
+                    n += 1;
+                }
+                n
+            };
+            self.count_frames(1, (head_len + contents.len()) as i64);
+            let (mut head_at, mut body_at) = (0, 0);
+            while head_at < head_len || body_at < contents.len() {
+                let bufs = [
+                    IoSlice::new(&head[head_at..head_len]),
+                    IoSlice::new(&contents[body_at..]),
+                ];
+                let n = match self.stream.write_vectored(&bufs) {
+                    Ok(n) => n,
+                    // As `write_all` does: an interrupted write wrote
+                    // nothing, so retry with the same offsets instead of
+                    // failing the send.
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                if n == 0 {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::WriteZero,
+                        "failed to write whole frame",
+                    )
+                    .into());
+                }
+                if n <= head_len - head_at {
+                    head_at += n;
+                } else {
+                    body_at += n - (head_len - head_at);
+                    head_at = head_len;
+                }
+            }
+            return Ok(());
+        }
         let mut framed = Vec::with_capacity(contents.len() + 3);
         self.frame_into(contents, &mut framed);
         self.stream.write_all(&framed)?;
