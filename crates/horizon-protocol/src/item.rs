@@ -561,6 +561,8 @@ impl Component {
                     && matches!(ids::active(),Some((ids,ids::Way::Down)) if ids.quirks.count_first_templates)
                 {
                     write_legacy_container(bytes).ok()
+                } else if kind == component::INSTRUMENT {
+                    write_instrument_down(bytes)
                 } else {
                     v1_21_5::write(kind, bytes)
                 }
@@ -869,6 +871,28 @@ fn write_legacy_container(bytes: &[u8]) -> Result<Vec<u8>> {
         write_slot(stack.as_ref(), &mut w);
     }
     Ok(w.data)
+}
+/// A direct instrument (holder 0) before 26.3 has no durability_damage VarInt after its range: sound,
+/// use duration, range, then the description. Written this way for 1.21.2 to 26.2 (`Way::Down`); 1.21.1
+/// and older take `v1_21_1::write_instrument`.
+fn write_instrument_down(bytes: &[u8]) -> Option<Vec<u8>> {
+    if !matches!(ids::active(), Some((ids, ids::Way::Down)) if !ids.quirks.components_before_1_21_2)
+    {
+        return None;
+    }
+    let mut r = Reader::new(bytes);
+    if r.varint().ok()? != 0 {
+        return None;
+    }
+    skip::sound(&mut r).ok()?;
+    r.f32().ok()?;
+    r.f32().ok()?;
+    let durability = r.position();
+    r.varint().ok()?;
+    let mut w = Writer::new();
+    w.bytes(&bytes[..durability]);
+    w.bytes(r.rest());
+    Some(w.data)
 }
 
 /// A component patch as `DelimitedSlot` writes it (both counts, then each
@@ -2609,6 +2633,32 @@ mod tests {
             [1, 0x9e, 0x07, 1, 0, 8, 5]
         );
     }
+
+    /// A direct instrument's durability_damage VarInt is 26.3's alone: an older side gets the bytes without it.
+    #[test]
+    fn a_direct_instrument_has_no_durability_before_26_3() {
+        use crate::adapter::{ServerVersion, ids::Way};
+        // Holder 0, sound "minecraft:x" with no fixed range, use duration 1.0, range 16.0, durability 2
+        // (26.3 only), an empty description.
+        let sound = b"minecraft:x";
+        let mut pinned = vec![0, 0, sound.len() as u8];
+        pinned.extend_from_slice(sound);
+        let mut old = pinned.clone();
+        pinned.extend_from_slice(&[0, 0x3f, 0x80, 0, 0, 0x41, 0x80, 0, 0, 2, 8, 0, 0]);
+        old.extend_from_slice(&[0, 0x3f, 0x80, 0, 0, 0x41, 0x80, 0, 0, 8, 0, 0]);
+        let raw = Component::Raw(pinned.clone());
+        let mut w = Writer::new();
+        {
+            let _down = ids::renumbering(ServerVersion::V26_2.ids().unwrap(), Way::Down);
+            raw.write(component::INSTRUMENT, &mut w);
+        }
+        assert_eq!(w.data, old);
+        // The pinned side keeps its bytes.
+        let mut w = Writer::new();
+        raw.write(component::INSTRUMENT, &mut w);
+        assert_eq!(w.data, pinned);
+    }
+
     /// Until 26.1 provides_banner_patterns is a bare TagKey, not a HolderSet with a 0 in front: a 1.21.5
     /// client read the HolderSet form as a tag id. Diamond 845 (0xcd 0x06), the tag as raw id 56.
     #[test]
