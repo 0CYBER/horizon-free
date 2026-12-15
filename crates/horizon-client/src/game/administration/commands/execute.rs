@@ -1303,12 +1303,13 @@ impl Game<'_> {
             Some(None) => (!want, 0),
         })
     }
-    /// `ExecuteCommand.isChunkLoaded`: an entity-ticking loading status and
-    /// completed entity loading, rather than merely a retained lit column.
+    /// `ExecuteCommand.isChunkLoaded`: `getChunkNow` (a resident FULL
+    /// column) at an entity-ticking loading level, with its entities loaded.
+    /// Render light is no part of it: a far forceloaded column reads loaded
+    /// before its light job, as vanilla's FULL chunk does.
     fn command_chunk_loaded(&self, x: i32, z: i32) -> bool {
         self.tickets.levels().loaded_entity_ticking(x, z)
             && self.world.chunks.contains_key(&(x, z))
-            && self.streaming.is_lit(x, z)
             // Streaming queues the saved tags before making the column resident;
             // spawn_loaded_entities applies them before this chunk's entities run.
             && !self.world.loaded_entities.iter().any(|(key, _)| *key == (x, z))
@@ -1582,6 +1583,75 @@ mod tests {
         assert!(!is_player_in_place(GUEST, a, Some(OWNER)));
         // No level player at all (a dedicated server): nobody is in place without a guest.
         assert!(!is_player_in_place(OWNER, None, None));
+    }
+}
+
+#[cfg(test)]
+mod loaded_condition_tests {
+    use super::*;
+    use crate::game::game_tests::tests::server_game;
+    use horizon_client::ticket_levels::Sources;
+
+    /// `1` when the `if`/`unless loaded` at `pos` ran the set, `-99` when it did not.
+    fn loaded_score(game: &mut Game<'_>, pos: &str, sign: &str) -> i32 {
+        assert!(game.run_command("scoreboard players set #s loadedtest -99"));
+        // The execute itself reports failure when its condition skips the set;
+        // the score is the outcome.
+        game.run_command(&format!(
+            "execute {sign} loaded {pos} run scoreboard players set #s loadedtest 1"
+        ));
+        game.score.board.score("#s", "loadedtest").unwrap().value
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn loaded_reads_chunk_status_not_render_light() {
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        assert!(game.run_command("scoreboard objectives add loadedtest dummy"));
+        // Resident FULL columns along the ticket edges below, none of them
+        // render-lit: chunk (0, 0) is the fixture's, the far forced chunk
+        // (364, 256) and the block-ticking-only (2, 0) are added here.
+        for &(x, z) in &[(364, 256), (2, 0)] {
+            game.world.chunks.insert(
+                (x, z),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(x, z)),
+            );
+        }
+        for &(x, z) in &[(0, 0), (364, 256), (2, 0)] {
+            assert!(game.world.chunks.contains_key(&(x, z)), "({x}, {z}) resident");
+            assert!(!game.streaming.is_lit(x, z), "({x}, {z}) unlit by render streaming");
+        }
+        // The player holds (0, 0) entity-ticking at view distance 1, so
+        // (2, 0) is only block-ticking. Both forced chunks are entity-ticking;
+        // (400, 256) was never generated, so it has no resident column.
+        game.tickets.update(Some(Sources {
+            players: vec![(0, 0)],
+            forced: vec![(364, 256), (400, 256)],
+            view_distance: 1,
+            simulation_distance: 1,
+            ..Default::default()
+        }));
+        // A resident entity-ticking column reads loaded with no render light.
+        assert_eq!(loaded_score(&mut game, "5832 200 4104", "if"), 1);
+        assert_eq!(loaded_score(&mut game, "5832 200 4104", "unless"), -99);
+        assert_eq!(loaded_score(&mut game, "8 200 8", "if"), 1);
+        assert_eq!(loaded_score(&mut game, "8 200 8", "unless"), -99);
+        // Resident but only block-ticking: not loaded.
+        assert_eq!(loaded_score(&mut game, "40 200 8", "if"), -99);
+        assert_eq!(loaded_score(&mut game, "40 200 8", "unless"), 1);
+        // Ticketed entity-ticking but not generated: not loaded.
+        assert_eq!(loaded_score(&mut game, "6408 200 4104", "if"), -99);
+        assert_eq!(loaded_score(&mut game, "6408 200 4104", "unless"), 1);
+        // Saved entities queued but not yet applied: not loaded, until applied.
+        game.world.loaded_entities.push(((364, 256), vec![]));
+        assert_eq!(loaded_score(&mut game, "5832 200 4104", "if"), -99);
+        assert_eq!(loaded_score(&mut game, "5832 200 4104", "unless"), 1);
+        game.spawn_loaded_entities();
+        assert_eq!(loaded_score(&mut game, "5832 200 4104", "if"), 1);
+        assert_eq!(loaded_score(&mut game, "5832 200 4104", "unless"), -99);
     }
 }
 

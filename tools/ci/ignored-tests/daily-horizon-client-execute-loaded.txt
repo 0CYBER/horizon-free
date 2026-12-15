@@ -1,0 +1,2 @@
+# `/execute if/unless loaded` follows the chunk's FULL status and tickets, not render light, with the prepared 26.3 data.
+horizon-client game::commands::execute::loaded_condition_tests::loaded_reads_chunk_status_not_render_light lib daily resources
