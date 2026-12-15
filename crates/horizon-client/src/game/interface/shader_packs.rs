@@ -9,7 +9,7 @@ use horizon_client::gfx::pack_uniforms::{PackInputs, PlayerStatus};
 use horizon_client::mod_list::ModList;
 use horizon_client::shader_options::ShaderOptions;
 use horizon_client::text::Text;
-use horizon_shaders::{BlockIds, Macros, Pack, Properties, dimension_folder_named, load_post};
+use horizon_shaders::{BlockIds, Macros, Pack, Properties, dimension_folder_named};
 
 use super::native_shaders::{fingerprint, outcome, refused, remember};
 use super::{Dim, Game};
@@ -606,11 +606,12 @@ impl Game<'_> {
                         );
                         let folder = dimension_folder_named(&pack, self.dim.id(), dimension);
                         // Without room in video memory for its block atlas it is not loaded.
-                        let inputs = renderer.pack_inputs().map_err(|refused| {
-                            no_room = refused.is_no_room();
-                            refused.reason
-                        })?;
-                        let mut post = load_post(&pack, &folder, &properties, &macros, &inputs);
+                        let mut post = renderer
+                            .translate_pack(&pack, &folder, &properties, &macros)
+                            .map_err(|refused| {
+                                no_room = refused.is_no_room();
+                                refused.reason
+                            })?;
                         // Textures that name one of the game's: from the resource packs over
                         // the game's own resources.
                         let resources = self.pack.source.clone();

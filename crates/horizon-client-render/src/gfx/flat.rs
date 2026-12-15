@@ -197,8 +197,7 @@ pub const MIN_SECTIONS: usize = 1600;
 
 /// Whether flat draws exist: vertex shaders can read storage buffers large
 /// enough for an index page. A shader pack's terrain draws flat wherever they
-/// do, since only there does it read each quad's face normal and `mc_Entity`;
-/// frames without one draw flat only where `for_vanilla` says.
+/// do; frames without one draw flat only where `for_vanilla` says.
 /// `HORIZON_FLAT_DRAWS=1` draws every frame flat, `0` none.
 pub fn wanted(adapter: &wgpu::Adapter, device: &wgpu::Device) -> bool {
     std::env::var("HORIZON_FLAT_DRAWS").as_deref() != Ok("0") && supported(adapter, device)

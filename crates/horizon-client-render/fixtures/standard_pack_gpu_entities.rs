@@ -59,8 +59,13 @@ fn pack(renderer: &mut Renderer, folder: &Path, valid: bool) {
     std::fs::create_dir_all(&shaders).unwrap();
     let vertex = "#version 120\nvarying vec2 uv; void main(){gl_Position=ftransform();uv=gl_MultiTexCoord0.xy;}\n";
     let fragment = "#version 120\nuniform int entityId; uniform int blockEntityId; uniform vec4 entityColor; void main(){gl_FragData[0]=vec4(float(entityId)/255.0,entityColor.a,float(blockEntityId)/255.0,1.0);}\n";
-    // The terrain programs keep the load free of "nothing draws it" notes; this
-    // fixture draws no terrain.
+    let terrain = "#version 120
+        attribute vec4 mc_Entity; attribute vec4 at_midBlock; attribute vec4 at_tangent;
+        varying vec3 sampleData;
+        void main() {
+            gl_Position=ftransform();
+            sampleData=vec3(mc_Entity.x,-gl_Normal.z*65.0,-at_tangent.w*at_tangent.y*at_midBlock.w*7.0);
+        }";
     for program in [
         "gbuffers_entities",
         "gbuffers_block",
@@ -68,10 +73,17 @@ fn pack(renderer: &mut Renderer, folder: &Path, valid: bool) {
         "gbuffers_terrain",
         "gbuffers_water",
     ] {
-        std::fs::write(shaders.join(format!("{program}.vsh")), vertex).unwrap();
+        let solid = program == "gbuffers_terrain";
+        std::fs::write(
+            shaders.join(format!("{program}.vsh")),
+            if solid { terrain } else { vertex },
+        )
+        .unwrap();
         std::fs::write(
             shaders.join(format!("{program}.fsh")),
-            if valid {
+            if valid && solid {
+                "#version 120\nvarying vec3 sampleData; void main(){ gl_FragData[0]=vec4(sampleData/255.0,1.0); }\n"
+            } else if valid {
                 fragment
             } else {
                 "#version 120\nvoid main(){ invalid shader; }"
@@ -90,11 +102,12 @@ fn pack(renderer: &mut Renderer, folder: &Path, valid: bool) {
     let mut macros = horizon_shaders::Macros::standard();
     renderer.define_pack_macros(&mut macros);
     let (properties, _) = horizon_shaders::read_properties(&pack, &mut macros);
-    let inputs = renderer.pack_inputs().unwrap();
-    let post = horizon_shaders::load_post(&pack, "", &properties, &macros, &inputs);
+    let post = renderer
+        .translate_pack(&pack, "", &properties, &macros)
+        .unwrap();
     assert_eq!(post.notes.is_empty(), valid, "{:?}", post.notes);
     let (_, notes) = renderer
-        .set_shader_pack(0, Some(post), &[])
+        .set_shader_pack(0, Some(post), &[-1, -1, 123, 32])
         .unwrap()
         .unwrap();
     assert!(
@@ -291,7 +304,70 @@ fn fixture(window: Arc<Window>, out: &Path) -> Result<(), Box<dyn std::error::Er
     assert_eq!(OBSERVED.load(Ordering::Relaxed), 1);
     NEEDS_SPANS.store(false, Ordering::Relaxed);
     assert!(renderer.skins_entities());
+    // Terrain's mc_Entity uses a different table to entityId/blockEntityId. Put
+    // the visible quad after a different section to exercise the draw's base vertex.
+    let mut mesh = client::mesher::SectionMesh::default();
+    for (pos, uv) in [[7., 7., 5.], [7., 9., 5.], [9., 9., 5.], [9., 7., 5.]]
+        .into_iter()
+        .zip([[0., 0.], [1., 0.], [1., 1.], [0., 1.]])
+    {
+        mesh.solid.push(client::mesher::TerrainVertex::new(
+            pos,
+            uv,
+            0x8000,
+            u32::MAX,
+            0xf0f0,
+        ));
+    }
+    mesh.solid_sources.push(Default::default());
+    let before = renderer.uploaded_bytes;
+    assert!(renderer.upload((-2, 4, 0), &mesh));
+    // Source state 1, cell (8,8,5), model, valid, emitted light 11.
+    mesh.solid_sources[0] = bytemuck::cast([1u32, 0x588 | (1 << 13) | (11 << 14)]);
+    assert!(renderer.upload((0, 4, 0), &mesh));
+    let uploaded = renderer.uploaded_bytes - before;
+    let attributes = uploaded > 2 * std::mem::size_of_val(mesh.solid.as_slice()) as u64;
+    eprintln!(
+        "terrain: flat={}, vertex uploads={uploaded} bytes",
+        renderer.flat_draws()
+    );
+    frame.entities = &[];
+    frame.entity_spans = &[];
+    frame.camera = glam::DVec3::new(8., 8., 0.);
+    frame.eye = frame.camera;
+    frame.distance = 32.;
+    frame.detail_distance = 32.;
+    renderer.screenshot = Some(ScreenshotRequest {
+        path: out.join("terrain.png"),
+        size: None,
+        scaled: false,
+        background: false,
+    });
+    renderer.render(&frame)?;
+    renderer
+        .screenshot_result
+        .take()
+        .expect("terrain readback")?
+        .save()?;
+    let terrain_pixels = read(&out.join("terrain.png"))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3] == [123, 65, 77])
+        .count();
+    assert!(
+        terrain_pixels > 100,
+        "terrain frame and block id: {terrain_pixels} matching pixels"
+    );
+    eprintln!("terrain frame and block id: {terrain_pixels} pixels [123, 65, 77]");
+    // The failed programs don't consume terrain attributes. The section must be
+    // remeshed if its source records were replaced by the previous pack's ids.
+    renderer.take_dropped_sections();
+    assert!(renderer.has_section((0, 4, 0)));
     pack(&mut renderer, &out.join("failed-pack"), false);
+    assert_eq!(renderer.take_dropped_sections(), attributes);
+    assert_eq!(renderer.has_section((0, 4, 0)), !attributes);
+    eprintln!("terrain remesh after switching packs: {attributes}");
     assert!(
         !renderer.skins_entities(),
         "failed entity programs retain CPU posing"
@@ -306,6 +382,7 @@ fn fixture(window: Arc<Window>, out: &Path) -> Result<(), Box<dyn std::error::Er
         out.join("result.json"),
         serde_json::to_vec_pretty(&serde_json::json!({
             "cpu_gpu_pixels_equal": true, "entity_id_hurt_pixels": matches, "hidden_subject_pixels": 0,
+            "terrain_frame_and_block_id_pixels": terrain_pixels,
                 "entity_id_white_flash_pixels": white,
                 "graphics_adapter": client::crash::system_details("fixture").into_iter()
                     .find(|(name, _)| name == "Graphics Adapter").map(|(_, detail)| detail),

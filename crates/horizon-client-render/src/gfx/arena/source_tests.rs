@@ -23,6 +23,58 @@ fn read(
     out.slice(..).get_mapped_range().unwrap().to_vec()
 }
 
+/// A fallback frame uses a different stride to the storage records. Exercise an upload
+/// away from the page start, grow the page, then compact the quad into another page.
+#[test]
+fn section_attributes_survive_growth_and_compaction() {
+    use crate::gfx::{pack_atlas::Face, test_gpu, upload::Uploads};
+    let _gpu = test_gpu::lock();
+    let Some((_, device, queue)) = test_gpu::optional_device() else {
+        return;
+    };
+    let mut arena = Arena::translucent(&device, 24, GRAIN * 2);
+    arena.page_limit = GRAIN * 3;
+    arena.set_attributes(true);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    let mut uploads = Uploads::new(&device);
+    let _prefix = arena.alloc(&device, &mut encoder, GRAIN).unwrap();
+    let from = arena.alloc(&device, &mut encoder, GRAIN).unwrap();
+    let vertices = [[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]]
+        .map(|pos| TerrainVertex::new(pos, [pos[0], pos[1]], 0, u32::MAX, 0));
+    let source = TerrainSource::new(0, [0; 3], 13, true);
+    Face::upload(
+        &mut uploads,
+        &mut encoder,
+        arena.sources(from.0).unwrap(),
+        from.1,
+        &vertices,
+        &[source],
+        &[20, 92],
+        crate::mesher::UV_STEPS as u16,
+    );
+    let grown = arena.alloc(&device, &mut encoder, GRAIN).unwrap();
+    assert_eq!(grown.0, from.0);
+    let to = arena.alloc(&device, &mut encoder, GRAIN).unwrap();
+    assert_ne!(from.0, to.0);
+    arena.copy(&mut encoder, from, to, 4);
+    uploads.finish(&encoder);
+    queue.submit([encoder.finish()]);
+    let bytes = read(
+        &device,
+        &queue,
+        arena.sources(to.0).unwrap(),
+        to.1 * Face::STRIDE,
+        4 * Face::STRIDE,
+    );
+    for corner in bytes.as_chunks::<{ Face::STRIDE as usize }>().0 {
+        let words = bytemuck::pod_read_unaligned::<[u32; 6]>(corner);
+        assert_eq!(words[4], 92, "fluid material");
+        assert_eq!((words[5] >> 14) & 15, 13, "emission");
+    }
+    arena.set_attributes(false);
+    assert!(arena.sources(from.0).is_none() && arena.sources(to.0).is_none());
+}
+
 #[test]
 #[ignore = "daily"]
 fn terrain_source_arena_gpu_grow_move_recycle_and_refusal() {

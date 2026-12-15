@@ -512,6 +512,18 @@ pub struct TerrainSource {
     cell: u32,
 }
 impl TerrainSource {
+    /// The same model/fluid pair lookup as the pack's storage shader, when the
+    /// device needs the resolved material in a vertex attribute instead.
+    pub(crate) fn material(self, ids: &[i32]) -> (i32, u32) {
+        let fluid = ((self.cell >> 12) & 1) as usize;
+        let id = ids
+            .as_chunks::<2>()
+            .0
+            .get(self.state as usize)
+            .filter(|_| self.cell & (1 << 13) != 0)
+            .map_or(-1, |pair| pair[fluid]);
+        (id, self.cell)
+    }
     pub(crate) fn new(state: u32, pos: [i32; 3], emission: u8, fluid: bool) -> Self {
         debug_assert!(pos.iter().all(|&v| (0..16).contains(&v)));
         Self {
