@@ -404,3 +404,74 @@ fn a_survey_is_summed_again_without_walking_the_folder_again() {
     assert_eq!(row, allocated(&entries, Category::OtherCaches).unwrap());
     assert!(row > 0);
 }
+
+/// A per-instance cache in the sibling game home (the only supported
+/// layout) classifies by the shared scan: leased with only capable builds,
+/// fail-closed once a legacy build appears, and deletable through the
+/// instance claim when idle.
+#[cfg(unix)]
+#[test]
+fn an_instance_cache_in_the_sibling_game_home_can_be_cleared() {
+    crate::test_support::assert_holder_capability();
+    use std::process::Command;
+    let Some(_root) = std::env::var_os("INSTANCE_CACHE_ROOT") else {
+        let root = tempfile::tempdir().unwrap();
+        let mut actor = Command::new(std::env::current_exe().unwrap());
+        actor
+            .args([
+                "--include-ignored",
+                "--exact",
+                "storage::inventory::regressions::an_instance_cache_in_the_sibling_game_home_can_be_cleared",
+            ])
+            .env("INSTANCE_CACHE_ROOT", root.path())
+            .env("HORIZON_LAUNCHER_HOME", root.path().join("launcher"))
+            .env("HORIZON_HOME", root.path().join("game"))
+            .env("XDG_DATA_HOME", root.path().join("xdg-data"))
+            .env("XDG_CONFIG_HOME", root.path().join("xdg-config"))
+            .env("HORIZON_LAUNCHER_TRASH", root.path().join("trash"))
+            .env("HORIZON_LAUNCHER_CLIPBOARD", root.path().join("clipboard"))
+            .env("HORIZON_LAUNCHER_DESKTOP", root.path().join("desktop"))
+            .env("HORIZON_LAUNCHER_NO_SELF_UPDATE", "1")
+            .env("HORIZON_NO_AUDIO", "1");
+        assert!(actor.status().unwrap().success());
+        return;
+    };
+    let install = backend::version_dir("modern");
+    fs::create_dir_all(&install).unwrap();
+    let image = install.join(backend::CLIENT);
+    assert!(Command::new("cp")
+        .arg(std::env::current_exe().unwrap())
+        .arg(&image)
+        .status()
+        .unwrap()
+        .success());
+    fs::write(install.join(".installed"), b"").unwrap();
+    crate::run_leases::publish(&install).unwrap();
+    let instance = backend::game_home().join("instances/test");
+    let cache = instance.join(".horizon-cache");
+    fs::create_dir_all(&cache).unwrap();
+    fs::write(cache.join("resource"), b"whole resource").unwrap();
+    assert!(
+        matches!(Access::for_unit(&cache).unwrap(), Access::LeasedGame),
+        "a capable build leases the sibling-layout instance cache"
+    );
+    let old = backend::version_dir("legacy");
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join(".installed"), b"").unwrap();
+    fs::write(old.join(backend::CLIENT), b"uninstrumented actor").unwrap();
+    assert!(
+        matches!(
+            Access::for_unit(&cache).unwrap(),
+            Access::UninstrumentedGame
+        ),
+        "a legacy build closes it again"
+    );
+    fs::remove_dir_all(&old).unwrap();
+    crate::cache_cleanup::delete_game_unit_in(
+        &cache,
+        crate::cache_cleanup::Links::Refused,
+        Some(&instance),
+    )
+    .unwrap();
+    assert!(!cache.exists(), "the idle instance cache is cleared");
+}

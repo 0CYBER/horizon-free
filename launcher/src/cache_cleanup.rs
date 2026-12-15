@@ -61,7 +61,13 @@ impl Access {
             }
             Err(error) => return Err(error.into()),
         };
-        if !path.starts_with(&data) {
+        // Per-instance caches live in the game home, outside the data folder
+        // in every supported layout: they take the shared scan below instead
+        // of an outright refusal. Anything outside both roots stays closed.
+        let in_game_home = crate::backend::game_home()
+            .canonicalize()
+            .is_ok_and(|home| path.starts_with(&home));
+        if !path.starts_with(&data) && !in_game_home {
             return Ok(Self::UninstrumentedGame);
         }
         let build = match crate::backend::build_dir().canonicalize() {
