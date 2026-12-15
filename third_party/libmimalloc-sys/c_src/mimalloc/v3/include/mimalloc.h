@@ -204,6 +204,9 @@ mi_decl_export void mi_cdecl mi_process_done(void) mi_attr_noexcept;
 mi_decl_export void mi_thread_init(void)      mi_attr_noexcept;
 mi_decl_export void mi_thread_done(void)      mi_attr_noexcept;
 mi_decl_export void mi_thread_set_in_threadpool(void) mi_attr_noexcept; // communicate that a thread is in a threadpool
+// Horizon addition: the identity `_mi_prim_thread_id()` assigns to the calling thread, as
+// written into `mi_page_xthread_id` (not an OS thread id).
+mi_decl_export size_t mi_thread_id(void) mi_attr_noexcept;
 
 
 // -----------------------------------------------------------------

@@ -233,6 +233,10 @@ extern "C" {
     /// resource usage by calling this every once in a while.
     pub fn mi_collect(force: bool);
 
+    /// The calling thread's mimalloc identity, as written into its pages'
+    /// `xthread_id` (Horizon addition; not an OS thread id).
+    pub fn mi_thread_id() -> usize;
+
     /// Checked free: If `p` came from mimalloc's heap (as decided by
     /// [`mi_is_in_heap_region`]), this is [`mi_free(p)`](crate::mi_free), but
     /// otherwise it is a no-op.

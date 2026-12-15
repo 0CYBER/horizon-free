@@ -175,6 +175,9 @@ alloc-count = ["horizon-threads/alloc-count"]
 # mimalloc with a tag on each block: `horizon-ctl memory` lists the live heap by startup step and
 # thread (`heap_by_tag_mb`). For measuring only: each block costs 16 bytes more.
 alloc-census = ["horizon-threads/alloc-census"]
+# mimalloc that records which thread made each heap: `horizon-ctl memory` lists the heaps, their
+# threads and their big pages (`heaps`). For measuring only.
+heap-owner = ["horizon-threads/heap-owner"]
 # Compatibility with earlier experiment commands: main already uses mimalloc.
 windows-mimalloc = []
 # Opt-in Windows heap experiment; see docs/windows-allocators.md.

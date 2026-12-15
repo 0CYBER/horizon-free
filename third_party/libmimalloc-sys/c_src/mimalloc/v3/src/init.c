@@ -219,6 +219,11 @@ mi_threadid_t _mi_thread_id(void) mi_attr_noexcept {
   return tid;
 }
 
+// Horizon addition (declared in `mimalloc.h`): the calling thread's mimalloc identity.
+size_t mi_thread_id(void) mi_attr_noexcept {
+  return _mi_prim_thread_id();
+}
+
 #if MI_TLS_MODEL_THREAD_LOCAL
 // the thread-local main theap for allocation
 mi_decl_hidden mi_decl_thread mi_theap_t* __mi_theap_default = (mi_theap_t*)&_mi_theap_empty;

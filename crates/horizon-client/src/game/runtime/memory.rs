@@ -326,6 +326,9 @@ pub(super) struct MemoryReport {
     /// A build with the `alloc-census` feature: the live heap by the
     /// startup step, span or pool job that allocated it, else its thread.
     heap_by_tag_mb: Option<Vec<(String, f64)>>,
+    /// A build with the `heap-owner` feature: mimalloc's heaps, the thread that made each, and
+    /// the pages big enough to be one object.
+    heaps: Option<Heaps>,
     /// The shared job pool's workers (`horizon_threads::jobs`): each holds a stack, an allocator heap and
     /// its sources' buffers while it runs.
     job_pool: JobPool,
@@ -366,6 +369,75 @@ impl JobPool {
 /// `resident - named` in megabytes, None without a resident size.
 fn unattributed(resident: Option<u64>, named: usize) -> Option<f64> {
     resident.map(|r| mb_signed(r as i64 - named as i64))
+}
+
+/// mimalloc's heaps and their big pages, for a build with the `heap-owner` feature.
+#[derive(Serialize)]
+struct Heaps {
+    /// One row per thread that recorded itself: its name and the mimalloc identity its pages carry.
+    threads: Vec<ThreadRow>,
+    /// Pages of 8 MiB and up: where their blocks start, their bytes, and their owner.
+    big: Vec<BigPage>,
+    /// The same for pages no thread's queue holds: freed big pages not yet released.
+    abandoned: Vec<BigPage>,
+}
+
+#[derive(Serialize)]
+struct ThreadRow {
+    thread: String,
+    /// The mimalloc thread identity, as mimalloc writes it into the pages the thread owns.
+    id: String,
+}
+
+#[derive(Serialize)]
+struct BigPage {
+    at: String,
+    owner: String,
+    reserved_mb: f64,
+    committed_mb: f64,
+    /// Blocks in use in the page: one for a page that is a single object.
+    used_blocks: usize,
+    block_kb: usize,
+}
+
+/// The heaps as the report lists them: addresses in hex, so a memory map's regions and the
+/// report's pages can be lined up by eye and by script.
+fn heaps() -> Heaps {
+    let report = horizon_threads::heap_owner::report();
+    Heaps {
+        threads: report
+            .threads
+            .iter()
+            .map(|row| ThreadRow {
+                thread: row.thread.clone(),
+                id: format!("{:#x}", row.id),
+            })
+            .collect(),
+        big: report
+            .big
+            .iter()
+            .map(|area| BigPage {
+                at: format!("{:#x}", area.at),
+                owner: area.owner.clone(),
+                reserved_mb: mb(area.reserved),
+                committed_mb: mb(area.committed),
+                used_blocks: area.used,
+                block_kb: area.block_size / 1024,
+            })
+            .collect(),
+        abandoned: report
+            .abandoned
+            .iter()
+            .map(|area| BigPage {
+                at: format!("{:#x}", area.at),
+                owner: area.owner.clone(),
+                reserved_mb: mb(area.reserved),
+                committed_mb: mb(area.committed),
+                used_blocks: area.used,
+                block_kb: area.block_size / 1024,
+            })
+            .collect(),
+    }
 }
 
 /// `horizon-ctl memory`'s report as a capture's rows: `a.b` paths, `key[name]` for named
@@ -711,6 +783,7 @@ impl Game<'_> {
             renderer: renderer.map(|r| r.0),
             heap_by_tag_mb: horizon_threads::HEAP_CENSUS
                 .then(|| heap_tag_rows(horizon_threads::heap_census::census())),
+            heaps: horizon_threads::HEAP_OWNER.then(heaps),
             job_pool: JobPool::now(),
             named_mb: mb(named),
             unattributed_mb: unattributed(resident, named),
