@@ -191,7 +191,7 @@ def disk_use(world):
     for d in world.rglob('*'):
         if d.is_dir() and d.name in ('horizon_lod', 'horizon_far_terrain'):
             files = [f for f in d.rglob('*') if f.is_file()]
-            found[str(d.relative_to(world))] = {'bytes': sum(f.stat().st_size for f in files), 'files': len(files)}
+            found[d.relative_to(world).as_posix()] = {'bytes': sum(f.stat().st_size for f in files), 'files': len(files)}
     return found
 
 
