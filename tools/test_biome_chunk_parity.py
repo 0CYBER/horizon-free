@@ -16,7 +16,7 @@ except ImportError:
 
 def corpus():
     rng=random.Random(0x484f52495a4f4e42494f4348)
-    for minimum,height in [(-64,384),(0,128),(-2032,4064),(2000,32),(-16,16)]:
+    for minimum,height in [(-64,384),(0,128),(0,256),(-2032,4064),(2000,32),(-16,16)]:
         for cx,cz in [(0,0),(-1,2),(1875000,-1875000),(-2**31,2**31-1)]:
             maximum=minimum+height-1
             queries=[[x,y,z] for x,y,z in [(cx*4,minimum//4,cz*4),(cx*4+3,maximum//4,cz*4+3),(-2**31,-2**31,2**31-1),(2**31-1,2**31-1,-2**31)]]

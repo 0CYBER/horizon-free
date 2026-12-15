@@ -10,8 +10,8 @@
 //! keeps no mutable state because two workers can fill neighbouring chunks at
 //! once. The level gets the generator's terrain, then the
 //! [`VanillaStages`] it asks for.
-use crate::{BlockKey, BlockMetadata, BlockState, ChunkPos};
-use std::sync::Arc;
+use crate::{BlockKey, BlockMetadata, BlockState, ChunkPos, Compound};
+use std::{borrow::Cow, sync::Arc};
 
 /// The chunk a generator fills: vanilla's `ChunkAccess`, as far as terrain needs it. Positions
 /// are world blocks.
@@ -41,6 +41,14 @@ pub trait ChunkAccess {
     /// outside the chunk or the range [`min_y`](Self::min_y) and [`height`](Self::height) give is
     /// skipped.
     fn set_block(&mut self, pos: [i32; 3], state: BlockState) -> bool;
+    /// `ChunkAccess.setBlockEntityNbt`: attach pending block-entity NBT to this chunk, promoted
+    /// when the chunk becomes full (`LevelChunk.promotePendingBlockEntity`). The block position
+    /// comes from the tag's `x`, `y` and `z` fields (`BlockEntity.getPosFromTag`, defaulting
+    /// missing coordinates to 0; a position in another chunk is moved into this chunk at the same
+    /// local section offset with a warning). Replaces any pending data already stored at that
+    /// position. Data without a valid `id` identifier or outside the chunk's vertical range is
+    /// skipped.
+    fn set_block_entity_nbt(&mut self, nbt: Compound);
     /// The name of the biome at block `pos` (`minecraft:plains`), as the chunk's biome cells hold
     /// it: they are filled before `build_terrain` runs, so a generator can pick a surface by
     /// biome. Biomes are stored per 4x4x4 cell. None for a position outside the chunk or the
@@ -50,6 +58,30 @@ pub trait ChunkAccess {
         let _ = pos;
         None
     }
+}
+
+/// The chunk's biome cells at the biome step (`ChunkGenerator.createBiomes` /
+/// `ChunkAccess.fillBiomesFromNoise`).
+pub trait ChunkBiomes {
+    /// `ChunkAccess.getPos`.
+    fn pos(&self) -> ChunkPos;
+    /// The id of the level this chunk belongs to (`mymod:pocket`), so one stateless generator
+    /// can tell the levels it serves apart.
+    fn level(&self) -> &str;
+    /// The level's seed: the world's seed.
+    fn seed(&self) -> i64;
+    /// The lowest block Y the chunk stores (`getMinY`).
+    fn min_y(&self) -> i32;
+    /// How many blocks up from [`min_y`](Self::min_y) the chunk stores (`getHeight`).
+    fn height(&self) -> i32;
+    /// `ChunkAccess.fillBiomesFromNoise`: fill every 4×4×4 biome cell of the chunk, calling
+    /// `resolver` once per cell with its quart coordinates `[qx, qy, qz]` (world block
+    /// coordinates `>> 2`), in vanilla's `LevelChunkSection.fillBiomesFromNoise` order: sections
+    /// bottom to top, and within each section `x`, then `y`, then `z`.
+    ///
+    /// Each returned string names a biome in the world (`minecraft:desert`, `mymod:crystal`); a
+    /// biome the world does not have fails the chunk's biome step, naming it.
+    fn fill_biomes_from_noise(&mut self, resolver: &mut dyn FnMut([i32; 3]) -> Cow<'static, str>);
 }
 
 /// The vanilla stages a level runs around a mod's terrain, in vanilla's chunk
@@ -86,6 +118,12 @@ pub trait ChunkGenerator: Send + Sync + 'static {
     /// `ChunkGenerator.buildTerrain`: write the terrain of `chunk`, which
     /// starts as air. The same level id, seed and chunk give the same blocks.
     fn build_terrain(&self, chunk: &mut dyn ChunkAccess);
+    /// `ChunkGenerator.createBiomes`: fill the chunk's 4×4×4 biome cells at the biome step,
+    /// before [`build_terrain`](Self::build_terrain) runs. The level's biome source has already
+    /// filled the cells; the default does nothing, keeping the source's biomes.
+    fn create_biomes(&self, chunk: &mut dyn ChunkBiomes) {
+        let _ = chunk;
+    }
     /// The vanilla stages the level runs after [`build_terrain`](Self::build_terrain),
     /// asked once, at registration. None by default.
     fn vanilla_stages(&self) -> VanillaStages {

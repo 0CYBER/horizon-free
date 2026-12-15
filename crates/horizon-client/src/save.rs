@@ -2224,6 +2224,37 @@ pub fn decode_rest(
     decode_after_sections(root, chunk, registry, tables);
 }
 
+pub(crate) fn retain_entity_metadata(
+    extras: &mut ChunkExtras,
+    names: &mut Vec<((i32, i32, i32), Tag)>,
+    be: &((i32, i32, i32), crate::containers::BlockEntity),
+    entry: Tag,
+) {
+    let e = &entry;
+    // A banner keeps its name in its model (`decode_banner`).
+    let name = match &be.1 {
+        crate::containers::BlockEntity::Banner(_) => None,
+        crate::containers::BlockEntity::Sign(_) | crate::containers::BlockEntity::Mod(_) => {
+            text(e.get("CustomName")).map(|name| string(&name))
+        }
+        _ => e.get("CustomName").and_then(nbt_component),
+    };
+    if let Some(name) = name {
+        names.push((be.0, name));
+    }
+    let randomizable = matches!(be.1, crate::containers::BlockEntity::Chest(_));
+    if randomizable && let Some(pending) = PendingContainerLoot::from_tag(e) {
+        extras.pending_loot.insert(be.0, pending);
+    }
+    let mut source = entry;
+    strip_provenance(&mut source);
+    if randomizable && let Tag::Compound(map) = &mut source {
+        map.remove(&"LootTable".into());
+        map.remove(&"LootTableSeed".into());
+    }
+    extras.block_entity_sources.push((be.0, source));
+}
+
 fn decode_after_sections(
     root: &NamedTag,
     chunk: &mut Chunk,
@@ -2300,29 +2331,7 @@ fn decode_after_sections(
                             horizon_mod_runtime::attachments::Attachments::from_nbt(data.clone()),
                         ));
                     }
-                    // A banner keeps its name in its model (`decode_banner`).
-                    let name = match &be.1 {
-                        crate::containers::BlockEntity::Banner(_) => None,
-                        crate::containers::BlockEntity::Sign(_)
-                        | crate::containers::BlockEntity::Mod(_) => {
-                            text(e.get("CustomName")).map(|name| string(&name))
-                        }
-                        _ => e.get("CustomName").and_then(nbt_component),
-                    };
-                    if let Some(name) = name {
-                        chunk.block_names.push((be.0, name));
-                    }
-                    let randomizable = matches!(be.1, crate::containers::BlockEntity::Chest(_));
-                    if randomizable && let Some(pending) = PendingContainerLoot::from_tag(e) {
-                        extras.pending_loot.insert(be.0, pending);
-                    }
-                    let mut source = entry;
-                    strip_provenance(&mut source);
-                    if randomizable && let Tag::Compound(map) = &mut source {
-                        map.remove(&"LootTable".into());
-                        map.remove(&"LootTableSeed".into());
-                    }
-                    extras.block_entity_sources.push((be.0, source));
+                    retain_entity_metadata(&mut extras, &mut chunk.block_names, &be, entry);
                     chunk.block_entities.push(be);
                 }
                 None => {

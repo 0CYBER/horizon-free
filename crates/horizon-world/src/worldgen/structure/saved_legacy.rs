@@ -17,13 +17,18 @@ use std::{collections::BTreeSet, sync::Arc};
 
 /// `CompoundTag.getIntOr`: `Mth.floor` of a float or double tag, the low 32
 /// bits of the others, 0 for a missing or non-numeric one.
-pub(crate) fn int(tag: &Tag, key: &str) -> i32 {
-    match tag.get(key).and_then(as_number) {
+pub(crate) fn int_value(tag: Option<&Tag>) -> i32 {
+    match tag.and_then(as_number) {
         Some(Number::Float(v)) => v.floor() as i32,
         Some(Number::Double(v)) => v.floor() as i32,
         Some(n) => n.int_value(),
         None => 0,
     }
+}
+/// `CompoundTag.getIntOr`: `Mth.floor` of a float or double tag, the low 32
+/// bits of the others, 0 for a missing or non-numeric one.
+pub(crate) fn int(tag: &Tag, key: &str) -> i32 {
+    int_value(tag.get(key))
 }
 /// `CompoundTag.getBooleanOr`: any numeric tag, by its low 8 bits.
 pub(crate) fn flag(tag: &Tag, key: &str) -> bool {

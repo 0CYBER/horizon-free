@@ -1,11 +1,14 @@
 //! Native terrain adapter for the API's worker context.
 use super::native_worldgen::WorkerResources;
 use horizon_world::worldgen::mod_generators::{
-    ChunkAccess as EngineChunk, ModChunkGenerator, ModChunkGenerators, VanillaStages,
-    install_mod_chunk_generators,
+    ChunkAccess as EngineChunk, ChunkBiomes as EngineChunkBiomes, ModChunkGenerator,
+    ModChunkGenerators, VanillaStages, install_mod_chunk_generators,
 };
-use mod_api::{BlockKey, BlockMetadata, BlockState, ChunkAccess, ChunkGenerator, ChunkPos};
-use std::sync::Arc;
+use mod_api::{
+    BlockKey, BlockMetadata, BlockState, ChunkAccess, ChunkBiomes, ChunkGenerator, ChunkPos,
+    Compound,
+};
+use std::{borrow::Cow, sync::Arc};
 
 /// A mod's generator with the vanilla stages it asked for at registration.
 struct Adapter {
@@ -24,6 +27,10 @@ impl ModChunkGenerator for Adapter {
             inner: chunk,
             worker,
         });
+    }
+    fn create_biomes(&self, chunk: &mut dyn EngineChunkBiomes) {
+        self.generator
+            .create_biomes(&mut ConvertingBiomes { inner: chunk });
     }
     fn vanilla_stages(&self) -> VanillaStages {
         self.stages
@@ -89,8 +96,35 @@ impl ChunkAccess for Converting<'_> {
             .to_engine(state)
             .is_ok_and(|state| self.inner.set_block(pos, state))
     }
+    fn set_block_entity_nbt(&mut self, nbt: Compound) {
+        self.inner.set_block_entity_nbt(nbt);
+    }
     fn biome_at(&self, pos: [i32; 3]) -> Option<String> {
         self.inner.biome_at(pos)
+    }
+}
+
+struct ConvertingBiomes<'a> {
+    inner: &'a mut dyn EngineChunkBiomes,
+}
+impl ChunkBiomes for ConvertingBiomes<'_> {
+    fn pos(&self) -> ChunkPos {
+        self.inner.pos()
+    }
+    fn level(&self) -> &str {
+        self.inner.level()
+    }
+    fn seed(&self) -> i64 {
+        self.inner.seed()
+    }
+    fn min_y(&self) -> i32 {
+        self.inner.min_y()
+    }
+    fn height(&self) -> i32 {
+        self.inner.height()
+    }
+    fn fill_biomes_from_noise(&mut self, resolver: &mut dyn FnMut([i32; 3]) -> Cow<'static, str>) {
+        self.inner.fill_biomes_from_noise(resolver);
     }
 }
 

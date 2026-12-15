@@ -6,7 +6,10 @@ class BiomeChunkCorpusTests(unittest.TestCase):
     def test_bounds_section_failure_and_query_coverage(self):
         fixtures = list(chunk.corpus())
         self.assertEqual(fixtures, list(chunk.corpus()))
-        self.assertEqual(len(fixtures), 40)
+        self.assertEqual(
+            {(f['cx'], f['cz']) for f in fixtures if (f['min'], f['height']) == (0, 256)},
+            {(0, 0), (-1, 2), (1875000, -1875000), (-(2**31), 2**31 - 1)},
+        )
         self.assertTrue(any(f['height'] == 4064 for f in fixtures))
         self.assertTrue(any(f['cx'] == -(2**31) for f in fixtures))
         for f in fixtures:

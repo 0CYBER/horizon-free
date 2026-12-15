@@ -41,6 +41,18 @@ public final class VanillaBlockEntityStorageOracle {
         factory=new PalettedContainerFactory(Strategy.createForBlockStates(Block.BLOCK_STATE_REGISTRY),Blocks.AIR.defaultBlockState(),null,Strategy.createForBiomes(ids),biome,null);
         var registries=RegistryAccess.fromRegistryOfRegistries(BuiltInRegistries.REGISTRY);
         var loot=ResourceKey.create(Registries.LOOT_TABLE,Identifier.parse("horizon:storage_probe"));
+        var pos = new BlockPos(35, 70, -43);
+        var source = new ChestBlockEntity(pos, Blocks.CHEST.defaultBlockState());
+        source.setCustomName(net.minecraft.network.chat.Component.literal("Vault"));
+        source.setLootTable(ResourceKey.create(Registries.LOOT_TABLE, Identifier.parse("minecraft:chests/simple_dungeon")), 42L);
+        var proto = new ProtoChunk(new ChunkPos(2, -3), UpgradeData.EMPTY, LevelHeightAccessor.create(0, 256), factory, null);
+        proto.setBlockEntityNbt(source.saveWithFullMetadata(registries));
+        var promoted = new ChestBlockEntity(pos, Blocks.CHEST.defaultBlockState());
+        promoted.loadWithComponents(net.minecraft.world.level.storage.TagValueInput.create(
+            net.minecraft.util.ProblemReporter.DISCARDING, registries, proto.getBlockEntityNbt(pos)));
+        var saved = promoted.saveWithFullMetadata(registries);
+        Files.writeString(Path.of(args[2]), promoted.getCustomName().getString() + " " +
+            saved.getStringOr("LootTable", "") + " " + saved.getLongOr("LootTableSeed", 0));
         ProtoChunk chunk=null;
         try(var input=Files.newBufferedReader(Path.of(args[0]));var out=new PrintWriter(Files.newBufferedWriter(Path.of(args[1])))){
             String line;int index=0;

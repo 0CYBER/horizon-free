@@ -67,7 +67,7 @@ def main():
     if args.prepare:lab.prepare()
     lock,jars,libraries=base.verify_artifacts()
     oracle=lab.ROOT/'mods/horizon/src/test/java/dev/horizonlab/parity/VanillaBlockEntityStorageOracle.java'
-    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/block_entity_storage_fixture.rs']
+    sources=[oracle,Path(__file__),lab.ROOT/'tools/test_rust_parity.py',lab.ROOT/'tools/lab.py',lab.ROOT/'Cargo.toml',lab.ROOT/'Cargo.lock',lab.ROOT/'crates/horizon-core/Cargo.toml',lab.ROOT/'crates/horizon-world/Cargo.toml',*sorted((lab.ROOT/'crates/horizon-core/src').rglob('*.rs')),*sorted((lab.ROOT/'crates/horizon-world/src').rglob('*.rs')),lab.ROOT/'crates/horizon-world/examples/probe/block_entity_storage_fixture.rs',lab.ROOT/'crates/horizon-client/src/modgen.rs',lab.ROOT/'crates/horizon-client/src/structure_blocks.rs',lab.ROOT/'crates/horizon-client/src/save.rs']
     tested_sources=base.source_hashes(sources)
     commands=list(corpus());inputs=build/'inputs.txt';inputs.write_text('\n'.join(commands)+'\n')
     tested_fixtures=base.source_hashes([inputs]);classes=build/'classes';classes.mkdir(exist_ok=True)
@@ -81,7 +81,12 @@ def main():
     run([binary,'block_entity_storage_fixture',inputs,build/'rust.txt'],'rust')
     references=[]
     for side,jar in jars.items():
-        run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jar),dependencies]),'dev.horizonlab.parity.VanillaBlockEntityStorageOracle',inputs,build/(side+'.txt')],side)
+        metadata_file=build/(side+'-promotion.txt')
+        run(['java','-Xmx512M','-cp',os.pathsep.join([str(classes),str(jar),dependencies]),'dev.horizonlab.parity.VanillaBlockEntityStorageOracle',inputs,build/(side+'.txt'),metadata_file],side)
+        with (build/(side+'-promotion.log')).open('w') as log:
+            subprocess.run(['cargo','test','-p','horizon-client-lib','--lib','a_generators_block_entity_data_becomes_the_chests_when_the_chunk_is_full'],
+                           cwd=lab.ROOT,check=True,stdout=log,stderr=subprocess.STDOUT,
+                           env={**os.environ,'HORIZON_PROMOTION_ORACLE':metadata_file.read_text()})
         matched=base.compare(build/(side+'.txt'),build/'rust.txt')
         references.append({'side':side,'jar_sha256':lab.digest(jar,'sha256'),'output_sha256':lab.digest(build/(side+'.txt'),'sha256'),'matched_output_lines':matched})
         print(f'{side}: {matched:,} block-entity storage lines match Rust',flush=True)

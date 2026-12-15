@@ -118,28 +118,40 @@ impl<T: Clone> BiomeChunk<T> {
         if min_y < self.min_y || max_y >= self.min_y + self.height || min_y > max_y {
             return Err(BiomeFillError::InvalidBounds);
         }
-        let x = self.position.x.wrapping_shl(4) >> 2;
-        let z = self.position.z.wrapping_shl(4) >> 2;
         for section_y in (min_y >> 4)..=(max_y >> 4) {
             let section = (section_y - (self.min_y >> 4)) as usize;
             let mut values = self.sections[section].clone();
-            for dx in 0..4 {
-                for dy in 0..4 {
-                    for dz in 0..4 {
-                        let quart = [
-                            x.wrapping_add(dx),
-                            section_y.wrapping_shl(2).wrapping_add(dy),
-                            z.wrapping_add(dz),
-                        ];
-                        values[index(dx, dy, dz)] =
-                            resolve(quart, self).map_err(BiomeFillError::Resolve)?;
-                    }
-                }
-            }
+            fill_section(self.position, section_y, &mut values, |quart| {
+                resolve(quart, self)
+            })
+            .map_err(BiomeFillError::Resolve)?;
             self.sections[section] = values;
         }
         Ok(())
     }
+}
+/// `LevelChunkSection.fillBiomesFromNoise`: resolve a section in x, y, z order.
+pub fn fill_section<T, E>(
+    position: ChunkPos,
+    section_y: i32,
+    values: &mut [T; 64],
+    mut resolve: impl FnMut([i32; 3]) -> Result<T, E>,
+) -> Result<(), E> {
+    let x = position.x.wrapping_shl(4) >> 2;
+    let z = position.z.wrapping_shl(4) >> 2;
+    for dx in 0..4 {
+        for dy in 0..4 {
+            for dz in 0..4 {
+                let quart = [
+                    x.wrapping_add(dx),
+                    section_y.wrapping_shl(2).wrapping_add(dy),
+                    z.wrapping_add(dz),
+                ];
+                values[index(dx, dy, dz)] = resolve(quart)?;
+            }
+        }
+    }
+    Ok(())
 }
 fn index(x: i32, y: i32, z: i32) -> usize {
     (((y & 3) << 4) | ((z & 3) << 2) | (x & 3)) as usize

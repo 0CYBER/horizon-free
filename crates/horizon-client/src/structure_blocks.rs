@@ -315,6 +315,39 @@ fn generated_block_entity(block: &str, nbt: &Compound) -> Option<BlockEntity> {
         .or(fallback)
 }
 
+/// Promote pending block-entity NBT (from structure pieces, features, or a mod chunk generator)
+/// onto a full client chunk (`LevelChunk.promotePendingBlockEntity`).
+///
+pub fn promote<'a>(
+    pending: &[([i32; 3], Compound)],
+    block_name: impl Fn(i32, i32, i32) -> &'a str,
+    names: &mut Vec<((i32, i32, i32), Tag)>,
+    extras: &mut crate::save::ChunkExtras,
+) -> Vec<((i32, i32, i32), BlockEntity)> {
+    let mut out = Vec::new();
+    for (pos, nbt) in pending {
+        let [x, y, z] = *pos;
+        let block = block_name(x, y, z);
+        if let Some(entity) = generated_block_entity(block, nbt) {
+            let mut source = nbt.clone();
+            for (key, v) in ["x", "y", "z"].into_iter().zip(pos) {
+                source.insert(key.into(), Tag::Int(*v));
+            }
+            let be = ((x, y, z), entity);
+            crate::save::retain_entity_metadata(extras, names, &be, Tag::Compound(source));
+            out.push(be);
+        } else if let Some(id) = crate::lan::chunks::block_entity_type(block) {
+            let mut nbt = nbt.clone();
+            nbt.insert("id".into(), Tag::String(id.into()));
+            for (key, v) in ["x", "y", "z"].into_iter().zip(pos) {
+                nbt.insert(key.into(), Tag::Int(*v));
+            }
+            extras.block_entities.push(Tag::Compound(nbt));
+        }
+    }
+    out
+}
+
 /// Client block entities for the generated block entities of a chunk, and the
 /// pending loot metadata of its containers.
 pub fn block_entities(
@@ -323,22 +356,14 @@ pub fn block_entities(
     Vec<((i32, i32, i32), BlockEntity)>,
     crate::fast_hash::FxHashMap<(i32, i32, i32), crate::save::PendingContainerLoot>,
 ) {
-    let mut out = Vec::new();
-    let mut pending = crate::fast_hash::FxHashMap::default();
-    for (pos, nbt) in &chunk.block_entities {
-        let [x, y, z] = *pos;
-        let Some(entity) = generated_block_entity(chunk.block_name(x, y, z), nbt) else {
-            continue;
-        };
-        if matches!(entity, BlockEntity::Chest(_))
-            && let Some(loot) =
-                crate::save::PendingContainerLoot::from_tag(&Tag::Compound(nbt.clone()))
-        {
-            pending.insert((x, y, z), loot);
-        }
-        out.push(((x, y, z), entity));
-    }
-    (out, pending)
+    let mut extras = crate::save::ChunkExtras::default();
+    let out = promote(
+        &chunk.block_entities,
+        |x, y, z| chunk.block_name(x, y, z),
+        &mut Vec::new(),
+        &mut extras,
+    );
+    (out, extras.pending_loot)
 }
 
 #[cfg(test)]

@@ -1,0 +1,3 @@
+ids = ["trait:ChunkAccess", "trait:ChunkBiomes", "method:ChunkGenerator::create_biomes"]
+why = "ChunkAccess gains set_block_entity_nbt (vanilla ChunkAccess.setBlockEntityNbt) so mod chunk generators can attach pending block-entity NBT during build_terrain, and ChunkGenerator gains create_biomes with ChunkBiomes::fill_biomes_from_noise (vanilla ChunkGenerator.createBiomes / ChunkAccess.fillBiomesFromNoise) so generators can populate 4x4x4 biome cells at the biome step before terrain runs."
+migrate = "ChunkAccess is implemented only by the engine; mod implementations of ChunkGenerator are unaffected because create_biomes has a default implementation that keeps the level biome source's cells."

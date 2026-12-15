@@ -7,16 +7,18 @@ use crate::{
     chunk::{Chunk, LevelShape},
     streaming::ChunkGenerator,
 };
-use horizon_core::{identifier::Identifier, position::ChunkPos};
+use horizon_core::{identifier::Identifier, nbt::Compound, position::ChunkPos};
 use horizon_world::{
     registry::{BlockRegistry, BlockStateId},
     worldgen::{
         mod_biome_sources::{LevelBiomeSource, ModBiomeSources},
-        mod_generators::{ChunkAccess, ModChunkGenerator, ModChunkGenerators},
+        mod_generators::{
+            ChunkAccess, ChunkBiomes, ModChunkGenerator, ModChunkGenerators, write_pending,
+        },
         structure::legacy::block_state,
     },
 };
-use std::sync::Arc;
+use std::{borrow::Cow, collections::HashMap, sync::Arc};
 
 /// A mod's generator over one level.
 pub struct ModTerrain {
@@ -25,6 +27,7 @@ pub struct ModTerrain {
     registry: &'static BlockRegistry,
     shape: LevelShape,
     biomes: Biomes,
+    biome_ids: HashMap<String, u16>,
     level: Box<str>,
     seed: i64,
 }
@@ -49,7 +52,7 @@ impl ModTerrain {
         generators: &ModChunkGenerators,
         sources: &ModBiomeSources,
         registry: &'static BlockRegistry,
-        biome_id: impl Fn(&str) -> Option<u16>,
+        biome_ids: HashMap<String, u16>,
         shape: LevelShape,
         seed: i64,
     ) -> Option<Result<Self, String>> {
@@ -59,6 +62,7 @@ impl ModTerrain {
         if generator.vanilla_stages().any() || generator.declines_chunks() {
             return None;
         }
+        let biome_id = |name: &str| biome_ids.get(name).copied();
         let source = &stem["generator"]["biome_source"];
         let kind = source["type"].as_str().unwrap_or("minecraft:fixed");
         let biomes = match LevelBiomeSource::resolve(kind, sources, seed, &biome_id) {
@@ -68,7 +72,7 @@ impl ModTerrain {
             None if !kind.contains(':') || kind.starts_with("minecraft:") => Biomes::Fixed(
                 source["biome"]
                     .as_str()
-                    .and_then(&biome_id)
+                    .and_then(biome_id)
                     .or_else(|| biome_id("minecraft:plains"))
                     .unwrap_or(0),
             ),
@@ -80,6 +84,7 @@ impl ModTerrain {
             registry,
             shape,
             biomes,
+            biome_ids,
             level: level.into(),
             seed,
         }))
@@ -91,9 +96,73 @@ impl ModTerrain {
     }
 }
 
+/// The chunk's biome cells as a generator fills them at the biome step.
+struct FillingBiomes<'a> {
+    chunk: &'a mut Chunk,
+    terrain: &'a ModTerrain,
+    pos: ChunkPos,
+    error: Option<String>,
+}
+
+impl ChunkBiomes for FillingBiomes<'_> {
+    fn pos(&self) -> ChunkPos {
+        self.pos
+    }
+    fn level(&self) -> &str {
+        &self.terrain.level
+    }
+    fn seed(&self) -> i64 {
+        self.terrain.seed
+    }
+    fn min_y(&self) -> i32 {
+        self.terrain.shape.min_y
+    }
+    fn height(&self) -> i32 {
+        self.terrain.shape.height
+    }
+    fn fill_biomes_from_noise(&mut self, resolver: &mut dyn FnMut([i32; 3]) -> Cow<'static, str>) {
+        if self.error.is_some() {
+            return;
+        }
+        let min_section_y = self.terrain.shape.min_y >> 4;
+        let section_count = self.terrain.shape.section_count() as i32;
+        let first = min_section_y - (self.chunk.min_y() >> 4);
+        for section_idx in 0..section_count {
+            let section_y = min_section_y + section_idx;
+            let mut cells = [0u16; 64];
+            if let Err(error) = horizon_world::worldgen::biome_chunk::fill_section(
+                self.pos,
+                section_y,
+                &mut cells,
+                |quart| {
+                    let name = resolver(quart);
+                    self.terrain
+                        .biome_ids
+                        .get(name.as_ref())
+                        .copied()
+                        .ok_or_else(|| format!("{}: unknown biome {name}", self.terrain.level))
+                },
+            ) {
+                self.error = Some(error);
+                return;
+            }
+            for dy in 0..4 {
+                for dz in 0..4 {
+                    for dx in 0..4 {
+                        let id = cells[((dy << 4) | (dz << 2) | dx) as usize];
+                        self.chunk
+                            .set_biome_cell(dx, (first + section_idx) * 4 + dy, dz, id);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The proto chunk as a generator writes it.
 struct Filling<'a> {
     chunk: &'a mut Chunk,
+    block_entities: &'a mut Vec<([i32; 3], Compound)>,
     terrain: &'a ModTerrain,
     pos: ChunkPos,
 }
@@ -132,12 +201,32 @@ impl ChunkAccess for Filling<'_> {
         }
         inside
     }
+    fn set_block_entity_nbt(&mut self, nbt: Compound) {
+        write_pending(
+            self.block_entities,
+            self.pos,
+            self.terrain.shape.min_y,
+            self.terrain.shape.height,
+            nbt,
+        );
+    }
+}
+
+enum ModProto {
+    Ready(Chunk),
+    Failed {
+        x: i32,
+        z: i32,
+        #[cfg_attr(not(test), allow(dead_code))]
+        error: String,
+    },
 }
 
 impl ChunkGenerator for ModTerrain {
     type Worker = ();
     fn worker(&self) {}
     fn proto(&self, _: &mut (), cx: i32, cz: i32) -> crate::streaming::Proto {
+        let pos = ChunkPos::new(cx, cz);
         let mut chunk = Chunk::with_layout(cx, cz, self.shape.column());
         match &self.biomes {
             Biomes::Fixed(biome) => {
@@ -162,18 +251,61 @@ impl ChunkGenerator for ModTerrain {
                 }
             }
         }
-        self.generator.build_terrain(&mut Filling {
+        let mut biomes = FillingBiomes {
             chunk: &mut chunk,
             terrain: self,
-            pos: ChunkPos::new(cx, cz),
+            pos,
+            error: None,
+        };
+        self.generator.create_biomes(&mut biomes);
+        if let Some(error) = biomes.error {
+            log::error!("Horizon: mod chunk generator biome step failed at ({cx}, {cz}): {error}");
+            return Box::new(ModProto::Failed {
+                x: cx,
+                z: cz,
+                error,
+            });
+        }
+        let mut pending_block_entities = Vec::new();
+        self.generator.build_terrain(&mut Filling {
+            chunk: &mut chunk,
+            block_entities: &mut pending_block_entities,
+            terrain: self,
+            pos,
         });
+        if !pending_block_entities.is_empty() {
+            let mut extras = chunk
+                .saved
+                .take()
+                .map(Arc::unwrap_or_clone)
+                .unwrap_or_default();
+            let mut names = std::mem::take(&mut chunk.block_names);
+            chunk.block_entities = crate::structure_blocks::promote(
+                &pending_block_entities,
+                |x, y, z| {
+                    self.registry
+                        .state(chunk.block(x & 15, y, z & 15))
+                        .map_or("minecraft:air", |state| state.name.as_str())
+                },
+                &mut names,
+                &mut extras,
+            );
+            chunk.block_names = names;
+            chunk.saved = Some(Arc::new(extras));
+        }
         for s in &mut chunk.sections {
             Arc::make_mut(s).compact();
         }
-        Box::new(chunk)
+        Box::new(ModProto::Ready(chunk))
+    }
+    fn generated(&self, proto: &crate::streaming::Proto) -> bool {
+        matches!(proto.downcast_ref::<ModProto>(), Some(ModProto::Ready(_)))
     }
     fn finish(&self, proto: crate::streaming::Proto) -> Chunk {
-        *proto.downcast::<Chunk>().expect("mod terrain proto")
+        match *proto.downcast::<ModProto>().expect("mod terrain proto") {
+            ModProto::Ready(chunk) => chunk,
+            ModProto::Failed { x, z, .. } => Chunk::with_layout(x, z, self.shape.column()),
+        }
     }
 }
 
@@ -250,13 +382,12 @@ mod tests {
     }
 
     /// The test world's biome ids: plains 0, desert 3, lush caves 7.
-    fn biome_id(name: &str) -> Option<u16> {
-        match name {
-            "minecraft:plains" => Some(0),
-            "minecraft:desert" => Some(3),
-            "minecraft:lush_caves" => Some(7),
-            _ => None,
-        }
+    fn biome_ids() -> HashMap<String, u16> {
+        HashMap::from([
+            ("minecraft:plains".to_owned(), 0),
+            ("minecraft:desert".to_owned(), 3),
+            ("minecraft:lush_caves".to_owned(), 7),
+        ])
     }
 
     fn terrain(stem: &serde_json::Value, shape: LevelShape, seed: i64) -> Option<ModTerrain> {
@@ -267,7 +398,7 @@ mod tests {
             &generators(),
             &sources,
             registry(),
-            biome_id,
+            biome_ids(),
             shape,
             seed,
         )
@@ -322,7 +453,7 @@ mod tests {
                 &generators,
                 &sources(&[]),
                 registry(),
-                biome_id,
+                biome_ids(),
                 LevelShape::OVERWORLD,
                 5,
             )
@@ -398,7 +529,7 @@ mod tests {
                 &generators(),
                 &sources(biomes),
                 registry(),
-                biome_id,
+                biome_ids(),
                 LevelShape::OVERWORLD,
                 0,
             )
@@ -429,7 +560,6 @@ mod tests {
         )
         .unwrap();
         let sources = sources(&["minecraft:plains", "minecraft:desert"]);
-        let known = |name: &str| biomes.contains(name).then(|| biomes.id(name));
         let shape = LevelShape::OVERWORLD;
         let terrain = ModTerrain::for_stem(
             "test:pocket",
@@ -437,7 +567,7 @@ mod tests {
             &generators(),
             &sources,
             assets.registry,
-            known,
+            biomes.index.clone(),
             shape,
             2,
         )
@@ -490,7 +620,7 @@ mod tests {
                 &generators,
                 &sources(&["minecraft:plains"]),
                 registry(),
-                biome_id,
+                biome_ids(),
                 LevelShape::OVERWORLD,
                 5,
             )
@@ -534,6 +664,221 @@ mod tests {
     fn only_a_registered_generator_makes_mod_terrain() {
         for generator in ["minecraft:noise", "test:gone"] {
             assert!(terrain(&stem(generator), LevelShape::OVERWORLD, 0).is_none());
+        }
+    }
+
+    /// Pending block-entity NBT written during `build_terrain` is promoted when the chunk becomes
+    /// full: later writes at the same block replace earlier ones, while data missing `id`, data
+    /// for air, data outside height, and wrong-chunk coordinates moved onto air are dropped.
+    #[test]
+    fn a_generators_block_entity_data_becomes_the_chests_when_the_chunk_is_full() {
+        use horizon_core::nbt::Tag;
+        let registry = Box::leak(Box::new(
+            BlockRegistry::from_facts_json(
+                &br#"{"states":[["minecraft:air",true,false,"","minecraft:air"],["minecraft:stone",true,false,"","minecraft:stone"],["minecraft:chest",false,false,"","minecraft:chest"]],"defaults":{"minecraft:air":0,"minecraft:stone":1,"minecraft:chest":2}}"#[..],
+            )
+            .unwrap(),
+        ));
+        struct ChestGen;
+        impl ModChunkGenerator for ChestGen {
+            fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
+                let chest = chunk.state("minecraft:chest");
+                // Chunk (2, -3) spans x = 32..48, z = -48..-32.
+                assert!(chunk.set_block([35, 70, -43], chest));
+                assert!(chunk.set_block([36, 70, -43], chest));
+                let chest_tag = |x: i32, y: i32, z: i32, seed: i64| {
+                    let mut nbt = Compound::default();
+                    nbt.insert("id".into(), Tag::String("minecraft:chest".into()));
+                    nbt.insert("x".into(), Tag::Int(x));
+                    nbt.insert("y".into(), Tag::Int(y));
+                    nbt.insert("z".into(), Tag::Int(z));
+                    nbt.insert(
+                        "LootTable".into(),
+                        Tag::String("minecraft:chests/simple_dungeon".into()),
+                    );
+                    nbt.insert("LootTableSeed".into(), Tag::Long(seed));
+                    nbt.insert("CustomName".into(), Tag::String("Vault".into()));
+                    nbt.insert("lock".into(), Tag::Compound(Compound::default()));
+                    nbt
+                };
+                // Earlier write replaced by later write at the same block.
+                chunk.set_block_entity_nbt(chest_tag(35, 70, -43, 7));
+                chunk.set_block_entity_nbt(chest_tag(35, 70, -43, 42));
+                // Missing `id`: dropped.
+                let mut no_id = Compound::default();
+                no_id.insert("x".into(), Tag::Int(36));
+                no_id.insert("y".into(), Tag::Int(70));
+                no_id.insert("z".into(), Tag::Int(-43));
+                chunk.set_block_entity_nbt(no_id);
+                // Air block beside it: dropped on promotion.
+                chunk.set_block_entity_nbt(chest_tag(37, 70, -43, 9));
+                // Wrong chunk (x = 55 -> local 7 -> world 39, which is air): moved & dropped.
+                chunk.set_block_entity_nbt(chest_tag(55, 70, -43, 11));
+                // Outside vertical range: dropped.
+                chunk.set_block_entity_nbt(chest_tag(35, 400, -43, 13));
+            }
+        }
+        let generators = ModChunkGenerators::from([(
+            Identifier::parse("test:chest").unwrap(),
+            Arc::new(ChestGen) as Arc<dyn ModChunkGenerator>,
+        )]);
+        let terrain = ModTerrain::for_stem(
+            "test:pocket",
+            &stem("test:chest"),
+            &generators,
+            &sources(&[]),
+            registry,
+            biome_ids(),
+            LevelShape::OVERWORLD,
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        let chunk = chunk(&terrain, 2, -3);
+        assert_eq!(chunk.block_entities.len(), 1);
+        assert_eq!(chunk.block_entities[0].0, (35, 70, -43));
+        assert!(matches!(
+            chunk.block_entities[0].1,
+            crate::containers::BlockEntity::Chest(_)
+        ));
+        let extras = chunk.saved.as_ref().expect("pending loot extras");
+        let loot = extras
+            .pending_loot
+            .get(&(35, 70, -43))
+            .expect("pending loot for chest");
+        assert_eq!(
+            loot.table,
+            Tag::String("minecraft:chests/simple_dungeon".into())
+        );
+        assert_eq!(loot.seed, Some(Tag::Long(42)));
+        assert_eq!(
+            chunk.block_names,
+            [((35, 70, -43), Tag::String("Vault".into()))]
+        );
+        let [(at, source)] = extras.block_entity_sources.as_slice() else {
+            panic!("expected one chest source")
+        };
+        assert_eq!(*at, (35, 70, -43));
+        assert!(source.get("lock").is_some());
+        assert!(source.get("LootTable").is_none());
+        assert!(source.get("LootTableSeed").is_none());
+        if let Ok(expected) = std::env::var("HORIZON_PROMOTION_ORACLE") {
+            let Tag::String(name) = &chunk.block_names[0].1 else {
+                panic!("expected literal name")
+            };
+            let Some(Tag::Long(seed)) = &loot.seed else {
+                panic!("expected loot seed")
+            };
+            assert_eq!(
+                format!("{} {} {seed}", name.to_string_lossy(), loot.table_id()),
+                expected
+            );
+        }
+    }
+
+    /// `create_biomes` visits every 4×4×4 cell in vanilla's `LevelChunkSection.fillBiomesFromNoise`
+    /// order (sections bottom to top, then x, y, z) and overwrites the biome source's cells.
+    #[test]
+    fn a_generators_resolver_gives_every_cell_its_biome() {
+        use std::sync::Mutex;
+        struct StripedBiomes(Mutex<Vec<[i32; 3]>>);
+        impl ModChunkGenerator for StripedBiomes {
+            fn build_terrain(&self, _: &mut dyn ChunkAccess) {}
+            fn create_biomes(&self, chunk: &mut dyn ChunkBiomes) {
+                let mut seen = Vec::new();
+                chunk.fill_biomes_from_noise(&mut |quart| {
+                    seen.push(quart);
+                    if quart[0] & 1 == 0 {
+                        Cow::Borrowed("minecraft:desert")
+                    } else {
+                        Cow::Borrowed("minecraft:plains")
+                    }
+                });
+                *self.0.lock().unwrap() = seen;
+            }
+        }
+        let generator = Arc::new(StripedBiomes(Mutex::new(Vec::new())));
+        let generators = ModChunkGenerators::from([(
+            Identifier::parse("test:striped").unwrap(),
+            generator.clone() as Arc<dyn ModChunkGenerator>,
+        )]);
+        let terrain = ModTerrain::for_stem(
+            "test:pocket",
+            &stem("test:striped"),
+            &generators,
+            &sources(&[]),
+            registry(),
+            biome_ids(),
+            LevelShape::OVERWORLD,
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        let chunk = chunk(&terrain, 2, -3);
+        let seen = generator.0.lock().unwrap();
+        assert_eq!(seen.len(), 1536);
+        assert_eq!(
+            &seen[..5],
+            &[
+                [8, -16, -12],
+                [8, -16, -11],
+                [8, -16, -10],
+                [8, -16, -9],
+                [8, -15, -12],
+            ]
+        );
+        assert_eq!(seen[64], [8, -12, -12]);
+        // Even quart x (local x 0..4, 8..12) -> desert (3); odd quart x (local x 4..8, 12..16) -> plains (0).
+        assert_eq!(chunk.biome(0, -64, 0), 3);
+        assert_eq!(chunk.biome(4, -64, 0), 0);
+        assert_eq!(chunk.biome(8, 70, 12), 3);
+        assert_eq!(chunk.biome(12, 319, 15), 0);
+        drop(seen);
+        let mut terrain = terrain;
+        terrain.shape = LevelShape::END;
+        let column = self::chunk(&terrain, 2, -3);
+        let seen = generator.0.lock().unwrap();
+        assert_eq!(seen.len(), 16 * 64);
+        assert_eq!(seen[0], [8, 0, -12]);
+        assert_eq!(column.biome(0, -64, 0), 7); // Padding retains the stem's lush caves.
+        assert_eq!(column.biome(0, 0, 0), 3);
+        assert_eq!(column.biome(0, 255, 0), 3);
+    }
+
+    /// A `create_biomes` resolver naming a biome the world lacks fails the column, naming both
+    /// the level and the unknown biome.
+    #[test]
+    fn a_resolver_naming_an_unknown_biome_fails_the_column() {
+        struct Nowhere;
+        impl ModChunkGenerator for Nowhere {
+            fn build_terrain(&self, _: &mut dyn ChunkAccess) {}
+            fn create_biomes(&self, chunk: &mut dyn ChunkBiomes) {
+                chunk.fill_biomes_from_noise(&mut |_| Cow::Borrowed("test:nowhere"));
+            }
+        }
+        let generators = ModChunkGenerators::from([(
+            Identifier::parse("test:nowhere").unwrap(),
+            Arc::new(Nowhere) as Arc<dyn ModChunkGenerator>,
+        )]);
+        let terrain = ModTerrain::for_stem(
+            "test:pocket",
+            &stem("test:nowhere"),
+            &generators,
+            &sources(&[]),
+            registry(),
+            biome_ids(),
+            LevelShape::OVERWORLD,
+            0,
+        )
+        .unwrap()
+        .unwrap();
+        let proto = terrain.proto(&mut (), 0, 0);
+        assert!(!terrain.generated(&proto));
+        match proto.downcast_ref::<ModProto>() {
+            Some(ModProto::Failed { error, .. }) => {
+                assert_eq!(error, "test:pocket: unknown biome test:nowhere");
+            }
+            _ => panic!("expected failed ModProto"),
         }
     }
 }

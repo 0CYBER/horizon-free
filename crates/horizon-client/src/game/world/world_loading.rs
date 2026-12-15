@@ -1176,7 +1176,7 @@ fn mod_terrain(
         generators,
         mod_biome_sources(),
         terrain_resources.registry,
-        |biome| biomes.contains(biome).then(|| biomes.id(biome)),
+        biomes.index.clone(),
         shape,
         seed,
     )

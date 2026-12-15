@@ -4,8 +4,11 @@
 //! rule and the carvers run after it as `buildTerrain` runs them after its fill, and the
 //! structures and features as the base `ChunkGenerator` runs them.
 use super::*;
-use crate::worldgen::mod_generators::{ChunkAccess, ModChunkGenerator, VanillaStages};
+use crate::worldgen::mod_generators::{
+    ChunkAccess, ChunkBiomes, ModChunkGenerator, VanillaStages, write_pending,
+};
 use crate::worldgen::terrain::TerrainError;
+use std::borrow::Cow;
 
 /// A mod's terrain and the stages its level runs. `stages.structures` is off when the world's
 /// structures are.
@@ -61,25 +64,47 @@ impl ModTerrain {
         self.declines
     }
 
+    /// `ChunkGenerator.createBiomes`: let the generator fill the chunk's biome cells after the
+    /// level's biome source has filled them. Fails if the generator names an unknown biome.
+    pub(super) fn create_biomes(
+        &self,
+        biomes: &mut BiomeChunk<BiomeId>,
+        data: &GeneratorData,
+    ) -> Result<(), String> {
+        let mut filling = FillingBiomes {
+            biomes,
+            data,
+            level: &self.level,
+            seed: self.seed,
+            error: None,
+        };
+        self.generator.create_biomes(&mut filling);
+        match filling.error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
     /// The fill of `buildTerrain`: the mod's blocks in `chunk`, which is air, within the noise's
     /// `min_y` and `height` as the noise fill writes, and the worldgen heightmaps the noise fill
     /// keeps (`ChunkStatus.NOISE`'s), which the material rule and the carvers read.
     pub(super) fn fill(
         &self,
         chunk: &mut TerrainChunk<'_, GenBlockStates>,
+        block_entities: &mut Vec<([i32; 3], horizon_core::nbt::Compound)>,
         registry: &'static BlockRegistry,
-        seed: i64,
         [min_y, height]: [i32; 2],
         biomes: &BiomeChunk<BiomeId>,
         data: &GeneratorData,
     ) -> Result<(), TerrainError> {
         self.generator.build_terrain(&mut Filling {
             chunk,
+            block_entities,
             biomes,
             data,
             registry,
             level: &self.level,
-            seed,
+            seed: self.seed,
             min_y,
             height,
         });
@@ -87,9 +112,53 @@ impl ModTerrain {
     }
 }
 
+/// The chunk's biome cells as a mod's generator fills them at the biome step.
+struct FillingBiomes<'a> {
+    biomes: &'a mut BiomeChunk<BiomeId>,
+    data: &'a GeneratorData,
+    level: &'a str,
+    seed: i64,
+    error: Option<String>,
+}
+
+impl ChunkBiomes for FillingBiomes<'_> {
+    fn pos(&self) -> ChunkPos {
+        self.biomes.position()
+    }
+    fn level(&self) -> &str {
+        self.level
+    }
+    fn seed(&self) -> i64 {
+        self.seed
+    }
+    fn min_y(&self) -> i32 {
+        self.biomes.min_y()
+    }
+    fn height(&self) -> i32 {
+        self.biomes.height()
+    }
+    fn fill_biomes_from_noise(&mut self, resolver: &mut dyn FnMut([i32; 3]) -> Cow<'static, str>) {
+        if self.error.is_some() {
+            return;
+        }
+        let min = self.biomes.min_y();
+        let max = min + self.biomes.height() - 1;
+        let ids = &self.data.biome_ids;
+        if let Err(error) = self.biomes.fill(min, max, |quart| {
+            let name = resolver(quart);
+            ids.get(name.as_ref())
+                .copied()
+                .ok_or_else(|| format!("unknown biome {name}"))
+        }) {
+            self.error = Some(error.to_string());
+        }
+    }
+}
+
 /// The proto chunk as a mod's generator writes it: its noise range only.
 struct Filling<'a, 'r> {
     chunk: &'a mut TerrainChunk<'r, GenBlockStates>,
+    block_entities: &'a mut Vec<([i32; 3], horizon_core::nbt::Compound)>,
     /// The chunk's biome cells, filled before the terrain.
     biomes: &'a BiomeChunk<BiomeId>,
     data: &'a GeneratorData,
@@ -132,6 +201,15 @@ impl ChunkAccess for Filling<'_, '_> {
             && (self.min_y..self.min_y + self.height).contains(&y)
             && self.chunk.set_block_raw(x, y, z, state).is_ok()
     }
+    fn set_block_entity_nbt(&mut self, nbt: horizon_core::nbt::Compound) {
+        write_pending(
+            self.block_entities,
+            self.chunk.position(),
+            self.min_y,
+            self.height,
+            nbt,
+        );
+    }
     fn biome_at(&self, [x, y, z]: [i32; 3]) -> Option<String> {
         let pos = self.chunk.position();
         let inside = x >> 4 == pos.x
@@ -148,6 +226,38 @@ impl<R: RandomSource + 'static> Pipeline<R>
 where
     R::Positional: Clone + Send + Sync,
 {
+    /// Let a mod generator fill the chunk's biome cells when it owns `pos`.
+    pub(super) fn apply_mod_biomes(
+        &self,
+        pos: ChunkPos,
+        chunk: &mut BiomeChunk<BiomeId>,
+    ) -> Result<(), String> {
+        if let Some(terrain) = &self.mod_terrain
+            && terrain.owns(pos)
+        {
+            terrain.create_biomes(chunk, &self.data)?;
+        }
+        Ok(())
+    }
+    /// Fill `chunk` with the mod generator when it owns `pos`, returning `None` for vanilla noise.
+    pub(super) fn try_fill_mod_terrain(
+        &self,
+        pos: ChunkPos,
+        chunk: &mut TerrainChunk<'_, GenBlockStates>,
+        block_entities: &mut Vec<([i32; 3], horizon_core::nbt::Compound)>,
+        range: [i32; 2],
+        biomes: &BiomeChunk<BiomeId>,
+    ) -> Option<Result<(), TerrainError>> {
+        let terrain = self.mod_terrain.as_ref().filter(|t| t.owns(pos))?;
+        Some(terrain.fill(
+            chunk,
+            block_entities,
+            self.data.registry,
+            range,
+            biomes,
+            &self.data,
+        ))
+    }
     /// Keeps the inputs the level was built from, when it has no mod terrain.
     pub(super) fn with_recipe(self, recipe: Option<Arc<Recipe>>) -> Self {
         if let Some(recipe) = recipe {

@@ -522,10 +522,13 @@ mod tests {
     /// What the engine calls is the mod's own code, under its namespaced id.
     #[test]
     fn a_registered_generator_reaches_the_engine() {
-        use mod_api::{ChunkAccess, ChunkPos};
+        use mod_api::{ChunkAccess, ChunkBiomes, ChunkPos, Compound};
+        use std::borrow::Cow;
         // The engine's chunk: what the worker threads hand the generator.
         use horizon_world::registry::BlockStateId;
-        use horizon_world::worldgen::mod_generators::ChunkAccess as EngineChunk;
+        use horizon_world::worldgen::mod_generators::{
+            ChunkAccess as EngineChunk, ChunkBiomes as EngineChunkBiomes,
+        };
         struct Marker(mod_api::BlockKey);
         impl mod_api::ChunkGenerator for Marker {
             fn build_terrain(&self, chunk: &mut dyn ChunkAccess) {
@@ -536,6 +539,25 @@ mod tests {
                 let invalid =
                     mod_api::BlockState::from(mod_api::BlockStateRecord::new(self.0, u16::MAX));
                 assert!(!chunk.set_block([2, chunk.min_y(), 2], invalid));
+                let mut nbt = Compound::default();
+                nbt.insert(
+                    "id".into(),
+                    horizon_core::nbt::Tag::String("minecraft:chest".into()),
+                );
+                nbt.insert("x".into(), horizon_core::nbt::Tag::Int(1));
+                nbt.insert("y".into(), horizon_core::nbt::Tag::Int(chunk.min_y()));
+                nbt.insert("z".into(), horizon_core::nbt::Tag::Int(2));
+                chunk.set_block_entity_nbt(nbt);
+            }
+            fn create_biomes(&self, chunk: &mut dyn ChunkBiomes) {
+                assert_eq!(chunk.level(), "test:pocket");
+                chunk.fill_biomes_from_noise(&mut |[qx, _, _]| {
+                    if qx & 1 == 0 {
+                        Cow::Borrowed("minecraft:desert")
+                    } else {
+                        Cow::Borrowed("minecraft:plains")
+                    }
+                });
             }
         }
         struct Writes;
@@ -546,13 +568,14 @@ mod tests {
                 r.register_chunk_generator("test:marker", Marker(block));
             }
         }
-        struct Written(
-            Vec<([i32; 3], BlockStateId)>,
-            &'static horizon_world::registry::BlockRegistry,
-        );
+        struct Written {
+            blocks: Vec<([i32; 3], BlockStateId)>,
+            block_entities: Vec<Compound>,
+            registry: &'static horizon_world::registry::BlockRegistry,
+        }
         impl EngineChunk for Written {
             fn registry(&self) -> &'static horizon_world::registry::BlockRegistry {
-                self.1
+                self.registry
             }
             fn pos(&self) -> ChunkPos {
                 ChunkPos::new(0, 0)
@@ -570,14 +593,46 @@ mod tests {
                 384
             }
             fn state(&self, name: &str) -> BlockStateId {
-                horizon_world::worldgen::structure::legacy::block_state(self.1, name, &[])
+                horizon_world::worldgen::structure::legacy::block_state(self.registry, name, &[])
             }
             fn state_with(&self, name: &str, properties: &[(&str, &str)]) -> BlockStateId {
-                horizon_world::worldgen::structure::legacy::block_state(self.1, name, properties)
+                horizon_world::worldgen::structure::legacy::block_state(
+                    self.registry,
+                    name,
+                    properties,
+                )
             }
             fn set_block(&mut self, pos: [i32; 3], state: BlockStateId) -> bool {
-                self.0.push((pos, state));
+                self.blocks.push((pos, state));
                 true
+            }
+            fn set_block_entity_nbt(&mut self, nbt: Compound) {
+                self.block_entities.push(nbt);
+            }
+        }
+        struct WrittenBiomes(Vec<String>);
+        impl EngineChunkBiomes for WrittenBiomes {
+            fn pos(&self) -> ChunkPos {
+                ChunkPos::new(0, 0)
+            }
+            fn level(&self) -> &str {
+                "test:pocket"
+            }
+            fn seed(&self) -> i64 {
+                0
+            }
+            fn min_y(&self) -> i32 {
+                -64
+            }
+            fn height(&self) -> i32 {
+                384
+            }
+            fn fill_biomes_from_noise(
+                &mut self,
+                resolver: &mut dyn FnMut([i32; 3]) -> Cow<'static, str>,
+            ) {
+                self.0.push(resolver([0, 0, 0]).into_owned());
+                self.0.push(resolver([1, 0, 0]).into_owned());
             }
         }
         install_parts(&[ModEntry::new("test", Box::new(Writes))]).unwrap();
@@ -589,14 +644,26 @@ mod tests {
         crate::game::api_values::resolve_block_definitions(registry).unwrap();
         let marker_id = horizon_core::identifier::Identifier::parse("test:marker").unwrap();
         let generator = generators[&marker_id].clone();
-        let writes = std::thread::spawn(move || {
-            let mut chunk = Written(Vec::new(), registry);
+        let (writes, block_entities, biomes) = std::thread::spawn(move || {
+            let mut chunk = Written {
+                blocks: Vec::new(),
+                block_entities: Vec::new(),
+                registry,
+            };
+            let mut biomes = WrittenBiomes(Vec::new());
+            generator.create_biomes(&mut biomes);
             generator.build_terrain(&mut chunk);
-            chunk.0
+            (chunk.blocks, chunk.block_entities, biomes.0)
         })
         .join()
         .unwrap();
         assert_eq!(writes, [([1, -64, 2], BlockStateId(1))]);
+        assert_eq!(block_entities.len(), 1);
+        assert_eq!(
+            block_entities[0].get(&horizon_core::nbt::JavaString::from("id")),
+            Some(&horizon_core::nbt::Tag::String("minecraft:chest".into()))
+        );
+        assert_eq!(biomes, ["minecraft:desert", "minecraft:plains"]);
     }
 
     /// The vanilla levels are in the `minecraft` namespace, so only a mod with
