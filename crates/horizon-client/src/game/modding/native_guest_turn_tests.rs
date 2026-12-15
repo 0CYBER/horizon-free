@@ -2092,3 +2092,53 @@ fn a_guests_goat_horn_reaches_a_host_sculk_sensor() {
         assert_eq!(heard, Some("minecraft:instrument_play"));
     });
 }
+
+/// `/title`'s four packets, sent by a mod: the title and subtitle texts, the timings (a negative
+/// one passed through, so the client keeps that timing), and a clear with and without reset.
+#[test]
+#[ignore = "daily"]
+fn a_mod_sends_a_player_titles_as_the_title_command_does() {
+    use horizon_protocol::packets::play::Clientbound as C;
+    use mod_api::Text;
+    with_guests(|game| {
+        let a = game.players().server_players()[0];
+        let stale = mod_api::__private::game::player_ref(a.entity(), 99);
+        game.as_guest(12, |game| {
+            let before = game.guest_packets.len();
+            assert!(a.subtitle(game, Text::literal("small")).unwrap());
+            assert!(a.title(game, Text::literal("big")).unwrap());
+            assert!(a.title_times(game, 5, -1, 15));
+            assert!(a.clear_title(game, false));
+            assert!(a.clear_title(game, true));
+            let sent = &game.guest_packets[before..];
+            assert_eq!(sent.len(), 5);
+            assert!(matches!(&sent[0], C::SetSubtitleText(_)));
+            assert!(matches!(&sent[1], C::SetTitleText(_)));
+            assert!(matches!(
+                &sent[2],
+                C::SetTitlesAnimation(t) if (t.fade_in, t.stay, t.fade_out) == (5, -1, 15)
+            ));
+            assert!(matches!(&sent[3], C::ClearTitles(c) if !c.value));
+            assert!(matches!(&sent[4], C::ClearTitles(c) if c.value));
+            let texts: Vec<String> = sent[..2]
+                .iter()
+                .map(|p| match p {
+                    // What the player's client reads from the packet.
+                    C::SetSubtitleText(t) | C::SetTitleText(t) => {
+                        horizon_client::scoreboard::comp_text(
+                            &horizon_client::scoreboard::tag_to_json(&t.text),
+                        )
+                        .plain()
+                    }
+                    _ => unreachable!(),
+                })
+                .collect();
+            assert_eq!(texts, ["small", "big"]);
+            assert!(!stale.title(game, Text::literal("nobody")).unwrap());
+            assert!(!stale.title_times(game, 1, 1, 1));
+            assert!(!stale.clear_title(game, true));
+            assert_eq!(game.guest_packets.len(), before + 5);
+        })
+        .unwrap();
+    });
+}

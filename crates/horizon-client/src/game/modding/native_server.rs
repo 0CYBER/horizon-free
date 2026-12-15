@@ -1408,6 +1408,55 @@ impl Game<'_> {
         });
         self.native_send(uuid, packet)
     }
+    /// The big title in the middle of that player's screen, as `/title <player> title` sends
+    /// it; false when they aren't on.
+    pub(super) fn player_title(&mut self, player: PlayerRef, title: Text) -> bool {
+        let Some(uuid) = self.message_player_uuid(player) else {
+            return false;
+        };
+        let packet = C::SetTitleText(play::Text {
+            text: component_nbt(&title.component()),
+        });
+        self.native_send(uuid, packet)
+    }
+    /// The line shown under that player's next title, as `/title <player> subtitle` sends it;
+    /// false when they aren't on.
+    pub(super) fn player_subtitle(&mut self, player: PlayerRef, subtitle: Text) -> bool {
+        let Some(uuid) = self.message_player_uuid(player) else {
+            return false;
+        };
+        let packet = C::SetSubtitleText(play::Text {
+            text: component_nbt(&subtitle.component()),
+        });
+        self.native_send(uuid, packet)
+    }
+    /// That player's title fade-in, stay and fade-out ticks, as `/title <player> times` sends
+    /// them (a negative one keeps that timing on the client); false when they aren't on.
+    pub(super) fn player_title_times(
+        &mut self,
+        player: PlayerRef,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    ) -> bool {
+        let Some(uuid) = self.message_player_uuid(player) else {
+            return false;
+        };
+        let packet = C::SetTitlesAnimation(play::TitlesAnimation {
+            fade_in,
+            stay,
+            fade_out,
+        });
+        self.native_send(uuid, packet)
+    }
+    /// Clears that player's title and subtitle, as `/title <player> clear` does, and with
+    /// `reset` also their timings, as `/title <player> reset`; false when they aren't on.
+    pub(super) fn player_clear_title(&mut self, player: PlayerRef, reset: bool) -> bool {
+        let Some(uuid) = self.message_player_uuid(player) else {
+            return false;
+        };
+        self.native_send(uuid, C::ClearTitles(play::Bool1 { value: reset }))
+    }
     /// Sends `packet` to that player, also when they are the acting player
     /// (their packets then go after the hook); false when they aren't on.
     pub(super) fn native_send(&mut self, uuid: u128, packet: C) -> bool {

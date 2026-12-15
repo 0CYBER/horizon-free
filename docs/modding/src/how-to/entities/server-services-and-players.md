@@ -165,7 +165,11 @@ can still refuse the player.
 ## Messages and visibility
 
 Send a message with `player.tell(host, text)`, `player.action_bar(host, text)` or
-`player.tab_list(host, header, footer)`. Messaging reaches acting and connected
+`player.tab_list(host, header, footer)`. Show a title as `/title` does with
+`player.subtitle(host, text)` (kept for the next title), then `player.title(host, text)`;
+`player.title_times(host, fade_in, stay, fade_out)` sets the ticks (a negative value keeps
+that timing) and `player.clear_title(host, reset)` takes them off, resetting the timings to
+10, 70 and 20 with `reset`. Messaging reaches acting and connected
 players, including displaced online records, and refuses stale or disconnected
 identities.
 

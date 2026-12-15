@@ -1032,6 +1032,41 @@ pub trait PlayersBackendMut {
     /// Refuses text deeper than 512 component nodes before applying any changes.
     fn player_action_bar(&mut self, player: PlayerRef, line: Text) -> Result<bool, TextFormError>;
     /// Side: server.
+    /// The big title in the middle of that player's screen, as `/title <player> title` shows it
+    /// (`ClientboundSetTitleTextPacket`), also inside a player's hook for the acting player;
+    /// false when they aren't on. It shows with the subtitle sent before it and fades by the
+    /// timings `player_title_times` set last.
+    #[access(WorldOnly)]
+    /// Refuses text deeper than 512 component nodes before applying any changes.
+    fn player_title(&mut self, player: PlayerRef, title: Text) -> Result<bool, TextFormError>;
+    /// Side: server.
+    /// The line under that player's title (`ClientboundSetSubtitleTextPacket`): the client keeps
+    /// it and shows it with the next title, as `/title <player> subtitle` does. False when they
+    /// aren't on.
+    #[access(WorldOnly)]
+    /// Refuses text deeper than 512 component nodes before applying any changes.
+    fn player_subtitle(&mut self, player: PlayerRef, subtitle: Text)
+    -> Result<bool, TextFormError>;
+    /// Side: server.
+    /// How that player's titles fade in, stay and fade out, in ticks, as `/title <player> times`
+    /// sets them (`ClientboundSetTitlesAnimationPacket`); a negative value keeps that timing
+    /// (`Gui.setTimes`). It applies to the title on screen now and the next ones. False when
+    /// they aren't on.
+    #[access(WorldOnly)]
+    fn player_title_times(
+        &mut self,
+        player: PlayerRef,
+        fade_in: i32,
+        stay: i32,
+        fade_out: i32,
+    ) -> bool;
+    /// Side: server.
+    /// Takes the title and subtitle off that player's screen (`ClientboundClearTitlesPacket`), as
+    /// `/title <player> clear` does; with `reset`, as `/title <player> reset`, also puts the
+    /// timings back to 10, 70 and 20 ticks. False when they aren't on.
+    #[access(WorldOnly)]
+    fn player_clear_title(&mut self, player: PlayerRef, reset: bool) -> bool;
+    /// Side: server.
     /// The lines over and under that player's list of players (Tab):
     /// `ClientboundTabListPacket`, an empty text for none. False when they
     /// aren't on.
