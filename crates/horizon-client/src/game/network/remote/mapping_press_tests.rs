@@ -253,6 +253,27 @@ fn a_screen_close_grab_on_a_remote_client_blocks_the_first_attack() {
     });
 }
 
+#[test]
+#[ignore = "daily"]
+fn queued_drop_uses_the_last_source_and_highest_physical_slot() {
+    use winit::keyboard::KeyCode;
+    with_pressing_game(|game, packets, _| {
+        game.inventory[6] = Some(ItemStack::new("minecraft:stone", 1));
+        game.key_pressed(KeyCode::Digit7, KeyCode::Digit7).unwrap();
+        assert_eq!(game.click_mapping("key.hotbar.2"), Ok(()));
+        game.key_pressed(KeyCode::Digit3, KeyCode::Digit3).unwrap();
+        game.key_pressed(KeyCode::KeyQ, KeyCode::KeyQ).unwrap();
+        game.remote_handle_input();
+        assert_eq!(game.selected, 6);
+        assert!(game.inventory[6].is_none());
+        assert!(
+            sent(packets)
+                .iter()
+                .any(|id| id == "minecraft:player_action")
+        );
+    });
+}
+
 /// A hotbar click selects its slot on the next tick, through the host as a mod calls it; the names
 /// are refused as the contract lists, and nothing is pressed with no player in a world.
 #[test]
@@ -269,6 +290,12 @@ fn the_host_presses_by_name_and_refuses_the_others() {
         // `MultiPlayerGameMode.tick` tells the server first thing in the next tick.
         game.remote_handle_input();
         assert_eq!(sent(packets), ["minecraft:set_carried_item"]);
+        // A mod's clicks keep their order (the last one wins), where the keyboard's go 0..9.
+        for key in ["key.hotbar.7", "key.hotbar.2"] {
+            assert_eq!(ClientInputClientHost::click_mapping(game, key), Ok(()));
+        }
+        game.remote_handle_input();
+        assert_eq!(game.selected, 1);
         assert_eq!(
             ClientInputClientHost::click_mapping(game, "key.screenshot"),
             Err(MappingError::NotGameplay {

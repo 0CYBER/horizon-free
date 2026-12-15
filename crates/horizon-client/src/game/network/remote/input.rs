@@ -54,6 +54,10 @@ impl Game<'_> {
         if !ready {
             // A screen's opening released the keys (`KeyMapping.releaseAll`).
             self.hotbar_presses.clear();
+            self.physical_hotbar_presses.clear();
+            self.physical_hotbar_stamps
+                .iter_mut()
+                .for_each(std::collections::VecDeque::clear);
             return;
         }
         // The remote client's handleKeybinds path (integrated and dedicated

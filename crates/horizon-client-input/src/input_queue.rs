@@ -134,6 +134,77 @@ impl ClickQueue {
     }
 }
 
+/// The number of hotbar slots (`keyHotbarSlots[0..9]`).
+pub const HOTBAR_SLOTS: usize = 9;
+
+/// Click counts for the nine hotbar number keys (`keyHotbarSlots[0..9]`).
+///
+/// Mirrors vanilla `Minecraft.handleKeybinds`: each tick visits slots `0..9` in ascending order
+/// and calls `consumeClick()` at most once per key, leaving additional clicks for later ticks.
+/// Repeated drains within the same tick (before pick, drop, swap or inventory) do not consume the
+/// same slot a second time until [`end_tick`](Self::end_tick) marks the tick boundary.
+#[derive(Clone, Copy, Debug)]
+pub struct HotbarQueue {
+    slots: [ClickQueue; HOTBAR_SLOTS],
+    next_slot: usize,
+}
+
+impl HotbarQueue {
+    pub const fn new(limits: QueueLimits) -> Self {
+        let per_slot = QueueLimits {
+            per_tick: 1,
+            ..limits
+        };
+        Self {
+            slots: [ClickQueue::new(per_slot); HOTBAR_SLOTS],
+            next_slot: 0,
+        }
+    }
+    /// Queue one click for hotbar slot `slot` (`0..9`); out-of-range slots are ignored.
+    pub fn push(&mut self, slot: usize) {
+        if let Some(queue) = self.slots.get_mut(slot) {
+            queue.press();
+        }
+    }
+    /// Slots clicked this tick in ascending slot order (`0..9`), consuming at most one click per
+    /// key per tick; additional clicks stay queued for subsequent ticks even if `take_tick` is
+    /// called more than once before [`end_tick`](Self::end_tick).
+    pub fn take_tick(&mut self) -> Vec<usize> {
+        let mut selected = Vec::new();
+        // Early drains must never revisit a lower slot in the same tick.
+        for (slot, queue) in self.slots.iter_mut().enumerate().skip(self.next_slot) {
+            if queue.take_tick() > 0 {
+                self.next_slot = slot + 1;
+                selected.push(slot);
+            }
+        }
+        selected
+    }
+    /// End the current tick so queued repeat clicks can act on the next tick.
+    pub fn end_tick(&mut self) {
+        self.next_slot = 0;
+    }
+    /// Drop every queued click across all nine slots (`KeyMapping.releaseAll`).
+    pub fn clear(&mut self) {
+        for queue in &mut self.slots {
+            queue.clear();
+        }
+        self.next_slot = 0;
+    }
+    /// Queued clicks for `slot` (`0` if out of range).
+    pub fn count(&self, slot: usize) -> u32 {
+        self.slots.get(slot).map_or(0, ClickQueue::count)
+    }
+    /// Total queued clicks across all nine slots.
+    pub fn total(&self) -> usize {
+        self.slots.iter().map(|q| q.count() as usize).sum()
+    }
+    /// Whether no hotbar clicks are queued.
+    pub fn is_empty(&self) -> bool {
+        self.slots.iter().all(|q| q.count() == 0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +267,31 @@ mod tests {
 
         clicks.set_count(0);
         assert_eq!(clicks.count(), 0);
+    }
+
+    /// Hotbar number keys process slots 0..9 in ascending order (regardless of press order) and
+    /// consume at most one click per key each tick, leaving extra clicks for later ticks.
+    #[test]
+    fn hotbar_queue_processes_ascending_once_per_key_per_tick() {
+        let mut hotbar = HotbarQueue::new(SMALL);
+        hotbar.push(6);
+        hotbar.push(1);
+        hotbar.push(1);
+        hotbar.push(4);
+        hotbar.push(9); // out of range: ignored
+        assert_eq!(hotbar.total(), 4);
+        assert_eq!(hotbar.take_tick(), [1, 4, 6]);
+        // Repeated drains in the same tick (e.g. before drop/swap/pick) must not consume the
+        // remaining repeat of slot 1 until `end_tick()`.
+        assert_eq!(hotbar.take_tick(), Vec::<usize>::new());
+        assert_eq!(hotbar.count(1), 1);
+        hotbar.push(0);
+        hotbar.push(8);
+        assert_eq!(hotbar.take_tick(), [8]);
+        hotbar.end_tick();
+        assert_eq!(hotbar.take_tick(), [0, 1]);
+        assert!(hotbar.is_empty());
+        hotbar.end_tick();
+        assert_eq!(hotbar.take_tick(), Vec::<usize>::new());
     }
 }

@@ -17,12 +17,19 @@ use horizon_client::{
 /// (`CLICK_QUEUES`).
 pub(super) const ATTACK_CLICKS: ClickQueue = click_queue(Button::Attack);
 pub(super) const USE_CLICKS: ClickQueue = click_queue(Button::Use);
-/// The bounds of `Game::hotbar_presses`: each selection from the queue takes 64 number keys, oldest
-/// first, and 1024 wait at most. A player presses a few a tick.
+/// The bounds of `Game::hotbar_presses` (mod `ClientHost::click_mapping`): each drain takes 64
+/// number keys, FIFO, and 1024 wait at most.
 pub(super) const HOTBAR_PRESSES: QueueLimits = QueueLimits {
     name: "number keys",
     max_len: 1024,
     per_tick: 64,
+};
+/// The bounds of each slot in `Game::physical_hotbar_presses`: each tick consumes at most one
+/// click per key in ascending slot order (`0..9`), and each slot holds 1024 clicks at most.
+pub(super) const PHYSICAL_HOTBAR_PRESSES: QueueLimits = QueueLimits {
+    name: "number keys",
+    max_len: 1024,
+    per_tick: 1,
 };
 use horizon_core::geometry::{Aabb, Vec3};
 
@@ -353,8 +360,21 @@ impl Game<'_> {
         self.select_queued_hotbar();
     }
     /// `handleKeybinds`' number keys (`keyHotbarSlots[i].consumeClick`).
+    ///
+    /// Keep the arrival positions of physical presses among FIFO mod clicks, but
+    /// assign physical slots in ascending order. Only the final selection is observable.
     pub(super) fn select_queued_hotbar(&mut self) {
-        for slot in self.hotbar_presses.take_tick() {
+        let physical = self.physical_hotbar_presses.take_tick();
+        let mods = self.hotbar_presses.take_tick();
+        let physical_at = physical
+            .iter()
+            .filter_map(|&slot| self.physical_hotbar_stamps[slot].pop_front())
+            .max();
+        if let Some(&(stamp, slot)) = mods.last()
+            && Some(stamp) > physical_at
+        {
+            self.selected = slot;
+        } else if let Some(&slot) = physical.last() {
             self.selected = slot;
         }
     }
@@ -362,6 +382,7 @@ impl Game<'_> {
     pub(super) fn release_tick_targets(&mut self) {
         self.tick_hit.set(None);
         self.tick_mob = None;
+        self.physical_hotbar_presses.end_tick();
     }
     /// `Minecraft.startAttack` on an entity: a main-hand item with an
     /// `attack_range` attacks only a hit inside it.
@@ -522,6 +543,10 @@ impl Game<'_> {
             self.attack_clicks.clear();
             self.use_clicks.clear();
             self.hotbar_presses.clear();
+            self.physical_hotbar_presses.clear();
+            self.physical_hotbar_stamps
+                .iter_mut()
+                .for_each(std::collections::VecDeque::clear);
         }
         let d = &self.clicks.destroying;
         self.mining = d.active.then_some(Mining {
