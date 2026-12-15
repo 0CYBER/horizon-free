@@ -64,6 +64,7 @@ impl Fake {
             kind,
             game_versions: Vec::new(),
             loaders: Vec::new(),
+            built_for: None,
             blocked: None,
         });
         let body = format!("{id} {number}").into_bytes();

@@ -129,7 +129,7 @@ impl Launcher {
                 .gap(px(16.))
                 .child(switch)
                 .when(self.mods.can_show_everything(), |d| {
-                    d.child(self.mods_everything_toggle(cx))
+                    d.child(self.mods_compatibility_toggle(cx))
                 })
         });
         let search = div()
@@ -146,6 +146,9 @@ impl Launcher {
                     .min_w(px(220.))
                     .child(self.mods_field(cx)),
             )
+            .when(self.mods.can_filter_build(), |d| {
+                d.child(self.mods_compatibility_toggle(cx))
+            })
             .child(
                 div()
                     .flex()
@@ -514,11 +517,12 @@ impl Launcher {
                                 },
                             )),
                     )
-                    .child(
-                        ui::text(13., FontWeight::NORMAL, 0.6)
-                            .truncate()
-                            .child(p.summary.clone()),
-                    ),
+                    .child(ui::text(13., FontWeight::NORMAL, 0.6).truncate().child(
+                        match &p.built_for {
+                            Some(target) => format!("{target} · {}", p.summary),
+                            None => p.summary.clone(),
+                        },
+                    )),
             )
             .child(right.flex_none())
             .child(action)

@@ -71,7 +71,7 @@ impl Environment {
 }
 
 /// A search's filters. Empty: the browser's defaults (what runs in Horizon).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Filters {
     /// Every one of these categories (`decoration`, `worldgen`...).
     pub categories: Vec<String>,
@@ -84,9 +84,22 @@ pub struct Filters {
     pub environment: Option<Environment>,
     /// None: by relevance with search text, else by downloads.
     pub sort: Option<Sort>,
-    /// Only what works on the selected instance: Horizon's registry leaves out the native mods
-    /// with no version that builds on it.
+    /// Match the selected instance's native build and supported shader APIs.
     pub works_on: bool,
+}
+
+impl Default for Filters {
+    fn default() -> Self {
+        Self {
+            categories: Vec::new(),
+            tags: Vec::new(),
+            loader: None,
+            game_version: None,
+            environment: None,
+            sort: None,
+            works_on: true,
+        }
+    }
 }
 
 impl Filters {

@@ -49,6 +49,7 @@ impl Target {
         query.everything = kind == Kind::ResourcePack;
         query.filters = details::Filters {
             game_version: Some(self.minecraft.clone()),
+            works_on: false,
             loader: match kind {
                 Kind::Mod => self.loader.clone(),
                 _ => None,

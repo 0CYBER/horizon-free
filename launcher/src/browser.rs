@@ -148,6 +148,8 @@ pub struct Project {
     /// The Minecraft versions its files list, and the loaders (`fabric`, `neoforge`, `minecraft`...).
     pub game_versions: Vec<String>,
     pub loaders: Vec<String>,
+    /// The build or API targeted by the registry version offered for installation.
+    pub built_for: Option<String>,
     /// Why no version of it can be installed here, when its source says so (a registry project
     /// whose versions for this game were taken down or made for the earlier mod system).
     pub blocked: Option<String>,
@@ -242,6 +244,8 @@ pub struct Query {
     pub offset: usize,
     pub limit: usize,
     pub filters: details::Filters,
+    /// Resolved once on the search worker, when the instance's native build is known.
+    pub plays: Option<crate::native_fit::Plays>,
 }
 
 impl Query {
@@ -253,6 +257,17 @@ impl Query {
             offset: 0,
             limit: 20,
             filters: details::Filters::default(),
+            plays: None,
+        }
+    }
+
+    pub fn for_instance(&mut self, source: SourceId, instance: &crate::instances::Instance) {
+        if source == SourceId::Horizon
+            && self.kind == Kind::Mod
+            && self.filters.works_on
+            && !self.everything
+        {
+            self.plays = crate::native_fit::plays(instance);
         }
     }
 }
