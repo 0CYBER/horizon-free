@@ -104,10 +104,10 @@ fn exit_target(exit: [i32; 3], exact: bool, find: impl FnOnce([i32; 3]) -> [i32;
 /// `findOrCreateValidTeleportPos`'s `findTallestBlock(level, pos, 16, true)`.
 const TALLEST_REACH: i32 = 16;
 /// `findExitPosition`'s `findTallestBlock(level, exitPortal.above(2), 5, false)`.
-const FIND_EXIT_REACH: i32 = 5;
+pub(super) const FIND_EXIT_REACH: i32 = 5;
 
 /// The chunks holding a block within `reach` of `around` in x and z.
-fn chunks_around(around: [i32; 3], reach: i32) -> impl Iterator<Item = (i32, i32)> {
+pub(super) fn chunks_around(around: [i32; 3], reach: i32) -> impl Iterator<Item = (i32, i32)> {
     let span = move |v: i32| ((v - reach) >> 4)..=((v + reach) >> 4);
     span(around[2]).flat_map(move |cz| span(around[0]).map(move |cx| (cx, cz)))
 }
@@ -1173,8 +1173,19 @@ impl Game<'_> {
     /// (`Level.getMaxY()` down to `Level.getMinY()`), which outside the End is
     /// not 255 to 1.
     fn tallest_block(&self, around: [i32; 3], dist: i32, allow_bedrock: bool) -> [i32; 3] {
-        let min_y = self.world.shape.min_y;
-        let max_y = min_y + self.world.shape.height - 1;
+        self.tallest_block_in(&self.world, around, dist, allow_bedrock)
+    }
+
+    /// [`Self::tallest_block`] on any open level's world (in place or parked).
+    pub(super) fn tallest_block_in(
+        &self,
+        world: &horizon_client::world::World,
+        around: [i32; 3],
+        dist: i32,
+        allow_bedrock: bool,
+    ) -> [i32; 3] {
+        let min_y = world.shape.min_y;
+        let max_y = min_y + world.shape.height - 1;
         let mut tallest: Option<[i32; 3]> = None;
         for xd in -dist..=dist {
             for zd in -dist..=dist {
@@ -1185,7 +1196,7 @@ impl Game<'_> {
                 let mut y = max_y;
                 while y > floor {
                     let p = [around[0] + xd, y, around[2] + zd];
-                    let f = self.res.facts().get(self.world.block(p[0], p[1], p[2]));
+                    let f = self.res.facts().get(world.block(p[0], p[1], p[2]));
                     if f.full_collision && (allow_bedrock || &*f.name != "minecraft:bedrock") {
                         tallest = Some(p);
                         break;

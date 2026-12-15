@@ -28,6 +28,28 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_has_water_ticket(&self, level: LevelRef, pos: [i32; 3]) -> bool;
     /// Side: server.
+    /// Where a non-player entity of box `size` (`[width, height]`), centred in the portal
+    /// block at `portal_pos`, arrives. Reads loaded state only (in place or parked) without
+    /// opening levels, loading chunks, firing hooks, placing tickets, playing sounds, or
+    /// rebuilding the End platform.
+    ///
+    /// - Nether portal: scaled and border-clamped approximate exit, closest portal within
+    ///   16 blocks into the Nether or 128 out, vanilla's placement and yaw turn (`0` or `90`).
+    /// - End portal: the End's fixed spawn (`Set(90)` yaw, `Turn(0)` pitch), or out of the
+    ///   End the world's shared spawn (`Turn(spawn_yaw)`, `Turn(spawn_pitch)`).
+    /// - End gateway: its stored exit (`Turn(0)`, `Turn(0)`).
+    ///
+    /// Returns [`PortalError::ChunksNotLoaded`] if the destination level is not open or any
+    /// chunk read by the entry rectangle, search radius, exit rectangle, or collision-free
+    /// placement is unloaded.
+    #[access(WorldOnly)]
+    fn level_portal_destination(
+        &self,
+        level: LevelRef,
+        portal_pos: [i32; 3],
+        size: [f64; 2],
+    ) -> Result<PortalExit, PortalError>;
+    /// Side: server.
     /// `ServerLevel.findClosestBiome3d`: search this level's generator for an id or `#tag`.
     /// The result follows vanilla's sampled spiral and vertical order; it is not a search
     /// through edited biome cells. Does not load resident chunks or switch parked levels.
@@ -2197,6 +2219,18 @@ pub trait LevelsBackendMut {
     /// End is not in place.
     #[access(WorldOnly)]
     fn level_dragon_fight_reset_spike_crystals(&mut self, level: LevelRef) -> bool;
+    /// Side: server.
+    /// Like [`LevelRef::portal_destination`], and when a nether portal has no existing exit
+    /// within reach, builds one with vanilla's `PortalForcer.createPortal` and fires
+    /// `portal_create` (which cannot veto). Refused with [`PortalError::InTransaction`]
+    /// inside an open world transaction.
+    #[access(WorldOnly)]
+    fn level_find_or_create_portal_exit(
+        &mut self,
+        level: LevelRef,
+        portal_pos: [i32; 3],
+        size: [f64; 2],
+    ) -> Result<PortalExit, PortalError>;
 }
 /// The handles' client writes of the `levels` area, implemented by the game and reached through [`ClientBackendMut`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

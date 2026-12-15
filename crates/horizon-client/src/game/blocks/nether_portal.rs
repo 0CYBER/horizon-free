@@ -33,6 +33,9 @@ use {
 #[path = "nether_portal/respawn_attributes.rs"]
 mod respawn_attributes;
 
+#[path = "nether_portal/portal_destination.rs"]
+mod portal_destination;
+
 #[cfg(test)]
 #[path = "tests/portal_spawn_tests.rs"]
 mod portal_spawn_tests;
@@ -260,19 +263,34 @@ fn touches_end_portal_box(from: Vec3, to: Vec3, start: Aabb, pos: BlockPos) -> b
     );
     start.collided_along_vector(to.subtract(from), &[shape])
 }
+/// How an End portal changes an entity's yaw and pitch: into the End from
+/// elsewhere it faces west (`Set(90)`) and keeps its pitch (`Turn(0)`); out of
+/// the End both turn by the world spawn's angles.
+pub(super) fn end_portal_angles(entry: bool, spawn: [f32; 2]) -> mod_api::PortalRotation {
+    use mod_api::{PortalAngle, PortalRotation};
+    if entry {
+        // Direction.WEST.toYRot().
+        PortalRotation::new(PortalAngle::Set(90.0), PortalAngle::Turn(0.0))
+    } else {
+        PortalRotation::new(PortalAngle::Turn(spawn[0]), PortalAngle::Turn(spawn[1]))
+    }
+}
 /// `PositionMoveRotation.calculateAbsolute` for an End portal's transition
 /// of an entity facing `[yaw, pitch]`: into the End from elsewhere it faces
 /// west and keeps its pitch (`Relative.X_ROT`); out of it (the departure
 /// branch, even back into the End) both turn by the world spawn's angles
 /// (`Relative.ROTATION`). The pitch stays within ±90.
 fn end_portal_rotation(entry: bool, [yaw, pitch]: [f32; 2], spawn: [f32; 2]) -> [f32; 2] {
-    let (yaw, pitch) = if entry {
-        // Direction.WEST.toYRot().
-        (90.0, pitch)
-    } else {
-        (yaw + spawn[0], pitch + spawn[1])
+    let apply = |current: f32, angle: mod_api::PortalAngle| match angle {
+        mod_api::PortalAngle::Turn(d) => current + d,
+        mod_api::PortalAngle::Set(v) => v,
+        _ => current,
     };
-    [yaw, pitch.clamp(-90.0, 90.0)]
+    let rot = end_portal_angles(entry, spawn);
+    [
+        apply(yaw, rot.yaw),
+        apply(pitch, rot.pitch).clamp(-90.0, 90.0),
+    ]
 }
 /// Apply a resolved destination to the entity tree without resetting its cooldown.
 pub(super) fn set_arrival_pose(
@@ -451,7 +469,38 @@ pub(super) enum Exit {
     Missing,
 }
 
+/// One open level's world and border (the level in place or a parked one),
+/// for portal planning, search and arrival calculations shared between
+/// dimension travel and `LevelRef::portal_destination`.
+pub(super) struct PortalSide<'a> {
+    pub(super) dim: Dim,
+    pub(super) world: &'a horizon_client::world::World,
+    pub(super) border: BorderBounds,
+}
+
+fn portal_rect_fits_i32(pos: BlockPos) -> bool {
+    pos.x.checked_add(21).is_some()
+        && pos.x.checked_sub(21).is_some()
+        && pos.y.checked_add(21).is_some()
+        && pos.y.checked_sub(21).is_some()
+        && pos.z.checked_add(21).is_some()
+        && pos.z.checked_sub(21).is_some()
+}
+
 impl Game<'_> {
+    /// Open level `dim` (in place or parked), without opening or reading from save.
+    pub(super) fn portal_side(&self, dim: Dim) -> Option<PortalSide<'_>> {
+        let world = if dim == self.dim {
+            &self.world
+        } else {
+            self.levels.parked_world(dim)?
+        };
+        Some(PortalSide {
+            dim,
+            world,
+            border: self.border_bounds_of(dim),
+        })
+    }
     /// The world border's extent.
     pub(super) fn border_bounds(&self) -> BorderBounds {
         self.border_bounds_of(self.dim)
@@ -491,23 +540,53 @@ impl Game<'_> {
         height: f32,
         reset_forward: bool,
     ) -> Plan {
-        let target = if self.dim == Dim::Nether {
+        let side = self.portal_side(self.dim).expect("active level is open");
+        self.portal_plan_in(&side, entry, at, width, height, reset_forward, false)
+            .expect("travel portal_plan ignores unloaded chunks")
+    }
+    /// [`Self::portal_plan`] reading `side` (in place or parked). When `loaded_only`
+    /// is true, any unloaded chunk probed by the entry rectangle (or coordinates
+    /// at the ends of `i32`) returns [`mod_api::PortalError::ChunksNotLoaded`].
+    pub(super) fn portal_plan_in(
+        &self,
+        side: &PortalSide<'_>,
+        entry: BlockPos,
+        at: Vec3,
+        width: f32,
+        height: f32,
+        reset_forward: bool,
+        loaded_only: bool,
+    ) -> std::result::Result<Plan, mod_api::PortalError> {
+        let target = if side.dim == Dim::Nether {
             Dim::Overworld
         } else {
             Dim::Nether
         };
-        let state = self.world.block(entry.x, entry.y, entry.z);
+        let state = side.world.block(entry.x, entry.y, entry.z);
         let b = self.res.behaviours();
         let (entry_x_axis, offset) = match b.portal_axis(state) {
             Some(x_axis) => {
+                if loaded_only && !portal_rect_fits_i32(entry) {
+                    return Err(mod_api::PortalError::ChunksNotLoaded);
+                }
+                let mut missing_chunk = false;
                 let area = largest_rectangle_around(
                     entry,
                     if x_axis { Axis::X } else { Axis::Z },
                     21,
                     Axis::Y,
                     21,
-                    |p| self.world.block(p.x, p.y, p.z) == state,
+                    |p| {
+                        if loaded_only && !side.world.chunks.contains_key(&(p.x >> 4, p.z >> 4)) {
+                            missing_chunk = true;
+                            return false;
+                        }
+                        side.world.block(p.x, p.y, p.z) == state
+                    },
                 );
+                if missing_chunk {
+                    return Err(mod_api::PortalError::ChunksNotLoaded);
+                }
                 let mut offset = relative_position(area, x_axis, at, width, height);
                 if reset_forward {
                     offset.z = 0.0;
@@ -518,10 +597,10 @@ impl Game<'_> {
         };
         // DimensionType.getTeleportationScale: the coordinate scales of the two levels.
         let scale = horizon_world::dimension_type::DimensionFacts::teleportation_scale(
-            self.dimension_type(),
+            self.dimension_type_of(side.dim),
             self.dimension_type_of(target),
         );
-        Plan {
+        Ok(Plan {
             dim: target,
             // getPortalDestination clamps to the border of the level it leads to.
             approximate: self
@@ -533,7 +612,7 @@ impl Game<'_> {
             height,
             end: false,
             end_entry: false,
-        }
+        })
     }
     /// Whether entity `id` may take `plan`'s portal: the rule on entering its
     /// dimension, then the mods (`entity_travel_to_dimension`).
@@ -599,26 +678,49 @@ impl Game<'_> {
     /// they are, the others as saved (each read once until it is saved again);
     /// chunks never generated have none.
     fn portal_blocks(&self, center: BlockPos, radius: i32) -> Vec<BlockPos> {
+        let side = self.portal_side(self.dim).expect("active level is open");
+        self.portal_blocks_in(&side, center, radius, true)
+            .unwrap_or_default()
+    }
+    /// [`Self::portal_blocks`] over `side` (in place or parked). When
+    /// `include_saved` is false, any unloaded chunk in the search square (or
+    /// coordinates at the ends of `i32`) returns [`mod_api::PortalError::ChunksNotLoaded`].
+    pub(super) fn portal_blocks_in(
+        &self,
+        side: &PortalSide<'_>,
+        center: BlockPos,
+        radius: i32,
+        include_saved: bool,
+    ) -> std::result::Result<Vec<BlockPos>, mod_api::PortalError> {
         let b = self.res.behaviours();
         let is_portal = |state| b.portal_axis(state).is_some();
         let chunk_radius = radius.div_euclid(16) + 1;
         let (cx, cz) = (center.x >> 4, center.z >> 4);
+        let (Some(x0), Some(x1), Some(z0), Some(z1)) = (
+            cx.checked_sub(chunk_radius),
+            cx.checked_add(chunk_radius),
+            cz.checked_sub(chunk_radius),
+            cz.checked_add(chunk_radius),
+        ) else {
+            return Err(mod_api::PortalError::ChunksNotLoaded);
+        };
         let mut out = Vec::new();
-        for z in cz - chunk_radius..=cz + chunk_radius {
-            for x in cx - chunk_radius..=cx + chunk_radius {
-                match self.world.chunks.get(&(x, z)) {
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                match side.world.chunks.get(&(x, z)) {
                     Some(c) => out.extend(c.blocks_where(is_portal)),
-                    None => out.extend_from_slice(&self.save.saved_portal_blocks(
+                    None if include_saved => out.extend_from_slice(&self.save.saved_portal_blocks(
                         x,
                         z,
                         self.pack.assets.registry,
                         world_biomes!(self),
                         is_portal,
                     )),
+                    None => return Err(mod_api::PortalError::ChunksNotLoaded),
                 }
             }
         }
-        out
+        Ok(out)
     }
     /// `PortalForcer.findClosestPortalPosition` and the rectangle around it,
     /// for `plan` in the loaded dimension; builds nothing. A `Game` method
@@ -638,45 +740,102 @@ impl Game<'_> {
     /// `find_exit_portal` with what the search found, including a portal
     /// whose rectangle reaches a chunk the level has not loaded.
     pub(in crate::game) fn search_exit_portal(&mut self, plan: &Plan) -> ExitSearch {
+        let side = self.portal_side(self.dim).expect("active level is open");
+        self.search_exit_portal_in(&side, plan, true)
+            .unwrap_or(ExitSearch::NoPortal)
+    }
+    /// [`Self::search_exit_portal`] over `side` (in place or parked). When
+    /// `include_saved` is false, reads loaded chunks only and returns
+    /// [`mod_api::PortalError::ChunksNotLoaded`] if any chunk in the search
+    /// radius or around the found portal's rectangle is unloaded.
+    pub(super) fn search_exit_portal_in(
+        &self,
+        side: &PortalSide<'_>,
+        plan: &Plan,
+        include_saved: bool,
+    ) -> std::result::Result<ExitSearch, mod_api::PortalError> {
         let to_nether = plan.dim == Dim::Nether;
         let radius = if to_nether { 16 } else { 128 };
-        let border = self.border_bounds();
-        let portals = self.portal_blocks(plan.approximate, radius);
+        let portals = self.portal_blocks_in(side, plan.approximate, radius, include_saved)?;
         let (min_section, max_section) = if to_nether { (0, 15) } else { (-4, 19) };
         let Some(found) = closest_portal(
             &portals,
             plan.approximate,
             to_nether,
-            &border,
+            &side.border,
             min_section,
             max_section,
         ) else {
-            return ExitSearch::NoPortal;
+            return Ok(ExitSearch::NoPortal);
         };
-        // `PoiManager.ensureLoadedAndValid` loads every chunk the search reads,
-        // so `getBlockState(pos)` is the portal's block. Here the search also
-        // reads saved chunks; until every chunk the rectangle can touch is in
-        // the level the world answers air for the others, and the rectangle
-        // would be clipped to the loaded part (`getLargestRectangleAround`).
-        // Wait for all of them instead.
-        let chunks = exit_rectangle_chunks(&portals, found);
-        if chunks
-            .iter()
-            .any(|&(x, z)| !self.world.chunks.contains_key(&(x, z)))
-        {
-            return ExitSearch::Unloaded(found, chunks);
+        if include_saved {
+            // `PoiManager.ensureLoadedAndValid` loads every chunk the search reads,
+            // so `getBlockState(pos)` is the portal's block. Here the search also
+            // reads saved chunks; until every chunk the rectangle can touch is in
+            // the level the world answers air for the others, and the rectangle
+            // would be clipped to the loaded part (`getLargestRectangleAround`).
+            // Wait for all of them instead.
+            let chunks = exit_rectangle_chunks(&portals, found);
+            if chunks
+                .iter()
+                .any(|&(x, z)| !side.world.chunks.contains_key(&(x, z)))
+            {
+                return Ok(ExitSearch::Unloaded(found, chunks));
+            }
+        } else if !portal_rect_fits_i32(found) {
+            return Err(mod_api::PortalError::ChunksNotLoaded);
         }
-        let state = self.world.block(found.x, found.y, found.z);
+        let state = side.world.block(found.x, found.y, found.z);
         let x_axis = self.res.behaviours().portal_axis(state).unwrap_or(true);
+        let mut missing_chunk = false;
         let rectangle = largest_rectangle_around(
             found,
             if x_axis { Axis::X } else { Axis::Z },
             21,
             Axis::Y,
             21,
-            |p| self.world.block(p.x, p.y, p.z) == state,
+            |p| {
+                if !include_saved && !side.world.chunks.contains_key(&(p.x >> 4, p.z >> 4)) {
+                    missing_chunk = true;
+                    return false;
+                }
+                side.world.block(p.x, p.y, p.z) == state
+            },
         );
-        ExitSearch::Found(found, rectangle)
+        if missing_chunk {
+            return Err(mod_api::PortalError::ChunksNotLoaded);
+        }
+        Ok(ExitSearch::Found(found, rectangle))
+    }
+    /// Build a nether exit portal in `plan.dim` (which must already be open,
+    /// in place or parked) via `PortalForcer.createPortal`, and fire
+    /// `portal_create`. Places no portal ticket.
+    pub(super) fn create_exit_portal(&mut self, plan: &Plan) -> Option<FoundRectangle> {
+        let target = plan.dim;
+        let to_nether = target == Dim::Nether;
+        let logical = if to_nether { 128 } else { 384 };
+        let border = self.border_bounds_of(target);
+        let (approximate, x_axis) = (plan.approximate, plan.entry_x_axis);
+        let switched = target != self.dim;
+        let previous = self.dim;
+        if switched {
+            self.levels.parked_world(target)?;
+            self.enter_level(target).ok()?;
+        }
+        let created = self.with_level(|b, level, ticks| {
+            if level.debug && !level.client_side {
+                return None;
+            }
+            b.create_portal(level, ticks, approximate, x_axis, &border, logical)
+        });
+        let _ = self.process_level_events();
+        if switched {
+            let _ = self.enter_level(previous);
+        }
+        let exit = created?;
+        let corner = exit.min_corner;
+        self.native_portal_create(target.id(), [corner.x, corner.y, corner.z]);
+        Some(exit)
     }
     /// The exit portal of `plan` in the loaded dimension: the closest one
     /// within reach, else one built by `PortalForcer.createPortal`. A `Game`
@@ -693,8 +852,6 @@ impl Game<'_> {
     /// `nether_exit_portal` with the answer: found, still loading, or
     /// impossible to build.
     pub(super) fn resolve_exit_portal(&mut self, plan: &Plan) -> Exit {
-        let to_nether = plan.dim == Dim::Nether;
-        let border = self.border_bounds();
         match self.search_exit_portal(plan) {
             ExitSearch::Found(found, rectangle) => {
                 // NetherPortalBlock.getExitPortal: the tickets go on the
@@ -723,22 +880,9 @@ impl Game<'_> {
             }
             ExitSearch::NoPortal => {}
         }
-        let logical = if to_nether { 128 } else { 384 };
-        let (approximate, x_axis) = (plan.approximate, plan.entry_x_axis);
-        let created = self.with_level(|b, level, ticks| {
-            b.create_portal(level, ticks, approximate, x_axis, &border, logical)
-        });
-        let _ = self.process_level_events();
-        let Some(exit) = created else {
+        let Some(exit) = self.create_exit_portal(plan) else {
             return Exit::Missing;
         };
-        let dim = if to_nether {
-            "minecraft:the_nether"
-        } else {
-            "minecraft:overworld"
-        };
-        let corner = exit.min_corner;
-        self.native_portal_create(dim, [corner.x, corner.y, corner.z]);
         // A portal built for the entity: the ticket goes on the chunk it
         // arrives in (`TeleportTransition.PLACE_PORTAL_TICKET`).
         let (at, _) = self.arrival(plan, exit);
@@ -763,10 +907,27 @@ impl Game<'_> {
     /// `NetherPortalBlock.createDimensionTransition`: the arrival position
     /// and the yaw turned by.
     pub(super) fn arrival(&self, plan: &Plan, exit: FoundRectangle) -> (Vec3, f32) {
+        let side = self.portal_side(self.dim).expect("active level is open");
+        let (at, rotation, _) = self
+            .arrival_in(&side, plan, exit, false)
+            .expect("travel arrival ignores unloaded chunks");
+        (at, rotation)
+    }
+    /// [`Self::arrival`] over `side` (in place or parked), returning the arrival
+    /// position, yaw turn, and exit portal axis. When `loaded_only` is true, any
+    /// unloaded chunk probed by `collision_free_position` returns
+    /// [`mod_api::PortalError::ChunksNotLoaded`].
+    pub(super) fn arrival_in(
+        &self,
+        side: &PortalSide<'_>,
+        plan: &Plan,
+        exit: FoundRectangle,
+        loaded_only: bool,
+    ) -> std::result::Result<(Vec3, f32, bool), mod_api::PortalError> {
         let b = self.res.behaviours();
         let corner = exit.min_corner;
         let exit_x_axis = b
-            .portal_axis(self.world.block(corner.x, corner.y, corner.z))
+            .portal_axis(side.world.block(corner.x, corner.y, corner.z))
             .unwrap_or(true);
         let (bottom, rotation) = exit_position(
             exit,
@@ -776,12 +937,19 @@ impl Game<'_> {
             plan.width,
             plan.height,
         );
-        let border = self.border_bounds();
-        let at = collision_free_position(bottom, plan.width, plan.height, &border, |p| {
-            b.collision_shape(self.world.block(p.x, p.y, p.z))
+        let mut missing_chunk = false;
+        let at = collision_free_position(bottom, plan.width, plan.height, &side.border, |p| {
+            if loaded_only && !side.world.chunks.contains_key(&(p.x >> 4, p.z >> 4)) {
+                missing_chunk = true;
+                return None;
+            }
+            b.collision_shape(side.world.block(p.x, p.y, p.z))
                 .map(|s| s.moved(Vec3::new(f64::from(p.x), f64::from(p.y), f64::from(p.z))))
         });
-        (at, rotation)
+        if missing_chunk {
+            return Err(mod_api::PortalError::ChunksNotLoaded);
+        }
+        Ok((at, rotation, exit_x_axis))
     }
 
     // ---- the player ----

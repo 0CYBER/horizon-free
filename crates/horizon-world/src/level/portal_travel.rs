@@ -597,6 +597,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
                 );
             }
         }
+        // A rejected write and an already matching block both return false. Check
+        // the resulting frame and interior before reporting a usable exit.
+        for width in -1..3 {
+            for height in -1..4 {
+                let frame = width == -1 || width == 2 || height == -1 || height == 3;
+                let at = step(spot, direction, width).offset(0, height, 0);
+                if self.state(at) != if frame { obsidian } else { portal } {
+                    return None;
+                }
+            }
+        }
         Some(FoundRectangle {
             min_corner: spot,
             axis1_size: 2,

@@ -49,6 +49,7 @@ pub(crate) mod package_details;
 pub(crate) mod passage;
 pub(crate) mod phase;
 pub(crate) mod place_feature_refusal;
+pub(crate) mod portal_destination;
 pub(crate) mod preset_spawn;
 pub(crate) mod read_error;
 pub(crate) mod reload;

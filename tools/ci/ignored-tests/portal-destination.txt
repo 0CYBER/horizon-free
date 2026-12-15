@@ -1,0 +1,4 @@
+# Portal destination and exit queries (horizon-rust/horizon#22729).
+horizon-client game::nether_portal::portal_destination::tests::refusals_and_find_or_create_portal_exit lib daily resources
+horizon-client game::nether_portal::portal_destination::tests::nether_portal_across_chunk_edge_and_arrival lib daily resources
+horizon-client game::nether_portal::portal_destination::tests::end_portal_and_end_gateway_destinations lib daily resources
