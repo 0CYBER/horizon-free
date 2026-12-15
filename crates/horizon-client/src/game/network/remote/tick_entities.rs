@@ -33,7 +33,14 @@ impl Game<'_> {
             return Vec3::ZERO;
         }
         let bounds = p.bounds();
-        let teams = self.mob_teams();
+        let order = |id: u32| r.ticked_before_player.contains(&id) == before_player;
+        // `mob_teams` rebuilds its sets over every team member; when no mob
+        // ticks in this pass none of them needs the sets.
+        let teams = if self.mobs.iter().any(|m| order(m.id)) {
+            self.mob_teams()
+        } else {
+            Default::default()
+        };
         // `Entity.getTeam` is `Scoreboard.getPlayersTeam(getScoreboardName())`:
         // a player's score holder is its profile name, every other entity's
         // its UUID text. `mob_teams` keys by UUID and names the local player
@@ -41,7 +48,6 @@ impl Game<'_> {
         let board = &self.score.board;
         let player_team = board.players_team(&r.profile_name);
         let mut push = Vec3::ZERO;
-        let order = |id: u32| r.ticked_before_player.contains(&id) == before_player;
         for m in self.mobs.iter().filter(|m| order(m.id)) {
             // Bats never push, nor passengers of one vehicle, nor a spectator; the
             // box test comes before the lookups that far mobs never need (#14053).

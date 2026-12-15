@@ -773,9 +773,13 @@ pub const MAX_OBJECTIVES: usize = 1024;
 /// The most charged bytes of objectives plus teams (names, criteria, display
 /// components and team members; see [`Scoreboard::state_bytes`]). Names alone
 /// may be 32767 bytes each on the wire, so a count cap by itself would still
-/// let a server retain tens of megabytes here; 4 MiB is orders of magnitude
-/// over a normal board's few kilobytes.
-pub const MAX_SCOREBOARD_BYTES: usize = 4 * 1024 * 1024;
+/// let a server retain tens of megabytes here. Charged bytes run well above
+/// what the server sent (each component node costs 16, every member also
+/// charges its bucket storage), and a large network's lobby (minemen.club,
+/// with hundreds of styled per-player teams and big member lists) went past
+/// 4 MiB seconds after joining. 64 MiB keeps the bound while leaving room
+/// for such boards.
+pub const MAX_SCOREBOARD_BYTES: usize = 64 * 1024 * 1024;
 
 /// Charged size of a text component: string bytes plus a fixed overhead per
 /// node, so a deeply nested component cannot hide its size.
@@ -886,20 +890,14 @@ impl Scoreboard {
                     .iter()
                     .fold(0usize, |sum, t| sum.saturating_add(team_charge(t))),
             )
-            // Memberships naming no kept team (only a local caller can still
-            // make one; `add_to_team` refuses) stay charged too.
-            .saturating_add({
-                let names: std::collections::HashSet<&str> =
-                    self.teams.iter().map(|t| t.name.as_str()).collect();
-                self.team_of
-                    .iter()
-                    .filter(|(_, team)| !names.contains(team.as_str()))
-                    .fold(0usize, |sum, (player, team)| {
-                        sum.saturating_add(
-                            player.len().saturating_add(team.len()).saturating_add(32),
-                        )
-                    })
-            })
+            // Every membership also retains its `team_of` entry (a second
+            // player copy and a team-name copy), charged whether or not the
+            // team is still kept; a missing team is how a local caller can
+            // leave one (`add_to_team` refuses), and it stays charged either
+            // way. No per-membership team search: the charge needs none.
+            .saturating_add(self.team_of.iter().fold(0usize, |sum, (player, team)| {
+                sum.saturating_add(player.len().saturating_add(team.len()).saturating_add(32))
+            }))
     }
     pub fn objective(&self, name: &str) -> Option<&Objective> {
         self.objectives.iter().find(|o| o.name == name)
@@ -1586,6 +1584,17 @@ mod tests {
         assert!(team.players.is_empty());
         assert!(team.players.retained_bytes() > 0);
         assert!(sb.state_bytes() >= team.players.retained_bytes());
+    }
+
+    #[test]
+    fn team_of_copies_are_charged_for_every_membership() {
+        let mut sb = Scoreboard::default();
+        sb.add_team("a-very-long-team-name");
+        let before = sb.state_bytes();
+        assert!(sb.add_to_team("p", "a-very-long-team-name"));
+        // `team.players` charges the player copy (1 + 16); the `team_of`
+        // entry retains a second player copy and the team-name copy too.
+        assert!(sb.state_bytes() - before > 1 + 16 + "a-very-long-team-name".len());
     }
 
     fn board() -> Scoreboard {
