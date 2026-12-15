@@ -358,11 +358,20 @@ impl Game<'_> {
     /// `LivingEntity.isUsingItem`, by what letting go does.
     fn pad_guide_active(&self) -> Option<Active> {
         let (slot, _) = self.using?;
-        Some(match self.stack_in(slot).map(|s| &*s.item) {
-            Some("minecraft:bow") => Active::Shoot,
-            Some("minecraft:trident") => Active::Throw,
-            _ => Active::Stop,
-        })
+        let held = self.stack_in(slot);
+        Some(
+            if held.is_some_and(|s| {
+                self.items()
+                    .get(&s.item)
+                    .is_some_and(|i| i.is("minecraft:bow"))
+            }) {
+                Active::Shoot
+            } else if held.is_some_and(|s| &*s.item == "minecraft:trident") {
+                Active::Throw
+            } else {
+                Active::Stop
+            },
+        )
     }
 
     /// `Minecraft.hitResult` with what the buttons do to it, the block hit the held items may act
@@ -614,6 +623,11 @@ impl Game<'_> {
             }
         }
         // Tools and materials pass; what's left has an `Item.use` of its own.
+        // A content mod's bow shoots like one (`BowItem.use`).
+        if info.is("minecraft:bow") {
+            self.pad_guide_has_ammo(&stack.item)?;
+            return Some(Verb::Shoot);
+        }
         Some(match id.as_str() {
             "firework_rocket" if gliding => Verb::Boost,
             "carrot_on_a_stick" | "warped_fungus_on_a_stick" => {
@@ -628,15 +642,11 @@ impl Game<'_> {
                 }
                 Verb::Boost
             }
-            "bow" => {
-                self.pad_guide_has_ammo(&id)?;
-                Verb::Shoot
-            }
             "crossbow" => {
                 if stack.data().is_some_and(|d| !d.charged.is_empty()) {
                     Verb::Shoot
                 } else {
-                    self.pad_guide_has_ammo(&id)?;
+                    self.pad_guide_has_ammo("minecraft:crossbow")?;
                     Verb::Load
                 }
             }
@@ -707,8 +717,7 @@ impl Game<'_> {
 
     /// `Player.getProjectile`, or a creative player's arrow.
     fn pad_guide_has_ammo(&self, weapon: &str) -> Option<()> {
-        let weapon = format!("minecraft:{weapon}");
-        (self.creative || self.projectile_slot(&weapon).is_some()).then_some(())
+        (self.creative || self.projectile_slot(weapon).is_some()).then_some(())
     }
 }
 

@@ -1061,7 +1061,11 @@ impl Game<'_> {
     fn trigger_feels(&self) -> (TriggerFeel, TriggerFeel) {
         let using = match self.using {
             Some((slot, ticks)) => match self.stack_in(slot) {
-                Some(s) if &*s.item == "minecraft:bow" => {
+                Some(s) if self
+                    .items()
+                    .get(&s.item)
+                    .is_some_and(|i| i.is("minecraft:bow")) =>
+                {
                     TriggerFeel::Draw(gamepad::bow_power(ticks))
                 }
                 // TridentItem.THROW_THRESHOLD_TIME.

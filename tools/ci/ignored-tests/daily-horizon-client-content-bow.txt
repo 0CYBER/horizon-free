@@ -1,0 +1,2 @@
+# A content mod's bow (templated on minecraft:bow) draws and shoots with its own used statistic, using prepared vanilla resources.
+horizon-client game::item_use::interact_vibration_tests::a_content_mods_bow_draws_and_shoots lib daily resources

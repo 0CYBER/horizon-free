@@ -192,8 +192,16 @@ impl Game<'_> {
         if self.tick_drinking(slot, ticks, &stack) {
             return;
         }
-        if &*stack.item == "minecraft:bow" {
-            self.using = Some((slot, ticks + 1));
+        if self
+            .items()
+            .get(&stack.item)
+            .is_some_and(|i| i.is("minecraft:bow"))
+        {
+            // `ItemStack.onUseTick` runs for a bow subclass's own handler
+            // before the charge ticks on, as for a shield.
+            if self.item_on_use_tick(&stack, ticks) {
+                self.using = Some((slot, ticks + 1));
+            }
             return;
         }
         if &*stack.item == "minecraft:crossbow" {
@@ -323,12 +331,19 @@ impl Game<'_> {
         let canceled = !hand_changed && !self.use_item_stopped(stack, ticks);
         let (release, spyglass) = item_use::release_parts(canceled, hand_changed);
         match &*stack.item {
-            "minecraft:bow" if release => self.release_bow(stack, self.ticks_held(stack, ticks)),
             "minecraft:crossbow" if release => {
                 self.release_crossbow(stack, self.ticks_held(stack, ticks));
             }
             "minecraft:trident" if release => self.release_trident(self.ticks_held(stack, ticks)),
             "minecraft:spyglass" if spyglass => self.stop_spyglass(),
+            id if release
+                && self
+                    .items()
+                    .get(id)
+                    .is_some_and(|i| i.is("minecraft:bow")) =>
+            {
+                self.release_bow(stack, self.ticks_held(stack, ticks))
+            }
             _ => {}
         }
         if release {

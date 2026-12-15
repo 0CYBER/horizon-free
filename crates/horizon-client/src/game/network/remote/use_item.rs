@@ -176,7 +176,7 @@ impl Game<'_> {
         // (SwingSource.CLIENT); CONSUME does not — a bow, crossbow, trident
         // or spear starting its charge, and `ItemUtils.startUsingInstantly`'s
         // food, drink, spyglass, shield and goat horn.
-        if ends && !blocks && remote_use_swings(&held, info.consumable.is_some()) {
+        if ends && !blocks && !info.is("minecraft:bow") && remote_use_swings(&held, info.consumable.is_some()) {
             self.with_hand(hand, Game::swing_arm);
         }
         ends
