@@ -492,6 +492,13 @@ const LAYERS: &[(&str, &str)] = &[
     ("warden_heart", "warden#heart"),
     ("sulfur_cube_inner", "sulfur_cube#inner"),
     ("sulfur_cube_small_inner", "sulfur_cube_small#inner"),
+    // The saddles 26.3 draws on a layer of the horse's model (`ModelLayers.HORSE_SADDLE`).
+    ("horse_saddle", "horse#saddle"),
+    ("donkey_saddle", "donkey#saddle"),
+    ("mule_saddle", "mule#saddle"),
+    ("skeleton_horse_saddle", "skeleton_horse#saddle"),
+    ("zombie_horse_saddle", "zombie_horse#saddle"),
+    ("camel_saddle", "camel#saddle"),
 ];
 
 /// The layers a CEM model name reshapes: one, or an armour model's several.
@@ -574,6 +581,25 @@ fn baby_names(name: &str) -> impl Iterator<Item = String> + '_ {
     let cuts = name.match_indices('_').map(|(i, _)| i).chain([name.len()]);
     cuts.map(move |i| format!("{}_baby{}", &name[..i], &name[i..]))
 }
+
+/// The models built on the horse's mesh, whose `neck` and `mouth` are 26.3's `head_parts` and
+/// `upper_mouth`: the horses, their armour and their saddles (EMF's `EMFModelMappings` maps them
+/// alike).
+const HORSE_MODELS: &[&str] = &[
+    "horse",
+    "donkey",
+    "mule",
+    "skeleton_horse",
+    "zombie_horse",
+    "horse_armor",
+    "skeleton_horse_armor",
+    "zombie_horse_armor",
+    "horse_saddle",
+    "donkey_saddle",
+    "mule_saddle",
+    "skeleton_horse_saddle",
+    "zombie_horse_saddle",
+];
 
 /// The vanilla part an OptiFine part name of model `model` means. Names OptiFine kept from
 /// the game's own code map to themselves.
@@ -755,12 +781,8 @@ fn vanilla_part(model: &str, part: &str) -> String {
         ("strider" | "strider_saddle", _) => part
             .strip_prefix("hair_")
             .map(|rest| format!("{rest}_bristle")),
-        ("horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse", "neck") => {
-            Some("head_parts".into())
-        }
-        ("horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse", "mouth") => {
-            Some("upper_mouth".into())
-        }
+        (model, "neck") if HORSE_MODELS.contains(&model) => Some("head_parts".into()),
+        (model, "mouth") if HORSE_MODELS.contains(&model) => Some("upper_mouth".into()),
         _ => None,
     };
     renamed.unwrap_or_else(|| part.to_owned())
@@ -1701,6 +1723,38 @@ mod tests {
         assert_eq!(poses.get("head")[0], 0.0);
     }
 
+    /// Fresh Animations' horse armour reads `neck.ty` to tell rearing from standing: in the
+    /// armour's file, as in the horse's, `neck` is the vanilla `head_parts`, at its pose.
+    #[test]
+    fn horse_armour_and_saddle_files_name_the_neck_like_the_horse() {
+        let file = r#"{"models": [{"part": "body", "attach": true,
+            "animations": [{"body.ty": "neck.ty", "body.tz": "mouth.tz"}]}]}"#;
+        let mut neck = plane("head_parts", vec![plane("upper_mouth", vec![])]);
+        neck.pose[1] = 4.0;
+        neck.children[0].pose[2] = -11.0;
+        let tree = plane("root", vec![plane("body", vec![]), neck]);
+        for (name, key) in [
+            ("horse_armor", "horse_armor#main"),
+            ("zombie_horse_armor", "undead_horse_armor#main"),
+            ("skeleton_horse_armor", "undead_horse_armor#main"),
+            ("horse_saddle", "horse#saddle"),
+            ("donkey_saddle", "donkey#saddle"),
+            ("zombie_horse_saddle", "zombie_horse#saddle"),
+        ] {
+            let path = format!("optifine/cem/{name}.jem");
+            let models = models(name, &[(path.as_str(), file)], &[key], &tree);
+            let layer = models.layer(key).unwrap();
+            let mut poses = super::super::anim::Poses::new(&layer.model);
+            layer
+                .animation
+                .as_ref()
+                .unwrap()
+                .run_with(1, 1, |_| {}, &mut poses);
+            assert_eq!(poses.get("body")[1], 4.0, "{name} neck.ty");
+            assert_eq!(poses.get("body")[2], -11.0, "{name} mouth.tz");
+        }
+    }
+
     #[test]
     fn an_unknown_part_is_skipped_and_the_rest_applies() {
         let file =
@@ -2268,6 +2322,10 @@ mod tests {
             ("strider", "hair_left_top"),
             ("horse", "neck"),
             ("horse", "mouth"),
+            ("horse_armor", "neck"),
+            ("horse_armor", "mouth"),
+            ("zombie_horse_armor", "neck"),
+            ("skeleton_horse_armor", "mouth"),
             ("wolf", "mane"),
             ("wolf_armor", "mane"),
             ("guardian", "body"),
