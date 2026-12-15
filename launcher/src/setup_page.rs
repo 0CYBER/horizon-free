@@ -91,6 +91,7 @@ fn setup_data_roots() -> Roots {
 
 impl Setup {
     fn new(mode: Mode, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::startup::after_first_frame(window, crate::startup::cleanup_updates);
         let settings = Settings::load();
         i18n::set(settings.language());
         titlebar::apply_appearance(window, settings.appearance);

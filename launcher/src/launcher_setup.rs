@@ -59,6 +59,7 @@ impl Launcher {
         })
         .detach();
         let mut settings = Settings::load();
+        startup::after_first_frame(window, startup::cleanup_updates);
         if migration_error.is_some() {
             settings.instance_versions_migrated = false;
         }

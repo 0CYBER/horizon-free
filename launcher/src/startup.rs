@@ -52,6 +52,23 @@ pub(super) fn add_fonts(cx: &mut App) {
         .expect("bundled fonts");
 }
 
+/// CLI and MCP start cleanup before their command; a window schedules it on a worker instead.
+pub(super) fn cleanup_updates() {
+    #[cfg(windows)]
+    backend::remove_replaced_binaries();
+    backend::cleanup_launcher_updates();
+}
+
+/// GPUI draws once inside `open_window`, before the platform presents anything. Let the first
+/// platform frame present that scene, then start the worker on the following frame callback.
+pub(super) fn after_first_frame(window: &mut Window, work: impl FnOnce() + Send + 'static) {
+    window.on_next_frame(move |window, _| {
+        window.on_next_frame(move |_, cx| {
+            cx.background_spawn(async move { work() }).detach();
+        });
+    });
+}
+
 fn run_launcher() {
     // First, before any other thread reads the environment.
     horizon_launcher::update_handoff::take_min_restarted_env();
@@ -92,9 +109,6 @@ fn run_launcher() {
     if let Some(code) = horizon_launcher::update_handoff::run() {
         std::process::exit(code);
     }
-    #[cfg(windows)]
-    backend::remove_replaced_binaries();
-    backend::cleanup_launcher_updates();
     // What the launcher downloads goes through the player's proxy, if they set one: the parts
     // that build their own agents (`horizon-port-pack`) are told before anything starts.
     horizon_launcher::proxy::announce(horizon_launcher::backend::Settings::load().proxy);
@@ -170,4 +184,45 @@ fn run_launcher() {
             cx.on_window_closed(|cx, _| shut_down(cx)).detach();
             cx.activate(true);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::after_first_frame;
+    use gpui::{AppContext, TestAppContext};
+
+    #[gpui::test]
+    fn cleanup_waits_until_after_the_first_platform_frame(cx: &mut TestAppContext) {
+        let scratch = tempfile::tempdir().unwrap();
+        let retired = scratch.path().join("retired-launcher");
+        std::fs::write(&retired, b"old launcher").unwrap();
+        let cleanup_target = retired.clone();
+        let window = cx.add_window(move |window, _| {
+            after_first_frame(window, move || {
+                std::fs::remove_file(cleanup_target).unwrap();
+            });
+            gpui::EmptyView
+        });
+        cx.run_until_parked();
+        assert!(retired.exists(), "opening the window must not run cleanup");
+
+        // Test windows have no platform frame loop; deliver each batch of frame callbacks by hand.
+        let next_frame = |cx: &mut TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.simulate_next_frame(cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        next_frame(cx);
+        assert!(retired.exists(), "the first frame must precede cleanup");
+
+        next_frame(cx);
+        assert!(!retired.exists(), "cleanup must run after the first frame");
+
+        // Later frames must leave newly created files alone: startup cleanup only runs once.
+        std::fs::write(&retired, b"keep").unwrap();
+        next_frame(cx);
+        assert_eq!(std::fs::read(&retired).unwrap(), b"keep");
+    }
 }

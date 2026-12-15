@@ -4552,7 +4552,7 @@ fn replace_bundle(new: &Path, app: &Path) -> Result<(), String> {
 }
 
 /// Retired macOS launchers are removed only once their executable is no longer in use.
-/// Run for every entry point (GUI, CLI and MCP), before a command can return or exec.
+/// The GUI runs this on a worker after its first frame; CLI and MCP run it before their command.
 pub fn cleanup_launcher_updates() {
     #[cfg(target_os = "macos")]
     if let Some(app) = app_bundle(exe_path()) {

@@ -1185,8 +1185,16 @@ pub fn run() -> Option<i32> {
             definition = definition.mut_subcommand(name, |c| c.hide(true));
         }
     }
-    let cli = Cli::from_arg_matches(&definition.get_matches()).unwrap_or_else(|e| e.exit());
+    let cli = definition
+        .try_get_matches()
+        .and_then(|matches| Cli::from_arg_matches(&matches))
+        .unwrap_or_else(|e| {
+            crate::startup::cleanup_updates();
+            e.exit()
+        });
     let command = cli.command?;
+    // A command may return or exec before background work finishes; only the GUI defers this.
+    crate::startup::cleanup_updates();
     // Never log arguments (paths, credentials, etc.) or account activity.
     let step = match command {
         Cmd::Install { .. } => Some("CLI install"),
