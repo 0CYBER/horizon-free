@@ -1106,6 +1106,94 @@ fn older_layout(kind: i32, r: &mut Reader) -> Result<Older> {
             }
             Older::Rewritten(w.data)
         }
+        // TypedEntityData (entity_data, block_entity_data): the type id takes its pinned
+        // numbering; the bundled compound passes through byte-identical.
+        ENTITY_DATA if ids::reading_older() => {
+            let ty = ids::entity_type(r.varint()?);
+            let start = r.position();
+            r.nbt()?;
+            if ty < 0 {
+                Older::Dropped
+            } else {
+                let mut w = Writer::new();
+                w.varint(ty);
+                w.bytes(r.since(start));
+                Older::Rewritten(w.data)
+            }
+        }
+        BLOCK_ENTITY_DATA if ids::reading_older() => {
+            let ty = ids::block_entity_type(r.varint()?);
+            let start = r.position();
+            r.nbt()?;
+            if ty < 0 {
+                Older::Dropped
+            } else {
+                let mut w = Writer::new();
+                w.varint(ty);
+                w.bytes(r.since(start));
+                Older::Rewritten(w.data)
+            }
+        }
+        // Bees: each occupant's entity type takes its pinned numbering (an occupant with
+        // none is left out); its data and tick counts pass through byte-identical.
+        BEES if ids::reading_older() => {
+            let n = r.count(r.remaining())?;
+            let mut entries: Vec<Vec<u8>> = r.vec_for(n)?;
+            for _ in 0..n {
+                Reader::grow_charged(&mut entries, n);
+                let ty = ids::entity_type(r.varint()?);
+                let start = r.position();
+                r.nbt()?;
+                r.varint()?;
+                r.varint()?;
+                if ty >= 0 {
+                    let mut entry = Writer::new();
+                    entry.varint(ty);
+                    entry.bytes(r.since(start));
+                    r.charge(entry.data.len())?;
+                    entries.push(entry.data);
+                }
+            }
+            let mut w = Writer::new();
+            w.varint(entries.len() as i32);
+            for entry in entries {
+                w.bytes(&entry);
+            }
+            Older::Rewritten(w.data)
+        }
+        // MobVisibility: its entity-type holder set takes pinned ids (types with none drop
+        // out); the visibility passes through.
+        MOB_VISIBILITY if ids::reading_older() => {
+            let mut w = Writer::new();
+            match r.varint()? {
+                0 => {
+                    w.varint(0);
+                    w.string(&r.string(32767)?);
+                }
+                first => {
+                    let n = usize::try_from(first)
+                        .map_err(|_| crate::Error::new("negative holder set size"))?
+                        - 1;
+                    if n > r.remaining() {
+                        return Err(crate::Error::new("holder set past the end"));
+                    }
+                    let mut types: Vec<i32> = r.vec_for(n)?;
+                    for _ in 0..n {
+                        Reader::grow_charged(&mut types, n);
+                        let ty = ids::entity_type(r.varint()?);
+                        if ty >= 0 {
+                            types.push(ty);
+                        }
+                    }
+                    w.varint(types.len() as i32 + 1);
+                    for ty in types {
+                        w.varint(ty);
+                    }
+                }
+            }
+            w.f32(r.f32()?);
+            Older::Rewritten(w.data)
+        }
         // Adventure predicates and tool rules: their block holder sets are kept as these bytes, so
         // their blocks (and partial matchers' component types) take their pinned ids here
         // (properties and NBT pass through).
@@ -2231,6 +2319,76 @@ mod tests {
     }
 
     #[test]
+    fn an_older_servers_typed_entity_data_takes_pinned_ids_and_back() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V1_21_11.ids().unwrap();
+        // 1.21.11 wire bytes: block_entity_data kind 58 (62 pinned) over chest (26 there,
+        // 25 pinned), entity_data kind 56 (60 pinned) over a zombie (150 there, 154 pinned),
+        // bees kind 75 (79 pinned) with a zombie occupant.
+        let mut bed = Writer::new();
+        bed.varint(26);
+        bed.bytes(&[0]);
+        let mut ed = Writer::new();
+        ed.varint(150);
+        ed.bytes(&[0]);
+        let mut bees = Writer::new();
+        bees.varint(1);
+        bees.varint(150);
+        bees.bytes(&[0]);
+        bees.varint(10);
+        bees.varint(20);
+        let mut stack = Stack::new(1, 1);
+        let mut unknown = Writer::new();
+        unknown.varint(99999);
+        unknown.bytes(&[0]);
+        stack.added = vec![
+            (58, Component::Raw(bed.data)),
+            (56, Component::Raw(ed.data)),
+            (75, Component::Raw(bees.data)),
+            // An entity type with no pinned counterpart: the datum drops out whole.
+            (56, Component::Raw(unknown.data)),
+        ];
+        let mut wire = Writer::new();
+        Template::write(&stack, &mut wire);
+        let pinned = {
+            let _up = ids::renumbering(old, Way::Up);
+            Template::read(&mut Reader::new(&wire.data)).unwrap()
+        };
+        let mut want_bed = Writer::new();
+        want_bed.varint(25);
+        want_bed.bytes(&[0]);
+        let mut want_ed = Writer::new();
+        want_ed.varint(154);
+        want_ed.bytes(&[0]);
+        let mut want_bees = Writer::new();
+        want_bees.varint(1);
+        want_bees.varint(154);
+        want_bees.bytes(&[0]);
+        want_bees.varint(10);
+        want_bees.varint(20);
+        assert_eq!(
+            pinned.added,
+            vec![
+                (component::BLOCK_ENTITY_DATA, Component::Raw(want_bed.data)),
+                (component::ENTITY_DATA, Component::Raw(want_ed.data)),
+                (component::BEES, Component::Raw(want_bees.data)),
+            ]
+        );
+        // Back down for the older client, and up again: the same pinned data.
+        let mut wire = Writer::new();
+        {
+            let _down = ids::renumbering(old, Way::Down);
+            Template::write(&pinned, &mut wire);
+        }
+        let _up = ids::renumbering(old, Way::Up);
+        let back = Template::read(&mut Reader::new(&wire.data)).unwrap();
+        assert_eq!(back.added, pinned.added);
+    }
+
+    #[test]
     fn an_older_servers_predicate_blocks_take_pinned_ids() {
         use crate::adapter::{
             ServerVersion,
@@ -2296,6 +2454,50 @@ mod tests {
             read.added[1],
             (component::TOOL, Component::Raw(want_tool.data))
         );
+    }
+
+    #[test]
+    fn mob_visibility_holders_take_pinned_entity_ids() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let old = ServerVersion::V26_2.ids().unwrap();
+        let _up = ids::renumbering(old, Way::Up);
+        // Holder [zombie 151 in 26.2, 154 pinned] + visibility 0.5.
+        let mut stored = Writer::new();
+        stored.varint(2);
+        stored.varint(151);
+        stored.f32(0.5);
+        let rewritten = match older_layout(
+            component::MOB_VISIBILITY,
+            &mut Reader::new(&stored.data),
+        )
+        .unwrap()
+        {
+            Older::Rewritten(bytes) => bytes,
+            _ => panic!("expected a rewrite"),
+        };
+        let mut want = Writer::new();
+        want.varint(2);
+        want.varint(154);
+        want.f32(0.5);
+        assert_eq!(rewritten, want.data);
+        // Tag form passes through.
+        let mut tagged = Writer::new();
+        tagged.varint(0);
+        tagged.string("minecraft:bypasses_armor");
+        tagged.f32(0.25);
+        let rewritten = match older_layout(
+            component::MOB_VISIBILITY,
+            &mut Reader::new(&tagged.data),
+        )
+        .unwrap()
+        {
+            Older::Rewritten(bytes) => bytes,
+            _ => panic!("expected a rewrite"),
+        };
+        assert_eq!(rewritten, tagged.data);
     }
 
     #[test]

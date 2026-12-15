@@ -35,18 +35,24 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
         return renumber_item_holder_set(&mut Reader::new(bytes)).ok();
     }
     if matches!(ids::active(), Some((_, ids::Way::Down)))
+        && matches!(
+            kind,
+            component::ENTITY_DATA
+                | component::BLOCK_ENTITY_DATA
+                | component::BEES
+                | component::MOB_VISIBILITY
+        )
+    {
+        return typed_entity_down(kind, &mut Reader::new(bytes)).ok();
+    }
+    if matches!(ids::active(), Some((_, ids::Way::Down)))
         && ids::quirks_written().components_before_1_21_5
     {
-        // Entity-data compounds carry text (CustomName, sign lines) that a pre-1.21.5
-        // client reads as JSON strings, like the block-entity packets' tags.
+        // Bucket entity data carries no type id: only its text takes the
+        // JSON-string form a pre-1.21.5 client reads. Sign text and
+        // map-decoration names likewise take the older event spelling.
         let converted = match kind {
-            component::ENTITY_DATA | component::BLOCK_ENTITY_DATA => {
-                entity_data_down(bytes, true).ok()
-            }
-            component::BUCKET_ENTITY_DATA => entity_data_down(bytes, false).ok(),
-            component::BEES => bees_down(bytes).ok(),
-            // Sign text and map-decoration names are raw components: their text takes the
-            // older event spelling like every other component written down.
+            component::BUCKET_ENTITY_DATA => entity_data_down(bytes, kind).ok(),
             component::SIGN_TEXT_FRONT | component::SIGN_TEXT_BACK => sign_text_down(bytes).ok(),
             component::MAP_DECORATIONS => map_decorations_down(bytes).ok(),
             _ => None,
@@ -60,6 +66,104 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
     } else {
         None
     }
+}
+
+/// TypedEntityData and the bee/mob-visibility holder sets written for an
+/// older client: their entity (or block entity) type ids in its numbering,
+/// compounds and tick counts as stored. An occupant or type it lacks is
+/// left out; a typed datum whose type it lacks refuses the whole value
+/// (written as stored, as before).
+fn typed_entity_down(kind: i32, r: &mut Reader) -> Result<Vec<u8>> {
+    let mut w = Writer::new();
+    match kind {
+        component::ENTITY_DATA | component::BLOCK_ENTITY_DATA => {
+            let ty = r.varint()?;
+            let mapped = if kind == component::BLOCK_ENTITY_DATA {
+                ids::block_entity_type(ty)
+            } else {
+                ids::entity_type(ty)
+            };
+            if mapped < 0 {
+                return Err(Error::new("entity type absent from the client's registry"));
+            }
+            w.varint(mapped);
+            let start = r.position();
+            let mut tag = r.nbt()?;
+            if ids::quirks_written().components_before_1_21_5 {
+                // Pre-1.21.5 reads the embedded text as JSON strings.
+                crate::adapter::client_session::text_down::block_entity_text_down(&mut tag);
+                if !writable(&tag) {
+                    return Err(Error::new("entity data too deep to write"));
+                }
+                w.nbt(&tag);
+            } else {
+                w.bytes(r.since(start));
+            }
+        }
+        component::BEES => {
+            let text_legacy = ids::quirks_written().components_before_1_21_5;
+            let n = r.count(r.remaining())?;
+            let mut entries: Vec<Vec<u8>> = r.vec_for(n)?;
+            for _ in 0..n {
+                let ty = ids::entity_type(r.varint()?);
+                let start = r.position();
+                let mut tag = r.nbt()?;
+                let ticks1 = r.varint()?;
+                let ticks2 = r.varint()?;
+                if ty >= 0 {
+                    let mut entry = Writer::new();
+                    entry.varint(ty);
+                    if text_legacy {
+                        crate::adapter::client_session::text_down::block_entity_text_down(&mut tag);
+                        if !writable(&tag) {
+                            return Err(Error::new("bee entity data too deep to write"));
+                        }
+                        entry.nbt(&tag);
+                        entry.varint(ticks1);
+                        entry.varint(ticks2);
+                    } else {
+                        entry.bytes(r.since(start));
+                    }
+                    Reader::grow_charged(&mut entries, n);
+                    r.charge(entry.data.len())?;
+                    entries.push(entry.data);
+                }
+            }
+            w.varint(entries.len() as i32);
+            for entry in entries {
+                w.bytes(&entry);
+            }
+        }
+        component::MOB_VISIBILITY => {
+            match r.varint()? {
+                0 => {
+                    w.varint(0);
+                    w.string(&r.string(32767)?);
+                }
+                first => {
+                    let n = usize::try_from(first)
+                        .map_err(|_| Error::new("negative holder set size"))?
+                        - 1;
+                    if n > r.remaining() {
+                        return Err(Error::new("holder set past the end"));
+                    }
+                    let types: Vec<i32> = (0..n)
+                        .map(|_| r.varint().map(ids::entity_type))
+                        .collect::<Result<Vec<_>>>()?
+                        .into_iter()
+                        .filter(|&ty| ty >= 0)
+                        .collect();
+                    w.varint(types.len() as i32 + 1);
+                    for ty in types {
+                        w.varint(ty);
+                    }
+                }
+            }
+            w.f32(r.f32()?);
+        }
+        _ => return Err(Error::new("not a typed entity datum")),
+    }
+    Ok(w.data)
 }
 
 /// A `HolderSet<Item>` value renumbered for this thread's direction: read
@@ -140,11 +244,20 @@ fn writable(tag: &Tag) -> bool {
 
 /// An entity-data value for an older client: the embedded compound's text in the JSON-string
 /// form it reads (with its type id copied, where the component carries one).
-fn entity_data_down(bytes: &[u8], typed: bool) -> Result<Vec<u8>> {
+fn entity_data_down(bytes: &[u8], kind: i32) -> Result<Vec<u8>> {
     let mut r = Reader::new(bytes);
     let mut w = Writer::new();
-    if typed {
-        w.varint(r.varint()?);
+    if kind != component::BUCKET_ENTITY_DATA {
+        let ty = r.varint()?;
+        let mapped = if kind == component::BLOCK_ENTITY_DATA {
+            ids::block_entity_type(ty)
+        } else {
+            ids::entity_type(ty)
+        };
+        if mapped < 0 {
+            return Err(Error::new("entity type absent from the client's registry"));
+        }
+        w.varint(mapped);
     }
     let mut tag = r.nbt()?;
     crate::adapter::client_session::text_down::block_entity_text_down(&mut tag);
@@ -154,29 +267,6 @@ fn entity_data_down(bytes: &[u8], typed: bool) -> Result<Vec<u8>> {
     w.nbt(&tag);
     if r.remaining() != 0 {
         return Err(Error::new("trailing entity data bytes"));
-    }
-    Ok(w.data)
-}
-
-/// A bees value for an older client: each occupant's entity-data text in the JSON-string form.
-fn bees_down(bytes: &[u8]) -> Result<Vec<u8>> {
-    let mut r = Reader::new(bytes);
-    let mut w = Writer::new();
-    let n = r.count(r.remaining())?;
-    w.varint(n as i32);
-    for _ in 0..n {
-        w.varint(r.varint()?);
-        let mut tag = r.nbt()?;
-        crate::adapter::client_session::text_down::block_entity_text_down(&mut tag);
-        if !writable(&tag) {
-            return Err(Error::new("bee entity data too deep to write"));
-        }
-        w.nbt(&tag);
-        w.varint(r.varint()?);
-        w.varint(r.varint()?);
-    }
-    if r.remaining() != 0 {
-        return Err(Error::new("trailing bees bytes"));
     }
     Ok(w.data)
 }
@@ -480,18 +570,29 @@ mod tests {
             (component::BUCKET_ENTITY_DATA, false),
         ] {
             let mut raw = Writer::new();
+            let ty = if kind == component::BLOCK_ENTITY_DATA {
+                25
+            } else {
+                54
+            };
             if typed {
-                raw.varint(54);
+                raw.varint(ty);
             }
             raw.nbt(&Tag::compound([("CustomName", styled_click())]));
             let mut w = Writer::new();
-            {
+            let want_ty = {
                 let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
+                let mapped = if kind == component::BLOCK_ENTITY_DATA {
+                    ids::block_entity_type(ty)
+                } else {
+                    ids::entity_type(ty)
+                };
                 Component::Raw(raw.data).write(kind, &mut w);
-            }
+                mapped
+            };
             let mut r = Reader::new(&w.data);
             if typed {
-                assert_eq!(r.varint().unwrap(), 54, "kind {kind}");
+                assert_eq!(r.varint().unwrap(), want_ty, "kind {kind}");
             }
             let tag = r.nbt().unwrap();
             let Tag::String(json) = tag.get("CustomName").unwrap() else {
@@ -558,12 +659,14 @@ mod tests {
             "normalized to the pinned component form: {tag:?}"
         );
         let mut w = Writer::new();
-        {
+        let want_ty = {
             let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
+            let mapped = ids::entity_type(54);
             Component::Raw(pinned).write(component::ENTITY_DATA, &mut w);
-        }
+            mapped
+        };
         let mut r = Reader::new(&w.data);
-        assert_eq!(r.varint().unwrap(), 54);
+        assert_eq!(r.varint().unwrap(), want_ty);
         let tag = r.nbt().unwrap();
         assert_eq!(
             tag.get("CustomName"),
@@ -602,6 +705,36 @@ mod tests {
             .step_by(2)
             .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
             .collect()
+    }
+
+    #[test]
+    fn mob_visibility_down_takes_the_clients_entity_ids() {
+        use crate::adapter::{
+            ServerVersion,
+            ids::{self, Way},
+        };
+        let _down = ids::renumbering(ServerVersion::V26_2.ids().unwrap(), Way::Down);
+        // Holder [zombie 154 pinned] + visibility 0.5 -> [151] for the 26.2 client.
+        let mut stored = Writer::new();
+        stored.varint(2);
+        stored.varint(154);
+        stored.f32(0.5);
+        let down =
+            typed_entity_down(component::MOB_VISIBILITY, &mut Reader::new(&stored.data)).unwrap();
+        let mut want = Writer::new();
+        want.varint(2);
+        want.varint(151);
+        want.f32(0.5);
+        assert_eq!(down, want.data);
+        // Tag form passes through.
+        let mut tagged = Writer::new();
+        tagged.varint(0);
+        tagged.string("minecraft:bypasses_armor");
+        tagged.f32(0.25);
+        assert_eq!(
+            typed_entity_down(component::MOB_VISIBILITY, &mut Reader::new(&tagged.data)).unwrap(),
+            tagged.data
+        );
     }
 
     #[test]
