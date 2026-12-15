@@ -28,19 +28,20 @@ pub trait Hooks {
         neoforge = "none (vanilla BlockBehaviour.canSurvive; NeoForge adds no event or extension for it)"
     )]
     fn can_survive_v2();
-    /// On an authoritative server, `BlockState.canSurvive` for `state` at
-    /// `pos` (`BlockBehaviour.canSurvive`), before the block answers it: as
-    /// it is placed (`BlockItem.canPlace`), from a shape update of a block
-    /// whose template checks it (a plant, a torch, a sign: false breaks the
-    /// block with its drops), and wherever else vanilla asks. `state` may not
-    /// be in the world yet, so decide from `state`. Answer for your own
-    /// blocks; on a vanilla block, answer only `Some(false)` (a stricter
-    /// rule) or `None`, never `Some(true)`. `Some(false)` refuses the spot,
-    /// `Some(true)` allows it, and the block's own rule doesn't run; the
-    /// first part returning `Some` wins. The level is read-only. Asked on
-    /// every shape update of such a block: keep it short.
+    /// `BlockState.canSurvive` for `state` at `pos` (`BlockBehaviour.canSurvive`),
+    /// before the block answers it: as it is placed (`BlockItem.canPlace`), from a
+    /// shape update of a block whose template checks it (a plant, a torch, a sign:
+    /// false breaks the block with its drops), and wherever else vanilla asks.
+    /// Asked on both sides: on authoritative servers and on remote clients during
+    /// dry placement prediction, with the same read-only `&dyn LevelHost`. `state`
+    /// may not be in the world yet, so decide from `state`. Answer for your own
+    /// blocks; on a vanilla block, answer only `Some(false)` (a stricter rule) or
+    /// `None`, never `Some(true)`. `Some(false)` refuses the spot, `Some(true)`
+    /// allows it, and the block's own rule doesn't run; the first part returning
+    /// `Some` wins. Asked on every shape update of such a block: keep it short.
     #[hook(
-        side = "server",
+        side = "both",
+        host = "read",
         contract = "replace",
         out = "survives",
         scope = "block",

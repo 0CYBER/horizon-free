@@ -36,7 +36,12 @@ pub(super) fn validate(
     }
     if let Some(marker) = hook.host {
         match marker {
-            HostAccess::Read if !is_level && hook.side != Side::Client => {}
+            HostAccess::Read
+                if (!is_level && hook.side != Side::Client)
+                    || (game_level(hook)
+                        && hook.side == Side::Both
+                        && mutable == Some(false)
+                        && !ticks) => {}
             // A hit's level writes through its random host. A both-side
             // query uses `LevelSide`; a staged mutable hook uses the random
             // host, which limits access on the client.
@@ -128,7 +133,7 @@ pub(super) fn host_param(hook: &Hook, mutable: Option<bool>, ticks: bool) -> Opt
                 call,
             };
         }
-        if hook.side == Side::Both && !mutable {
+        if hook.side == Side::Both && !mutable && hook.host != Some(HostAccess::Read) {
             return HostParam {
                 ty: "LevelSide".into(),
                 call: "super::mod_api_host::level_side(self)",

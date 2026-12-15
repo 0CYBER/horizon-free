@@ -1,0 +1,3 @@
+# Client dry placement prediction for mod BlockPart::state_for_placement and can_survive rules.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::remote::use_prediction::tests::client_dry_prediction_respects_mod_placement_and_survival_rules lib daily game-boot

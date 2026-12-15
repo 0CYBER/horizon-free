@@ -22,9 +22,11 @@ pub trait Hooks {
     /// `Some(Some(state))` to choose a state, `Some(None)` to refuse, or
     /// `None` to leave the answer to the next mod or vanilla. Changes to the event's fluid
     /// copy are mod-provided data forwarded to later Parts, never consumed by the engine.
-    /// Authoritative servers only.
+    /// Asked on both sides: on authoritative servers and on remote clients during
+    /// dry placement prediction, with the same read-only `&dyn LevelHost`.
     #[hook(
-        side = "server",
+        side = "both",
+        host = "read",
         contract = "replace",
         out = "answer",
         scope = "block",

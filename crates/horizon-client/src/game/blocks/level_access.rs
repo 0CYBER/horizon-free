@@ -673,16 +673,16 @@ impl LevelAccess for GameLevel<'_> {
         fluid: FluidState,
         answer: &mut Option<Option<BlockStateId>>,
     ) {
-        if self.native_authoritative
-            && let Some(fluid) = native_world_read::api_fluid_state(fluid)
-        {
+        // Asked on both sides, as vanilla asks `Block.getStateForPlacement`: a
+        // remote client predicts placement with any local mod part for the block.
+        if let Some(fluid) = native_world_read::api_fluid_state(fluid) {
             self.native_state_for_placement(self.dimension, state, context, fluid, answer);
         }
     }
     fn before_can_survive(&self, pos: BlockPos, state: BlockStateId, survives: &mut Option<bool>) {
-        if self.native_authoritative {
-            self.native_can_survive(self.dimension, pos, state, survives);
-        }
+        // Asked on both sides, as vanilla asks `BlockBehaviour.canSurvive`: a
+        // remote client predicts placement survival with any local mod part.
+        self.native_can_survive(self.dimension, pos, state, survives);
     }
     fn before_can_sustain_plant(
         &self,

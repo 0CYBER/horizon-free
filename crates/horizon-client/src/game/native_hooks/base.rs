@@ -445,7 +445,8 @@ impl GameLevel<'_> {
     /// survival and entity obstruction checks. A trait mod returns
     /// `Some(Some(state))` to choose a state, `Some(None)` to refuse, or
     /// `None` to leave the answer to the next mod or vanilla.
-    /// Authoritative servers only.
+    /// Asked on both sides: authoritative servers and remote clients during
+    /// dry placement prediction.
     #[inline(always)]
     #[allow(clippy::option_option)]
     pub(in crate::game) fn native_state_for_placement(

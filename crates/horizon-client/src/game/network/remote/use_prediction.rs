@@ -729,6 +729,280 @@ impl Game<'_> {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use horizon_core::{geometry::Direction, position::BlockPos, random::LegacyRandom};
+    use horizon_world::{
+        fluid::FluidState,
+        level::{LevelAccess, PlacementContext},
+        registry::BlockStateId,
+    };
+
+    #[test]
+    fn dry_level_forwards_mod_placement_and_survival_rules() {
+        const MOD_DEFAULT: BlockStateId = BlockStateId(10);
+        const MOD_ROTATED: BlockStateId = BlockStateId(11);
+        const VANILLA_STONE: BlockStateId = BlockStateId(20);
+        const REFUSED_PLACE: BlockPos = BlockPos::new(1, 65, 1);
+        const REFUSED_SURVIVE: BlockPos = BlockPos::new(3, 65, 1);
+        const ALLOWED: BlockPos = BlockPos::new(5, 65, 1);
+
+        struct MockClientLevel {
+            obstructed: bool,
+        }
+        impl horizon_world::level::BlockEntityNeighbors for MockClientLevel {}
+        impl LevelAccess for MockClientLevel {
+            fn block_state(&self, _: BlockPos) -> BlockStateId {
+                BlockStateId(0)
+            }
+            fn set_raw(&mut self, _: BlockPos, _: BlockStateId) -> Option<BlockStateId> {
+                panic!("dry prediction must not write to the backing level")
+            }
+            fn is_loaded(&self, _: BlockPos) -> bool {
+                true
+            }
+            fn is_client_side(&self) -> bool {
+                true
+            }
+            fn is_unobstructed(&self, _: BlockPos, _: BlockStateId) -> bool {
+                !self.obstructed
+            }
+            fn random(&mut self) -> &mut LegacyRandom {
+                panic!("dry prediction must not draw from the backing level")
+            }
+            fn game_time(&self) -> i64 {
+                0
+            }
+            fn before_state_for_placement(
+                &self,
+                state: BlockStateId,
+                context: &PlacementContext,
+                _fluid: FluidState,
+                answer: &mut Option<Option<BlockStateId>>,
+            ) {
+                if state != MOD_DEFAULT {
+                    return;
+                }
+                *answer = if context.pos == REFUSED_PLACE {
+                    Some(None)
+                } else {
+                    Some(Some(MOD_ROTATED))
+                };
+            }
+            fn before_can_survive(
+                &self,
+                pos: BlockPos,
+                state: BlockStateId,
+                survives: &mut Option<bool>,
+            ) {
+                if state != MOD_DEFAULT && state != MOD_ROTATED {
+                    return;
+                }
+                *survives = Some(pos != REFUSED_SURVIVE);
+            }
+        }
+
+        let context_at = |pos: BlockPos| PlacementContext {
+            pos,
+            hit_pos: BlockPos::new(pos.x, pos.y - 1, pos.z),
+            face: Direction::Up,
+            hit: Vec3::new(f64::from(pos.x) + 0.5, f64::from(pos.y), f64::from(pos.z) + 0.5),
+            inside: false,
+            yaw: 0.0,
+            pitch: 0.0,
+            sneaking: false,
+            item: "test:mod_block".into(),
+            replace_clicked: false,
+        };
+
+        let base = MockClientLevel { obstructed: false };
+        let preview = DryLevel::new(&base);
+
+        let mut refused_place = None;
+        preview.before_state_for_placement(
+            MOD_DEFAULT,
+            &context_at(REFUSED_PLACE),
+            FluidState::EMPTY,
+            &mut refused_place,
+        );
+        assert_eq!(refused_place, Some(None));
+
+        let mut allowed_place = None;
+        preview.before_state_for_placement(
+            MOD_DEFAULT,
+            &context_at(ALLOWED),
+            FluidState::EMPTY,
+            &mut allowed_place,
+        );
+        assert_eq!(allowed_place, Some(Some(MOD_ROTATED)));
+
+        let mut vanilla_place = None;
+        preview.before_state_for_placement(
+            VANILLA_STONE,
+            &context_at(ALLOWED),
+            FluidState::EMPTY,
+            &mut vanilla_place,
+        );
+        assert_eq!(vanilla_place, None);
+
+        let mut refused_survive = None;
+        preview.before_can_survive(REFUSED_SURVIVE, MOD_ROTATED, &mut refused_survive);
+        assert_eq!(refused_survive, Some(false));
+
+        let mut allowed_survive = None;
+        preview.before_can_survive(ALLOWED, MOD_ROTATED, &mut allowed_survive);
+        assert_eq!(allowed_survive, Some(true));
+
+        let mut vanilla_survive = None;
+        preview.before_can_survive(REFUSED_SURVIVE, VANILLA_STONE, &mut vanilla_survive);
+        assert_eq!(vanilla_survive, None);
+
+        assert!(preview.is_unobstructed(ALLOWED, MOD_ROTATED));
+        let blocked = MockClientLevel { obstructed: true };
+        assert!(!DryLevel::new(&blocked).is_unobstructed(ALLOWED, MOD_ROTATED));
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn client_dry_prediction_respects_mod_placement_and_survival_rules() {
+        use crate::game::native_entity_refs::tests::{run_fresh_cases, with_client_game};
+        use mod_api::{BlockPart, CanSurviveEvent, LevelHost, Registrar, StateForPlacementEvent};
+
+        let selector = "game::remote::use_prediction::tests::client_dry_prediction_respects_mod_placement_and_survival_rules";
+        if run_fresh_cases(
+            selector,
+            "HORIZON_MOD_BLOCK_PREDICTION_CHILD",
+            &["prediction"],
+        ) {
+            return;
+        }
+
+        const REFUSED_PLACE: [i32; 3] = [1, 65, 1];
+        const REFUSED_SURVIVE: [i32; 3] = [3, 65, 1];
+        const ALLOWED: [i32; 3] = [5, 65, 1];
+        const VANILLA: [i32; 3] = [7, 65, 1];
+
+        #[derive(Clone)]
+        struct ModRule;
+        #[mod_api::horizon_part]
+        impl BlockPart for ModRule {
+            fn state_for_placement(
+                &self,
+                level: &dyn LevelHost,
+                event: &mut StateForPlacementEvent<'_>,
+            ) -> Option<Option<mod_api::BlockState>> {
+                if [event.context.pos.x, event.context.pos.y, event.context.pos.z] == REFUSED_PLACE
+                {
+                    return Some(None);
+                }
+                let rotated = level.state_with_property(event.state, "axis", "x")?;
+                Some(Some(rotated))
+            }
+            fn can_survive(
+                &self,
+                _: &dyn LevelHost,
+                event: &mut CanSurviveEvent,
+            ) -> Option<bool> {
+                Some([event.pos.x, event.pos.y, event.pos.z] != REFUSED_SURVIVE)
+            }
+        }
+        struct Mod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Mod {
+            fn register(&self, r: &mut dyn Registrar, _: &mod_api::RegistrationContext) {
+                let key = r.block_key("minecraft:oak_log");
+                r.block_part(key, ModRule);
+            }
+        }
+
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new("mod_place_rule", Box::new(Mod))].into();
+        mod_platform::testing::with_mods(mods.clone(), || {
+            crate::game::api_values::install_parts(&mods).unwrap();
+            with_client_game(|game| {
+                let (client, _server) = horizon_protocol::connection::Pipe::pair();
+                game.connect_local(client, "ModBlockPrediction").unwrap();
+                let spawn = play::SpawnInfo {
+                    dimension_type: 0,
+                    dimension: "minecraft:overworld".into(),
+                    seed: 0,
+                    game_type: 1,
+                    previous_game_type: None,
+                    debug: false,
+                    flat: true,
+                    last_death: None,
+                    portal_cooldown: 0,
+                    sea_level: 63,
+                };
+                game.enter_remote_dimension(
+                    &spawn,
+                    false,
+                    horizon_client::level_loading::Reason::Other,
+                );
+                game.remote.as_mut().unwrap().logged_in = true;
+                assert!(!game.native_authoritative());
+                game.world
+                    .chunks
+                    .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+                let registry = game.pack.assets.registry;
+                let air = game.res.facts().air;
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                let expected_log = registry
+                    .id_by_properties("minecraft:oak_log", &[("axis", "x")])
+                    .unwrap();
+                for x in [REFUSED_PLACE[0], REFUSED_SURVIVE[0], ALLOWED[0], VANILLA[0]] {
+                    game.world.set(x, 64, 1, stone).unwrap();
+                }
+                let hit_above = |target: [i32; 3]| crate::game::Hit {
+                    pos: [target[0], target[1] - 1, target[2]],
+                    face: [0, 1, 0],
+                    inside: false,
+                    point: [
+                        f64::from(target[0]) + 0.5,
+                        f64::from(target[1]),
+                        f64::from(target[2]) + 0.5,
+                    ],
+                };
+
+                let log = ItemStack::new("minecraft:oak_log", 4);
+                assert!(
+                    game.remote_can_place(&hit_above(REFUSED_PLACE), &log)
+                        .is_none(),
+                    "state_for_placement refusal suppresses client prediction"
+                );
+                assert_eq!(game.world.block(REFUSED_PLACE[0], REFUSED_PLACE[1], REFUSED_PLACE[2]), air);
+
+                assert!(
+                    game.remote_can_place(&hit_above(REFUSED_SURVIVE), &log)
+                        .is_none(),
+                    "can_survive refusal suppresses client prediction"
+                );
+                assert_eq!(game.world.block(REFUSED_SURVIVE[0], REFUSED_SURVIVE[1], REFUSED_SURVIVE[2]), air);
+
+                let (pos, changes) = game
+                    .remote_can_place(&hit_above(ALLOWED), &log)
+                    .expect("allowed spot predicts the mod-returned state");
+                assert_eq!([pos.x, pos.y, pos.z], ALLOWED);
+                assert_eq!(
+                    changes,
+                    vec![(BlockPos::new(ALLOWED[0], ALLOWED[1], ALLOWED[2]), expected_log)]
+                );
+                assert_eq!(game.world.block(ALLOWED[0], ALLOWED[1], ALLOWED[2]), air);
+
+                let stone_item = ItemStack::new("minecraft:stone", 4);
+                let (vanilla_pos, vanilla_changes) = game
+                    .remote_can_place(&hit_above(VANILLA), &stone_item)
+                    .expect("vanilla block still predicts as before");
+                assert_eq!([vanilla_pos.x, vanilla_pos.y, vanilla_pos.z], VANILLA);
+                assert_eq!(
+                    vanilla_changes,
+                    vec![(BlockPos::new(VANILLA[0], VANILLA[1], VANILLA[2]), stone)]
+                );
+            });
+        });
+    }
+}
+
 /// Client-side `BlockBehaviour.useItemOn` answers for blocks whose client
 /// branch is decided by block state and held item without running a block-state
 /// edit on the dry level.

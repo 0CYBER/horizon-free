@@ -787,6 +787,21 @@ mod tests {
             host_param(&level_both, Some(false), false),
             param("LevelSide", "super::mod_api_host::level_side(self)")
         );
+        let level_both_read = Hook {
+            host: Some(HostAccess::Read),
+            ..level_both.clone()
+        };
+        super::host_param::validate(&level_both_read, "test", true, Some(false), false).unwrap();
+        assert_eq!(
+            host_param(&level_both_read, Some(false), false),
+            param("&dyn LevelHost", "self")
+        );
+        for (mutable, ticks) in [(Some(true), false), (Some(false), true)] {
+            assert!(
+                super::host_param::validate(&level_both_read, "test", true, mutable, ticks)
+                    .is_err()
+            );
+        }
         for (mutable, ticks) in [(Some(true), false), (Some(false), true)] {
             assert!(
                 super::host_param::validate(&level_both, "test", true, mutable, ticks).is_err()

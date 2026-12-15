@@ -111,6 +111,29 @@ impl horizon_world::level::LevelAccess for DryLevel<'_> {
     fn random(&mut self) -> &mut horizon_core::random::LegacyRandom {
         &mut self.random
     }
+    /// A mod's placement-state answer is read-only: the preview asks the live
+    /// level it stands in for so dry `BlockItem` placement matches the server.
+    #[allow(clippy::option_option)]
+    fn before_state_for_placement(
+        &self,
+        state: BlockStateId,
+        context: &horizon_world::level::PlacementContext,
+        fluid: horizon_world::fluid::FluidState,
+        answer: &mut Option<Option<BlockStateId>>,
+    ) {
+        self.base
+            .before_state_for_placement(state, context, fluid, answer);
+    }
+    /// A mod's survival rule is read-only: the preview asks the live level it
+    /// stands in for so dry `BlockItem` placement respects survival refusals.
+    fn before_can_survive(
+        &self,
+        pos: horizon_core::position::BlockPos,
+        state: BlockStateId,
+        survives: &mut Option<bool>,
+    ) {
+        self.base.before_can_survive(pos, state, survives);
+    }
     /// A mod's bone meal answer is read, never grown here: the preview asks
     /// the level it stands in for, as `isValidBonemealTarget` is read on both
     /// sides.

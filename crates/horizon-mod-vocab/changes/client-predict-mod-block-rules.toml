@@ -1,0 +1,2 @@
+ids = ["hook:can_survive", "hook:state_for_placement"]
+why = "Widens BlockPart::can_survive and BlockPart::state_for_placement from server-only to both sides with host = \"read\" so remote clients predict mod block placement states and survival refusals using the same read-only &dyn LevelHost signature without breaking existing BlockPart implementations (horizon#22131)."
