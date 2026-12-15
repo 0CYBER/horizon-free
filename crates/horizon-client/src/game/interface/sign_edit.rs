@@ -796,7 +796,9 @@ impl Game<'_> {
                 | KeyCode::Backspace
                 | KeyCode::Delete),
             ) => {
-                let (ctrl, shift) = (self.has_control_down(), self.has_shift_down());
+                // `TextFieldHelper.keyPressed`: the word modifier is
+                // `hasControlDownWithQuirk` (Cmd on macOS), not plain Ctrl.
+                let (ctrl, shift) = (self.has_control_down_with_quirk(), self.has_shift_down());
                 self.sign_change(|edit| {
                     edit.key(key, ctrl, shift);
                 });
