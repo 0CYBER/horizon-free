@@ -100,7 +100,10 @@ notifications follow the normal rules. Feedback silenced by the source or game
 rules is absent. Other entities use a silent source and return no lines; a stale,
 removed or unavailable entity returns `success: false` and no lines. Teleports to
 another level still happen at the next tick's start. Native and wasm mods use the
-same method and runner. `run_command(host, line, level)` keeps its bool return.
+same method and runner. `run_command(host, line, level)` keeps its bool return, and
+`run_command_silent(host, line, level)` runs the same command with a suppressed
+source (`withSuppressedOutput`) so neither the player nor operators receive command
+feedback or failures while explicit command effects (such as `/say`) still run.
 
 ## Entity and player selectors
 

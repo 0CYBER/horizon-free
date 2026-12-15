@@ -24,7 +24,7 @@ impl Game<'_> {
         line: &str,
         level: mod_api::PermissionLevel,
     ) -> bool {
-        self.run_entity_command(entity, line, level).0
+        self.run_entity_command(entity, line, level, false).0
     }
 
     /// The entity command's outcome and source feedback, also delivered to the player.
@@ -34,8 +34,20 @@ impl Game<'_> {
         line: &str,
         level: mod_api::PermissionLevel,
     ) -> mod_api::CommandResult {
-        let (success, lines) = self.run_entity_command(entity, line, level);
+        let (success, lines) = self.run_entity_command(entity, line, level, false);
         mod_api::CommandResult::new(success, lines.iter().map(Text::plain).collect())
+    }
+
+    /// Runs the command as the entity at `level` with a silent source
+    /// (`CommandSourceStack.withSuppressedOutput`): no player feedback or operator
+    /// broadcast is sent.
+    pub(super) fn entity_run_command_silent(
+        &mut self,
+        entity: mod_api::EntityRef,
+        line: &str,
+        level: mod_api::PermissionLevel,
+    ) -> bool {
+        self.run_entity_command(entity, line, level, true).0
     }
 
     fn run_entity_command(
@@ -43,6 +55,7 @@ impl Game<'_> {
         entity: mod_api::EntityRef,
         line: &str,
         level: mod_api::PermissionLevel,
+        silent: bool,
     ) -> (bool, Vec<Text>) {
         use super::commands::Target;
         if self.lan.is_none() {
@@ -56,7 +69,7 @@ impl Game<'_> {
         match target {
             // The acting player, in place for this turn.
             Target::Player => match self.lan_acting_uuid {
-                Some(uuid) => self.run_command_as_player(uuid, line, permission),
+                Some(uuid) => self.run_command_as_player(uuid, line, permission, silent),
                 None => (false, Vec::new()),
             },
             Target::Guest(conn) => {
@@ -72,7 +85,7 @@ impl Game<'_> {
                     return (false, Vec::new());
                 };
                 self.as_guest(conn, |game| {
-                    game.run_command_as_player(uuid, line, permission)
+                    game.run_command_as_player(uuid, line, permission, silent)
                 })
                 .unwrap_or_default()
             }
@@ -100,12 +113,14 @@ impl Game<'_> {
         }
     }
     /// `entity_run_command` for the player `uuid` in place: their own source,
-    /// its lines sent to them and its `broadcastToAdmins` to the other operators.
+    /// its lines sent to them and its `broadcastToAdmins` to the other operators
+    /// unless `silent` suppresses output.
     fn run_command_as_player(
         &mut self,
         uuid: u128,
         line: &str,
         permission: u8,
+        silent: bool,
     ) -> (bool, Vec<Text>) {
         use super::commands::Target;
         // `ServerPlayer.createCommandSourceStack`: the player's own position and
@@ -116,15 +131,18 @@ impl Game<'_> {
         let source = execute::Source {
             pos,
             rot: self.target_rotation(Target::Player),
+            silent,
             ..self.player_source()
         };
         let outer_admins = std::mem::take(&mut self.admin_feedback);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let (ok, lines) = self.run_command_from(source, line, permission);
-            for line in &lines {
-                self.native_send(uuid, system_chat(line));
+            if !silent {
+                for line in &lines {
+                    self.native_send(uuid, system_chat(line));
+                }
+                self.send_admin_feedback(self.lan_acting);
             }
-            self.send_admin_feedback(self.lan_acting);
             (ok, lines)
         }));
         self.admin_feedback = outer_admins;
@@ -304,6 +322,159 @@ mod tests {
                 })
                 .unwrap();
             }
+            assert_eq!(player.game_mode(game), Some(GameMode::Creative));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn silent_player_command_changes_game_mode_without_telling_player_or_ops() {
+        with_guests(|game| {
+            game.build_registries();
+            game.options.dedicated = Some(Vec::new());
+            // Guest 12 is a non-operator; guest 13 is a peer operator who would
+            // receive admin broadcasts from a non-silent `/gamemode` command.
+            let mut receivers = Vec::new();
+            for (conn, permission) in [(12, 0), (13, 2)] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                game.lan
+                    .as_mut()
+                    .unwrap()
+                    .hub
+                    .update_guest(conn, |guest| {
+                        guest.permission = permission;
+                        guest.sender =
+                            horizon_client::lan::PlayerSender::new(tx, std::sync::Arc::default());
+                    })
+                    .unwrap();
+                receivers.push(rx);
+            }
+            // `send_admin_feedback` chooses operators through `hub.ops`
+            // (`admin_feedback::is_op`), not `guest.permission`, so register
+            // guest 13 (uuid 13) there or the peer would hear nothing either way.
+            game.lan.as_mut().unwrap().hub.ops.insert(13, 2);
+            let player = game.player(12).unwrap();
+            assert_eq!(player.game_mode(game), Some(GameMode::Survival));
+
+            // (overlay, translate key, plain text) of every SystemChat queued
+            // on a guest's sender, draining the channel.
+            fn system_chats(
+                rx: &std::sync::mpsc::Receiver<horizon_client::lan::Out>,
+            ) -> Vec<(bool, String, String)> {
+                let mut chats = Vec::new();
+                while let Ok(out) = rx.try_recv() {
+                    let bodies = match out {
+                        horizon_client::lan::Out::Packet(body) => vec![body],
+                        horizon_client::lan::Out::Packets(bodies) => bodies,
+                        horizon_client::lan::Out::Disconnect(_) => continue,
+                    };
+                    for body in bodies {
+                        let mut reader = horizon_protocol::buf::Reader::new(&body);
+                        let Ok(id) = reader.varint() else { continue };
+                        let Ok(C::SystemChat(chat)) = C::decode(id, reader.rest()) else {
+                            continue;
+                        };
+                        let translate = match chat.content.get("translate") {
+                            Some(horizon_core::nbt::Tag::String(value)) => {
+                                value.to_string_lossy()
+                            }
+                            _ => String::new(),
+                        };
+                        chats.push((
+                            chat.overlay,
+                            translate,
+                            horizon_client::component::name_text(&chat.content).plain(),
+                        ));
+                    }
+                }
+                chats
+            }
+
+            game.as_guest(12, |game| {
+                let mut before = game.guest_packets.len();
+                game.chat_capture = Some(vec![Text::literal("outer command")]);
+
+                // Positive control: a non-silent run at permission 2 tells the
+                // acting player and broadcasts `chat.type.admin` to the peer
+                // operator, proving both channels would carry these lines.
+                let control = player.entity().run_command(
+                    game,
+                    "/gamemode creative",
+                    PermissionLevel::from_level(2),
+                );
+                assert!(control);
+                assert_eq!(player.game_mode(game), Some(GameMode::Creative));
+                let control_chat: Vec<_> = game.guest_packets[before..]
+                    .iter()
+                    .filter_map(|packet| match packet {
+                        C::SystemChat(chat) if !chat.overlay => {
+                            Some(horizon_client::component::name_text(&chat.content).plain())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(control_chat, ["Set own game mode to Creative Mode"]);
+                let peer_control = system_chats(&receivers[1]);
+                assert!(
+                    peer_control
+                        .iter()
+                        .any(|(overlay, key, _)| !overlay && key == "chat.type.admin"),
+                    "non-silent control must broadcast chat.type.admin to the peer operator: {peer_control:?}"
+                );
+                let _ = system_chats(&receivers[0]);
+
+                // Back to Survival (also non-silent, drained away) so the
+                // silent runs below start from the asserted state.
+                assert!(player.entity().run_command(
+                    game,
+                    "/gamemode survival",
+                    PermissionLevel::from_level(2),
+                ));
+                assert_eq!(player.game_mode(game), Some(GameMode::Survival));
+                for rx in &receivers {
+                    let _ = system_chats(rx);
+                }
+                before = game.guest_packets.len();
+
+                // Refused at permission 0: fails silently without telling the player or ops.
+                let denied = player.entity().run_command_silent(
+                    game,
+                    "/gamemode creative",
+                    PermissionLevel::from_level(0),
+                );
+                assert!(!denied);
+                assert_eq!(player.game_mode(game), Some(GameMode::Survival));
+
+                // Executed at permission 2: changes game mode without telling the player or ops.
+                let ok = player.entity().run_command_silent(
+                    game,
+                    "/gamemode creative",
+                    PermissionLevel::from_level(2),
+                );
+                assert!(ok);
+                assert_eq!(player.game_mode(game), Some(GameMode::Creative));
+
+                // Neither the player's guest_packets nor either guest's sender received SystemChat.
+                let acting_chat: Vec<_> = game.guest_packets[before..]
+                    .iter()
+                    .filter(|packet| matches!(packet, C::SystemChat(chat) if !chat.overlay))
+                    .collect();
+                assert!(
+                    acting_chat.is_empty(),
+                    "silent player command must not send SystemChat to acting player"
+                );
+                for rx in &receivers {
+                    let chats = system_chats(rx);
+                    assert!(
+                        chats.iter().all(|(overlay, _, _)| *overlay),
+                        "silent player command must not broadcast feedback: {chats:?}"
+                    );
+                }
+                let outer = game.chat_capture.take().unwrap();
+                assert_eq!(outer.len(), 1);
+                assert_eq!(outer[0].plain(), "outer command");
+            })
+            .unwrap();
             assert_eq!(player.game_mode(game), Some(GameMode::Creative));
         });
     }

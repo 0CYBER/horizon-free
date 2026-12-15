@@ -1,0 +1,2 @@
+ids = ["handle:EntityRef::run_command_silent"]
+why = "Adds a silent variant of EntityRef::run_command that runs with a suppressed command source so player-targeted commands skip player feedback and operator broadcasts while keeping existing run_command signatures unchanged."
