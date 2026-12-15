@@ -286,18 +286,14 @@ pub struct ItemInfo {
     pub block_transformer: Option<String>,
     /// Has a default `bundle_contents` (the bundles, `BundleItem`).
     pub bundle: bool,
-    /// The ids of the item's default components (its prototype's keys).
     pub components: Vec<String>,
+    /// Default `minecraft:entity_data` from the item prototype (`items.json`).
+    pub entity_data: Option<horizon_core::nbt::Tag>,
     /// Opaque native component defaults, keyed by their registered name.
     pub custom_components: std::collections::BTreeMap<String, horizon_core::nbt::Tag>,
-    /// A content mod's item: the vanilla item it copies (its `template`), whose
-    /// behaviour it has where Horizon follows the template (`ItemInfo::is`).
-    /// None for vanilla's items.
+    /// A content mod's item: the vanilla `template` it copies (`ItemInfo::is`).
     pub template: Option<Arc<str>>,
-    /// `Item.requiredFeatures`: the feature flags the item needs a level to
-    /// enable (`ItemStack.isItemEnabled`). Empty is vanilla's default set,
-    /// `FeatureFlags.VANILLA_SET` (`minecraft:vanilla`), which every item the
-    /// resource tables load declares.
+    /// `Item.requiredFeatures` (`ItemStack.isItemEnabled`); empty is vanilla default.
     pub required_features: Vec<String>,
 }
 impl ItemInfo {
@@ -1278,6 +1274,10 @@ impl Items {
                         .as_object()
                         .map(|c| c.keys().cloned().collect())
                         .unwrap_or_default(),
+                    entity_data: c
+                        .get("minecraft:entity_data")
+                        .filter(|v| v.is_object())
+                        .map(horizon_client_core::scoreboard::json_to_tag),
                     custom_components: c
                         .as_object()
                         .into_iter()
@@ -1296,8 +1296,7 @@ impl Items {
                         .map(|(_, rest)| (*rest).to_owned())
                         .or_else(|| mod_remainders.get(name).cloned()),
                     template: mod_templates.get(name).map(|t| Arc::from(t.as_str())),
-                    // The resource tables record no required features: every
-                    // loaded item declares vanilla's default set when empty.
+                    // Resource tables record no required features (vanilla default when empty).
                     required_features: Vec::new(),
                     villager_food: c["minecraft:villager_food"]["nutrition"]
                         .as_i64()

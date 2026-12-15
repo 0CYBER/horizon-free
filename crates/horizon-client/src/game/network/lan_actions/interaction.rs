@@ -1118,7 +1118,9 @@ impl Game<'_> {
         } else {
             g.inventory.get(g.selected).and_then(Option::as_ref)
         };
-        if held.is_some_and(|s| s.item.ends_with("_spawn_egg")) {
+        if held.is_some_and(|s| {
+            horizon_client::block_entity_item::is_spawn_egg(s, world_items!(self).get(&s.item))
+        }) {
             let hit = self
                 .as_guest_at(gi, conn, |g| g.with_hand(hand, |g| g.spawn_egg_fluid_hit()))
                 .ok()

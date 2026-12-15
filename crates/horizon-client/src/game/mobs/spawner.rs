@@ -707,18 +707,25 @@ impl Game<'_> {
         by_player: bool,
     ) {
         let op = by_player && self.acting_player_is_op();
+        let info = world_items!(self).get(&stack.item);
         let configures = stack
             .data()
             .is_some_and(|d| d.custom_name.is_some() || d.other("minecraft:custom_data").is_some())
-            || horizon_client::block_entity_item::spawn_egg_entity_data(stack, kind, op).is_some();
+            || horizon_client::block_entity_item::spawn_egg_entity_data_with(stack, info, kind, op)
+                .is_some();
         if !configures {
             return;
         }
         let Some(own) = self.command_target_nbt(target) else {
             return;
         };
-        let tag =
-            horizon_client::block_entity_item::stack_configured_entity_by(stack, kind, &own, op);
+        let tag = horizon_client::block_entity_item::stack_configured_entity_by(
+            stack,
+            world_items!(self).get(&stack.item),
+            kind,
+            &own,
+            op,
+        );
         // The entity's own compound, its name and data merged in: it loads back.
         let _ = self.apply_entity_nbt(target, tag);
     }

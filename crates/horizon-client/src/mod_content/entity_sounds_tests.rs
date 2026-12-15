@@ -17,6 +17,7 @@ fn a_living_mod_types_row_is_its_templates_with_its_attributes() {
         passenger_attachments: attachments.to_vec(),
         width: None,
         height: None,
+        allowed_in_peaceful: None,
     };
     let modded = ghoul(&[("minecraft:max_health", 40.0)], &[[0.0, 0.7, -0.1]]);
     let written: serde_json::Value =
@@ -55,6 +56,7 @@ fn a_living_mod_types_declared_box_replaces_its_templates() {
         passenger_attachments: Vec::new(),
         width,
         height,
+        allowed_in_peaceful: None,
     };
     let text = |t: &EntityType| String::from_utf8(mod_entity_row(&row, t).unwrap()).unwrap();
     let template_row = zombie.replace(
@@ -83,4 +85,14 @@ fn a_living_mod_types_declared_box_replaces_its_templates() {
         seated["passenger_attachments"],
         serde_json::json!([[0.0, 0.7, -0.1]])
     );
+    let mut peaceful = raider(None, None);
+    peaceful.allowed_in_peaceful = Some(true);
+    let peaceful: serde_json::Value = serde_json::from_str(&text(&peaceful)).unwrap();
+    assert_eq!(peaceful["allowed_in_peaceful"], serde_json::json!(true));
+    let mut forbidden = raider(None, None);
+    forbidden.allowed_in_peaceful = Some(false);
+    let forbidden: serde_json::Value = serde_json::from_str(&text(&forbidden)).unwrap();
+    assert_eq!(forbidden["allowed_in_peaceful"], serde_json::json!(false));
+    let inherited: serde_json::Value = serde_json::from_str(&text(&raider(None, None))).unwrap();
+    assert!(inherited.get("allowed_in_peaceful").is_none());
 }

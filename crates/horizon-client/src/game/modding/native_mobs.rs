@@ -186,12 +186,7 @@ impl Game<'_> {
         } else {
             ["minecraft:", kind].concat()
         };
-        let monster = self
-            .res
-            .mob_types()
-            .get(&qualified)
-            .is_some_and(|t| t.category == "monster");
-        if monster && self.ui.difficulty == 0 {
+        if self.ui.difficulty == 0 && !self.entity_allowed_in_peaceful(&qualified) {
             return None;
         }
         let id = self.spawn_mob(

@@ -803,12 +803,8 @@ impl Game<'_> {
             }
             return Ok((self.default_execute(pos, facing, stack), CLICK));
         }
-        // DispenserBlock.getDefaultDispenseMethod: an egg without ENTITY_DATA drops as an item.
-        if stack.item.ends_with("_spawn_egg")
-            && stack
-                .data()
-                .is_none_or(|data| data.other("!minecraft:entity_data").is_none())
-        {
+        // DispenserBlock.getDefaultDispenseMethod: an egg without effective ENTITY_DATA drops as an item.
+        if self.spawn_egg_type(&stack).is_some() {
             return self.dispense_spawn_egg(pos, facing, stack);
         }
         Ok((self.default_execute(pos, facing, stack), CLICK))
@@ -1289,10 +1285,13 @@ impl Game<'_> {
         facing: Direction,
         stack: ItemStack,
     ) -> Result<Dispensed> {
-        // `SpawnEggItem.getType` null (`[!entity_data]`): the stack stays.
-        let Some(kind) = horizon_client::block_entity_item::spawn_egg_type(&stack) else {
+        // `SpawnEggItem.getType` null (`[!entity_data]`) or disallowed in Peaceful: the stack stays.
+        let Some(kind) = self.spawn_egg_type(&stack) else {
             return Ok((Some(stack), CLICK));
         };
+        if self.ui.difficulty == 0 && !self.entity_allowed_in_peaceful(&kind) {
+            return Ok((Some(stack), CLICK));
+        }
         let front = offset(pos, facing);
         let Some(id) = self.spawn_mob_at(&kind, front, facing != Direction::Up) else {
             return Ok((Some(stack), CLICK));

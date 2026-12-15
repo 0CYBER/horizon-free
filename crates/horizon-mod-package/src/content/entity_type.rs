@@ -47,6 +47,11 @@ pub struct EntityType {
     /// then vanilla's default for the box, `0.85 * height`.
     #[serde(default, deserialize_with = "deserialize_height")]
     pub height: Option<f32>,
+    /// Whether a living type is allowed in Peaceful (`EntityType.isAllowedInPeaceful`).
+    /// Omitted inherits the template's value; `null` and non-booleans are refused, and
+    /// thrown types cannot set it.
+    #[serde(default, deserialize_with = "deserialize_allowed_in_peaceful")]
+    pub allowed_in_peaceful: Option<bool>,
 }
 
 fn deserialize_passenger_attachments<'de, D: serde::Deserializer<'de>>(
@@ -124,6 +129,12 @@ impl EntityType {
                 self.template
             ));
         }
+        if self.allowed_in_peaceful.is_some() {
+            return Err(format!(
+                "{name}: only a living type has allowed_in_peaceful (its template is {})",
+                self.template
+            ));
+        }
         Ok(())
     }
 
@@ -170,6 +181,15 @@ fn deserialize_width<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f3
 }
 fn deserialize_height<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
     deserialize_side(d, "height")
+}
+
+fn deserialize_allowed_in_peaceful<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<bool>, D::Error> {
+    let value = bool::deserialize(d).map_err(|e| {
+        serde::de::Error::custom(format!("allowed_in_peaceful is not a boolean: {e}"))
+    })?;
+    Ok(Some(value))
 }
 
 fn deserialize_shadow<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
@@ -303,6 +323,56 @@ capabilities = ["registries"]
                 let error = Content::read(&path, &package.manifest).unwrap_err();
                 assert!(error.contains(name), "{error}");
             }
+        }
+    }
+
+    #[test]
+    fn allowed_in_peaceful_reads_booleans_and_refuses_invalid_or_thrown() {
+        let name = "data/bird/horizon/entity_type/mob.json";
+        assert_eq!(
+            read(r#"{"template": "minecraft:zombie"}"#)
+                .unwrap()
+                .entity_types[0]
+                .allowed_in_peaceful,
+            None
+        );
+        assert_eq!(
+            read(r#"{"template": "minecraft:zombie", "allowed_in_peaceful": true}"#)
+                .unwrap()
+                .entity_types[0]
+                .allowed_in_peaceful,
+            Some(true)
+        );
+        assert_eq!(
+            read(r#"{"template": "minecraft:villager", "allowed_in_peaceful": false}"#)
+                .unwrap()
+                .entity_types[0]
+                .allowed_in_peaceful,
+            Some(false)
+        );
+        for (file, why) in [
+            (
+                r#"{"template": "minecraft:zombie", "allowed_in_peaceful": null}"#,
+                "allowed_in_peaceful is not a boolean",
+            ),
+            (
+                r#"{"template": "minecraft:zombie", "allowed_in_peaceful": "false"}"#,
+                "allowed_in_peaceful is not a boolean",
+            ),
+            (
+                r#"{"template": "minecraft:zombie", "allowed_in_peaceful": 0}"#,
+                "allowed_in_peaceful is not a boolean",
+            ),
+            (
+                r#"{"template": "minecraft:snowball", "item": "bird:gem", "allowed_in_peaceful": false}"#,
+                "only a living type has allowed_in_peaceful",
+            ),
+        ] {
+            let error = read(file).unwrap_err();
+            assert!(
+                error.contains(name) && error.contains(why),
+                "{file}: {error}"
+            );
         }
     }
 }

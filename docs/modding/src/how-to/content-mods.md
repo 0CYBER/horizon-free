@@ -589,6 +589,12 @@ gets its own damage and durability, or a tool its mining speed:
     "!minecraft:repairable": {} } }
 ```
 
+A spawn egg copied from a vanilla spawn-egg template inherits that template's
+`minecraft:entity_data`, so it spawns the template's type unless `components`
+sets its own: `{ "template": "minecraft:pig_spawn_egg", "components":
+{ "minecraft:entity_data": { "id": "mymod:vulture" } } }` spawns
+`mymod:vulture`, not a pig.
+
 A held item's third-person arm pose follows its use animation, as vanilla's `AvatarRenderer.getArmPose` reads it: the
 `minecraft:consumable` component's `animation` (`eat`, `drink`, `block`, `bow`, `trident`, `crossbow`, `spyglass`,
 `toot_horn`, `brush`, `bundle`, `spear` or `none`), else `block` for an item with `minecraft:blocks_attacks`. A content
@@ -830,6 +836,10 @@ does:
 ```json
 { "template": "minecraft:zombie", "width": 0.6, "height": 1.8 }
 ```
+
+A living type can set optional `allowed_in_peaceful` to `true` or `false` (`EntityType.isAllowedInPeaceful`). Left out,
+it inherits its template's Peaceful eligibility; `null` and non-booleans are refused, and thrown types cannot set the
+key. The flag governs ordinary spawning, Peaceful despawn, spawn egg use/dispensing/prediction, `/summon`, and tooltips.
 
 A living type can set `sounds.ambient`, `sounds.hurt`, `sounds.death` and `sounds.step`:
 

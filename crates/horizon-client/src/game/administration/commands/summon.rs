@@ -23,7 +23,7 @@ impl Game<'_> {
         {
             return Err(err("commands.summon.invalidPosition", &[]));
         }
-        if self.ui.difficulty == 0 && !horizon_client::mobs::finalize::allowed_in_peaceful(kind) {
+        if self.ui.difficulty == 0 && !self.entity_allowed_in_peaceful(kind) {
             return Err(err("commands.summon.failed.peaceful", &[]));
         }
         Ok(())
@@ -54,6 +54,50 @@ impl Game<'_> {
         }
         self.summon_with_nbt(kind, pos, "{}")?
             .ok_or_else(|| err("commands.summon.failed", &[]))
+    }
+
+    /// `EntityType.isAllowedInPeaceful`: the registered flag for a loaded mob
+    /// type, else vanilla's table.
+    pub(in crate::game) fn entity_allowed_in_peaceful(&self, kind: &str) -> bool {
+        let id = if kind.contains(':') {
+            std::borrow::Cow::Borrowed(kind)
+        } else {
+            std::borrow::Cow::Owned(format!("minecraft:{kind}"))
+        };
+        self.res.mob_types().get(id.as_ref()).map_or_else(
+            || horizon_client::mobs::finalize::allowed_in_peaceful(id.as_ref()),
+            |t| t.allowed_in_peaceful(),
+        )
+    }
+
+    /// `SpawnEggItem.getType`: resolves the stack's effective `minecraft:entity_data`
+    /// component against the item prototype.
+    pub(in crate::game) fn spawn_egg_type(
+        &self,
+        stack: &horizon_client::items::ItemStack,
+    ) -> Option<String> {
+        let info = world_items!(self).get(&stack.item);
+        horizon_client::block_entity_item::spawn_egg_type_with(stack, info)
+    }
+
+    /// Recursively drops `Passengers` whose entity type is disallowed in Peaceful,
+    /// along with their subtrees, matching vanilla's checked `loadEntityRecursive`.
+    pub(super) fn prune_peaceful_passengers(&self, tag: &mut horizon_core::nbt::Tag) {
+        use horizon_core::nbt::Tag;
+        let Tag::Compound(c) = tag else { return };
+        let Some(Tag::List(passengers)) = c.get_mut(&"Passengers".into()) else {
+            return;
+        };
+        passengers.retain_mut(|passenger| {
+            let allowed = match passenger.get("id") {
+                Some(Tag::String(id)) => self.entity_allowed_in_peaceful(&id.to_string_lossy()),
+                _ => true,
+            };
+            if allowed {
+                self.prune_peaceful_passengers(passenger);
+            }
+            allowed
+        });
     }
 }
 

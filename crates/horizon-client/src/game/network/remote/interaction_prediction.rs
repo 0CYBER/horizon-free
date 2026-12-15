@@ -512,11 +512,9 @@ impl Game<'_> {
                 // and the click ends.
                 self.with_hand(hand, Game::swing_arm);
                 return true;
-            } else if let Some(stack) = held
-                .as_ref()
-                .filter(|_| item_used)
-                .filter(|s| s.item.ends_with("_spawn_egg"))
-            {
+            } else if let Some(stack) = held.as_ref().filter(|_| item_used).filter(|s| {
+                horizon_client::block_entity_item::is_spawn_egg(s, world_items!(self).get(&s.item))
+            }) {
                 // SpawnEggItem.useOn on a client level: FAIL for a mob that
                 // cannot spawn (the click ends, no swing), else SUCCESS (swing).
                 // Either way no UseItem follows, so the server does not spawn

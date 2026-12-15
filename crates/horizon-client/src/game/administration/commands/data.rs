@@ -1862,10 +1862,7 @@ impl Game<'_> {
         if !matches!(tag, Tag::Compound(_)) {
             return Err(err("argument.nbt.expected.compound", &[]));
         }
-        // SummonCommand.createEntity with an NBT argument passes
-        // `finalize = false`: the mob is what its compound says, and the
-        // `horizon:finalize` marker worldgen leaves on a structure mob is not
-        // the player's to set.
+        // SummonCommand.createEntity with NBT: `finalize = false`, strip worldgen marker.
         strip_finalize_tree(&mut tag);
         set_key(&mut tag, "id", Tag::String(kind.into()));
         // Turtle.readAdditionalSaveData chooses its home before SummonCommand's snapTo.
@@ -1879,9 +1876,10 @@ impl Game<'_> {
             set_key(&mut tag, "home_pos", Tag::IntArray(home.to_vec()));
         }
         place_summoned(&mut tag, pos);
-        // ServerLevel.tryAddFreshEntityWithPassengers: a UUID of the tree that
-        // an entity in the level holds refuses the whole tree, before any of
-        // it joins (players are not looked at here).
+        if self.ui.difficulty == 0 {
+            self.prune_peaceful_passengers(&mut tag);
+        }
+        // ServerLevel.tryAddFreshEntityWithPassengers: UUIDs already in the level refuse the tree.
         if self.summon_tree_uuids(&tag).into_iter().any(|u| {
             self.target_with_uuid(u).is_some_and(|t| t != Target::Player)
                 // A live bolt holds its summon UUID too, though no command

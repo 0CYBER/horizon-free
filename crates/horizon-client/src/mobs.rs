@@ -479,9 +479,7 @@ impl MobTypes {
             Arc::new(HashMap::new())
         };
         let mut out = HashMap::new();
-        // A content mod's living type (its row names a vanilla `template`) is
-        // its template's mob under its own id: the template's model, sounds
-        // and behaviour, with the attributes its row has.
+        // A content mod's living type copies its template's mob under its own id.
         let mod_types = types
             .as_object()
             .into_iter()
@@ -535,6 +533,7 @@ impl MobTypes {
             flags.cannot_be_dismounted_by_item_usage = entity_type_tags
                 .get("minecraft:cannot_be_dismounted_by_item_usage")
                 .is_some_and(|members| members.contains(&id));
+            flags.apply_peaceful(t);
             let passenger_attachments =
                 riders::parse_passenger_attachments(&t["passenger_attachments"]);
             let sound_overrides = entity_sounds::Sounds::load(&id, t)?;

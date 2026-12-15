@@ -689,6 +689,7 @@ pub fn container_loot_line(
 /// entity type id; one it does not know is allowed.
 pub fn spawn_egg_peaceful_line(
     stack: &ItemStack,
+    info: Option<&ItemInfo>,
     peaceful: bool,
     display: &TooltipDisplay,
     allowed_in_peaceful: &dyn Fn(&str) -> bool,
@@ -697,10 +698,8 @@ pub fn spawn_egg_peaceful_line(
     if !peaceful || !display.shows("minecraft:entity_data") {
         return None;
     }
-    // `TypedEntityData.addToTooltip` hangs on the `entity_data` component, whatever the item;
-    // a spawn egg without its own has its mob as the default, and one that
-    // removed it (`[!entity_data]`) shows nothing.
-    let id = crate::block_entity_item::entity_data_type(stack)?;
+    // `TypedEntityData.addToTooltip`: effective `entity_data`, or none when removed.
+    let id = crate::block_entity_item::entity_data_type_with(stack, info)?;
     (!allowed_in_peaceful(&id)).then(|| {
         translate("item.spawn_egg.peaceful").unwrap_or_else(|| "item.spawn_egg.peaceful".into())
     })
@@ -3159,7 +3158,7 @@ mod tests {
             |k: &str| (k == "item.spawn_egg.peaceful").then(|| "Disabled in Peaceful".to_owned());
         let monsters = |id: &str| !matches!(id, "minecraft:zombie" | "minecraft:creeper");
         let line = |s: &ItemStack, peaceful| {
-            spawn_egg_peaceful_line(s, peaceful, &tooltip_display(s), &monsters, &lang)
+            spawn_egg_peaceful_line(s, None, peaceful, &tooltip_display(s), &monsters, &lang)
         };
         let zombie = ItemStack::new("minecraft:zombie_spawn_egg", 1);
         assert_eq!(line(&zombie, true).as_deref(), Some("Disabled in Peaceful"));

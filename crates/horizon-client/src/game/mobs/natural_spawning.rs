@@ -773,8 +773,7 @@ impl LevelHost for NoGame {
     }
     fn potential_spawns(&self, _: Category, _: [i32; 3], _: &mut Vec<SpawnEntry>) {}
 }
-/// The parts of the game a level reads, as plain shared borrows (all `Sync`), so a lane's level
-/// can have them without the `Game`.
+/// Shared borrows of the game (`Sync`) so a lane's level can read them without `Game`.
 #[derive(Clone)]
 #[cfg_attr(not(feature = "upstream-parallel-mobs"), allow(dead_code))]
 pub(super) struct SpawnHost<'g> {
@@ -1112,13 +1111,10 @@ impl horizon_client::mobs::finalize::FinalizeLevel for PassLevel<'_, '_, '_> {
         self.l.game.finalize_halloween()
     }
     fn create(&mut self, kind: &str, _: horizon_client::mobs::spawn_rules::Reason) -> Option<Mob> {
-        use horizon_world::food::Difficulty;
-        if self.l.game.world.health_rules.difficulty == Difficulty::Peaceful
-            && !horizon_client::mobs::finalize::allowed_in_peaceful(kind)
-        {
+        let t = self.l.game.res.mob_types().get(kind)?.clone();
+        if self.l.game.ui.difficulty == 0 && !t.allowed_in_peaceful() {
             return None;
         }
-        let t = self.l.game.res.mob_types().get(kind)?.clone();
         Some(Mob::new(
             self.l.provisional_id(),
             t,
@@ -1133,6 +1129,9 @@ impl horizon_client::mobs::finalize::FinalizeLevel for PassLevel<'_, '_, '_> {
 impl<H: LevelHost> SpawnLevel for Level<'_, H> {
     fn placement_check(&self, entity: &str, reason: Reason, at: [i32; 3], vanilla: bool) -> bool {
         H::placement_check(self, entity, reason, at, vanilla)
+    }
+    fn allowed_in_peaceful(&self, entity: &str, s: Species) -> bool {
+        self.host.allowed_in_peaceful(entity, s)
     }
     fn within_world_border(&self, x: i32, z: i32) -> bool {
         self.host

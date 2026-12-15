@@ -712,10 +712,12 @@ impl Game<'_> {
         // `entity_data` merged over the stand; `ArmorStandItem.useOn` then snaps it
         // to the placement yaw with pitch 0.
         let own = horizon_client::entity_nbt::armor_stand_to_nbt(&stand, [0; 4], None);
-        let mut raw = horizon_client::block_entity_item::stack_configured_entity(
+        let mut raw = horizon_client::block_entity_item::stack_configured_entity_by(
             stack,
+            world_items!(self).get(&stack.item),
             "minecraft:armor_stand",
             &own,
+            false,
         );
         if let Some(mut loaded) = horizon_client::entity_nbt::armor_stand_from_nbt(&raw, stand.id) {
             loaded.first_tick = stand.first_tick;

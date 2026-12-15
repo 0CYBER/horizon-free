@@ -2026,16 +2026,13 @@ impl Game<'_> {
             push(&mut lines, text, gray);
         }
         details.start("minecraft:entity_data", lines.len());
-        // TypedEntityData.addToTooltip: a spawn egg of a monster in Peaceful.
+        // TypedEntityData.addToTooltip: a spawn egg of a type disallowed in Peaceful.
         if let Some(text) = horizon_client::item_tooltip::spawn_egg_peaceful_line(
             stack,
+            world_items!(self).get(&stack.item),
             self.ui.difficulty == 0,
             &display,
-            &|id| {
-                self.res.mob_types().get(id).is_none_or(|t| {
-                    horizon_client::mobs::spawn_rules::allowed_in_peaceful(t.species)
-                })
-            },
+            &|id| self.entity_allowed_in_peaceful(id),
             &translate,
         ) {
             push(&mut lines, text, rgba(255, 85, 85, 255));
@@ -2224,7 +2221,10 @@ impl Game<'_> {
                 .get(&stack.item)
                 .is_some_and(|i| i.block.is_some())
                 && block_entity_item::op_warning(stack)
-                || block_entity_item::spawn_egg_op_warning(stack))
+                || block_entity_item::spawn_egg_op_warning_with(
+                    stack,
+                    self.items().get(&stack.item),
+                ))
         {
             for (i, (key, fallback)) in [
                 ("item.op_warning.line1", "Warning:"),

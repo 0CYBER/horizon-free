@@ -374,8 +374,13 @@ impl Game<'_> {
         // `survives` runs on the configured frame.
         let kind = frame.kind();
         let own = horizon_client::entity_nbt::item_frame_to_nbt(&frame, [0; 4], None);
-        let configured =
-            horizon_client::block_entity_item::stack_configured_entity(stack, kind, &own);
+        let configured = horizon_client::block_entity_item::stack_configured_entity_by(
+            stack,
+            world_items!(self).get(&stack.item),
+            kind,
+            &own,
+            false,
+        );
         if let Some(mut loaded) =
             horizon_client::entity_nbt::item_frame_from_nbt(&configured, frame.id)
         {

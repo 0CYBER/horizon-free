@@ -102,7 +102,10 @@ impl Game<'_> {
         }
         // SpawnEggItem.use on the client succeeds after a SOURCE_ONLY block
         // hit; the server alone tests LiquidBlock and the placement permission.
-        if held.item.ends_with("_spawn_egg") {
+        if horizon_client::block_entity_item::is_spawn_egg(
+            &held,
+            world_items!(self).get(&held.item),
+        ) {
             let succeeded = self.spawn_egg_allowed(&held) && self.bucket_hit().is_some();
             if succeeded {
                 self.with_hand(hand, Game::swing_arm);

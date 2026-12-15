@@ -147,10 +147,10 @@ impl FinalizeLevel for LaneFinalize<'_, '_> {
         finalize::is_halloween()
     }
     fn create(&mut self, kind: &str, _: Reason) -> Option<Mob> {
-        if self.l.w.peaceful() && !finalize::allowed_in_peaceful(kind) {
+        let t = self.l.host.mob_types.get(kind)?.clone();
+        if self.l.w.peaceful() && !t.allowed_in_peaceful() {
             return None;
         }
-        let t = self.l.host.mob_types.get(kind)?.clone();
         Some(Mob::new(self.l.provisional_id(), t, Vec3::ZERO, 0.0))
     }
     fn spawn_data(&self) -> finalize::SpawnData<'_> {

@@ -38,7 +38,9 @@ impl Game<'_> {
         // `spawnOffspringFromSpawnEgg` reads the egg's type on the server).
         if item == "minecraft:lead"
             || item == "minecraft:name_tag" && stack.is_some_and(|s| s.custom_name().is_some())
-            || item.ends_with("_spawn_egg")
+            || stack.is_some_and(|s| {
+                horizon_client::block_entity_item::is_spawn_egg(s, world_items!(self).get(&s.item))
+            })
         {
             return true;
         }

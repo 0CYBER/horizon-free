@@ -39,6 +39,10 @@ pub trait SpawnLevel {
     /// `getHeight(WORLD_SURFACE, x, z)`: above the highest non-air block.
     fn world_surface(&self, x: i32, z: i32) -> i32;
     fn peaceful(&self) -> bool;
+    /// `EntityType.isAllowedInPeaceful` for `entity` (of species `s`).
+    fn allowed_in_peaceful(&self, _entity: &str, s: Species) -> bool {
+        allowed_in_peaceful(s)
+    }
     fn dimension_type(&self) -> &DimensionFacts;
     /// The `gameplay/surface_slime_spawn_chance` environment attribute.
     fn surface_slime_chance(&self, x: i32, y: i32, z: i32) -> f32;
@@ -331,7 +335,7 @@ pub fn check_spawn_rules<L: SpawnLevel>(
     random: &mut impl RandomSource,
     at: [i32; 3],
 ) -> bool {
-    if !allowed_in_peaceful(s) && l.peaceful() {
+    if l.peaceful() && !l.allowed_in_peaceful(entity, s) {
         return false;
     }
     let [x, y, z] = at;
@@ -938,6 +942,8 @@ mod mod_spawn_rule_tests {
         /// What the hook is told the rule answered, and what it answers.
         heard: RefCell<Vec<bool>>,
         hook: Option<bool>,
+        peaceful: bool,
+        peaceful_overrides: std::collections::HashMap<String, bool>,
     }
     impl Flat {
         fn new(rules: &[(&str, SpawnPlacementRule)]) -> Self {
@@ -965,6 +971,8 @@ mod mod_spawn_rule_tests {
                 biome_tags: vec!["test:haunted"],
                 heard: RefCell::default(),
                 hook: None,
+                peaceful: false,
+                peaceful_overrides: Default::default(),
             }
         }
         /// `SpawnPlacements.checkSpawnRules` for a type of the zombie species.
@@ -1022,7 +1030,13 @@ mod mod_spawn_rule_tests {
             1
         }
         fn peaceful(&self) -> bool {
-            false
+            self.peaceful
+        }
+        fn allowed_in_peaceful(&self, entity: &str, s: Species) -> bool {
+            self.peaceful_overrides
+                .get(entity)
+                .copied()
+                .unwrap_or_else(|| allowed_in_peaceful(s))
         }
         fn dimension_type(&self) -> &DimensionFacts {
             DimensionFacts::vanilla("minecraft:overworld").unwrap()
@@ -1157,5 +1171,45 @@ mod mod_spawn_rule_tests {
         torch.flags = (torch.flags & !data::VALID_EMPTY_SPAWN) | data::SIGNAL_SOURCE;
         assert!(!is_valid_empty_spawn(Species::Blaze, &level, 9, 2, 0));
         assert!(is_valid_empty_spawn(Species::Blaze, &level, 0, 2, 0));
+    }
+
+    #[test]
+    fn allowed_in_peaceful_overrides_species_and_short_circuits_placement_predicate() {
+        let mut level = Flat::new(&[
+            ("ruby:friendly_zombie", rule(SpawnLight::Bright)),
+            ("ruby:evil_pig", rule(SpawnLight::Bright)),
+        ]);
+        level.peaceful = true;
+        level
+            .peaceful_overrides
+            .insert("ruby:friendly_zombie".into(), true);
+        level
+            .peaceful_overrides
+            .insert("ruby:evil_pig".into(), false);
+        // Hostile template overridden to allowed_in_peaceful: true passes in Peaceful.
+        assert!(check_spawn_rules(
+            "ruby:friendly_zombie",
+            Species::Zombie,
+            &level,
+            Reason::Natural,
+            &mut LegacyRandom::new(7),
+            [0, 1, 0],
+        ));
+        assert_eq!(level.heard.borrow().len(), 1);
+        // Peaceful template overridden to allowed_in_peaceful: false is refused before
+        // running its placement predicate or invoking the placement check hook.
+        assert!(!check_spawn_rules(
+            "ruby:evil_pig",
+            Species::Pig,
+            &level,
+            Reason::Natural,
+            &mut LegacyRandom::new(7),
+            [0, 1, 0],
+        ));
+        assert_eq!(
+            level.heard.borrow().len(),
+            1,
+            "disallowed type must not evaluate placement hook"
+        );
     }
 }

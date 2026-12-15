@@ -228,10 +228,12 @@ impl Game<'_> {
         // merged over the painting, so a `variant` there replaces the pick (and
         // has to survive, else the use is CONSUME).
         let own = horizon_client::entity_nbt::painting_to_nbt(&candidate, [0; 4], None);
-        let mut raw = horizon_client::block_entity_item::stack_configured_entity(
+        let mut raw = horizon_client::block_entity_item::stack_configured_entity_by(
             stack,
+            world_items!(self).get(&stack.item),
             "minecraft:painting",
             &own,
+            false,
         );
         if let Some((_, _, Some(variant))) = horizon_client::entity_nbt::painting_from_nbt(&raw)
             && *candidate.variant != *variant

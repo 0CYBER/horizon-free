@@ -293,10 +293,12 @@ impl Game<'_> {
         // so a command/datapack cushion's `minecraft:entity_data` (a `CustomName`,
         // a `color`, `Tags`...) is kept on the placed cushion, as for frames.
         let own = horizon_client::entity_nbt::cushion_to_nbt(&cushion, [0; 4], None);
-        let mut raw = horizon_client::block_entity_item::stack_configured_entity(
+        let mut raw = horizon_client::block_entity_item::stack_configured_entity_by(
             stack,
+            world_items!(self).get(&stack.item),
             "minecraft:cushion",
             &own,
+            false,
         );
         if let Some(loaded) = horizon_client::entity_nbt::cushion_from_nbt(&raw, id) {
             cushion = loaded;

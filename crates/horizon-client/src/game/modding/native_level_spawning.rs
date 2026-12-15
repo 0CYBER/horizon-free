@@ -29,6 +29,7 @@ impl Game<'_> {
         let block = pos.map(|v| v.floor() as i32);
         if self.level_in_spawnable_bounds(level, block) != Some(true)
             || !self.world.loaded(block[0], block[2])
+            || (self.ui.difficulty == 0 && !self.entity_allowed_in_peaceful(kind))
         {
             return None;
         }
@@ -47,8 +48,12 @@ impl Game<'_> {
         pos: [f64; 3],
         spawn: &EntitySpawn,
     ) -> Option<EntityRef> {
-        let rotation_finite = spawn.rotation.is_none_or(|r| r.iter().all(|v| v.is_finite()));
-        if spawn.owner.is_some() || !spawn.velocity.iter().all(|v| v.is_finite()) || !rotation_finite
+        let rotation_finite = spawn
+            .rotation
+            .is_none_or(|r| r.iter().all(|v| v.is_finite()));
+        if spawn.owner.is_some()
+            || !spawn.velocity.iter().all(|v| v.is_finite())
+            || !rotation_finite
         {
             return None;
         }
@@ -89,6 +94,7 @@ impl Game<'_> {
         let block = pos.map(|v| v.floor() as i32);
         if self.level_in_spawnable_bounds(level, block) != Some(true)
             || !self.world.loaded(block[0], block[2])
+            || (self.ui.difficulty == 0 && !self.entity_allowed_in_peaceful(kind))
         {
             return None;
         }

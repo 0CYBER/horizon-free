@@ -653,19 +653,14 @@ impl Game<'_> {
         for (_, change) in &again {
             change.apply(self);
         }
-        // A difficulty another region, a command or the console changed: this region's players are told, and a
-        // peaceful level loses its monsters here too.
+        // Tell this region's players of difficulty changes from another region or the console.
         if read_before && (self.ui.difficulty, self.level.difficulty_locked) != difficulty_before {
             self.difficulty_changed_elsewhere();
         }
     }
 
-    /// The difficulty or its lock changed in another game: this one's players are told, and a peaceful level's
-    /// monsters go (`MinecraftServer.setDifficulty`, `updateMobSpawningFlags`).
+    /// Notify players here too; `Mob.checkDespawn` handles Peaceful on the mob's own tick.
     pub(super) fn difficulty_changed_elsewhere(&mut self) {
-        if self.ui.difficulty == 0 {
-            self.mobs.retain(|m| !m.hostile());
-        }
         let Some(host) = self.lan.as_ref() else {
             return;
         };

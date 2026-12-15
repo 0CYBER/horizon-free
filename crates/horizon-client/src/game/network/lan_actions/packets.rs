@@ -1031,9 +1031,10 @@ impl Game<'_> {
                     self.global_change(crate::game::global_tick::Change::Difficulty {
                         difficulty: self.ui.difficulty,
                     });
+                    // As for /difficulty, Mob.checkDespawn applies each type's Peaceful rule.
                     if self.ui.difficulty == 0 {
                         self.mobs.retain(|m| {
-                            let keep = !m.hostile();
+                            let keep = m.kind.allowed_in_peaceful();
                             if !keep {
                                 self.last_hurt_by_player.remove(&m.id);
                             }

@@ -91,17 +91,26 @@ impl finalize::FinalizeLevel for FinalizeGame<'_, '_> {
         self.game.finalize_spawn_event_result(mob, reason)
     }
     fn create(&mut self, kind: &str, _: Reason) -> Option<Mob> {
+        let t = self.game.res.mob_types().get(kind)?.clone();
         if self.game.world.health_rules.difficulty == Difficulty::Peaceful
-            && !finalize::allowed_in_peaceful(kind)
+            && !t.allowed_in_peaceful()
         {
             return None;
         }
-        let t = self.game.res.mob_types().get(kind)?.clone();
         self.game.next_entity += 1;
         Some(Mob::new(self.game.next_entity, t, Vec3::ZERO, 0.0))
     }
     fn spawn_data(&self) -> finalize::SpawnData<'_> {
         self.game.finalize_spawn_data()
+    }
+}
+
+impl super::natural_spawning::SpawnHost<'_> {
+    pub(super) fn allowed_in_peaceful(&self, entity: &str, s: Species) -> bool {
+        self.mob_types.get(entity).map_or_else(
+            || horizon_client::mobs::spawn_rules::allowed_in_peaceful(s),
+            |t| t.allowed_in_peaceful(),
+        )
     }
 }
 

@@ -1574,9 +1574,7 @@ impl Def {
                         | S::CopperGolem
                         | S::Nautilus
                 ),
-            // WaterAnimal.handleAirSupply: it dries out on land; Nautilus's
-            // does the same. Dolphin.handleAirSupply is empty, so a dolphin
-            // takes LivingEntity.baseTick's air like a land mob.
+            // WaterAnimal.handleAirSupply; Dolphin.handleAirSupply is empty.
             needs_water: (aquatic && s != S::Dolphin) || s == S::Nautilus,
             water_sensitive: matches!(s, S::Enderman | S::Blaze | S::SnowGolem | S::Strider),
             animal: !matches!(s, S::Bat | S::SulfurCube | S::Mannequin)
@@ -1586,6 +1584,7 @@ impl Def {
                     s,
                     S::Villager | S::WanderingTrader | S::IronGolem | S::SnowGolem | S::CopperGolem
                 ),
+            not_allowed_in_peaceful: !super::spawn_rules::allowed_in_peaceful(s),
         }
     }
     fn hostile_class(&self) -> bool {
