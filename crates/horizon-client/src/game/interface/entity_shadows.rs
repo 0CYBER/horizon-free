@@ -94,6 +94,7 @@ mod tests {
             game.carts.push(cart);
             let tnt_at = Vec3::new(20.0, 64.0, 0.0);
             game.tnts.push(crate::game::tnt::PrimedTnt {
+                ticks: 0,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 id: 903,

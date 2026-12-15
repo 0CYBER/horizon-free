@@ -19,12 +19,14 @@ use std::{
 struct Raised {
     height: f32,
     drew: AtomicBool,
+    age: AtomicU32,
 }
 impl Raised {
     fn new(height: f32) -> Arc<Self> {
         Arc::new(Self {
             height,
             drew: AtomicBool::new(false),
+            age: AtomicU32::new(0),
         })
     }
     fn drew(&self) -> bool {
@@ -34,9 +36,10 @@ impl Raised {
 impl EntityRenderer for Raised {
     fn submit(
         &self,
-        _: &EntityRenderState,
+        state: &EntityRenderState,
         draw: &mut dyn BlockEntityDrawContext,
     ) -> Result<(), String> {
+        self.age.store(state.age.to_bits(), Ordering::Relaxed);
         let drew = raised_quad(draw, self.height);
         self.drew.store(drew, Ordering::Relaxed);
         Ok(())
@@ -175,14 +178,50 @@ fn item_frame_and_glow_item_frame_resolve_to_their_own_slots() {
     ));
 }
 
+#[test]
+fn tnt_and_experience_orb_resolve_to_their_own_slots() {
+    let (empty, unknown) = resolve(&[]);
+    assert!(unknown.is_empty());
+    assert!(empty.tnt().is_none());
+    assert!(empty.experience_orb().is_none());
+
+    let (tnt_only, unknown) = resolve(&["minecraft:tnt"]);
+    assert!(unknown.is_empty());
+    assert!(tnt_only.tnt().is_some());
+    assert!(tnt_only.experience_orb().is_none());
+
+    let (orb_only, unknown) = resolve(&["minecraft:experience_orb"]);
+    assert!(unknown.is_empty());
+    assert!(orb_only.tnt().is_none());
+    assert!(orb_only.experience_orb().is_some());
+
+    let tnt_renderer = Raised::new(10.0) as Arc<dyn EntityRenderer>;
+    let orb_renderer = Raised::new(20.0) as Arc<dyn EntityRenderer>;
+    let registered = BTreeMap::from([
+        ("minecraft:tnt".to_owned(), tnt_renderer.clone()),
+        ("minecraft:experience_orb".to_owned(), orb_renderer.clone()),
+    ]);
+    let (both, unknown) =
+        EntityRendererTable::resolve(&registered, &TYPES, &Default::default(), |_| false);
+    assert!(unknown.is_empty());
+    assert!(Arc::ptr_eq(&both.tnt().unwrap().inner, &tnt_renderer));
+    assert!(Arc::ptr_eq(
+        &both.experience_orb().unwrap().inner,
+        &orb_renderer
+    ));
+}
+
 /// The renderers the scene's mod registers: `ruby:bolt` twice (`first` 100 blocks up, then
-/// `second` 200 up), `minecraft:oak_boat` (`boat`, 300 up) and `ruby:spike` (`spike`, failing its
-/// first call). `ruby:dart` has none.
+/// `second` 200 up), `minecraft:oak_boat` (`boat`, 300 up), `ruby:spike` (`spike`, failing its
+/// first call), `minecraft:tnt` (`tnt`, 500 up) and `minecraft:experience_orb` (`experience_orb`,
+/// 600 up). `ruby:dart` has none.
 struct Scene {
     first: Arc<Raised>,
     second: Arc<Raised>,
     boat: Arc<Raised>,
     spike: Arc<Flaky>,
+    tnt: Arc<Raised>,
+    experience_orb: Arc<Raised>,
 }
 
 /// The camera, south of the entities and looking at them.
@@ -243,8 +282,17 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         second: Raised::new(200.0),
         boat: Raised::new(300.0),
         spike: Arc::default(),
+        tnt: Raised::new(500.0),
+        experience_orb: Raised::new(600.0),
     };
-    struct Renderers(Arc<Raised>, Arc<Raised>, Arc<Raised>, Arc<Flaky>);
+    struct Renderers(
+        Arc<Raised>,
+        Arc<Raised>,
+        Arc<Raised>,
+        Arc<Flaky>,
+        Arc<Raised>,
+        Arc<Raised>,
+    );
     #[mod_api::__subscriptions]
     impl Hooks for Renderers {
         fn register_entity_renderers(
@@ -260,6 +308,12 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
             event
                 .renderers
                 .register("ruby:spike".into(), self.3.clone());
+            event
+                .renderers
+                .register("minecraft:tnt".into(), self.4.clone());
+            event
+                .renderers
+                .register("minecraft:experience_orb".into(), self.5.clone());
         }
     }
     let renderers = Renderers(
@@ -267,6 +321,8 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         scene.second.clone(),
         scene.boat.clone(),
         scene.spike.clone(),
+        scene.tnt.clone(),
+        scene.experience_orb.clone(),
     );
     let mods = vec![mod_api::ModEntry::new("ruby", Box::new(renderers))].into();
     mod_platform::testing::with_mods(mods, || {
@@ -289,6 +345,48 @@ fn a_registered_thrown_type_draws_the_later_renderer_and_no_item() {
             assert!(bolt.iter().all(|v| (200.0..=201.0).contains(&above(v))));
             assert!(scene.second.drew());
             assert!(!scene.first.drew(), "the replaced registration never draws");
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn primed_tnt_and_experience_orbs_draw_their_registered_renderers() {
+    in_scene(
+        "primed_tnt_and_experience_orbs_draw_their_registered_renderers",
+        |game, scene| {
+            game.tnts.clear();
+            game.add_primed_tnt(
+                horizon_core::position::BlockPos::new(0, 64, 0),
+                0.0,
+                20,
+                None,
+                None,
+            );
+            let mut tnt = Vec::new();
+            game.tnt_geometry(CAMERA, 0.5, &mut tnt);
+            assert_eq!(scene.tnt.age.load(Ordering::Relaxed), 0.5_f32.to_bits());
+            assert_eq!(tnt.len(), 4, "one quad and no built-in TNT cube: {tnt:?}");
+            assert!(tnt.iter().all(|v| (500.0..=501.0).contains(&above(v))));
+            assert!(scene.tnt.drew());
+
+            game.orbs.clear();
+            game.orbs.push(horizon_client::entities::ExperienceOrb::new(
+                101,
+                feet(),
+                horizon_core::geometry::Vec3::ZERO,
+                5,
+            ));
+            let mut orb_out = Vec::new();
+            let live = game.orbs.iter().map(|o| (o, FEET, 1.0));
+            game.orb_geometry(CAMERA, live, None, &mut orb_out);
+            assert_eq!(
+                orb_out.len(),
+                4,
+                "one quad and no built-in orb billboard: {orb_out:?}"
+            );
+            assert!(orb_out.iter().all(|v| (600.0..=601.0).contains(&above(v))));
+            assert!(scene.experience_orb.drew());
         },
     );
 }

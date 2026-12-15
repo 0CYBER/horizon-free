@@ -1,0 +1,1 @@
+horizon-client game::native_entity_renderers_tests::primed_tnt_and_experience_orbs_draw_their_registered_renderers lib daily child-process

@@ -21,6 +21,8 @@ pub struct PrimedTnt {
     pub position: Vec3,
     pub previous: Vec3,
     pub velocity: Vec3,
+    /// Ticks lived, independent of the initial or synchronized fuse.
+    pub ticks: u32,
     pub fuse: i32,
     pub on_ground: bool,
     /// `Entity.fallDistance` (`fall_distance` in its save).
@@ -214,6 +216,7 @@ impl PrimedTnt {
         blocks: Option<&horizon_world::movement_properties::BoundMovementProperties>,
         entities: &[Aabb],
     ) -> Result<(Vec<BlockPos>, Option<f64>)> {
+        self.ticks += 1;
         self.previous = self.position;
         self.velocity.y -= self.get_gravity();
         let wanted = self.velocity;

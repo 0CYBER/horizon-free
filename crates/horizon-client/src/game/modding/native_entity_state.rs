@@ -1916,6 +1916,7 @@ mod detonate_tests {
         with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             game.tnts.push(super::super::tnt::PrimedTnt {
+                ticks: 0,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),
@@ -1966,6 +1967,7 @@ mod fuse_tests {
         with_game(|game| {
             game.options.dedicated = Some(Vec::new());
             game.tnts.push(super::super::tnt::PrimedTnt {
+                ticks: 0,
                 attachment_lifetime: Default::default(),
                 rotation: [0.0, 0.0],
                 join: Default::default(),

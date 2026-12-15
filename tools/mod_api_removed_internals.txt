@@ -261,6 +261,8 @@ horizon_client::game::pick_entity::Game<'_>::entity_pick_result  #22774
 horizon_client::game::recipe_book::CHECK_REFRESHES  #22539
 horizon_client::game::recipe_book::CheckAnswer::refreshes  kind=field  #22539
 horizon_client::game::dedicated::Game<'_>::online_player  #16619
+horizon_client::game::Game<'_>::orb_geometry  #22815
+horizon_client::game::tnt::Game<'_>::tnt_geometry  #22815
 horizon_client::game::native_entity_invulnerable::Game<'_>::saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_invulnerable::Game<'_>::set_saved_invulnerable_flag  #22673
 horizon_client::game::native_entity_state::Body::Other::0  #22673

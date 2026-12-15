@@ -389,6 +389,7 @@ impl Game<'_> {
                 entity_nbt::loaded_rotation(&tag)
             };
             self.tnts.push(crate::game::tnt::PrimedTnt {
+                ticks: 0,
                 used_portal,
                 attachment_lifetime: Default::default(),
                 rotation,

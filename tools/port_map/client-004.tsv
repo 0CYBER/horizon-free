@@ -142,10 +142,10 @@ TippableArrowRenderer.extractRenderState	port	crates/horizon-client/src/projecti
 TntMinecartRenderer.submitMinecartContents	port	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	TNT block swell and white flash
 TntMinecartRenderer.submitWhiteSolidBlock	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	white overlay built inline
 TntMinecartRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/minecarts.rs::Game::cart_geometry	fuse read from the cart
-TntRenderer.submit	port	crates/horizon-client/src/game/entities/tnt.rs::Game::tnt_geometry	swell and white flash
-TntRenderer.getSwellAmount	inline	crates/horizon-client/src/game/entities/tnt.rs::Game::tnt_geometry	swell curve folded in
-TntRenderer.isLit	inline	crates/horizon-client/src/game/entities/tnt.rs::Game::tnt_geometry	flash every 5 ticks
-TntRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/tnt.rs::Game::tnt_geometry	fuse read there
+TntRenderer.submit	port	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_geometry	swell and white flash
+TntRenderer.getSwellAmount	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_geometry	swell curve folded in
+TntRenderer.isLit	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_geometry	flash every 5 ticks
+TntRenderer.extractRenderState	inline	crates/horizon-client/src/game/entities/tnt_draw.rs::Game::tnt_geometry	fuse read there
 TropicalFishRenderer.getTextureLocation	port	crates/horizon-client/src/mobs/render.rs::body	small or large texture
 TropicalFishRenderer.extractRenderState	port	crates/horizon-client/src/mobs/render.rs::body_color	pattern colours
 TropicalFishRenderer.submit	port	crates/horizon-client/src/mobs/render.rs::body	small or large model
