@@ -7227,13 +7227,19 @@ impl Renderer {
             self.cloud_capacity = 4;
         }
         // The Hi-Z pyramid and the depth it bound are the window's: the next world's
-        // first `bind_depth` makes them again.
+        // first `bind_depth` makes them again. The test and phase 2 buffers the world
+        // grew, and the bind group that held its origins, go with it (#19332).
         if let Some(cull) = &mut self.cull {
-            cull.forget_depth();
+            cull.release(&self.device);
         }
         // The visibility buffer's IDs and block tables were sized by a world's pages.
         if let Some(vis) = &mut self.visbuf {
             vis.release();
+        }
+        // The frame's flat buffers grew to the world's peak view, and so did the scratch
+        // behind them: the next world's frames fill and grow them at its own (#19332).
+        if let Some(flat) = &mut self.flat {
+            flat.release(&self.device);
         }
         if let Some(gpu) = &mut self.gpu_culling {
             gpu.release(&self.device);
@@ -7250,9 +7256,10 @@ impl Renderer {
         self.static_entity_sections.clear();
         self.static_entity_sections.shrink_to_fit();
         self.reset_world_buffers();
-        // The skin's bind group still holds the entity buffer `reset_world_buffers` replaced.
+        // The skin's bind group still holds the entity buffer `reset_world_buffers` replaced;
+        // its model and parts/jobs buffers grew to the world's peak too (#19332).
         if let Some(skin) = &mut self.entity_skin {
-            skin.forget_group();
+            skin.release();
         }
     }
     /// The buffers a world grew back to the sizes `Renderer::new` makes; a world that

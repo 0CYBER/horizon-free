@@ -1401,6 +1401,49 @@ impl Cull {
         }
     }
 
+    /// A world left (`Renderer::release_world_memory`): as `forget_depth`, and the buffer
+    /// group the world filled gives its room back (#19332): the bind group that held its
+    /// origins, the phase 2 and test buffers and their lists. The next world's frame makes
+    /// and grows them again; where there is no room for the smaller buffers, the grown ones
+    /// stay, as `reset_world_buffers` leaves the buffers it cannot replace.
+    pub fn release(&mut self, device: &wgpu::Device) {
+        self.forget_depth();
+        self.group = None;
+        if self.phase2_capacity > 1
+            && let Some(phase2) =
+                super::frame_targets::buffer(device, "Section draws, phase 2", WORDS, PHASE2_USAGE)
+        {
+            self.phase2 = phase2;
+            self.phase2_capacity = 1;
+        }
+        if self.tests_capacity > 1
+            && let (Some(tests), Some(results)) = (
+                super::frame_targets::buffer(device, "Section tests", TEST_BYTES, TESTS_USAGE),
+                super::frame_targets::buffer(device, "Section test results", 4, RESULTS_USAGE),
+            )
+        {
+            self.tests = tests;
+            self.results = results;
+            self.tests_capacity = 1;
+        }
+        self.test_data.clear();
+        self.test_data.shrink_to_fit();
+        self.test_slots.clear();
+        self.test_slots.shrink_to_fit();
+        self.test_indices.clear();
+        self.test_indices.shrink_to_fit();
+        // The world's seen slots and hidden share go, so the next world starts as a fresh
+        // `Cull` does. A readback still in flight from the world that left is not dropped:
+        // the next `begin` may still apply it, putting its old slots into `seen` and its old
+        // share into `hidden`; the frame's output is the same either way, only its culling
+        // choice may carry over.
+        self.seen.clear();
+        self.seen.shrink_to_fit();
+        self.seen_tiles.clear();
+        self.seen_tiles.shrink_to_fit();
+        self.hidden = ([0; 2], 1.0);
+    }
+
     /// Before the world pass (`Compute` and `InShader`): the binding of the depth
     /// the world is drawn with this frame (and cached Hi-Z pyramid for `Compute`).
     pub fn bind_depth(&mut self, device: &wgpu::Device, depth: &wgpu::TextureView) {
@@ -2545,5 +2588,89 @@ struct Rect {
         } else if Cull::supported_raster(&adapter, &device) == Some(DepthTest::Early) {
             assert_eq!(Cull::supported(&adapter, &device), Some(DepthTest::Early));
         }
+    }
+
+    /// A world that left gives its cull buffers back (#19332): `release` returns the
+    /// phase 2, test and result buffers the world grew to the sizes `new` made and drops
+    /// the bind group and seen slots it held; the next world's upload grows them again.
+    #[test]
+    fn a_world_that_left_gives_its_cull_buffers_back() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
+        let features = (adapter.features() & wgpu::Features::INDIRECT_FIRST_INSTANCE)
+            | Cull::features(&adapter);
+        if !features.contains(wgpu::Features::INDIRECT_FIRST_INSTANCE) {
+            eprintln!("skipped: adapter lacks INDIRECT_FIRST_INSTANCE");
+            return;
+        }
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: features,
+            ..Default::default()
+        }))
+        .expect("GPU test device creation failed");
+        let Some(mut cull) = Cull::pick(
+            &adapter,
+            &device,
+            wgpu::TextureFormat::Rgba8Unorm,
+            DepthTest::Compute,
+        ) else {
+            eprintln!("skipped: occlusion culling unavailable");
+            return;
+        };
+        let (phase2_start, tests_start, results_start) =
+            (cull.phase2.size(), cull.tests.size(), cull.results.size());
+        let origins = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test origins"),
+            size: 16 * 16,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test globals"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut uploads = super::super::upload::Uploads::new(&device);
+        let frame = |cull: &mut Cull, uploads: &mut super::super::upload::Uploads, count: usize| {
+            let _ = cull.begin(&device);
+            for i in 0..count {
+                assert!(
+                    cull.deferred(i, i as u32, 1, 6, [[-0.5, 0.0, 0.25], [0.5, 1.0, 0.5]])
+                        .is_some()
+                );
+            }
+            let phase2 = vec![[6u32, 1, 0, 0, 0]; count];
+            let mut encoder = device.create_command_encoder(&Default::default());
+            cull.upload(&device, uploads, &mut encoder, &phase2, &origins, &globals);
+            uploads.finish(&encoder);
+            queue.submit([encoder.finish()]);
+        };
+        // A world at its peak: more tests and phase 2 draws than the start buffers hold.
+        frame(&mut cull, &mut uploads, 8);
+        assert_eq!((cull.phase2_capacity, cull.tests_capacity), (8, 8));
+        assert_eq!(cull.phase2.size(), 8 * WORDS);
+        assert_eq!(cull.tests.size(), 8 * TEST_BYTES);
+        assert_eq!(cull.results.size(), 8 * 4);
+        assert!(cull.group.is_some());
+        cull.release(&device);
+        assert!(cull.group.is_none(), "the bind group that held the origins");
+        assert_eq!((cull.phase2_capacity, cull.tests_capacity), (1, 1));
+        assert_eq!(cull.phase2.size(), phase2_start);
+        assert_eq!(cull.tests.size(), tests_start);
+        assert_eq!(cull.results.size(), results_start);
+        assert!(
+            cull.test_data.is_empty() && cull.test_slots.is_empty() && cull.test_indices.is_empty(),
+            "the frame's test lists are empty"
+        );
+        // The next world's frame grows them again from the start.
+        frame(&mut cull, &mut uploads, 2);
+        assert_eq!((cull.phase2_capacity, cull.tests_capacity), (2, 2));
+        assert_eq!(cull.phase2.size(), 2 * WORDS);
+        assert_eq!(cull.tests.size(), 2 * TEST_BYTES);
+        assert_eq!(cull.results.size(), 2 * 4);
+        assert!(cull.group.is_some(), "the next world binds its origins");
     }
 }

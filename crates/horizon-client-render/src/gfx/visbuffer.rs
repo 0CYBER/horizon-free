@@ -391,11 +391,13 @@ impl Visbuffer {
 
     /// The world left (`Renderer::release_world_memory`): its IDs and block tables go
     /// with it, and the next `fit` makes them again at the size that world needs
-    /// (#19332).
+    /// (#19332). A size that had no room is tried again: what it failed to make was
+    /// just freed, as a fresh `Visbuffer` would try.
     pub fn release(&mut self) {
         self.clear();
         self.blocks = None;
         self.ids = None;
+        self.no_room = None;
     }
 
     /// Forgets copied block-table generations and cached resolve bind groups after an abandoned
@@ -1221,6 +1223,76 @@ mod tests {
         assert!(
             px3[2] > 180 && px3[0] < 60,
             "frame 3 after discarded frame must re-copy block table and resolve origin_1 (blue): {px3:?}"
+        );
+    }
+
+    /// A world that left retries a window size that had no room (#19332): `release` drops
+    /// what the world had and forgets the size that failed, so the next `fit` at that size
+    /// can make the IDs and block tables again.
+    #[test]
+    fn a_world_that_left_retries_a_size_that_had_no_room() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
+        // The visibility buffer's page layout binds two more storage buffers per page slot:
+        // it needs the adapter's limits, not the default device's eight.
+        if adapter.limits().max_storage_buffers_per_shader_stage < STORAGE_BUFFERS {
+            eprintln!("adapter lacks {STORAGE_BUFFERS} storage buffers: skipped");
+            return;
+        }
+        let desc = wgpu::DeviceDescriptor {
+            label: Some("Visbuffer world exit test"),
+            required_limits: adapter.limits(),
+            ..Default::default()
+        };
+        let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&desc)) else {
+            eprintln!("no GPU device: skipped");
+            return;
+        };
+        let terrain_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Visbuffer test terrain layout"),
+            entries: &super::super::native_material::terrain_entries(),
+        });
+        let Some(mut flat) = Flat::test_flat(
+            &device,
+            &terrain_layout,
+            4 * crate::gfx::arena::GRAIN,
+            false,
+        ) else {
+            eprintln!("skipped: flat pipelines unavailable");
+            return;
+        };
+        flat.calls = vec![super::super::flat::Call {
+            page: 0,
+            first: 0,
+            count: 6,
+        }];
+        flat.solid_calls = 1;
+        let mut vis = Visbuffer::new(
+            &device,
+            &terrain_layout,
+            &flat,
+            (wgpu::TextureFormat::Rgba8Unorm, false),
+            &[("SPRITE_ARRAYS", 1.0), ("SPRITE_SPLIT", 2048.0)],
+        );
+        let size = [64u32, 64u32];
+        // A size the IDs had no room at (#13624): it is not tried again at that size...
+        super::super::frame_targets::NO_ROOM.set(1);
+        assert!(!vis.fit(&device, size, &flat));
+        assert_eq!(vis.no_room, Some(size));
+        super::super::frame_targets::NO_ROOM.set(0);
+        assert!(
+            !vis.fit(&device, size, &flat),
+            "a size that had no room is not retried"
+        );
+        // ...until the world leaves: what failed to be made was just freed, and the same
+        // size fits again, as a fresh renderer would try.
+        vis.release();
+        assert_eq!(vis.no_room, None);
+        assert!(
+            vis.fit(&device, size, &flat),
+            "the same size fits after release"
         );
     }
 }
