@@ -120,13 +120,24 @@ fn matches_at(text: &str, at: usize, word: &str) -> Option<usize> {
 pub fn fit(text: &str) -> &str {
     let mut start = 0;
     let lines: Vec<usize> = text.match_indices('\n').map(|(i, _)| i + 1).collect();
-    if lines.len() > MAX_LINES {
-        start = lines[lines.len() - MAX_LINES - 1];
+    // A final line without a newline counts as a line too.
+    let count = lines.len() + usize::from(!text.is_empty() && !text.ends_with('\n'));
+    if count > MAX_LINES {
+        start = lines[count - MAX_LINES - 1];
     }
     while text.len() - start > MAX_BYTES {
-        start = text[start..]
-            .find('\n')
-            .map_or(text.len(), |i| start + i + 1);
+        match text[start..].find('\n') {
+            Some(i) => start += i + 1,
+            // One line longer than the byte cap: keep its last MAX_BYTES,
+            // starting at the next character boundary.
+            None => {
+                start = text.len() - MAX_BYTES;
+                while !text.is_char_boundary(start) {
+                    start += 1;
+                }
+                break;
+            }
+        }
     }
     &text[start..]
 }

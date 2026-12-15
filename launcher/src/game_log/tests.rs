@@ -92,6 +92,32 @@ fn a_long_log_sends_its_end() {
     assert_eq!(fit("short\n"), "short\n");
 }
 
+#[test]
+fn a_single_huge_line_still_sends_its_end() {
+    let text = "x".repeat(11 << 20);
+    let sent = fit(&text);
+    assert_eq!(sent.len(), MAX_BYTES, "the last 10 MiB of the one line");
+    // 3-byte characters: the cut lands mid-character (12,000,000 - 10,485,760
+    // is 2 mod 3), so keeping the suffix whole exercises the boundary advance.
+    let text = "€".repeat(4_000_000);
+    let sent = fit(&text);
+    assert_eq!(sent.len(), MAX_BYTES - 1, "cut at the next char boundary");
+}
+
+#[test]
+fn an_unterminated_last_line_counts_toward_the_cap() {
+    let mut text = (0..=MAX_LINES)
+        .map(|i| format!("line{i}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(text.matches('\n').count(), MAX_LINES);
+    let sent = fit(&text);
+    assert_eq!(sent.lines().count(), MAX_LINES);
+    assert!(sent.starts_with("line1\n"), "{:.20}", sent);
+    text.push('\n');
+    assert_eq!(fit(&text).lines().count(), MAX_LINES);
+}
+
 /// A one-request HTTP server that answers `body` and hands back what it was sent.
 fn stub(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
