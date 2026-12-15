@@ -22,7 +22,7 @@ impl Game<'_> {
 
     /// The server's open menu: its window id and menu type (0, "inventory"
     /// when none is open).
-    pub(super) fn remote_menu_body(&self) -> (i32, String) {
+    pub(in crate::game) fn remote_menu_body(&self) -> (i32, String) {
         match self.remote.as_ref().and_then(|r| r.menu.as_ref().cloned()) {
             Some((id, name)) => (id, name),
             None => (0, "inventory".to_owned()),

@@ -441,6 +441,110 @@ pub trait PlayersClientHost {
     /// True when the client has a local player; false otherwise.
     #[access(WorldOnly)]
     fn start_local_player_gliding(&mut self) -> bool;
+    /// Side: client.
+    /// The local player's chest armor stack (armor slot 1, container slot 501), `None` when
+    /// there is no logged-in client world or the chest armor slot is empty.
+    #[access(ClientSetup)]
+    fn local_chest_armor(&self) -> Option<ItemStack>;
+    /// Side: client.
+    /// Swap the local player's chest armor (container slot 501) with an inventory slot
+    /// `slot` (0..36) using pickup clicks, as a player dragging the chest armor would. True
+    /// when the swap was made (the chest armor stack changed); false, with nothing changed,
+    /// outside a logged-in client world, for a slot past the 36, for a spectator, while the
+    /// hand holds a stack, or when the creative screen or a non-inventory container (chest,
+    /// furnace, crafting table, etc.) is open — chest armor slot 501 is clickable only while
+    /// the player's own inventory menu is active. Horizon's default mode (integrated
+    /// singleplayer and multiplayer) runs over `remote`, so each click goes out as a
+    /// `ContainerClick`; otherwise the click is applied locally and nothing is sent. Returns
+    /// `true` only when the chest armor stack changed versus the value before the swap —
+    /// swapping two identical stacks returns `false`.
+    #[access(WorldOnly)]
+    fn swap_chest_armor(&mut self, slot: u8) -> bool;
+    /// Side: client.
+    /// The local player's view as yaw and pitch (degrees), in the same form
+    /// [`Self::set_local_rotation`] stores: yaw unwrapped (the server wraps it) and pitch
+    /// clamped to -90..90. This is the client's current live view angles: a mod set, one set by
+    /// the mouse each frame and one the server teleported alike all read back here. None outside
+    /// a client world; it sends nothing.
+    #[access(ClientSetup)]
+    fn local_rotation(&self) -> Option<[f32; 2]>;
+    /// Side: client.
+    /// The local player's selected hotbar slot (`Inventory.getSelectedSlot`), 0 to 8, the one
+    /// `ClientHost::select_hotbar_slot` chooses. None outside a logged-in client world. It reads
+    /// this window's player, sends no packet.
+    #[access(ClientSetup)]
+    fn local_selected_slot(&self) -> Option<u8>;
+    /// Side: client.
+    /// The local player's 36 main inventory slots (`Inventory.getItems`), hotbar first (0 to 8),
+    /// the off hand, armor, the crafting grid and the cursor excluded; each slot `None` when it is
+    /// empty. This is the client's own copy, as the hotbar and the inventory screen draw it, not
+    /// the server's. None outside a logged-in client world. It sends no packet.
+    #[access(ClientSetup)]
+    fn local_inventory(&self) -> Option<Vec<Option<ItemStack>>>;
+    /// Side: client.
+    /// Whether the local player glides with an elytra (`Player.isFallFlying`): the shared
+    /// fall-flying flag, which the server owns and syncs back. False outside a logged-in client
+    /// world; it reads this window's player and sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_fall_flying(&self) -> bool;
+    /// Side: client.
+    /// Whether the local player swims (`Player.isSwimming`): the swimming state the game keeps
+    /// for the player's body, which the pose follows. False outside a logged-in client world; it
+    /// reads this window's player and sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_swimming(&self) -> bool;
+    /// Side: client.
+    /// Whether the local player flies (`Abilities.flying`): creative flight, which the player's
+    /// abilities carry. False outside a logged-in client world; it reads this window's player and
+    /// sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_flying(&self) -> bool;
+    /// Side: client.
+    /// Whether the local player stands on the ground (`Entity.onGround`): the last move's own
+    /// answer, as the game's movement writes it. False outside a logged-in client world; it reads
+    /// this window's player and sends nothing.
+    #[access(ClientSetup)]
+    fn local_is_on_ground(&self) -> bool;
+    /// Side: client.
+    /// Uses the local player's held item on the block at `pos` (`MultiPlayerGameMode
+    /// .performUseItemOn`), as a right click on that block does: the server gets the
+    /// `ServerboundUseItemOnPacket` for the hand (`offhand` for the off hand, the main hand
+    /// otherwise), the block `pos`, the face (`0..=5`; a face above `5` is refused, sending
+    /// nothing), the cursor at the centre of the block, not inside the block, and sequence 0
+    /// (a fixed sequence 0, not incremented per use). Nothing is predicted on this client: the
+    /// block's use, a placement and the arm swing follow the server's answer, as they do for a
+    /// click whose block the game cannot predict. True when the packet was queued for the
+    /// server; false, sending nothing, outside a logged-in client world, for a face above `5`,
+    /// or when a mod's `client_packet_send` cancels it. Horizon's default mode (integrated
+    /// singleplayer and multiplayer) runs over `remote`, so the `UseItemOn` packet is queued;
+    /// otherwise nothing is sent.
+    #[access(WorldOnly)]
+    fn send_use_item_on(&mut self, pos: [i32; 3], face: u8, offhand: bool) -> bool;
+    /// Side: client.
+    /// Asks the server to move the camera to the player `uuid` names, as the high and low
+    /// halves of its UUID (`ServerboundTeleportToEntityPacket`), the way the spectator menu's
+    /// Teleport to Player does: a spectator's request, which the server answers by attaching
+    /// the camera to that player. Refused, sending nothing, with no logged-in client world,
+    /// when the local player is not a spectator, or when a mod's `client_packet_send` cancels
+    /// it.
+    #[access(WorldOnly)]
+    fn send_spectator_teleport(&mut self, uuid: [u64; 2]) -> bool;
+    /// Side: client.
+    /// Swaps the local player's main inventory slots `slot_a` and `slot_b`
+    /// ([`Self::local_inventory`]'s order: the hotbar 0 to 8 first, then the
+    /// backpack 9 to 35), so a mod moves a stack between the backpack and the
+    /// hotbar the way a player moves it. True when the swap was made; false, with
+    /// nothing changed, outside a logged-in client world, for a slot outside
+    /// 0..36, for the same slot twice, for a spectator (its number keys open the
+    /// spectator menu) or while the hand holds a stack (the clicks need it empty),
+    /// or while the creative screen is open. A hotbar key swaps with one SWAP
+    /// click; two backpack slots use hotbar slot 0 as a 3-SWAP bridge (slot 0
+    /// restored). The swaps are not atomic: if a click fails or another mod
+    /// cancels it through `client_packet_send`, some slots may already have
+    /// changed. Works with chests, furnaces and crafting tables when both slots
+    /// map into the open menu (slot 501 is not required).
+    #[access(WorldOnly)]
+    fn swap_inventory_slots(&mut self, slot_a: u8, slot_b: u8) -> bool;
 }
 /// The handles' reads of the `players` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

@@ -1,0 +1,13 @@
+# ClientHost local inventory, chest-armor swap, inventory swaps and teleport/use sends (native_client_session); these need prepared game resources, so they run daily not in verify.
+horizon-client game::native_client_session::tests::can_click_menu_slot_accepts_remote_without_menu lib daily resources
+horizon-client game::native_client_session::tests::can_click_menu_slot_refuses_creative_menu lib daily resources
+horizon-client game::native_client_session::tests::can_click_menu_slot_refuses_remote_furnace_menu lib daily resources
+horizon-client game::native_client_session::tests::local_chest_armor_and_local_reads_smoke lib daily resources
+horizon-client game::native_client_session::tests::send_spectator_teleport_refuses_non_spectator lib daily resources
+horizon-client game::native_client_session::tests::send_use_item_on_refuses_face_above_5 lib daily resources
+horizon-client game::native_client_session::tests::swap_chest_armor_moves_armor_to_slot_0_with_remote_no_menu lib daily resources
+horizon-client game::native_client_session::tests::swap_chest_armor_refuses_on_creative_screen lib daily resources
+horizon-client game::native_client_session::tests::swap_chest_armor_refuses_with_chest_open lib daily resources
+horizon-client game::native_client_session::tests::swap_inventory_slots_refuses_without_screen lib daily resources
+horizon-client game::native_client_session::tests::swap_inventory_slots_same_item_type_documented lib daily resources
+horizon-client game::native_client_session::tests::swap_inventory_slots_swaps_distinct_items lib daily resources
