@@ -30,8 +30,8 @@ use horizon_core::geometry::{Aabb, Vec3};
 use horizon_items::items::ItemStack;
 use horizon_world::registry::BlockStateId;
 use mod_api::{
-    BlockFace, BlockShapeKind, BlockUpdateFlags, ClipBlock, ClipFluid, ClipHit, DimensionKey,
-    EntityRayHit, EntityRef, LevelRef, NeighbourUpdate,
+    BlockFace, BlockShapeKind, BlockUpdateFlags, ClipBlock, ClipFluid, ClipHit, CollisionContext,
+    DimensionKey, EntityRayHit, EntityRef, LevelRef, NeighbourUpdate,
 };
 
 /// The engine's direction of a mod API block face.
@@ -1047,6 +1047,24 @@ impl Game<'_> {
         };
         Some(self.state_shape_boxes(world, anims, state, pos, kind))
     }
+    /// Clip a ray against collider or outline shapes, without fluids, in the world
+    /// `native_level_view_world` reads, with an empty collision context. The legacy
+    /// form of `level_clip_typed`: a miss answers the miss hit, and an unloaded
+    /// column, a stale level or a non-finite ray answers None.
+    pub(super) fn level_clip(
+        &self,
+        level: LevelRef,
+        from: [f64; 3],
+        to: [f64; 3],
+        blocks: ClipBlock,
+        fluids: ClipFluid,
+    ) -> Option<ClipHit> {
+        Self::clip_outcome_to_legacy_hit(
+            self.level_clip_typed(level, from, to, blocks, fluids, CollisionContext::Empty),
+            from,
+            to,
+        )
+    }
 
     /// Gameplay's face support in the current or a parked server level, including
     /// live block entities for dynamic shapes. None for stale or closed levels,
@@ -1087,75 +1105,6 @@ impl Game<'_> {
             mod_api::SupportType::Center => b.is_face_sturdy_center(state, direction),
             mod_api::SupportType::Rigid => b.is_face_sturdy_rigid(state, direction),
             _ => unreachable!("mod_api::SupportType: unhandled variant"),
-        })
-    }
-
-    /// Clip an empty-context ray against collider or outline shapes, without fluids, in the
-    /// world `native_level_view_world` reads. None on failed reads, dynamic shapes, invalid
-    /// rays or traversal limits.
-    pub(super) fn level_clip(
-        &self,
-        level: LevelRef,
-        from: [f64; 3],
-        to: [f64; 3],
-        blocks: ClipBlock,
-        fluids: ClipFluid,
-    ) -> Option<ClipHit> {
-        use horizon_client::collisions::SceneCollisions;
-        use horizon_core::geometry::Direction;
-        use horizon_world::{
-            collision_context::CollisionContext,
-            world_ray::{RayBlockMode, RayFluidMode, clip_world},
-        };
-        let world = self.native_level_view_world(level)?;
-        let mut rays = super::explosion::ColliderRays {
-            scene: SceneCollisions {
-                world,
-                binding: self.collision,
-                subject: None,
-            },
-            context: CollisionContext::empty(false),
-            clip_data: Some(super::explosion::ClipData {
-                facts: self.res.facts(),
-                behaviours: self.res.behaviours(),
-                tables: &self.pack.context.tables,
-                registry: self.pack.assets.registry,
-            }),
-        };
-        let mode = match blocks {
-            ClipBlock::Collider => RayBlockMode::Collider,
-            ClipBlock::Outline => RayBlockMode::Outline,
-            _ => unreachable!("ClipBlock: unhandled variant"),
-        };
-        let fluid = match fluids {
-            ClipFluid::None => RayFluidMode::None,
-            _ => unreachable!("ClipFluid: unhandled variant"),
-        };
-        let result = clip_world(
-            &mut rays,
-            Vec3::new(from[0], from[1], from[2]),
-            Vec3::new(to[0], to[1], to[2]),
-            mode,
-            fluid,
-            4096,
-        )
-        .ok()?;
-        let h = result.hit;
-        let face = match h.direction {
-            Direction::Down => BlockFace::Down,
-            Direction::Up => BlockFace::Up,
-            Direction::North => BlockFace::North,
-            Direction::South => BlockFace::South,
-            Direction::West => BlockFace::West,
-            Direction::East => BlockFace::East,
-        };
-        Some(ClipHit {
-            miss: result.miss,
-            block: [h.block.x, h.block.y, h.block.z],
-            face,
-            location: [h.location.x, h.location.y, h.location.z],
-            inside: h.inside,
-            world_border: false,
         })
     }
 
@@ -4591,7 +4540,10 @@ pub(super) mod tests {
     #[ignore = "daily"]
     fn level_clip_reads_parked_world_and_refuses_unloaded() {
         use horizon_client::chunk::Chunk;
-        use mod_api::{BlockFace as Face, ClipBlock as Block, ClipFluid as Fluid};
+        use mod_api::{
+            BlockFace as Face, ClipBlock as Block, ClipError, ClipFluid as Fluid, ClipOutcome,
+            CollisionContext,
+        };
         use std::sync::Arc;
         with_game(|game| {
             game.world
@@ -4608,63 +4560,102 @@ pub(super) mod tests {
             let from = [0.5, 64.5, 0.5];
             let to = [2.5, 64.5, 0.5];
             for mode in [Block::Collider, Block::Outline] {
-                let hit = level.clip(game, from, to, mode, Fluid::None).unwrap();
+                let ClipOutcome::Hit(hit) = level
+                    .clip_typed(game, from, to, mode, Fluid::None, CollisionContext::Empty)
+                    .unwrap()
+                else {
+                    panic!("expected clip hit");
+                };
                 assert!(!hit.miss);
                 assert_eq!(hit.block, [1, 64, 0]);
                 assert_eq!(hit.face, Face::West);
                 assert_eq!(hit.location, [1.0, 64.5, 0.5]);
                 assert!(!hit.inside && !hit.world_border);
             }
-            assert!(
-                level
-                    .clip(
-                        game,
-                        [15.5, 64.5, 0.5],
-                        [17.5, 64.5, 0.5],
-                        Block::Collider,
-                        Fluid::None
-                    )
-                    .is_none()
+            assert_eq!(
+                level.clip_typed(
+                    game,
+                    [15.5, 64.5, 0.5],
+                    [17.5, 64.5, 0.5],
+                    Block::Collider,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                ),
+                Ok(ClipOutcome::Unloaded { at: [16, 64, 0] })
             );
-            let miss = level
-                .clip(
+            assert_eq!(
+                level.clip_typed(
                     game,
                     [0.5, 67.5, 0.5],
                     [2.5, 67.5, 0.5],
                     Block::Collider,
                     Fluid::None,
-                )
-                .unwrap();
-            assert!(miss.miss);
-            let inside = level
-                .clip(
+                    CollisionContext::Empty,
+                ),
+                Ok(ClipOutcome::Miss)
+            );
+            // Cells outside build height inside a loaded column read as air.
+            assert_eq!(
+                level.clip_typed(
+                    game,
+                    [0.5, f64::from(game.world.top_y()) + 5.5, 0.5],
+                    [2.5, f64::from(game.world.top_y()) + 5.5, 0.5],
+                    Block::Collider,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                ),
+                Ok(ClipOutcome::Miss)
+            );
+            let ClipOutcome::Hit(inside) = level
+                .clip_typed(
                     game,
                     [1.5, 64.5, 0.5],
                     [2.5, 64.5, 0.5],
                     Block::Collider,
                     Fluid::None,
+                    CollisionContext::Empty,
                 )
-                .unwrap();
+                .unwrap()
+            else {
+                panic!("expected inside clip hit");
+            };
             assert!(inside.inside && !inside.miss);
-            assert!(
-                level
-                    .clip(
-                        game,
-                        [f64::NAN, 64.0, 0.0],
-                        to,
-                        Block::Collider,
-                        Fluid::None
-                    )
-                    .is_none()
+            assert_eq!(
+                level.clip_typed(
+                    game,
+                    [f64::NAN, 64.0, 0.0],
+                    to,
+                    Block::Collider,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                ),
+                Err(ClipError::NonFiniteRay)
+            );
+            assert_eq!(
+                level.clip_typed(
+                    game,
+                    from,
+                    [f64::INFINITY, 64.0, 0.0],
+                    Block::Collider,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                ),
+                Err(ClipError::NonFiniteRay)
             );
             let stale = mod_api::LevelRef::new(
                 mod_api::WorldEpoch::new(level.epoch().get() + 1),
                 level.dimension(),
             );
-            assert!(
-                stale
-                    .clip(game, from, to, Block::Collider, Fluid::None)
-                    .is_none()
+            assert_eq!(
+                stale.clip_typed(
+                    game,
+                    from,
+                    to,
+                    Block::Collider,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                ),
+                Err(ClipError::StaleLevel)
             );
             use horizon_world::world_ray::RayWorld;
             let mut ordinary = super::super::explosion::ColliderRays {
@@ -4699,9 +4690,19 @@ pub(super) mod tests {
             let b = facts.outline[0];
             let y = 64.0 + offset[1] + (b[1] + b[4]) / 2.0;
             let z = 4.0 + offset[2] + (b[2] + b[5]) / 2.0;
-            let plant_hit = level
-                .clip(game, [3.0, y, z], [5.0, y, z], Block::Outline, Fluid::None)
-                .unwrap();
+            let ClipOutcome::Hit(plant_hit) = level
+                .clip_typed(
+                    game,
+                    [3.0, y, z],
+                    [5.0, y, z],
+                    Block::Outline,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                )
+                .unwrap()
+            else {
+                panic!("expected plant outline hit");
+            };
             assert_eq!(plant_hit.block, [4, 64, 4]);
             assert!((plant_hit.location[0] - (4.0 + offset[0] + b[0])).abs() < 1e-9);
             let cauldron = game
@@ -4711,29 +4712,41 @@ pub(super) mod tests {
                 .default_state("minecraft:cauldron")
                 .unwrap();
             game.world.set(0, 64, 2, cauldron).unwrap();
-            let bowl = level
-                .clip(
+            let ClipOutcome::Hit(bowl) = level
+                .clip_typed(
                     game,
                     [0.5, 65.27, 0.5],
                     [0.5, 64.85, 3.5],
                     Block::Outline,
                     Fluid::None,
+                    CollisionContext::Empty,
                 )
-                .unwrap();
+                .unwrap()
+            else {
+                panic!("expected cauldron outline hit");
+            };
             assert!(!bowl.miss);
             assert_eq!(bowl.block, [0, 64, 2]);
             assert_eq!(bowl.face, Face::Up);
+            super::super::native_clip::assert_entity_collision_context_clips(game, level);
             assert!(
                 game.enter_command_level(super::super::Dim::Nether)
                     .is_some()
             );
-            assert_eq!(
-                level
-                    .clip(game, from, to, Block::Collider, Fluid::None)
-                    .unwrap()
-                    .block,
-                [1, 64, 0]
-            );
+            let ClipOutcome::Hit(parked) = level
+                .clip_typed(
+                    game,
+                    from,
+                    to,
+                    Block::Collider,
+                    Fluid::None,
+                    CollisionContext::Empty,
+                )
+                .unwrap()
+            else {
+                panic!("expected parked world hit");
+            };
+            assert_eq!(parked.block, [1, 64, 0]);
         });
     }
 

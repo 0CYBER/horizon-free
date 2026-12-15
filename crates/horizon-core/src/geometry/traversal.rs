@@ -25,6 +25,19 @@ pub fn traverse_blocks<T>(
     start: Vec3,
     end: Vec3,
     max_visits: usize,
+    visitor: impl FnMut(BlockPos) -> Option<T>,
+) -> Result<Option<T>, TraversalError> {
+    traverse_blocks_in_height(start, end, max_visits, None, visitor)
+}
+
+/// As [`traverse_blocks`], but outside `height` visit only the first cell of
+/// each horizontal column. This keeps unloaded-column checks in traversal
+/// order without stepping through arbitrarily long vertical spans of air.
+pub fn traverse_blocks_in_height<T>(
+    start: Vec3,
+    end: Vec3,
+    max_visits: usize,
+    height: Option<&std::ops::Range<i32>>,
     mut visitor: impl FnMut(BlockPos) -> Option<T>,
 ) -> Result<Option<T>, TraversalError> {
     if !start.is_finite() || !end.is_finite() {
@@ -75,6 +88,21 @@ pub fn traverse_blocks<T>(
         if let Some(result) = visitor(BlockPos::new(position[0], position[1], position[2])) {
             return Ok(Some(result));
         }
+        // Outside the slab the next relevant Y plane is its entry face,
+        // not the next integer. X and Z still use the original DDA.
+        let mut entry = None;
+        let outside = height.filter(|h| !h.contains(&position[1]));
+        if let Some(h) = outside {
+            if position[1] < h.start && sign[1] > 0 {
+                entry = Some(h.start);
+                boundary[1] = (f64::from(h.start) - origin.y) / delta[1];
+            } else if position[1] >= h.end && sign[1] < 0 {
+                entry = Some(h.end - 1);
+                boundary[1] = (f64::from(h.end) - origin.y) / delta[1];
+            } else {
+                boundary[1] = f64::MAX;
+            }
+        }
         if !(boundary[0] <= 1.0 || boundary[1] <= 1.0 || boundary[2] <= 1.0) {
             return Ok(None);
         }
@@ -86,7 +114,23 @@ pub fn traverse_blocks<T>(
         } else {
             2
         };
-        position[axis] = position[axis].wrapping_add(sign[axis]);
+        if axis == 1
+            && let Some(y) = entry
+        {
+            position[1] = y;
+        } else {
+            if axis != 1 && outside.is_some() {
+                // A tie crosses Z before Y, but X after Y. On an integer
+                // plane choose the cell on the appropriate side of it.
+                let y = origin.y + delta[1] * boundary[axis];
+                position[1] = if (axis == 2 && sign[1] > 0) || (axis == 0 && sign[1] < 0) {
+                    (y.ceil() - 1.0) as i32
+                } else {
+                    floor_i32(y)
+                };
+            }
+            position[axis] = position[axis].wrapping_add(sign[axis]);
+        }
         boundary[axis] += step[axis];
     }
 }
@@ -133,6 +177,33 @@ mod tests {
             assert_eq!(outside, Ok(None), "{a:?} -> {b:?}");
         }
     }
+    #[test]
+    fn empty_vertical_spans_keep_column_entries_and_resume_in_height() {
+        let mut cells = Vec::new();
+        traverse_blocks_in_height::<()>(
+            Vec3::new(0.5, 1_000_000_000.5, 0.5),
+            Vec3::new(2.5, -999_999_999.5, 0.5),
+            8,
+            Some(&(0..2)),
+            |p| {
+                cells.push([p.x, p.y, p.z]);
+                None
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            cells,
+            [
+                [0, 1_000_000_200, 0],
+                [1, 500_000_000, 0],
+                [1, 1, 0],
+                [1, 0, 0],
+                [1, -1, 0],
+                [2, -500_000_000, 0],
+            ]
+        );
+    }
+
     #[test]
     fn corner_order_and_early_exit() {
         let mut visited = Vec::new();

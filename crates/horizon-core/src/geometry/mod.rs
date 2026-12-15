@@ -18,7 +18,7 @@ pub use movement::{
 pub use shape::{ShapeError, ShapeOp, ShapeRotation, VoxelShape};
 pub use summed_volume::SummedVolume;
 pub use sweep::sweep_intersected_blocks;
-pub use traversal::{TraversalError, traverse_blocks};
+pub use traversal::{TraversalError, traverse_blocks, traverse_blocks_in_height};
 
 pub const COLLISION_EPSILON: f64 = 1.0e-7;
 

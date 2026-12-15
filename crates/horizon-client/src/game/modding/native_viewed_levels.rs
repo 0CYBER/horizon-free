@@ -83,8 +83,8 @@ mod tests {
     use horizon_protocol::packets::play::{self, Clientbound as C};
     use horizon_world::registry::BlockStateId;
     use mod_api::{
-        BlockFace, BlockState, BlockUpdateFlags, ClipBlock, ClipFluid, Host, LevelRef,
-        LevelWriteError,
+        BlockFace, BlockState, BlockUpdateFlags, ClipBlock, ClipError, ClipFluid, ClipOutcome,
+        CollisionContext, Host, LevelRef, LevelWriteError,
     };
 
     const NETHER: &str = "minecraft:the_nether";
@@ -208,14 +208,35 @@ mod tests {
         let (own, viewed) = viewing(&mut game);
         let (from, to) = ([8.5, 90.5, 8.5], [8.5, 75.5, 8.5]);
         for mode in [ClipBlock::Collider, ClipBlock::Outline] {
-            let hit = viewed.clip(&game, from, to, mode, ClipFluid::None).unwrap();
+            let ClipOutcome::Hit(hit) = viewed
+                .clip_typed(
+                    &game,
+                    from,
+                    to,
+                    mode,
+                    ClipFluid::None,
+                    CollisionContext::Empty,
+                )
+                .unwrap()
+            else {
+                panic!("expected clip hit");
+            };
             assert!(!hit.miss);
             assert_eq!(hit.block, [8, 79, 8]);
             assert_eq!(hit.face, BlockFace::Up);
             assert_eq!(hit.location, [8.5, 80.0, 8.5]);
             assert!(!hit.inside && !hit.world_border);
-            let miss = own.clip(&game, from, to, mode, ClipFluid::None).unwrap();
-            assert!(miss.miss);
+            assert_eq!(
+                own.clip_typed(
+                    &game,
+                    from,
+                    to,
+                    mode,
+                    ClipFluid::None,
+                    CollisionContext::Empty
+                ),
+                Ok(ClipOutcome::Miss)
+            );
         }
     }
 
@@ -247,18 +268,19 @@ mod tests {
         let mut game = client(&mut resources);
         let (_, viewed) = viewing(&mut game);
         assert_eq!(state(&game, viewed, [20, 70, 5]), None);
-        // Through the air above the stone: a miss inside column 0, None once into column 1.
+        // Through the air above the stone: a miss inside column 0, Unloaded once into column 1.
         let ray = |to: f64| {
-            viewed.clip(
+            viewed.clip_typed(
                 &game,
                 [8.5, 85.5, 8.5],
                 [to, 85.5, 8.5],
                 ClipBlock::Collider,
                 ClipFluid::None,
+                CollisionContext::Empty,
             )
         };
-        assert!(ray(15.5).unwrap().miss);
-        assert_eq!(ray(24.5), None);
+        assert_eq!(ray(15.5), Ok(ClipOutcome::Miss));
+        assert_eq!(ray(24.5), Ok(ClipOutcome::Unloaded { at: [16, 85, 8] }));
         let inside = [8.0, 85.0, 8.0, 9.0, 86.0, 9.0];
         assert_eq!(viewed.collision_boxes(&game, inside), Some(vec![]));
         let across = [15.0, 85.0, 8.0, 17.0, 86.0, 9.0];
@@ -310,14 +332,15 @@ mod tests {
         .unwrap();
         assert_eq!(game.level(NETHER), None);
         assert_eq!(state(&game, viewed, [3, 71, 5]), None);
-        let ray = viewed.clip(
+        let ray = viewed.clip_typed(
             &game,
             [8.5, 90.5, 8.5],
             [8.5, 75.5, 8.5],
             ClipBlock::Collider,
             ClipFluid::None,
+            CollisionContext::Empty,
         );
-        assert_eq!(ray, None);
+        assert_eq!(ray, Err(ClipError::StaleLevel));
         // The same-level Respawn retains the epoch, but not the previous world's blocks.
         game.handle_packet(open(1, NETHER)).unwrap();
         game.handle_packet(run(1, &[layered(0, 0, 0)])).unwrap();

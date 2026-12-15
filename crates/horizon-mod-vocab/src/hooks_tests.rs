@@ -974,3 +974,38 @@ fn set_spawn_limit_changes_one_category_and_refuses_misc() {
         }
     );
 }
+
+#[test]
+fn level_clip_without_backend_is_stale_level() {
+    struct NoBackendHost;
+    impl Host for NoBackendHost {}
+    crate::impl_host_areas!(NoBackendHost);
+
+    let host = NoBackendHost;
+    let epoch = WorldEpoch::new(1);
+    let level = LevelRef::new(epoch, DimensionKey(0));
+    let entity = EntityRef::new(epoch, 1);
+
+    assert_eq!(
+        level.clip_typed(
+            &host,
+            [0.0, 64.0, 0.0],
+            [2.0, 64.0, 0.0],
+            ClipBlock::Collider,
+            ClipFluid::None,
+            CollisionContext::Empty,
+        ),
+        Err(ClipError::StaleLevel)
+    );
+    assert_eq!(
+        level.clip_typed(
+            &host,
+            [0.0, 64.0, 0.0],
+            [2.0, 64.0, 0.0],
+            ClipBlock::Outline,
+            ClipFluid::None,
+            CollisionContext::Entity(entity),
+        ),
+        Err(ClipError::StaleLevel)
+    );
+}

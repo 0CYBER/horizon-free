@@ -1,0 +1,3 @@
+ids = ["handle:LevelRef::clip_typed", "call:Backend::level_clip_typed", "type:CollisionContext", "type:ClipOutcome", "type:ClipError"]
+why = "LevelRef::clip returns None for unloaded columns, stale handles, non-finite rays and shape errors. LevelRef::clip_typed distinguishes these cases and accepts an entity collision context."
+migrate = "Additive. Keep level.clip(host, from, to, blocks, fluids) or use level.clip_typed(host, from, to, blocks, fluids, context) with CollisionContext::Empty or CollisionContext::Entity(entity). Match Ok(ClipOutcome::Hit(hit)), Ok(ClipOutcome::Miss) or Ok(ClipOutcome::Unloaded { at }). Errors are ClipError::StaleLevel, NonFiniteRay or EvaluationFailed; only Miss confirms a clear ray."

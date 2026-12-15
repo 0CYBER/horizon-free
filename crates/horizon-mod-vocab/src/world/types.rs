@@ -1262,7 +1262,7 @@ pub enum Despawn {
     Deny,
 }
 
-/// Block shape used by an empty-context level ray.
+/// Block shape used by a level ray.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
 pub enum ClipBlock {

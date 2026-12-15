@@ -59,6 +59,14 @@ pub trait GoalHost {
         actor: &Mob,
         world: &MobWorld<'_>,
     ) -> Option<mod_api::LivingRef>;
+    /// `Entity.pick` with the live mob, while the game list is lent to this tick.
+    fn mob_pick(
+        &self,
+        mob: &Mob,
+        level: mod_api::LevelRef,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> Option<mod_api::ClipHit>;
     /// Tags of a mob currently lent to the tick.
     fn mob_tags(&self, mob: &Mob) -> Option<Vec<String>>;
     /// The UUID a mob is already known by, from the game's own UUID table

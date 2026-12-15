@@ -449,13 +449,15 @@ impl Game<'_> {
         }
         let from = self.entity_eye_position(entity)?;
         let to = ray_end(from, self.entity_view_vector(entity)?, distance);
-        self.level_clip(
+        let outcome = self.level_clip_typed(
             self.entity_level(entity)?,
             from,
             to,
             ClipBlock::Outline,
             ClipFluid::None,
-        )
+            mod_api::CollisionContext::Entity(entity),
+        );
+        Self::clip_outcome_to_legacy_hit(outcome, from, to)
     }
     /// The square of the distance from the entity's feet to `pos`
     /// (`Entity.distanceToSqr`). API 379.

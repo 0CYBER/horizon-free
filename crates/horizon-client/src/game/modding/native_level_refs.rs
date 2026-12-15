@@ -18,8 +18,8 @@ use horizon_world::registry::BlockStateId;
 use mod_api::world::mod_chunk_tickets::ModTicket;
 use mod_api::{
     BlockHit, BlockTransformPreview, ChunkDeltaCursor, ChunkDeltas, ChunkRef, ChunkStatus,
-    ChunkTicket, ClipBlock, ClipFluid, DimensionKey, FullChunkStatus, Hand, LevelRef, LightLayer,
-    MapState, PlayerRef, RespawnData, TicketController, Vec3,
+    ChunkTicket, DimensionKey, FullChunkStatus, Hand, LevelRef, LightLayer, MapState, PlayerRef,
+    RespawnData, TicketController, Vec3,
 };
 
 fn block_pos([x, y, z]: [i32; 3]) -> BlockPos {
@@ -1000,6 +1000,27 @@ impl Game<'_> {
             Vec3::new(flow.x, flow.y, flow.z)
         })
     }
+    /// `LivingEntity.hasLineOfSight`'s clip between two points (collider shapes, no fluids):
+    /// whether it misses. None on unloaded columns or errors.
+    pub(super) fn level_line_of_sight(
+        &self,
+        level: LevelRef,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> Option<bool> {
+        match self.level_clip_typed(
+            level,
+            from,
+            to,
+            mod_api::ClipBlock::Collider,
+            mod_api::ClipFluid::None,
+            mod_api::CollisionContext::Empty,
+        ) {
+            Ok(mod_api::ClipOutcome::Miss) => Some(true),
+            Ok(mod_api::ClipOutcome::Hit(_)) => Some(false),
+            _ => None,
+        }
+    }
     /// The block at `pos` without its properties: `minecraft:oak_stairs`.
     /// None as for `block_state`. API 381.
     pub(super) fn level_block(&self, level: LevelRef, pos: [i32; 3]) -> Option<mod_api::BlockKey> {
@@ -1345,17 +1366,6 @@ impl Game<'_> {
             completed =
                 game.brush_block(pos, normal, super::brush::BrushTool::Explicit(tool), true);
         }) && completed
-    }
-    /// `LivingEntity.hasLineOfSight`'s clip between two points (collider shapes, no fluids):
-    /// whether it misses. None as for `level_clip`.
-    pub(super) fn level_line_of_sight(
-        &self,
-        level: LevelRef,
-        from: [f64; 3],
-        to: [f64; 3],
-    ) -> Option<bool> {
-        let hit = self.level_clip(level, from, to, ClipBlock::Collider, ClipFluid::None)?;
-        Some(hit.miss)
     }
     /// Whether `level` is a current handle on the server: what the world's own data (its
     /// respawn data and maps, shared by its levels) needs.

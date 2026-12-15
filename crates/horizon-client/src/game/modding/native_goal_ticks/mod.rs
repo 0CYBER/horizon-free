@@ -633,6 +633,25 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         ) && self.native_player_controls(mob, target)
     }
 
+    fn mob_pick(
+        &self,
+        mob: &Mob,
+        level: mod_api::LevelRef,
+        from: [f64; 3],
+        to: [f64; 3],
+    ) -> Option<mod_api::ClipHit> {
+        let (context, subject) = mob.clip_context();
+        let outcome = self.clip_with_context(
+            level,
+            from,
+            to,
+            mod_api::ClipBlock::Outline,
+            mod_api::ClipFluid::None,
+            (context, Some(subject)),
+        );
+        Self::clip_outcome_to_legacy_hit(outcome, from, to)
+    }
+
     fn mob_tags(&self, mob: &Mob) -> Option<Vec<String>> {
         if self.remote.is_some() {
             return None;
