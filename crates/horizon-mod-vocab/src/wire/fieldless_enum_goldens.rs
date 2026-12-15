@@ -125,7 +125,7 @@ fn existing_fieldless_enum_layouts_match_baseline() {
     );
     assert_eq!(
         <crate::command::command_argument::CommandArgumentKind as Wire>::layout(&mut vec![]),
-        0xd8b0452b3829b4fb,
+        0x6abd3a46aebd5ef5,
         "CommandArgumentKind"
     );
     assert_eq!(

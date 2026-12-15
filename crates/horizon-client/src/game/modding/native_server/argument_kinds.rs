@@ -353,7 +353,9 @@ pub(super) fn argument_type(node: &Value, arguments: &CommandArguments) -> ArgTy
         let suggest = argument.clone();
         let kind_id = id.to_owned();
         // Use the validated tree property rather than calling mod code again.
-        let kind = if node["properties"]["type"] == "greedy" {
+        let kind = if node["parser"] == "minecraft:resource_location" {
+            horizon_client::command::CustomArgumentKind::Id
+        } else if node["properties"]["type"] == "greedy" {
             horizon_client::command::CustomArgumentKind::Greedy
         } else if node["properties"]["type"] == "phrase" {
             horizon_client::command::CustomArgumentKind::Quotable

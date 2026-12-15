@@ -113,3 +113,11 @@ break with the host call that takes it. `explosion_interactions_cross_in_vanilla
 checks their literal bytes. The pin records the five-variant contract,
 independently mixing the literal variant names with the original FNV layout
 algorithm; the captured hash remains in `baseline_hash`.
+
+## Intentional command-argument-kind contract change
+
+`Quotable` takes ordinal 2 and issue horizon-rust/horizon#22691 appends `CommandArgumentKind::Id`
+at ordinal 3; `Word` (0) and `Greedy` (1) retain their ordinals.
+`command_argument_kind_contract_keeps_existing_tags_and_adds_id_at_three` checks their literal
+bytes. The pin records the four-variant contract, independently mixing the literal variant names
+with the original FNV layout algorithm; the captured hash remains in `baseline_hash`.

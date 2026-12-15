@@ -694,6 +694,31 @@ mod tests {
                 .executable()
                 .is_ok()
         );
+
+        let id_mods = serde_json::json!({"type": "root", "children": {
+            "modifier": {"type": "literal", "children": {
+                "id": {"type": "argument", "parser": "minecraft:resource_location",
+                    "custom_argument": "test:modifier",
+                    "suggestions": "minecraft:ask_server", "executable": true}
+            }}
+        }});
+        let id_packet = tree.packet_with(0, true, &builtin, &id_mods);
+        let id_node = id_packet.nodes.iter().find(|n| n.name == "id").unwrap();
+        assert_eq!(id_node.suggestions.as_deref(), Some("minecraft:ask_server"));
+        let (parser_id, parser_properties) = id_node.parser.as_ref().unwrap();
+        assert_eq!(
+            horizon_protocol::packets::play::ARGUMENT_TYPES[*parser_id as usize],
+            "minecraft:resource_location"
+        );
+        assert!(parser_properties.is_empty());
+        let id_dispatcher =
+            crate::command::network::from_packet(&id_packet, &crate::command::Dispatcher::new());
+        assert!(
+            id_dispatcher
+                .parse("modifier tconstruct:haste", &registries)
+                .executable()
+                .is_ok()
+        );
         let typed = "machine use pr";
         let (_, _, asks) = dispatcher.client_suggestions_asking(
             &dispatcher.parse(typed, &registries),
