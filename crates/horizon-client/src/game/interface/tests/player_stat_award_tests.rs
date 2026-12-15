@@ -222,3 +222,39 @@ fn sneak_time_follows_the_sneak_key_not_the_pose() {
     game.count_tick_stats(false);
     assert_eq!(game.stats.get("custom", "minecraft:sneak_time"), 1);
 }
+
+/// A host's harming splash that lands in a guest's turn settles its dealt
+/// stats on the host's instance, not on the guest being splashed.
+#[test]
+#[ignore = "daily"]
+fn a_host_splash_stats_are_not_credited_to_the_guest_it_hits() {
+    let mut resources = None;
+    let mut game = server_game(&mut resources);
+    let mut mob = Mob::new(
+        2,
+        game.res.mob_types()["minecraft:pig"].clone(),
+        Vec3::new(2.5, 64.0, 2.5),
+        0.0,
+    );
+    mob.dealt_resisted = 7;
+    game.mobs.push(mob);
+    game.lan_acting = Some(42);
+    game.settle_dealt_stats_of(None);
+    assert_eq!(
+        game.stats.get("custom", "minecraft:damage_dealt_resisted"),
+        0,
+        "the guest victim is not credited for the host's splash"
+    );
+    assert_eq!(
+        game.mobs[0].dealt_resisted, 0,
+        "the tenths are taken, not left to settle twice"
+    );
+    // The host acting itself still collects its own splash stats.
+    game.mobs[0].dealt_resisted = 7;
+    game.lan_acting = None;
+    game.settle_dealt_stats_of(None);
+    assert_eq!(
+        game.stats.get("custom", "minecraft:damage_dealt_resisted"),
+        7
+    );
+}

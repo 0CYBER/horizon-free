@@ -428,15 +428,21 @@ impl Game<'_> {
     /// inside `as_guest`, so neither the host nor the guest acting now is credited, and
     /// nobody is once the shooter has left.
     pub(super) fn settle_dealt_stats_of(&mut self, guest: Option<u32>) {
-        let Some(conn) = guest.filter(|c| self.lan_acting != Some(*c)) else {
-            self.settle_dealt_stats(true);
-            return;
-        };
-        if self
-            .as_guest(conn, |g| g.settle_dealt_stats(true))
-            .is_none()
-        {
-            self.settle_dealt_stats(false);
+        match guest {
+            // The host threw it: credited here only when the host itself is
+            // acting; inside a guest's turn the host's own instance settles
+            // its copy, and crediting the acting guest would name the victim.
+            None if self.lan_acting.is_some() => self.settle_dealt_stats(false),
+            None => self.settle_dealt_stats(true),
+            Some(conn) if self.lan_acting == Some(conn) => self.settle_dealt_stats(true),
+            Some(conn) => {
+                if self
+                    .as_guest(conn, |g| g.settle_dealt_stats(true))
+                    .is_none()
+                {
+                    self.settle_dealt_stats(false);
+                }
+            }
         }
     }
     /// `Player.itemAttackInteraction` after the player's hit landed on the mob

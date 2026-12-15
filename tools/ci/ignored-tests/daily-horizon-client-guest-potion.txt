@@ -1,0 +1,2 @@
+# A guest's splash potion thrown straight up breaks on them falling back on a served world (#20451: AbstractThrownPotion.onHitEntity once leftOwner lets it hit its thrower).
+horizon-client game::potions::tests::a_guests_splash_potion_breaks_on_them_falling_back lib daily resources

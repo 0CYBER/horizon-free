@@ -198,7 +198,7 @@ fn death_weapon_harming_potion_does_not_read_thrower_sword() {
         game.mobs.push(target);
         let mut potion = ItemStack::new("minecraft:splash_potion", 1);
         potion.data_mut().potion = Some("minecraft:harming".into());
-        let owner = game.potion_owner(Some(Who::Player));
+        let owner = game.potion_owner(Some(Who::Player), None);
         game.splash(&potion, at, Some(at), None, 3, &owner, true, Vec3::ZERO);
         let dead = game.mobs.iter().find(|mob| mob.id == 70).unwrap().clone();
         assert_eq!(dead.health, 0.0);

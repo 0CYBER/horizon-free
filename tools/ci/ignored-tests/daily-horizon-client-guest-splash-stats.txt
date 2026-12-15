@@ -1,0 +1,1 @@
+horizon-client game::stats::player_stat_award_tests::a_host_splash_stats_are_not_credited_to_the_guest_it_hits lib daily resources

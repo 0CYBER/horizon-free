@@ -7091,7 +7091,7 @@ impl Game<'_> {
                     } => self.mobs.iter().find(|m| m.id == id).map(|m| m.position),
                     _ => None,
                 };
-                let owner = self.potion_owner(p.owner);
+                let owner = self.potion_owner(p.owner, p.guest);
                 let item = stack.item.to_string();
                 self.splash(
                     stack,

@@ -2630,14 +2630,35 @@ impl Game<'_> {
     /// `Projectile.getOwner` of a thrown potion, as [`splash`](Self::splash)
     /// names it: a player's, a mob's (a witch keeps the kill credit), or
     /// nobody's (a dispenser's, a summoned potion's).
-    pub(super) fn potion_owner(&self, owner: Option<Who>) -> PotionOwner {
+    pub(super) fn potion_owner(&self, owner: Option<Who>, guest: Option<u32>) -> PotionOwner {
         match owner {
-            Some(Who::Player) => PotionOwner {
-                name: Some(self.player_display_text()),
-                attacker: None,
-                player: true,
-                guest: self.lan_acting,
-            },
+            Some(Who::Player) => {
+                // `guest` is the projectile's recorded thrower: a hit can
+                // land in the victim's turn, where the acting player is the
+                // victim, not the thrower the splash must name and credit.
+                let (name, guest) = match guest {
+                    Some(conn) => (
+                        self.player_attacker(Some(conn)).map(|(_, text)| text),
+                        Some(conn),
+                    ),
+                    // The host's potion in a guest victim's turn: name the host.
+                    None if self.lan_acting.is_some() => {
+                        let host = self.options.player_name();
+                        let text = match self.score.board.players_team(&host) {
+                            Some(team) => team.formatted_name(Text::literal(&host)),
+                            None => Text::literal(&host),
+                        };
+                        (Some(text), None)
+                    }
+                    None => (Some(self.player_display_text()), None),
+                };
+                PotionOwner {
+                    name,
+                    attacker: None,
+                    player: true,
+                    guest,
+                }
+            }
             Some(Who::Mob(id)) => PotionOwner {
                 name: self.mob_display_name(id),
                 attacker: Some(id),
@@ -3625,6 +3646,122 @@ mod tests {
         assert!(!thrown_left_owner(&[body(0.0), mount], beside_mount, up));
         // No thrower (a dispenser's potion): it has left them already.
         assert!(thrown_left_owner(&[], eye, up));
+    }
+
+    /// #20451: on a served world, a guest's splash potion falling back on
+    /// them breaks on their head and splashes them, instead of flying past
+    /// every player to the ground (AbstractThrownPotion.onHitEntity once
+    /// Projectile.leftOwner lets it hit its thrower).
+    #[test]
+    #[ignore = "daily"]
+    fn a_guests_splash_potion_breaks_on_them_falling_back() {
+        use crate::game::game_tests::tests::server_game;
+        use crate::game::lan::LanSettings;
+        use horizon_client::{
+            chunk::Chunk,
+            lan::{Joined, NetConfig, PlayerSender, guest::Guest, hub::HubConfig},
+        };
+        use horizon_protocol::packets::configuration::ClientInformation;
+        use std::sync::{Arc, atomic::AtomicI32, mpsc};
+
+        const CONN: u32 = 7;
+        let mut resources = None;
+        let mut game = server_game(&mut resources);
+        for x in -2..=2 {
+            for z in -2..=2 {
+                game.streaming.insert_remote(&mut game.world, Chunk::empty(x, z));
+            }
+        }
+        let config = HubConfig {
+            default_game_mode: 0,
+            guest_commands: true,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 2,
+            simulation_distance: 2,
+            dimension: "minecraft:overworld".into(),
+            allow_flight: false,
+            seed: 0,
+            max_players: 2,
+            integrated: false,
+            levels: game.level_shapes,
+            level_seeds: game.levels.runtime.seeds(),
+        };
+        game.lan_host(
+            LanSettings {
+                port: 0,
+                guest_commands: true,
+                force_game_mode: false,
+            },
+            NetConfig {
+                listen: false,
+                announce: false,
+                ..NetConfig::loopback(0, String::new(), 2)
+            },
+            config,
+        )
+        .unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let mut guest = Guest::new(
+            Joined {
+                conn: CONN,
+                uuid: u128::from(CONN),
+                name: "Alice".into(),
+                properties: Vec::new(),
+                info: ClientInformation::new(2),
+                brand: "test".into(),
+                sender: PlayerSender::new(tx, Arc::default()),
+                latency: Arc::new(AtomicI32::new(0)),
+                address: "127.0.0.1:7".parse().unwrap(),
+                expected: false,
+            },
+            CONN as i32,
+            [0.5, 100.0, 0.5],
+            2,
+        );
+        guest.dimension = "minecraft:overworld".into();
+        guest.placed = true;
+        guest.loaded = true;
+        guest.load_timeout = 0;
+        guest.health = 20.0;
+        game.lan.as_mut().unwrap().hub.guests.push(guest);
+        // The guest's potion coming back down on them, already clear of the
+        // box it was thrown from (feet at 100, head at 101.8).
+        let stack =
+            ItemStack::new("minecraft:splash_potion", 1).with_potion("minecraft:regeneration");
+        let mut potion = Projectile::new(
+            ProjectileKind::Potion(Box::new(stack), false),
+            Vec3::new(0.5, 103.0, 0.5),
+            Some(Who::Player),
+        );
+        potion.velocity = Vec3::new(0.0, -0.3, 0.0);
+        potion.guest = Some(CONN);
+        let id = game.add_projectile(potion);
+        let mut last_y = f64::NAN;
+        for _ in 0..30 {
+            let Some(p) = game.creatures.projectiles.iter().find(|p| p.id == id) else {
+                break;
+            };
+            last_y = p.position.y;
+            game.tick().unwrap();
+        }
+        assert!(
+            last_y > 101.5,
+            "the potion broke on the guest falling back, last seen at {last_y}"
+        );
+        let guest = game
+            .lan
+            .as_ref()
+            .unwrap()
+            .hub
+            .guests
+            .iter()
+            .find(|g| g.conn == CONN)
+            .unwrap();
+        assert!(
+            guest.effects.get("regeneration").is_some(),
+            "the splash reached the guest"
+        );
     }
 
     /// A server's client (multiplayer and the default single player) fades
