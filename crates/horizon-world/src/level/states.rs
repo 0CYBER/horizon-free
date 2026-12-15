@@ -9,8 +9,11 @@ use crate::{
     compression::invalid,
     registry::{BlockRegistry, BlockStateId},
 };
-use horizon_core::geometry::{Axis, Direction};
-use std::{collections::HashMap, io};
+use horizon_core::{
+    fast_hash::FxHashMap,
+    geometry::{Axis, Direction},
+};
+use std::{io, sync::Arc};
 
 /// Registry-order block index; equals vanilla's `Block` registry ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -61,9 +64,9 @@ pub struct BlockInfo {
 pub struct StateTable {
     blocks: Vec<BlockInfo>,
     state_block: Vec<u16>,
-    keys: HashMap<String, PropKey>,
-    key_names: Vec<String>,
-    by_name: HashMap<Box<str>, BlockId>,
+    keys: FxHashMap<Arc<str>, PropKey>,
+    key_names: Vec<Arc<str>>,
+    by_name: FxHashMap<Box<str>, BlockId>,
 }
 
 pub fn direction_from_name(name: &str) -> Option<Direction> {
@@ -97,12 +100,29 @@ pub const fn axis_name(axis: Axis) -> &'static str {
 
 impl StateTable {
     pub fn new(registry: &BlockRegistry) -> io::Result<Self> {
+        // Distinct blocks are the runs of one name; counting them up front
+        // sizes `blocks`/`by_name` exactly (no growth copies or rehashes).
+        let mut block_count = 0;
+        let mut prev_name: Option<&str> = None;
+        for id in 0..registry.len() {
+            let name = registry
+                .state(BlockStateId(id as u32))
+                .unwrap()
+                .name
+                .as_str();
+            if prev_name != Some(name) {
+                block_count += 1;
+                prev_name = Some(name);
+            }
+        }
         let mut table = Self {
-            blocks: Vec::new(),
+            blocks: Vec::with_capacity(block_count),
             state_block: Vec::with_capacity(registry.len()),
-            keys: HashMap::new(),
-            key_names: Vec::new(),
-            by_name: HashMap::new(),
+            // Property names intern once each; vanilla registries have ~100,
+            // and a modded registry with more just grows these.
+            keys: FxHashMap::with_capacity_and_hasher(128, Default::default()),
+            key_names: Vec::with_capacity(128),
+            by_name: FxHashMap::with_capacity_and_hasher(block_count, Default::default()),
         };
         let mut index = 0;
         while index < registry.len() {
@@ -114,28 +134,35 @@ impl StateTable {
                 end += 1;
             }
             let count = (end - index) as u32;
-            let names: Vec<&String> = first.properties.keys().collect();
-            let mut slots = Vec::with_capacity(names.len());
+            let mut slots = Vec::with_capacity(first.properties.len());
             let mut stride = count;
-            for name in &names {
-                let mut values = Vec::new();
-                // Values of this property cycle with period (stride / len); the
-                // first states with stride steps give each value in order.
+            for name in first.properties.keys() {
+                // Values of this property cycle with period (stride / len);
+                // scanning the block's states counts them, and the states at
+                // multiples of the updated stride then give each value in
+                // definition order, built once.
                 let mut seen = Vec::<&str>::new();
                 for offset in 0..count {
                     let value = registry
                         .state(BlockStateId(index as u32 + offset))
                         .unwrap()
-                        .properties[*name]
+                        .properties[name]
                         .as_str();
                     if !seen.contains(&value) {
                         seen.push(value);
                     }
                 }
                 stride /= seen.len() as u32;
-                for value in seen {
-                    values.push(PropValue::new(value));
-                }
+                let values = (0..seen.len() as u32)
+                    .map(|i| {
+                        PropValue::new(
+                            &registry
+                                .state(BlockStateId(index as u32 + i * stride))
+                                .unwrap()
+                                .properties[name],
+                        )
+                    })
+                    .collect();
                 let key = table.key_or_insert(name);
                 slots.push(Slot {
                     key,
@@ -145,21 +172,6 @@ impl StateTable {
             }
             if stride != 1 {
                 return Err(invalid("block state count is not a property product"));
-            }
-            // Order of values: derive from the states at multiples of stride.
-            for slot in &mut slots {
-                let len = slot.values.len() as u32;
-                let name = &table.key_names[slot.key.0 as usize];
-                slot.values = (0..len)
-                    .map(|i| {
-                        PropValue::new(
-                            &registry
-                                .state(BlockStateId(index as u32 + i * slot.stride))
-                                .unwrap()
-                                .properties[name],
-                        )
-                    })
-                    .collect();
             }
             let block =
                 BlockId(u16::try_from(table.blocks.len()).map_err(|_| invalid("too many blocks"))?);
@@ -178,7 +190,7 @@ impl StateTable {
                 for slot in &info.slots {
                     let value =
                         &slot.values[((offset / slot.stride) % slot.values.len() as u32) as usize];
-                    if *value.text != *state.properties[&table.key_names[slot.key.0 as usize]] {
+                    if *value.text != *state.properties[&*table.key_names[slot.key.0 as usize]] {
                         return Err(invalid(
                             "registry state order differs from vanilla's state definition",
                         ));
@@ -199,8 +211,10 @@ impl StateTable {
             return *key;
         }
         let key = PropKey(self.key_names.len() as u16);
-        self.key_names.push(name.to_owned());
-        self.keys.insert(name.to_owned(), key);
+        // One allocation shared by the map key and the name table.
+        let shared: Arc<str> = Arc::from(name);
+        self.keys.insert(shared.clone(), key);
+        self.key_names.push(shared);
         key
     }
     /// Property keys absent from every block resolve to an unused key, so
