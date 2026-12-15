@@ -152,6 +152,7 @@ pub(in crate::game) use client_gui_state::ToastHolds;
 pub(in crate::game) use fishing_medium::NativeFishingMedium;
 pub(in crate::game) use living_change_target::NativeHookHost;
 pub(in crate::game) use living_death::death_listened;
+pub(in crate::game) use resolve_player_skin::ActiveLocalPlayerSkin;
 include!("shared.rs");
 
 use mod_api::ModBlockEntity;

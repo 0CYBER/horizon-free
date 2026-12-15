@@ -1,0 +1,3 @@
+ids = ["hook:resolve_player_skin", "type:ResolvePlayerSkinEvent", "type:PlayerSkinOverride"]
+why = "Lets client mods override the local player's drawn 64x64 dynamic skin texture and wide/slim model per frame without altering the profile, cape, tab list, or remote players."
+migrate = "Additive. Existing player and hand render hooks keep their signatures and wire layouts."

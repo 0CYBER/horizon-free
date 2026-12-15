@@ -418,6 +418,11 @@ impl Game<'_> {
                 mob.skin_3d = skin_3d;
                 mob.cape = cape;
             }
+            // The profile rewrite above clobbered any frame-local `resolve_player_skin`
+            // override applied before the HUD; put it back (and refresh its saved profile
+            // snapshot) so the previews drawn after this resolution and the world/hand
+            // extraction that follow see the override, not the profile.
+            self.reapply_local_player_skin_override();
         }
         if let Some(r) = self.remote.as_mut()
             && r.skins != skins

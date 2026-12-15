@@ -1,0 +1,1 @@
+horizon-client game::native_hooks::resolve_player_skin::resolve_player_skin_tests::live_skin_selection_updates_model_arm_and_preview_and_ignores_invalid lib daily resources

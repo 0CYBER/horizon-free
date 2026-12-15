@@ -6,7 +6,7 @@
 //! renderers are built again, and resolves each target's layers to the slot its draw reads, so a
 //! frame hands an entity to its own type's layers and to no other mod.
 use crate::wire::{Reader, Wire, WireError, Writer};
-use crate::{BlockEntityDrawContext, EntityRenderState, PosedParts};
+use crate::{BlockEntityDrawContext, EntityRenderState, Identifier, PosedParts};
 use std::sync::Arc;
 
 /// A player model, as a player's skin chooses it: each has a renderer of its own, and a layer added
@@ -19,6 +19,24 @@ pub enum PlayerModel {
     Wide,
     /// Alex's arms, three pixels wide.
     Slim,
+}
+
+/// A frame-local skin override for the local player (`resolve_player_skin`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+// exhaustive: mods construct it with a literal and read its fields
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct PlayerSkinOverride {
+    /// Identifier of a live 64×64 dynamic texture registered by a client mod.
+    pub texture: Identifier,
+    /// Player model width (`Wide` for 4px Steve arms, `Slim` for 3px Alex arms).
+    pub model: PlayerModel,
+}
+
+impl PlayerSkinOverride {
+    /// The override naming texture `texture` drawn with player model `model`.
+    pub fn new(texture: Identifier, model: PlayerModel) -> Self {
+        Self { texture, model }
+    }
 }
 
 /// What a layer is added to.

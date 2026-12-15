@@ -322,6 +322,17 @@ impl DynamicTextures {
         atlas.sprites.get(name).copied()
     }
 
+    /// The current atlas sprite for any live dynamic texture of the required size. Unlike
+    /// `owned_sprite` there is no owner check: skins are meant to be shared, so any mod may
+    /// wear another mod's live 64x64 texture as its skin.
+    pub fn live_sprite(&self, atlas: &HudAtlas, name: &str, size: [u32; 2]) -> Option<Rect> {
+        let image = self.images.get(name)?;
+        if image.size != size || !image.named || self.bound != atlas.revision {
+            return None;
+        }
+        atlas.sprites.get(name).copied()
+    }
+
     /// Mod `owner` (none outside a mod's call) creates image `id` of `size` (width, height) from
     /// `rgba`, `width * height` pixels of four bytes, in its half of `atlas`'s page, and names it
     /// among the atlas's sprites. A mod's first image takes the half fewer mods hold images in
