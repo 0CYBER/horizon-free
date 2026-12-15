@@ -402,10 +402,17 @@ impl Launcher {
                                 _ => None,
                             };
                             if let Some(refused) = refused {
-                                let named: Vec<String> = refused
+                                let manifest_names = native_status::enabled_names(home);
+                                let named: Vec<native_consent::NamedMod> = refused
                                     .iter()
                                     .filter(|id| !unreadable.contains(id))
-                                    .cloned()
+                                    .map(|id| {
+                                        let manifest_name = manifest_names
+                                            .iter()
+                                            .find(|(mid, _)| mid == id)
+                                            .map(|(_, name)| name.as_str());
+                                        self.native_mod_named(id, manifest_name)
+                                    })
                                     .collect();
                                 if !named.is_empty() {
                                     self.native_consent_build = None;

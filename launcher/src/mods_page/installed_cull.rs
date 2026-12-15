@@ -90,6 +90,7 @@ mod tests {
         let local = |file: &str| native_status::Installed {
             file: file.into(),
             id: "example_mod".into(),
+            name: "example_mod".into(),
             version: "1.0.0".into(),
             internals: Vec::new(),
             origin: None,

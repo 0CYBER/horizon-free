@@ -48,7 +48,12 @@ impl Launcher {
         // question: Cancel goes back to it and turns just those mods off.
         let unconsented = native_status::unconsented_enabled(&self.settings, &instance.home);
         if !unconsented.is_empty() {
-            self.pending_consent = Some(PendingConsent::Build(unconsented, instance.home.clone()));
+            let mods = native_status::enabled_names(&instance.home)
+                .into_iter()
+                .filter(|(id, _)| unconsented.contains(id))
+                .map(|(id, manifest_name)| self.native_mod_named(&id, Some(&manifest_name)))
+                .collect();
+            self.pending_consent = Some(PendingConsent::Build(mods, instance.home.clone()));
             self.native_consent_build = Some((base, back_up));
             return;
         }

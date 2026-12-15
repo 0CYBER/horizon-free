@@ -419,7 +419,11 @@ impl Launcher {
             ("trust", _) => {
                 // Every switched-on native mod, as the real request names them.
                 self.pending_consent = Some(PendingConsent::Build(
-                    vec!["fast-ore".into(), "greeter".into(), "hitbox-plus".into()],
+                    vec![
+                        native_consent::NamedMod::new("fast-ore", "fast-ore"),
+                        native_consent::NamedMod::new("greeter", "greeter"),
+                        native_consent::NamedMod::new("hitbox-plus", "hitbox-plus"),
+                    ],
                     self.mods.home(),
                 ));
             }
