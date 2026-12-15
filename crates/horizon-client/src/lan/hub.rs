@@ -5831,6 +5831,8 @@ impl Hub {
                 g.known_moves = g.received_moves;
                 // ServerPlayer.tick: tickClientLoadTimeout.
                 g.load_timeout = g.load_timeout.saturating_sub(1);
+                // The game has handled last tick's events: what it left (a use it dropped) is not this tick's.
+                g.use_on_waits.clear();
             });
         }
         // An action the game runs after this pass has a move queued behind it: the
@@ -6273,6 +6275,8 @@ impl Hub {
                 // placer's client plays (BlockItem.place's playSound(player, ...)).
                 S::UseItemOn(p) => {
                     self.block_used(i, p.pos, p.face);
+                    let waiting = self.guests[i].awaiting_teleport.is_some();
+                    self.guests.update(i, |g| g.use_on_waits.push_back(waiting));
                     events.push(HostEvent::Packet(conn, Box::new(S::UseItemOn(p))));
                     *held = self.move_queued(i);
                 }

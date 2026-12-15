@@ -364,6 +364,7 @@ horizon-client game::transaction_entities_tests::exhausted_ids_stop_the_tick_spa
 horizon-client game::transaction_entities_tests::ids_never_go_back_and_a_stale_handle_names_no_later_entity lib daily child-process
 horizon-client game::transaction_entities_tests::late_id_kinds_spawned_then_aborted_are_removed lib daily child-process
 horizon-client game::transaction_entities_tests::outside_a_transaction_joins_and_leaves_are_told_at_the_call lib daily child-process
+horizon-client game::use_on_teleport_tests::a_block_is_not_placed_while_a_teleport_waits_for_its_acceptance lib daily resources
 horizon-client game::vehicle_teleport::teleport_cross_tests::a_cross_level_tp_keeps_only_the_motion_of_its_relative_axes lib daily resources
 horizon-client game::viewed_worlds::switch::tests::a_level_opened_after_login_is_forgotten_once_left lib daily resources
 horizon-client game::visibility_unwind_tests::integrated_save_completes_while_the_client_has_a_render_pass lib daily resources

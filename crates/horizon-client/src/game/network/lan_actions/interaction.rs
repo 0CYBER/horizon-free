@@ -981,16 +981,24 @@ impl Game<'_> {
             }
             return Ok(false);
         }
-        let spectator = self
-            .lan
-            .as_ref()
-            .is_some_and(|host| host.hub.guests[gi].spectator());
+        let (spectator, awaiting) = self.lan.as_mut().map_or((false, false), |host| {
+            host.hub.guests.update(gi, |g| {
+                // The state when the packet was read, when it came as one (`use_on_waits`).
+                let awaiting = g
+                    .use_on_waiting
+                    .take()
+                    .unwrap_or(g.awaiting_teleport.is_some());
+                (g.spectator(), awaiting)
+            })
+        });
         let face = hit.face;
         // handleUseItemOn: above or below the world nothing is used and
         // the player is told the limit (the blocks are not resent);
         // under spawn protection nothing is used or placed; the player
         // is told and the blocks below go back. mayInteract: nothing is
-        // used on a block outside the world border either.
+        // used on a block outside the world border either. Nor while a
+        // teleport waits for the client's acceptance
+        // (`awaitingPositionFromClient`): the blocks go back as well.
         let min_y = self.world.shape.min_y;
         let max_y = self.world.shape.max_y() - 1;
         if hit.pos[1] > max_y {
@@ -1005,9 +1013,10 @@ impl Game<'_> {
         if self.under_spawn_protection(gi, hit.pos) {
             self.spawn_protection_message(conn, hit.pos);
             refused = Some(ActionRefused::Protected);
-        } else if self
-            .border
-            .contains(f64::from(hit.pos[0]), f64::from(hit.pos[2]))
+        } else if !awaiting
+            && self
+                .border
+                .contains(f64::from(hit.pos[0]), f64::from(hit.pos[2]))
         {
             if spectator && self.spectator_use_portal(conn, gi, hit.pos) {
                 return Ok(true);
