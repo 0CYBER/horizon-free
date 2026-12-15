@@ -101,6 +101,17 @@ const MOST_MET: f64 = 0.5;
 /// replay's velocity is still being brought to the client's.
 const AGREED: f64 = 1e-3;
 
+/// How much farther off a tick the replay ended in water (or swimming) may be *up or down* than
+/// the tolerance before it counts: the client's fluid contact is its own, sampled from the blocks
+/// it had when its tick ran, while the replay has the server's blocks then, its own guess of the
+/// sprint flag and of the pose the fluid box is measured with. One tick's worth covers the
+/// buoyancy impulse (0.04), the drag difference a sprint heard a tick late makes and the
+/// falling adjustment (gravity/16), and a replay that keeps sinking a little each tick settles by
+/// the drag at around 0.09 off (the official server's water lines were 0.03 to 0.09). Across, the
+/// input and the current are the replay's own, and a speed lie there still counts as before; a
+/// teleport is far beyond the slack either way.
+pub(crate) const WATER_SLACK: f64 = 0.125;
+
 /// How many of the server's pings a client tick may be behind the last one before it counts as a
 /// lag spike's backlog: a second of them ([`Replay::lag_credit`]).
 pub(crate) const LAG_PINGS: u64 = 20;
@@ -197,6 +208,19 @@ impl LagCredit {
 /// [`MOST_WEIGHT`].
 fn weight(offset: f64, tolerance: f64) -> f32 {
     (offset / tolerance).min(MOST_WEIGHT) as f32
+}
+
+/// Whether a tick's offset from the replay (`off`: where the client said it went, less where
+/// the replay ended, on each axis) is within what `tolerance` allows it: the whole offset, or in
+/// water (or swimming) the across part within the tolerance and the vertical one `WATER_SLACK`
+/// more.
+fn within_tolerance(off: [f64; 3], tolerance: f64, state: u8) -> bool {
+    let offset = off[0].hypot(off[1]).hypot(off[2]);
+    if offset <= tolerance {
+        return true;
+    }
+    let water = state & (Played::WATER | Played::SWIMMING) != 0;
+    water && off[0].hypot(off[2]) <= tolerance && off[1].abs() <= tolerance + WATER_SLACK
 }
 
 /// Whether the block at `block` is near enough a player at `at` to change its next moves, `slack`
@@ -722,7 +746,7 @@ impl Replay {
             // (Replay::meet), and the setback point stays before it.
             let met = played.candidate & 8 != 0;
             let steady = self.steady;
-            self.steady = if offset <= tolerance {
+            self.steady = if within_tolerance(played.off, tolerance, played.state) {
                 steady.saturating_add(1).min(STEADY)
             } else {
                 0
@@ -751,7 +775,7 @@ impl Replay {
             } else if unheard {
                 self.excuse();
                 exempted = true;
-            } else if offset <= tolerance {
+            } else if within_tolerance(played.off, tolerance, played.state) {
                 if !counted && !met {
                     self.agree();
                 }
@@ -2950,6 +2974,58 @@ mod tests {
         assert_eq!(weight(0.1, 0.05), 2.0);
         assert_eq!(weight(0.3, 0.03), 5.0);
         assert_eq!(weight(100.0, 0.03), 5.0);
+    }
+
+    /// A tick the replay ended in water (or swimming) is allowed [`WATER_SLACK`] more up and
+    /// down than the tolerance before it counts: an honest water traversal off by the buoyancy or
+    /// the drag is accepted, while across it counts as before (a speed lie), a teleport is far
+    /// beyond it either way, and out of water the tolerance is all there is.
+    #[test]
+    fn a_water_tick_is_allowed_more_slack_up_and_down_and_a_teleport_is_not() {
+        let tolerance = 0.03;
+        // The official server's water lines were 0.03 to 0.09 off, up or down.
+        assert!(within_tolerance([0.0, 0.09, 0.0], tolerance, Played::WATER));
+        assert!(within_tolerance(
+            [0.0, -0.089, 0.0],
+            tolerance,
+            Played::WATER | Played::SPRINTING
+        ));
+        assert!(within_tolerance(
+            [0.0, 0.09, 0.0],
+            tolerance,
+            Played::SWIMMING
+        ));
+        // Across, the input and the current are the replay's own: a speed lie counts as before.
+        assert!(!within_tolerance(
+            [0.0, 0.0, 0.05],
+            tolerance,
+            Played::WATER
+        ));
+        assert!(!within_tolerance(
+            [0.05, 0.05, 0.0],
+            tolerance,
+            Played::WATER
+        ));
+        // Past the slack a water tick counts again.
+        assert!(!within_tolerance(
+            [0.0, tolerance + WATER_SLACK + 1e-9, 0.0],
+            tolerance,
+            Played::WATER
+        ));
+        // A teleport is many slacks beyond.
+        assert!(!within_tolerance([0.0, 2.0, 0.0], tolerance, Played::WATER));
+        assert!(!within_tolerance([2.0, 0.0, 0.0], tolerance, Played::WATER));
+        // Out of water the tolerance is all there is.
+        assert!(!within_tolerance(
+            [0.0, 0.09, 0.0],
+            tolerance,
+            Played::GROUND
+        ));
+        assert!(!within_tolerance(
+            [0.0, 0.09, 0.0],
+            tolerance,
+            Played::GROUND | Played::GLIDING
+        ));
     }
 
     /// An excuse covers the ticks after it until the moves agree again, at most 40 of them (two
