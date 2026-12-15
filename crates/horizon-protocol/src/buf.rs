@@ -23,6 +23,65 @@ pub fn check_network_nbt(tag: &Tag) -> Result<()> {
     Reader::new(&bytes).nbt().map(drop)
 }
 
+/// How an NBT read error's text starts ([`Reader::nbt_read`]).
+pub const NBT_ERROR: &str = "NBT: ";
+
+/// Network NBT past this many bytes is reported when written (three quarters of [`NBT_QUOTA`]):
+/// vanilla writes it anyway and its reader, ours too, refuses a value past the quota, which
+/// ends the connection with no word of what was in it.
+pub const NBT_REPORT_BYTES: usize = NBT_QUOTA / 4 * 3;
+
+/// [`Writer::nbt`] wrote `tag` in `bytes` (past [`NBT_REPORT_BYTES`]): log its largest parts
+/// now, and keep its size on the writer for the packet's own report. The sizes live on the
+/// writer, not a thread-local, so a value written through a bare `Writer` (an adapter body,
+/// say) is dropped with that writer instead of being attributed to the next packet encoded
+/// on this thread.
+#[cold]
+fn note_large_nbt(tag: &Tag, bytes: usize, sizes: &mut Vec<usize>) {
+    let parts = nbt::largest_parts(tag, 5)
+        .into_iter()
+        .map(|(path, size)| format!("{path} {size} B"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let verdict = if bytes > NBT_QUOTA {
+        "past the 2 MiB a client reads"
+    } else {
+        "near the 2 MiB a client reads"
+    };
+    log::warn!("network NBT of {bytes} bytes written, {verdict}; largest parts: {parts}");
+    if sizes.len() >= 16 {
+        sizes.remove(0);
+    }
+    sizes.push(bytes);
+}
+
+/// A packet body of `len` bytes was encoded: name the packet of any large NBT values
+/// written through its writer (`sizes`). The verdict is size-dependent: a value near the
+/// quota is not one a client refuses.
+#[cold]
+pub fn report_large_nbt(ids: &str, variant: &str, len: usize, sizes: &[usize]) {
+    if sizes.is_empty() {
+        return;
+    }
+    let packet = packet_label(ids, variant);
+    let verdict = if sizes.iter().any(|&size| size > NBT_QUOTA) {
+        format!("a client refuses a value past {NBT_QUOTA}")
+    } else {
+        format!("near the {NBT_QUOTA} a client reads")
+    };
+    log::warn!("packet '{packet}' ({len} bytes) carries network NBT of {sizes:?} bytes: {verdict}");
+}
+
+/// `configuration/clientbound/RegistryData` for a packet enum's ids path
+/// (`crate::ids::configuration::clientbound`) and variant.
+pub(crate) fn packet_label(ids: &str, variant: &str) -> String {
+    let path: Vec<&str> = ids.split("::").map(str::trim).collect();
+    let mut label = path[path.len().saturating_sub(2)..].join("/");
+    label.push('/');
+    label.push_str(variant);
+    label
+}
+
 /// The most retained heap one decoded packet may own: the incoming byte budget both the
 /// client's play queue and the integrated server's event queue charge a packet against
 /// (`owned_heap_bytes()` plus its inline size). A packet decoding to more could never be
@@ -322,7 +381,10 @@ impl<'a> Reader<'a> {
             Some(quota) => nbt::read_network_accounted(bytes, limits, quota),
             None => nbt::read_network(bytes, limits),
         }
-        .map_err(|e| Error::new(format!("NBT: {e}")))?;
+        .map_err(|e| {
+            let path = nbt::path_at(bytes, e.offset);
+            Error::new(format!("{NBT_ERROR}{e} (reading {path})"))
+        })?;
         // One tag is bounded by its limits; this keeps a list of them within the packet's.
         self.charge(crate::retained::OwnedHeap::owned_heap_bytes(&tag))?;
         self.pos += used;
@@ -380,6 +442,10 @@ pub fn java_utf8(mut bytes: &[u8]) -> String {
 #[derive(Default)]
 pub struct Writer {
     pub data: Vec<u8>,
+    /// Bytes of the large NBT values [`Writer::nbt`] wrote into this body, for
+    /// [`report_large_nbt`] to name their packet. Scoped to the writer so a bare
+    /// writer's values are never attributed to a later packet.
+    pub(crate) large_nbt: Vec<usize>,
 }
 impl Writer {
     pub fn new() -> Self {
@@ -445,8 +511,13 @@ impl Writer {
     }
     pub fn nbt(&mut self, tag: &Tag) {
         // An unencodable tag is rolled back and sent as "no tag".
+        let start = self.data.len();
         if nbt::write_network_into(tag, nbt::Limits::default(), &mut self.data).is_err() {
             self.data.push(0);
+        }
+        let written = self.data.len() - start;
+        if written > NBT_REPORT_BYTES {
+            note_large_nbt(tag, written, &mut self.large_nbt);
         }
     }
     pub fn long_array(&mut self, v: &[i64]) {
@@ -1101,6 +1172,57 @@ mod tests {
         let refused = Reader::new(&bytes).nbt_trusted().unwrap_err().to_string();
         assert!(refused.contains("depth"), "{refused}");
         assert!(TrustedNbt::read(&mut Reader::new(&bytes)).is_err());
+    }
+
+    #[test]
+    fn nbt_past_the_quota_names_its_packet_and_path() {
+        use crate::packets::play::{Clientbound, TagQuery};
+        // Written as vanilla writes it; the bounded reader refuses it, saying
+        // where. (A packet on the trusted codec would accept past the quota.)
+        let content = Tag::compound([(
+            "extra",
+            Tag::List(vec![Tag::compound([(
+                "big",
+                Tag::ByteArray(vec![0; NBT_QUOTA + 1024]),
+            )])]),
+        )]);
+        let packet = Clientbound::TagQuery(TagQuery {
+            transaction: 7,
+            tag: content,
+        });
+        let body = packet.encode();
+        let mut r = Reader::new(&body);
+        let id = r.varint().unwrap();
+        let error = Clientbound::decode(id, r.rest()).unwrap_err().to_string();
+        assert!(
+            error.starts_with("Failed to decode packet 'play/clientbound/TagQuery': NBT: "),
+            "{error}"
+        );
+        assert!(error.ends_with("(reading extra[0].big)"), "{error}");
+    }
+
+    #[test]
+    fn a_crafted_end_element_list_is_refused_promptly_with_its_path() {
+        // Six bytes claiming `i32::MAX` End elements: the read fails at the header
+        // and the diagnostic walk over it must return, not loop over the count.
+        let error = Reader::new(&[9, 0, 0x7f, 0xff, 0xff, 0xff])
+            .nbt()
+            .unwrap_err()
+            .to_string();
+        assert!(error.ends_with("(reading <root>)"), "{error}");
+    }
+
+    #[test]
+    fn large_nbt_sizes_stay_with_the_writer_that_wrote_them() {
+        // A bare writer (an adapter body) keeps its own sizes; the next packet's
+        // writer starts empty, so nothing stale is reported under its name.
+        let mut bare = Writer::new();
+        bare.nbt(&Tag::ByteArray(vec![0; NBT_REPORT_BYTES + 1]));
+        assert_eq!(bare.large_nbt.len(), 1);
+        let mut packet = Writer::new();
+        packet.nbt(&Tag::Byte(1));
+        assert!(packet.large_nbt.is_empty());
+        report_large_nbt("a::b", "Small", packet.data.len(), &packet.large_nbt);
     }
 
     #[test]

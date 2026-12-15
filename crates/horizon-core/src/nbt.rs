@@ -1305,6 +1305,10 @@ pub fn compare_nbt(expected: &Tag, actual: Option<&Tag>) -> bool {
     }
 }
 
+#[path = "nbt_diag.rs"]
+mod diag;
+pub use diag::{largest_parts, path_at};
+
 #[path = "nbt_snbt.rs"]
 mod snbt;
 pub use snbt::{

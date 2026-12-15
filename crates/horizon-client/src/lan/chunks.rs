@@ -1073,9 +1073,8 @@ impl Prepared {
             + buffer
             + self.tags.len()
             + lights.len() * 2 * (2048 + 3);
-        let mut w = Writer {
-            data: Vec::with_capacity(size),
-        };
+        let mut w = Writer::new();
+        w.data.reserve(size);
         w.varint(horizon_protocol::ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT);
         w.i32(self.x);
         w.i32(self.z);
