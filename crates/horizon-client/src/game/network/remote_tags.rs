@@ -247,6 +247,94 @@ mod tests {
         });
     }
 
+    /// A classic pack with no block tags must still follow the server's item and entity
+    /// registries, even when a packet only replaces one of them.
+    #[test]
+    #[ignore = "daily"]
+    fn shader_ids_follow_item_and_entity_tag_packets() {
+        use crate::game::native_entity_refs::tests::run_fresh_cases;
+        use crate::game::native_hooks::particle_count_tests::frame_scene;
+
+        let name = "game::remote_tags::tests::shader_ids_follow_item_and_entity_tag_packets";
+        if run_fresh_cases(name, "HORIZON_SHADER_TAGS_CHILD", &["ids"]) {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let shaders = dir.path().join("shaders");
+        std::fs::create_dir(&shaders).unwrap();
+        let write = |file: &str, body: &str| std::fs::write(shaders.join(file), body).unwrap();
+        write("item.properties", "item.42=%swords\nitem.12=stick\n");
+        write("entity.properties", "entity.43=%undead\nentity.13=pig\n");
+        write(
+            "final.vsh",
+            "#version 120\nvoid main(){gl_Position=ftransform();}",
+        );
+        write(
+            "final.fsh",
+            "#version 120\nvoid main(){gl_FragColor=vec4(1.0);}",
+        );
+        with_client_game(|game| {
+            let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
+            game.connect_local(pipe, "ShaderTags").unwrap();
+            game.handle_packet(login()).unwrap();
+            let remote = game.remote.as_mut().unwrap();
+            remote.level_load.finish();
+            let builtin = remote.builtin.clone();
+            game.settings.horizon.shader_pack = dir.path().to_string_lossy().into_owned();
+            let _event_loop = frame_scene(game);
+            game.selected = 0;
+            game.inventory[0] = Some(horizon_client::items::ItemStack::new(
+                "minecraft:diamond",
+                1,
+            ));
+            let entity = |game: &crate::game::Game<'_>, name| {
+                game.mark_entity(0, name);
+                game.entity_spans.borrow().last().unwrap().id
+            };
+            let frame = std::time::Duration::from_secs_f64(1.0 / 60.0);
+            game.render_and_flip(frame).unwrap();
+            assert_eq!(game.rendered_item_id("minecraft:diamond_sword"), 42);
+            assert_eq!(entity(game, "minecraft:zombie"), 43);
+
+            game.handle_packet(C::UpdateTags(update(
+                &builtin,
+                &[
+                    (
+                        "minecraft:item",
+                        "minecraft:swords",
+                        &["minecraft:diamond", "minecraft:stick"],
+                    ),
+                    (
+                        "minecraft:entity_type",
+                        "minecraft:undead",
+                        &["minecraft:cow", "minecraft:pig"],
+                    ),
+                ],
+            )))
+            .unwrap();
+            assert_eq!(game.rendered_item_id("minecraft:diamond_sword"), 65535);
+            assert_eq!(game.rendered_item_id("minecraft:diamond"), 42);
+            assert_eq!(game.rendered_item_id("minecraft:stick"), 12);
+            assert_eq!(entity(game, "minecraft:zombie"), 65535);
+            assert_eq!(entity(game, "minecraft:cow"), 43);
+            assert_eq!(entity(game, "minecraft:pig"), 13);
+            let inputs = game.shader_pack_inputs(glam::DVec3::ZERO, 0.0, &Default::default());
+            assert_eq!(inputs.held_items[0], 42);
+
+            game.handle_packet(C::UpdateTags(UpdateTags {
+                registries: vec![RegistryTags {
+                    registry: "minecraft:entity_type".into(),
+                    tags: Vec::new(),
+                }],
+            }))
+            .unwrap();
+            game.render_and_flip(frame).unwrap();
+            assert_eq!(entity(game, "minecraft:cow"), 65535);
+            assert_eq!(entity(game, "minecraft:zombie"), 65535);
+            assert_eq!(game.rendered_item_id("minecraft:diamond"), 42);
+        });
+    }
+
     #[test]
     #[ignore = "daily"]
     fn piglin_admiration_tracks_server_tags_and_equipment_without_item_use() {

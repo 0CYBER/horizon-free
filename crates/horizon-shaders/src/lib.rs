@@ -39,7 +39,7 @@ mod translate;
 pub use biomes::{
     category as biome_category, pack_id as biome_pack_id, precipitation as biome_precipitation,
 };
-pub use block_ids::BlockIds;
+pub use block_ids::{BlockIds, PlainIds};
 pub use block_layers::{BlockLayers, RenderLayer};
 pub use condition::eval_condition;
 pub use config::{

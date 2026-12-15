@@ -1,7 +1,8 @@
 //! `block.properties` (spec 4.1): `block.<id>=<block> <block> ...`, each block
 //! `[namespace:]name` with optional state filters `:<property>=<v1>,<v2>`. Values in one filter
 //! are alternatives; separate filters must all match. Names the game does not know are simply
-//! never asked for. Block tags (`%tag`, tier E) resolve against the current world's tags.
+//! never asked for. `%tag` selects members of the current world's block, item or entity type
+//! tags, according to the file.
 
 use crate::Properties;
 
@@ -47,17 +48,9 @@ impl BlockIds {
                 continue;
             };
             for word in e.value.split_whitespace() {
-                let (word, from_tag) = match word.strip_prefix('%') {
-                    Some(tag) if kind == "block" => (tag, true),
-                    Some(_) => {
-                        out.notes.push(format!(
-                            "line {}: tags are only supported for blocks: {word}",
-                            e.line
-                        ));
-                        continue;
-                    }
-                    None => (word, false),
-                };
+                let tag = word.strip_prefix('%');
+                let word = tag.unwrap_or(word);
+                let from_tag = tag.is_some();
                 let (names, filters): (Vec<&str>, Vec<&str>) =
                     word.split(':').partition(|p| !p.contains('='));
                 let name = match names[..] {
@@ -143,18 +136,62 @@ impl BlockIds {
             .map(|r| r.id)
     }
 
-    /// Every name without state filters and its id (the first line naming it wins): what
-    /// `entity.properties` and `item.properties` hold.
-    pub fn plain(&self) -> std::collections::HashMap<String, i32> {
-        let mut out = std::collections::HashMap::new();
-        for r in self.rules.iter().filter(|r| r.filters.is_empty()) {
-            out.entry(r.name.clone()).or_insert(r.id);
+    /// Item and entity IDs have no state filters. Keep the tag declarations for rebinding,
+    /// but index individual names once, first assignment winning.
+    pub fn into_plain(self) -> PlainIds {
+        let mut ids = std::collections::HashMap::new();
+        for rule in self.rules {
+            if !rule.from_tag && rule.filters.is_empty() {
+                ids.entry(rule.name)
+                    .or_insert(Assignment::Individual(rule.id));
+            }
         }
-        out
+        PlainIds {
+            ids,
+            tags: self.tags,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty() && self.tags.is_empty()
+    }
+}
+
+enum Assignment {
+    Individual(i32),
+    Tagged(i32),
+}
+
+/// The name lookup used for item and entity uniforms. A tag change replaces only the
+/// assignments it supplied, without rebuilding the pack's programs.
+#[derive(Default)]
+pub struct PlainIds {
+    ids: std::collections::HashMap<String, Assignment>,
+    tags: Vec<Rule>,
+}
+
+impl PlainIds {
+    /// Resolve only the declared tags, in file order. Individual names always win.
+    pub fn bind_tags<'a, I: IntoIterator<Item = &'a str>>(&mut self, members: impl Fn(&str) -> I) {
+        if self.tags.is_empty() {
+            return;
+        }
+        self.ids
+            .retain(|_, id| matches!(id, Assignment::Individual(_)));
+        for rule in self.tags.iter().filter(|r| r.filters.is_empty()) {
+            for name in members(&rule.name) {
+                if !self.ids.contains_key(name) {
+                    self.ids
+                        .insert(name.to_owned(), Assignment::Tagged(rule.id));
+                }
+            }
+        }
+    }
+
+    pub fn id(&self, name: &str) -> Option<i32> {
+        match self.ids.get(name)? {
+            Assignment::Individual(id) | Assignment::Tagged(id) => Some(*id),
+        }
     }
 }
 
@@ -286,13 +323,38 @@ mod tests {
     fn entity_lines_by_name() {
         let text = "entity.10=zombie minecraft:husk\nentity.11=zombie mod:thing\nblock.5=stone\n";
         let ids = BlockIds::parse_kind(&Properties::parse(text, &Macros::standard()), "entity");
-        let plain = ids.plain();
-        assert_eq!(
-            plain["minecraft:zombie"], 10,
-            "the first line naming it wins"
-        );
-        assert_eq!(plain["minecraft:husk"], 10);
-        assert_eq!(plain["mod:thing"], 11);
-        assert!(!plain.contains_key("minecraft:stone"));
+        let plain = ids.into_plain();
+        assert_eq!(plain.id("minecraft:zombie"), Some(10));
+        assert_eq!(plain.id("minecraft:husk"), Some(10));
+        assert_eq!(plain.id("mod:thing"), Some(11));
+        assert_eq!(plain.id("minecraft:stone"), None);
+    }
+
+    #[test]
+    fn plain_tags_keep_individual_priority_and_replace_members() {
+        for kind in ["item", "entity"] {
+            let text = format!(
+                "{kind}.1=%group %missing\n{kind}.2=%pack:other\n{kind}.3=direct\n{kind}.4=direct"
+            );
+            let mut ids =
+                BlockIds::parse_kind(&Properties::parse(&text, &Macros::standard()), kind)
+                    .into_plain();
+            ids.bind_tags(|tag| {
+                match tag {
+                    "minecraft:group" => &["minecraft:direct", "pack:both"][..],
+                    "pack:other" => &["pack:both", "pack:only"],
+                    _ => &[],
+                }
+                .iter()
+                .copied()
+            });
+            assert_eq!(ids.id("minecraft:direct"), Some(3));
+            assert_eq!(ids.id("pack:both"), Some(1));
+            assert_eq!(ids.id("pack:only"), Some(2));
+            ids.bind_tags(|tag| (tag == "pack:other").then_some("pack:both"));
+            assert_eq!(ids.id("minecraft:direct"), Some(3));
+            assert_eq!(ids.id("pack:both"), Some(2));
+            assert_eq!(ids.id("pack:only"), None);
+        }
     }
 }
