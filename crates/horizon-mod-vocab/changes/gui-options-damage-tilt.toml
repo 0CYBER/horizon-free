@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientOptionsClientHost::damage_tilt_strength"]
+why = "Expose the client's Damage Tilt accessibility option (Options.damageTiltStrength, 0 to 1) through the new ClientHost::damage_tilt_strength() call so mods can scale or inspect hurt camera tilt consistently with the engine, without changing ClientGuiOptions' wire layout."
+migrate = "Nothing to change: the read is additive and existing ClientGuiOptions sizes are unchanged."

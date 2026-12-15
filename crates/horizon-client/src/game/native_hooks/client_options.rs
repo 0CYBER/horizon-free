@@ -44,6 +44,11 @@ impl Game<'_> {
             self.settings.force_unicode,
         )
     }
+    /// Camera tilt strength when hurt (`Options.damageTiltStrength`): 0 off to
+    /// 1 full vanilla tilt.
+    pub(in crate::game) fn damage_tilt_strength(&self) -> f64 {
+        damage_tilt_strength_snapshot(&self.settings)
+    }
     /// A snapshot of the current chat preferences.
     pub(in crate::game) fn chat_options(&self) -> ClientChatOptions {
         let s = &self.settings;
@@ -101,6 +106,11 @@ fn gui_options_snapshot(s: &horizon_client::settings::Settings) -> ClientGuiOpti
     }
 }
 
+/// The current `damageTiltStrength` option (0 off to 1 full vanilla tilt).
+fn damage_tilt_strength_snapshot(s: &horizon_client::settings::Settings) -> f64 {
+    s.file.double("damageTiltStrength")
+}
+
 /// `Window.getGuiScale` for a framebuffer (`None` without a window): the
 /// window's own `GuiSize` resolution, the same one it draws with.
 fn resolved_gui_scale(framebuffer: Option<[u32; 2]>, gui_scale: u32, unicode: bool) -> Option<u32> {
@@ -146,6 +156,19 @@ mod tests {
     fn gui_scale_follows_the_size_the_renderer_applies() {
         assert_eq!(resolved_gui_scale(Some([1280, 720]), 0, false), Some(3));
         assert_eq!(resolved_gui_scale(Some([1920, 1080]), 0, false), Some(4));
+    }
+
+    #[test]
+    fn damage_tilt_strength_follows_the_option() {
+        let mut settings = horizon_client::settings::Settings::default();
+        assert_eq!(damage_tilt_strength_snapshot(&settings), 1.0);
+        for strength in [0.0, 0.35, 1.0] {
+            settings.file.set(
+                "damageTiltStrength",
+                horizon_client::options_file::V::Double(strength),
+            );
+            assert_eq!(damage_tilt_strength_snapshot(&settings), strength);
+        }
     }
 
     #[test]

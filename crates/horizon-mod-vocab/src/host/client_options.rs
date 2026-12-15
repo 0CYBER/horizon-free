@@ -31,6 +31,12 @@ pub trait ClientOptionsClientHost {
     #[access(ClientSetup)]
     fn gui_scale(&self) -> Option<u32>;
     /// Side: client.
+    /// Camera tilt strength when hurt (`Options.damageTiltStrength`), from 0
+    /// (off) to 1 (full vanilla tilt). Read through this call rather than
+    /// [`Self::gui_options`], whose wire layout never changes for a new option.
+    #[access(ClientSetup)]
+    fn damage_tilt_strength(&self) -> f64;
+    /// Side: client.
     /// A snapshot of the current chat preferences.
     #[access(ClientSetup)]
     fn chat_options(&self) -> ClientChatOptions;

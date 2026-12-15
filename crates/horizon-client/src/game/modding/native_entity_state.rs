@@ -599,6 +599,67 @@ impl Game<'_> {
             Body::Other => POSES[0],
         })
     }
+    /// Locates a live mob by id without scanning `self.mobs` when the resident
+    /// table or client mob index already points to its row.
+    fn native_mob_by_id(&self, id: u32) -> Option<&Mob> {
+        use horizon_client::join_seq::residency::Kind;
+        if let Some(at) = self
+            .resident_entities
+            .table
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut table| table.peek_location(id))
+            && at.owner.kind == Kind::Mob
+            && at.owner.dimension == self.dim.key()
+            && let Some(index) = self.mobs.locate(at.join)
+        {
+            let mob = &self.mobs[index];
+            if mob.id == id {
+                return (!mob.removed).then_some(mob);
+            }
+        }
+        if let Some(index) = self.mob_index.cached(&self.mobs, id) {
+            let mob = &self.mobs[index];
+            return (!mob.removed).then_some(mob);
+        }
+        self.mobs.iter().find(|m| m.id == id && !m.removed)
+    }
+    /// The living entity's main arm (`LivingEntity.getMainArm`).
+    pub(super) fn entity_main_arm(&self, entity: EntityRef) -> Option<mod_api::MainHand> {
+        let hand_from_left = |left: bool| {
+            if left {
+                mod_api::MainHand::Left
+            } else {
+                mod_api::MainHand::Right
+            }
+        };
+        if !self.is_logical_server() {
+            return match self.native_client_entity_target(entity)? {
+                Target::Player => Some(hand_from_left(self.settings.main_hand_left)),
+                Target::Mob(id) => Some(hand_from_left(self.native_mob_by_id(id)?.main_arm_left())),
+                Target::Stand(_) | Target::Dragon(_) => Some(mod_api::MainHand::Right),
+                _ => None,
+            };
+        }
+        match self.native_entity_target(entity)? {
+            Target::Player => {
+                if let Some(conn) = self.lan_acting {
+                    Some(crate::game::lan::main_hand(
+                        self.command_guest(conn)?.info.main_hand,
+                    ))
+                } else {
+                    self.player.as_ref()?;
+                    Some(hand_from_left(self.settings.main_hand_left))
+                }
+            }
+            Target::Guest(conn) => Some(crate::game::lan::main_hand(
+                self.command_guest(conn)?.info.main_hand,
+            )),
+            Target::Mob(id) => Some(hand_from_left(self.native_mob_by_id(id)?.main_arm_left())),
+            Target::Stand(_) | Target::Dragon(_) => Some(mod_api::MainHand::Right),
+            _ => None,
+        }
+    }
 }
 
 /// `(fluid, height)` for each fluid `(height, touched)` the entity touched, highest first;
@@ -649,6 +710,186 @@ mod tests {
         assert_eq!(eye_fluid(true, true), Some(water));
         assert_eq!(eye_fluid(false, true), Some(lava));
         assert_eq!(eye_fluid(false, false), None);
+    }
+
+    #[test]
+    fn main_hand_maps_vanilla_arm_ids() {
+        use mod_api::MainHand;
+        assert_eq!(crate::game::lan::main_hand(0), MainHand::Left);
+        assert_eq!(crate::game::lan::main_hand(1), MainHand::Right);
+        assert_eq!(crate::game::lan::main_hand(2), MainHand::Left);
+        assert_eq!(crate::game::lan::main_hand(-1), MainHand::Left);
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_client_reads_the_main_arm_the_server_sent() {
+        use super::super::native_client_session::tests::logged_client;
+        use super::super::native_entity_refs::tests::with_client_game;
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::{
+            entity_data::{Value, serializer},
+            packets::play::{self, Clientbound as C},
+        };
+        use mod_api::MainHand;
+
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            // The own-player resolver needs the local body `logged_client` omits.
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            let local_id = game.remote.as_ref().unwrap().entity_id as u32;
+            let local = game.entity(local_id).unwrap();
+            game.settings.main_hand_left = false;
+            assert_eq!(local.main_arm(game), Some(MainHand::Right));
+            game.settings.main_hand_left = true;
+            assert_eq!(local.main_arm(game), Some(MainHand::Left));
+
+            let entity_type_id = |game: &Game<'_>, name: &str| {
+                game.remote
+                    .as_ref()
+                    .unwrap()
+                    .builtin
+                    .get("minecraft:entity_type")
+                    .and_then(|ids| ids.id(name))
+                    .unwrap()
+            };
+            let zombie_kind = entity_type_id(game, "minecraft:zombie");
+            let player_kind = entity_type_id(game, "minecraft:player");
+            let orb_kind = entity_type_id(game, "minecraft:experience_orb");
+
+            game.handle_packet(C::AddEntity(play::AddEntity {
+                id: 41,
+                uuid: 41,
+                kind: zombie_kind,
+                position: [1.0, 64.0, 1.0],
+                velocity: [0.0, 0.0, 0.0],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+            // A player AddEntity is refused until player info registers its
+            // UUID in the roster (`tab_players`).
+            game.handle_packet(C::PlayerInfoUpdate(play::PlayerInfoUpdate {
+                actions: 1,
+                entries: vec![play::PlayerInfo {
+                    uuid: 42,
+                    name: Some("Remote".into()),
+                    listed: Some(false),
+                    ..Default::default()
+                }],
+            }))
+            .unwrap();
+            game.handle_packet(C::AddEntity(play::AddEntity {
+                id: 42,
+                uuid: 42,
+                kind: player_kind,
+                position: [2.0, 64.0, 1.0],
+                velocity: [0.0, 0.0, 0.0],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+            game.handle_packet(C::AddEntity(play::AddEntity {
+                id: 43,
+                uuid: 43,
+                kind: orb_kind,
+                position: [3.0, 64.0, 1.0],
+                velocity: [0.0, 0.0, 0.0],
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            }))
+            .unwrap();
+
+            let zombie = game.entity(41).unwrap();
+            let remote_player = game.entity(42).unwrap();
+            let orb = game.entity(43).unwrap();
+            assert_eq!(zombie.main_arm(game), Some(MainHand::Right));
+            assert_eq!(remote_player.main_arm(game), Some(MainHand::Right));
+            assert_eq!(orb.main_arm(game), None);
+
+            // Zombie: DATA_MOB_FLAGS_ID bit 2 (left-handed).
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 41,
+                values: vec![(15, serializer::BYTE, Value::Byte(2))],
+            }))
+            .unwrap();
+            assert_eq!(zombie.main_arm(game), Some(MainHand::Left));
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 41,
+                values: vec![(15, serializer::BYTE, Value::Byte(0))],
+            }))
+            .unwrap();
+            assert_eq!(zombie.main_arm(game), Some(MainHand::Right));
+
+            // Remote player: DATA_PLAYER_MAIN_HAND (0 = left, 1 = right).
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 42,
+                values: vec![(15, serializer::HUMANOID_ARM, Value::Id(0))],
+            }))
+            .unwrap();
+            assert_eq!(remote_player.main_arm(game), Some(MainHand::Left));
+            game.handle_packet(C::SetEntityData(play::SetEntityData {
+                id: 42,
+                values: vec![(15, serializer::HUMANOID_ARM, Value::Id(1))],
+            }))
+            .unwrap();
+            assert_eq!(remote_player.main_arm(game), Some(MainHand::Right));
+
+            // Untracked handle returns None.
+            let untracked = EntityRef::new(local.epoch(), 9999);
+            assert_eq!(untracked.main_arm(game), None);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn a_server_reads_the_reported_main_hand_and_the_left_handed_flag() {
+        use super::super::native_guest_turn_tests::with_guests;
+        use horizon_core::geometry::Vec3;
+        use mod_api::MainHand;
+
+        with_guests(|game| {
+            let guest_entity_id = game.lan.as_ref().unwrap().hub.guests[0].entity_id as u32;
+            let guest_ref = game.entity(guest_entity_id).unwrap();
+
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update(0, |g| g.info.main_hand = 0);
+            assert_eq!(guest_ref.main_arm(game), Some(MainHand::Left));
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update(0, |g| g.info.main_hand = 1);
+            assert_eq!(guest_ref.main_arm(game), Some(MainHand::Right));
+
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:zombie")
+                .unwrap()
+                .clone();
+            let mut zombie = Mob::new(201, kind, Vec3::new(0.0, 64.0, 0.0), 0.0);
+            zombie.extra.left_handed = false;
+            game.mobs.push(zombie);
+            let zombie_ref = game.entity(201).unwrap();
+            assert_eq!(zombie_ref.main_arm(game), Some(MainHand::Right));
+            game.mobs.last_mut().unwrap().extra.left_handed = true;
+            assert_eq!(zombie_ref.main_arm(game), Some(MainHand::Left));
+
+            let stale = EntityRef::new(zombie_ref.epoch(), 99999);
+            assert_eq!(stale.main_arm(game), None);
+        });
     }
 
     #[test]

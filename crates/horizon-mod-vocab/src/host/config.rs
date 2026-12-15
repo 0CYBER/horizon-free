@@ -176,6 +176,13 @@ pub trait ConfigServerHost {
     #[access(WorldOnly)]
     fn server_simulation_distance(&self) -> Option<i32>;
     /// Side: server.
+    /// Whether the server is open to remote players (`MinecraftServer.isPublished`):
+    /// true on a dedicated server, and on an integrated server while it is open
+    /// to LAN (`/publish` until `/unpublish`). False on a client and on an
+    /// unpublished single-player world.
+    #[access(WorldOnly)]
+    fn server_is_published(&self) -> bool;
+    /// Side: server.
     /// Sets the server's view distance live, as `PlayerList.setViewDistance` (and the
     /// management protocol's `serversettings/view_distance/set`) do: every player is sent
     /// `ClientboundSetChunkCacheRadiusPacket` and their chunks follow, each up to what their

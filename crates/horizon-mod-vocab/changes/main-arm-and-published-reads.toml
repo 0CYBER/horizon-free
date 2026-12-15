@@ -1,0 +1,3 @@
+ids = ["handle:EntityRef::main_arm", "method:prelude::ConfigServerHost::server_is_published"]
+why = "Additive: EntityRef::main_arm(host) returns a living entity's main arm (LivingEntity.getMainArm) on client and server, and ConfigServerHost::server_is_published() reports whether the server is dedicated or an integrated server open to LAN (MinecraftServer.isPublished)."
+migrate = "Nothing to change: both reads are additive."

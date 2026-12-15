@@ -206,6 +206,14 @@ impl GoalCx<'_, '_> {
             .copied()
     }
 
+    pub(super) fn r_entity_main_arm(&self, entity: EntityRef) -> Option<mod_api::MainHand> {
+        Some(if self.entity_mob(entity)?.main_arm_left() {
+            mod_api::MainHand::Left
+        } else {
+            mod_api::MainHand::Right
+        })
+    }
+
     pub(super) fn r_entity_is_crouching(&self, entity: EntityRef) -> Option<bool> {
         Some(self.r_entity_pose(entity)? == "crouching")
     }
