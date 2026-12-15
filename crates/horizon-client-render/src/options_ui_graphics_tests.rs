@@ -266,8 +266,20 @@ fn the_chat_delay_slider_steps_in_tenths() {
     assert_eq!(s.file.double("chatDelay"), 0.0);
     set_slider(Opt::ChatDelay, &mut s, 0.5);
     assert!((s.file.double("chatDelay") - 3.0).abs() < 1e-9);
+    // The typed field gameplay reads moves too, and the value survives a save:
+    // `to_file` used to overwrite the slider's value with the stale typed one.
+    assert!((s.chat_delay - 3.0).abs() < 1e-9);
+    assert!((Settings::parse(&s.serialize()).chat_delay - 3.0).abs() < 1e-9);
     set_slider(Opt::ChatDelay, &mut s, 1.0);
     assert!((s.file.double("chatDelay") - 6.0).abs() < 1e-9);
+    assert!((s.chat_delay - 6.0).abs() < 1e-9);
+    assert!((Settings::parse(&s.serialize()).chat_delay - 6.0).abs() < 1e-9);
+    // A fractional step: slider 0.15 is step 9, and 9/10 must not be computed
+    // in f32 (0.8999…, truncated to 0.8 by the file validator).
+    set_slider(Opt::ChatDelay, &mut s, 0.15);
+    assert!((s.chat_delay - 0.9).abs() < 1e-9, "typed {}", s.chat_delay);
+    assert!((s.file.double("chatDelay") - 0.9).abs() < 1e-9);
+    assert!((Settings::parse(&s.serialize()).chat_delay - 0.9).abs() < 1e-9);
 }
 
 /// `Options.chatDelay`'s message: None at zero, else the delay to one decimal.
