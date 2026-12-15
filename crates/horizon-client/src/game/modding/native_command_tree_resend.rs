@@ -9,9 +9,18 @@ impl Game<'_> {
     /// mods' say on it (as `resend_commands_filtered` gives every player). Only that player is
     /// sent a packet. A stale or unknown player is `Stale`, a fake one `NoConnection`, a client
     /// `Client`; nothing is sent to anyone then. Asked while a permission query is answered or
-    /// while the trees are decided (`player_commands_sent`), it is done once that ends.
+    /// while the trees are decided (`player_commands_sent`), it is done once that ends. With
+    /// regions on, a player held by another region gets their tree from their owning region at
+    /// the start of its next tick.
     pub(super) fn player_resend_command_tree(&mut self, player: PlayerRef) -> Result<(), Refusal> {
-        let conn = self.player_connection(player)?;
+        match self.player_connection(player) {
+            Ok(conn) => self.resend_command_tree_here(player, conn),
+            Err(Refusal::Stale) => self.resend_command_tree_far(player),
+            Err(other) => Err(other),
+        }
+    }
+
+    fn resend_command_tree_here(&mut self, player: PlayerRef, conn: u32) -> Result<(), Refusal> {
         let placed = self
             .lan
             .as_ref()
@@ -46,6 +55,31 @@ impl Game<'_> {
             host.hub.send_commands(index);
             Ok(())
         })
+    }
+
+    /// Forwards a command-tree resend for a player held by another region to their owning region.
+    fn resend_command_tree_far(&mut self, player: PlayerRef) -> Result<(), Refusal> {
+        if self.far_of(player).is_none() {
+            return Err(Refusal::Stale);
+        }
+        if self.permission_query_state.is_active() || self.native_commands.filtering {
+            if !self.native_commands.deferred_resends.contains(&player) {
+                self.native_commands.deferred_resends.push(player);
+            }
+            return Ok(());
+        }
+        // Drop any answers this game kept for the player too, then let their owning region drop
+        // its own, refilter and send the tree at the start of its next tick.
+        self.forget_node_answers(Some(player.uuid()));
+        if self.forward_to_far_player(player.uuid(), move |owner| {
+            if let Ok(conn) = owner.player_connection(player) {
+                let _ = owner.resend_command_tree_here(player, conn);
+            }
+        }) {
+            Ok(())
+        } else {
+            Err(Refusal::Stale)
+        }
     }
 
     /// Runs `update`, a node decision with the state it commits (a kept answer, a tree's paths,

@@ -148,3 +148,76 @@ fn a_resend_from_inside_player_commands_sent_comes_after_the_pass() {
         })
     });
 }
+
+/// With regions on, `player_resend_command_tree` called from another region or the global server
+/// forwards to the player's owning region (clearing kept answers and resending the command tree),
+/// and returns `Stale` for offline or mismatched handles.
+#[test]
+#[ignore = "daily"]
+fn resend_forwards_to_the_players_owning_region() {
+    super::region_teleport_tests::on_server_stack(|| {
+        super::regions::tests::region_of_two_far_players(|a, spare, _shared, spares| {
+            spares.give(spare);
+            a.lan.as_ref().unwrap().hub.publish_roster();
+            let mut b = a.region_topology().born.into_iter().next().unwrap().game;
+            let mut global = super::regions::tests::spare_game(a);
+            global.copy_world_settings_from(a);
+            global.lan = Some(a.lan.as_ref().unwrap().region_shell());
+            global.regions.worker = false;
+
+            let rx_a = listen(a, 12);
+            let rx_b = listen(&mut b, 13);
+
+            // Region A asks to resend the command tree for a player held by Region B.
+            a.node_answers.insert(13, "test.kept", false);
+            b.node_answers.insert(13, "test.kept", false);
+            let p13 = a.player(13).expect("far player held by region B");
+            assert!(a.lan.as_ref().unwrap().hub.guest(13).is_none());
+            assert_eq!(a.player_resend_command_tree(p13), Ok(()));
+            assert_eq!(
+                a.node_answers.get(13, "test.kept"),
+                None,
+                "calling region drops its cached answers for the player"
+            );
+            a.run_region_tasks();
+            assert_eq!(
+                trees(&rx_b),
+                0,
+                "region A must not consume a task for region B's player"
+            );
+            b.run_region_tasks();
+            assert_eq!(
+                b.node_answers.get(13, "test.kept"),
+                None,
+                "owning region drops its cached answers before resending"
+            );
+            assert_eq!(trees(&rx_b), 1, "owning region sent the command tree once");
+            assert_eq!(trees(&rx_a), 0, "the other region's player got nothing");
+
+            // Global server game asks to resend the command tree for a player held by Region A.
+            a.node_answers.insert(12, "test.kept", false);
+            let p12 = global.player(12).expect("far player held by region A");
+            assert!(global.lan.as_ref().unwrap().hub.guest(12).is_none());
+            assert_eq!(global.player_resend_command_tree(p12), Ok(()));
+            b.run_region_tasks();
+            assert_eq!(trees(&rx_a), 0);
+            a.run_region_tasks();
+            assert_eq!(a.node_answers.get(12, "test.kept"), None);
+            assert_eq!(trees(&rx_a), 1, "region A sent the command tree once");
+            assert_eq!(trees(&rx_b), 0);
+
+            // Offline, stale and mismatched handles return Stale without queueing tasks.
+            let offline = mod_api::__private::game::player_ref(p13.entity(), 999);
+            let wrong_entity = mod_api::__private::game::player_ref(p12.entity(), 13);
+            for invalid in [offline, wrong_entity, stale(p13)] {
+                assert_eq!(a.player_resend_command_tree(invalid), Err(Refusal::Stale));
+                assert_eq!(
+                    global.player_resend_command_tree(invalid),
+                    Err(Refusal::Stale)
+                );
+            }
+            assert_eq!(a.regions.tasks.entity_len(999), 0);
+            assert_eq!(a.regions.tasks.entity_len(13), 0);
+        });
+    });
+}

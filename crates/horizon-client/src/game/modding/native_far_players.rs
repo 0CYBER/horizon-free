@@ -3,7 +3,8 @@
 //! players of the server are in other games, on other threads. Every game sees them through the shared roster
 //! (`lan::FarPlayer`, at most one tick old): their handle, name, level, place, rotation, health, game mode and
 //! permission level. What a mod sends them (a chat line, the action bar, the Tab list's header and footer, a
-//! sidebar, a payload) goes to the game that holds them, for its next tick; their nickname, Tab list name and
+//! sidebar, a payload, a disconnect, a command-tree resend) goes to the game that holds them, for its next tick;
+//! their nickname, Tab list name and
 //! hide reach every game (`Hub::set_nickname`, `set_list_name`, `set_hidden`). Any other change to such a player
 //! is the job of a task on their region (`schedule_entity_task`). With regions off there is no other game, and
 //! nothing here answers.

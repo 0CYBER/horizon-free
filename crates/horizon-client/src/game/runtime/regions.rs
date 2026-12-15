@@ -3718,7 +3718,7 @@ pub(super) mod tests {
     }
 
     /// A spare region game made as the server's thread makes them, for the abandonment tests below.
-    fn spare_game(game: &mut Game<'_>) -> Box<Game<'static>> {
+    pub(in crate::game) fn spare_game(game: &mut Game<'_>) -> Box<Game<'static>> {
         let res = game.static_resources();
         Box::new(
             super::super::integrated::server_game(

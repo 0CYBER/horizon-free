@@ -1,0 +1,3 @@
+# Cross-region forwarding for player disconnect and command-tree resend (reads prepared 26.3 data).
+horizon-client game::native_command_tree_resend_tests::resend_forwards_to_the_players_owning_region lib daily resources
+horizon-client game::native_player_disconnect_tests::disconnect_forwards_to_the_players_owning_region lib daily resources
