@@ -1407,6 +1407,7 @@ impl Game<'_> {
             if (a.health > 0.0 && a.air_supply < 300)
                 || a.hurt_time > 0
                 || a.health <= 0.0
+                || a.effects.iter().any(|e| e.duration > 0)
             {
                 let a = &mut self.armor_stands[i];
                 // Air below the max refills by 4 a tick (`increaseAirSupply`), in
@@ -1420,6 +1421,18 @@ impl Game<'_> {
                 }
                 if a.hurt_time > 0 {
                     a.hurt_time -= 1;
+                }
+                // `LivingEntity.tickEffects`: durations count down (an
+                // infinite -1 never expires) and spent effects drop out.
+                if a.effects.iter().any(|e| e.duration > 0) {
+                    for e in &mut a.effects {
+                        if e.duration > 0 {
+                            e.duration -= 1;
+                        }
+                    }
+                    a.effects.retain(|e| e.duration != 0);
+                    let live: Vec<&'static str> = a.effects.iter().map(|e| e.id).collect();
+                    a.hidden_effects.retain(|h| live.contains(h));
                 }
                 // `LivingEntity.baseTick` -> `tickDeath`: a stand at zero health
                 // (loaded or merged so; damage breaks a stand at once instead)

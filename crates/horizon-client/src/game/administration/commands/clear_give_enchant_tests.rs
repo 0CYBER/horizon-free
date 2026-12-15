@@ -363,6 +363,39 @@ fn clear_broadcasts_the_mods_craft_result() {
 }
 
 #[test]
+fn effect_give_and_clear_reach_an_armor_stand() {
+    let Some(mut game) = game() else { return };
+    assert!(ran(
+        &mut game,
+        "summon minecraft:armor_stand 0 100 0 {NoGravity:1b}"
+    ));
+    assert!(ran(
+        &mut game,
+        "effect give @e[type=minecraft:armor_stand,limit=1] minecraft:weaving 10"
+    ));
+    game.chat_capture = Some(Vec::new());
+    let ok = game.run_command(
+        "data get entity @e[type=minecraft:armor_stand,limit=1] active_effects"
+    );
+    let said = game
+        .chat_capture
+        .take()
+        .unwrap_or_default()
+        .iter()
+        .map(Text::plain)
+        .collect::<Vec<_>>();
+    assert!(ok, "{said:?}");
+    assert!(said.iter().any(|l| l.contains("weaving")), "{said:?}");
+    assert!(ran(
+        &mut game,
+        "effect clear @e[type=minecraft:armor_stand,limit=1] minecraft:weaving"
+    ));
+    assert!(!game.run_command(
+        "data get entity @e[type=minecraft:armor_stand,limit=1] active_effects"
+    ));
+}
+
+#[test]
 fn enchant_reaches_an_armor_stands_main_hand() {
     let Some(mut game) = game() else { return };
     assert!(ran(

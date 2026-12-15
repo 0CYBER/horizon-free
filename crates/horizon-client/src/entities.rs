@@ -2008,6 +2008,11 @@ pub struct ArmorStand {
     pub first_tick: bool,
     /// `Entity.mainSupportingBlockPos` after the last move.
     pub support: horizon_world::ground_support::GroundState,
+    /// `LivingEntity.activeEffects`: effects a command or a save gave the
+    /// stand, saved as `active_effects` and counted down in its tick.
+    pub effects: Vec<crate::mobs::StoredEffect>,
+    /// Active effects saved with `show_particles` off.
+    pub hidden_effects: Vec<&'static str>,
     /// Its `AttributeMap` holds a `movement_speed` instance, which
     /// `AttributeMap.pack` saves. `LivingEntity.aiStep`'s `removeFrost` makes it
     /// (`getAttribute`) on the stand's first server tick, and a save that lists
@@ -2287,6 +2292,8 @@ impl ArmorStand {
             stuck: Vec3::ZERO,
             enchantment_equipment: Default::default(),
             live: Default::default(),
+            effects: Vec::new(),
+            hidden_effects: Vec::new(),
             first_tick: true,
             support: Default::default(),
             speed_instance: false,
@@ -2294,6 +2301,46 @@ impl ArmorStand {
             sync_dirty: true,
             nameplate: Default::default(),
         }
+    }
+    /// `LivingEntity.addEffect` for a stand: the incoming instance updates
+    /// the active one by vanilla's comparison. (Mobs keep a weaker beaten
+    /// instance as a hidden chain; stands model no chain, so it is dropped.)
+    pub fn add_effect(
+        &mut self,
+        effect: &'static str,
+        incoming: crate::effects::EffectInstance,
+    ) -> bool {
+        let effect = horizon_client_core::potions::namespaced(effect);
+        let index = self.effects.iter().position(|e| e.id == effect);
+        let (active, changed) = if let Some(i) = index {
+            let stored = &self.effects[i];
+            let mut active = crate::effects::EffectInstance {
+                id: stored.id,
+                registry_index: stored.registry_index,
+                duration: stored.duration,
+                amplifier: stored.amplifier,
+                ambient: false,
+                visible: !self.hidden_effects.contains(&effect),
+                show_icon: stored.show_icon,
+                client_blend: (false, false),
+                hidden: None,
+            };
+            let changed = active.update(&incoming);
+            (active, changed)
+        } else {
+            (incoming.clone(), true)
+        };
+        let stored = crate::mobs::StoredEffect::from_instance(effect, &active);
+        if let Some(i) = index {
+            self.effects[i] = stored;
+        } else {
+            self.effects.push(stored);
+        }
+        self.hidden_effects.retain(|h| *h != effect);
+        if !active.visible {
+            self.hidden_effects.push(effect);
+        }
+        changed
     }
     /// The cells [`Self::on_pos_legacy`] answers one of, whatever `tall` says: the supporting
     /// block and the cell 0.2 below the feet in its column, or the cell the feet are in.
