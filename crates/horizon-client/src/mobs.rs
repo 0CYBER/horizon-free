@@ -191,7 +191,7 @@ use crate::{
 };
 pub use data::MobData;
 use horizon_core::{
-    geometry::{Aabb, Vec3},
+    geometry::{Aabb, ShapeOp, Vec3},
     random::{EntityRandom, LegacyRandom, RandomSource},
 };
 use horizon_world::block_collision::BlockCollisionRegistry;
@@ -3404,17 +3404,84 @@ pub fn blocks_changed(m: &mut Mob, changed: &[[i32; 3]]) {
     }
 }
 /// The writes of `writes` that changed the block's collision shape, in order:
-/// `sendBlockUpdated` compares the two shapes once per write, not per mob.
+/// `sendBlockUpdated` compares the two shapes once per write, not per mob, with
+/// `Shapes.joinIsNotEmpty(old, new, BooleanOp.NOT_SAME)` — the shapes' symmetric
+/// difference, so a shape change whose bounds stay the same (a stair turning
+/// round) still asks for a recompute. A shape that cannot be resolved (or a
+/// join that overflows) falls back to the bounds compare.
 pub fn collision_changes(w: &MobWorld, writes: &[((i32, i32, i32), u32, u32)]) -> Vec<[i32; 3]> {
     writes
         .iter()
         .filter_map(|&((x, y, z), old, new)| {
             let at = [x, y, z];
-            let shape =
-                |state| w.collision_bounds_of(horizon_world::registry::BlockStateId(state), at);
-            (shape(old) != shape(new)).then_some(at)
+            let old_state = horizon_world::registry::BlockStateId(old);
+            let new_state = horizon_world::registry::BlockStateId(new);
+            let changed = match (
+                w.collision_shape_of(old_state, at),
+                w.collision_shape_of(new_state, at),
+            ) {
+                (Some(old_shape), Some(new_shape)) => old_shape
+                    .join_is_not_empty(&new_shape, ShapeOp::XOR)
+                    .unwrap_or_else(|_| old_shape.bounds() != new_shape.bounds()),
+                _ => w.collision_bounds_of(old_state, at) != w.collision_bounds_of(new_state, at),
+            };
+            changed.then_some(at)
         })
         .collect()
+}
+#[cfg(test)]
+mod collision_shape_tests {
+    use super::collision_changes;
+
+    /// `ServerLevel.sendBlockUpdated` asks for a recompute when
+    /// `Shapes.joinIsNotEmpty(old, new, BooleanOp.NOT_SAME)`: the shapes'
+    /// symmetric difference, not their bounds. Opposite-facing stairs keep
+    /// the full-cube bounds but swap which half is missing, so only the
+    /// shape compare sees the change; the same shape in another block (oak
+    /// stairs for stone stairs, facing alike) asks for nothing.
+    #[test]
+    #[ignore = "daily"]
+    fn a_shape_change_with_the_same_bounds_is_a_collision_change() {
+        let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+        assert!(crate::mobs::world::with_resource_test_world(
+            &root,
+            &[],
+            true,
+            true,
+            |_, _| {},
+            |world, _| {
+                let registry = world.registry;
+                let facing = |name: &str, facing: &str| {
+                    registry
+                        .tolerant_state_id(name, &[("facing", facing)])
+                        .unwrap()
+                        .0
+                };
+                let north = facing("minecraft:oak_stairs", "north");
+                let south = facing("minecraft:oak_stairs", "south");
+                let stone_north = facing("minecraft:stone_stairs", "north");
+                let stone = registry.default_state("minecraft:stone").unwrap().0;
+                let air = registry.default_state("minecraft:air").unwrap().0;
+                // The premise: opposite stairs have the same bounds, so a
+                // bounds compare cannot tell them apart.
+                let at = [0, 0, 0];
+                let north_id = horizon_world::registry::BlockStateId(north);
+                let south_id = horizon_world::registry::BlockStateId(south);
+                assert_eq!(
+                    world.collision_bounds_of(north_id, at),
+                    world.collision_bounds_of(south_id, at),
+                    "opposite stairs share bounds",
+                );
+                let writes = [
+                    ((0, 0, 0), north, south),
+                    ((1, 0, 0), north, north),
+                    ((2, 0, 0), north, stone_north),
+                    ((3, 0, 0), stone, air),
+                ];
+                assert_eq!(collision_changes(world, &writes), [[0, 0, 0], [3, 0, 0]]);
+            },
+        ));
+    }
 }
 /// Applies the brain memories a mob's tick set on other mobs (from event
 /// index `from` on), at once: vanilla sets them on the other entity during

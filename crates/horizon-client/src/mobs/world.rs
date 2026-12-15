@@ -598,21 +598,28 @@ impl MobWorld<'_> {
     pub fn collision_bounds(&self, p: [i32; 3]) -> Option<horizon_core::geometry::Aabb> {
         self.collision_bounds_of(self.world.block(p[0], p[1], p[2]), p)
     }
+    /// The collision shape of `state` standing at `p`, relative to the block:
+    /// `BlockState.getCollisionShape(level, pos)`. `None` when the shape
+    /// cannot be resolved.
+    pub fn collision_shape_of(
+        &self,
+        state: horizon_world::registry::BlockStateId,
+        p: [i32; 3],
+    ) -> Option<VoxelShape> {
+        let mut scene = SceneCollisions {
+            world: self.world,
+            binding: self.collision,
+            subject: None,
+        };
+        self.collision.collision_shape(&mut scene, state, p).ok()
+    }
     /// The same for `state` standing at `p` (a block that was there).
     pub fn collision_bounds_of(
         &self,
         state: horizon_world::registry::BlockStateId,
         p: [i32; 3],
     ) -> Option<horizon_core::geometry::Aabb> {
-        let mut scene = SceneCollisions {
-            world: self.world,
-            binding: self.collision,
-            subject: None,
-        };
-        self.collision
-            .collision_shape(&mut scene, state, p)
-            .ok()?
-            .bounds()
+        self.collision_shape_of(state, p)?.bounds()
     }
     /// `Block.isFaceFull(state.getCollisionShape(level, pos), Direction.UP)`:
     /// the state at `p` covers its whole top face, as a full block does, as a

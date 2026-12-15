@@ -1,0 +1,2 @@
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities.
+horizon-client-lib mobs::collision_shape_tests::a_shape_change_with_the_same_bounds_is_a_collision_change lib daily resources
