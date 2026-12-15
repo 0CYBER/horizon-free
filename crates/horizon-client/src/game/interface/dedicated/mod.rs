@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod backup_recovery;
 pub(in crate::game) mod ban_screen;
 mod biome_regions;
 mod missing_mods;
@@ -444,18 +445,12 @@ impl ForceUpgrade {
 /// and file fixes `Main` runs first, then [`force_upgrade`], holding the world's `session.lock`
 /// as vanilla's `LevelStorageAccess` does. A world the open refuses (level data that does not read,
 /// another series) is left untouched: the open below refuses it as before.
-fn force_upgrade_existing_world(world_dir: &Path, upgrade: ForceUpgrade) -> Result<()> {
-    // First, as vanilla's `LevelStorageAccess`: a world another instance holds is left unchanged.
-    let _lock = horizon_client::save::SessionLock::acquire(world_dir)?;
-    if horizon_client::save::fall_back_to_level_dat_old(world_dir) {
-        ::log::warn!(
-            "Horizon: level.dat of \"{}\" did not read; level.dat_old took its place",
-            world_dir.display()
-        );
-    }
-    if horizon_client::save::level_data_needs_recovery(world_dir).is_some()
-        || horizon_client::save::incompatible_version(world_dir).is_some()
-    {
+fn force_upgrade_existing_world(
+    world_dir: &Path,
+    upgrade: ForceUpgrade,
+    _lock: horizon_client::save::SessionLock,
+) -> Result<()> {
+    if horizon_client::save::incompatible_version(world_dir).is_some() {
         return Ok(());
     }
     // `DataFixers.getFileFixer().fix`: an older world is brought to the current layout first.
@@ -2001,16 +1996,20 @@ impl Game<'_> {
         // Main.main's `validateAndCreateAccess`, before anything reads or writes the world: a
         // world holding a symbolic link is refused, so no write goes through one.
         horizon_client::title::world_management::validate_world_folder(&world_dir)?;
-        let new_world = !world_dir.join("level.dat").exists();
-        if new_world {
-            self.write_world_gen(&world_dir, &props, bonus_chest)?;
-        } else {
-            // Before anything writes the world: a refusal leaves it as it was saved.
-            self.check_missing_mods(&world_dir, allow_missing_mods)?;
-            // Main.main: after the world's data loads and before the server is made.
-            if let Some(upgrade) = force_upgrade {
-                force_upgrade_existing_world(&world_dir, upgrade)?;
-            }
+        let upgrade = force_upgrade
+            .map(|upgrade| {
+                horizon_client::save::SessionLock::acquire(&world_dir).map(|lock| (upgrade, lock))
+            })
+            .transpose()?;
+        let new_world = backup_recovery::prepare_dedicated_level_data(
+            self,
+            &world_dir,
+            &level_name,
+            |g| g.write_world_gen(&world_dir, &props, bonus_chest),
+            |g| g.check_missing_mods(&world_dir, allow_missing_mods),
+        )?;
+        if let Some((upgrade, lock)) = upgrade.filter(|_| !new_world) {
+            force_upgrade_existing_world(&world_dir, upgrade, lock)?;
         }
         // Main.main: the warning, then the safe selection the world loads with (`safe_mode`).
         let safe_mode = safe_mode
@@ -2759,10 +2758,11 @@ impl Game<'_> {
                 // world's saved `bonus_chest`. Its chunk loads first (getChunk(FULL)),
                 // and so do the four beside it: a side torch's support can lie there,
                 // and vanilla's level loads that chunk when the torch reads it.
-                if !self.spawn_hook_cancelled
-                    && horizon_client::save::WorldGen::read(&self.world_root)
-                        .is_some_and(|g| g.bonus_chest)
-                {
+                let bonus_chest = self
+                    .level
+                    .world_gen(&self.world_root)
+                    .is_some_and(|g| g.bonus_chest);
+                if !self.spawn_hook_cancelled && bonus_chest {
                     for [dx, dz] in [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]] {
                         let key = ((x >> 4) + dx, (z >> 4) + dz);
                         self.streaming.load_full_chunk(&mut self.world, key);
@@ -5422,7 +5422,8 @@ mod force_upgrade_tests {
             .unwrap();
 
         let upgrade = ForceUpgrade::requested(true, false, false).unwrap();
-        let lines = capture_log(|| force_upgrade_existing_world(&dir, upgrade).unwrap());
+        let lock = horizon_client::save::SessionLock::acquire(&dir).unwrap();
+        let lines = capture_log(|| force_upgrade_existing_world(&dir, upgrade, lock).unwrap());
 
         let saved = RegionFile::open(&file)
             .unwrap()

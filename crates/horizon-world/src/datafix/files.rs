@@ -486,7 +486,14 @@ fn level_dat_to_saved_data(base: &Path) -> io::Result<()> {
     if let Some(mut settings) = remove(&mut content, "world_gen_settings") {
         let from = data_version(&content, -1);
         update(Ty::WorldGenSettings, &mut settings, from, V);
-        write_saved_data(&data.join("world_gen_settings.dat"), settings, V)?;
+        // An interrupted migration can leave complete settings alongside a partial projection.
+        let path = data.join("world_gen_settings.dat");
+        if settings.get("dimensions").is_some()
+            || !read_saved_data(&path, Ty::SavedWorldGenSettings, CURRENT)?
+                .is_some_and(|saved| saved.get("dimensions").is_some())
+        {
+            write_saved_data(&path, settings, V)?;
+        }
     }
     extract(&mut content, "world_clocks", data.join("world_clocks.dat"))?;
     write_level(base, content, V)

@@ -7106,10 +7106,9 @@ impl Game<'_> {
             path: save_root.join("icon.png"),
             last_attempt: None,
         });
-        self.world_flat = horizon_client::save::WorldGen::read(&save_root)
-            .is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Flat);
-        self.world_debug = horizon_client::save::WorldGen::read(&save_root)
-            .is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Debug);
+        let wg = self.level.world_gen(&save_root);
+        self.world_flat = wg.is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Flat);
+        self.world_debug = wg.is_some_and(|w| w.preset == horizon_client::save::WorldPreset::Debug);
         self.block_ticks = self.levels.new_ticks(self.level.seed as i32);
         self.tick_chunks.clear();
         self.clear_entities();

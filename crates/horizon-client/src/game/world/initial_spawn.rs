@@ -108,7 +108,11 @@ impl Game<'_> {
     }
     /// ChunkGenerator.getOrigin and getSpawnHeight of the overworld.
     fn spawn_origin(&self) -> Result<((i32, i32), i32)> {
-        let settings = horizon_client::save::world_gen_settings(&self.world_root);
+        let settings = self
+            .level
+            .world_gen_settings
+            .clone()
+            .or_else(|| horizon_client::save::world_gen_settings(&self.world_root));
         if let Some(flat) = settings.as_ref().and_then(|s| {
             horizon_client::flatgen::FlatTerrain::from_settings(
                 s,

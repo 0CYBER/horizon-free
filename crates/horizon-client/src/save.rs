@@ -4706,21 +4706,6 @@ fn put_in_place(path: &Path, temporary: &Path) -> Result<()> {
 }
 mod saved_data;
 use saved_data::{read_saved_data, saved_data_path, write_saved_data};
-/// The world's generator settings: world_gen_settings.dat (26.3) or
-/// level.dat's Data.WorldGenSettings.
-pub fn world_gen_settings(world: &Path) -> Option<Tag> {
-    // A world still to be file-fixed has them in level.dat in an older shape: they are read as
-    // the fixes would leave them, so the questions on opening it are the same ones.
-    if let Ok(Some(settings)) = horizon_world::datafix::files::current_world_gen_settings(world) {
-        return Some(settings);
-    }
-    read_saved_data(world, "world_gen_settings").or_else(|| {
-        read_dat(&world.join("level.dat"))?
-            .get("Data")?
-            .get("WorldGenSettings")
-            .cloned()
-    })
-}
 include!("save/preset_saved.rs");
 pub use horizon_client_core::uuid::{uuid_from_text, uuid_text};
 /// A random (version 4) UUID as vanilla's four-int form.
@@ -4997,41 +4982,11 @@ pub struct WorldGen {
 impl WorldGen {
     /// A saved world's choices, from its `world_gen_settings`.
     pub fn read(world: &Path) -> Option<Self> {
-        let settings = world_gen_settings(world)?;
-        let flag = |key: &str, default: bool| number(settings.get(key)).map_or(default, |v| v != 0);
-        let generator = settings
-            .get("dimensions")
-            .and_then(|d| d.get("minecraft:overworld"))
-            .and_then(|o| o.get("generator"));
-        Some(Self {
-            preset: generator.map_or(WorldPreset::Normal, WorldPreset::of_generator),
-            structures: flag("generate_structures", true),
-            bonus_chest: flag("bonus_chest", false),
-        })
+        world_gen_settings(world).map(|s| Self::from_settings(&s))
     }
-    /// The bundled world preset a saved world's overworld was generated
-    /// with, from its generator: `minecraft:amplified` and
-    /// `minecraft:large_biomes` by their noise settings, and
-    /// `minecraft:single_biome_surface` by a fixed biome source. Anything
-    /// else (and any world without settings) is `minecraft:normal`.
+    /// The bundled world preset a saved world's overworld was generated with.
     pub fn preset(world: &Path) -> &'static str {
-        let settings = world_gen_settings(world);
-        let generator = settings
-            .as_ref()
-            .and_then(|s| s.get("dimensions"))
-            .and_then(|d| d.get("minecraft:overworld"))
-            .and_then(|o| o.get("generator"));
-        let noise = text(generator.and_then(|g| g.get("settings")));
-        let fixed_biome = generator
-            .and_then(|g| g.get("biome_source"))
-            .and_then(|b| text(b.get("type")))
-            .is_some_and(|t| t == "minecraft:fixed");
-        match noise.as_deref() {
-            Some("minecraft:amplified") => "minecraft:amplified",
-            Some("minecraft:large_biomes") => "minecraft:large_biomes",
-            Some("minecraft:overworld") if fixed_biome => "minecraft:single_biome_surface",
-            _ => "minecraft:normal",
-        }
+        Self::preset_from_settings(world_gen_settings(world).as_ref())
     }
 }
 impl Default for WorldGen {
@@ -5064,6 +5019,9 @@ include!("save/preset_generation.rs");
 pub struct Level {
     pub name: String,
     pub seed: i64,
+    /// Validated generator-settings snapshot kept in memory through startup and
+    /// written on the first save when `world_gen_settings.dat` is missing or invalid.
+    pub world_gen_settings: Option<Tag>,
     pub creative: bool,
     /// The game mode id (0 survival, 1 creative, 2 adventure, 3 spectator);
     /// `creative` wins when the two disagree.
@@ -6147,8 +6105,10 @@ impl Level {
             put(&mut clocks, "minecraft:the_end", end);
             write_saved_data(dir, "world_clocks", clocks);
         }
-        if legacy || !saved_data_path(dir, "world_gen_settings").exists() {
-            write_world_gen_settings(dir, self.seed, WorldGen::default())?;
+        let has_valid_gen = read_saved_data(dir, "world_gen_settings")
+            .is_some_and(|s| valid_world_gen_settings(&s));
+        if legacy || !has_valid_gen {
+            self.write_world_gen_snapshot(dir)?;
         }
         if !saved_data_path(dir, "game_rules").exists() || !self.game_rules.is_empty() {
             // Preserve other namespaces even when their mod is not currently loaded.
