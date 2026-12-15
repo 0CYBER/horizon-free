@@ -896,6 +896,32 @@ pub trait PlayersBackend {
     /// with no connection (a fake player), and on a client.
     #[access(WorldOnly)]
     fn player_outbound_queue(&self, player: PlayerRef) -> Option<OutboundQueue>;
+    /// Side: both.
+    /// The four collision flags Java Edition 26.3 `Entity.move` leaves behind on a player:
+    /// horizontal, vertical, vertical below and minor horizontal. Copies retained player motion
+    /// without rescanning collisions. Covers the local player's client prediction and a
+    /// server-owned body (integrated-server host or fake player) that ran the local move path.
+    /// Returns `None` for connected server guests (including during their turn: packet moves
+    /// commit position and ground state, not all four flags), non-local players on a client,
+    /// stale/unavailable handles, and when no player body exists.
+    #[access(WorldOnly)]
+    fn player_collision_flags(&self, player: PlayerRef) -> Option<PlayerCollisionFlags>;
+    /// Side: both.
+    /// The supporting block retained from the player's last move (`Entity.mainSupportingBlockPos`)
+    /// without rescanning collisions. Returns `Some(Some(pos))` when supported, `Some(None)` when
+    /// the player is live with no retained support (for example airborne or before any move), and
+    /// `None` for a stale or unavailable player or a non-local player on a client.
+    #[access(WorldOnly)]
+    fn player_supporting_block(&self, player: PlayerRef) -> Option<Option<[i32; 3]>>;
+    /// Side: both.
+    /// The block the player stands on (`Entity.getOnPos()`): the retained supporting block when
+    /// present, otherwise the feet block offset downward by `1.0E-5F`, without rescanning
+    /// collisions. On a server, uses retained guest support when present and the guest's
+    /// authoritative position for the feet fallback even before any guest motion is stored; on a
+    /// client, uses local prediction. Returns `None` for a stale or unavailable player or a
+    /// non-local player on a client.
+    #[access(WorldOnly)]
+    fn player_on_block(&self, player: PlayerRef) -> Option<[i32; 3]>;
 }
 /// The handles' client reads of the `players` area, implemented by the game and reached through [`Backend`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

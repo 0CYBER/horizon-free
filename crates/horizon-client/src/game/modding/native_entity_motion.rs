@@ -388,37 +388,58 @@ impl Game<'_> {
         let [yaw, pitch] = self.entity_rotation(entity)?;
         Some(turned_view_vector(yaw, pitch, -90.0))
     }
-    /// `Entity.mainSupportingBlockPos` of an entity on the ground: the player's own, kept
-    /// as it moved, or the one `Entity.checkSupportingBlock` finds under the box of any
-    /// other that stands.
+    /// `Entity.mainSupportingBlockPos` of an entity on the ground: a player's own retained
+    /// support (never rescanning collisions), or the one `Entity.checkSupportingBlock` finds
+    /// under the box of any other standing entity.
     fn native_supporting_block(&self, entity: EntityRef, t: Target) -> Option<BlockPos> {
         if t == Target::Player
             && let Some(player) = &self.player
         {
             return player.ground.supporting_block;
         }
+        if let Some(g) = self.native_target_guest(t) {
+            return g.motion.as_deref().and_then(|m| m.ground.supporting_block);
+        }
         if !self.entity_on_ground(entity)? {
             return None;
         }
-        let (position, bounds) = match self.native_target_guest(t) {
-            Some(g) => (
-                Vec3::new(g.position[0], g.position[1], g.position[2]),
-                g.bounds(),
-            ),
-            None => {
-                with_entity!(self, self.native_walk_entity(entity.id())?, e => (e.position(), e.bounds()))
-            }
-        };
+        let (position, bounds) = with_entity!(
+            self,
+            self.native_walk_entity(entity.id())?,
+            e => (e.position(), e.bounds())
+        );
         self.supporting_block(position, bounds)
     }
     /// The block the entity stands on (`Entity.getOnPos`). API 379.
     pub(super) fn entity_on_block(&self, entity: EntityRef) -> Option<[i32; 3]> {
-        let t = self.native_entity_target(entity)?;
-        let [x, y, z] = self.entity_position(entity)?;
-        Some(on_block_position(
-            self.native_supporting_block(entity, t),
-            Vec3::new(x, y, z),
-        ))
+        if let Some(t) = self.native_entity_target(entity) {
+            let [x, y, z] = self.entity_position(entity)?;
+            return Some(on_block_position(
+                self.native_supporting_block(entity, t),
+                Vec3::new(x, y, z),
+            ));
+        }
+        // A player body (the integrated host, or the acting guest swapped into
+        // it) and hub guests also answer through their retained motion, as
+        // `PlayerRef::on_block` reads them, when no resident row names the
+        // handle. The epoch and entity id must name that body.
+        if self.native_lifecycle.epoch() == Some(entity.epoch()) {
+            if let Some(p) = &self.player
+                && u32::try_from(p.entity_id).ok() == Some(entity.id())
+            {
+                return Some(on_block_position(p.ground.supporting_block, p.position));
+            }
+            if let Some(host) = &self.lan
+                && let Ok(id) = i32::try_from(entity.id())
+                && let Some(g) = host.hub.guests.iter().find(|g| g.entity_id == id)
+            {
+                return Some(on_block_position(
+                    g.motion.as_deref().and_then(|m| m.ground.supporting_block),
+                    Vec3::new(g.position[0], g.position[1], g.position[2]),
+                ));
+            }
+        }
+        None
     }
     /// What the entity looks at within `distance` blocks of its eyes: `Entity.pick`'s block
     /// ray along the view vector, outlines and no fluids.

@@ -1,0 +1,8 @@
+ids = [
+    "handle:PlayerRef::collision_flags",
+    "handle:PlayerRef::supporting_block",
+    "handle:PlayerRef::on_block",
+    "type:PlayerCollisionFlags",
+]
+why = "Expose a player's retained last-move collision flags, supporting block (Entity.mainSupportingBlockPos) and on-position (Entity.getOnPos) without rescanning collisions, on both client local prediction and server players."
+migrate = "Additive. collision_flags returns None for connected server guests (including during their turn) and unavailable/non-local players; supporting_block returns Some(None) when a live player has no retained support and None for unavailable/non-local players."
