@@ -163,3 +163,45 @@ fn a_chest_cart_broken_by_a_player_angers_the_piglins_that_see_them() {
     assert_eq!(m.extra.anger, 600, "PiglinAi.setAngerTarget's 600 ticks");
     assert_eq!(m.ai.target, Some(Who::Player));
 }
+/// #11334: a TNT cart primed by the player's fire hit records the player as
+/// its ignition (`MinecartTNT.ignitionSource`), and its blast hurts as
+/// `player_explosion` from them instead of ownerless.
+#[test]
+#[ignore = "daily"]
+fn a_tnt_cart_primed_by_the_player_blasts_as_theirs() {
+    let mut resources = None;
+    let mut game = game_with_player(&mut resources);
+    game.world.chunks.insert(
+        (0, 0),
+        std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+    );
+    game.creative = false;
+    game.ui.difficulty = 2;
+    let at = Vec3::new(8.5, 64.0, 8.5);
+    game.carts.push(Minecart::new(1, CartKind::Tnt, at));
+    assert!(game.hurt_cart_result(0, 100.0, false, true, CartHit::player()));
+    let cart = &game.carts[0];
+    assert!(cart.fuse >= 0, "the fire hit primed the cart");
+    let ignition = cart
+        .ignition
+        .as_ref()
+        .expect("the priming hit is the ignition");
+    assert!(ignition.who == Who::Player && ignition.guest.is_none());
+    assert_eq!(ignition.entity, game.own_entity_id() as u32);
+    game.player = Some(
+        horizon_client::motion::PlayerMotion::new(game.motion, Vec3::new(10.5, 64.0, 8.5))
+            .unwrap(),
+    );
+    let own = game.own_entity_id() as u32;
+    let mut cart = game.carts[0].clone();
+    let igniter = cart.ignition.clone();
+    assert!(game.explode_cart(&mut cart, 0.0, igniter));
+    let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
+    game.record_combat(&events);
+    assert_eq!(
+        game.combat
+            .last_blow()
+            .map(|(kind, id)| (kind.to_owned(), id)),
+        Some(("minecraft:player_explosion".to_owned(), own))
+    );
+}

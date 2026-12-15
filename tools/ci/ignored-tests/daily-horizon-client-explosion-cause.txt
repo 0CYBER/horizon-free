@@ -1,0 +1,3 @@
+# Explosion causing entities (#11334): a crystal destroyed by a player and a TNT cart primed by one carry them into their blasts.
+horizon-client game::dragon::tests::a_crystal_destroyed_by_the_player_carries_them_into_its_blast lib daily resources
+horizon-client game::minecarts::hit::hit_tests::a_tnt_cart_primed_by_the_player_blasts_as_theirs lib daily resources

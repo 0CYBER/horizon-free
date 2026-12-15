@@ -1761,6 +1761,42 @@ fn an_aborted_respawn_leaves_the_surviving_portal_crystals_beams_on() {
         assert_eq!(left, vec![(9001, beam), (9002, beam), (9003, beam)]);
     });
 }
+/// #11334: a crystal the player destroys carries them into its blast:
+/// `EndCrystal.hurtServer` builds the explosion source from the hit's
+/// causing entity, so a bystander's hurt reads `player_explosion` from
+/// the player, not a bare explosion.
+#[test]
+#[ignore = "daily"]
+fn a_crystal_destroyed_by_the_player_carries_them_into_its_blast() {
+    use horizon_client::motion::PlayerMotion;
+    super::super::native_entity_refs::tests::with_game(|game| {
+        game.world.chunks.insert(
+            (0, 0),
+            std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+        );
+        game.options.dedicated = None;
+        game.creative = false;
+        game.ui.difficulty = 2;
+        game.build_registries();
+        game.player = Some(
+            PlayerMotion::new(game.motion, Vec3::new(10.5, 64.0, 8.5)).unwrap(),
+        );
+        game.crystals.clear();
+        game.crystals
+            .push(Crystal::new(9000, Vec3::new(8.5, 64.0, 8.5), false, 0));
+        let own = game.own_entity_id() as u32;
+        game.destroy_crystal(0, Some(FightWho::Host), CrystalDamage::Direct);
+        assert!(game.crystals.is_empty(), "the crystal is destroyed");
+        let events = std::mem::take(&mut game.player.as_mut().unwrap().events);
+        game.record_combat(&events);
+        assert_eq!(
+            game.combat
+                .last_blow()
+                .map(|(kind, id)| (kind.to_owned(), id)),
+            Some(("minecraft:player_explosion".to_owned(), own))
+        );
+    });
+}
 
 /// `DragonDeathPhase.doClientTick` on the integrated (single-player) dragon:
 /// an explosion puff on the first dying tick and then every 10 ticks through
