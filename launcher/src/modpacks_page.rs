@@ -367,9 +367,9 @@ impl Launcher {
         let t = self.theme;
         let mut list = div().flex().flex_col();
         for (i, found) in self.found_packs.iter().enumerate() {
-            let slug = modpacks::found_slug(found);
+            let imported = modpacks::imported_slug(&self.packs, found);
             let id = format!("found-{i}");
-            let right = if self.packs.iter().any(|p| p.slug == slug) {
+            let right = if let Some(slug) = imported {
                 button(id, "Open", Kind::Ghost, &t).on_click(cx.listener(
                     move |this, _: &ClickEvent, _, cx| {
                         this.pack_open = Some(slug.clone());
