@@ -94,6 +94,8 @@ pub(super) struct Pads {
     /// A key or mouse button was pressed in play since the pad was last touched: the keyboard and
     /// mouse have it, though only moving the mouse takes the pad out of use.
     pub(super) keyboard_took_over: bool,
+    /// What the last press while playing came from: the pad splitscreen, turned on, leaves to P1.
+    pub(super) played: Played<PadId>,
     pub(super) style: GlyphStyle,
     /// The controller driving this player, or else the first one its own reader sees.
     pub(super) device: Option<Device>,
@@ -225,6 +227,33 @@ pub(in crate::game) enum PadEvent {
     Back(PadId),
 }
 
+/// What the last press while playing (no screen open) came from. Menu clicks and keys, held keys
+/// repeating, sticks and presses the game doesn't get (another window's) don't count.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Played<Id> {
+    #[default]
+    KeyboardMouse,
+    /// Which pad; none for the virtual one.
+    Pad(Option<Id>),
+}
+
+impl<Id: Copy + Eq> Played<Id> {
+    /// The pad that plays, whichever was touched since.
+    pub(super) fn pad(self) -> Option<Id> {
+        match self {
+            Played::KeyboardMouse => None,
+            Played::Pad(id) => id,
+        }
+    }
+
+    /// `id` disconnected: back under that id, it may be another.
+    pub(super) fn gone(&mut self, id: Id) {
+        if self.pad() == Some(id) {
+            *self = Played::Pad(None);
+        }
+    }
+}
+
 /// A build without the `controllers` feature (the server build, which must not need libudev): no
 /// hardware pads, only `horizon-ctl pad`'s virtual one.
 #[cfg(not(feature = "controllers"))]
@@ -238,14 +267,19 @@ mod hardware {
             PadState::default()
         }
         pub(in crate::game) fn release_hardware(&mut self) {}
+        pub(super) fn active(&self) -> Option<PadId> {
+            None
+        }
     }
 
     pub(in crate::game) type PadId = usize;
     #[derive(Default)]
     pub(in crate::game) struct PadRouter {}
     impl PadRouter {
-        pub(in crate::game) fn adopt(&mut self, _: &mut Pads) {}
-        pub(in crate::game) fn hand_back(&mut self, _: &mut Pads) {}
+        pub(in crate::game) fn adopt(&mut self, _: &mut Pads) -> Option<PadId> {
+            None
+        }
+        pub(in crate::game) fn hand_back(&mut self, _: &mut Pads, _: Option<PadId>) {}
         pub(in crate::game) fn events(&mut self) -> Vec<super::PadEvent> {
             Vec::new()
         }
@@ -266,9 +300,6 @@ mod hardware {
         ) {
         }
         pub(in crate::game) fn report_status(&self, _: &mut Pads, _: Option<PadId>) {}
-        pub(in crate::game) fn connected(&self, _: PadId) -> bool {
-            false
-        }
         pub(in crate::game) fn uuid(&self, _: PadId) -> [u8; 16] {
             [0; 16]
         }
@@ -340,6 +371,13 @@ impl Pads {
             self.menu.stop_craft();
         }
         self.feed = Some(state);
+    }
+    /// The pad the last poll's state came from: splitscreen's for this player, else its own.
+    fn source(&self) -> Option<PadId> {
+        match self.feed {
+            Some(_) => self.feed_source,
+            None => self.active(),
+        }
     }
     /// The device the controller settings name: a real one, else `horizon-ctl`'s virtual pad.
     pub(super) fn device_or_virtual(&self) -> Option<Device> {
@@ -467,6 +505,7 @@ impl Game<'_> {
         // A person's pad, for `input-log` and the repro recording; the virtual
         // pad is an agent's `pad` line and is recorded as that.
         let hardware_edges = self.pad.hardware_edges(hardware);
+        let physical_press = hardware_edges.iter().any(|(_, down)| *down);
         for (button, down) in hardware_edges {
             self.note_input(
                 super::input_trace::InputOrigin::User,
@@ -517,6 +556,13 @@ impl Game<'_> {
             }
         }
         let edges = self.pad.edges.update(&state, threshold);
+        if edges.iter().any(|(_, down)| *down) && self.pad_focused() {
+            // The pad gets the press only when a physical button went down this poll: a
+            // virtual stick merely tilted beside it must not lose the pad, and a virtual
+            // button (no physical edge) must not claim it.
+            let pad = self.pad.source().filter(|_| physical_press);
+            self.pressed_in_play(Played::Pad(pad));
+        }
         if activity && self.pad_focused() {
             self.last_input = Instant::now();
             self.pad.in_use = true;
@@ -1119,6 +1165,7 @@ impl Game<'_> {
                     "notice": self.split_hud.notice.showing().map(|(title, body)| {
                         json!({ "title": title, "body": body })
                     }),
+                    "prompt": self.split_hud.asks(),
                     "menu": self.pad_menu_status(),
                     "radial": self.pad_radial_status(),
                     "guide": self.pad_guide_status(),

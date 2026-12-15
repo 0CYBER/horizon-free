@@ -219,6 +219,32 @@ horizon_client::game::resource_load::GameplayTables::behaviour_json  kind=field 
 horizon_client::game::resource_load::GameplayTables::gameplay_projection  kind=field  #21237
 horizon_client::game::mob_gear::MAX_COST_SPAN  #21724
 horizon_client::game::mob_gear::MIN_COST  #21724
+horizon_client::game::pad::hardware::PadRouter::connected  kind=method  cfg=not (feature = "controllers")  #21896
+horizon_client::game::split::Split<'_>::lost  #21896
+horizon_client::game::split::Split<'_>::offers  #21896
+horizon_client::game::split::Split<'_>::p1_pad  #21896
+horizon_client::game::split::pads::Claim  #21896
+horizon_client::game::split::pads::Claim::Give::0  #21896
+horizon_client::game::split::pads::Claim::Leave::0  #21896
+horizon_client::game::split::pads::Lost  #21896
+horizon_client::game::split::pads::Lost<Id>::id  #21896
+horizon_client::game::split::pads::Lost<Id>::seat  #21896
+horizon_client::game::split::pads::Lost<Id>::uuid  #21896
+horizon_client::game::split::pads::OFFER  #21896
+horizon_client::game::split::pads::P1Pad  #21896
+horizon_client::game::split::pads::P1Pad<Id>::cancel  #21896
+horizon_client::game::split::pads::P1Pad<Id>::claim  #21896
+horizon_client::game::split::pads::P1Pad<Id>::gone  #21896
+horizon_client::game::split::pads::P1Pad<Id>::joined  #21896
+horizon_client::game::split::pads::P1Pad<Id>::owner  #21896
+horizon_client::game::split::pads::P1Pad<Id>::release  #21896
+horizon_client::game::split::pads::P1Pad<Id>::released  #21896
+horizon_client::game::split::pads::Split<'_>::claim_for_lost  #21896
+horizon_client::game::split::pads::Split<'_>::forget_lost  #21896
+horizon_client::game::split::pads::Split<'_>::give_pad  #21896
+horizon_client::game::split::pads::Split<'_>::pad_gone  #21896
+horizon_client::game::split::pads::claim  #21896
+horizon_client::game::split::pads::p1_takes  #21896
 horizon_client::game::split::NEW_WINDOW  #21888
 horizon_client::game::split::WINDOW_1  #21888
 horizon_client::game::functions::Game<'_>::datapack_settings_path  #20830

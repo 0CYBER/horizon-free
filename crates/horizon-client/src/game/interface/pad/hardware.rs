@@ -427,7 +427,10 @@ impl Pads {
     /// gets adaptive triggers or the lightbar: it has no output path for those yet.
     pub(in crate::game) fn release_hardware(&mut self) {
         if self.devices.started {
-            self.devices.gilrs = None;
+            // Its ids mean nothing to the next reader; the router's outlive this.
+            if let Some(id) = self.devices.gilrs.take().and(self.played.pad()) {
+                self.played.gone(id);
+            }
             self.devices.started = false;
             self.devices.active = None;
             self.devices.known.clear();
@@ -441,6 +444,11 @@ impl Pads {
             self.devices.drop_xbox_output();
             self.devices.shown = None;
         }
+    }
+
+    /// The pad last touched.
+    pub(super) fn active(&self) -> Option<PadId> {
+        self.devices.active
     }
 
     /// Drain gilrs' events and read the active pad (opening gilrs the first time).
@@ -481,6 +489,7 @@ impl Pads {
                 E::Disconnected => {
                     log::info!("Controller disconnected: {}", describe(&gilrs.gamepad(id)));
                     self.devices.known.retain(|known| *known != id);
+                    self.played.gone(id);
                     self.devices.heard.retain(|heard| *heard != id);
                     self.connections.push(Connection::Disconnected {
                         active: self.devices.active == Some(id),
@@ -707,15 +716,17 @@ impl PadRouter {
     /// first. A compositor can count who holds a pad to pause its own use of it (KWin's pointer
     /// emulation), and that count goes wrong when readers overlap: gilrs opens a pad twice at
     /// once, which inotify can merge into one event, and closes it twice apart (#9730).
-    pub(in crate::game) fn adopt(&mut self, pads: &mut Pads) {
-        if !self.started
-            && let Some(gilrs) = pads.devices.gilrs.take()
-        {
-            self.started = true;
-            self.gilrs = Some(gilrs);
-            // The same reader, the same pads: the log has named these.
-            self.heard = std::mem::take(&mut pads.devices.heard);
+    /// The pad P1 plays with (`Played`), as it takes over: still P1's, whichever was touched in a
+    /// menu since. None with P1 on the keyboard and mouse: its pad is offered to join.
+    pub(in crate::game) fn adopt(&mut self, pads: &mut Pads) -> Option<PadId> {
+        if self.started {
+            return None;
         }
+        self.gilrs = Some(pads.devices.gilrs.take()?);
+        self.started = true;
+        // The same reader, the same pads: the log has named these.
+        self.heard = std::mem::take(&mut pads.devices.heard);
+        pads.played.pad().filter(|id| self.connected(*id))
     }
 
     /// Play on pad `id` what its player's turn asked for, and let finished vibrations go.
@@ -809,8 +820,8 @@ impl PadRouter {
         }
     }
 
-    /// Routing ends: P1 gets the reader back, open as it was.
-    pub(in crate::game) fn hand_back(&mut self, pads: &mut Pads) {
+    /// Routing ends: P1 gets the reader back, open as it was, and plays on with `owner`.
+    pub(in crate::game) fn hand_back(&mut self, pads: &mut Pads, owner: Option<PadId>) {
         self.started = false;
         // Its players' own outputs stop with it: dropping a link stops its motors.
         self.xbox.clear();
@@ -820,6 +831,7 @@ impl PadRouter {
             pads.devices.heard = heard;
             pads.devices.gilrs = Some(gilrs);
             pads.devices.started = true;
+            pads.devices.active = owner;
         }
     }
 
@@ -931,7 +943,7 @@ impl PadRouter {
         events
     }
 
-    pub(in crate::game) fn connected(&self, id: PadId) -> bool {
+    fn connected(&self, id: PadId) -> bool {
         self.gilrs
             .as_ref()
             .is_some_and(|g| g.connected_gamepad(id).is_some())
@@ -1346,7 +1358,7 @@ mod one_reader_tests {
         assert!(router.started, "so the router won't open a second");
 
         pads.release_hardware();
-        router.hand_back(&mut pads);
+        router.hand_back(&mut pads, None);
         assert!(router.gilrs.is_none());
         assert!(pads.devices.gilrs.is_some(), "P1 holds it again");
         assert!(pads.devices.started, "so P1 won't open a second");
@@ -1369,7 +1381,7 @@ mod one_reader_tests {
         router.report_status(&mut pads, None);
         assert!(backend(&pads), "the router's reader counts");
 
-        router.hand_back(&mut pads);
+        router.hand_back(&mut pads, None);
         assert!(pads.devices.routed.is_none(), "P1 reads its own again");
         assert!(backend(&pads));
     }

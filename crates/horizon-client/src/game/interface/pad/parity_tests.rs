@@ -364,3 +364,62 @@ fn keyboard_handoff_keeps_the_attack_the_pad_holds() {
         assert!(game.left);
     });
 }
+
+/// Splitscreen, turned on, leaves P1 the pad only if it plays with it.
+#[test]
+#[ignore = "daily"]
+fn the_last_press_while_playing_says_whether_the_pad_plays() {
+    use super::Played;
+    const PAD: Played<super::PadId> = Played::Pad(None);
+    const KEYS: Played<super::PadId> = Played::KeyboardMouse;
+    playing(|game| {
+        let tap = |game: &mut Game| {
+            game.pad.inject_button(Button::South, true);
+            game.poll_pads(&NoEventLoop);
+            game.pad.inject_button(Button::South, false);
+            game.poll_pads(&NoEventLoop);
+        };
+        let w = KeyCode::KeyW;
+        let click = |game: &mut Game| {
+            for down in [true, false] {
+                game.mouse_mapping(MouseButton::Left, down, Source::Keyboard)
+                    .unwrap();
+            }
+        };
+        assert_eq!(game.pad.played, KEYS, "untouched");
+        tap(game);
+        assert_eq!(game.pad.played, PAD);
+
+        // Held since before the pad's press, W only repeats.
+        game.mapped_key_event(w, true, false).unwrap();
+        assert_eq!(game.pad.played, KEYS);
+        tap(game);
+        game.mapped_key_event(w, true, true).unwrap();
+        assert_eq!(game.pad.played, PAD);
+        click(game);
+        assert_eq!(game.pad.played, KEYS, "the mouse too");
+        // The pad's held drop repeats its key.
+        let q = KeyCode::KeyQ;
+        game.mapped_key(q, true, true, q, Source::Pad).unwrap();
+        assert_eq!(game.pad.played, KEYS);
+
+        // In a menu neither says anything.
+        game.screen = Screen::Paused;
+        tap(game);
+        assert_eq!(game.pad.played, KEYS);
+        game.pad.played = PAD;
+        game.mapped_key_event(w, true, false).unwrap();
+        assert_eq!(game.pad.played, PAD);
+    });
+}
+
+#[test]
+fn the_pad_that_plays_is_not_the_last_one_touched() {
+    use super::Played;
+    let mut played = Played::Pad(Some(1));
+    played.gone(2);
+    assert_eq!(played.pad(), Some(1), "another one going says nothing");
+    played.gone(1);
+    assert_eq!(played.pad(), None, "its id may be another's now");
+    assert_eq!(Played::<usize>::KeyboardMouse.pad(), None);
+}
