@@ -1,0 +1,1 @@
+horizon-client game::lan_mount_menu::tests::equipping_a_chest_invalidates_open_mount_menus lib daily resources

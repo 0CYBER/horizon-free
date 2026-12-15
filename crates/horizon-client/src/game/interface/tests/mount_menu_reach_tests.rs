@@ -143,24 +143,24 @@ fn a_guests_mount_menu_holds_to_its_own_entity_interaction_range_plus_four() {
     let mut resources = None;
     let (game, mut guest) = guest_beside_a_donkey(6.5, &mut resources);
     assert!(
-        game.lan_mount_valid(&guest, DONKEY),
+        game.lan_mount_valid(&guest, DONKEY, 5),
         "the menu closed 6.5 blocks from the donkey's box"
     );
     guest.position[0] = box_face(&game) + 7.5;
     assert!(
-        !game.lan_mount_valid(&guest, DONKEY),
+        !game.lan_mount_valid(&guest, DONKEY, 5),
         "the menu stayed open 7.5 blocks from the donkey's box"
     );
     // Creative's entity interaction range is 5, so the menu holds to 9.
     guest.game_mode = 1;
     guest.position[0] = box_face(&game) + 8.0;
     assert!(
-        game.lan_mount_valid(&guest, DONKEY),
+        game.lan_mount_valid(&guest, DONKEY, 5),
         "a creative guest's menu closed 8 blocks from the donkey's box"
     );
     guest.position[0] = box_face(&game) + 9.5;
     assert!(
-        !game.lan_mount_valid(&guest, DONKEY),
+        !game.lan_mount_valid(&guest, DONKEY, 5),
         "a creative guest's menu stayed open 9.5 blocks from the donkey's box"
     );
 }

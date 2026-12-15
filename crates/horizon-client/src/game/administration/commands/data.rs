@@ -559,6 +559,13 @@ impl Game<'_> {
                     Some(self.pack.assets.registry),
                 )
                 .ok_or_else(stale)?;
+                // AbstractChestedHorse.readAdditionalSaveData creates a new
+                // inventory even when this reload leaves its size unchanged.
+                let species = new.species();
+                let replaces_mount_inventory = matches!(
+                    species,
+                    horizon_client::mobs::Species::Donkey | horizon_client::mobs::Species::Mule
+                ) || horizon_client::mobs::llama::is_llama(species);
                 new.clean_saved_stacks(&tag, &self.items().component_defaults);
                 horizon_client::mobs::armor::prepare(&new, &self.motion.attributes);
                 self.resolve_loaded_profession(&mut new);
@@ -652,6 +659,9 @@ impl Game<'_> {
                         // `readPersistentAngerSaveData` set the end time as written.
                         slot.extra.anger_stamp = Some((slot.extra.anger, slot.age));
                     }
+                }
+                if replaces_mount_inventory {
+                    self.invalidate_mount_windows(id);
                 }
                 if unresolved {
                     self.close_opaque_merchant(id);

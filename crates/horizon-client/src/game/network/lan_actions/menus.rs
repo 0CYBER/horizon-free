@@ -616,7 +616,7 @@ impl Game<'_> {
                 .is_none_or(|id| self.lan_merchant_valid(g, id))
             && p.mount_window
                 .as_ref()
-                .is_none_or(|m| self.lan_mount_valid(g, m.mob))
+                .is_none_or(|m| self.lan_mount_window_valid(g, m))
     }
 
     /// The check before a menu click: a menu that is no longer valid closes

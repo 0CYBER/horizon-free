@@ -18,6 +18,7 @@ pub(super) struct GuestMount {
     pub(super) window: i32,
     pub(super) mob: u32,
     columns: usize,
+    replaced: bool,
     state: i32,
     /// The menu's slots and the carried stack the client was last sent.
     sent: Option<(Vec<Option<ItemStack>>, Option<ItemStack>)>,
@@ -31,6 +32,7 @@ impl GuestMount {
             window,
             mob,
             columns: 0,
+            replaced: false,
             state: 0,
             sent: None,
         }
@@ -65,6 +67,7 @@ impl Game<'_> {
             window,
             mob,
             columns,
+            replaced: false,
             state: 0,
             sent: None,
         });
@@ -154,21 +157,21 @@ impl Game<'_> {
         let Some(host) = self.lan.as_ref() else {
             return false;
         };
-        let Some((mob, columns)) = host
+        let Some(window) = host
             .play
             .get(&conn)
             .and_then(|pl| pl.mount_window.as_ref())
             .filter(|m| m.window == p.container)
-            .map(|m| (m.mob, m.columns))
         else {
             return false;
         };
         // handleContainerClick: a menu that is no longer `stillValid` takes no click. A mount
         // that died this tick has dropped its inventory already while its body still holds it;
         // the menu itself closes in `tick_lan_mount_menus`.
+        let (mob, columns) = (window.mob, window.columns);
         if let Some(gi) = host.hub.guests.iter().position(|g| g.conn == conn)
             && !host.hub.guests[gi].spectator()
-            && self.lan_mount_valid(&host.hub.guests[gi], mob)
+            && self.lan_mount_window_valid(&host.hub.guests[gi], window)
             && let Some(index) = self.mobs.iter().position(|m| m.id == mob)
         {
             let mut observation = self.provenance_click_before(conn, p);
@@ -230,32 +233,61 @@ impl Game<'_> {
         closed
     }
 
-    /// `AbstractMountInventoryMenu.stillValid`: the mount is alive and the
-    /// guest's eyes are within the entity interaction range (3, 5 in creative)
-    /// plus 4 of its box (`Player.isWithinEntityInteractionRange(mount, 4.0)`).
-    pub(super) fn lan_mount_valid(&self, g: &horizon_client::lan::guest::Guest, mob: u32) -> bool {
-        self.mobs
-            .iter()
-            .find(|m| m.id == mob)
-            .is_some_and(|m| m.alive() && guest_within_entity_range(g, &m.bounds(), 4.0))
+    /// `AbstractMountInventoryMenu.stillValid` checks that the mount still has the
+    /// inventory the menu opened on. Equipping a chest replaces that inventory
+    /// in vanilla and changes the column count here.
+    pub(super) fn lan_mount_valid(
+        &self,
+        g: &horizon_client::lan::guest::Guest,
+        mob: u32,
+        columns: usize,
+    ) -> bool {
+        self.mobs.iter().find(|m| m.id == mob).is_some_and(|m| {
+            super::mount_menu::mount_columns(m) == columns
+                && m.alive()
+                && guest_within_entity_range(g, &m.bounds(), 4.0)
+        })
     }
 
-    /// Each tick: a mount menu whose mount died or is out of reach closes
-    /// (`AbstractMountInventoryMenu.stillValid`: alive, within the entity
-    /// interaction range plus 4 of the eyes), and the others follow the
-    /// mount's and the inventory's slots. Only the level the player is in
+    /// Replacing a mount inventory makes every currently open window stale,
+    /// even if the replacement has the same number of slots.
+    pub(super) fn invalidate_mount_windows(&mut self, mob: u32) {
+        let Some(host) = self.lan.as_mut() else {
+            return;
+        };
+        for window in host
+            .play
+            .values_mut()
+            .filter_map(|p| p.mount_window.as_mut())
+        {
+            if window.mob == mob {
+                window.replaced = true;
+            }
+        }
+    }
+
+    pub(super) fn lan_mount_window_valid(
+        &self,
+        guest: &horizon_client::lan::guest::Guest,
+        window: &GuestMount,
+    ) -> bool {
+        !window.replaced && self.lan_mount_valid(guest, window.mob, window.columns)
+    }
+
+    /// Each tick, close invalid mount menus and update the others with the
+    /// mount's and the player's inventory slots. Only the level the player is in
     /// checks its menu (`ServerPlayer.tick`): another level ticking has
     /// none of its mobs (#5331).
     pub(super) fn tick_lan_mount_menus(&mut self) {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
-        let open: Vec<(u32, u32, i32)> = host
+        let open: Vec<_> = host
             .play
             .iter()
-            .filter_map(|(c, p)| p.mount_window.as_ref().map(|m| (*c, m.mob, m.window)))
+            .filter_map(|(c, p)| p.mount_window.as_ref().map(|m| (*c, m.window)))
             .collect();
-        for (conn, mob, window) in open {
+        for (conn, window) in open {
             let Some(host) = self.lan.as_ref() else {
                 return;
             };
@@ -265,7 +297,15 @@ impl Game<'_> {
             if !host.hub.here(g) {
                 continue;
             }
-            if self.lan_mount_valid(g, mob) {
+            let Some(menu) = host
+                .play
+                .get(&conn)
+                .and_then(|p| p.mount_window.as_ref())
+                .filter(|m| m.window == window)
+            else {
+                continue;
+            };
+            if self.lan_mount_window_valid(g, menu) {
                 self.lan_send_mount(conn);
             } else {
                 self.lan_mount_closed(conn, Some(window));
@@ -434,6 +474,57 @@ mod tests {
                 game.mobs[0].extra.items[1],
                 Some(ItemStack::new("minecraft:emerald", 7))
             );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn equipping_a_chest_invalidates_open_mount_menus() {
+        use horizon_client::{items::ItemStack, mobs::Mob};
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::packets::play;
+        super::super::native_guest_turn_tests::with_guests(|game| {
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:donkey")
+                .unwrap()
+                .clone();
+            let mut mob = Mob::new(40, kind, Vec3::new(3.0, 64.0, 6.0), 0.0);
+            mob.extra.tame = true;
+            game.mobs.push(mob);
+            let window_for = |game: &crate::game::Game<'_>, conn| {
+                game.lan.as_ref().unwrap().play[&conn]
+                    .mount_window
+                    .as_ref()
+                    .map(|m| m.window)
+            };
+            assert!(game.lan_open_mount(12, 40));
+            assert!(game.lan_open_mount(13, 40));
+            let old_window = window_for(game, 12).unwrap();
+
+            let cargo = ItemStack::new("minecraft:diamond", 5);
+            game.mobs[0].extra.chested = true;
+            game.mobs[0].extra.items = vec![Some(cargo.clone())];
+            game.lan_guest_packet(
+                12,
+                play::Serverbound::ContainerClick(play::ContainerClick {
+                    container: old_window,
+                    state: 0,
+                    slot: 2,
+                    button: 0,
+                    input: 0,
+                    changed: vec![],
+                    carried: None,
+                }),
+            );
+            assert_eq!(game.mobs[0].extra.items, vec![Some(cargo)]);
+            assert_eq!(window_for(game, 12), None);
+            assert!(game.lan_open_mount(12, 40));
+
+            game.tick_lan_mount_menus();
+            assert!(window_for(game, 12).is_some());
+            assert_eq!(window_for(game, 13), None);
         });
     }
 
