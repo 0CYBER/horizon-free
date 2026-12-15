@@ -1409,6 +1409,39 @@ pub trait EntitiesBackendMut {
         volume: f32,
         pitch: f32,
     ) -> bool;
+    /// Side: server.
+    /// Rolls the entity's death loot table (or `table` when given) with the
+    /// `LootContextParamSets.ENTITY` context (`LivingEntity.dropFromLootTable`),
+    /// returning the generated stacks without hurting the entity, spawning drops
+    /// or experience, or taking equipment.
+    ///
+    /// `damage_type` names the `DamageSource` type (`minecraft:player_attack`),
+    /// `direct` the entity that dealt the blow, `causing` the one responsible
+    /// for it, and `player` the credited `LAST_DAMAGE_PLAYER` (supplying
+    /// `killed_by_player` and `Player.getLuck`).
+    ///
+    /// When `seed` is `Some(s)` with `s != 0`, the roll uses a `LegacyRandom`
+    /// seeded with `s` for table draws. Listeners can still advance world randomness.
+    /// Otherwise it uses the entity's saved `DeathLootTableSeed` when nonzero,
+    /// then the table's random sequence, then the level random.
+    ///
+    /// Asks `enchanted_entity_loot` listeners when a table reads an attacker
+    /// enchantment level. A listener that calls `roll_death_loot` from inside
+    /// `enchanted_entity_loot` is responsible for stopping its own recursion.
+    ///
+    /// Refuses clients, stale target/source/player handles, non-living targets,
+    /// unknown damage types, and unknown explicit tables before making any draw.
+    #[access(WorldOnly)]
+    fn entity_roll_death_loot(
+        &mut self,
+        entity: EntityRef,
+        damage_type: &str,
+        direct: Option<EntityRef>,
+        causing: Option<EntityRef>,
+        player: Option<PlayerRef>,
+        table: Option<&str>,
+        seed: Option<i64>,
+    ) -> Result<Vec<ItemStack>, DeathLootRefusal>;
 }
 /// The handles' client writes of the `entities` area, implemented by the game and reached through [`ClientBackendMut`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

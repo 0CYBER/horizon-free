@@ -5,7 +5,8 @@ pub trait Hooks {
     /// `EnchantedEntityLootEvent`): asked in the middle of the roll, each
     /// time an `enchanted_count_increase` function or a
     /// `random_chance_with_enchanted_bonus` condition is evaluated, for a
-    /// death and for `/loot ... kill`. `entity` is the living entity dropping
+    /// death, for `/loot ... kill`, and for `EntityRef::roll_death_loot`
+    /// previews (version 2). `entity` is the living entity dropping
     /// the loot, `source` the killing blow (`minecraft:magic` for the command)
     /// and `attacker` the attacking entity (`getAttacker`): the one that
     /// caused the blow, or the command's source, even when `source` names
@@ -18,13 +19,16 @@ pub trait Hooks {
     /// `get_enchantment_level`; a mob's equipment drop chance isn't this
     /// hook's (`get_equipment_drop_chance`). Not asked for a `/loot ... kill`
     /// of an entity that isn't living, nor for a table rolled any other way.
+    /// A listener that calls `EntityRef::roll_death_loot` from inside this
+    /// hook is responsible for stopping its own recursion.
     /// The draws a mod makes from the level's random stay in order with the
     /// roll's. Server-side.
     #[hook(
         side = "server",
         contract = "listen",
         neoforge = "EnchantedEntityLootEvent",
-        cancellable = false
+        cancellable = false,
+        version = 2
     )]
     fn enchanted_entity_loot();
 }

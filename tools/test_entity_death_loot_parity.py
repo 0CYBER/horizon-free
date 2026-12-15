@@ -85,6 +85,8 @@ def corpus(types):
         for size in [1, 2, 4]:
             add(f'magma_cube-frog-{frog}-{size}', type='minecraft:magma_cube', size=size, killer='minecraft:frog', frog='minecraft:' + frog,
                 pkill=rng.choice([0, 1]), kills=3)
+    for source in ('generic', 'attack', 'distinct'):
+        add('direct-' + source, type='minecraft:pig', killer='minecraft:zombie', source=source)
     add('creeper-skeleton', type='minecraft:creeper', killer='minecraft:skeleton', source='arrow', pkill=1, kills=3)
     add('creeper-stray', type='minecraft:creeper', killer='minecraft:stray', source='arrow', kills=2)
     for victim in ['zombie', 'skeleton', 'creeper', 'wither_skeleton', 'piglin', 'zombie_villager', 'cow']:

@@ -237,28 +237,35 @@ impl Game<'_> {
                     }),
                 None => None,
             };
-            let direct = match &m.last_direct {
+            let (direct, is_direct) = match &m.last_direct {
                 // A command or mod's explicit direct entity, which the damage type cannot name.
                 Some(Some(kind)) if source.as_ref().is_some_and(|s| s.kind == *kind) => {
-                    source.clone()
+                    (source.clone(), None)
                 }
-                Some(Some(kind)) => Some(LootEntity {
-                    kind: kind.clone(),
-                    ..LootEntity::default()
-                }),
-                Some(None) => None,
-                None => match projectile_entity(d.kind) {
-                    Some(kind) => Some(LootEntity {
-                        kind: kind.into(),
+                Some(Some(kind)) => (
+                    Some(LootEntity {
+                        kind: kind.clone(),
                         ..LootEntity::default()
                     }),
-                    None => source.clone(),
+                    Some(false),
+                ),
+                Some(None) => (None, Some(source.is_none())),
+                None => match projectile_entity(d.kind) {
+                    Some(kind) => (
+                        Some(LootEntity {
+                            kind: kind.into(),
+                            ..LootEntity::default()
+                        }),
+                        Some(false),
+                    ),
+                    None => (source.clone(), Some(true)),
                 },
             };
             LootDamage {
                 kind: source_damage_type(d).into(),
                 source,
                 direct,
+                is_direct,
             }
         });
         let vehicle = self.vehicle_loot_entity(m.extra.mount);

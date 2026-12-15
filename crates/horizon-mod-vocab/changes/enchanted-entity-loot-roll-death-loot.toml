@@ -1,0 +1,3 @@
+ids = ["hook:enchanted_entity_loot"]
+why = "enchanted_entity_loot is now also asked during EntityRef::roll_death_loot previews, where no entity dies. A listener that calls roll_death_loot from inside the hook is responsible for stopping its own recursion."
+migrate = "Rebuild listeners against hook version 2; do not assume the entity is dying when enchanted_entity_loot runs."

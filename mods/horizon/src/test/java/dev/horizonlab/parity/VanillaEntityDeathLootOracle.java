@@ -298,6 +298,7 @@ public final class VanillaEntityDeathLootOracle {
         if (player != null && c.getOrDefault("pkill", killerId.equals("player") ? "1" : "0").equals("1")) victim.setLastHurtByPlayer(player, 100);
         DamageSources sources = level.damageSources();
         DamageSource source = switch (c.getOrDefault("source", "attack")) {
+            case "distinct" -> new DamageSource(sources.mobAttack(killer).typeHolder(), create(level, killerId), killer);
             case "attack" -> killer == null ? sources.generic() : killer instanceof Player p ? sources.playerAttack(p) : sources.mobAttack(killer);
             case "arrow" -> {
                 var arrow = new net.minecraft.world.entity.projectile.arrow.Arrow(EntityTypes.ARROW, level);
@@ -315,6 +316,7 @@ public final class VanillaEntityDeathLootOracle {
             default -> sources.generic();
         };
         victim.getRandom().setSeed(rand);
+        level.out.add("direct " + source.isDirect());
         Entity sourceEntity = source.getEntity();
         if (sourceEntity == null || sourceEntity.killedEntity(level, victim, source)) dropAll.invoke(victim, level, source);
     }

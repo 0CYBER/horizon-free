@@ -761,10 +761,11 @@ pub fn death_loot_table(m: &Mob, mob_drops: bool) -> Option<String> {
         })
     })
 }
-/// `LootTable.getRandomItems(params, seed, ...)`: a seed's own random, else
-/// the table's random sequence, else the level's random.
-fn roll(
-    d: &Death,
+/// `LootTable.getRandomItems(params, seed, ...)`: a nonzero seed's own random,
+/// else the table's random sequence, else the level's random.
+pub fn roll_entity_table(
+    loot: &LootData,
+    world_seed: i64,
     table: &str,
     params: &EntityLootParams,
     rolls: &mut dyn DeathRolls,
@@ -774,17 +775,27 @@ fn roll(
         let random = &mut LegacyRandom::new(seed);
         return if rolls.asks_enchanted_level() {
             let ask = &mut |_: &mut LegacyRandom, id: &str, level| rolls.enchanted_level(id, level);
-            d.loot.roll_death_entity(table, random, params, ask)
+            loot.roll_death_entity(table, random, params, ask)
         } else {
-            d.loot.roll_entity(table, random, params)
+            loot.roll_entity(table, random, params)
         };
     }
-    match d.loot.random_sequence(table) {
-        Some(id) => roll_live(d, table, params, rolls, |r| {
-            r.sequences().get(id, d.world_seed)
+    match loot.random_sequence(table) {
+        Some(id) => roll_live_table(loot, table, params, rolls, |r| {
+            r.sequences().get(id, world_seed)
         }),
-        None => roll_live(d, table, params, rolls, |r| r.level_random()),
+        None => roll_live_table(loot, table, params, rolls, |r| r.level_random()),
     }
+}
+/// `LootTable.getRandomItems(params, seed, ...)` for a [`Death`] roll.
+fn roll(
+    d: &Death,
+    table: &str,
+    params: &EntityLootParams,
+    rolls: &mut dyn DeathRolls,
+    seed: i64,
+) -> Vec<LootStack> {
+    roll_entity_table(d.loot, d.world_seed, table, params, rolls, seed)
 }
 /// A roll on a random the game keeps (`home` finds it), with `roll` given the
 /// question to ask at each level it reads. A listener asked in the middle of
@@ -809,18 +820,18 @@ pub fn roll_asked<R: Clone, T>(
     rolled
 }
 /// A death's roll on a random the game keeps: asked when a mod listens.
-fn roll_live<R: RandomSource + Clone>(
-    d: &Death,
+fn roll_live_table<R: RandomSource + Clone>(
+    loot: &LootData,
     table: &str,
     params: &EntityLootParams,
     rolls: &mut dyn DeathRolls,
     home: impl for<'r> Fn(&'r mut dyn DeathRolls) -> &'r mut R,
 ) -> Vec<LootStack> {
     if !rolls.asks_enchanted_level() {
-        return d.loot.roll_entity(table, home(rolls), params);
+        return loot.roll_entity(table, home(rolls), params);
     }
     roll_asked(rolls, home, |random, ask| {
-        d.loot.roll_death_entity(table, random, params, ask)
+        loot.roll_death_entity(table, random, params, ask)
     })
 }
 /// `LivingEntity.shouldDropExperience`: babies drop none, except monsters and

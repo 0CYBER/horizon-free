@@ -32,8 +32,8 @@ impl Game<'_> {
             }
             e
         };
-        if let Some(conn) = guest.filter(|_| self.lan_acting.is_none())
-            && let Some(entity) = self.as_guest(conn, |g| own(g))
+        if let Some(conn) = guest
+            && let Some(entity) = self.as_guest_here(conn, |g| own(g))
         {
             return entity;
         }

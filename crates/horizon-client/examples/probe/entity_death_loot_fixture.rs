@@ -243,13 +243,17 @@ pub fn main() -> horizon_client::Result<()> {
                 kind: kind.to_owned(),
                 ..LootEntity::default()
             };
+            let mode = get("source", "attack");
+            let is_direct = !matches!(mode.as_str(), "distinct" | "arrow" | "fireball");
             let damage =
                 |kind: &str, source: Option<LootEntity>, direct: Option<LootEntity>| LootDamage {
                     kind: kind.to_owned(),
                     source,
                     direct,
+                    is_direct: Some(is_direct),
                 };
-            let source = match get("source", "attack").as_str() {
+            let source = match mode.as_str() {
+                "distinct" => damage("minecraft:mob_attack", killer.clone(), killer.clone()),
                 "attack" => match &killer {
                     None => damage("minecraft:generic", None, None),
                     Some(k) if k.kind == "minecraft:player" => {
@@ -286,6 +290,7 @@ pub fn main() -> horizon_client::Result<()> {
                 "fire" => damage("minecraft:on_fire", None, None),
                 _ => damage("minecraft:generic", None, None),
             };
+            let _ = writeln!(out, "direct {}", source.is_direct.unwrap());
             let death = drops::Death {
                 loot: &loot,
                 damage: Some(source),
