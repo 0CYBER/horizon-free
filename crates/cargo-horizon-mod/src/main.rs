@@ -89,19 +89,12 @@ fn main() -> ExitCode {
             Some(dir) => fetched(&dir),
             None => Ok(()),
         }),
-        Some("build") if args.get(1).is_some_and(|a| a == "--wasm") => fetched(Path::new("."))
-            .and_then(|()| wasm::build(Path::new("."), &args[2..].windows(2).filter(|a| a[0] == "--with").map(|a| PathBuf::from(&a[1])).collect::<Vec<_>>()))
-            .and_then(|()| build(entry)),
         Some("wasm-std") => wasm::wasm_std(&args[1..]),
         Some("build") => {
             let root = Path::new(".");
-            let sdk = if code_project(root) {
-                fetched(root)
-            } else {
-                Ok(())
-            };
-            sdk.and_then(|()| build(entry)).and_then(|()| {
-                if dev::is_native_project(root)? {
+            let wasm = args.get(1).is_some_and(|a| a == "--wasm");
+            build(entry, root, &args[1..]).and_then(|()| {
+                if !wasm && dev::is_native_project(root)? {
                     let built = dev::build_native(root)?;
                     println!("Built native library {}", built.library_path.display());
                     println!("Build log: {}", built.log_path.display());
@@ -594,12 +587,169 @@ fn new_code(
     .into())
 }
 
-/// Packs the mod in the current folder into `target/horizon-mod/<id>.hmod`: the manifest and
+#[derive(Debug)]
+enum BuildMode {
+    Standard,
+    Wasm(Vec<PathBuf>),
+}
+
+fn build_options(args: &[String]) -> Result<BuildMode, String> {
+    if args.is_empty() {
+        return Ok(BuildMode::Standard);
+    }
+    if args[0] != "--wasm" {
+        return Err(format!("unknown option `{}`", args[0]));
+    }
+    let mut with = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--with" {
+            let value = args
+                .get(i + 1)
+                .filter(|v| !v.starts_with("--"))
+                .ok_or("--with needs a value")?;
+            with.push(PathBuf::from(value));
+            i += 2;
+        } else {
+            return Err(format!("unknown option `{}`", args[i]));
+        }
+    }
+    Ok(BuildMode::Wasm(with))
+}
+
+struct PackageOutput {
+    root: PathBuf,
+    dir: PathBuf,
+    path: PathBuf,
+}
+
+impl PackageOutput {
+    /// Validates `target/` and `target/horizon-mod/` under `root` (refusing symlinks) and unlinks
+    /// any existing `target/horizon-mod/<id>.hmod` so a failed build cannot leave a stale package
+    /// behind for a later `check` to accept.
+    fn prepare(root: &Path, manifest: &Manifest) -> Result<Self, String> {
+        Self::prepare_in(root, &root.join("target/horizon-mod"), manifest)
+    }
+
+    fn prepare_in(root: &Path, dir: &Path, manifest: &Manifest) -> Result<Self, String> {
+        let output = Self {
+            root: root.to_path_buf(),
+            dir: dir.to_path_buf(),
+            path: dir.join(format!("{}.hmod", manifest.id)),
+        };
+        output.validate_directories()?;
+        output.remove_stale()?;
+        Ok(output)
+    }
+
+    fn validate_directories(&self) -> Result<(), String> {
+        if let Ok(rel) = self.dir.strip_prefix(&self.root) {
+            let mut cursor = self.root.clone();
+            for component in rel.components() {
+                cursor.push(component);
+                if !ensure_real_dir_or_missing(&cursor)? {
+                    return Ok(());
+                }
+            }
+        } else {
+            ensure_real_dir_or_missing(&self.dir)?;
+        }
+        Ok(())
+    }
+
+    fn remove_stale(&self) -> Result<(), String> {
+        match std::fs::symlink_metadata(&self.path) {
+            Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+                "{}: refusing symlinked package output",
+                self.path.display()
+            )),
+            Ok(meta) if !meta.is_file() => Err(format!(
+                "{}: package output path is not a regular file",
+                self.path.display()
+            )),
+            Ok(_) => match std::fs::remove_file(&self.path) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(format!("{}: {e}", self.path.display())),
+            },
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{}: {e}", self.path.display())),
+        }
+    }
+
+    fn publish(&self, bytes: &[u8]) -> Result<(), String> {
+        self.validate_directories()?;
+        std::fs::create_dir_all(&self.dir).map_err(|e| format!("{}: {e}", self.dir.display()))?;
+        let partial = self.path.with_extension("hmod.partial");
+        ensure_not_symlink_file(&partial)?;
+        ensure_not_symlink_file(&self.path)?;
+        // Write then rename, so a running game never reads half a file.
+        std::fs::write(&partial, bytes).map_err(|e| format!("{}: {e}", partial.display()))?;
+        std::fs::rename(&partial, &self.path)
+            .map_err(|e| format!("{}: {e}", self.path.display()))?;
+        Ok(())
+    }
+}
+
+/// Returns `Ok(true)` if `dir` exists as a real (non-symlink) directory, `Ok(false)` if missing,
+/// and `Err` if it is a symlink or non-directory.
+fn ensure_real_dir_or_missing(dir: &Path) -> Result<bool, String> {
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "{}: refusing symlinked output directory",
+            dir.display()
+        )),
+        Ok(meta) if !meta.is_dir() => Err(format!("{}: not a directory", dir.display())),
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{}: {e}", dir.display())),
+    }
+}
+
+fn ensure_not_symlink_file(path: &Path) -> Result<(), String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => Err(format!(
+            "{}: refusing symlinked package output",
+            path.display()
+        )),
+        Ok(meta) if !meta.is_file() => Err(format!(
+            "{}: package output path is not a regular file",
+            path.display()
+        )),
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+fn read_manifest(root: &Path) -> Result<Manifest, String> {
+    let text = bounded::read(&root.join(MANIFEST), bounded::MAX_MANIFEST)?;
+    Manifest::parse(&text)
+}
+
+/// Packs the mod in `root` into `target/horizon-mod/<id>.hmod`: the manifest and
 /// the files in `assets/` and `data/`, and for a code mod its source and its uses table, scanned
 /// against the pinned build (none for a mod made for exactly one build, or built against the game
 /// checkout it lies in, which has no published surface to scan against).
-fn build(entry: mod_surface::child::ChildEntry) -> Result<(), String> {
-    let root = Path::new(".");
+fn build(
+    entry: mod_surface::child::ChildEntry,
+    root: &Path,
+    args: &[String],
+) -> Result<(), String> {
+    let mode = build_options(args)?;
+    let manifest = read_manifest(root)?;
+    let output = PackageOutput::prepare(root, &manifest)?;
+    match mode {
+        BuildMode::Wasm(additional) => {
+            fetched(root)?;
+            wasm::build(root, &additional)?;
+        }
+        BuildMode::Standard => {
+            if code_project(root) {
+                fetched(root)?;
+            }
+        }
+    }
     let package = Package::read(root)?;
     let code = package.manifest.native.is_some() || package.manifest.wasm.is_some();
     let uses = if code && sdk_fetch::game_tree(root)?.is_none() {
@@ -618,10 +768,10 @@ fn build(entry: mod_surface::child::ChildEntry) -> Result<(), String> {
     } else {
         None
     };
-    let path = pack_into(root, &root.join("target/horizon-mod"), uses.as_deref())?;
-    println!("Built {}", path.display());
+    pack_prepared(root, &package, &output, uses.as_deref())?;
+    println!("Built {}", output.path.display());
     if package.manifest.native.is_some()
-        && let Some(hint) = uses_table::package_hint(&path)
+        && let Some(hint) = uses_table::package_hint(&output.path)
     {
         eprintln!("{hint}");
     }
@@ -633,15 +783,19 @@ fn build_in(root: &Path) -> Result<PathBuf, String> {
 }
 
 fn pack_into(root: &Path, dir: &Path, uses: Option<&[u8]>) -> Result<PathBuf, String> {
+    let manifest = read_manifest(root)?;
+    let output = PackageOutput::prepare_in(root, dir, &manifest)?;
     let package = Package::read(root)?;
-    let path = dir.join(format!("{}.hmod", package.manifest.id));
-    // Remove any earlier package before checking/packing so a failed build does not leave a stale
-    // `.hmod` behind.
-    if let Err(e) = std::fs::remove_file(&path)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        return Err(format!("{}: {e}", path.display()));
-    }
+    pack_prepared(root, &package, &output, uses)?;
+    Ok(output.path)
+}
+
+fn pack_prepared(
+    root: &Path,
+    package: &Package,
+    output: &PackageOutput,
+    uses: Option<&[u8]>,
+) -> Result<(), String> {
     let content = Content::read(root, &package.manifest)?;
     let report = horizon_mod_package::content::references::check(&content, &package.manifest)?;
     let warnings = report.format_warnings();
@@ -666,12 +820,7 @@ fn pack_into(root: &Path, dir: &Path, uses: Option<&[u8]>) -> Result<PathBuf, St
         .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
         .collect();
     let bytes = Package::write_files(&manifest, &files)?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    // Write then rename, so a running game never reads half a file.
-    let partial = path.with_extension("hmod.partial");
-    std::fs::write(&partial, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
-    Ok(path)
+    output.publish(&bytes)
 }
 
 /// `check <file>`: the registry's checks of a submission, printed; fails
@@ -864,6 +1013,7 @@ mod tests {
                 .unwrap_err()
                 .contains("unsupported executable file")
         );
+        assert!(!hmod.exists());
         std::fs::remove_file(executable).unwrap();
         // Code is native now.
         std::fs::write(path.join("Cargo.toml"), "").unwrap();
@@ -1229,6 +1379,107 @@ mod tests {
         // The SDK the editor reads is never part of the mod or its repository.
         let ignored = std::fs::read_to_string(path.join(".gitignore")).unwrap();
         assert!(ignored.lines().any(|line| line == "/.horizon"), "{ignored}");
+    }
+
+    #[test]
+    fn failed_build_unlinks_stale_hmod_only_after_validating_invocation_and_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("stale");
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        new(&[
+            path.display().to_string(),
+            "--template".into(),
+            "native".into(),
+            "--horizon".into(),
+            commit.into(),
+        ])
+        .unwrap();
+
+        let hmod = build_in(&path).unwrap();
+        assert!(hmod.is_file());
+
+        // Invalid CLI option leaves the previous package untouched.
+        assert!(
+            build_options(&["--unknown".into()])
+                .unwrap_err()
+                .contains("--unknown")
+        );
+        assert!(hmod.is_file());
+
+        // Malformed manifest leaves the previous package untouched.
+        let manifest_path = path.join(MANIFEST);
+        let good_manifest = std::fs::read_to_string(&manifest_path).unwrap();
+        std::fs::write(&manifest_path, "id = [broken").unwrap();
+        assert!(build_in(&path).is_err());
+        assert!(hmod.is_file());
+        std::fs::write(&manifest_path, &good_manifest).unwrap();
+
+        // A failure after manifest validation removes the stale `.hmod`.
+        std::fs::create_dir_all(path.join("assets/stale")).unwrap();
+        std::fs::write(path.join("assets/stale/bad.bin"), b"MZ-not-an-asset").unwrap();
+        assert!(
+            build_in(&path)
+                .unwrap_err()
+                .contains("unsupported executable file")
+        );
+        assert!(!hmod.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn package_output_refuses_symlinks_without_modifying_targets() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("linked");
+        new(&[
+            path.display().to_string(),
+            "--template".into(),
+            "content".into(),
+        ])
+        .unwrap();
+
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let sentinel = outside.join("linked.hmod");
+        std::fs::write(&sentinel, b"keep").unwrap();
+
+        // 1. Symlinked `target/` directory.
+        symlink(&outside, path.join("target")).unwrap();
+        let err = build_in(&path).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+        std::fs::remove_file(path.join("target")).unwrap();
+
+        // 2. Symlinked `target/horizon-mod/` directory.
+        std::fs::create_dir_all(path.join("target")).unwrap();
+        symlink(&outside, path.join("target/horizon-mod")).unwrap();
+        let err = build_in(&path).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+        std::fs::remove_file(path.join("target/horizon-mod")).unwrap();
+
+        // 3. Symlinked `target/horizon-mod/<id>.hmod` output file.
+        std::fs::create_dir_all(path.join("target/horizon-mod")).unwrap();
+        let hmod_link = path.join("target/horizon-mod/linked.hmod");
+        symlink(&sentinel, &hmod_link).unwrap();
+        let err = build_in(&path).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert!(
+            std::fs::symlink_metadata(&hmod_link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
+        std::fs::remove_file(&hmod_link).unwrap();
+
+        // 4. Symlinked `target/horizon-mod/<id>.hmod.partial` staging file.
+        let partial_link = path.join("target/horizon-mod/linked.hmod.partial");
+        symlink(&sentinel, &partial_link).unwrap();
+        let err = build_in(&path).unwrap_err();
+        assert!(err.contains("symlink"), "{err}");
+        assert_eq!(std::fs::read(&sentinel).unwrap(), b"keep");
     }
 
     #[test]

@@ -242,7 +242,7 @@ pub fn wasm_std(args: &[String]) -> Result<(), String> {
 
 /// Parse the member's manifest as the package will, so a refused one (`[[inject]]` among them)
 /// fails before the build.
-fn validate(manifest: &toml_edit::DocumentMut) -> Result<(), String> {
+fn validate(manifest: &toml_edit::DocumentMut) -> Result<horizon_mod_package::Manifest, String> {
     let mut parsed = manifest.clone();
     if !parsed.contains_key("wasm") {
         let mut wasm = toml_edit::Table::new();
@@ -250,7 +250,7 @@ fn validate(manifest: &toml_edit::DocumentMut) -> Result<(), String> {
         wasm["toolchain"] = toml_edit::value("pending");
         parsed["wasm"] = toml_edit::Item::Table(wasm);
     }
-    horizon_mod_package::Manifest::parse(&parsed.to_string()).map(drop)
+    horizon_mod_package::Manifest::parse(&parsed.to_string())
 }
 
 pub fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {

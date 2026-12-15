@@ -349,6 +349,24 @@ fn mod_dependencies(
     }
 }
 
+/// Validates every participating manifest, then unlinks each member's stale package in the
+/// shared output directory. A malformed manifest leaves every previous package untouched, and
+/// a failed compilation cannot leave an additional member's old package for a later `check` to
+/// accept (the root member was already invalidated by the caller, before this build ran).
+fn invalidate_member_outputs(root: &Path, target: &Path, members: &[Member]) -> Result<(), String> {
+    let mut manifests = Vec::with_capacity(members.len());
+    for member in members {
+        let mut manifest = member.manifest.clone();
+        manifest["wasm"]["sha512"] = toml_edit::value("0".repeat(128));
+        manifest["wasm"]["toolchain"] = toml_edit::value("pending");
+        manifests.push(super::validate(&manifest)?);
+    }
+    for manifest in &manifests {
+        crate::PackageOutput::prepare_in(root, target, manifest)?;
+    }
+    Ok(())
+}
+
 pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
     let root = dunce::canonicalize(root).map_err(|e| e.to_string())?;
     let toolchain = toolchain()?;
@@ -481,12 +499,7 @@ pub(super) fn build(root: &Path, additional: &[PathBuf]) -> Result<(), String> {
             || name == "Cargo.lock"
             || members.iter().any(|m| m.stage.file_name() == Some(name))
     })?;
-    for member in &members {
-        let mut manifest = member.manifest.clone();
-        manifest["wasm"]["sha512"] = toml_edit::value("0".repeat(128));
-        manifest["wasm"]["toolchain"] = toml_edit::value("pending");
-        super::validate(&manifest)?;
-    }
+    invalidate_member_outputs(&root, &target, &members)?;
     let mut configs = serde_json::Map::new();
     let mut features = Vec::new();
     for member in &members {
@@ -1266,5 +1279,53 @@ ordinary = { path = "ordinary", default-features = false }
             Some("extra")
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// Every member's stale package goes before compilation, but only once every participating
+    /// manifest has validated: a malformed member leaves all previous packages untouched.
+    #[test]
+    fn group_outputs_are_invalidated_only_after_every_manifest_validates() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let target = root.join("target/horizon-mod");
+        std::fs::create_dir_all(&target).unwrap();
+        for id in ["alpha", "beta", "unrelated"] {
+            std::fs::write(target.join(format!("{id}.hmod")), b"stale").unwrap();
+        }
+        let member = |id: &str, manifest: &str| Member {
+            root: root.join(id),
+            stage: target.join("group").join(id),
+            manifest: manifest.parse().unwrap(),
+            krate: id.to_owned(),
+            lib: "lib.rs".into(),
+            package: format!("mod-{id}"),
+        };
+        let good = |id: &str| {
+            member(
+                id,
+                &format!(
+                    "id = '{id}'\nname = 'M'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n"
+                ),
+            )
+        };
+
+        // A malformed second member refuses the whole invalidation.
+        let members = vec![
+            good("alpha"),
+            member(
+                "beta",
+                "id = 'Beta-Bad'\nname = 'M'\nversion = '1.0.0'\napi = '0.2'\ncapabilities = ['registries']\n",
+            ),
+        ];
+        assert!(invalidate_member_outputs(root, &target, &members).is_err());
+        assert!(target.join("alpha.hmod").is_file());
+        assert!(target.join("beta.hmod").is_file());
+
+        // With every manifest valid, each member's stale package is unlinked.
+        let members = vec![good("alpha"), good("beta")];
+        invalidate_member_outputs(root, &target, &members).unwrap();
+        assert!(!target.join("alpha.hmod").exists());
+        assert!(!target.join("beta.hmod").exists());
+        assert!(target.join("unrelated.hmod").is_file());
     }
 }
