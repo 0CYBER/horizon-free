@@ -1087,6 +1087,21 @@ class ParityRunnerTests(unittest.TestCase):
         self.assertEqual(parity.named_only({}), {})
         self.assertIn("lan_integration", parity.named_only(parity.host_config()))
 
+    def test_deep_harnesses_stay_out_of_the_automatic_selection(self):
+        with mock.patch.dict(parity.TIERS, {"deep_tick": "deep", "food": None}, clear=True):
+            # The default, --changed and --failed runs leave the deep tier out.
+            self.assertEqual(parity.keep_deep(["deep_tick", "food"], explicit=False, deep=False),
+                             (["food"], ["deep_tick"]))
+            # Naming it, --deep, and --all (the nightly audit) run it.
+            self.assertEqual(parity.keep_deep(["deep_tick"], explicit=True, deep=False), (["deep_tick"], []))
+            self.assertEqual(parity.keep_deep(["deep_tick"], explicit=False, deep=True), (["deep_tick"], []))
+
+    def test_a_deep_harness_is_marked_in_its_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "test_soak_parity.py"
+            path.write_text("PARITY_TIER = 'deep'\n")
+            self.assertEqual(parity.harness_settings(path), {"PARITY_TIER": "deep"})
+
     def test_a_pass_from_another_worktree_counts_only_for_the_same_content(self):
         with tempfile.TemporaryDirectory() as temp:
             elsewhere, here, shared = Path(temp, "a"), Path(temp, "b"), Path(temp, "shared")

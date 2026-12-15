@@ -10,9 +10,12 @@
     python3 tools/parity.py --changed-files F       # the same, for paths listed in F (a copy without Git history)
     python3 tools/parity.py --list          # what would run, without running it
     python3 tools/parity.py --status        # last result of every harness
+    python3 tools/parity.py --deep          # the deep tier only: slow, exhaustive harnesses
 
 Harnesses in parity_hosts.json's "named_only" run only when named or with --all
-(the nightly audit): no automatic selection picks them.
+(the nightly audit): no automatic selection picks them. A harness declaring
+PARITY_TIER = "deep" is the same, except that --deep runs every deep harness:
+the per-pull-request gate stays fast, and the deep tier runs nightly or on demand.
 
 Each harness runs unmodified, in parallel, under a tracer that records what it
 read: its Python modules, Java oracle sources, other repository files, and the
@@ -110,25 +113,27 @@ FAILURE_TAILS, FAILURE_TAIL_LINES = 10, 30  # the summary prints the end of the 
 
 
 def harness_settings(path):
-    """PARITY_SHARDS, PARITY_RUST_SCOPE and PARITY_MANUAL, read from a harness's source without running it."""
+    """PARITY_SHARDS, PARITY_RUST_SCOPE, PARITY_MANUAL and PARITY_TIER, read from a harness's source without running it."""
     import ast
     text = Path(path).read_text(encoding="utf-8")
     settings = {}
     if "PARITY_" in text:
         for node in ast.parse(text).body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name) \
-                    and node.targets[0].id in ("PARITY_SHARDS", "PARITY_RUST_SCOPE", "PARITY_MANUAL"):
+                    and node.targets[0].id in ("PARITY_SHARDS", "PARITY_RUST_SCOPE", "PARITY_MANUAL", "PARITY_TIER"):
                 settings[node.targets[0].id] = ast.literal_eval(node.value)
     return settings
 
 
 SHARDS = {}  # "datafix#2" -> "2/8": the share of a sharded harness each entry runs (PARITY_SHARD)
 MANUAL = {}  # "guest_close_event" -> how to run it: a proof script that needs arguments, which no run starts
+TIERS = {}  # "deep_tick" -> "deep": a harness too slow for the per-pull-request gate (PARITY_TIER)
 
 
 def harnesses():
     """Harness names and scripts. A harness declaring PARITY_SHARDS = N runs as N entries, NAME#1 to NAME#N.
-    A script declaring PARITY_MANUAL = "<how to run it>" is a proof run by hand with arguments: left out (MANUAL)."""
+    A script declaring PARITY_MANUAL = "<how to run it>" is a proof run by hand with arguments: left out (MANUAL).
+    A harness declaring PARITY_TIER = "deep" is recorded in TIERS: it runs only when named, with --deep or with --all."""
     found = {}
     for path in sorted((ROOT / "tools").glob("test_*_parity.py")):
         name = path.name[len("test_"):-len("_parity.py")]
@@ -136,6 +141,8 @@ def harnesses():
         if settings.get("PARITY_MANUAL"):
             MANUAL[name] = settings["PARITY_MANUAL"]
             continue
+        if settings.get("PARITY_TIER"):
+            TIERS[name] = settings["PARITY_TIER"]
         count = settings.get("PARITY_SHARDS", 1)
         if count > 1:
             for index in range(1, count + 1):
@@ -2328,6 +2335,20 @@ def named_only(config):
     return dict(config.get("named_only", {}))
 
 
+def keep_deep(chosen, explicit, deep):
+    """Split a selection into what runs now and the deep-tier harnesses left out, as (kept, left).
+
+    A harness declaring PARITY_TIER = "deep" is too slow for the per-pull-request gate, so the default,
+    --changed, --failed and --flake-check selections leave it out: it runs when named (explicit), with
+    --deep (every deep harness) or with --all (the nightly audit)."""
+    if explicit or deep:
+        return chosen, []
+    kept, left = [], []
+    for name in chosen:
+        (left if TIERS.get(base_name(name)) == "deep" else kept).append(name)
+    return kept, left
+
+
 def report_retries(results, flaky):
     """Say loudly which failed harnesses ran a diagnostic rerun (a known flaky one, or one that failed with reused
     oracle results), here and in the CI job's summary: the failure still stands."""
@@ -2430,6 +2451,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("names", nargs="*", help="harness names, e.g. food or block_update")
     parser.add_argument("--all", action="store_true", help="run every harness from scratch, ignoring earlier passes")
+    parser.add_argument("--deep", action="store_true", help="run every deep-tier harness (PARITY_TIER = \"deep\" in the script), "
+                        "the slow exhaustive tests the per-pull-request gate leaves out")
     parser.add_argument("--exclude", action="append", default=[], help="exclude a harness and its shards")
     parser.add_argument("--fresh", action="store_true", help="run the vanilla oracles even if their inputs are unchanged")
     parser.add_argument("--failed", action="store_true", help="rerun the harnesses that failed last time")
@@ -2479,6 +2502,12 @@ def main():
         return 0
     if args.names:
         chosen = args.names
+    elif args.deep:
+        chosen = [name for name in found if TIERS.get(base_name(name)) == "deep"]
+        if not chosen:
+            print("No deep-tier harnesses.", flush=True)
+            finished_run([])
+            return 0
     elif args.all:
         chosen = list(found)
     elif args.failed:
@@ -2509,6 +2538,9 @@ def main():
     else:
         chosen = [name for name in found if stale(name, state, hasher, environment)]
     chosen = [name for name in chosen if base_name(name) not in args.exclude]
+    chosen, deep_left = keep_deep(chosen, explicit=bool(args.names or args.all), deep=args.deep)
+    for name in deep_left:
+        print(f"not selected (deep tier: runs with --deep, when named, and nightly): {name}", flush=True)
     skips = platform_skips(host_config())
     for name in [name for name in chosen if base_name(name) in skips and not args.names]:
         print(f"skipped on {HOST} ({sys.platform}): {name}: {skips[base_name(name)]}", flush=True)
@@ -2520,7 +2552,8 @@ def main():
     rounds = {name: args.repeat for name in chosen} if args.repeat > 1 else {}
     if args.flake_check:
         changed = {name for name in changed_harnesses(found, records, args.flake_check)
-                   if base_name(name) not in manual and base_name(name) not in args.exclude}
+                   if base_name(name) not in manual and base_name(name) not in args.exclude
+                   and TIERS.get(base_name(name)) != "deep"}
         for name in sorted(changed):
             # A pass counts for a changed harness only if it held over enough runs.
             if name not in chosen and records.get(name, {}).get("rounds", 1) < args.flake_rounds:
