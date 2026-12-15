@@ -242,6 +242,9 @@ impl Game<'_> {
                         Some(positions) => {
                             let Some(&i) = positions.get(&snapshot[slot].id) else {
                                 keep[slot] = false;
+                                // The body left the world at a boundary, so its
+                                // kill credit leaves with it instead of leaking.
+                                player_credit.remove(&snapshot[slot].id);
                                 village.mark(slot, &snapshot[slot], &snapshot[slot]);
                                 snapshot[slot].alive = false;
                                 // The row's mob left the list at a boundary: the
@@ -290,6 +293,10 @@ impl Game<'_> {
                     }
                     if m.removed && !resuming {
                         keep[slot] = false;
+                        // Removed before its tick (frog `RemoveKilled`, bucket
+                        // capture, conversion): any kill already consumed its
+                        // credit in `mob_died`, and no later path would clear it.
+                        player_credit.remove(&m.id);
                         village.mark(slot, &snapshot[slot], &snapshot[slot]);
                         snapshot[slot].alive = false;
                         // `removed` is the view's authoritative gone: a dead body
@@ -839,11 +846,15 @@ impl Game<'_> {
                         m.id,
                     );
                     // Killed during its own tick (drowning, burning, falling...).
-                    if !m.alive() && !m.removed && died.insert(m.id) {
+                    let died_now = !m.alive() && !m.removed && died.insert(m.id);
+                    if died_now {
                         dead.push(m.clone());
                     }
                     if !kept {
                         died.remove(&m.id);
+                        if !died_now {
+                            player_credit.remove(&m.id);
+                        }
                     }
                     keep[slot] = kept;
                     // `Entity.tick` overridden: the template's tick ran, the mod's

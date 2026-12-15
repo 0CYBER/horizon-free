@@ -1,0 +1,1 @@
+horizon-client game::creatures::tests::dead_mob_keeps_player_kill_credit_until_memory_expires_or_body_leaves lib daily resources

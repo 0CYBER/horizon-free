@@ -7314,6 +7314,7 @@ impl Game<'_> {
     pub(super) fn clear_entities(&mut self) {
         self.clear_pending_mob_actions();
         self.mobs.clear();
+        self.last_hurt_by_player.clear();
         self.dropped.clear();
         self.orbs.clear();
         self.creatures.projectiles.clear();

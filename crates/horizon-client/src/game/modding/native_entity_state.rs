@@ -522,6 +522,7 @@ impl Game<'_> {
                 mob.extra.flag = true;
                 horizon_client::mobs::hostile::creeper_tick(mob, &mut events);
                 self.mobs.retain(|m| m.id != id);
+                self.last_hurt_by_player.remove(&id);
                 self.handle_mob_events(events).is_ok()
             }
             _ => false,

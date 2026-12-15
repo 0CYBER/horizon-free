@@ -1736,12 +1736,14 @@ impl Game<'_> {
         self.persist.raw.remove(&id);
         self.persist.no_physics.remove(&id);
         self.persist.unsaved.remove(&id);
+        self.last_hurt_by_player.remove(&id);
     }
     /// Detach a travelling entity without discarding its in-memory attachments.
     pub(super) fn detach_entity(&mut self, id: u32) {
         self.persist.score_destroyed.remove(&id);
         self.persist.uuids.remove(&id);
         self.persist.raw.remove(&id);
+        self.last_hurt_by_player.remove(&id);
     }
     /// The compound a crystal or the dragon was loaded with, found again by type
     /// and position.
