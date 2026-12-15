@@ -1699,6 +1699,7 @@
   "{day}, {time} UTC": "{day}, {time} UTC",
   "{error}\nThe native mod {id} in this build can't be read. Turn it off or remove it on the Mods page and build again, or pick another version for this instance.": "{error}\nThe native mod {id} in this build can't be read. Turn it off or remove it on the Mods page and build again, or pick another version for this instance.",
   "{error}\n{stay}: nothing changed. Or run again with --back-up-worlds to back them up into {backups} and build without the mods named.": "{error}\n{stay}: nothing changed. Or run again with --back-up-worlds to back them up into {backups} and build without the mods named.",
+  "{error} (the previous game files are in {path})": "{error} (the previous game files are in {path})",
   "{error} Run `cargo horizon-mod update --horizon {commit}` in each mod's folder to pin it to this game, then build again.": "{error} Run `cargo horizon-mod update --horizon {commit}` in each mod's folder to pin it to this game, then build again.",
   "{error}. Make sure your account can write to {data}, then try again.": "{error}. Make sure your account can write to {data}, then try again.",
   "{error}. Make sure your account can write to {game} and {data}, then try again.": "{error}. Make sure your account can write to {game} and {data}, then try again.",

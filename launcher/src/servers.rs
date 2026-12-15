@@ -593,10 +593,23 @@ pub fn set_up_in(root: &Path, version: &Path, tag: &str, game_version: &str) -> 
     copy_dir(&from, &fresh).map_err(|e| format!("copying the game files: {e}"))?;
     let old = staging(&to, "old");
     let _ = fs::remove_dir_all(&old);
-    if to.exists() {
+    let had_old = to.exists();
+    if had_old {
         fs::rename(&to, &old).map_err(|e| e.to_string())?;
     }
-    fs::rename(&fresh, &to).map_err(|e| e.to_string())?;
+    if let Err(e) = fs::rename(&fresh, &to) {
+        // Put the previous files back rather than stranding the server without any.
+        if had_old && fs::rename(&old, &to).is_err() {
+            return Err(crate::i18n::trf(
+                "{error} (the previous game files are in {path})",
+                &[
+                    ("error", &e.to_string()),
+                    ("path", &old.display().to_string()),
+                ],
+            ));
+        }
+        return Err(e.to_string());
+    }
     let _ = fs::remove_dir_all(&old);
     Ok(())
 }

@@ -1252,6 +1252,7 @@
   "{count} worlds to pick from": "{count} 个世界可选",
   "{days} days ago": "{days} 天前",
   "{day}, {time} UTC": "{day} {time} UTC",
+  "{error} (the previous game files are in {path})": "{error}（之前的游戏文件位于 {path}）",
   "{error} Run `cargo horizon-mod update --horizon {commit}` in each mod's folder to pin it to this game, then build again.": "{error} 请在每个模组的文件夹中运行 `cargo horizon-mod update --horizon {commit}`，将它固定到此游戏，然后重新构建。",
   "{file} holds no {program}.": "{file} 中没有 {program}。",
   "{file} is not a Horizon game for this computer.": "{file} 不是适用于这台电脑的 Horizon 游戏。",
