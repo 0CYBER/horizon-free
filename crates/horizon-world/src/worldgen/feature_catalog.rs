@@ -11,16 +11,54 @@ use super::{
 };
 use serde_json::value::RawValue;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 
 pub struct FeatureCatalog {
     features: BTreeMap<String, Box<RawValue>>,
     placed: BTreeMap<String, Box<RawValue>>,
     tags: BTreeMap<String, Vec<String>>,
     empty_tags: BTreeSet<String>,
+    /// Expanded JSON per named reference, with the expansion work it stands
+    /// for (node visits and height below the reference). Expansion depends
+    /// only on this immutable catalog, never on block bindings, so a hit
+    /// replays the same text and charges the same budget a fresh expansion
+    /// would. Errors are not cached.
+    expanded: Mutex<ExpandedCache>,
+}
+/// Bounds on the expansion cache: total retained expanded text, entry count,
+/// and the largest single expansion worth retaining. Vanilla's named working
+/// set is a few MiB; past the caps the cache clears wholesale (misses simply
+/// re-expand, so semantics are unaffected) instead of retaining a data
+/// pack's expanded trees for the catalog's lifetime.
+const MAX_EXPANDED_BYTES: usize = 32 * 1024 * 1024;
+const MAX_EXPANDED_ENTRIES: usize = 16384;
+const MAX_EXPANDED_ENTRY_BYTES: usize = 1024 * 1024;
+struct ExpandedCache {
+    entries: BTreeMap<(bool, String), (String, usize, usize)>,
+    bytes: usize,
+}
+impl ExpandedCache {
+    fn insert(&mut self, key: (bool, String), entry: (String, usize, usize)) {
+        if entry.0.len() > MAX_EXPANDED_ENTRY_BYTES {
+            return;
+        }
+        if let Some(old) = self.entries.remove(&key) {
+            self.bytes -= old.0.len();
+        }
+        if self.bytes + entry.0.len() > MAX_EXPANDED_BYTES
+            || self.entries.len() >= MAX_EXPANDED_ENTRIES
+        {
+            self.entries.clear();
+            self.bytes = 0;
+        }
+        self.bytes += entry.0.len();
+        self.entries.insert(key, entry);
+    }
 }
 struct Expansion {
     remaining: usize,
     active: Vec<(bool, String)>,
+    deepest: usize,
 }
 impl Expansion {
     fn visit(&mut self, depth: usize) -> Result<(), DecodeError> {
@@ -28,6 +66,17 @@ impl Expansion {
             return Err(DecodeError::Field("feature resource expansion limit"));
         }
         self.remaining -= 1;
+        if depth > self.deepest {
+            self.deepest = depth;
+        }
+        Ok(())
+    }
+    fn charge(&mut self, depth: usize, visits: usize, height: usize) -> Result<(), DecodeError> {
+        if depth + height > 128 || self.remaining < visits {
+            return Err(DecodeError::Field("feature resource expansion limit"));
+        }
+        self.remaining -= visits;
+        self.deepest = self.deepest.max(depth + height);
         Ok(())
     }
 }
@@ -80,6 +129,10 @@ impl FeatureCatalog {
                 .filter_map(|(name, values)| values.is_empty().then_some(name.clone()))
                 .collect(),
             tags: built.tags,
+            expanded: Mutex::new(ExpandedCache {
+                entries: BTreeMap::new(),
+                bytes: 0,
+            }),
         })
     }
     pub(super) fn feature_names(&self) -> impl Iterator<Item = &str> {
@@ -118,6 +171,7 @@ impl FeatureCatalog {
             &mut Expansion {
                 remaining: 65536,
                 active: vec![],
+                deepest: 0,
             },
         )?;
         FeatureDefinition::from_catalog_json(&expanded, &self.empty_tags, blocks)
@@ -144,6 +198,7 @@ impl FeatureCatalog {
             &mut Expansion {
                 remaining: 65536,
                 active: vec![],
+                deepest: 0,
             },
         )?;
         PlacedFeatureDefinition::from_catalog_json(&expanded, &self.empty_tags, blocks)
@@ -162,16 +217,39 @@ impl FeatureCatalog {
                 "cyclic feature reference {name}"
             )));
         }
+        let cached = {
+            let cache = self
+                .expanded
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            cache.entries.get(&key).cloned()
+        };
+        if let Some((json, visits, height)) = cached {
+            work.charge(depth + 1, visits, height)?;
+            return Ok(json);
+        }
         let value = if placed { &self.placed } else { &self.features }
             .get(&name)
             .ok_or_else(|| DecodeError::Registry(format!("unknown feature reference {name}")))?;
-        work.active.push(key);
+        work.active.push(key.clone());
+        let before = work.remaining;
+        let outer_deepest = work.deepest;
+        work.deepest = depth + 1;
         let result = if placed {
             self.expand_placed(value, depth + 1, work)
         } else {
             self.expand_feature(value, depth + 1, work)
         };
+        let height = work.deepest.saturating_sub(depth + 1);
+        work.deepest = outer_deepest.max(work.deepest);
         work.active.pop();
+        if let Ok(json) = &result {
+            let entry = (json.clone(), before - work.remaining, height);
+            self.expanded
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .insert(key, entry);
+        }
         result
     }
     fn expand_placed(
@@ -241,22 +319,26 @@ impl FeatureCatalog {
         let kind = identifier(&serde_json::from_str::<String>(
             required(&object, "type")?.get(),
         )?)?;
+        let mut changed = false;
         match kind.as_str() {
             "minecraft:single_block_pillar" => {
                 if let Some(value) = super::optional(&object, "cap_feature") {
                     let expanded = self.expand_placed(value, depth + 1, work)?;
                     object.insert("cap_feature".into(), raw(expanded)?);
+                    changed = true;
                 }
             }
             "minecraft:vegetation_patch" | "minecraft:waterlogged_vegetation_patch" => {
                 let expanded =
                     self.expand_placed(required(&object, "vegetation_feature")?, depth + 1, work)?;
                 object.insert("vegetation_feature".into(), raw(expanded)?);
+                changed = true;
             }
             "minecraft:coral_tree" | "minecraft:coral_claw" | "minecraft:root_system" => {
                 let expanded =
                     self.expand_placed(required(&object, "feature")?, depth + 1, work)?;
                 object.insert("feature".into(), raw(expanded)?);
+                changed = true;
             }
             "minecraft:tree" => {
                 // PaleMossDecorator places the registry's pale_moss_patch by key.
@@ -278,16 +360,19 @@ impl FeatureCatalog {
                 if pale_moss && self.features.contains_key(PATCH) {
                     let expanded = self.named(PATCH, false, depth, work)?;
                     object.insert(super::tree::GROUND_FEATURE_KEY.into(), raw(expanded)?);
+                    changed = true;
                 }
             }
             "minecraft:sequence" | "minecraft:overlay" | "minecraft:simple_random_selector" => {
                 let expanded = self.expand_set(required(&object, "features")?, depth + 1, work)?;
                 object.insert("features".into(), raw(expanded)?);
+                changed = true;
             }
             "minecraft:random_boolean_selector" => {
                 for name in ["feature_true", "feature_false"] {
                     let expanded = self.expand_placed(required(&object, name)?, depth + 1, work)?;
                     object.insert(name.into(), raw(expanded)?);
+                    changed = true;
                 }
             }
             "minecraft:random_selector" | "minecraft:weighted_random_selector" => {
@@ -305,6 +390,7 @@ impl FeatureCatalog {
                     expanded.push(entry);
                 }
                 object.insert("features".into(), raw(serde_json::to_string(&expanded)?)?);
+                changed = true;
                 if kind == "minecraft:random_selector" {
                     let child =
                         self.expand_placed(required(&object, "default")?, depth + 1, work)?;
@@ -313,6 +399,12 @@ impl FeatureCatalog {
             }
             _ => {}
         }
-        Ok(serde_json::to_string(&object)?)
+        // Nothing nested was expanded into this object, so its source text
+        // decodes identically; skip the parse-and-reserialize round trip.
+        if changed {
+            Ok(serde_json::to_string(&object)?)
+        } else {
+            Ok(value.get().to_owned())
+        }
     }
 }
