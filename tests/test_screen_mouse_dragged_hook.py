@@ -52,7 +52,7 @@ enum WindowEvent { Focused(bool) }
 struct Pad { menu: PadMenu }
 struct PadMenu { held: [bool; 2] }
 struct Game { drag_button: Option<MouseButton>, physical_buttons: HashSet<MouseButton>, physical_keys: HashSet<i32>,
-    pad: Pad,
+    raw_physical_buttons: HashSet<MouseButton>, pad: Pad,
     cursor: (f32, f32), modifiers: ModifiersState, synthetic: bool, open: bool, cancel: bool, handled: usize, posts: usize,
     calls: RefCell<Vec<(i32, [f32; 2], (f32, f32))>> }
 impl Game {
@@ -82,6 +82,7 @@ fn lifecycle_and_cancellation() {
     use MouseButton::{Left, Right};
     for cancel in [false, true] {
         let mut game = Game { drag_button: None, physical_buttons: HashSet::from([Left, Right]),
+            raw_physical_buttons: HashSet::from([Left]),
             pad: Pad { menu: PadMenu { held: [false, false] } },
             physical_keys: HashSet::from([10]), cursor: (10.0, 10.0), modifiers: ModifiersState(5), synthetic: false,
             open: true, cancel, handled: 0, posts: 0, calls: RefCell::new(vec![]) };
@@ -114,6 +115,7 @@ fn lifecycle_and_cancellation() {
         assert_eq!(game.modifiers.0, 0);
         assert_eq!(game.drag_button, None);
         assert!(game.physical_buttons.is_empty() && game.physical_keys.is_empty());
+        assert!(game.raw_physical_buttons.is_empty());
         game.pointer(Point { x: 62.0, y: 42.0 }).unwrap();
         assert!(game.calls.borrow().is_empty());
     }

@@ -305,6 +305,16 @@ impl Game<'_> {
             }
         }
         follow_keymap(&mut event);
+        // The button as reported, before Ctrl-click emulation swaps it: the
+        // physical-input queries read this, and it is kept current even for
+        // events the loading-overlay preview then takes.
+        if let WindowEvent::MouseInput { state, button, .. } = &event {
+            if *state == ElementState::Pressed {
+                self.raw_physical_buttons.insert(*button);
+            } else {
+                self.raw_physical_buttons.remove(button);
+            }
+        }
         // MacosUtil.setCtrlClickEmulatesRightClick: Control + left click is a right click.
         if let WindowEvent::MouseInput { state, button, .. } = &mut event
             && *button == MouseButton::Left

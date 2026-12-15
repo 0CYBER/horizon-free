@@ -68,6 +68,17 @@ pub trait ClientInputClientHost {
     #[access(ClientSetup)]
     fn mapping(&self, name: &str) -> Result<Option<KeyMapping>, TextFormError>;
     /// Side: client.
+    /// Whether the key or mouse button a vanilla mapping (`key.forward`, `key.jump`,
+    /// `key.attack`…) is currently bound to is physically held down. Follows the
+    /// player's current binding and ignores the toggle option, conflict context,
+    /// modifiers, and any [`ClientHost::set_mapping_down`] write. `Ok(None)` for a
+    /// mapping [`ClientHost::mapping`] does not answer for (a mod's own mappings are
+    /// read with [`ClientHost::is_down`]); `Ok(Some(false))` when bound to no key.
+    /// Returns [`LevelReadError::Unavailable`] when called in a phase where client
+    /// input is unavailable.
+    #[access(ClientSetup)]
+    fn mapping_physical_down(&self, name: &str) -> Result<Option<bool>, LevelReadError>;
+    /// Side: client.
     /// Every registered key mapping across Minecraft vanilla controls, Horizon built-ins,
     /// and loaded mods, with translated labels, current/default keys, modifiers, and conflict scenes.
     #[access(ClientSetup)]

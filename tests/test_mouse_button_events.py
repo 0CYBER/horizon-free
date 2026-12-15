@@ -16,7 +16,8 @@ class MouseButtonEventsTests(unittest.TestCase):
         source = "".join((ROOT / "crates/horizon-client/src" / path).read_text(encoding="utf-8")
                           for path in ("game/runtime/window_handler.rs", "game.rs"))
         outer = method(source.replace("pub(super) fn", "fn"), "handle_window_event_as")
-        dispatch = outer[outer.index("        if let WindowEvent::MouseInput { state, button, .. } = &event {"):]
+        # Exercise dispatch after Ctrl-click emulation, not the earlier raw input capture.
+        dispatch = outer[outer.rindex("        if let WindowEvent::MouseInput { state, button, .. } = &event {"):]
         fixture = r"""
 use std::collections::HashSet;
 #[derive(Clone, Copy, PartialEq)] enum ElementState { Pressed, Released }

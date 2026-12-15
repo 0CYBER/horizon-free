@@ -60,6 +60,13 @@ mapping a mod holds, as `KeyMapping.releaseAll` does; hold it again once the scr
 its cancel and swing work the same. `key_mapping_pre` is not asked: it is about physical key and mouse
 button events. `ClientHost::mapping(name)` reads a held mapping as down, whoever holds it.
 
+To check whether the player is physically holding the key or mouse button behind a vanilla mapping—for
+example, to restore held keys when handing control back after `set_mapping_down(k, false)`—use
+`ClientHost::mapping_physical_down(name)`. It follows the player's current binding and ignores toggles,
+conflict context, modifiers, and `set_mapping_down` writes, returning `Ok(None)` for mappings `mapping`
+does not answer for and `Ok(Some(false))` when unbound. `ClientHost::is_key_down(key)` accepts both
+physical key names (`key.keyboard.left.shift`) and mouse button names (`key.mouse.left`, `key.mouse.4`).
+
 The game has no bare swing to add: in 26.3 a swing sends nothing of its own, and the attack mapping
 produces the swing and its packet.
 

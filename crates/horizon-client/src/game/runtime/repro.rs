@@ -1322,6 +1322,7 @@ impl Game<'_> {
         self.keys.clear();
         self.physical_keys.clear();
         self.physical_buttons.clear();
+        self.raw_physical_buttons.clear();
         self.left = false;
         self.right = false;
         self.modifiers = winit::keyboard::ModifiersState::empty();

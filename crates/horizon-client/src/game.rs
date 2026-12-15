@@ -1147,6 +1147,11 @@ struct Game<'a> {
     /// Keys whose first press a mod cancelled (`key_mapping_pre`): their repeats are never held.
     rejected_keys: HashSet<KeyCode>,
     physical_buttons: HashSet<MouseButton>,
+    /// Buttons as the window reported them, before Ctrl-click right-click
+    /// emulation swaps Left for Right: what the physical-input queries read,
+    /// so a held Ctrl+Left reports Left (a cancelled press keeps its entry
+    /// until its release, unlike `physical_buttons`).
+    raw_physical_buttons: HashSet<MouseButton>,
     agent_mouse_holds: [bool; 2],
     drag_button: Option<MouseButton>,
     /// Control + left click as a right click (macOS).
@@ -9964,6 +9969,7 @@ impl Game<'_> {
             self.modifiers = winit::keyboard::ModifiersState::empty();
             self.physical_keys.clear();
             self.physical_buttons.clear();
+            self.raw_physical_buttons.clear();
             self.drag_button = None;
         }
         if let WindowEvent::ModifiersChanged(m) = &event {
@@ -11854,6 +11860,7 @@ impl<'a> Game<'a> {
             physical_keys: HashSet::new(),
             rejected_keys: HashSet::new(),
             physical_buttons: HashSet::new(),
+            raw_physical_buttons: HashSet::new(),
             agent_mouse_holds: [false; 2],
             drag_button: None,
             right_click_emulation: Default::default(),

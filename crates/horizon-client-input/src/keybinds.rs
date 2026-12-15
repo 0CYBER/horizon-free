@@ -314,7 +314,14 @@ pub fn mouse_button(name: &str) -> Option<MouseButton> {
         "key.mouse.middle" => MouseButton::Middle,
         "key.mouse.4" => MouseButton::Back,
         "key.mouse.5" => MouseButton::Forward,
-        _ => return None,
+        other => {
+            let n: u16 = other.strip_prefix("key.mouse.")?.parse().ok()?;
+            if n >= 6 {
+                MouseButton::Other(n - 1)
+            } else {
+                return None;
+            }
+        }
     })
 }
 pub use horizon_client_core::key_display::{

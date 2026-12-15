@@ -1,0 +1,2 @@
+ids = ["method:prelude::ClientInputClientHost::mapping_physical_down"]
+why = "Read whether the physical key or mouse button bound to a vanilla mapping is currently held, ignoring toggles, modifiers, conflict context, and logical set_mapping_down writes."

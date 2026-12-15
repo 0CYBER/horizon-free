@@ -45,6 +45,19 @@ impl Game<'_> {
             label: keybinds::display_name(self.settings.keys.get(name)).try_into_api()?,
         }))
     }
+    /// Whether the key or mouse button the vanilla mapping (`key.forward`, `key.jump`,
+    /// `key.attack`…) is bound to is physically held down. Follows `settings.keys` and
+    /// ignores toggles, conflict context, modifiers, and `set_mapping_down` writes.
+    /// `Ok(None)` for a mapping `mapping` does not answer for; `Ok(Some(false))` when unbound.
+    pub(in crate::game) fn mapping_physical_down(
+        &self,
+        name: &str,
+    ) -> Result<Option<bool>, mod_api::LevelReadError> {
+        if !MAPPINGS.iter().any(|m| m.0 == name) {
+            return Ok(None);
+        }
+        Ok(Some(self.is_key_down(self.settings.keys.get(name))))
+    }
     /// Every registered key mapping across Minecraft vanilla controls, Horizon built-ins,
     /// and loaded mods, with translated labels, current/default keys, modifiers, and conflict scenes.
     pub(in crate::game) fn all_keybinds(&self) -> Vec<mod_api::RegisteredKeyBind> {
