@@ -703,17 +703,13 @@ fn controller<'a>(m: &Mob, w: &'a MobWorld) -> Option<&'a Seen> {
         })
 }
 /// Vehicle goal flags are independent of whether the rider has a combat target.
-/// Ravager.updateControlFlags permits raiders, unlike Mob.updateControlFlags.
+/// Ravager.updateControlFlags permits riders in `minecraft:raiders`, unlike Mob.updateControlFlags.
 pub fn drive(m: &mut Mob, w: &MobWorld) {
     let rider = controller(m, w);
-    let disabled = rider
-        .is_some_and(|r| m.species() != Species::Ravager || !super::raider::is_raider(r.species));
-    let flags = CONTROLLED
-        | if m.species() == Species::Ravager {
-            TARGET
-        } else {
-            0
-        };
+    let ravager = m.species() == Species::Ravager;
+    let disabled =
+        rider.is_some_and(|r| !ravager || !w.entity_type_is("minecraft:raiders", &r.kind.id));
+    let flags = CONTROLLED | if ravager { TARGET } else { 0 };
     if disabled {
         m.ai.goals.disabled |= flags;
     } else {

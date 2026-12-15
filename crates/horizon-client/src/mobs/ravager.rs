@@ -350,6 +350,9 @@ pub fn anim(m: &Mob, s: &State, p: &mut Poses) {
 #[path = "ravager_crush_tests.rs"]
 mod ravager_crush_tests;
 #[cfg(test)]
+#[path = "ravager_steering_tests.rs"]
+mod ravager_steering_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use horizon_core::geometry::Vec3;
