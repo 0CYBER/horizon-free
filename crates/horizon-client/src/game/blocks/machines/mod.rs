@@ -875,6 +875,9 @@ impl Game<'_> {
         }
     }
     pub(super) fn block_can_place(&self, pos: [i32; 3], slot: usize, stack: &ItemStack) -> bool {
+        if slot == 0 && self.pot_data(pos).is_some() {
+            return true;
+        }
         let containers = self.containers();
         let Some(view) = containers.view((pos[0], pos[1], pos[2]), false) else {
             return false;

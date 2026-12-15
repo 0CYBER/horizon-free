@@ -1,0 +1,1 @@
+horizon-client game::commands::terrain_cmds::loot_slot_tests::decorated_pot_is_a_one_slot_container_for_commands lib daily resources
