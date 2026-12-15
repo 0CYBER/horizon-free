@@ -311,13 +311,6 @@ fn first_available<B: TerrainBlockStates>(
         .map_err(TerrainError::from)
         .map_err(SurfaceError::from)
 }
-fn tick(remaining: &mut usize) -> Result<(), SurfaceError> {
-    if *remaining == 0 {
-        return Err(SurfaceError::IterationLimit);
-    }
-    *remaining -= 1;
-    Ok(())
-}
 
 /// Apply a compiled top-material rule at one position with a worker the caller
 /// built once. Carvers restore many cells per pass, so the rule is compiled and
@@ -580,7 +573,9 @@ where
                 let mut water = i32::MIN;
                 let mut bottom = i32::MAX;
                 let mut y = top;
-                let mut budget = 1 << 20;
+                // The walk and its downward scans below only ever step y
+                // toward `min` or a bound within the column, so they end
+                // within a few chunk heights of iterations: no budget tick.
                 // The walk descends, so the band only steps down.
                 let mut band = variants.band(top);
                 let mut band_low = variants.band_bounds(band)[0];
@@ -589,7 +584,6 @@ where
                 let mut column =
                     Column::new(chunk, x, z, write_min_y, write_max_y, top, &mut cache);
                 while y >= min {
-                    tick(&mut budget)?;
                     match column.kind(y) {
                         BlockKind::Air => {
                             above = 0;
@@ -603,14 +597,29 @@ where
                         BlockKind::Solid => {
                             if bottom >= y {
                                 bottom = -32512; // DimensionType.MIN_Y << 4 for 26.3.
+                                // The look-behind over the cached kinds finds
+                                // the first non-solid below y in one slice
+                                // scan; at and below the cache bottom the
+                                // chunk fallback reads as `kind` did.
                                 let mut below = y.wrapping_sub(1);
-                                while below >= min - 1 {
-                                    tick(&mut budget)?;
-                                    if column.kind(below) != BlockKind::Solid {
-                                        bottom = below.wrapping_add(1);
-                                        break;
+                                let start = column.cache_index(below);
+                                if let Some(start) = start
+                                    && let Some(idx) = column.cache.kinds[..=start]
+                                        .iter()
+                                        .rposition(|kind| *kind != BlockKind::Solid)
+                                {
+                                    bottom = column.low.wrapping_add(idx as i32).wrapping_add(1);
+                                } else {
+                                    if start.is_some() {
+                                        below = column.low.wrapping_sub(1);
                                     }
-                                    below = below.wrapping_sub(1);
+                                    while below >= min - 1 {
+                                        if column.kind(below) != BlockKind::Solid {
+                                            bottom = below.wrapping_add(1);
+                                            break;
+                                        }
+                                        below = below.wrapping_sub(1);
+                                    }
                                 }
                             }
                             above = above.wrapping_add(1);
@@ -668,7 +677,6 @@ where
                                                 let lowest_idx = (lowest - column.low) as usize;
                                                 while idx > lowest_idx {
                                                     let next_idx = idx - 1;
-                                                    tick(&mut budget)?;
                                                     if column.cache.kinds[next_idx]
                                                         != BlockKind::Solid
                                                     {
@@ -683,7 +691,6 @@ where
                                                     if next < lowest {
                                                         break;
                                                     }
-                                                    tick(&mut budget)?;
                                                     if column.kind(next) != BlockKind::Solid
                                                         || !worker.veins_miss(
                                                             fill,
