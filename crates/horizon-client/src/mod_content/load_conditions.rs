@@ -188,7 +188,7 @@ pub fn build_with_conditions(
     // The overlay links to the base: a relative base would leave them dangling.
     let base = &std::path::absolute(base)?;
     let loaded = load_layers(jar_store, mods)?;
-    let plan = Plan::new(base, mods)?;
+    let plan = Plan::of_mods(base, mods)?;
     // Publish the completed tables as one generation. Passive asset layers
     // retain their original sources instead of being written into this tree.
     let tables_root = out.with_file_name(format!(

@@ -917,6 +917,26 @@ impl std::fmt::Display for UnknownBaseBlock {
 }
 impl std::error::Error for UnknownBaseBlock {}
 
+/// One content mod's declarations refused the content root (an unknown
+/// template or sound block, ...): the root can load without that mod.
+#[derive(Debug)]
+pub struct ContentModRefused {
+    /// The mod whose declarations were refused.
+    pub id: String,
+    /// Why, as the declaration's check said it.
+    pub error: Box<dyn std::error::Error>,
+}
+impl std::fmt::Display for ContentModRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.error.fmt(f)
+    }
+}
+impl std::error::Error for ContentModRefused {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.error)
+    }
+}
+
 /// A native block entity declaration uses vanilla's reserved namespace.
 #[derive(Debug)]
 pub struct ReservedBlockEntityNamespace {
@@ -1308,7 +1328,27 @@ mod light_rows;
 use entity_sounds::mod_entity_row;
 
 impl<'a> Plan<'a> {
+    #[cfg(test)]
     fn new(base: &Path, mods: &'a [ContentMod]) -> Result<Self> {
+        Self::new_owned(base, mods, &mut None)
+    }
+
+    /// [`Plan::new`], with an error in one mod's declarations wrapped in a
+    /// [`ContentModRefused`] naming that mod.
+    fn of_mods(base: &Path, mods: &'a [ContentMod]) -> Result<Self> {
+        let mut owner = None;
+        Self::new_owned(base, mods, &mut owner).map_err(|error| match owner {
+            Some(id) => ContentModRefused {
+                id: id.to_owned(),
+                error,
+            }
+            .into(),
+            None => error,
+        })
+    }
+
+    /// `owner` is the mod whose declarations are being read when an error returns.
+    fn new_owned(base: &Path, mods: &'a [ContentMod], owner: &mut Option<&'a str>) -> Result<Self> {
         let vanilla_items = match base.join("items.json").exists() {
             true => match read_json(&base.join("items.json"))? {
                 J::Obj(entries) => entries.into_iter().map(|(id, _)| id).collect(),
@@ -1370,6 +1410,7 @@ impl<'a> Plan<'a> {
             };
             let mut ids: BTreeSet<&str> = entries.iter().map(|(id, _)| id.as_str()).collect();
             for (mod_id, kind) in &block_entity_types {
+                *owner = Some(mod_id);
                 if kind.id.starts_with("minecraft:") {
                     return Err(ReservedBlockEntityNamespace {
                         kind: kind.id.clone(),
@@ -1409,6 +1450,7 @@ impl<'a> Plan<'a> {
                     }
                 }
             }
+            *owner = None;
         }
         let mut blocks = Vec::new();
         let mut next = names.len() as u32;
@@ -1416,6 +1458,7 @@ impl<'a> Plan<'a> {
         sorted.sort_by(|a, b| a.id.cmp(&b.id));
         let mut wanted_sounds = Vec::new();
         for m in &sorted {
+            *owner = Some(&m.id);
             let mut declared: Vec<&Block> = m.content.blocks.iter().collect();
             declared.sort_by(|a, b| a.id.cmp(&b.id));
             for decl in declared {
@@ -1650,6 +1693,7 @@ impl<'a> Plan<'a> {
                 });
             }
         }
+        *owner = None;
         // Wall forms inherit the paired block's item, even when their template has no item.
         // `Content` already checked that the blocks belong to the same mod.
         let pairs: Vec<_> = blocks
@@ -1724,6 +1768,7 @@ impl<'a> Plan<'a> {
             }
         }
         for m in &sorted {
+            *owner = Some(&m.id);
             for i in &m.content.items {
                 if let Some(block) = &i.block
                     && !defaults.contains_key(block)
@@ -1745,6 +1790,7 @@ impl<'a> Plan<'a> {
                 });
             }
         }
+        *owner = None;
         // Block items and standalone items share the same registry. Sort
         // them together by mod ID and entry name before assigning IDs.
         items.sort_by(|a, b| a.rename.to.cmp(&b.rename.to));

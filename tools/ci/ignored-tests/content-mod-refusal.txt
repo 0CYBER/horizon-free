@@ -1,0 +1,2 @@
+# A content mod with a bad block declaration is refused at load and the rest load (#21395): needs the prepared resources (it runs in a child process of its own).
+horizon-client game::mods::tests::a_content_mod_with_a_bad_block_is_refused_and_the_rest_load lib daily resources

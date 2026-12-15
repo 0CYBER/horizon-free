@@ -1327,6 +1327,7 @@
   "horizon.mods.screen.issues": "Issues",
   "horizon.mods.screen.license": "License: %s",
   "horizon.mods.screen.license.none": "All Rights Reserved",
+  "horizon.mods.screen.not_loaded": "Not loaded: %s",
   "horizon.mods.screen.off": "Not loaded: turn it on in the launcher.",
   "horizon.mods.screen.search": "Search",
   "horizon.mods.screen.sort.a_to_z": "A-Z",

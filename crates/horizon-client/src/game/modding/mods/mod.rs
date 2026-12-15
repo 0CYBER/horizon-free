@@ -117,6 +117,9 @@ pub(super) struct ModsState {
     pub(super) data_switched: bool,
     /// Structured load refusals, rendered only at the existing Mods-page boundary.
     pub(super) refused: Arc<Mutex<Vec<MissingJar>>>,
+    /// Content-only mods whose declarations the content root refused, with why
+    /// (`admitted_overlay`): left out of every overlay this selection builds.
+    pub(super) content_refused: Arc<Mutex<Vec<(String, String)>>>,
     /// The entries of the mods' datapack registries this world session has published, at the
     /// generation of the load or reload that built them; `None` when no mod declared one.
     pub(super) datapack_registries: Option<Arc<mod_api::DatapackRegistrySet>>,
@@ -199,6 +202,22 @@ impl ModsState {
         })
         .collect();
         self.refused = Default::default();
+        self.content_refused = Default::default();
+    }
+
+    /// Leaves `refused`'s mod out of the overlays from here on, when it is a
+    /// content-only mod not refused already: a code mod's content stays with its code.
+    fn refuse_content(&self, refused: &horizon_client::mod_content::ContentModRefused) -> bool {
+        let content_only = self.selected.iter().any(|selected| {
+            let manifest = &selected.package.manifest;
+            manifest.id == refused.id && manifest.wasm.is_none() && manifest.native.is_none()
+        });
+        let mut list = self.content_refused.lock().unwrap();
+        if !content_only || list.iter().any(|(id, _)| *id == refused.id) {
+            return false;
+        }
+        list.push((refused.id.clone(), refused.to_string()));
+        true
     }
 
     fn report_refusals(&self, rows: &mut [Installed]) {
@@ -208,6 +227,11 @@ impl ModsState {
                 .iter()
                 .filter(|missing| missing.owners.contains(&row.id))
                 .map(ToString::to_string)
+                .chain(
+                    (self.content_refused.lock().unwrap().iter())
+                        .filter(|(id, _)| *id == row.id)
+                        .map(|(_, why)| lang::tr("horizon.mods.screen.not_loaded", &[why])),
+                )
                 .collect();
             if !problems.is_empty() {
                 row.problem = Some(problems.join("\n"));
@@ -825,6 +849,10 @@ pub(super) fn content_overlay(
                 .any(|missing| missing.owners.contains(&source.manifest.id))
         })
         .filter(|source| {
+            !(sources.content_refused.lock().unwrap().iter())
+                .any(|(id, _)| *id == source.manifest.id)
+        })
+        .filter(|source| {
             let code = source.manifest.native.is_some() || source.manifest.wasm.is_some();
             !code || seen.insert(source.manifest.id.as_str())
         })
@@ -994,6 +1022,28 @@ pub(super) fn content_overlay(
     })
 }
 
+/// [`content_overlay`] without the content-only mods whose declarations it refuses
+/// (an unknown template or sound block, ...): each is left out and the overlay built
+/// again, so one bad mod doesn't stop the game; its row on the Mods page says why.
+fn admitted_overlay(
+    root: &std::path::Path,
+    sources: &ModsState,
+    jar_store: &std::path::Path,
+) -> horizon_client::Result<ContentOverlay> {
+    loop {
+        let error = match content_overlay(root, sources, jar_store) {
+            Ok(overlay) => return Ok(overlay),
+            Err(error) => error,
+        };
+        match error.downcast_ref::<horizon_client::mod_content::ContentModRefused>() {
+            Some(refused) if sources.refuse_content(refused) => {
+                log::warn!("Horizon: mod {} not loaded: {refused}", refused.id);
+            }
+            _ => return Err(error),
+        }
+    }
+}
+
 pub(in crate::game) fn resolve_particle_providers(
     source: &horizon_assets::resource_source::ResourceSource,
 ) -> Result<(), String> {
@@ -1087,7 +1137,7 @@ pub(super) fn content_root(
     let jar_store = horizon_client::logging::game_home().join("jars");
     let overlay = {
         let _step = horizon_client::spans::startup::step("mods.overlay");
-        content_overlay(root, sources, &jar_store)?
+        admitted_overlay(root, sources, &jar_store)?
     };
     let world_fluids = horizon_client::mod_content::register_world_fluids(&overlay.mods)?;
     register_block_entity_types(overlay.root.prepared(), &overlay.mods)?;
@@ -3216,6 +3266,91 @@ mod tests {
                 .map(|m| m.id.as_str())
                 .collect::<Vec<_>>(),
             ["srv"]
+        );
+    }
+
+    /// A content mod whose block names an unknown sound block or template is refused with
+    /// its error on the Mods page, and the overlay loads with the other mods (#21395).
+    #[test]
+    #[ignore = "daily"]
+    fn a_content_mod_with_a_bad_block_is_refused_and_the_rest_load() {
+        const MODE: &str = "HORIZON_BAD_CONTENT_MOD_TEST";
+        if std::env::var_os(MODE).is_none() {
+            run_in_child(
+                "game::mods::tests::a_content_mod_with_a_bad_block_is_refused_and_the_rest_load",
+                MODE,
+            );
+            return;
+        }
+        let base = PathBuf::from(
+            std::env::var_os("HORIZON_TEST_RESOURCES")
+                .expect("set HORIZON_TEST_RESOURCES to prepared resources"),
+        );
+        let f = Fixture::new("bad-content-mod");
+        let package = |id: &str, block: &str| {
+            let dir = f.0.join(id);
+            let declaration = dir.join(format!("data/{id}/horizon/block/test_block.json"));
+            std::fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+            std::fs::write(
+                dir.join("horizon-mod.toml"),
+                format!(
+                    "id='{id}'\nname='{id}'\nversion='1'\napi='0.2'\nside='both'\ncapabilities=['registries']\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(declaration, block).unwrap();
+            dir
+        };
+        let mut sources = ModsState {
+            dev: vec![
+                package("good_mod", r#"{ "template": "minecraft:stone" }"#),
+                package("other_mod", r#"{ "template": "minecraft:not_a_block" }"#),
+                package(
+                    "test_mod",
+                    r#"{ "template": "minecraft:stone", "properties": { "sounds": "minecraft:copper" } }"#,
+                ),
+            ],
+            ..Default::default()
+        };
+        sources.select(&f.0, &Default::default());
+        let overlay = admitted_overlay(&base, &sources, &f.0.join("jars")).unwrap();
+        assert_eq!(
+            overlay
+                .mods
+                .iter()
+                .map(|m| m.id.as_str())
+                .collect::<Vec<_>>(),
+            ["good_mod"]
+        );
+        let mut rows: Vec<_> = ["good_mod", "other_mod", "test_mod"]
+            .into_iter()
+            .map(|id| Installed {
+                id: id.into(),
+                title: id.into(),
+                description: String::new(),
+                problem: None,
+                dev: true,
+                native: None,
+            })
+            .collect();
+        // The rows read in the player's language: English here.
+        lang::set(lang::Language::load(
+            &[&horizon_assets::resource_source::ResourceSource::directory(
+                base,
+            )],
+            "en_us",
+        ));
+        sources.report_refusals(&mut rows);
+        let problems: Vec<_> = rows.iter().map(|row| row.problem.as_deref()).collect();
+        assert_eq!(
+            problems,
+            [
+                None,
+                Some(
+                    "Not loaded: other_mod:test_block: template minecraft:not_a_block is not a block"
+                ),
+                Some("Not loaded: test_mod:test_block: sounds minecraft:copper is not a block"),
+            ]
         );
     }
 
