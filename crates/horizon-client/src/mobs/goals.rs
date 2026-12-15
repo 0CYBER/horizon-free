@@ -735,15 +735,21 @@ impl Mob {
         if let Some(v) = self.ai.seen_cache.iter().find(|(k, _)| *k == who) {
             return v.1;
         }
-        let Some(t) = w.target_info(who).filter(|_| !super::ravager::blind(self)) else {
-            return false;
+        // Vanilla caches both outcomes for the tick (seen/unseen sets,
+        // cleared by Sensing.tick, mirrored by the seen_cache clear in the
+        // mob tick): an absent target and a blind ravager cache false here
+        // too, instead of re-resolving the target on every call.
+        let v = match w.target_info(who).filter(|_| !super::ravager::blind(self)) {
+            Some(t) => {
+                let eye = Vec3::new(self.position.x, self.eye_y(), self.position.z);
+                w.line_of_sight_for(
+                    Some(self.position.y),
+                    eye,
+                    Vec3::new(t.position.x, t.eye_y, t.position.z),
+                )
+            }
+            None => false,
         };
-        let eye = Vec3::new(self.position.x, self.eye_y(), self.position.z);
-        let v = w.line_of_sight_for(
-            Some(self.position.y),
-            eye,
-            Vec3::new(t.position.x, t.eye_y, t.position.z),
-        );
         self.ai.seen_cache.push((who, v));
         v
     }
