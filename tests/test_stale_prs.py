@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -473,6 +474,38 @@ class SweepTests(unittest.TestCase):
         with self.assertRaises(SystemExit):
             sweep(FakeApi([pr(1)], labels=()))
         sweep(FakeApi([pr(1)], apply=False, labels=()))  # a dry run doesn't need it
+
+
+class ApiFailureTests(unittest.TestCase):
+    TRUNCATED = "gh api graphql: unexpected end of JSON input"
+
+    def test_truncated_list_page_retries_without_losing_items(self):
+        def page(number, cursor):
+            return json.dumps({"data": {"repository": {"pullRequests": {
+                "nodes": [{"number": number}],
+                "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+            }}}})
+
+        responses = [page(1, "next"), RuntimeError(self.TRUNCATED), page(2, None)]
+        with mock.patch.object(sp, "gh", side_effect=responses) as gh, mock.patch.object(sp.time, "sleep") as wait:
+            self.assertEqual(sp.Api("o/r", apply=False).open_pulls(), [{"number": 1}, {"number": 2}])
+        self.assertEqual(gh.call_args_list[1], gh.call_args_list[2])
+        wait.assert_called_once_with(sp.READ_RETRY_S)
+
+    def test_failed_reads_remain_errors(self):
+        for message, attempts in ((self.TRUNCATED, sp.READ_ATTEMPTS), ("gh api graphql: HTTP 403", 1)):
+            with self.subTest(message=message), mock.patch.object(sp, "gh", side_effect=RuntimeError(message)) as gh, \
+                    mock.patch.object(sp.time, "sleep") as wait:
+                with self.assertRaises(RuntimeError):
+                    sp.Api("o/r", apply=False).open_pulls()
+                self.assertEqual(gh.call_count, attempts)
+                self.assertEqual(wait.call_count, attempts - 1)
+
+    def test_comment_is_not_repeated_after_an_ambiguous_response(self):
+        with mock.patch.object(sp, "gh", side_effect=RuntimeError("gh api: unexpected end of JSON input")) as gh:
+            with self.assertRaises(RuntimeError):
+                sp.Api("o/r", apply=True).comment(1, "Fixture notice")
+        self.assertEqual(gh.call_count, 1)
 
 
 if __name__ == "__main__":

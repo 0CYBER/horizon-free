@@ -335,12 +335,15 @@ class Api:
         self.owner, self.name = repo.split("/")
 
     def _read(self, *args: str) -> str:
-        # GitHub answers a heavy list now and then with a 5xx. Only reads repeat: a repeated comment is a second one.
+        # GitHub can answer a heavy list with a 5xx or a truncated response. Only reads can safely repeat.
         for attempt in range(1, READ_ATTEMPTS + 1):
             try:
                 return gh(*args)
             except RuntimeError as e:
-                if attempt == READ_ATTEMPTS or not any(f"HTTP {c}" in str(e) for c in (500, 502, 503, 504)):
+                diagnostic = str(e)
+                retryable = diagnostic.endswith("unexpected end of JSON input") or any(
+                    f"HTTP {code}" in diagnostic for code in (500, 502, 503, 504))
+                if attempt == READ_ATTEMPTS or not retryable:
                     raise
                 time.sleep(attempt * READ_RETRY_S)
         raise AssertionError
