@@ -968,11 +968,16 @@ fn components_tag(s: &Stack, builtin: &Builtin, synced: &Dynamic) -> Option<Tag>
             }
             // A removal the item's own prototype would otherwise provide:
             // `totem_of_undying[!death_protection]` must not keep protecting,
-            // `bundle[!bundle_contents]` must not act as a bundle, and a
-            // removed `tooltip_style` must not fall back to the item's default.
+            // `bundle[!bundle_contents]` must not act as a bundle, a removed
+            // `tooltip_style` must not fall back to the item's default, and
+            // `golden_sword[!minecraft:tool]` must not pose an aggressive
+            // piglin as holding a melee weapon.
             if matches!(
                 *id,
-                component::DEATH_PROTECTION | component::BUNDLE_CONTENTS | component::TOOLTIP_STYLE
+                component::DEATH_PROTECTION
+                    | component::BUNDLE_CONTENTS
+                    | component::TOOLTIP_STYLE
+                    | component::TOOL
             ) && let Some(name) = name(*id)
             {
                 map.insert(
@@ -3621,6 +3626,42 @@ mod tests {
         assert!(
             back.data()
                 .is_some_and(|d| d.other("!minecraft:max_stack_size").is_some())
+        );
+    }
+
+    /// A server-sent `golden_sword[!minecraft:tool]` patch decodes to a
+    /// `!minecraft:tool` marker, so readers that gate on the tool component
+    /// (mining, and the piglin arm pose) see the removal instead of the
+    /// sword's prototype default.
+    #[test]
+    fn a_network_tool_removal_reaches_the_decoded_stack() {
+        let mut components = vec![String::new(); component::TOOL as usize + 1];
+        components[component::TOOL as usize] = "minecraft:tool".into();
+        let builtin = Builtin {
+            registries: [
+                (
+                    "minecraft:item".into(),
+                    Ids::from_names(vec![
+                        "minecraft:air".into(),
+                        "minecraft:golden_sword".into(),
+                    ]),
+                ),
+                (
+                    "minecraft:data_component_type".into(),
+                    Ids::from_names(components),
+                ),
+            ]
+            .into(),
+        };
+        let dynamic = Dynamic::default();
+        let mut wire = Stack::new(1, 1);
+        wire.removed.push(component::TOOL);
+        let back = from_network(&wire, &builtin, &dynamic);
+        assert_eq!(&*back.item, "minecraft:golden_sword");
+        assert!(
+            back.data()
+                .is_some_and(|d| d.other("!minecraft:tool").is_some()),
+            "{back:?}"
         );
     }
 
