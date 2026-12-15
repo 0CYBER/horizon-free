@@ -628,6 +628,8 @@ pub trait EntitiesBackend {
     fn entity_glowing(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
     /// Returns the entity's no-gravity flag (`Entity.isNoGravity`).
+    /// Dropped items (`ItemEntity.noGravity`) answer too, from the stored flag.
+    /// None for a stale handle.
     #[access(WorldOnly)]
     fn entity_no_gravity(&self, entity: EntityRef) -> Option<bool>;
     /// Side: server.
@@ -1261,7 +1263,9 @@ pub trait EntitiesBackendMut {
     #[access(WorldOnly)]
     fn entity_set_item_frame_rotation(&mut self, entity: EntityRef, rotation: u8) -> bool;
     /// Side: server.
-    /// Sets the mob's no-gravity flag (`Entity.setNoGravity`). Returns false for players and guests.
+    /// Sets the entity's no-gravity flag (`Entity.setNoGravity`).
+    /// Dropped items answer too, and mark themselves for syncing so clients
+    /// receive both the set and the clear. False for a stale handle.
     #[access(WorldOnly)]
     fn entity_set_no_gravity(&mut self, entity: EntityRef, no_gravity: bool) -> bool;
     /// Side: server.

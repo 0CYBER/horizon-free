@@ -935,11 +935,27 @@ impl Game<'_> {
                         }
                     }
                 }
+                // Entity.DATA_NO_GRAVITY_ID for a dropped item: read before
+                // the loop so a spawn carrying both the stack and the flag
+                // keeps the flag whatever order they arrive in.
+                let item_no_gravity = p.values.iter().find_map(|(index, _, value)| {
+                    (*index == 5)
+                        .then_some(value)
+                        .and_then(|v| if let Value::Bool(b) = v { Some(*b) } else { None })
+                });
                 for (index, _, value) in &p.values {
                     if *index == ITEM_ENTITY_ITEM
                         && let Value::Item(stack) = value
                     {
-                        self.remote_item_data(p.id, stack);
+                        self.remote_item_data(p.id, stack, item_no_gravity);
+                    }
+                    // A flag-only packet for an item that already spawned.
+                    if *index == 5
+                        && let Value::Bool(no_gravity) = value
+                        && let Some(item) =
+                            self.dropped.iter_mut().find(|d| d.id == p.id as u32)
+                    {
+                        item.no_gravity = *no_gravity;
                     }
                     // ExperienceOrb.DATA_VALUE (the icon's size).
                     if *index == 8

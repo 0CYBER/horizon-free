@@ -1,0 +1,2 @@
+horizon-client game::native_entity_state::tests::dropped_item_no_gravity_reads_writes_and_stops_falling lib daily resources
+horizon-client game::remote::tests::dropped_item_no_gravity_metadata_reaches_the_client lib daily resources

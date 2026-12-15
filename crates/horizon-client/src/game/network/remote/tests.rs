@@ -6294,6 +6294,60 @@ fn a_servers_mannequin_is_drawn_in_its_pose() {
         assert_eq!(mannequin(game).extra.description, D::Default);
     });
 }
+
+/// `Entity.DATA_NO_GRAVITY_ID` on a dropped item reaches the client's copy
+/// (`ItemEntity.noGravity`), so it stays suspended instead of falling: on
+/// the spawn packet (flag before the stack), in a flag-only packet, and
+/// cleared again by the next flag packet.
+#[test]
+#[ignore = "daily"]
+fn dropped_item_no_gravity_metadata_reaches_the_client() {
+    use super::super::{execution_role::ExecutionRole, native_entity_refs::tests::with_game};
+    use horizon_core::geometry::Vec3;
+    use horizon_protocol::{
+        entity_data::{Value, serializer},
+        item::Stack,
+        packets::play::{self, Clientbound as C},
+    };
+    with_game(|game| {
+        game.options.execution_role = ExecutionRole::Client;
+        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+        game.connect_local(client, "item-no-gravity-client").unwrap();
+        game.remote
+            .as_mut()
+            .unwrap()
+            .pending_items
+            .insert(67, ([0.5, 10.0, 0.5], Vec3::ZERO));
+        let stone = Stack::new(game.item_id("minecraft:stone"), 1);
+        let data = |game: &mut Game<'_>, values: Vec<(u8, i32, Value)>| {
+            game.handle_packet(C::SetEntityData(play::SetEntityData { id: 67, values }))
+                .unwrap();
+        };
+        let item = |game: &Game<'_>| game.dropped.iter().find(|d| d.id == 67).unwrap().clone();
+
+        // Spawn: the no-gravity flag arrives before the stack in one packet.
+        data(
+            game,
+            vec![
+                (5, serializer::BOOLEAN, Value::Bool(true)),
+                (8, serializer::ITEM_STACK, Value::Item(Some(stone))),
+            ],
+        );
+        assert!(item(game).no_gravity, "the spawn flag is kept");
+        assert_eq!(&*item(game).stack.item, "minecraft:stone");
+
+        // A flag-only packet clears it; the stack is untouched.
+        data(
+            game,
+            vec![(5, serializer::BOOLEAN, Value::Bool(false))],
+        );
+        assert!(!item(game).no_gravity, "the clear reaches the client");
+
+        // And a later flag-only packet sets it again.
+        data(game, vec![(5, serializer::BOOLEAN, Value::Bool(true))]);
+        assert!(item(game).no_gravity, "the set reaches the client");
+    });
+}
 #[test]
 #[ignore = "daily"]
 fn npc_skin_survives_same_frame_player_info_remove_and_respawn_clears_weather() {

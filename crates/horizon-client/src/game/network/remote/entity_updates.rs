@@ -3,7 +3,12 @@
 use super::*;
 
 impl Game<'_> {
-    pub(super) fn remote_item_data_body(&mut self, id: i32, stack: &Option<Stack>) {
+    pub(super) fn remote_item_data_body(
+        &mut self,
+        id: i32,
+        stack: &Option<Stack>,
+        no_gravity: Option<bool>,
+    ) {
         let Some(stack) = self.to_stack(stack) else {
             return;
         };
@@ -13,6 +18,9 @@ impl Game<'_> {
             .and_then(|r| r.pending_items.remove(&id));
         if let Some(item) = self.dropped.iter_mut().find(|d| d.id == id as u32) {
             item.stack = stack;
+            if let Some(no_gravity) = no_gravity {
+                item.no_gravity = no_gravity;
+            }
             return;
         }
         let Some((p, velocity)) = position else {
@@ -23,10 +31,14 @@ impl Game<'_> {
         let mut random = horizon_client::mobs::entity_random(id as u32, at);
         let bob =
             super::super::item_entities::bob_offset(at, random.next_float(), self.clock.still());
-        self.dropped.push(ItemEntity {
+        let mut item = ItemEntity {
             random,
             ..ItemEntity::new(id as u32, stack, at, velocity, bob)
-        });
+        };
+        if let Some(no_gravity) = no_gravity {
+            item.no_gravity = no_gravity;
+        }
+        self.dropped.push(item);
     }
     /// `Entity.lerpMotion` (and `recreateFromPacket`'s motion) for the
     /// entities whose own tick moves them on a client: dropped items, experience

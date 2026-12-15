@@ -1384,8 +1384,8 @@ impl Game<'_> {
     }
 
     // entity_updates.rs
-    fn remote_item_data(&mut self, id: i32, stack: &Option<Stack>) {
-        self.remote_item_data_body(id, stack)
+    fn remote_item_data(&mut self, id: i32, stack: &Option<Stack>, no_gravity: Option<bool>) {
+        self.remote_item_data_body(id, stack, no_gravity)
     }
     fn remote_motion(&mut self, id: i32, velocity: [f64; 3]) {
         self.remote_motion_body(id, velocity)

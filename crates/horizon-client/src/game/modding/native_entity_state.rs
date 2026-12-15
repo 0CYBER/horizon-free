@@ -519,7 +519,17 @@ impl Game<'_> {
         let Some(target) = self.native_entity_target(entity) else {
             return false;
         };
-        self.update_entity_base(target, |state| state.no_gravity = no_gravity)
+        let updated = self.update_entity_base(target, |state| state.no_gravity = no_gravity);
+        // A dropped item's synced data is sent again only while it needs
+        // syncing, so the new flag reaches clients (both ways) instead of
+        // waiting for the item to move or be picked up.
+        if updated
+            && let Target::Item(id) = target
+            && let Some(item) = self.dropped.iter_mut().find(|i| i.id == id)
+        {
+            item.needs_sync = true;
+        }
+        updated
     }
     /// Sets the entity's shared invisibility flag (`Entity.setInvisible`) for mobs, armor stands,
     /// item frames and glow item frames. Returns false for players, guests and other kinds.
@@ -1282,6 +1292,59 @@ mod tests {
             assert_eq!(player.no_gravity(game), Some(false));
             assert!(player.set_no_gravity(game, true));
             assert_eq!(player.no_gravity(game), Some(true));
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn dropped_item_no_gravity_reads_writes_and_stops_falling() {
+        use horizon_client::items::ItemStack;
+        use mod_api::WorldEpoch;
+
+        with_player(|game, _player| {
+            let start_y = 10.0;
+            game.spawn_item(
+                ItemStack {
+                    stack_id: horizon_core::provenance::StackId::NONE,
+                    item: "minecraft:stone".into(),
+                    count: 1,
+                    damage: 0,
+                    extra: None,
+                },
+                [0.5, start_y, 0.5],
+                [0.0; 3],
+                40,
+            );
+            let item = game.entity(game.dropped[0].id).unwrap();
+            assert_eq!(item.no_gravity(game), Some(false));
+
+            game.dropped[0].needs_sync = false;
+            assert!(item.set_no_gravity(game, true));
+            assert!(game.dropped[0].no_gravity);
+            assert!(game.dropped[0].needs_sync);
+            assert_eq!(item.no_gravity(game), Some(true));
+
+            for _ in 0..5 {
+                game.tick_items();
+            }
+            assert_eq!(game.dropped[0].position.y, start_y);
+            assert_eq!(game.dropped[0].velocity.y, 0.0);
+
+            game.dropped[0].needs_sync = false;
+            assert!(item.set_no_gravity(game, false));
+            assert!(!game.dropped[0].no_gravity);
+            assert!(game.dropped[0].needs_sync);
+            assert_eq!(item.no_gravity(game), Some(false));
+
+            for _ in 0..5 {
+                game.tick_items();
+            }
+            assert!(game.dropped[0].position.y < start_y);
+
+            // A stale handle still answers nothing and writes nothing.
+            let stale = EntityRef::new(WorldEpoch::new(item.epoch().get() + 1), item.id());
+            assert_eq!(stale.no_gravity(game), None);
+            assert!(!stale.set_no_gravity(game, true));
         });
     }
 
