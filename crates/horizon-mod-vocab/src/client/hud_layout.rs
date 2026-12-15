@@ -147,6 +147,17 @@ pub enum GuiDraw {
     Push(Vec<PoseOp>),
     /// `pose().popMatrix()`.
     Pop,
+    /// `PlayerFaceExtractor.extractRenderState`: a player's skin face by UUID,
+    /// with optional hat layer, vertical flip, and ARGB tint.
+    PlayerFace {
+        uuid: u128,
+        x: i32,
+        y: i32,
+        size: i32,
+        hat: bool,
+        flip: bool,
+        color: u32,
+    },
     /// Untextured triangles with a straight-alpha ARGB colour per corner, in the current pose
     /// and clip. Either winding draws. If any corner is non-finite (before or after the pose),
     /// nothing from this command is drawn.

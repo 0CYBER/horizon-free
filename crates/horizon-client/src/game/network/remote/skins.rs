@@ -43,10 +43,7 @@ pub(in crate::game) struct SpectatorLive<'a> {
     atlas: &'a horizon_client::hud::HudAtlas,
 }
 impl horizon_client::spectator_menu::LivePlayers for SpectatorLive<'_> {
-    fn live_player(
-        &self,
-        uuid: u128,
-    ) -> Option<horizon_client::spectator_menu::LivePlayer> {
+    fn live_player(&self, uuid: u128) -> Option<horizon_client::spectator_menu::LivePlayer> {
         let r = self.remote?;
         if !r.listed.contains(&uuid) {
             return None;
@@ -554,7 +551,7 @@ impl Game<'_> {
     /// Whether a downloaded skin or cape is in the atlas to draw, marking it
     /// drawn; if not (new, or its slot taken), its image is queued for upload
     /// again and it is drawn from the next frame.
-    pub(super) fn again_skin_body(&mut self, location: &str) -> bool {
+    pub(super) fn again_skin_body(&self, location: &str) -> bool {
         // A slot without its sprite (the atlas was rebuilt, or the upload
         // never happened) counts as missing, so the skin is stored again.
         skin_resident(
@@ -584,7 +581,7 @@ impl Game<'_> {
     /// the atlas, until then the profile's default (`DefaultPlayerSkin.get`),
     /// as `PlayerInfo.getSkin` gives before the texture has loaded.
     pub(super) fn drawn_skin_body(
-        &mut self,
+        &self,
         uuid: u128,
         (skin, slim): (String, bool),
     ) -> (String, bool) {
@@ -596,8 +593,30 @@ impl Game<'_> {
         (skin, slim)
     }
     /// `drawn_skin` for a face in the player list or spectator menu.
-    pub(super) fn face_skin_body(&mut self, uuid: u128, skin: &str) -> String {
+    pub(super) fn face_skin_body(&self, uuid: u128, skin: &str) -> String {
         self.drawn_skin(uuid, (skin.to_owned(), false)).0
+    }
+    /// Skin texture key for a `GuiDraw::PlayerFace` draw: a player with a
+    /// `PlayerInfo` on the connection uses their player-list skin (falling back
+    /// to their default until uploaded); any other UUID resolves through the
+    /// non-blocking head skin cache (`skins::face_skin`), returning the UUID's
+    /// default skin until the texture is in the atlas.
+    pub(super) fn player_face_skin_body(&self, uuid: u128) -> String {
+        if let Some(r) = self.remote.as_ref()
+            && r.tab_players.contains_key(&uuid)
+        {
+            let skin = r.skins.get(&uuid).map_or_else(
+                || horizon_client::tab_list::default_skin(uuid),
+                String::as_str,
+            );
+            return self.face_skin(uuid, skin);
+        }
+        horizon_client::skins::face_skin(
+            uuid,
+            &mut self.skin_profiles.borrow_mut(),
+            &mut self.skin_downloads.borrow_mut(),
+            |location| self.gui.atlas.sprites.contains_key(location),
+        )
     }
     /// ChatType.Bound.decorate (`Decoration::Chat`) and `decorateNarration`
     /// (`Decoration::Narration`): the chat type's decoration from the

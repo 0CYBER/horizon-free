@@ -150,6 +150,17 @@ vanilla's corner arguments: `top` stays on the `y0` edge and `bottom` on the `y1
 - **Cost.** One quad on the GUI batch, as `fill`; nothing is drawn or kept when a mod doesn't call it.
 - **Wire layout.** `GuiDraw` gained the `FillGradient` variant: rebuild wasm mods against the new SDK.
 
+## Player faces
+
+In a `gui_paint` buffer, `GuiDraw::PlayerFace { uuid, x, y, size, hat, flip, color }` draws a player's skin face
+by UUID (vanilla's `PlayerFaceExtractor.extractRenderState`).
+
+- **Layers and transform.** The face is drawn first, then the hat layer when `hat` is `true`, both `size`×`size`
+  in GUI pixels with ARGB tint `color`, following the buffer's `Push` pose and the hook call's clip (`push_clip`).
+  Setting `flip` draws the face upside down.
+- **Skin lookup.** A UUID with a `PlayerInfo` on the current connection uses the skin drawn in the player list.
+  Any other UUID resolves non-blockingly through the player-head skin cache, drawing that UUID's default skin
+  until the texture is uploaded to the atlas. Nothing is inferred from a player name.
 ## Coloured triangles
 
 `DrawContext::triangles(&[[GuiVertex; 3]])` draws untextured triangles for custom shapes that rectangles

@@ -18,7 +18,19 @@ impl Game<'_> {
         draws: &[GuiDraw],
         translation: [f32; 2],
     ) {
-        horizon_client::hud_layout::paint_translated(batch, &self.gui.atlas, draws, translation);
+        struct Faces<'a, 'g>(&'a Game<'g>);
+        impl horizon_client::hud_layout::GuiFaces for Faces<'_, '_> {
+            fn face_skin(&mut self, uuid: u128) -> String {
+                self.0.player_face_skin(uuid)
+            }
+        }
+        horizon_client::hud_layout::paint_translated_with_faces(
+            batch,
+            &self.gui.atlas,
+            draws,
+            translation,
+            &mut Faces(self),
+        );
     }
     /// `GuiGraphics.fillGradient` for [`mod_api::DrawContext::fill_gradient`]: `rect` is
     /// `[x, y, w, h]` and `top` / `bottom` are ARGB at `y` / `y + h`. Zero area,

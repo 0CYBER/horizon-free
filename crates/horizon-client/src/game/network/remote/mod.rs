@@ -1374,18 +1374,17 @@ impl Game<'_> {
     pub(super) fn store_skin(&mut self, location: String, rgba: Vec<u8>) {
         self.store_skin_body(location, rgba)
     }
-    fn again_skin(&mut self, location: &str) -> bool {
+    fn again_skin(&self, location: &str) -> bool {
         self.again_skin_body(location)
     }
-    pub(super) fn drawn_skin(
-        &mut self,
-        uuid: u128,
-        (skin, slim): (String, bool),
-    ) -> (String, bool) {
+    pub(super) fn drawn_skin(&self, uuid: u128, (skin, slim): (String, bool)) -> (String, bool) {
         self.drawn_skin_body(uuid, (skin, slim))
     }
-    pub(super) fn face_skin(&mut self, uuid: u128, skin: &str) -> String {
+    pub(super) fn face_skin(&self, uuid: u128, skin: &str) -> String {
         self.face_skin_body(uuid, skin)
+    }
+    pub(in crate::game) fn player_face_skin(&self, uuid: u128) -> String {
+        self.player_face_skin_body(uuid)
     }
     pub(super) fn spectator_live_parts<'a>(
         remote: Option<&'a Remote>,

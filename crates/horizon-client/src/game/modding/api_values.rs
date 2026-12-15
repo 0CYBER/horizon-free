@@ -2014,6 +2014,15 @@ mod gui_draw_boundary_tests {
                 tex: [128, 64],
                 color: 0xAABBCCDD,
             },
+            D::PlayerFace {
+                uuid: 0x0123_4567_89ab_cdef_fedc_ba98_7654_3210,
+                x: 71,
+                y: -72,
+                size: 16,
+                hat: true,
+                flip: true,
+                color: 0x80FF_CCAA,
+            },
             D::Triangles(vec![[
                 horizon_client::hud_layout::GuiVertex {
                     pos: [1.0, 2.0],

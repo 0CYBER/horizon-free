@@ -92,6 +92,13 @@ impl Game<'_> {
             self.show_calibration((w, h));
         }
         if !dialog && self.screen == Screen::Win {
+            // Credits frames return before the world skin flush below, and
+            // `title` is gone in a world, so drain finished skin downloads
+            // here (as the title path does above) before the screen hooks:
+            // a hook's `GuiDraw::PlayerFace` for a newly downloaded skin then
+            // finds it in the atlas instead of staying on the default skin
+            // until the world renders again.
+            self.flush_skin_atlas();
             let drawn = self.draw_screen_with_pre_hook(batch);
             if drawn {
                 self.draw_win_screen(batch);

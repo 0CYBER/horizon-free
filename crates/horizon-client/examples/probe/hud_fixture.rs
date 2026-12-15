@@ -187,6 +187,7 @@ fn encode(draws: &[GuiDraw]) -> Vec<Value> {
                 out.push(json!({"type": "item", "slot": slot, "x": x, "y": y, "seed": seed, "matrix": m}));
                 continue;
             }
+            GuiDraw::PlayerFace { .. } => unreachable!("HUD layout never emits PlayerFace"),
         };
         if pose != IDENTITY {
             v["matrix"] = json!(pose);
