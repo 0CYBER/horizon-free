@@ -1,0 +1,1 @@
+horizon-client game::block_editor::tests::an_integrated_test_instance_use_opens_its_editor lib daily resources

@@ -4467,7 +4467,11 @@ impl Game<'_> {
             return;
         }
         // The game master blocks' screens open on the player's own client
-        // (`StructureBlockEntity.usedBy`); the server has nothing to open.
+        // (`TestInstanceBlock.useWithoutItem`: `level.isClientSide()` ->
+        // `player.openTestInstanceBlock(be)`, and the structure, jigsaw and
+        // test blocks likewise); the server has nothing to open. A remote
+        // client already opened it by prediction, and a LAN guest's client
+        // opens its own, so only the integrated local player opens here.
         if matches!(
             &*name,
             "minecraft:structure_block"
@@ -4475,6 +4479,9 @@ impl Game<'_> {
                 | "minecraft:test_block"
                 | "minecraft:test_instance_block"
         ) {
+            if self.remote.is_none() && self.lan_acting.is_none() {
+                self.open_block_editor_if_editable(key);
+            }
             return;
         }
         // SignBlock.useWithoutItem: the text editor, not a container.
