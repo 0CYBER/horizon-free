@@ -99,7 +99,7 @@ pub fn exempt(m: &Mob) -> bool {
         || m.extra.angry_at.is_some()
         || m.hurt_time > 0
         || m.floats()
-        || (m.ai.last_hurt_by.is_some()
+        || ((m.ai.last_hurt_by.is_some() || m.ai.last_hurt_by_ref.is_some())
             && (m.age as i32).wrapping_sub(m.ai.last_hurt_by_time) <= HURT_TICKS)
         || super::raider::in_raid(m)
         || m.rider.is_some()
@@ -293,6 +293,20 @@ mod tests {
         let mut m = evoker();
         m.fluids.in_lava = true;
         assert_eq!(deciding(&mut m, 60.0), 280);
+    }
+
+    #[test]
+    fn a_mob_hurt_by_a_departed_attacker_keeps_its_recent_hurt_exemption() {
+        let mut m = evoker();
+        // The attacker changed dimension: the id memory is gone, only its
+        // preserved UUID reference and the hurt timestamp remain.
+        m.ai.last_hurt_by = None;
+        m.ai.last_hurt_by_ref = Some([1, 2, 3, 4]);
+        m.ai.last_hurt_by_time = 0;
+        m.age = HURT_TICKS as u32;
+        assert!(exempt(&m), "still inside the recent-hurt window");
+        m.age = HURT_TICKS as u32 + 1;
+        assert!(!exempt(&m), "the exemption ends with the window");
     }
 
     #[test]

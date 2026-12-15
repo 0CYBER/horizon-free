@@ -703,6 +703,14 @@ impl mobs::part_goals::GoalHost for Game<'_> {
         )
     }
 
+    fn living_entity_in_any_dimension(&self, id: u32) -> Option<EntityRef> {
+        Game::living_entity_in_any_dimension(self, id)
+    }
+
+    fn living_entity_by_uuid_in_any_dimension(&self, uuid: [i32; 4]) -> Option<EntityRef> {
+        Game::living_entity_by_uuid_in_any_dimension(self, uuid)
+    }
+
     fn mob_target(&self, mob: &Mob, actor: &Mob, world: &MobWorld<'_>) -> Option<LivingRef> {
         let target = mobs::ai::brain_target(mob).unwrap_or(mob.ai.target)?;
         match target {

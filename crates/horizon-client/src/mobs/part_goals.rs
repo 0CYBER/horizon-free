@@ -52,6 +52,10 @@ pub trait GoalHost {
     fn mob_is_climbing(&self, mob: &Mob) -> bool;
     /// Player credit for a mob, distinguishing absent credit from an unresolved player.
     fn mob_player_credit(&self, mob: &Mob) -> Option<Option<u32>>;
+    /// Resolve a living entity by id in the current level or any parked server level.
+    fn living_entity_in_any_dimension(&self, id: u32) -> Option<mod_api::EntityRef>;
+    /// Resolve a living entity by UUID in the current level or any parked server level.
+    fn living_entity_by_uuid_in_any_dimension(&self, uuid: [i32; 4]) -> Option<mod_api::EntityRef>;
     /// Read a lent mob's current target with the game's target validation.
     fn mob_target(
         &self,

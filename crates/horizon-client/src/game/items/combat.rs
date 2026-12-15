@@ -108,6 +108,8 @@ pub(super) struct CombatTracker {
     noted_since: Option<(usize, usize)>,
     /// `LivingEntity.lastHurtByMob` and its timestamp (the kill credit).
     last_hurt_by: Option<((u32, Text), i64)>,
+    /// UUID of the last hurting mob, preserved when it departs for another dimension.
+    last_hurt_by_uuid: Option<[i32; 4]>,
     /// `LivingEntity.lastHurtByPlayer` and its timestamp.
     last_hurt_by_player: Option<(PlayerCredit, i64)>,
     /// The mob the player last hurt (`getLastHurtMob`) and when.
@@ -300,6 +302,28 @@ impl CombatTracker {
     pub(super) fn kill_credit(&self, now: i64) -> Option<u32> {
         let ((id, _), at) = self.last_hurt_by.as_ref()?;
         (now - at <= 100).then_some(*id)
+    }
+    /// The credited attacker id and any preserved UUID for cross-dimension
+    /// resolution, within a hundred ticks of the hurt.
+    pub(super) fn kill_credit_ref(&self, now: i64) -> Option<(u32, Option<[i32; 4]>)> {
+        let ((id, _), at) = self.last_hurt_by.as_ref()?;
+        (now - at <= 100).then_some((*id, self.last_hurt_by_uuid))
+    }
+    /// Preserve the attacker's UUID when it leaves this level for another
+    /// dimension so kill credit follows it to its new entity id.
+    pub(super) fn remember_last_hurt_by_uuid(&mut self, id: u32, uuid: [i32; 4]) {
+        if self
+            .last_hurt_by
+            .as_ref()
+            .is_some_and(|((attacker, _), _)| *attacker == id)
+        {
+            self.last_hurt_by_uuid = Some(uuid);
+        }
+    }
+    #[cfg(test)]
+    pub(in crate::game) fn set_last_hurt_by_for_test(&mut self, id: u32, name: Text, at: i64) {
+        self.last_hurt_by = Some(((id, name), at));
+        self.last_hurt_by_uuid = None;
     }
     /// `LivingEntity.getLastDamageSource` for an advancement's
     /// `killing_blow`: the newest combat entry's type and causing entity.
@@ -595,8 +619,10 @@ impl Game<'_> {
                                     .iter()
                                     .find(|pending| pending.damage_type == d.name)
                                 {
+                                    let attacker_uuid = self.persist.uuid_of(pending.attacker.0);
                                     self.combat.last_hurt_by =
                                         Some((pending.attacker.clone(), self.world.game_time));
+                                    self.combat.last_hurt_by_uuid = attacker_uuid;
                                     Some(pending.attacker.0)
                                 } else {
                                     None
@@ -665,6 +691,11 @@ impl Game<'_> {
             if let Some(a) = &attacker {
                 if living {
                     self.combat.last_hurt_by = credit.then(|| (a.clone(), now));
+                    self.combat.last_hurt_by_uuid = if credit {
+                        self.persist.uuid_of(a.0)
+                    } else {
+                        None
+                    };
                 }
                 recorded = Some((name.clone(), a.0));
                 if living && !self.combat.in_combat {
@@ -1348,6 +1379,24 @@ mod kill_credit_tests {
             Some(123)
         );
         assert!(tracker.player_credit(1_100).is_none());
+    }
+
+    #[test]
+    fn remember_last_hurt_by_uuid_follows_only_the_matching_attacker() {
+        let mut tracker = CombatTracker::default();
+        tracker.set_last_hurt_by_for_test(7, Text::literal("zombie"), 1_000);
+        tracker.remember_last_hurt_by_uuid(8, [9, 9, 9, 9]);
+        assert_eq!(tracker.kill_credit_ref(1_050), Some((7, None)));
+        tracker.remember_last_hurt_by_uuid(7, [1, 2, 3, 4]);
+        assert_eq!(
+            tracker.kill_credit_ref(1_050),
+            Some((7, Some([1, 2, 3, 4])))
+        );
+        assert_eq!(
+            tracker.kill_credit_ref(1_100),
+            Some((7, Some([1, 2, 3, 4])))
+        );
+        assert_eq!(tracker.kill_credit_ref(1_101), None);
     }
 
     /// `CombatTracker.getKiller`'s window: a hundred ticks after the hurt
