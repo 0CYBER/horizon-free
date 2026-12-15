@@ -567,6 +567,7 @@ impl Game<'_> {
         let mut start = client_perf::start_message(
             self.integrated.is_some(),
             horizon_client::telemetry::gpu_name().as_deref(),
+            &self.settings,
         );
         start.mods = self.perf_mods();
         let t = self.profile.perf.now();

@@ -271,3 +271,23 @@ fn the_frozen_v1_fixture_decodes_to_its_listed_values() {
         .unwrap();
     assert_eq!(Capture::decode(&inflated[..]).unwrap(), expected());
 }
+
+#[test]
+fn client_settings_round_trip_with_far_terrain_off() {
+    // Start field 17, independent of the generated encoder. Zero is distinct from not recorded.
+    let wire = b"\x08\x01\x10\x03\x8a\x01\x20\x08\x18\x10\x0c\x18\x00\
+                 \x22\x07reduced\x2a\x08fabulous\x32\x05ultra";
+    let start = Start::decode(&wire[..]).unwrap();
+    assert_eq!(
+        start.client_settings,
+        Some(ClientSettings {
+            render_distance: Some(24),
+            simulation_distance: Some(12),
+            lod_distance: Some(0),
+            far_detail: Some("reduced".into()),
+            graphics_preset: Some("fabulous".into()),
+            horizon_preset: Some("ultra".into()),
+        })
+    );
+    assert_eq!(Start::decode(&start.encode_to_vec()[..]).unwrap(), start);
+}

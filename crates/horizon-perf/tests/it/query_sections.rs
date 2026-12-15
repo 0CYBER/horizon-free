@@ -579,3 +579,19 @@ fn meta_never_reports_partial_or_invalid_tails_as_capture_wide_lows() {
         assert!(meta_rows(&reply)[0].timing.is_none());
     }
 }
+
+#[test]
+fn meta_omits_client_settings_on_both_sides_of_the_frozen_v1_capture() {
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../horizon-perf-format/tests/fixtures/v1.hzperf"
+    );
+    let reply = query(&["meta", file]);
+    let rows = meta_rows(&reply);
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert!(row.start.is_some());
+        let json = serde_json::to_value(row).unwrap();
+        assert!(json.get("client_settings").is_none());
+    }
+}

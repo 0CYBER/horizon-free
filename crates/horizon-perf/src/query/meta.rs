@@ -1,10 +1,12 @@
 use horizon_perf_format::v1::{
-    Capture, GameRules, HorizonOptions, Machine, Options, Overhead, Settings, Side, Start, Stop,
+    Capture, ClientSettings, GameRules, HorizonOptions, Machine, Options, Overhead, Settings, Side,
+    Start, Stop,
 };
 
 use super::rows::{
-    BuildInfo, GameRulesInfo, HorizonOptionsInfo, MachineInfo, MetaRow, ModInfo, OptionsInfo,
-    OverheadInfo, Row, Sections, SettingsInfo, StartInfo, StopInfo, TimingRow,
+    BuildInfo, ClientSettingsInfo, GameRulesInfo, HorizonOptionsInfo, MachineInfo, MetaRow,
+    ModInfo, OptionsInfo, OverheadInfo, Row, Sections, SettingsInfo, StartInfo, StopInfo,
+    TimingRow,
 };
 use super::{Ctx, QueryError, Reply, fine, num, opt_num};
 use crate::wire::{KindName, SideName, Unit};
@@ -73,6 +75,7 @@ fn start_info(s: &Start) -> StartInfo {
         settings: s.settings.as_ref().map(settings_info),
         game_rules: s.game_rules.as_ref().map(game_rules_info),
         horizon_options: s.horizon_options.as_ref().map(horizon_options_info),
+        client_settings: s.client_settings.as_ref().map(client_settings_info),
         mods: s
             .mods
             .iter()
@@ -132,6 +135,17 @@ fn horizon_options_info(h: &HorizonOptions) -> HorizonOptionsInfo {
         max_view_distance: h.max_view_distance,
         lod_distance: h.lod_distance,
         anticheat: h.anticheat,
+    }
+}
+
+fn client_settings_info(c: &ClientSettings) -> ClientSettingsInfo {
+    ClientSettingsInfo {
+        render_distance: c.render_distance,
+        simulation_distance: c.simulation_distance,
+        lod_distance: c.lod_distance,
+        far_detail: c.far_detail.clone(),
+        graphics_preset: c.graphics_preset.clone(),
+        horizon_preset: c.horizon_preset.clone(),
     }
 }
 

@@ -1018,3 +1018,57 @@ fn a_refused_server_request_is_a_warning_at_its_time_in_the_client_side() {
         ]
     );
 }
+
+#[test]
+fn start_message_records_client_view_and_graphics_settings() {
+    let scratch = Scratch::new("client-settings");
+    let settings = crate::settings::Settings {
+        render_distance: 24,
+        simulation_distance: 10,
+        graphics_preset: "fabulous".into(),
+        horizon: crate::graphics::Graphics {
+            preset: crate::graphics::Preset::Ultra,
+            lod_distance: 128,
+            far_detail: crate::graphics::FarDetail::Reduced,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let mut perf = ClientPerf::new(SLOW_FRAME_MS);
+    run(&mut perf, 0, 1, 60, 16.0);
+    let start = start_message(false, Some("Test GPU"), &settings);
+    perf.start(
+        1.0,
+        &scratch.0,
+        Trigger::Ctl,
+        &no_samples(),
+        start,
+        Vec::new(),
+    )
+    .unwrap();
+    run(&mut perf, 1, 2, 60, 16.0);
+    assert!(perf.stop(2.0, R::Normal));
+    let saved = perf.take_saved(true).pop().unwrap().unwrap();
+
+    let c = read(&saved.path);
+    let cs = c.start[0]
+        .client_settings
+        .as_ref()
+        .expect("client capture start records client_settings");
+    assert_eq!(cs.render_distance, Some(24));
+    assert_eq!(cs.simulation_distance, Some(10));
+    assert_eq!(cs.lod_distance, Some(128));
+    assert_eq!(cs.far_detail.as_deref(), Some("reduced"));
+    assert_eq!(cs.graphics_preset.as_deref(), Some("fabulous"));
+    assert_eq!(cs.horizon_preset.as_deref(), Some("ultra"));
+}
+
+#[test]
+fn client_settings_omit_unrecognized_preset_text() {
+    let settings = crate::settings::Settings {
+        graphics_preset: "/home/someone/private".into(),
+        ..Default::default()
+    };
+    assert_eq!(client_settings(&settings).graphics_preset, None);
+}

@@ -7,7 +7,7 @@ use crate::server_perf::{
 };
 use horizon_perf_format::FieldSender;
 use horizon_perf_format::v1::{
-    BenchResult, Machine, Side, Start, StopReason, Trigger, WarningCode,
+    BenchResult, ClientSettings, Machine, Side, Start, StopReason, Trigger, WarningCode,
 };
 use horizon_protocol::connection::Counters;
 use request::{GpuSwitch, StartOptions, Threads};
@@ -304,8 +304,28 @@ fn median(values: &mut Vec<f32>) -> Option<f32> {
     m
 }
 
-/// `Start` for a client capture: its build and machine; the capture fills the rest.
-pub fn start_message(same_process: bool, gpu: Option<&str>) -> Start {
+fn client_settings(settings: &crate::settings::Settings) -> ClientSettings {
+    // Unlike the Horizon choices, the vanilla preset is stored as a free-form String.
+    let graphics_preset = match settings.graphics_preset.as_str() {
+        name @ ("fast" | "fancy" | "fabulous" | "custom") => Some(name.to_owned()),
+        _ => None,
+    };
+    ClientSettings {
+        render_distance: u32::try_from(settings.render_distance).ok(),
+        simulation_distance: u32::try_from(settings.simulation_distance).ok(),
+        lod_distance: Some(settings.horizon.lod_distance),
+        far_detail: Some(settings.horizon.far_detail.name().to_owned()),
+        graphics_preset,
+        horizon_preset: Some(settings.horizon.preset.name().to_owned()),
+    }
+}
+
+/// `Start` for a client capture: its build, machine, and client settings; the capture fills the rest.
+pub fn start_message(
+    same_process: bool,
+    gpu: Option<&str>,
+    settings: &crate::settings::Settings,
+) -> Start {
     let mut machine: Machine = server_perf::machine(Some(
         server_perf::hardware().unwrap_or_else(server_perf::hardware_now),
     ));
@@ -315,6 +335,7 @@ pub fn start_message(same_process: bool, gpu: Option<&str>) -> Start {
     Start {
         build: Some(server_perf::build()),
         machine: Some(machine),
+        client_settings: Some(client_settings(settings)),
         same_process,
         ..Start::default()
     }

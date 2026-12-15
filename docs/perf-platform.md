@@ -286,6 +286,7 @@ message Start {
   uint32 players = 14;
   uint64 world_fs_used_mb = 15;
   uint64 world_fs_total_mb = 16;
+  ClientSettings client_settings = 17;     // client's view and graphics choices at capture start
 }
 
 message HealthSample {
@@ -393,8 +394,12 @@ Notes on fields:
   delivery can be limited by the kernel's accounting rate even when `Options.hz` requests 1,000 Hz.
   The summary and `query meta` distinguish achieved resolution from that request; `SampleKind.period`
   remains the nominal sample weight, and CPU and wall counts remain separate.
-- `Start.settings`, `game_rules` and `horizon_options` are typed allowlists, never a dump of a file or of the
-  environment (§4).
+- `Start.settings`, `game_rules`, `horizon_options` and `client_settings` are typed allowlists, never a dump of a file
+  or of the environment (§4).
+- `query meta` shows the client's choices at capture start under `client_settings`, separate from the server's
+  limits. `render_distance`, `simulation_distance` and `lod_distance` are in chunks (0 for far terrain off).
+  `far_detail` is `full` or `reduced`; `graphics_preset` and `horizon_preset` name the vanilla and Horizon presets,
+  respectively. Server rows and older captures omit `client_settings`.
 - `Start.build.symbols` tells the summary why inlined frames merged.
 - Clients fill the `frame_*` fields and `fps`; servers fill `tps` and `mspt_*`. `cpu_*_cores` are in cores, not
   percent. There are no GC counts, because there is no GC: `allocs_per_s` and `allocator_commit_mb` take their place in

@@ -70,6 +70,14 @@ fn client_fields() -> Vec<Field> {
             max_players: Some(20),
             network_compression_threshold: Some(-1),
         }),
+        client_settings: Some(ClientSettings {
+            render_distance: Some(24),
+            simulation_distance: Some(10),
+            lod_distance: Some(128),
+            far_detail: Some("reduced".into()),
+            graphics_preset: Some("fabulous".into()),
+            horizon_preset: Some("ultra".into()),
+        }),
         mods: vec![
             Mod {
                 id: "alpha".into(),

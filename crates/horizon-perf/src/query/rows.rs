@@ -357,6 +357,8 @@ pub struct StartInfo {
     pub game_rules: Option<GameRulesInfo>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizon_options: Option<HorizonOptionsInfo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_settings: Option<ClientSettingsInfo>,
     pub mods: Vec<ModInfo>,
 }
 
@@ -392,6 +394,24 @@ pub struct HorizonOptionsInfo {
     pub lod_distance: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anticheat: Option<bool>,
+}
+
+/// The client's view and graphics settings recorded at capture start; absent on server-only and older captures.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClientSettingsInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_distance: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub simulation_distance: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod_distance: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub far_detail: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graphics_preset: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub horizon_preset: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

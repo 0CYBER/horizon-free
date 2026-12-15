@@ -116,6 +116,7 @@ message Start {
   uint32 players = 14;
   uint64 world_fs_used_mb = 15;
   uint64 world_fs_total_mb = 16;
+  ClientSettings client_settings = 17;
 }
 
 enum Symbols {
@@ -210,6 +211,20 @@ message HorizonOptions {
   // How far the server serves LOD tiles, in chunks; 0 when off.
   optional uint32 lod_distance = 2;
   optional bool anticheat = 3;
+}
+
+// Client choices at capture start, not the server's limits. Distances are in chunks.
+message ClientSettings {
+  optional uint32 render_distance = 1;
+  optional uint32 simulation_distance = 2;
+  // Far-terrain range; 0 when off.
+  optional uint32 lod_distance = 3;
+  // "full" or "reduced".
+  optional string far_detail = 4;
+  // Vanilla graphicsPreset: "fast", "fancy", "fabulous" or "custom".
+  optional string graphics_preset = 5;
+  // Horizon preset: "full_performance", "performance", "balanced", "quality", "ultra" or "custom".
+  optional string horizon_preset = 6;
 }
 
 enum ModKind {
