@@ -194,6 +194,7 @@ mod tests {
             game_versions: Vec::new(),
             loaders: Vec::new(),
             blocked: None,
+            built_for: None,
         }
     }
 
