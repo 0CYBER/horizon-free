@@ -511,6 +511,80 @@ fn finishes(m: &Arc<Mutex<Mock>>) -> usize {
 
 /// A live session is reused: the account is proved with Mojang once per service session, not
 /// once per refresh (the Wardrobe used to sign in again every few minutes).
+/// A change made while the service was answering (the trip's clone predates
+/// it) survives the reply instead of being reverted.
+#[test]
+fn a_change_made_while_the_service_answered_is_kept() {
+    let account = || -> Me {
+        serde_json::from_value(me("claimed", json!(["founder_visor"]), json!({}))).unwrap()
+    };
+    let mut view = Saved {
+        me: Some(account()),
+        ..Saved::default()
+    };
+    let mut trip = view.clone();
+    // The service's newer answer, which does not know the click yet.
+    trip.me
+        .as_mut()
+        .unwrap()
+        .equipped
+        .insert("head".into(), "buyer_hat".into());
+    trip.absorb(&view, &[]);
+    assert!(trip.pending.is_empty(), "nothing new to keep");
+    assert_eq!(
+        trip.me.as_ref().unwrap().equipped.get("head"),
+        Some(&"buyer_hat".to_owned()),
+        "a change the view does not wait on is not reverted"
+    );
+    view.change(Change::Equip {
+        slot: "head".into(),
+        item: Some("founder_visor".into()),
+    });
+    trip.absorb(&view, &[]);
+    assert_eq!(trip.pending, view.pending);
+    assert_eq!(
+        trip.me.as_ref().unwrap().equipped.get("head"),
+        Some(&"founder_visor".to_owned())
+    );
+    // Absorbing the same state again keeps one copy.
+    trip.absorb(&view, &[]);
+    assert_eq!(trip.pending.len(), 1);
+}
+
+/// A change that was already waiting when the trip started was sent by its own
+/// sync: only what came after it is put back, so nothing is sent twice.
+#[test]
+fn a_change_the_trip_already_sent_is_not_put_back() {
+    let account = || -> Me {
+        serde_json::from_value(me("claimed", json!(["founder_visor", "hat"]), json!({}))).unwrap()
+    };
+    let mut view = Saved {
+        me: Some(account()),
+        ..Saved::default()
+    };
+    view.change(Change::Equip {
+        slot: "head".into(),
+        item: Some("founder_visor".into()),
+    });
+    let mut trip = view.clone();
+    let started_with = trip.pending.clone();
+    // Its sync sent that one, and the reply no longer waits.
+    trip.pending.clear();
+    // Clicked while it was away.
+    view.change(Change::Equip {
+        slot: "head".into(),
+        item: Some("hat".into()),
+    });
+    trip.absorb(&view, &started_with);
+    assert_eq!(
+        trip.pending,
+        [Change::Equip {
+            slot: "head".into(),
+            item: Some("hat".into())
+        }]
+    );
+}
+
 #[test]
 fn a_live_session_is_reused_between_refreshes() {
     let (m, service) = serve(|_| {});
