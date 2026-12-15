@@ -118,6 +118,10 @@ fn lists_what_each_world_is() {
     assert_eq!(all[2].mode, "Creative");
     assert_eq!(find(&home, "my SURVIVAL").unwrap().folder, "Survival");
     assert!(find(&home, "nope").is_err());
+    // Accented names fold Unicode case too, as the lists sort them.
+    world(&home, "Café", vec![("LevelName", name("Café"))]);
+    assert_eq!(find(&home, "CAFÉ").unwrap().folder, "Café");
+    assert_eq!(find(&home, "café").unwrap().folder, "Café");
     fs::remove_dir_all(&home).unwrap();
 }
 

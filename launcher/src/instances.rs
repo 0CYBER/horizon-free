@@ -854,12 +854,20 @@ fn launch_instances() -> Result<Vec<Instance>, String> {
     ))
 }
 
+/// Whether two display names are the same ignoring case, with Unicode
+/// folding (as the lists sort them): `CAFÉ` matches `café`.
+fn folded_name_eq(a: &str, b: &str) -> bool {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+}
+
 fn find_in(all: &[Instance], query: &str) -> Result<Instance, String> {
     let q = query.trim();
     let bare = |id: &str| id.split_once(':').map_or(id, |(_, rest)| rest).to_string();
     all.iter()
         .find(|i| i.id == q)
-        .or_else(|| all.iter().find(|i| i.name.eq_ignore_ascii_case(q)))
+        .or_else(|| all.iter().find(|i| folded_name_eq(&i.name, q)))
         .or_else(|| all.iter().find(|i| bare(&i.id) == q))
         .cloned()
         .ok_or_else(|| format!("No instance {q}: horizon-launcher instance list shows them"))
@@ -1311,7 +1319,7 @@ fn create_checked_in(
         store.forget_missing(own);
     }
     let all = list_with_store(game_home, own.unwrap_or_default(), &store);
-    if all.iter().any(|i| i.name.eq_ignore_ascii_case(name)) {
+    if all.iter().any(|i| folded_name_eq(&i.name, name)) {
         return Err(name_taken(name));
     }
     if let Some(from) = from.filter(|f| matches!(f.kind, Kind::Port | Kind::Pack)) {
@@ -1500,11 +1508,13 @@ fn edit_checked_in(
         }
         // Only a new name is checked: an import can share a name, and changing anything
         // else about it must still work.
-        let renamed = !name.eq_ignore_ascii_case(&instance.name);
+        // A case-only change still counts as a rename here: the duplicate
+        // check below folds case, so it must run for `CAFÉ` -> `café` too.
+        let renamed = name != &instance.name;
         if renamed
             && all
                 .iter()
-                .any(|i| i.id != instance.id && i.name.eq_ignore_ascii_case(name))
+                .any(|i| i.id != instance.id && folded_name_eq(&i.name, name))
         {
             return Err(name_taken(name));
         }

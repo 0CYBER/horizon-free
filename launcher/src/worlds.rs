@@ -218,12 +218,20 @@ fn size(dir: &Path) -> u64 {
         .sum()
 }
 
+/// Whether two names are the same ignoring case, with Unicode folding (as
+/// the lists sort them): `CAFÉ` matches `café`.
+fn same_name(a: &str, b: &str) -> bool {
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .eq(b.chars().flat_map(char::to_lowercase))
+}
+
 /// The world in `home` a command names: its folder, or its name (any case).
 pub fn find(home: &Path, query: &str) -> Result<World, String> {
     let all = list(home);
     all.iter()
         .find(|w| w.folder == query)
-        .or_else(|| all.iter().find(|w| w.name.eq_ignore_ascii_case(query)))
+        .or_else(|| all.iter().find(|w| same_name(&w.name, query)))
         .cloned()
         .ok_or_else(|| format!("No world {query} in {}", home.join("saves").display()))
 }
