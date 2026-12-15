@@ -639,11 +639,20 @@ impl<'p> NearestPlayers<'p> {
 
 /// Up to this many players, a spawn start measures to every one.
 const PLAYERS_SCANNED: usize = 8;
+/// Whether any loaded mod listens to `potential_spawns`.
+fn potential_spawns_hooked() -> bool {
+    mod_api::__private::listened(mod_api::HookId::PotentialSpawns)
+}
+
 /// What a level reads of the game beyond its world view, for the serial pass (`&Game`, which also
 /// answers the server mods) and for a lane of the parallel one ([`NoGame`]).
 pub(super) trait LevelHost: Sized {
     /// The game's mobs, scanned for a box query before the grid is built.
     fn mobs(&self) -> &[Mob];
+    /// Whether server mods hear `potential_spawns` on this host (`false` on a parallel lane).
+    fn spawn_hooks(&self) -> bool {
+        false
+    }
     fn potential_spawns(&self, category: Category, pos: [i32; 3], entries: &mut Vec<SpawnEntry>);
     /// `mob_spawn_placement_check` for the level's spawn at `at`; `vanilla` where nothing listens.
     fn placement_check(
@@ -669,6 +678,9 @@ pub(super) trait LevelHost: Sized {
 impl LevelHost for &Game<'_> {
     fn mobs(&self) -> &[Mob] {
         &self.mobs
+    }
+    fn spawn_hooks(&self) -> bool {
+        potential_spawns_hooked()
     }
     fn potential_spawns(&self, category: Category, pos: [i32; 3], entries: &mut Vec<SpawnEntry>) {
         let mut canceled = false;
@@ -1194,7 +1206,7 @@ impl<H: LevelHost> SpawnLevel for Level<'_, H> {
 }
 impl<H: LevelHost> NaturalLevel for Level<'_, H> {
     fn spawn_hooks(&self) -> bool {
-        !mod_api::__private::mods().is_empty()
+        self.game.spawn_hooks()
     }
     fn position_check(
         &self,
@@ -1925,8 +1937,7 @@ impl<'a> Game<'a> {
             // The chunks' attempts in lanes, committed in the pass's order, where the parallel tick
             // is on and nothing keeps the draws on this thread (`parallel::lanes_for`).
             #[cfg(feature = "upstream-parallel-mobs")]
-            let lanes =
-                parallel::lanes_for(&level, scratch.candidates.len(), !categories.is_empty());
+            let lanes = parallel::lanes_for(scratch.candidates.len(), !categories.is_empty());
             #[cfg(not(feature = "upstream-parallel-mobs"))]
             let lanes: Option<usize> = None;
             #[cfg(feature = "upstream-parallel-mobs")]
@@ -3908,6 +3919,78 @@ mod tests {
             phases,
             ["spawn_raids", "spawn_natural", "spawn_custom"],
             "ServerLevel.tick ticks the raids before the chunk source's spawns"
+        );
+    }
+
+    /// `NaturalLevel::spawn_hooks` only gates `potential_spawns`: loading a mod with unrelated
+    /// hooks or other spawn hooks keeps the zero-allocation `mobs_at` fast path enabled.
+    #[test]
+    fn spawn_hooks_only_enables_potential_spawns_listeners() {
+        struct UnrelatedMod;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for UnrelatedMod {
+            fn entity_join_level(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                _: &mut mod_api::EntityJoinLevelEvent<'_>,
+            ) -> mod_api::Flow {
+                mod_api::Flow::Continue
+            }
+        }
+        struct PlacementOnly;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for PlacementOnly {
+            fn mob_spawn_placement_check(
+                &self,
+                _: &dyn mod_api::Host,
+                _: &mut mod_api::MobSpawnPlacementCheckEvent<'_>,
+            ) {
+            }
+        }
+        struct PositionOnly;
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for PositionOnly {
+            fn mob_spawn_position_check(
+                &self,
+                _: &dyn mod_api::Host,
+                _: &mut mod_api::MobSpawnPositionCheckEvent<'_>,
+            ) {
+            }
+        }
+
+        assert!(!potential_spawns_hooked());
+        assert!(!NoGame.spawn_hooks());
+
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new("unrelated", Box::new(UnrelatedMod))].into(),
+            || assert!(!potential_spawns_hooked()),
+        );
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new("placement", Box::new(PlacementOnly))].into(),
+            || assert!(!potential_spawns_hooked()),
+        );
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new("position", Box::new(PositionOnly))].into(),
+            || assert!(!potential_spawns_hooked()),
+        );
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new(
+                "finalize",
+                Box::new(FinalizeMod(FinalizeAnswer::Pass)),
+            )]
+            .into(),
+            || assert!(!potential_spawns_hooked()),
+        );
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new(
+                "potential",
+                Box::new(SulfurCubesOnly),
+            )]
+            .into(),
+            || {
+                assert!(potential_spawns_hooked());
+                assert!(!NoGame.spawn_hooks());
+            },
         );
     }
 }
