@@ -2,6 +2,59 @@ use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
 
 #[test]
+fn short_names_are_scrubbed_and_empty_ones_do_not_corrupt() {
+    assert_eq!(
+        private("Al went in", None, &["Al".to_string(), String::new()]),
+        "<player> went in"
+    );
+}
+
+#[test]
+fn short_names_collected_from_player_files_are_scrubbed() {
+    // Through `names`, not just `private`: collecting must keep 1-2 character
+    // player names too, or the scrubber never sees them.
+    let homes: Vec<std::path::PathBuf> = ["Al", "Bo"]
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let home = std::env::temp_dir()
+                .join(format!("horizon-short-names-{}-{i}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&home);
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(home.join("horizon-player.txt"), format!("{name}\n")).unwrap();
+            home
+        })
+        .collect();
+    let refs: Vec<&Path> = homes.iter().map(|h| h.as_path()).collect();
+    let collected = names(&refs);
+    assert!(collected.iter().any(|n| n == "Al"), "{collected:?}");
+    assert!(collected.iter().any(|n| n == "Bo"), "{collected:?}");
+    assert_eq!(
+        private("Al went in and Bo stayed", None, &collected),
+        "<player> went in and <player> stayed"
+    );
+    for home in &homes {
+        let _ = std::fs::remove_dir_all(home);
+    }
+}
+
+#[test]
+fn exotic_case_mappings_do_not_panic_the_scrubber() {
+    // 'İ' grows and the Kelvin sign shrinks under lowercasing: matching
+    // stays in the original text, and a one-letter name inside a longer
+    // token is not a word.
+    assert_eq!(private("İİaK", None, &["a".to_string()]), "İİaK");
+    assert_eq!(
+        private("İ AL total", None, &["al".to_string()]),
+        "İ <player> total"
+    );
+    assert_eq!(
+        private("Already al", None, &["al".to_string()]),
+        "Already <player>"
+    );
+}
+
+#[test]
 fn search_matches_every_word_in_any_case() {
     assert!(matches(
         "[12:00:01] [Render thread/WARN]: Missing texture",
