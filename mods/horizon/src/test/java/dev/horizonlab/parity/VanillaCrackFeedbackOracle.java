@@ -41,9 +41,10 @@ public final class VanillaCrackFeedbackOracle {
 
     static final class Observer extends ServerPlayer {
         Level world;
+        boolean inRange = true;
         Observer() { super(null, null, null, null); }
         @Override public ServerLevel level() { return world; }
-        @Override public boolean isWithinBlockInteractionRange(BlockPos pos, double buffer) { return true; }
+        @Override public boolean isWithinBlockInteractionRange(BlockPos pos, double buffer) { return inRange; }
     }
 
     static final class Mode extends ServerPlayerGameMode {
@@ -89,6 +90,15 @@ public final class VanillaCrackFeedbackOracle {
         state.speed = 1.0f / 1.5f / 100.0f;
         set(mode, "lastSentState", -1);
         increment.invoke(mode, state, pos, 0);
+        mode.handleBlockBreakAction(pos, Action.ABORT_DESTROY_BLOCK, Direction.UP, 319, 1);
+        // Out of reach ("too far"): STOP is ignored and the active dig stands, so the
+        // ABORT that follows still ends it (one clear stage, for the dig's own block).
+        player.inRange = false;
+        set(mode, "gameTicks", 103);
+        set(mode, "destroyProgressStart", 100);
+        set(mode, "destroyPos", pos);
+        set(mode, "isDestroyingBlock", true);
+        mode.handleBlockBreakAction(pos, Action.STOP_DESTROY_BLOCK, Direction.UP, 319, 1);
         mode.handleBlockBreakAction(pos, Action.ABORT_DESTROY_BLOCK, Direction.UP, 319, 1);
         Files.writeString(Path.of(args[0]), level.stages.toString());
     }

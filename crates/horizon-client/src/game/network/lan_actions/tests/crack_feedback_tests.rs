@@ -260,6 +260,36 @@ fn crack_packets_follow_start_clock_and_strict_observer_radius() {
             );
             assert!(block_updates(&receivers[0]).is_empty(), "far ABORT");
             assert!(cracks(&receivers[1]).is_empty(), "far ABORT");
+            // Out of reach, STOP is acknowledged and ignored: the active dig and its
+            // START clock stand, so the ABORT that follows still ends that dig (and
+            // clears its crack). The guest must be back for the sections below.
+            game.lan_guest_packet(1, action(0));
+            assert_eq!(cracks(&receivers[1]), [(1, pos, 0)]);
+            let dig_start = game.lan.as_ref().unwrap().play[&1].dig_start;
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update(0, |g| g.position = [40.0, 100.0, 0.5]);
+            game.lan_guest_packet(1, action(3));
+            assert!(cracks(&receivers[1]).is_empty(), "far STOP sends no crack");
+            let play = &game.lan.as_ref().unwrap().play[&1];
+            assert_eq!(play.digging.map(|(dug, _)| dug), Some(pos), "far STOP keeps the dig");
+            assert!(play.mining.is_some(), "far STOP keeps the mining state");
+            assert_eq!(play.destroy_pos, Some(pos), "far STOP keeps the clock's block");
+            assert_eq!(play.dig_start, dig_start, "far STOP keeps the clock");
+            game.lan_guest_packet(1, action(2));
+            let far_abort = cracks(&receivers[1]);
+            assert_eq!(far_abort, [(1, pos, 255)], "far ABORT clears the kept dig");
+            trace.extend(far_abort);
+            assert!(game.lan.as_ref().unwrap().play[&1].digging.is_none());
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .guests
+                .update(0, |g| g.position = [0.5, 100.0, 0.5]);
             // A restricted START must not publish the previous dig's mining state for
             // a different target, nor replace its START clock.
             game.lan_guest_packet(1, action(0));
