@@ -127,8 +127,8 @@ pub fn pearl_gateway(
     if !matches!(pearl.kind, ProjectileKind::EnderPearl) {
         return None;
     }
-    let size = pearl.kind.size() as f32;
-    swept_gateway(pearl.previous, pearl.position, size, size, is_gateway)
+    let [width, height, _] = pearl.dims();
+    swept_gateway(pearl.previous, pearl.position, width, height, is_gateway)
 }
 
 /// A thrown ender pearl at its gateway's exit `at`

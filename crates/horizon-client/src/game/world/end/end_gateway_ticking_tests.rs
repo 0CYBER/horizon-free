@@ -45,6 +45,7 @@ fn item(id: u32, at: Vec3) -> ItemEntity {
         needs_sync: false,
         stuck: Vec3::ZERO,
         was_touching_water: false,
+        size_answer: None,
     }
 }
 

@@ -115,7 +115,8 @@ impl Game<'_> {
         let (world, facts) = (&self.world, self.res.facts());
         let (registry, collision) = (self.pack.assets.registry, self.collision);
         let mut tops = Vec::new();
-        let rocket = Rocket::bounds_at;
+        let dims = r.dims();
+        let rocket = |p| Rocket::bounds_for_dims(p, dims);
         let effects = horizon_client::falling_block::Effects {
             bounds: rocket,
             from,
@@ -194,6 +195,7 @@ impl Game<'_> {
             was_touching_water: false,
             first_tick: true,
             fire_ticks: 0,
+            size_answer: None,
         }
     }
     /// `FireworkRocketItem.useOn`: launch from the clicked point.
@@ -369,6 +371,7 @@ impl Game<'_> {
         };
     }
     pub(super) fn tick_rockets(&mut self) {
+        self.native_rocket_sizes();
         let targets = if self.rockets.is_empty() {
             Vec::new()
         } else {

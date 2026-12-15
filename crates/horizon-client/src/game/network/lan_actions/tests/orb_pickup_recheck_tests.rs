@@ -60,6 +60,7 @@ fn test_orb(id: u32, x: f64, value: i32, count: u32) -> ExperienceOrb {
         no_gravity: true,
         following: None,
         fall_distance: 0.0,
+        size_answer: None,
     }
 }
 

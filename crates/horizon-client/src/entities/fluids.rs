@@ -203,7 +203,7 @@ impl ExperienceOrb {
     /// orb's box and pushes its velocity by any water or lava current; water
     /// resets its fall, and `Entity.baseTick` halves it in lava (`isInLava`
     /// is false on the orb's first tick, `Entity.firstTick`). Answers
-    /// `isEyeInFluid(FluidTags.WATER)` for the eye the scan reads, `0.425`
+    /// `isEyeInFluid(FluidTags.WATER)` for the effective eye, normally `0.425`
     /// above the orb's feet, `isInWater`, and `isInLava` (before
     /// `Entity.firstTick` is taken into account).
     pub fn update_fluids(
@@ -215,7 +215,7 @@ impl ExperienceOrb {
         let (water, lava, eye) = update_entity_fluids(
             self.bounds(),
             self.position,
-            self.position.y + f64::from(0.425f32),
+            self.position.y + self.eye_height(),
             &mut self.velocity,
             world,
             fluids,
@@ -505,6 +505,7 @@ mod tests {
             needs_sync: false,
             stuck: Vec3::ZERO,
             was_touching_water: false,
+            size_answer: None,
         };
         let mut still = item.clone();
         assert!(still.tick(
@@ -609,6 +610,7 @@ mod tests {
             air: 300,
             following: None,
             fire_ticks: 0,
+            size_answer: None,
         };
         let mut still = orb.clone();
         assert!(still.tick(
@@ -713,6 +715,7 @@ mod tests {
             air: 300,
             following: None,
             fire_ticks: 0,
+            size_answer: None,
         };
         assert!(orb.tick(
             &world,

@@ -15,6 +15,7 @@ pub fn candidate(id: u32, pos: [i32; 3], facing: u8) -> Painting {
         width: 1,
         height: 1,
         check_interval: 0,
+        size_answer: None,
     }
 }
 

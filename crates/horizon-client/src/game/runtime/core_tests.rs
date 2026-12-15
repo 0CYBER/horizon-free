@@ -711,6 +711,7 @@ fn a_falling_block_keeps_its_model_offset() {
         stuck: Vec3::ZERO,
         damage: horizon_client::falling_block::Damage::default(),
         saved: None,
+        size_answer: None,
     };
     // OffsetType.XZ: one offset per column (Mth.getSeed(x, 0, z)).
     let offset = |state: BlockStateId, x: i32, z: i32| {

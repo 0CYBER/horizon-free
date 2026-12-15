@@ -54,6 +54,7 @@ fn matches_the_executed_java_private_method() {
                 air: 300,
                 following: None,
                 fire_ticks: 0,
+                size_answer: None,
             };
             orb.set_underwater_movement();
             [

@@ -261,10 +261,70 @@ impl Game<'_> {
             // ArmorStand.getDefaultDimensions: a marker's are empty, a small
             // stand's are BABY_DIMENSIONS, whose eye height is 0.9875F.
             Target::Stand(id) => match self.armor_stands.iter().find(|a| a.id == id) {
-                Some(a) if a.marker => 0.0,
-                Some(a) if a.small => f64::from(0.9875f32),
-                _ => self.type_eye_height(&self.target_type(t)),
+                Some(a) => a.eye_height(),
+                None => self.type_eye_height(&self.target_type(t)),
             },
+            Target::Item(id) => self
+                .dropped
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Orb(id) => self
+                .orbs
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Boat(id) => self
+                .boats
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Cart(id) => self
+                .carts
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Projectile(id) => self
+                .creatures
+                .projectiles
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Tnt(id) => self
+                .tnts
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Falling(id) => self
+                .falling
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Rocket(id) => self
+                .rockets
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Trident(id) => self
+                .tridents
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Frame(id) => self
+                .item_frames
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Painting(id) => self
+                .paintings
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
+            Target::Cushion(id) => self
+                .cushions
+                .iter()
+                .find(|e| e.id == id)
+                .map_or_else(|| self.type_eye_height(&self.target_type(t)), |e| e.eye_height()),
             // Entity.getEyeHeight: the type's dimensions.
             _ => self.type_eye_height(&self.target_type(t)),
         }

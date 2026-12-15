@@ -642,6 +642,7 @@ mod frame_pick_tests {
             random: horizon_core::random::EntityRandom::own(
                 horizon_core::random::LegacyRandom::new(0),
             ),
+            size_answer: None,
         };
         let picked = f.item.clone().unwrap_or_else(|| f.item_stack_with_data());
         assert_eq!(&*picked.item, "minecraft:item_frame");

@@ -1188,6 +1188,7 @@ mod tests {
                 air: 300,
                 no_gravity: true,
                 following: None,
+                size_answer: None,
             });
             let orb = game.entity(43).unwrap();
             assert_eq!(orb.tick_count(game), Some(21));
@@ -1285,6 +1286,7 @@ mod tests {
                 health: 5,
                 air: 300,
                 following: None,
+                size_answer: None,
             });
             game.boats
                 .push(Boat::new(42, "oak".into(), Vec3::ZERO, 0.0));
@@ -1359,6 +1361,7 @@ mod tests {
                 stuck: Vec3::ZERO,
                 damage: horizon_client::falling_block::Damage::falling("minecraft:sand"),
                 saved: None,
+                size_answer: None,
             });
             let falling = game.entity(falling).unwrap();
             assert_eq!(falling.portal_cooldown(game), Some(25));
@@ -1538,6 +1541,7 @@ mod tests {
                 stuck: Vec3::ZERO,
                 damage: horizon_client::falling_block::Damage::falling("minecraft:sand"),
                 saved: None,
+                size_answer: None,
             });
             let falling = game.entity(id).unwrap();
             assert!(!falling.set_portal_cooldown(game, 40));
@@ -1986,6 +1990,7 @@ mod detonate_tests {
                 power: 4.0,
                 used_portal: false,
                 block_state: None,
+                size_answer: None,
             });
             game.native_joins_flush(false, 0);
             game.native_joins_flush(false, 0);
@@ -2037,6 +2042,7 @@ mod fuse_tests {
                 power: 4.0,
                 used_portal: false,
                 block_state: None,
+                size_answer: None,
             });
             game.native_joins_flush(false, 0);
             game.native_joins_flush(false, 0);

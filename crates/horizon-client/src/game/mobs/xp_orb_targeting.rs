@@ -104,6 +104,7 @@ mod tests {
             air: 300,
             health: 5,
             following: None,
+            size_answer: None,
         }
     }
 

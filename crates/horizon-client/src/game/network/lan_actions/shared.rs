@@ -2969,6 +2969,7 @@ mod pickup_xp_tests {
                 no_gravity: true,
                 following: None,
                 fall_distance: 0.0,
+                size_answer: None,
             });
             game.guest_orbs(0);
             let left = game.orbs.iter().any(|o| o.id == 40);

@@ -413,6 +413,7 @@ impl Game<'_> {
     }
     /// BlockAttachedEntity.tick: check survival every 100 ticks.
     pub(super) fn tick_paintings(&mut self) {
+        self.native_painting_sizes();
         // ServerLevel.tick: only entities in entity-ticking chunks tick.
         let ticking = self.entity_ticking_area();
         let mut i = 0;
@@ -610,6 +611,7 @@ mod tests {
             width: 1,
             height: 1,
             check_interval: 0,
+            size_answer: None,
         };
         let mut f = ItemFrame {
             attachment_lifetime: Default::default(),
@@ -626,6 +628,7 @@ mod tests {
             check_interval: 0,
             custom_name: None,
             random: horizon_core::random::EntityRandom::own(horizon_client::random_source::entity()),
+            size_answer: None,
         };
         for glow in [false, true] {
             f.glow = glow;

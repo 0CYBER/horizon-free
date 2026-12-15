@@ -658,6 +658,7 @@ mod tests {
             check_interval: 0,
             custom_name: None,
             random: horizon_core::random::EntityRandom::own(LegacyRandom::new(1)),
+            size_answer: None,
         });
         game.paintings.push(Painting {
             attachment_lifetime: Default::default(),
@@ -669,6 +670,7 @@ mod tests {
             width: 1,
             height: 1,
             check_interval: 0,
+            size_answer: None,
         });
         game.cushions.push(Cushion {
             attachment_lifetime: Default::default(),
@@ -680,6 +682,7 @@ mod tests {
             color: 0,
             check_interval: 0,
             custom_name: None,
+            size_answer: None,
         });
         game.crystals.push(crate::game::dragon::Crystal {
             attachment_lifetime: Default::default(),

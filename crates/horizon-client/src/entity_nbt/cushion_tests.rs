@@ -30,6 +30,7 @@ fn cushion_save_preserves_color_anchor_rotation_and_unknown_data() {
         color: 14,
         check_interval: 55,
         custom_name: None,
+        size_answer: None,
     };
     let raw = Tag::compound([("CustomName", string("Seat"))]);
     let tag = cushion_to_nbt(&cushion, [1, 2, 3, 4], Some(&raw));

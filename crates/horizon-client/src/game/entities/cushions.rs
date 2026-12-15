@@ -286,6 +286,7 @@ impl Game<'_> {
             // `EntityType.createDefaultStackConfig`: `Entity.applyImplicitComponents`
             // copies the stack's `CUSTOM_NAME` onto the placed cushion.
             custom_name: stack.data().and_then(|d| d.custom_name.clone()),
+            size_answer: None,
         };
         // `createDefaultStackConfig`'s other half: the stack's `custom_data`
         // and its `entity_data` merged over the cushion (`TypedEntityData.loadInto`),
@@ -551,6 +552,7 @@ impl Game<'_> {
 
     /// `BlockAttachedEntity.tick`: survive and burn checks after the post-increment reaches 100.
     pub(super) fn tick_cushions(&mut self) {
+        self.native_cushion_sizes();
         let ticking = self.entity_ticking_area();
         let mut i = 0;
         while i < self.cushions.len() {
@@ -857,6 +859,7 @@ mod tests {
             color: 1,
             check_interval: 0,
             custom_name: Some(Tag::String("Seat".into())),
+            size_answer: None,
         };
         let stack = c.item_stack_with_data();
         assert_eq!(&*stack.item, "minecraft:orange_cushion");

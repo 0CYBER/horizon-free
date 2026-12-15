@@ -820,6 +820,7 @@ mod render_bounds_tests {
             random: horizon_core::random::EntityRandom::own(
                 horizon_core::random::LegacyRandom::new(0),
             ),
+            size_answer: None,
         };
         let bounds = frame.render_bounds(1.0);
         assert!(bounds.min_position().x <= -0.71875);
@@ -1924,7 +1925,8 @@ impl Entity for ItemEntity {
     }
     stored_motion!();
     fn portal_size(&self) -> Option<(f32, f32)> {
-        Some((0.25, 0.25))
+        let [w, h, _] = self.dims();
+        Some((w, h))
     }
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Item(self.id))
@@ -2008,7 +2010,8 @@ impl Entity for ExperienceOrb {
     }
     stored_motion!();
     fn portal_size(&self) -> Option<(f32, f32)> {
-        Some((0.5, 0.5))
+        let [w, h, _] = self.dims();
+        Some((w, h))
     }
     fn selector_target(&self) -> Option<Target> {
         Some(Target::Orb(self.id))
@@ -2100,12 +2103,13 @@ impl Entity for Boat {
     fn is_vehicle(&self) -> bool {
         true
     }
-    /// `Boat.getEyeY`: the top of the 0.5625 box.
+    /// `Boat.getEyeY`: the top of the 0.5625 box, or the `entity_size` answer's eye height.
     fn fluid_eye_y(&self) -> f64 {
-        self.position.y + super::boats::HEIGHT
+        self.position.y + self.eye_height()
     }
     fn portal_size(&self) -> Option<(f32, f32)> {
-        Some((super::boats::WIDTH as f32, super::boats::HEIGHT as f32))
+        let [w, h, _] = self.dims();
+        Some((w, h))
     }
     fn can_use_portal(&self, game: &Game<'_>) -> bool {
         game.vehicle_can_use_portal(self.id)
@@ -2196,10 +2200,8 @@ impl Entity for Minecart {
         true
     }
     fn portal_size(&self) -> Option<(f32, f32)> {
-        Some((
-            super::minecarts::WIDTH as f32,
-            super::minecarts::HEIGHT as f32,
-        ))
+        let [w, h, _] = self.dims();
+        Some((w, h))
     }
     fn can_use_portal(&self, game: &Game<'_>) -> bool {
         game.vehicle_can_use_portal(self.id)
@@ -2448,7 +2450,8 @@ impl Entity for PrimedTnt {
     }
     /// `PrimedTnt` is 0.98 across.
     fn portal_size(&self) -> Option<(f32, f32)> {
-        Some((0.98, 0.98))
+        let [w, h, _] = self.dims();
+        Some((w, h))
     }
     fn can_use_portal(&self, game: &Game<'_>) -> bool {
         game.tnt_can_use_portal(self.id)
@@ -2549,7 +2552,7 @@ impl Entity for FallingBlock {
         Some(Target::Falling(self.id))
     }
     fn bounds(&self) -> Aabb {
-        horizon_client::falling_block::bounds(self.position)
+        FallingBlock::bounds(self)
     }
 }
 
@@ -2692,7 +2695,7 @@ impl Entity for Projectile {
         !self.stuck && !self.kind.ignores_blast()
     }
     fn explosion_eye_height(&self) -> f64 {
-        self.kind.eye_height()
+        self.eye_height()
     }
     fn push_from_explosion(&mut self, push: Vec3) {
         if let Some(summed) = finite_velocity_add(self.velocity, push) {
@@ -2794,7 +2797,10 @@ impl Entity for Rocket {
     stored_motion!();
     /// A rocket that carries its owner stays.
     fn portal_size(&self) -> Option<(f32, f32)> {
-        (self.attached_to.is_none() && !self.attached).then_some((0.25, 0.25))
+        (self.attached_to.is_none() && !self.attached).then(|| {
+            let [w, h, _] = self.dims();
+            (w, h)
+        })
     }
     fn portal_from(&self) -> Option<Vec3> {
         Some(self.previous)
@@ -2876,7 +2882,8 @@ impl Entity for ThrownTrident {
     }
     stored_motion!();
     fn portal_size(&self) -> Option<(f32, f32)> {
-        Some((0.5, 0.5))
+        let [w, h, _] = self.dims();
+        Some((w, h))
     }
     fn portal_from(&self) -> Option<Vec3> {
         Some(self.previous)
@@ -2891,16 +2898,12 @@ impl Entity for ThrownTrident {
     fn pushed_by_explosion(&self) -> bool {
         !self.in_ground
     }
-    /// `EntityType.TRIDENT`: eyes at 0.13.
+    /// `EntityType.TRIDENT`: eyes at 0.13, or the `entity_size` answer's eye height.
     fn explosion_eye_height(&self) -> f64 {
-        f64::from(0.13_f32)
+        self.eye_height()
     }
     fn bounds(&self) -> Aabb {
-        let p = self.position;
-        Aabb::new(
-            Vec3::new(p.x - 0.25, p.y, p.z - 0.25),
-            Vec3::new(p.x + 0.25, p.y + 0.5, p.z + 0.25),
-        )
+        ThrownTrident::bounds(self)
     }
     /// `AbstractArrow.noPhysics`, set once a loyal trident turns back. Its own
     /// field is the write's store, so `stored` is None for a trident.
@@ -3295,6 +3298,7 @@ mod set_rotation_tests {
             rotation: [0.0, 0.0],
             following: None,
             fire_ticks: 0,
+            size_answer: None,
         };
         orb.set_rotation([90.0, 10.0]);
         assert_eq!(orb.rotation(), [90.0, 10.0]);

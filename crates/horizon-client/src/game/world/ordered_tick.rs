@@ -220,6 +220,7 @@ impl Game<'_> {
     /// block that joined before `cut` and has not ticked this tick.
     pub(super) fn run_ordered_ticks(&mut self, cut: JoinSeq, late: bool) -> Result<()> {
         let _span = horizon_client::spans::guard("ordered_ticks");
+        self.native_ordered_entity_sizes();
         let mut first_error = None;
         let mut followed = None;
         let mut events = false;
@@ -355,8 +356,7 @@ impl Game<'_> {
                         };
                         events = true;
                         let f = &self.falling[i];
-                        let area = horizon_client::falling_block::bounds(f.position)
-                            .expand_towards(f.velocity);
+                        let area = f.bounds().expand_towards(f.velocity);
                         obstacles
                             .get_or_insert_with(|| {
                                 horizon_client::entities::ObstacleGrid::new(

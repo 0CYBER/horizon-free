@@ -31,6 +31,7 @@ fn frame(id: u32, pos: [i32; 3], facing: u8) -> ItemFrame {
         join: Default::default(),
         custom_name: None,
         random: horizon_core::random::EntityRandom::own(horizon_core::random::LegacyRandom::new(0)),
+        size_answer: None,
     }
 }
 
@@ -56,6 +57,7 @@ fn tnt(id: u32) -> PrimedTnt {
         no_gravity: false,
         power: 4.0,
         block_state: None,
+        size_answer: None,
     }
 }
 
@@ -245,6 +247,7 @@ fn a_server_camera_takes_carts_falling_blocks_paintings_and_crystals() {
     cart.pitch = -10.0;
     cart.previous_pitch = -5.0;
     let falling = crate::game::FallingBlock {
+        size_answer: None,
         attachment_lifetime: Default::default(),
         rotation: [30.0, -20.0],
         join: Default::default(),
@@ -265,6 +268,7 @@ fn a_server_camera_takes_carts_falling_blocks_paintings_and_crystals() {
         saved: None,
     };
     let painting = Painting {
+        size_answer: None,
         attachment_lifetime: Default::default(),
         join: Default::default(),
         id: 47,

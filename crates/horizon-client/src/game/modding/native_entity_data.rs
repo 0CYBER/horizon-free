@@ -626,6 +626,7 @@ mod tests {
                 check_interval: 0,
                 custom_name: None,
                 random: EntityRandom::own(LegacyRandom::new(1)),
+                size_answer: None,
             });
             let frame = game.entity(33).unwrap();
             assert_eq!(frame.custom_name(game), Ok(None));
@@ -650,6 +651,7 @@ mod tests {
                 color: 0,
                 check_interval: 0,
                 custom_name: Some(Tag::String("Seat".into())),
+                size_answer: None,
             });
             let cushion = game.entity(34).unwrap();
             assert_eq!(

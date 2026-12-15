@@ -277,6 +277,7 @@ fn a_painting_keeps_its_saved_pitch_and_takes_its_yaw_from_the_facing() {
             width: 1,
             height: 1,
             check_interval: 0,
+            size_answer: None,
         };
         rotation(&painting_to_nbt(&painting, [1; 4], Some(raw)))
     };

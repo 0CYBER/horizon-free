@@ -37,6 +37,7 @@ impl ItemEntity {
             random: horizon_core::random::EntityRandom::own(
                 horizon_core::random::LegacyRandom::new(0),
             ),
+            size_answer: None,
         }
     }
     /// `Entity.move`'s fall bookkeeping after the item's move: `reset_clip`

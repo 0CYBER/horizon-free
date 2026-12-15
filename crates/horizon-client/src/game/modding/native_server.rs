@@ -2037,17 +2037,6 @@ impl Game<'_> {
     }
 }
 
-/// Whether an orb at `position` (its box: 0.5 wide and high, standing on
-/// it) meets the box `min`..`max`, touching faces excluded (`AABB.intersects`).
-fn orb_meets(position: [f64; 3], min: [f64; 3], max: [f64; 3]) -> bool {
-    position[0] - 0.25 < max[0]
-        && position[0] + 0.25 > min[0]
-        && position[1] < max[1]
-        && position[1] + 0.5 > min[1]
-        && position[2] - 0.25 < max[2]
-        && position[2] + 0.25 > min[2]
-}
-
 /// The box `min`..`max` with each axis's pair in order, as vanilla's `AABB` takes it;
 /// None when a bound is not finite (NaN or infinite).
 fn ordered_box(min: [f64; 3], max: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
@@ -2058,6 +2047,16 @@ fn ordered_box(min: [f64; 3], max: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
         std::array::from_fn(|i| min[i].min(max[i])),
         std::array::from_fn(|i| min[i].max(max[i])),
     ))
+}
+
+/// Test each orb's effective box against the same ordered query box.
+fn orb_meets(min: [f64; 3], max: [f64; 3]) -> impl Fn(horizon_core::geometry::Aabb) -> bool {
+    use horizon_core::geometry::{Aabb, Vec3};
+    let area = Aabb::new(
+        Vec3::new(min[0], min[1], min[2]),
+        Vec3::new(max[0], max[1], max[2]),
+    );
+    move |bounds| bounds.intersects(area)
 }
 
 /// Experience for server mods.
@@ -2083,16 +2082,16 @@ impl Game<'_> {
         {
             return Vec::new();
         }
+        let meets = orb_meets(min, max);
         self.orbs
             .iter()
-            .filter(|o| o.count > 0)
+            .filter(|o| o.count > 0 && meets(o.bounds()))
             .map(|o| mod_api::ExperienceOrb {
                 id: o.id,
                 position: [o.position.x, o.position.y, o.position.z],
                 value: o.value,
                 count: o.count,
             })
-            .filter(|o| orb_meets(o.position, min, max))
             .collect()
     }
     /// Writes the experience orb `id`'s `value` (the points a pickup gives), `count`
@@ -3079,6 +3078,7 @@ mod tests {
             air: 300,
             no_gravity: true,
             following: None,
+            size_answer: None,
         });
         let dimension = game.dim.id().to_owned();
         let ids = |game: &Game<'_>, min, max| -> Vec<u32> {
@@ -3099,6 +3099,15 @@ mod tests {
         }
         assert_eq!(ids(&game, [2.0, 69.0, 0.0], [0.0, 71.0, 2.0]), [40]);
         assert_eq!(ids(&game, [2.0, 71.0, 2.0], [0.0, 69.0, 0.0]), [40]);
+        game.orbs.update(0, |o| {
+            o.position = horizon_core::geometry::Vec3::new(15.0, 64.0, -2.5);
+            o.size_answer = Some(horizon_client::pose::SizeAnswer {
+                pose: mod_api::Pose::Standing,
+                vanilla: o.vanilla_dims(),
+                size: Some([10.0, 0.5, 0.2]),
+            });
+        });
+        assert_eq!(ids(&game, [10.0, 64.0, -3.0], [11.0, 65.0, -2.0]), [40]);
     }
 
     /// A mod's `announce` reaches the dedicated server's event stream and nothing else's.
@@ -3396,20 +3405,17 @@ mod tests {
 
     #[test]
     fn orbs_are_found_by_their_half_block_box() {
+        use horizon_client::entities::ExperienceOrb;
+        use horizon_core::geometry::Vec3;
         // A block's cell, as a mod asks for a broken block's drops.
-        let (min, max) = ([10.0, 64.0, -3.0], [11.0, 65.0, -2.0]);
-        assert!(orb_meets([10.5, 64.2, -2.5], min, max), "inside");
-        assert!(
-            orb_meets([11.2, 64.0, -2.5], min, max),
-            "its box reaches in"
-        );
-        assert!(
-            orb_meets([10.5, 63.6, -2.5], min, max),
-            "standing just below"
-        );
-        assert!(!orb_meets([11.25, 64.0, -2.5], min, max), "a face touching");
-        assert!(!orb_meets([10.5, 63.5, -2.5], min, max), "its top touching");
-        assert!(!orb_meets([10.5, 65.0, -2.5], min, max), "standing on top");
+        let meets = orb_meets([10.0, 64.0, -3.0], [11.0, 65.0, -2.0]);
+        let at = |x, y, z| meets(ExperienceOrb::box_at(Vec3::new(x, y, z)));
+        assert!(at(10.5, 64.2, -2.5), "inside");
+        assert!(at(11.2, 64.0, -2.5), "its box reaches in");
+        assert!(at(10.5, 63.6, -2.5), "standing just below");
+        assert!(!at(11.25, 64.0, -2.5), "a face touching");
+        assert!(!at(10.5, 63.5, -2.5), "its top touching");
+        assert!(!at(10.5, 65.0, -2.5), "standing on top");
     }
 
     #[test]

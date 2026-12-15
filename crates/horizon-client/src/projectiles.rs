@@ -166,6 +166,7 @@ pub fn thrown_by_item(item: &str) -> Option<&'static ThrownType> {
 /// sweep that used all 16 steps checks the end position once more.
 pub fn swept_cells(from: Vec3, to: Vec3, deflated: Aabb) -> Vec<BlockPos> {
     let mut cells: Vec<BlockPos> = Vec::new();
+    let mut seen = crate::fast_hash::FxHashSet::default();
     let mut used = 0;
     let _ = horizon_core::geometry::sweep_intersected_blocks(
         from,
@@ -193,7 +194,7 @@ pub fn swept_cells(from: Vec3, to: Vec3, deflated: Aabb) -> Vec<BlockPos> {
                 if step >= 1 {
                     return false;
                 }
-                if !cells.contains(&p) {
+                if seen.insert(p) {
                     cells.push(p);
                 }
                 true
@@ -446,6 +447,9 @@ pub struct Projectile {
     /// kind's when it is shot (`shoot_own`), which is the same stream since
     /// nothing else draws from it between.
     pub uuid: Option<[i32; 4]>,
+    /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
+    /// `dims` and `bounds` use it while it holds.
+    pub size_answer: Option<crate::pose::SizeAnswer>,
 }
 /// A new projectile's own random (`Entity.random`) and the UUID its first two
 /// draws make (`Mth.createInsecureUUID`).
@@ -777,15 +781,40 @@ pub fn can_break_from_stack(stack: &crate::items::ItemStack) -> Option<horizon_c
         .and_then(can_break_predicate)
 }
 impl Projectile {
+    /// Vanilla `[width, height, eye_height]` from `self.kind`.
+    pub fn vanilla_dims(&self) -> [f32; 3] {
+        let size = self.kind.size() as f32;
+        [size, size, self.kind.eye_height() as f32]
+    }
+    /// Effective `[width, height, eye_height]`, applying a holding `entity_size` answer.
+    pub fn dims(&self) -> [f32; 3] {
+        let vanilla = self.vanilla_dims();
+        self.size_answer
+            .and_then(|answer| answer.holds(mod_api::Pose::Standing, vanilla))
+            .unwrap_or(vanilla)
+    }
+    pub fn width(&self) -> f32 {
+        self.dims()[0]
+    }
+    pub fn height(&self) -> f32 {
+        self.dims()[1]
+    }
+    pub fn eye_height(&self) -> f64 {
+        let vanilla = self.vanilla_dims();
+        self.size_answer
+            .and_then(|answer| answer.holds(mod_api::Pose::Standing, vanilla))
+            .map_or_else(|| self.kind.eye_height(), |[_, _, e]| f64::from(e))
+    }
     /// `Entity.getBoundingBox`: its type's square box standing on its position,
-    /// a wind charge's 0.15 lower (`AbstractWindCharge.makeBoundingBox`).
+    /// a wind charge's 0.15 lower (`AbstractWindCharge.makeBoundingBox`), or the
+    /// `entity_size` answer while it holds.
     pub fn bounds(&self) -> Aabb {
         self.bounds_at(self.position)
     }
     /// This projectile's box standing at p (makeBoundingBox).
     fn bounds_at(&self, p: Vec3) -> Aabb {
-        let half = self.kind.size() / 2.0;
-        let height = self.kind.size();
+        let [w, h, _] = self.dims();
+        let (half, height) = (f64::from(w) / 2.0, f64::from(h));
         let bottom = match self.kind {
             ProjectileKind::WindCharge | ProjectileKind::BreezeWindCharge => {
                 p.y - f64::from(0.15_f32)
@@ -895,6 +924,7 @@ impl Projectile {
             item,
             arrow: kind_is_arrow.then(|| Box::new(crate::arrows::ArrowState::new())),
             uuid: Some(uuid),
+            size_answer: None,
         }
     }
     /// Entity box (`EntityType.sized` cube of `kind.size()`), as `bounds`.

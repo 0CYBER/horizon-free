@@ -1283,6 +1283,7 @@ impl Game<'_> {
         &mut self,
         mut take: impl FnMut(&ArmorStand) -> bool,
     ) -> Result<Vec<u32>> {
+        self.native_armor_stand_sizes();
         // `LivingEntity.getDefaultGravity` reads the gravity attribute: a
         // stand whose saved gravity no map holds yet builds its map before
         // any stand falls, so its first tick already reads it.

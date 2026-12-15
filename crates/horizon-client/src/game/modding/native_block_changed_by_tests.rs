@@ -802,6 +802,7 @@ fn a_frame_a_player_breaks_is_heard_with_its_old_item() {
                     horizon_core::random::LegacyRandom::new(0),
                 ),
                 check_interval: 0,
+                size_answer: None,
             });
             // A creative player's shot breaks a fixed frame whole, item and all.
             assert_eq!(

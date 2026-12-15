@@ -207,6 +207,7 @@ fn a_painting_save_drops_motive_facing_and_tile_keys() {
     .0;
     let (pos, facing, variant) = painting_from_nbt(&raw).unwrap();
     let painting = Painting {
+        size_answer: None,
         attachment_lifetime: Default::default(),
         join: Default::default(),
         id: 1,

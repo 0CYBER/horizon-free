@@ -362,6 +362,7 @@ mod tests {
                         air: 300,
                         no_gravity: true,
                         following: None,
+                        size_answer: None,
                     }
                 };
                 // A takes X; B, far off, ticks after A. The award is id 160.

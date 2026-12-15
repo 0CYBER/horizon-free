@@ -1696,6 +1696,7 @@ impl Game<'_> {
 
     /// Every cart but the ridden one (which ticks with its rider).
     pub(super) fn tick_carts(&mut self) {
+        self.native_cart_sizes();
         self.vehicles_ticking(true);
         self.tick_carts_now();
         self.vehicles_ticking(false);

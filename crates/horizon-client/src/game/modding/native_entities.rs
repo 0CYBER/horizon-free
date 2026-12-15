@@ -1080,6 +1080,7 @@ mod tests {
                     color: 0,
                     check_interval: 0,
                     custom_name: None,
+                    size_answer: None,
                 });
                 game.paintings.push(horizon_client::entities::Painting {
                     attachment_lifetime: Default::default(),
@@ -1091,6 +1092,7 @@ mod tests {
                     width: 1,
                     height: 1,
                     check_interval: 0,
+                    size_answer: None,
                 });
                 game.item_frames.push(horizon_client::entities::ItemFrame {
                     attachment_lifetime: Default::default(),
@@ -1109,6 +1111,7 @@ mod tests {
                         horizon_core::random::LegacyRandom::new(0),
                     ),
                     check_interval: 0,
+                    size_answer: None,
                 });
                 let mut dragon = super::super::dragon::Dragon::new(Vec3::ZERO, 0.0, 0);
                 dragon.id = base + 8;
@@ -1149,6 +1152,7 @@ mod tests {
                     power: 4.0,
                     used_portal: false,
                     block_state: None,
+                    size_answer: None,
                 });
                 game.native_joins_flush(false, 0);
                 game.native_joins_flush(false, 0);

@@ -1266,6 +1266,7 @@ mod tests {
             used_portal: false,
             block_state: None,
             join: Default::default(),
+            size_answer: None,
         };
         assert!(Entity::ticks_after_projectiles(&tnt));
         let arrow = Projectile::new(ProjectileKind::Snowball, Vec3::ZERO, None);

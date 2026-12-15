@@ -353,20 +353,27 @@ pub fn hurt_mobs<'a>(
     position: Vec3,
     amount: f32,
 ) {
-    hurt_mobs_with_kind(level, mobs, position, amount, DamageKind::FallingBlock);
+    hurt_mobs_with_kind(
+        level,
+        mobs,
+        position,
+        bounds(position),
+        amount,
+        DamageKind::FallingBlock,
+    );
 }
 
 pub fn hurt_mobs_with_kind<'a>(
     level: &mut DamageLevel<'_>,
     mobs: impl IntoIterator<Item = &'a mut Mob>,
     position: Vec3,
+    bounds: Aabb,
     amount: f32,
     kind: DamageKind,
 ) {
     if amount <= 0.0 {
         return;
     }
-    let bounds = bounds(position);
     let source = MobDamage {
         kind,
         attacker: None,

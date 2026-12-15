@@ -305,6 +305,7 @@ impl Game<'_> {
                     self.res.facts().get(state).name.ends_with("anvil"),
                 ),
                 saved: Some(Box::new((uuid, tag.clone()))),
+                size_answer: None,
             });
         }
     }
@@ -418,6 +419,7 @@ impl Game<'_> {
                 block_state: tag
                     .get("block_state")
                     .and_then(|v| entity_nbt::state_from_nbt(self.pack.assets.registry, v)),
+                size_answer: None,
             });
             // `Entity.load`: the `PortalCooldown` of one that just came through,
             // which `handlePortal` counts down every tick.

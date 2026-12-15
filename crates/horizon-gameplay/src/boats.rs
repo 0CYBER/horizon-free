@@ -122,6 +122,9 @@ pub struct Boat {
     /// `Entity.tickCount`, for the 100 ticks a saved holder is waited for.
     pub age: i32,
     pub random: EntityRandom,
+    /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
+    /// `dims` and `bounds` use it while it holds.
+    pub size_answer: Option<horizon_client::pose::SizeAnswer>,
 }
 /// `ChestBoat.CONTAINER_SIZE`.
 pub const CHEST_SLOTS: usize = 27;
@@ -220,6 +223,7 @@ impl Boat {
             leash_spin: 0.0,
             age: 0,
             random: EntityRandom::own(horizon_client::random_source::entity()),
+            size_answer: None,
         }
     }
     /// A chest boat or chest raft.
@@ -228,10 +232,39 @@ impl Boat {
         self.items = vec![None; CHEST_SLOTS];
         self
     }
-    pub fn bounds(&self) -> Aabb {
-        Self::bounds_at(self.position)
+    /// Vanilla `[width, height, eye_height]` (`EntityType.BOAT`).
+    pub fn vanilla_dims(&self) -> [f32; 3] {
+        [WIDTH as f32, HEIGHT as f32, HEIGHT as f32]
     }
-    /// The box of a boat whose position is `p`.
+    /// Effective `[width, height, eye_height]`, applying a holding `entity_size` answer.
+    pub fn dims(&self) -> [f32; 3] {
+        let vanilla = self.vanilla_dims();
+        self.size_answer
+            .and_then(|answer| answer.holds(mod_api::Pose::Standing, vanilla))
+            .unwrap_or(vanilla)
+    }
+    pub fn width(&self) -> f32 {
+        self.dims()[0]
+    }
+    pub fn height(&self) -> f32 {
+        self.dims()[1]
+    }
+    pub fn eye_height(&self) -> f64 {
+        f64::from(self.dims()[2])
+    }
+    pub fn bounds(&self) -> Aabb {
+        self.bounds_for(self.position)
+    }
+    /// This boat's effective box at `p`.
+    pub fn bounds_for(&self, p: Vec3) -> Aabb {
+        let [width, height, _] = self.dims();
+        let w = f64::from(width) / 2.0;
+        Aabb::new(
+            Vec3::new(p.x - w, p.y, p.z - w),
+            Vec3::new(p.x + w, p.y + f64::from(height), p.z + w),
+        )
+    }
+    /// The vanilla box of a boat whose position is `p`.
     pub fn bounds_at(p: Vec3) -> Aabb {
         let w = WIDTH / 2.0;
         Aabb::new(
@@ -288,7 +321,7 @@ impl Boat {
     }
     /// `rideHeight`: a third of a boat's height, 8/9 of a raft's.
     pub fn ride_height(&self) -> f64 {
-        let height = HEIGHT as f32;
+        let height = self.height();
         f64::from(if &*self.wood == "bamboo" {
             height * 0.888_888_9
         } else {
@@ -470,5 +503,86 @@ mod tests {
                 y_delta.to_bits()
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod entity_size_tests {
+    use super::*;
+    use crate::{
+        fireworks::Rocket,
+        minecarts::{CartKind, Minecart},
+        tnt::PrimedTnt,
+        trident::ThrownTrident,
+    };
+    use horizon_client::pose::SizeAnswer;
+
+    fn doubled(vanilla: [f32; 3]) -> Option<SizeAnswer> {
+        Some(SizeAnswer {
+            pose: mod_api::Pose::Standing,
+            vanilla,
+            size: Some([vanilla[0] * 2.0, vanilla[1] * 2.0, vanilla[2]]),
+        })
+    }
+
+    #[test]
+    fn entity_size_answer_resizes_gameplay_families_and_bounds() {
+        let at = Vec3::new(1.0, 64.0, 2.0);
+
+        let mut boat = Boat::new(1, "oak".into(), at, 0.0);
+        let boat_v = boat.vanilla_dims();
+        boat.size_answer = doubled(boat_v);
+        let bb = boat.bounds().size();
+        assert!((bb.x - f64::from(boat_v[0] * 2.0)).abs() < 1e-6);
+        assert!((bb.y - f64::from(boat_v[1] * 2.0)).abs() < 1e-6);
+
+        let mut cart = Minecart::new(2, CartKind::Rideable, at);
+        let cart_v = cart.vanilla_dims();
+        cart.size_answer = doubled(cart_v);
+        let bb = cart.bounds().size();
+        assert!((bb.x - f64::from(cart_v[0] * 2.0)).abs() < 1e-6);
+        assert!((bb.y - f64::from(cart_v[1] * 2.0)).abs() < 1e-6);
+
+        let mut tnt = PrimedTnt {
+            attachment_lifetime: Default::default(),
+            rotation: [0.0, 0.0],
+            join: Default::default(),
+            id: 3,
+            position: at,
+            previous: at,
+            velocity: Vec3::ZERO,
+            fuse: 80,
+            on_ground: true,
+            fall_distance: 0.0,
+            stuck: Vec3::ZERO,
+            in_water: false,
+            owner: None,
+            guest: None,
+            no_gravity: false,
+            power: 4.0,
+            used_portal: false,
+            block_state: None,
+            ticks: 0,
+            size_answer: None,
+        };
+        let tnt_v = tnt.vanilla_dims();
+        tnt.size_answer = doubled(tnt_v);
+        let bb = tnt.bounds().size();
+        assert!((bb.x - f64::from(tnt_v[0] * 2.0)).abs() < 1e-6);
+        assert!((bb.y - f64::from(tnt_v[1] * 2.0)).abs() < 1e-6);
+
+        let mut rocket = Rocket::remote(4, at, Vec3::ZERO);
+        let rocket_v = rocket.vanilla_dims();
+        rocket.size_answer = doubled(rocket_v);
+        let bb = rocket.bounds().size();
+        assert!((bb.x - f64::from(rocket_v[0] * 2.0)).abs() < 1e-6);
+        assert!((bb.y - f64::from(rocket_v[1] * 2.0)).abs() < 1e-6);
+
+        let mut trident = ThrownTrident::remote(5, at, 0.0, 0.0);
+        let trident_v = trident.vanilla_dims();
+        trident.size_answer = doubled(trident_v);
+        let bb = trident.bounds().size();
+        assert!((bb.x - f64::from(trident_v[0] * 2.0)).abs() < 1e-6);
+        assert!((bb.y - f64::from(trident_v[1] * 2.0)).abs() < 1e-6);
     }
 }

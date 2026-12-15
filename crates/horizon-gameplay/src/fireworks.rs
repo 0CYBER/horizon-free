@@ -69,6 +69,9 @@ pub struct Rocket {
     pub was_touching_water: bool,
     /// `Entity.firstTick`: no splash on the tick it appears in water.
     pub first_tick: bool,
+    /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
+    /// `dims` and `bounds` use it while it holds.
+    pub size_answer: Option<horizon_client::pose::SizeAnswer>,
 }
 impl Rocket {
     /// A rocket a server sent (`handleAddEntity`): placed and moved by it.
@@ -106,6 +109,7 @@ impl Rocket {
             stuck: Vec3::ZERO,
             was_touching_water: false,
             first_tick: true,
+            size_answer: None,
         }
     }
     /// `Projectile.setOwner`; the UUID is kept only for an owner `who` can't name.
@@ -182,6 +186,7 @@ impl Rocket {
             stuck: Vec3::ZERO,
             was_touching_water: false,
             first_tick: true,
+            size_answer: None,
         }
     }
     /// `Entity.load` over a live rocket (`/data merge`, `/data modify`): what
@@ -258,11 +263,37 @@ impl Rocket {
             )
         }
     }
-    /// `EntityType.FIREWORK_ROCKET`: 0.25 x 0.25.
-    pub fn bounds(&self) -> Aabb {
-        Self::bounds_at(self.position)
+    /// Vanilla `[width, height, eye_height]` (`EntityType.FIREWORK_ROCKET`).
+    pub fn vanilla_dims(&self) -> [f32; 3] {
+        [0.25_f32, 0.25_f32, 0.25_f32 * 0.85_f32]
     }
-    /// [`Self::bounds`] at `position`.
+    /// Effective `[width, height, eye_height]`, applying a holding `entity_size` answer.
+    pub fn dims(&self) -> [f32; 3] {
+        let vanilla = self.vanilla_dims();
+        self.size_answer
+            .and_then(|answer| answer.holds(mod_api::Pose::Standing, vanilla))
+            .unwrap_or(vanilla)
+    }
+    pub fn eye_height(&self) -> f64 {
+        f64::from(self.dims()[2])
+    }
+    /// `EntityType.FIREWORK_ROCKET`: 0.25 x 0.25, or the `entity_size` answer while it holds.
+    pub fn bounds(&self) -> Aabb {
+        Self::bounds_for_dims(self.position, self.dims())
+    }
+    /// Box at `position` with dimensions `dims` (`[width, height, eye_height]`).
+    pub fn bounds_for_dims(position: Vec3, dims: [f32; 3]) -> Aabb {
+        let h = f64::from(dims[0]) / 2.0;
+        Aabb::new(
+            Vec3::new(position.x - h, position.y, position.z - h),
+            Vec3::new(
+                position.x + h,
+                position.y + f64::from(dims[1]),
+                position.z + h,
+            ),
+        )
+    }
+    /// Vanilla [`Self::bounds`] at `position`.
     pub fn bounds_at(position: Vec3) -> Aabb {
         let h = 0.125;
         Aabb::new(

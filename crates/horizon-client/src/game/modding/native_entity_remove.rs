@@ -601,6 +601,7 @@ mod tests {
                     random: horizon_core::random::EntityRandom::own(
                         horizon_core::random::LegacyRandom::new(0),
                     ),
+                    size_answer: None,
                 });
             }
             game.paintings.push(Painting {
@@ -613,6 +614,7 @@ mod tests {
                 width: 1,
                 height: 1,
                 check_interval: 0,
+                size_answer: None,
             });
             // East frame, west glow frame, north painting. Expected origins
             // are the hanging center plus 0.15 facing out and the 0.5 Y offset.

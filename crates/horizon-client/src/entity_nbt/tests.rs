@@ -2718,6 +2718,7 @@ fn orbs_save_and_load_their_fire() {
         following: None,
         fall_distance: 0.0,
         fire_ticks: 0,
+        size_answer: None,
     };
     for (ticks, saved) in [(0, 0), (40, 40), (-1, -1), (300, 300), (40_000, -25_536)] {
         o.fire_ticks = ticks;

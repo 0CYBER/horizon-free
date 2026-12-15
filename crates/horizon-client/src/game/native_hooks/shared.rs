@@ -6004,6 +6004,7 @@ pub(super) mod particle_count_tests {
             health: 5,
             air: 300,
             following: None,
+            size_answer: None,
         }
     }
 

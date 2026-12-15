@@ -112,6 +112,7 @@ impl Game<'_> {
     }
 
     pub(super) fn tick_items(&mut self) -> FxHashMap<u32, Option<Vec3>> {
+        self.native_item_sizes();
         let mut round = self.item_update_round();
         let original_moves = self.tick_dropped_items(&mut round);
         horizon_threads::work::clear_work();
@@ -812,6 +813,7 @@ impl Game<'_> {
             air: 300,
             following: None,
             fire_ticks: 0,
+            size_answer: None,
         });
         // ServerLevel.addFreshEntity.
         self.native_joins_flush(false, 0);

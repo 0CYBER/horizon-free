@@ -3167,6 +3167,7 @@ mod item_column_tests {
             needs_sync: false,
             stuck: Vec3::ZERO,
             was_touching_water: false,
+            size_answer: None,
         }
     }
     /// `hopper_suck`'s test: some item box meets the hopper's SUCK_AABB.

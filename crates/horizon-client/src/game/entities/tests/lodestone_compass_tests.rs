@@ -40,6 +40,7 @@ fn framed_compass(id: u32, pos: [i32; 3], facing: u8, rotation: i8) -> ItemFrame
         join: Default::default(),
         custom_name: None,
         random: EntityRandom::own(LegacyRandom::new(0)),
+        size_answer: None,
     }
 }
 

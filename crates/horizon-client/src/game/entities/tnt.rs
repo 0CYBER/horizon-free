@@ -147,6 +147,7 @@ impl Game<'_> {
             power: 4.0,
             used_portal: false,
             block_state: None,
+            size_answer: None,
         });
     }
     /// The end of a piston's `Entity.move(MoverType.PISTON, …)` for primed TNT
@@ -559,6 +560,7 @@ mod tests {
             power: 4.0,
             used_portal: false,
             block_state: Some(BlockStateId(1)),
+            size_answer: None,
         };
         let raw = Tag::compound([("block_state", Tag::String("audit_missing:block".into()))]);
         for (state, expected) in [
@@ -630,6 +632,7 @@ mod tests {
             power: 4.0,
             used_portal: false,
             block_state: None,
+            size_answer: None,
         };
         tnt.velocity = bounce_velocity(Direction::Up, tnt.velocity);
         tnt.on_ground = false;
@@ -683,6 +686,7 @@ mod tests {
                 power: 4.0,
                 used_portal: false,
                 block_state: None,
+                size_answer: None,
             };
             let border = bordered.then_some(&border);
             tnt.tick(
@@ -765,6 +769,7 @@ mod tests {
                 power: 4.0,
                 used_portal: false,
                 block_state: None,
+                size_answer: None,
             };
             tnt.tick(
                 &world,
@@ -843,6 +848,7 @@ mod tests {
             power: 4.0,
             used_portal: false,
             block_state: None,
+            size_answer: None,
         };
         tnt.tick(
             &world,
@@ -1008,6 +1014,7 @@ mod tests {
             power: 4.0,
             used_portal: false,
             block_state: None,
+            size_answer: None,
         };
         for _ in 0..10 {
             tnt.tick(
@@ -1115,6 +1122,7 @@ mod tests {
                 guest: None,
                 power: 4.0,
                 block_state: None,
+                size_answer: None,
             };
             let original = Some(to.subtract(from));
             tnt.apply_effects_from_blocks(&world, &assets, &facts, &collision, from, original);
@@ -1191,6 +1199,7 @@ mod tests {
             power: 4.0,
             used_portal: false,
             block_state: None,
+            size_answer: None,
         };
         let mut tops = Vec::new();
         let mut tnt = primed();

@@ -107,6 +107,7 @@ mod tests {
             random: horizon_core::random::EntityRandom::own(
                 horizon_core::random::LegacyRandom::new(0),
             ),
+            size_answer: None,
         };
         let step = item.tick_move(
             &game.world,

@@ -13,11 +13,13 @@ pub trait Hooks {
     /// work while allowing sizes larger than naturally occurring vanilla entities. `host`
     /// reads the side that asks; the entity may be new, so read only what you need of it.
     ///
-    /// Asked on the server for its mobs (before and after their ticks) and for each LAN
-    /// guest's player (once a tick), and on a client for its own player (after its tick):
-    /// a size changed within a tick takes the answer at the next of those. Does not fire for:
-    /// other kinds of entity, whose vanilla sizes are fixed, and a client's copies of other
-    /// entities, which keep vanilla's size. Not cancellable.
+    /// Asked on the server for its mobs (before and after their ticks), for each LAN guest's
+    /// player (once a tick), and before each tick for every other simulated entity family
+    /// (dropped items, experience orbs, boats, minecarts, projectiles, armor stands, primed
+    /// TNT, falling blocks, firework rockets, thrown tridents, paintings, item frames, and
+    /// cushions), and on a client for its own player (after its tick): a size changed within
+    /// a tick takes the answer at the next of those. Does not fire for a client's copies of
+    /// other entities, which keep vanilla's size. Not cancellable.
     #[hook(
         side = "both",
         contract = "collect",
