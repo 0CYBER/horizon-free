@@ -1263,6 +1263,19 @@ impl Game<'_> {
     ) {
         self.fire_screen_draw(block, data, draw, origin);
     }
+    /// Draw block `block`'s screen at `origin` (GUI pixels), over the plain panel
+    /// and under items/labels, from 16-bit wire `data` and optional block `pos`.
+    /// Draw with `native_sprite`, `native_fill` and `native_text`.
+    pub(in crate::game) fn native_screen_draw_v2(
+        &self,
+        block: &str,
+        data: &[i32],
+        draw: &mut HudBatch,
+        origin: [f32; 2],
+        pos: Option<[i32; 3]>,
+    ) {
+        self.fire_screen_draw_v2(block, data, draw, origin, pos);
+    }
     /// The open screen has drawn itself and its tooltips (`Screen.extractRenderStateWithTooltipAndSubtitles`,
     /// the point of `ScreenEvent.Render.Post`): draw over it with
     /// `native_fill`, `native_sprite` and `native_text`, `screen.rect` being

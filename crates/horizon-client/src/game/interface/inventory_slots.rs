@@ -15,7 +15,10 @@ impl Game<'_> {
     /// `extractSlot` of slot `slot` holding `stack` at (x, y): during a quick
     /// craft drag a dragged slot shows what it would hold over a white
     /// highlight (its count yellow when the slot caps it), and hides while
-    /// it is the drag's only slot.
+    /// it is the drag's only slot. The mod screen's empty-slot icon shows
+    /// only when nothing displays in the slot and the slot itself is empty:
+    /// a preview of zero items still shows it, a filled slot hidden by the
+    /// drag does not.
     pub(super) fn draw_slot_item(
         &self,
         batch: &mut HudBatch,
@@ -26,8 +29,8 @@ impl Game<'_> {
         y: f32,
     ) {
         let carried;
-        let (stack, capped) = match drag.and_then(|d| d.slots.get(&slot)) {
-            Some(None) => return,
+        let (shown, capped) = match drag.and_then(|d| d.slots.get(&slot)) {
+            Some(None | Some((0, _))) => (None, false),
             Some(Some((count, capped))) => {
                 batch.fill(&self.gui.atlas, x, y, 16.0, 16.0, rgba(255, 255, 255, 128));
                 carried = self
@@ -38,10 +41,14 @@ impl Game<'_> {
             }
             None => (stack.as_ref(), false),
         };
-        if let Some(stack) = stack {
+        if let Some(stack) = shown {
             self.draw_item_model(batch, stack, x, y);
             let text = capped.then(|| format!("\u{a7}e{}", stack.count));
             self.draw_item_decorations(batch, stack, x, y, text);
+        } else if stack.is_none()
+            && let Some(icon) = self.native_screen_slot_icon(slot)
+        {
+            batch.sprite_scaled(&self.gui.atlas, icon, x, y, 16.0, 16.0, u32::MAX);
         }
     }
     /// `extractCarriedItem`: the carried stack at the cursor, showing what a

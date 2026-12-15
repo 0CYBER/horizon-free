@@ -327,11 +327,17 @@ if let Some(window) = window {
 ```
 
 For a blockless content menu, register a `MenuPart` with `Registrar::menu_part` using the menu's id
-and return a `Screen` from `MenuPart::menu_screen`. Provide a finite coordinate pair for every
-container slot declared by the menu type, in slot order. Choose positions that make the slots
-usable on the screen. Use the screen render and input hooks for custom controls, matching
-`ScreenView::menu` to the same menu id. A block's own menu still uses its block screen, including
-any registered recipe-book layout.
+and return a `Screen` from `MenuPart::menu_screen`. Provide a `ScreenSlot { position, no_item_icon }`
+with finite coordinates for every container slot declared by the menu type, in slot order. Setting
+`no_item_icon` to a GUI sprite id (such as `minecraft:container/slot/helmet` or a mod's own sprite)
+draws that sprite at 16 × 16 whenever the slot's displayed stack is empty (after quick-craft preview
+selection), including when `own_background` is set; an unknown sprite id refuses the screen with a
+diagnostic when opening. Choose positions that make the slots usable on the screen. Use the screen
+render and input hooks for custom controls, matching `ScreenView::menu` to the same menu id. A
+block's own menu still uses its block screen, including any registered recipe-book layout, and its
+`BlockEntityPart::screen_draw_v2` hook receives `event.pos: Option<[i32; 3]>` (`Some(pos)` for a block
+menu, `None` for a positionless menu) so both-sided level reads can inspect the client level at that
+position.
 
 A vanilla menu and a menu no mod backed never take this path: their slots keep the backing they had.
 

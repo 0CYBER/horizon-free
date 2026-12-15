@@ -604,21 +604,20 @@ pub(super) struct OpenNativeScreen {
     key: Pos,
     window: i32,
     block: Option<String>,
+    block_origin: Option<Pos>,
     screen: mod_api::Screen,
+    slot_icons: Vec<Option<String>>,
     data: Vec<i32>,
     extra: Option<horizon_protocol::menu_extra::Message>,
 }
 
 impl OpenNativeScreen {
     /// The block the menu is of: where the server said, else the clicked
-    /// block its slots are under (a server without `horizon:menu_extra`).
+    /// block for a legacy server, independently of the slot storage key.
     fn pos(&self) -> Option<[i32; 3]> {
         match &self.extra {
             Some(extra) => extra.pos,
-            None if self.block.is_some() && self.key.0 != i32::MIN => {
-                Some([self.key.0, self.key.1, self.key.2])
-            }
-            None => None,
+            None => self.block_origin.map(|(x, y, z)| [x, y, z]),
         }
     }
     /// Data slot `id` of window `window`'s menu: false for another window's
@@ -3324,10 +3323,9 @@ impl Game<'_> {
         let s = self.shown_native_screen()?;
         s.screen
             .slots
-            .get(slot)
-            .copied()
-            .flatten()
-            .map(|p| (p[0], p[1]))
+            .get(slot)?
+            .as_ref()
+            .map(|s| (s.position[0], s.position[1]))
     }
     /// The container slots the open mod screen shows (300.. ids).
     pub(super) fn native_screen_slots(&self) -> Option<Vec<usize>> {
@@ -3402,6 +3400,7 @@ impl Game<'_> {
         }
         if let Some(block) = &s.block {
             self.native_screen_draw(block, &s.data, batch, [ox, oy]);
+            self.native_screen_draw_v2(block, &s.data, batch, [ox, oy], s.pos());
         }
         self.draw_screen_phase(batch, horizon_client::screen_draw::RenderPhase::Background);
         if s.screen.own_labels {
@@ -5349,8 +5348,10 @@ mod tests {
             layout_revision: 0,
             key: (0, 0, 0),
             window: 4,
+            block_origin: None,
             block: Some("gtmod:machine".into()),
             screen: mod_api::Screen::default(),
+            slot_icons: Vec::new(),
             data: Vec::new(),
             extra: None,
         };

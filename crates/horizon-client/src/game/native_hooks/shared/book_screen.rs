@@ -7,6 +7,9 @@ mod placement;
 #[cfg(test)]
 #[path = "book_screen/lifecycle_tests.rs"]
 mod lifecycle_tests;
+#[cfg(test)]
+#[path = "book_screen/slot_icon_tests.rs"]
+mod slot_icon_tests;
 
 impl Game<'_> {
     /// The mod screen showing now, if any.
@@ -37,5 +40,11 @@ impl Game<'_> {
     /// The explicitly assigned book; declarations bind it to the actual menu.
     pub(in crate::game) fn native_screen_book(&self) -> Option<&mod_api::RecipeBookTypeKey> {
         self.shown_native_screen()?.screen.recipe_book.as_ref()
+    }
+    /// Resolved GUI atlas key for container slot `slot`'s empty-slot icon (`300..` ids).
+    pub(in crate::game) fn native_screen_slot_icon(&self, slot: usize) -> Option<&str> {
+        let idx = slot.checked_sub(300)?;
+        let s = self.shown_native_screen()?;
+        s.slot_icons.get(idx)?.as_deref()
     }
 }

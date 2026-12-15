@@ -731,10 +731,10 @@ impl Game<'_> {
             } else {
                 target
             };
-            self.open_native_screen(key, layout_target, p.container, &menu, extra);
+            let opened = self.open_native_screen(key, layout_target, p.container, &menu, extra);
             // A mod menu type shows through its mod's screen only: without one
             // (`MenuScreens.create` finds no screen) the window closes again.
-            if self.mod_screen.is_none() && mod_type.is_some() {
+            if opened.is_err() || (self.mod_screen.is_none() && mod_type.is_some()) {
                 self.world.block_entities.remove(&key);
                 self.container = None;
                 if let Some(r) = self.remote.as_mut() {

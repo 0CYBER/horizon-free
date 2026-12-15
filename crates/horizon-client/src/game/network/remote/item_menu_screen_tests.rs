@@ -36,6 +36,9 @@ const MACHINE_POS: Pos = (1, 64, 1);
 const CHILD_CASE: &str = "HORIZON_ITEM_MENU_SCREEN_CASE";
 static BLOCK_DRAWS: AtomicUsize = AtomicUsize::new(0);
 static ITEM_DRAWS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static BAD_ICON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 struct Storage;
 #[mod_api::horizon_part]
@@ -49,7 +52,16 @@ impl MenuPart for Storage {
         Some(mod_api::Screen {
             width: 196.0,
             height: 154.0,
-            slots: vec![Some([29.0, 20.0]), Some([80.0, 30.0])],
+            slots: vec![
+                Some(mod_api::ScreenSlot {
+                    position: [29.0, 20.0],
+                    no_item_icon: None,
+                }),
+                Some(mod_api::ScreenSlot {
+                    position: [80.0, 30.0],
+                    no_item_icon: None,
+                }),
+            ],
             inventory_x: 18.0,
             inventory_y: 72.0,
             ..Default::default()
@@ -68,7 +80,13 @@ impl BlockEntityPart for Machine {
         Some(mod_api::Screen {
             width: 176.0,
             height: 165.0,
-            slots: vec![Some([35.0, 41.0]), None],
+            slots: vec![
+                Some(mod_api::ScreenSlot {
+                    position: [35.0, 41.0],
+                    no_item_icon: BAD_ICON.get().then(|| "packtest:missing".into()),
+                }),
+                None,
+            ],
             inventory_x: 8.0,
             inventory_y: 83.0,
             ..Default::default()
@@ -392,7 +410,8 @@ fn check_chest_screen_origins(game: &mut Game<'_>, block: Vec<C>, item: Vec<C>) 
     let origin = |packet: &C| matches!(packet, C::CustomPayload(p) if p.channel == horizon_protocol::menu_extra::CHANNEL);
     assert!(block.iter().any(origin));
     assert!(!item.iter().any(origin));
-    let bare_block = block.iter().filter(|p| !origin(p)).cloned().collect();
+    let bare_block: Vec<_> = block.iter().filter(|p| !origin(p)).cloned().collect();
+    let reopen = bare_block.iter().find(|p| matches!(p, C::OpenScreen(_))).unwrap().clone();
 
     place_machine(game, CHEST_BLOCK, 9);
     apply(game, block);
@@ -411,7 +430,16 @@ fn check_chest_screen_origins(game: &mut Game<'_>, block: Vec<C>, item: Vec<C>) 
     Arc::make_mut(&mut remote.registries).menu_extra_revision = 0;
     remote.use_target = Some(clicked);
     apply(game, bare_block);
+    assert_eq!(game.screen_pos(), Some(clicked));
     assert_eq!(game.native_screen_slots(), Some(vec![300]));
+
+    // A refused mod screen must not turn into a stock chest window.
+    game.remote.as_mut().unwrap().use_target = Some(clicked);
+    BAD_ICON.set(true);
+    game.handle_packet(reopen).unwrap();
+    BAD_ICON.set(false);
+    assert_eq!(game.remote_menu_type(), None);
+    assert!(game.container.is_none());
 }
 
 #[test]

@@ -1,5 +1,71 @@
 use super::*;
 
+/// Resolve a GUI sprite identifier (`minecraft:container/slot/helmet`,
+/// `container/slot/helmet`, `mymod:container/slot/upgrade`, or a full
+/// `gui/sprites/...` atlas key) against the client GUI atlas sprite map.
+fn resolve_gui_sprite_key_in<V>(sprites: &HashMap<String, V>, id: &str) -> Option<String> {
+    let trimmed = id.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let key = match trimmed.split_once(':') {
+        Some(("minecraft", path)) => {
+            if path.is_empty() {
+                return None;
+            }
+            if path.starts_with("gui/sprites/") {
+                path.to_owned()
+            } else {
+                format!("gui/sprites/{path}")
+            }
+        }
+        Some((namespace, path)) => {
+            if namespace.is_empty() || path.is_empty() {
+                return None;
+            }
+            if path.starts_with("gui/sprites/") {
+                format!("{namespace}:{path}")
+            } else {
+                format!("{namespace}:gui/sprites/{path}")
+            }
+        }
+        None => {
+            if trimmed.starts_with("gui/sprites/") {
+                trimmed.to_owned()
+            } else {
+                format!("gui/sprites/{trimmed}")
+            }
+        }
+    };
+    sprites.contains_key(&key).then_some(key)
+}
+
+/// Resolve every slot's optional `no_item_icon` once on screen open.
+/// Any unknown sprite id refuses the screen with a diagnostic before drawing.
+pub(super) fn resolve_screen_slot_icons_in<V>(
+    sprites: &HashMap<String, V>,
+    menu: &str,
+    screen: &mod_api::Screen,
+) -> Option<Vec<Option<String>>> {
+    let mut icons = Vec::with_capacity(screen.slots.len());
+    for (slot_index, slot) in screen.slots.iter().enumerate() {
+        let icon = match slot.as_ref().and_then(|s| s.no_item_icon.as_deref()) {
+            Some(id) => {
+                let Some(resolved) = resolve_gui_sprite_key_in(sprites, id) else {
+                    log::warn!(
+                        "Horizon: refusing screen for {menu}: slot {slot_index} no_item_icon {id:?} was not found in the GUI atlas"
+                    );
+                    return None;
+                };
+                Some(resolved)
+            }
+            None => None,
+        };
+        icons.push(icon);
+    }
+    Some(icons)
+}
+
 impl Game<'_> {
     /// The container slots (of `size`) that the mod's screen for the block at
     /// `pos` does not show: the server's menu does not have them either, so a
@@ -54,10 +120,10 @@ impl Game<'_> {
         });
         let screen = screen?;
         if screen.slots.len() != menu_type.slots
-            || screen
-                .slots
-                .iter()
-                .any(|slot| slot.is_none_or(|pos| pos.into_iter().any(|coord| !coord.is_finite())))
+            || screen.slots.iter().any(|slot| {
+                slot.as_ref()
+                    .is_none_or(|slot| slot.position.into_iter().any(|coord| !coord.is_finite()))
+            })
             || ![screen.width, screen.height]
                 .into_iter()
                 .all(|size| size.is_finite() && size > 0.0)
@@ -83,7 +149,7 @@ impl Game<'_> {
         window: i32,
         menu: &str,
         extra: Option<horizon_protocol::menu_extra::Message>,
-    ) {
+    ) -> Result<(), ()> {
         self.clear_mod_book_placement_screen();
         self.mod_screen = None;
         let block = target.and_then(|pos| self.screen_block_for_menu(pos, menu));
@@ -98,6 +164,8 @@ impl Game<'_> {
             None => self.blockless_menu_screen(menu),
         };
         if let Some(screen) = screen {
+            let slot_icons = resolve_screen_slot_icons_in(&self.gui.atlas.sprites, menu, &screen)
+                .ok_or(())?;
             self.mod_screen = Some(OpenNativeScreen {
                 layout_revision: {
                     static NEXT: std::sync::atomic::AtomicU64 =
@@ -106,13 +174,132 @@ impl Game<'_> {
                 },
                 key,
                 window,
+                block_origin: block.as_ref().and(target),
                 block,
                 screen,
+                slot_icons,
                 data: Vec::new(),
                 extra,
             });
             self.begin_mod_book_placement();
             self.ensure_mod_book_catalog();
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn slot_icon_resolution_accepts_gui_sprite_ids_and_refuses_unknown_or_internal_keys() {
+        let mut sprites = HashMap::new();
+        sprites.insert("gui/sprites/container/slot/helmet".into(), ());
+        sprites.insert("demo:gui/sprites/container/slot/upgrade".into(), ());
+        sprites.insert("white".into(), ());
+
+        assert_eq!(
+            resolve_gui_sprite_key_in(&sprites, "minecraft:container/slot/helmet").as_deref(),
+            Some("gui/sprites/container/slot/helmet")
+        );
+        assert_eq!(
+            resolve_gui_sprite_key_in(&sprites, "container/slot/helmet").as_deref(),
+            Some("gui/sprites/container/slot/helmet")
+        );
+        assert_eq!(
+            resolve_gui_sprite_key_in(&sprites, "gui/sprites/container/slot/helmet").as_deref(),
+            Some("gui/sprites/container/slot/helmet")
+        );
+        assert_eq!(
+            resolve_gui_sprite_key_in(&sprites, "demo:container/slot/upgrade").as_deref(),
+            Some("demo:gui/sprites/container/slot/upgrade")
+        );
+        assert_eq!(
+            resolve_gui_sprite_key_in(&sprites, "demo:gui/sprites/container/slot/upgrade")
+                .as_deref(),
+            Some("demo:gui/sprites/container/slot/upgrade")
+        );
+        assert_eq!(resolve_gui_sprite_key_in(&sprites, "white"), None);
+        assert_eq!(
+            resolve_gui_sprite_key_in(&sprites, "demo:container/slot/missing"),
+            None
+        );
+        assert_eq!(resolve_gui_sprite_key_in(&sprites, ""), None);
+        assert_eq!(resolve_gui_sprite_key_in(&sprites, ":helmet"), None);
+        assert_eq!(resolve_gui_sprite_key_in(&sprites, "demo:"), None);
+
+        let valid = mod_api::Screen {
+            width: 176.0,
+            height: 166.0,
+            slots: vec![
+                Some(mod_api::ScreenSlot {
+                    position: [8.0, 18.0],
+                    no_item_icon: Some("minecraft:container/slot/helmet".into()),
+                }),
+                None,
+                Some(mod_api::ScreenSlot {
+                    position: [26.0, 18.0],
+                    no_item_icon: None,
+                }),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_screen_slot_icons_in(&sprites, "demo:menu", &valid),
+            Some(vec![
+                Some("gui/sprites/container/slot/helmet".into()),
+                None,
+                None,
+            ])
+        );
+
+        let invalid = mod_api::Screen {
+            slots: vec![Some(mod_api::ScreenSlot {
+                position: [8.0, 18.0],
+                no_item_icon: Some("demo:container/slot/unknown".into()),
+            })],
+            ..valid
+        };
+        assert_eq!(
+            resolve_screen_slot_icons_in(&sprites, "demo:menu", &invalid),
+            None
+        );
+    }
+
+    #[test]
+    fn mod_screen_pos_tracks_block_and_positionless_menus() {
+        let base = OpenNativeScreen {
+            layout_revision: 0,
+            key: (i32::MIN, 0, 0),
+            block_origin: Some((4, 65, -2)),
+            window: 1,
+            block: Some("demo:press".into()),
+            screen: mod_api::Screen::default(),
+            slot_icons: Vec::new(),
+            data: Vec::new(),
+            extra: None,
+        };
+        assert_eq!(base.pos(), Some([4, 65, -2]));
+
+        let with_extra_pos = OpenNativeScreen {
+            extra: Some(horizon_protocol::menu_extra::Message {
+                window: 1,
+                pos: Some([10, 70, 20]),
+                data: Vec::new(),
+            }),
+            ..base
+        };
+        assert_eq!(with_extra_pos.pos(), Some([10, 70, 20]));
+
+        let positionless = OpenNativeScreen {
+            extra: Some(horizon_protocol::menu_extra::Message {
+                window: 1,
+                pos: None,
+                data: Vec::new(),
+            }),
+            ..with_extra_pos
+        };
+        assert_eq!(positionless.pos(), None);
     }
 }

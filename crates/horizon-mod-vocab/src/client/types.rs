@@ -1008,43 +1008,6 @@ pub struct Minimap {
     pub round: bool,
 }
 
-/// A mod block's screen over its menu (`screen`): its size, where
-/// each of the container's slots is (`Slot.x`, `Slot.y`; none hides the
-/// slot, and so do slots past the list; the server's menu does not have a
-/// hidden slot either, so clicks and shift-clicks skip it), and the player inventory's first
-/// row (vanilla's is 84; the hotbar is 58 below it) and left column, from
-/// its top left.
-#[derive(Clone, Debug, Default, PartialEq)]
-// exhaustive: mods build it with a literal and the game reads every field
-#[derive(horizon_mod_api_macros::Wire)]
-pub struct Screen {
-    /// Vanilla's container screens are 176 wide.
-    pub width: f32,
-    /// The screen's height in GUI pixels; vanilla's is 166.
-    pub height: f32,
-    /// Each menu slot's top-left (x, y), or `None` to hide it.
-    pub slots: Vec<Option<[f32; 2]>>,
-    /// The y of the player inventory's first row; vanilla's is 84.
-    pub inventory_y: f32,
-    /// The inventory's left column (vanilla's is 8).
-    pub inventory_x: f32,
-    /// The mod draws the title and the "Inventory" label itself
-    /// (`screen_draw`); Horizon leaves them out.
-    pub own_labels: bool,
-    /// The mod draws its own background (`screen_draw`), so Horizon
-    /// leaves out the plain panel and the slot frames.
-    pub own_background: bool,
-    /// The registered recipe book hosted beside this menu. Its declarations must
-    /// target this menu; no panel is enabled until authoritative settings arrive.
-    /// Leaving this unset keeps the screen without a recipe book.
-    pub recipe_book: Option<crate::RecipeBookTypeKey>,
-    /// Optional 20 × 18 recipe-book toggle position relative to this menu.
-    /// The screen author reserves this area, as vanilla screen templates do.
-    /// Without an anchor the engine uses an external gutter; if none fits,
-    /// the book is refused with a diagnostic while the menu remains usable.
-    pub recipe_book_toggle: Option<[f32; 2]>,
-}
-
 /// An item the panel shows (`panel_items`): its id
 /// (`minecraft:diamond`), a count (1 draws none) and its components beyond
 /// the item's own, in vanilla's item syntax, or "".
