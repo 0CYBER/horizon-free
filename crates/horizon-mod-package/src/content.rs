@@ -20,8 +20,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Content files per mod, bytes per file and bytes per mod.
-pub const MAX_FILES: usize = 65_536;
+/// Content files per mod, bytes per file and bytes per mod. A big decoration mod carries
+/// more than 65,536 files (about 87,000 in about 200 MiB), so the file count is
+/// 2^18 and the bytes stay what bounds a mod.
+pub const MAX_FILES: usize = 1 << 18;
 pub const MAX_FILE: u64 = 16 << 20;
 pub const MAX_TOTAL: u64 = 512 << 20;
 
@@ -1752,9 +1754,10 @@ impl Content {
             self.menu_types.push(MenuType { id: menu, ..file });
         }
         // After every menu, so a block may name one declared in a later file.
+        let menu_ids: BTreeSet<&str> = self.menu_types.iter().map(|m| m.id.as_str()).collect();
         for block in &self.blocks {
             if let Some(menu) = &block.menu
-                && !self.menu_types.iter().any(|m| &m.id == menu)
+                && !menu_ids.contains(menu.as_str())
             {
                 return Err(format!(
                     "{}: menu {menu:?} is not one of this mod's menu/ declarations",
@@ -2120,6 +2123,11 @@ fn check_growing_plant_pairs(blocks: &[&Block], namespaces: &[String]) -> Result
 /// A wall form is owned by exactly one block item in the same mod. A wall form
 /// cannot itself be a primary form, so chains and cycles are invalid.
 fn check_wall_pairs(blocks: &[&Block]) -> Result<(), String> {
+    // First block of each id, as `iter().find` would return it.
+    let mut by_id: BTreeMap<&str, &Block> = BTreeMap::new();
+    for block in blocks {
+        by_id.entry(block.id.as_str()).or_insert(*block);
+    }
     let mut paired = BTreeMap::new();
     for primary in blocks {
         let Some(wall) = &primary.wall_block else {
@@ -2129,7 +2137,7 @@ fn check_wall_pairs(blocks: &[&Block]) -> Result<(), String> {
         if id == wall {
             return Err(format!("{id}: wall_block must be a distinct block"));
         }
-        let Some(block) = blocks.iter().find(|b| b.id == *wall) else {
+        let Some(block) = by_id.get(wall.as_str()).copied() else {
             return Err(format!(
                 "{id}: wall_block {wall} is not one of this mod's blocks"
             ));
@@ -2410,6 +2418,17 @@ capabilities = ["registries"]
         let collision = block.collision_shapes.as_ref().unwrap();
         assert_eq!(collision.property_names(), ["axis"]);
         assert!(collision.values["x"].is_empty());
+    }
+
+    /// A mod of more than 65,536 small files loads.
+    #[test]
+    fn a_mod_may_hold_more_than_65536_files() {
+        let names: Vec<String> = (0..70_000)
+            .map(|i| format!("assets/ruby/textures/block/t{i}.png"))
+            .collect();
+        let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b""[..])).collect();
+        let content = hmod("many-files", MANIFEST_TEXT, &files).unwrap();
+        assert_eq!(content.files.len(), 70_000);
     }
 
     pub(super) fn hmod(
