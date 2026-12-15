@@ -7,9 +7,13 @@ use serde_json::{Map, Value};
 /// Drops the look's fields that aren't what they say, each alone, before the rest is read.
 pub(super) fn tidy(fields: &mut Map<String, Value>) {
     // An accent per theme that isn't one is dropped alone; a map that isn't one, whole.
+    // `Accent::parse` on the borrowed string: the check used to clone the value and
+    // deserialize it, allocating twice per entry to learn what the parse already knows.
     match fields.get_mut("theme_accents") {
-        Some(Value::Object(accents)) => accents
-            .retain(|_, a| serde_json::from_value::<crate::themes::Accent>(a.clone()).is_ok()),
+        Some(Value::Object(accents)) => accents.retain(|_, a| {
+            a.as_str()
+                .is_some_and(|s| crate::themes::Accent::parse(s).is_some())
+        }),
         Some(_) => {
             fields.remove("theme_accents");
         }
@@ -75,5 +79,30 @@ mod tests {
             (s.game_args.as_str(), s.effects),
             ("--x", crate::effects::Effects::ALL)
         );
+        // Object form still reads its flags, on the direct path.
+        let s = Settings::parse(r#"{"effects": {"glow": false}}"#);
+        assert_eq!(
+            s.effects,
+            crate::effects::Effects {
+                glow: false,
+                ..crate::effects::Effects::ALL
+            }
+        );
+        // Array form is not positional flags: serde would read it as such on the direct
+        // path, so it goes through tidy's recovery instead -- dropped whole, default
+        // (all on), everything else kept. However the key is spelled.
+        for text in [
+            r#"{"effects": [false, false, false], "game_args": "--x"}"#,
+            r#"{"effects": [true, false, true], "game_args": "--x"}"#,
+            r#"{"effects": [false], "game_args": "--x"}"#,
+            r#"{"eff\u0065cts": [false, false, false], "game_args": "--x"}"#,
+        ] {
+            let s = Settings::parse(text);
+            assert_eq!(
+                (s.game_args.as_str(), s.effects),
+                ("--x", crate::effects::Effects::ALL),
+                "{text}"
+            );
+        }
     }
 }
