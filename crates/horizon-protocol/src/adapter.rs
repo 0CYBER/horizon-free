@@ -170,10 +170,12 @@ impl ServerVersion {
     /// How this version numbers block states and registries, against the pinned one. `None` for the pinned
     /// version itself.
     pub fn ids(self) -> Option<&'static ids::Ids> {
-        // Before 26.3 a tag slot display was a bare tag id, and pot decorations were item ids.
+        // Before 26.3 a tag slot display was a bare tag id, pot decorations were item ids, and a direct
+        // trim material was an asset group.
         const BEFORE_26_3: ids::Quirks = ids::Quirks {
             tag_slot_display_is_id: true,
             pot_decorations_are_items: true,
+            trim_material_asset_group: true,
             ..ids::Quirks::NONE
         };
         // Before 26.1 registry entries in components were EitherHolders, damage resistance a tag,
@@ -187,6 +189,7 @@ impl ServerVersion {
         };
         static V26_2: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
+                trim_copper_darker: true,
                 block_components_renumbered: true,
                 ..BEFORE_26_3
             },
@@ -194,6 +197,7 @@ impl ServerVersion {
         };
         static V26_1: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
+                trim_copper_darker: true,
                 block_components_renumbered: true,
                 ..BEFORE_26_3
             },
@@ -201,6 +205,7 @@ impl ServerVersion {
         };
         static V1_21_11: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
+                trim_copper_darker: true,
                 block_components_renumbered: true,
                 blocks_attacks_bypass_is_tag: true,
                 ..BEFORE_26_1
@@ -226,6 +231,7 @@ impl ServerVersion {
         };
         static V1_21_10: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
+                trim_copper_darker: true,
                 block_components_renumbered: true,
                 blocks_attacks_bypass_is_tag: true,
                 ..BEFORE_26_1
@@ -302,6 +308,8 @@ impl ServerVersion {
             quirks: ids::Quirks {
                 wolf_variant_holder: true,
                 components_before_1_21_5: true,
+                // 1.21.4's direct trim material still has its own fields (assetName, ingredient, ...).
+                trim_material_asset_group: false,
                 // Stops the flag of 1.21.5 and newer (this spreads from V1_21_5) reaching 1.21.4 and older,
                 // whose block ids and component layouts are not covered by it.
                 block_components_renumbered: false,

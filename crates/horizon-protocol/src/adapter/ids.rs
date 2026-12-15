@@ -126,6 +126,11 @@ pub struct Quirks {
     /// `pot_decorations` is a list of up to four item ids, a brick for an undecorated side, instead of four
     /// optional item stack templates (26.2).
     pub pot_decorations_are_items: bool,
+    /// A direct `TrimMaterial` is a `MaterialAssetGroup` (base asset suffix, darker override per equipment
+    /// asset) and the description, not a palette id (1.21.5 through 26.2).
+    pub trim_material_asset_group: bool,
+    /// The asset group's darker overrides include copper (`copper_darker`) from 1.21.10 on.
+    pub trim_copper_darker: bool,
     /// `damage_type`, `instrument`, `provides_trim_material`, `jukebox_playable`, `chicken/variant` and
     /// `zombie_nautilus/variant` are EitherHolders (a flag, then an entry's holder or key) instead of
     /// holders, and `damage_resistant` a bare damage type tag instead of a HolderSet (1.21.11).
@@ -173,6 +178,8 @@ impl Quirks {
     pub const NONE: Self = Self {
         tag_slot_display_is_id: false,
         pot_decorations_are_items: false,
+        trim_material_asset_group: false,
+        trim_copper_darker: false,
         either_holders_and_tag_resistance: false,
         stacks_in_components: false,
         shoulder_parrots_as_nbt: false,
