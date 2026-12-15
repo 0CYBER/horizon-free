@@ -83,6 +83,9 @@ pub(in crate::game) struct ExecState {
     /// The leaf text of the mod command whose `run_mod_command` listeners run
     /// (`ServerHost::mod_command_raw`).
     pub native_command_raw: Option<String>,
+    /// The failure a `run_mod_command` listener recorded for the running mod
+    /// command (`ServerHost::mod_command_fail`); the first one wins.
+    pub native_command_failure: Option<Text>,
     /// The command running was also sent to other regions (`region_scatter.rs`): the lines inside it are the
     /// command's own and are not sent on.
     pub in_scatter: bool,

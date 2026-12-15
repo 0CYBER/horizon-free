@@ -1,0 +1,1 @@
+horizon-client game::native_server::tests::native_mod_command_failure_message_reports_error_and_zero_store_result lib daily resources

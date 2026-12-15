@@ -59,6 +59,19 @@ pub trait PlayersServerHost {
     #[access(WorldOnly)]
     fn mod_command_raw(&self) -> Option<String>;
     /// Side: server.
+    /// Fail the mod command whose `run_mod_command` listeners are running with
+    /// `message`, through normal command failure output: red failure text,
+    /// silent-source suppression, and `execute store result`/`success` of `0`.
+    /// The first failure recorded for a command wins: later calls for the same
+    /// command return `false` and keep the first message, so return
+    /// `Flow::Cancel` too to keep later listeners from running. Leaving the
+    /// failure unset and cancelling succeeds with result `1`; leaving both
+    /// unset reports an unknown command. True when this call recorded the
+    /// failure; false outside a `run_mod_command` listener, or when one is
+    /// already recorded.
+    #[access(WorldOnly)]
+    fn mod_command_fail(&mut self, message: Text) -> Result<bool, TextFormError>;
+    /// Side: server.
     /// Read a real player's inventory by UUID. Reads live slots when they are online,
     /// or the existing player file after pending saves finish. Refuses while the
     /// player is joining, dead or swapped out.
