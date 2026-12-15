@@ -9,7 +9,7 @@
 //! calls that store the looks and models ([`FluidData`]).
 use horizon_assets::item_model::FluidAppearance;
 use horizon_mod_package::content::{FluidLook, FluidModel, namespaced_id};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, RwLock};
 
 static DATA: LazyLock<RwLock<FluidData>> = LazyLock::new(|| RwLock::new(FluidData::new()));
@@ -57,12 +57,13 @@ impl FluidData {
     /// table and win over a look of the same id. `FluidStateModelSet.bake` maps a fluid and
     /// its flowing form to one model, so both ids answer alike, a mod's as vanilla's.
     fn reindex(&mut self) {
+        let by_fluid = model_index(&self.registered);
         let mut items: HashMap<String, FluidAppearance> = self
             .looks
             .iter()
             .flat_map(|look| {
                 // The load's `resolved` already warned about bad sprite ids.
-                let model = resolve_look(look, &self.registered, false);
+                let model = resolve_look(look, by_fluid.get(look.id.as_str()).copied(), false);
                 let tint = match model.tint {
                     FluidTint::Fixed(rgb) => (0xFF00_0000 | rgb) as i32,
                     FluidTint::Biome => WATER_ITEM_TINT,
@@ -80,7 +81,7 @@ impl FluidData {
         // A tank-only fluid has no registered model (a model naming one is reported as naming
         // no world fluid), so its look alone decides, by the same rule as a world fluid's.
         for look in &self.tank_looks {
-            let model = resolve_look(look, &[], false);
+            let model = resolve_look(look, None, false);
             let tint = match model.tint {
                 FluidTint::Fixed(rgb) => (0xFF00_0000 | rgb) as i32,
                 FluidTint::Biome => WATER_ITEM_TINT,
@@ -160,24 +161,35 @@ pub fn resolved() -> Vec<ResolvedFluidModel> {
 }
 
 fn resolve(looks: &[FluidLook], registered: &[FluidModel]) -> Vec<ResolvedFluidModel> {
+    let known: HashSet<&str> = looks.iter().map(|look| look.id.as_str()).collect();
     for model in registered {
-        if !looks.iter().any(|look| look.id == model.fluid) {
+        if !known.contains(model.fluid.as_str()) {
             log::warn!(
                 "Horizon: a fluid model names {}, which is no world fluid",
                 model.fluid
             );
         }
     }
+    let by_fluid = model_index(registered);
     looks
         .iter()
-        .map(|look| resolve_look(look, registered, true))
+        .map(|look| resolve_look(look, by_fluid.get(look.id.as_str()).copied(), true))
         .collect()
 }
 
-/// One world fluid's model. `warn` logs a bad sprite id; the resource load does, while an item
-/// drawn every frame does not repeat it.
-fn resolve_look(look: &FluidLook, registered: &[FluidModel], warn: bool) -> ResolvedFluidModel {
-    let model = registered.iter().find(|model| model.fluid == look.id);
+/// The first model registered for each fluid, by fluid id. Resolving a look used to scan every
+/// registered model for its id, so a load with many fluids paid looks × models string compares.
+fn model_index<'a>(registered: &'a [FluidModel]) -> HashMap<&'a str, &'a FluidModel> {
+    let mut by_fluid: HashMap<&'a str, &'a FluidModel> = HashMap::with_capacity(registered.len());
+    for model in registered {
+        by_fluid.entry(model.fluid.as_str()).or_insert(model);
+    }
+    by_fluid
+}
+
+/// One world fluid's model, with its registered model if one names it. `warn` logs a bad sprite
+/// id; the resource load does, while an item drawn every frame does not repeat it.
+fn resolve_look(look: &FluidLook, model: Option<&FluidModel>, warn: bool) -> ResolvedFluidModel {
     let sprite = |name: Option<&String>| {
         name.filter(|name| {
             let valid = namespaced_id(name);
