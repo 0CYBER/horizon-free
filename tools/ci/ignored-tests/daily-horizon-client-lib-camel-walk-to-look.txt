@@ -1,0 +1,1 @@
+horizon-client-lib mobs::camel::tests::a_camel_walks_toward_the_player_it_looks_at_when_not_sitting lib daily resources
