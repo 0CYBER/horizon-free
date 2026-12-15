@@ -286,6 +286,19 @@ impl Catalog {
     pub fn default_base(&self, entity: &str, id: AttributeId) -> Option<f64> {
         self.defaults.get(entity).and_then(|b| b[id.0])
     }
+    /// The entity type's default value of `attribute`
+    /// (`DefaultAttributes.getSupplier(entity).getValue(attribute)`): its supplier
+    /// base clamped to the attribute's range, as a fresh entity reads before any
+    /// saved values or modifiers. `None` if the entity type has no supplier, lacks
+    /// the attribute, or either name is not a valid identifier. Names follow
+    /// `Identifier::parse` (`zombie` and `:zombie` are in `minecraft`).
+    pub fn type_default(&self, entity: &str, attribute: &str) -> Option<f64> {
+        let entity = horizon_core::identifier::Identifier::parse(entity).ok()?;
+        let attribute = horizon_core::identifier::Identifier::parse(attribute).ok()?;
+        let id = self.id(&attribute.to_string())?;
+        let base = self.default_base(&entity.to_string(), id)?;
+        Some(self.attribute(id).definition.sanitize(base))
+    }
     /// The entity type's whole supplier row, attribute name to base — the
     /// shape of an `entity-types.json` row. None if the type has no row.
     pub fn entity_row(&self, entity: &str) -> Option<std::collections::HashMap<String, f64>> {
@@ -943,5 +956,76 @@ mod row_tests {
                 entity: "minecraft:pig".into(),
             })
         );
+    }
+
+    #[test]
+    fn type_default_matches_fresh_entity_and_handles_mods_and_unknowns() {
+        let catalog = catalog();
+        let mut zombie = Arc::new(catalog.clone())
+            .create("minecraft:zombie")
+            .unwrap();
+        let max_health = catalog.id("minecraft:max_health").unwrap();
+        let armor = catalog.id("minecraft:armor").unwrap();
+        assert_eq!(
+            catalog.type_default("minecraft:zombie", "minecraft:max_health"),
+            Some(zombie.value(max_health).unwrap())
+        );
+        assert_eq!(
+            catalog.type_default("zombie", "max_health"),
+            Some(20.0),
+            "unqualified names default to minecraft"
+        );
+        assert_eq!(
+            catalog.type_default(":zombie", ":armor"),
+            Some(zombie.value(armor).unwrap()),
+            "empty namespace defaults to minecraft"
+        );
+        // Mod-declared entity row, out-of-range base clamped to attribute max, and mod addition.
+        let with_mods = catalog
+            .with_entity_row(
+                "ruby:boss",
+                "minecraft:zombie",
+                &[("minecraft:max_health".into(), 5000.0)],
+            )
+            .unwrap()
+            .with_entity_additions("minecraft:zombie", &[("minecraft:luck".into(), Some(1.5))])
+            .unwrap();
+        assert_eq!(
+            with_mods.type_default("ruby:boss", "minecraft:max_health"),
+            Some(1024.0),
+            "sanitized to attribute max"
+        );
+        assert_eq!(
+            with_mods.default_base("ruby:boss", max_health),
+            Some(5000.0),
+            "raw supplier base stays unclamped"
+        );
+        assert_eq!(
+            with_mods.type_default("ruby:boss", "minecraft:armor"),
+            Some(2.0)
+        );
+        assert_eq!(
+            with_mods.type_default("minecraft:zombie", "minecraft:luck"),
+            Some(1.5)
+        );
+        // Unknown types, types without a supplier, absent/unknown attributes, invalid identifiers.
+        assert_eq!(
+            catalog.type_default("minecraft:item", "minecraft:max_health"),
+            None
+        );
+        assert_eq!(
+            catalog.type_default("missing:mob", "minecraft:max_health"),
+            None
+        );
+        assert_eq!(
+            catalog.type_default("minecraft:zombie", "minecraft:luck"),
+            None
+        );
+        assert_eq!(
+            catalog.type_default("minecraft:zombie", "missing:attr"),
+            None
+        );
+        assert_eq!(catalog.type_default("bad id", "minecraft:max_health"), None);
+        assert_eq!(catalog.type_default("minecraft:zombie", "bad id"), None);
     }
 }

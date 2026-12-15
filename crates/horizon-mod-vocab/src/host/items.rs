@@ -50,6 +50,16 @@ pub trait ItemsHost {
     #[access(Metadata)]
     fn entity_type_in_tag(&self, entity_type: &str, tag: &str) -> bool;
     /// Side: both.
+    /// `DefaultAttributes.getSupplier(type).getValue(attribute)`: the entity type's default
+    /// value of `attribute`, clamped to the attribute's range, without spawning an entity.
+    /// Returns the supplier base before any saved values or modifiers; mods' declared entity
+    /// rows and attribute additions are included. `None` before the attribute catalog is built,
+    /// for an unknown entity type, a type with no supplier (such as `minecraft:item`), an
+    /// attribute the type lacks, an unknown attribute, or an invalid identifier. Names follow
+    /// [`Identifier::parse`]: `zombie` and `:zombie` are in `minecraft`.
+    #[access(Metadata)]
+    fn entity_type_default_attribute(&self, entity_type: &str, attribute: &str) -> Option<f64>;
+    /// Side: both.
     /// The registered dimensions of entity type `entity_type` (`EntityType.getDimensions()`):
     /// its default `width`, `height`, and `eye_height` before any live-entity modifiers
     /// (baby scaling, scale attributes, poses, or `entity_size` hooks). The id is normalized

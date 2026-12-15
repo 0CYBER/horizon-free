@@ -1,0 +1,2 @@
+ids = ["method:prelude::ItemsHost::entity_type_default_attribute"]
+why = "Adds ItemsHost::entity_type_default_attribute(entity_type, attribute) -> Option<f64> (vanilla's DefaultAttributes.getSupplier(type).getValue(attribute)), reading an entity type's default attribute value clamped to the attribute's range without spawning an entity. Includes mod-declared entity rows and attribute additions, returning the supplier base before saved values or modifiers, and None for unknown types, types without a supplier, absent or unknown attributes, or invalid identifiers."

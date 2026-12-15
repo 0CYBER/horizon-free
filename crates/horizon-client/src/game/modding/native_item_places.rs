@@ -155,6 +155,17 @@ impl Game<'_> {
         let tag = horizon_client::command::args::normalize(tag);
         self.res.mob_data().entity_has(&tag, entity_type)
     }
+    /// `DefaultAttributes.getSupplier(type).getValue(attribute)`: the entity type's default
+    /// value of `attribute`, clamped to the attribute's range, before any saved values or
+    /// modifiers. `None` for an unknown type, a type without a supplier, an attribute the
+    /// type lacks, an unknown attribute, or an invalid identifier.
+    pub(super) fn entity_type_default_attribute(
+        &self,
+        entity_type: &str,
+        attribute: &str,
+    ) -> Option<f64> {
+        self.motion.attributes.type_default(entity_type, attribute)
+    }
     /// `EntityType.getDimensions()`: the type's registered width, height, and eye height from
     /// `entity-types.json`, before any live-entity modifiers.
     pub(super) fn entity_type_dimensions(
