@@ -19,7 +19,13 @@ impl PlayConn {
                 },
             );
         }
-        if self.payload_transport.closed() || self.sent_at.is_some() || now < self.next_keep_alive {
+        // ServerCommonPacketListenerImpl.keepConnectionAlive: `!isSingleplayerOwner()` comes
+        // first, so the integrated server's own player is never sent a keep-alive.
+        if self.payload_transport.closed()
+            || self.is_owner()
+            || self.sent_at.is_some()
+            || now < self.next_keep_alive
+        {
             return None;
         }
         let id = i64::try_from(self.watch.start.elapsed().as_millis()).unwrap_or(0);
