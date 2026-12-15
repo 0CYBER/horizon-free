@@ -1,0 +1,1 @@
+horizon-client game::commands::items::mob_equipment_command_tests::item_commands_ask_the_species_can_use_slot lib daily resources

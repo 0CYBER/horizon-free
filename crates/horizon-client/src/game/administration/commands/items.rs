@@ -642,13 +642,22 @@ impl Game<'_> {
     }
     /// `LivingEntity.createEquipmentSlotAccess`'s predicate for the slots of a
     /// living entity that are not the head or a hand: an empty stack, or
-    /// one whose `getEquipmentSlotForItem` is this very slot. A stand's
-    /// `canUseSlot` refuses body, saddle and the slots its `DisabledSlots`
-    /// lock, so such an item is MAINHAND's. Every other slot takes anything.
+    /// one whose `getEquipmentSlotForItem` is this very slot: the stack's
+    /// `equippable` slot when the entity's `canUseSlot` allows it, else
+    /// MAINHAND. A stand's `canUseSlot` refuses body, saddle and the slots
+    /// its `DisabledSlots` lock; a mob's is its species'
+    /// (`dispenser::mob_can_use_slot`); a player's and the dragon's allow
+    /// every slot.
     fn equipment_slot_accepts(&self, slot: &Slot, stack: &Option<ItemStack>) -> bool {
         use horizon_items::equipment::{BODY, CHEST, FEET, LEGS, MAINHAND, SADDLE};
+        let mob = match slot {
+            Slot::Mob(id, _) => self.mobs.iter().find(|m| m.id == *id),
+            _ => None,
+        };
         let (index, stand) = match slot {
             Slot::Stand(id, i) => (*i, self.armor_stands.iter().find(|a| a.id == *id)),
+            // `Player.getSlot` hands body and saddle to `LivingEntity.getSlot`.
+            Slot::Equipment(i) => (*i, None),
             Slot::Dragon(_, i) => (*i, None),
             Slot::Guest(_, inner) => return self.equipment_slot_accepts(inner, stack),
             Slot::Armor(i @ 1..=3) => ([CHEST, LEGS, FEET][*i - 1], None),
@@ -670,16 +679,16 @@ impl Game<'_> {
         let usable = |s: usize| match (&stand, slot) {
             (Some(a), _) => s != BODY && s != SADDLE && !a.is_disabled(s),
             (None, Slot::Stand(..)) => false,
-            _ => true,
+            // `LivingEntity.canUseSlot` and the species' overrides.
+            _ => mob.is_none_or(|m| super::super::dispenser::mob_can_use_equipment_slot(m, s)),
         };
-        // SulfurCube.getEquipmentSlotForItem: swallowable items occupy the body slot.
-        if let Slot::Mob(id, "body") = slot
-            && self.mobs.iter().find(|m| m.id == *id).is_some_and(|m| {
-                m.species() == horizon_client::mobs::Species::SulfurCube
-                    && horizon_client::mobs::sulfur_cube::swallowable(m, &stack.item)
-            })
-        {
-            return true;
+        // SulfurCube.getEquipmentSlotForItem: a swallowable stack is a body
+        // item, whatever its `equippable` component says.
+        if mob.is_some_and(|m| {
+            m.species() == horizon_client::mobs::Species::SulfurCube
+                && horizon_client::mobs::sulfur_cube::swallowable(m, &stack.item)
+        }) {
+            return index == BODY;
         }
         worn.filter(|s| usable(*s)).unwrap_or(MAINHAND) == index
     }
@@ -2537,6 +2546,139 @@ mod mob_equipment_command_tests {
             // An empty stack always fits: the body comes off.
             assert!(game.run_command(&format!("{replace} air")));
             assert_eq!(body(game), None);
+        });
+    }
+    /// `createEquipmentSlotAccess` asks `getEquipmentSlotForItem`, which asks the
+    /// entity's `canUseSlot`: a pig's and a strider's saddle is for a living adult
+    /// (`Pig.canUseSlot`, `Strider.canUseSlot`), a donkey's and a mule's for a
+    /// tamed adult (`AbstractHorse.canUseSlot`; `Camel.isTamed` is always true), a
+    /// nautilus's saddle and body for one its owner tamed
+    /// (`AbstractNautilus.canUseSlot`), a happy ghast's and a sulfur cube's body
+    /// for a living adult (`HappyGhast.canUseSlot`, `SulfurCube.canUseSlot`). A
+    /// horse, a skeleton horse, a zombie horse and the llamas override it back to
+    /// every slot. The player's body and saddle take the predicate too:
+    /// `Player.getSlot` hands them to `LivingEntity.getSlot` (#8277).
+    #[test]
+    #[ignore = "daily"]
+    fn item_commands_ask_the_species_can_use_slot() {
+        fn spawn(game: &mut Game<'_>, n: i32, kind: &str, nbt: &str) -> String {
+            let uuid = format!("00000019-0000-0000-0000-{n:012x}");
+            let nbt = if nbt.is_empty() {
+                String::new()
+            } else {
+                format!(",{nbt}")
+            };
+            assert!(
+                game.run_command(&format!(
+                    "summon {kind} 4.5 200 5.5 {{UUID:[I;25,0,0,{n}],NoAI:1b,NoGravity:1b,Silent:1b{nbt}}}"
+                )),
+                "{kind}: {:?}",
+                game.ui.chat.recent_lines(3)
+            );
+            uuid
+        }
+        with_game(|game| {
+            const BABY: &str = "Age:-24000";
+            const TAME: &str = "Tame:1b";
+            const TAME_BABY: &str = "Tame:1b,Age:-24000";
+            // `TamableAnimal.readAdditionalSaveData`: an owner tames, `Tame` alone does not.
+            const OWNER: &str = "Owner:[I;1,2,3,4]";
+            const OWNER_BABY: &str = "Owner:[I;1,2,3,4],Age:-24000";
+            // A swallowable item whose component says it is for the chest.
+            const SWALLOWABLE_CHEST: &str = r#"white_wool[minecraft:equippable={slot:"chest"}]"#;
+            const NAUTILUS_ARMOR: &str = "iron_nautilus_armor";
+            // (kind, NBT, slot, item): whether `/item replace` changes the slot.
+            let cases = [
+                ("pig", "", "saddle", "saddle", true),
+                ("pig", BABY, "saddle", "saddle", false),
+                ("strider", "", "saddle", "saddle", true),
+                ("strider", BABY, "saddle", "saddle", false),
+                ("donkey", "", "saddle", "saddle", false),
+                ("donkey", TAME, "saddle", "saddle", true),
+                ("donkey", TAME_BABY, "saddle", "saddle", false),
+                ("mule", "", "saddle", "saddle", false),
+                // `Camel.isTamed` is always true, and a camel husk is never a baby.
+                ("camel", "", "saddle", "saddle", true),
+                ("camel", BABY, "saddle", "saddle", false),
+                ("camel_husk", "", "saddle", "saddle", true),
+                ("camel_husk", BABY, "saddle", "saddle", true),
+                ("horse", BABY, "saddle", "saddle", true),
+                ("skeleton_horse", "", "saddle", "saddle", true),
+                ("zombie_horse", "", "saddle", "saddle", true),
+                ("llama", BABY, "saddle", "saddle", true),
+                ("trader_llama", "", "saddle", "saddle", true),
+                ("nautilus", "", "saddle", "saddle", false),
+                ("nautilus", TAME, "saddle", "saddle", false),
+                ("nautilus", OWNER, "saddle", "saddle", true),
+                ("nautilus", OWNER, "armor.body", NAUTILUS_ARMOR, true),
+                ("nautilus", OWNER_BABY, "saddle", "saddle", false),
+                ("nautilus", OWNER_BABY, "armor.body", NAUTILUS_ARMOR, false),
+                ("zombie_nautilus", OWNER, "saddle", "saddle", true),
+                ("cow", "", "saddle", "saddle", true),
+                ("nautilus", "", "armor.body", NAUTILUS_ARMOR, false),
+                ("happy_ghast", "", "armor.body", "white_harness", true),
+                ("happy_ghast", BABY, "armor.body", "white_harness", false),
+                ("sulfur_cube", "", "armor.body", "iron_horse_armor", true),
+                ("sulfur_cube", BABY, "armor.body", "iron_horse_armor", false),
+                // A swallowable item is a body item without asking `canUseSlot`...
+                ("sulfur_cube", BABY, "armor.body", "white_wool", true),
+                // ...and a body item whatever `equippable` says (`SulfurCube.getEquipmentSlotForItem`).
+                ("sulfur_cube", "", "armor.chest", SWALLOWABLE_CHEST, false),
+                // The same stack is a chest item anywhere else.
+                ("cow", "", "armor.chest", SWALLOWABLE_CHEST, true),
+                ("cow", "", "armor.body", "iron_horse_armor", true),
+                // Every other slot keeps `LivingEntity.canUseSlot`.
+                ("donkey", "", "armor.chest", "iron_chestplate", true),
+                ("pig", BABY, "armor.chest", "iron_chestplate", true),
+            ];
+            for (n, (kind, nbt, slot, item, takes)) in cases.into_iter().enumerate() {
+                let uuid = spawn(game, 50 + n as i32, kind, nbt);
+                assert_eq!(
+                    game.run_command(&format!("item replace entity {uuid} {slot} with {item}")),
+                    takes,
+                    "{kind}{{{nbt}}}: {slot} <- {item}"
+                );
+            }
+            // `isAlive`: a dying pig's saddle is refused, and stays empty.
+            let dying = spawn(game, 99, "pig", "");
+            assert!(game.run_command(&format!("kill {dying}")));
+            assert!(!game.run_command(&format!("item replace entity {dying} saddle with saddle")));
+            let id = game
+                .mobs
+                .iter()
+                .find(|m| game.persist.uuid_of(m.id) == Some([25, 0, 0, 99]))
+                .map(|m| m.id)
+                .expect("the dying pig is still in the world");
+            assert!(game.slot_get(&super::Slot::Mob(id, "saddle")).is_none());
+            // The player the commands run as: `@s` is them.
+            game.player = Some(
+                horizon_client::motion::PlayerMotion::new(
+                    game.motion,
+                    horizon_core::geometry::Vec3::new(4.5, 200.0, 4.5),
+                )
+                .unwrap(),
+            );
+            use horizon_items::equipment::{BODY, SADDLE};
+            for (slot, index, item, takes) in [
+                ("armor.body", BODY, "stone", false),
+                ("armor.body", BODY, "iron_horse_armor", true),
+                ("saddle", SADDLE, "stone", false),
+                ("saddle", SADDLE, "saddle", true),
+            ] {
+                assert_eq!(
+                    game.run_command(&format!("item replace entity @s {slot} with {item}")),
+                    takes,
+                    "player: {slot} <- {item}"
+                );
+                let held: Option<std::sync::Arc<str>> =
+                    takes.then(|| format!("minecraft:{item}").into());
+                assert_eq!(
+                    game.slot_get(&super::Slot::Equipment(index))
+                        .map(|stack| stack.item),
+                    held,
+                    "player: {slot} after {item}"
+                );
+            }
         });
     }
     #[test]
