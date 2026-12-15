@@ -1,0 +1,2 @@
+# Pack biome tags bind against the world's biome registry in the lazy wire load.
+horizon-client game::lan::tests::pack_biome_tags_bind_against_the_worlds_biomes lib daily resources

@@ -4713,6 +4713,62 @@ mod tests {
         assert!(packet.entries[id as usize].data.is_some());
     }
 
+    /// `TagLoader` binds a world's biome tags against that world's biome
+    /// registry: a tag naming a biome its pack adds loads on the first lazy
+    /// wire load, rather than failing against the built-in biomes alone.
+    #[test]
+    #[ignore = "daily"]
+    fn pack_biome_tags_bind_against_the_worlds_biomes() {
+        use super::sync::{SyncCache, cached_sync_data, initialize_world_sync_data};
+        use horizon_client::lan::data::BIOME_REGISTRY;
+        use horizon_world::{damage_source::Catalog, loot::PackOverlay};
+        use std::{path::Path, sync::Arc};
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../.local/horizon-client")
+            .join(horizon_core::VANILLA_VERSION);
+        let item_data = sync_test_items(&root);
+        let damage = Catalog::load(&root, &PackOverlay::NONE).unwrap();
+        let oasis = serde_json::json!({
+            "has_precipitation": true, "temperature": 0.8, "downfall": 0.4,
+            "effects": {"water_color": 4159204}, "spawners": {}, "spawn_costs": {},
+            "carvers": [], "features": []
+        });
+        let files = vec![
+            (
+                "worldgen/biome/demo:oasis".into(),
+                vec![oasis.to_string().into_bytes()],
+            ),
+            (
+                "tags/demo:worldgen/biome/wet".into(),
+                vec![br#"{"values":["demo:oasis","minecraft:plains"]}"#.to_vec()],
+            ),
+        ];
+        let overlay = PackOverlay::new(&files);
+        let builtin = horizon_client::biome::Biomes::load(
+            &horizon_assets::resource_source::ResourceRoot::directory(root.clone()),
+        )
+        .unwrap();
+        let world = Arc::new(builtin.with_packs([("demo:oasis", &oasis)]));
+        let mut cache = SyncCache {
+            biomes: Some(world.clone()),
+            ..Default::default()
+        };
+        initialize_world_sync_data(&mut cache, &root, &overlay, &damage, &item_data).unwrap();
+        let sync = cached_sync_data(&mut cache, &root, &overlay, &item_data).unwrap();
+        let biome_tags = sync
+            .tags
+            .registries
+            .iter()
+            .find(|r| r.registry == BIOME_REGISTRY)
+            .expect("biome tags are synced");
+        let wet = biome_tags
+            .tags
+            .iter()
+            .find(|t| t.name == "demo:wet")
+            .expect("the pack's tag naming its own biome loads");
+        assert_eq!(wet.ids.len(), 2);
+    }
+
     #[test]
     #[ignore = "daily"]
     fn datapack_damage_unrelated_packs_do_not_load_sync_data_at_open() {

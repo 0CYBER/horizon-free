@@ -6978,6 +6978,7 @@ impl Game<'_> {
             &self.res.core.item_data,
             &pack_files(&self.world_tables),
             &self.health_resources.damage,
+            self.world_biomes.clone().filter(|b| b.has_packs()),
         )
         .map_err(|e| format!("world registries: {e}"))?;
         // Warm this world's pack-aware loot data before gameplay can unpack

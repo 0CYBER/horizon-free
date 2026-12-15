@@ -619,10 +619,12 @@ impl SyncData {
     }
 
     /// First lazy load after world entry: damage definitions are the same
-    /// snapshot gameplay uses, even if `/reload` happened before the first hub.
+    /// snapshot gameplay uses, even if `/reload` happened before the first hub,
+    /// and the biome registry is the world's (`biomes`, when its packs add some).
     pub fn load_with_frozen_damage(
         resources: &Path,
         overlay: &horizon_world::loot::PackOverlay,
+        biomes: Option<&crate::biome::Biomes>,
         damage: &FrozenDamage,
         defaults: &horizon_world::item_defaults::ItemDefaults,
         sources: &crate::crafting::ResolvedSources,
@@ -630,7 +632,7 @@ impl SyncData {
         Self::load_with_frozen(
             resources,
             overlay,
-            None,
+            biomes,
             None,
             Some(damage),
             false,
