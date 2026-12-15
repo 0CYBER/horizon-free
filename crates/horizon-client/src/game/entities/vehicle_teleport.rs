@@ -831,6 +831,9 @@ impl Game<'_> {
             Target::Stand(id) if yaw.is_finite() => {
                 if let Some(a) = self.armor_stands.iter_mut().find(|a| a.id == id) {
                     a.yaw = yaw;
+                    if let Some(pitch) = pitch {
+                        a.pitch = pitch;
+                    }
                 }
             }
             Target::Boat(id) if yaw.is_finite() => {
@@ -849,6 +852,18 @@ impl Game<'_> {
                         c.yaw = yaw;
                         if let Some(pitch) = pitch {
                             c.pitch = pitch;
+                        }
+                    });
+                }
+            }
+            Target::Item(id) if yaw.is_finite() => {
+                if let Some(i) = self.dropped.iter().position(|e| e.id == id) {
+                    self.dropped.update(i, |item| {
+                        if yaw.is_finite() {
+                            item.rotation[0] = yaw;
+                        }
+                        if let Some(pitch) = pitch {
+                            item.rotation[1] = pitch;
                         }
                     });
                 }

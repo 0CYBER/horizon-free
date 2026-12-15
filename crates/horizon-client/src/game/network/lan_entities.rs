@@ -364,6 +364,7 @@ impl Game<'_> {
                 a.on_ground,
             );
             e.head_yaw = a.yaw;
+            e.pitch = a.pitch;
             e.velocity = [a.velocity.x, a.velocity.y, a.velocity.z];
             let mut flags = 0i8;
             if a.fire_ticks > 0 {
