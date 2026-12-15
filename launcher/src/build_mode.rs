@@ -533,6 +533,7 @@ impl Launcher {
                 Some(_) => pal.warn,
                 None => pal.danger,
             };
+            let error_copy_text = e.clone();
             let mut message = self.panel().child(
                 div()
                     .flex()
@@ -558,6 +559,17 @@ impl Launcher {
                                     .map(|id| self.switch_off_button(id, cx)),
                             )
                             .children(self.refusal_button(e, cx))
+                            .child(
+                                button("native-copy-error", tr("Copy error"), Kind::Ghost, &t)
+                                    .on_click(move |_: &ClickEvent, _, cx| {
+                                        copy_to_clipboard(
+                                            cx,
+                                            gpui::ClipboardItem::new_string(
+                                                error_copy_text.clone(),
+                                            ),
+                                        )
+                                    }),
+                            )
                             .child(
                                 button("native-show-log", tr("View build log"), Kind::Ghost, &t)
                                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
