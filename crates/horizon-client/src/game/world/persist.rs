@@ -244,15 +244,15 @@ pub struct EntityMemory {
     pub(super) unsaved: HashSet<u32>,
     /// Entities of types Horizon does not simulate, kept per chunk and
     /// written back unchanged.
-    unknown: HashMap<(i32, i32), Vec<Tag>>,
+    pub(super) unknown: HashMap<(i32, i32), Vec<Tag>>,
     /// The compound of orbs, arrows, falling blocks, tridents, crystals and the
     /// dragon as they were loaded, found again by type and position (one that
     /// has moved since loading is saved afresh); their UUIDs are in `uuids`.
-    anon: HashMap<(String, [u64; 3]), (Vec3, Tag)>,
+    pub(super) anon: HashMap<(String, [u64; 3]), (Vec3, Tag)>,
     /// UUIDs of the vehicles `restore_saved_vehicle` brought in from the
     /// player's file: their chunk copies must not spawn a second one. Cleared
     /// with the rest when a world closes.
-    restored: HashSet<[i32; 4]>,
+    pub(super) restored: HashSet<[i32; 4]>,
     /// Entities a native mod kept out of the level (`native_entity_join_level`),
     /// counted so `/summon` can fail as vanilla's refused add does.
     pub(super) joins_canceled: u32,

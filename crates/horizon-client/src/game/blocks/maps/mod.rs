@@ -1158,6 +1158,21 @@ impl Game<'_> {
             None => last + 1,
         }
     }
+    /// The shared atomic map-id counter when regions are active, ensuring `last_id` is loaded first.
+    pub(super) fn map_id_pool(&mut self) -> Option<std::sync::Arc<std::sync::atomic::AtomicI32>> {
+        let _ = self.loaded_last_id();
+        self.maps.pool.clone()
+    }
+    /// Registers map `data` under an `id` that was already atomically reserved from `self.maps.pool`.
+    pub(super) fn register_reserved_map(&mut self, id: i32, data: MapData) {
+        self.maps.data.insert(id, data);
+        self.maps.missing.remove(&id);
+        let last = self.maps.last_id.unwrap_or(-1).max(id);
+        self.maps.last_id = Some(last);
+        if let Some(pool) = &self.maps.pool {
+            pool.fetch_max(id, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
     /// Lends the map id counter to region game `w`: the server owns the ids, so a map a region's player makes
     /// (`use_empty_map`) gets an id no other region and no server step hands out. [`Game::take_maps_back`]
     /// brings the new maps home.

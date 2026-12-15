@@ -124,9 +124,7 @@ impl Game<'_> {
             rotation: Some(rotation),
             keep_motion: false,
         };
-        self.regions
-            .tasks
-            .region(owner.id, move |w| w.adopt_player(kit, arrival));
+        self.regions.tasks.transfer_player(owner.id, kit, arrival);
         self.regions.prof.joined_into_region();
         log::info!(
             "regions: the player who joined on connection {conn} goes to region {} of {}",

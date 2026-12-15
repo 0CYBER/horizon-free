@@ -59,6 +59,7 @@ pub(super) struct FightMove {
     fight: super::dragon::Fight,
     dragon: Option<super::dragon::Dragon>,
     memory: Vec<(u32, DragonMemory)>,
+    pending_gateways: Vec<[i32; 3]>,
 }
 
 /// What a game keeps of one of the dragon's ids besides the dragon.
@@ -280,7 +281,7 @@ impl Game<'_> {
     }
 
     /// The fight and its dragon out of this game, which then holds a fight marked as elsewhere.
-    fn take_fight_out(&mut self) -> FightMove {
+    pub(super) fn take_fight_out(&mut self) -> FightMove {
         use horizon_client::join_seq::Joined as _;
 
         let fight = std::mem::replace(&mut self.fight, super::dragon::Fight::elsewhere());
@@ -301,15 +302,17 @@ impl Game<'_> {
                 }
             }
         }
+        let pending_gateways = std::mem::take(&mut self.end.pending_gateways);
         FightMove {
             fight,
             dragon,
             memory,
+            pending_gateways,
         }
     }
 
     /// The fight and its dragon into this game.
-    fn put_fight_in(&mut self, moving: FightMove) {
+    pub(super) fn put_fight_in(&mut self, moving: FightMove) {
         self.fight = moving.fight;
         for (id, m) in moving.memory {
             if let Some(u) = m.uuid {
@@ -324,6 +327,11 @@ impl Game<'_> {
         }
         if let Some(d) = moving.dragon {
             self.dragon.replace(d);
+        }
+        for pos in moving.pending_gateways {
+            if !self.end.pending_gateways.contains(&pos) {
+                self.end.pending_gateways.push(pos);
+            }
         }
     }
 
@@ -388,6 +396,23 @@ impl Game<'_> {
             }
             self.post_raids_copy();
         }
+    }
+
+    /// Every dimension that currently has raids or a dragon fight returned to `global.data.home`.
+    pub(super) fn level_owned_home_dims(&self) -> Vec<Dim> {
+        lock(&self.regions.global.data.home)
+            .keys()
+            .copied()
+            .collect()
+    }
+
+    #[cfg(test)]
+    pub(super) fn push_returned_raids_for_test(&self, dim: Dim, raids: Raids) {
+        lock(&self.regions.global.data.home)
+            .entry(dim)
+            .or_default()
+            .raids
+            .push(raids);
     }
 
     /// The server's turn with the regions of the level in place: it takes in what they gave up, then sends each raid

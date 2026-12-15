@@ -359,7 +359,7 @@ fn held_parcel_survives_stop_region_landing_and_spent_reuse() {
                 b.lan = saved_lan;
             }
             // Terminal stop write on B adopts the held parcel and writes cow 901 to disk.
-            b.stop_region();
+            b.stop_region().unwrap();
             assert!(mob_ids(&b).contains(&901), "stop_region adopted cow 901");
             assert_eq!(
                 saved_copies(&b, uuid_stop),
@@ -482,7 +482,7 @@ fn limbo_entity_in_unheld_chunk_survives_terminal_save_without_clobbering_live_l
             b.persist.uuids.insert(913, uuid_stray_in_a);
 
             // Terminal stop save on B:
-            b.stop_region();
+            b.stop_region().unwrap();
 
             assert_eq!(
                 saved_copies(&b, uuid_limbo),
@@ -765,7 +765,7 @@ fn non_shutdown_save_all_does_not_write_limbo_entity_while_stop_region_does() {
             );
 
             // Real shutdown (`stop_region`): DOES force-adopt held parcels and write limbo entities.
-            b.stop_region();
+            b.stop_region().unwrap();
             assert_eq!(
                 saved_copies(&b, uuid_limbo),
                 1,

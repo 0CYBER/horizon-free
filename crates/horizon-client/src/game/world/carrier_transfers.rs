@@ -1009,9 +1009,14 @@ impl Game<'_> {
         if chunks.is_empty() {
             return Ok(());
         }
-        self.install_poi_claim_snapshot();
-        self.save
-            .save_later(&chunks, self.pack.assets.registry, world_biomes!(self))?;
+        let poi_claims = self.poi_claim_snapshot();
+        self.save.save_later_with_poi_claims(
+            &chunks,
+            self.pack.assets.registry,
+            world_biomes!(self),
+            self.regions.abandoned.as_deref(),
+            Some(poi_claims),
+        )?;
         self.save.flush()
     }
 }

@@ -8246,9 +8246,10 @@ impl Game<'_> {
         let deadline = self
             .server_tick_deadline
             .unwrap_or_else(|| Instant::now() + self.clock.tick_duration());
-        // The records queued below capture this snapshot: install the live
-        // claims once for the batch, not the previous save's.
-        self.install_poi_claim_snapshot();
+        // The records queued below carry this batch's live villager claim snapshot directly,
+        // without mutating a shared global slot across concurrent regions.
+        let poi_claims = self.poi_claim_snapshot();
+        let fence = self.regions.abandoned.as_deref();
         let mut modified = std::mem::take(&mut self.world.modified);
         modified.save_eagerly(
             Instant::now(),
@@ -8261,10 +8262,13 @@ impl Game<'_> {
                     return false;
                 };
                 let chunks = self.with_entities([chunk]);
-                match self
-                    .save
-                    .save_later(&chunks, self.pack.assets.registry, world_biomes!(self))
-                {
+                match self.save.save_later_with_poi_claims(
+                    &chunks,
+                    self.pack.assets.registry,
+                    world_biomes!(self),
+                    fence,
+                    Some(poi_claims.clone()),
+                ) {
                     Ok(_) => true,
                     Err(e) => {
                         log::warn!("Horizon: failed to save changed chunks: {e}");

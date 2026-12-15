@@ -393,7 +393,6 @@ impl Game<'_> {
                     Ok(true)
                 }
                 Stage::Generation => {
-                    self.install_poi_claim_snapshot();
                     if save.started.elapsed() > Duration::from_secs(30) {
                         return Err("chunk generation did not finish before saving".into());
                     }
@@ -420,16 +419,18 @@ impl Game<'_> {
                     Ok(false)
                 }
                 Stage::Chunks(keys) => {
-                    self.install_poi_claim_snapshot();
+                    let poi_claims = self.poi_claim_snapshot();
                     let started = Instant::now();
                     for _ in 0..SNAPSHOTS_PER_FRAME {
                         let Some(&key) = keys.front() else { break };
                         let chunks = self.with_entities(self.world.chunks.get(&key));
                         self.native_full_chunk_snapshots(&chunks);
-                        self.save.save_later(
+                        self.save.save_later_with_poi_claims(
                             &chunks,
                             self.pack.assets.registry,
                             world_biomes!(self),
+                            None,
+                            Some(poi_claims.clone()),
                         )?;
                         self.world.modified.remove(&key);
                         keys.pop_front();
@@ -689,14 +690,21 @@ impl Game<'_> {
         self.save_level_pass_inner(true, false, true, true, true)
     }
 
+    /// Snapshot the tickets the living villagers in this game currently hold so a
+    /// queued POI write records each block's live `free_tickets` (`PoiSection.pack`)
+    /// without mutating a shared global slot across concurrent regions.
+    pub(crate) fn poi_claim_snapshot(
+        &self,
+    ) -> std::sync::Arc<std::collections::HashMap<[i32; 3], i32>> {
+        std::sync::Arc::new(crate::mobs::villager_brain::taken_poi_tickets(&self.mobs))
+    }
+
     /// Publish the tickets the living villagers hold, so the POI records a
     /// chunk save queues write each record's live `free_tickets`
-    /// (`PoiSection.pack`) instead of its type's max. Called before every
-    /// chunk save queues its records, eager saves included.
+    /// (`PoiSection.pack`) instead of its type's max.
+    #[allow(dead_code)]
     pub(crate) fn install_poi_claim_snapshot(&self) {
-        self.save.install_poi_claim_snapshot(std::sync::Arc::new(
-            crate::mobs::villager_brain::taken_poi_tickets(&self.mobs),
-        ));
+        self.save.install_poi_claim_snapshot(self.poi_claim_snapshot());
     }
 
     /// With `drain`, the generation and the saves in flight are waited for, and their proto
@@ -747,10 +755,6 @@ impl Game<'_> {
             self.save_chunk_tickets()?;
         }
         let deadline = Instant::now() + Duration::from_secs(30);
-        // Fresh chunks this writes through `save_finished` save their POI
-        // records too, so the snapshot is installed before the loop as well
-        // as before the modified chunks below.
-        self.install_poi_claim_snapshot();
         loop {
             match self
                 .streaming
@@ -789,16 +793,17 @@ impl Game<'_> {
         }
         let chunks = self.with_entities(keys.iter().filter_map(|k| self.world.chunks.get(k)));
         self.native_full_chunk_snapshots(&chunks);
-        self.install_poi_claim_snapshot();
+        let poi_claims = self.poi_claim_snapshot();
         if !self.region_write_allowed() {
             return Err(super::region_saves::RegionAbandoned.into());
         }
         let fence = self.regions.abandoned.as_deref();
-        self.save.save_later_fenced(
+        self.save.save_later_with_poi_claims(
             &chunks,
             self.pack.assets.registry,
             world_biomes!(self),
             fence,
+            Some(poi_claims),
         )?;
         // Prepare entities while the chunk writer runs, then use one barrier.
         if !drain {

@@ -291,7 +291,6 @@ impl Game<'_> {
         self.streaming.hold_unknown_tickets();
         self.streaming.upload_backlog = self.pending_uploads.len();
         let timing = Instant::now();
-        self.install_poi_claim_snapshot();
         let plan = horizon_client::spans::time("streaming_plan", || {
             let mut step = self.streaming.begin_plan_update(&mut self.world);
             loop {
@@ -483,9 +482,14 @@ impl Game<'_> {
             Ok(())
         } else {
             horizon_client::spans::time("save_chunks", || {
-                self.install_poi_claim_snapshot();
-                self.save
-                    .save_later(&modified, self.pack.assets.registry, world_biomes!(self))?;
+                let poi_claims = self.poi_claim_snapshot();
+                self.save.save_later_with_poi_claims(
+                    &modified,
+                    self.pack.assets.registry,
+                    world_biomes!(self),
+                    self.regions.abandoned.as_deref(),
+                    Some(poi_claims),
+                )?;
                 if census.is_some() {
                     self.save.flush()?;
                 }

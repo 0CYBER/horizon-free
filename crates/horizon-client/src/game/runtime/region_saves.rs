@@ -423,12 +423,17 @@ impl Game<'_> {
     /// mods hear of their leave, each one's menu closes and they are saved), each is sent away as the server's
     /// own are, and its part of the level is written with its chunks on disk. A region the watchdog let go writes
     /// nothing.
-    pub(super) fn stop_region(&mut self) {
+    pub(super) fn stop_region(&mut self) -> Result<()> {
         if !self.region_write_allowed() {
-            return;
+            return Ok(());
         }
+        // Seed the shutdown player-save ledger so `save_leaving_guests` retries failed writes once
+        // and records any remaining `StopSave::Failed` entries for the server's stop summary.
+        self.stop_players.get_or_insert_default();
+        self.stop_pearls_taken.clear();
         self.native_players_leaving();
         self.save_leaving_guests();
+        let autosave_err = self.finish_player_autosaves(true).err();
         if let Some(h) = self.lan.as_mut() {
             let conns: Vec<u32> = h.hub.guests.iter().map(|g| g.conn).collect();
             for conn in conns {
@@ -447,18 +452,33 @@ impl Game<'_> {
         // Force-adopt every queued, held, and waiting parcel before the terminal write so no
         // crossed entity is left stranded outside the entity lists.
         self.adopt_parcels_for_terminal_write();
+        let mut save_err = None;
         if let Err(e) = self.save_level_pass_inner(true, true, true, true, true) {
             if is_region_abandoned_err(&*e) || !self.region_write_allowed() {
-                return;
+                return Ok(());
             }
             log::error!(
                 "a region of {} did not save at the stop: {e}",
                 self.dim.id()
             );
+            save_err = Some(e);
         }
         if self.region_write_allowed() {
             self.save_region_level_data();
         }
+        let failed = (self.stop_players.iter().flatten())
+            .filter(|(_, state)| matches!(state, super::lan::StopSave::Failed { .. }))
+            .count();
+        if failed > 0 {
+            return Err(format!("region player files not saved: {failed}").into());
+        }
+        if let Some(e) = autosave_err {
+            return Err(e);
+        }
+        if let Some(e) = save_err {
+            return Err(e);
+        }
+        Ok(())
     }
 
     /// A region's own save: its chunks and entities (`save_level_pass`, which leaves the level's data to the
@@ -475,16 +495,16 @@ impl Game<'_> {
         if !self.region_write_allowed() {
             return Err(RegionAbandoned.into());
         }
-        self.save_region_players();
+        self.save_region_players()?;
         Ok(())
     }
 
     /// `PlayerList.saveAll` for the players a region holds: each one's file, statistics and advancements, as the
     /// server's save does for its own (`save_game_metadata`). Waited for, so that a later write of a player
     /// handed to another region is never overtaken by this one.
-    fn save_region_players(&mut self) {
+    fn save_region_players(&mut self) -> Result<()> {
         if !self.is_dedicated_server() || !self.region_write_allowed() {
-            return;
+            return Ok(());
         }
         let abandoned = self.regions.abandoned.clone();
         let is_abandoned = || {
@@ -493,7 +513,7 @@ impl Game<'_> {
                 .is_some_and(|a| a.load(std::sync::atomic::Ordering::Acquire))
         };
         let Some(host) = self.lan.as_mut() else {
-            return;
+            return Ok(());
         };
         host.hub.guests.update_all(|g| {
             if g.placed && !is_abandoned() {
@@ -501,13 +521,13 @@ impl Game<'_> {
             }
         });
         if !self.region_write_allowed() {
-            return;
+            return Ok(());
         }
         if let Some(host) = self.lan.as_ref() {
             self.save_connected_guest_statistics(host);
             for guest in host.hub.guests.iter() {
                 if !self.region_write_allowed() {
-                    return;
+                    return Ok(());
                 }
                 if host.play.contains_key(&guest.conn) {
                     self.save_guest_advancements(host, guest);
@@ -515,8 +535,9 @@ impl Game<'_> {
             }
         }
         if self.region_write_allowed() {
-            let _ = self.finish_player_autosaves(true);
+            self.finish_player_autosaves(true)?;
         }
+        Ok(())
     }
 }
 

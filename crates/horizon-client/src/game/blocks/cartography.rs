@@ -20,6 +20,9 @@ use std::{
 pub(super) struct LevelMaps {
     states: RefCell<HashMap<i32, (bool, u8)>>,
     next_id: Cell<i32>,
+    /// Shared atomic counter across concurrent regions: when present, `derive()` reserves
+    /// globally unique map ids atomically so concurrent regions can never alias or panic.
+    pool: Option<std::sync::Arc<std::sync::atomic::AtomicI32>>,
     /// (new id, source id, scaled) for each copy made.
     made: RefCell<Vec<(i32, i32, bool)>>,
 }
@@ -41,8 +44,14 @@ impl Maps for LevelMaps {
 
     fn derive(&self, id: i32, scale: bool) -> Option<i32> {
         let (_, s) = self.state(id)?;
-        let new = self.next_id.get();
-        self.next_id.set(new + 1);
+        let new = match &self.pool {
+            Some(pool) => pool.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
+            None => {
+                let new = self.next_id.get();
+                self.next_id.set(new + 1);
+                new
+            }
+        };
         let made = if scale {
             (false, (s + 1).min(4))
         } else {
@@ -67,15 +76,19 @@ impl Game<'_> {
                 states.insert(id, (m.locked, m.scale));
             }
         }
+        let next_id = self.peek_map_id();
+        let pool = self.map_id_pool();
         LevelMaps {
             states: RefCell::new(states),
-            next_id: Cell::new(self.peek_map_id()),
+            next_id: Cell::new(next_id),
+            pool,
             made: RefCell::new(Vec::new()),
         }
     }
 
     /// The scaled and locked copies a menu made (`level.setMapData`).
     pub(super) fn register_made_maps(&mut self, maps: LevelMaps) {
+        let reserved = maps.pool.is_some();
         for (id, source, scale) in maps.made.into_inner() {
             let Some(data) = self
                 .map(source)
@@ -83,8 +96,12 @@ impl Game<'_> {
             else {
                 continue;
             };
-            let new = self.new_map_id(data);
-            debug_assert_eq!(new, id, "map ids follow peek_map_id");
+            if reserved {
+                self.register_reserved_map(id, data);
+            } else {
+                let new = self.new_map_id(data);
+                debug_assert_eq!(new, id, "map ids follow peek_map_id");
+            }
         }
     }
     /// `CartographyTableScreen.extractBackground` after the background.
@@ -307,6 +324,7 @@ mod tests {
             let maps = LevelMaps {
                 states: RefCell::new(HashMap::from([(7, (false, 0))])),
                 next_id: Cell::new(42),
+                pool: None,
                 made: RefCell::new(Vec::new()),
             };
             assert_eq!(
@@ -324,6 +342,31 @@ mod tests {
                 if accepted { &[(42, 7, true)][..] } else { &[] }
             );
         }
+    }
+
+    #[test]
+    fn shared_pool_level_maps_never_alias_ids_across_concurrent_regions() {
+        use std::sync::{Arc, atomic::AtomicI32};
+        let pool = Arc::new(AtomicI32::new(10));
+        let region_a = LevelMaps {
+            states: RefCell::new(HashMap::from([(7, (false, 0))])),
+            next_id: Cell::new(11),
+            pool: Some(Arc::clone(&pool)),
+            made: RefCell::new(Vec::new()),
+        };
+        let region_b = LevelMaps {
+            states: RefCell::new(HashMap::from([(7, (false, 0))])),
+            next_id: Cell::new(11),
+            pool: Some(Arc::clone(&pool)),
+            made: RefCell::new(Vec::new()),
+        };
+        let id_a1 = region_a.derive(7, true).unwrap();
+        let id_b1 = region_b.derive(7, false).unwrap();
+        let id_a2 = region_a.derive(7, true).unwrap();
+        let id_b2 = region_b.derive(7, false).unwrap();
+        let mut ids = vec![id_a1, id_b1, id_a2, id_b2];
+        ids.sort_unstable();
+        assert_eq!(ids, vec![11, 12, 13, 14]);
     }
 
     #[test]

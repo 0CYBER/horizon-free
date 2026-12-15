@@ -523,6 +523,16 @@ impl Spares {
         game.regions.abandoned = None;
         game.regions.entities_before_save = None;
         game.server_trips.clear();
+        game.persist.uuids = Default::default();
+        game.persist.raw.clear();
+        game.persist.passenger_slots.clear();
+        game.persist.unknown.clear();
+        game.persist.anon.clear();
+        game.persist.unsaved.clear();
+        game.persist.no_physics.clear();
+        game.persist.forced_meta.clear();
+        game.persist.restored.clear();
+        game.end.pending_gateways.clear();
         self.lock().push(game);
     }
     fn len(&self) -> usize {
@@ -900,24 +910,38 @@ const SHRINK_SLACK: usize = 24;
 /// Region games kept ready for a region to split off into.
 const SPARE_GAMES: usize = 1;
 
-/// Whether region game `w` has nothing left to tick: no player, no chunk, no entity, no pending
-/// portal arrivals or player trips, no held or waiting crossing parcels, no occupied bed left to
-/// free, and its streamer has nothing in flight (the unloaded chunks are written).
+/// Whether region game `w` has nothing left to tick: no player, no chunk, no entity (including
+/// End crystals, dragon, breath clouds, ominous spawners, lightning bolts, fangs, leash knots,
+/// unknown/unsimulated entities, and pending loaded entities), no pending portal arrivals or
+/// player trips, no held/waiting/queued crossing parcels or player transfers, no occupied bed
+/// left to free, and its streamer has nothing in flight (the unloaded chunks are written).
 pub(super) fn region_is_spent(w: &Game<'_>) -> bool {
-    let has_queued_parcels = w
-        .regions
-        .link
-        .as_ref()
-        .is_some_and(|l| w.regions.tasks.has_parcels(l.id));
+    let (has_queued_parcels, has_queued_transfers) = w.regions.link.as_ref().map_or((false, false), |l| {
+        (
+            w.regions.tasks.has_parcels(l.id),
+            w.regions.tasks.has_transfers(l.id),
+        )
+    });
     w.lan
         .as_ref()
         .is_none_or(|h| h.hub.guests.iter().all(|g| !h.hub.here(g)))
         && w.world.chunks.is_empty()
         && w.entity_count() == 0
+        && w.crystals.is_empty()
+        && w.breath_clouds.is_empty()
+        && w.ominous_spawners.is_empty()
+        && w.others.is_empty()
+        && w.bolts.is_empty()
+        && w.fangs.list.is_empty()
+        && w.dragon.as_ref().is_none()
+        && w.resident_entities.knots.is_empty()
+        && w.world.loaded_entities.is_empty()
+        && w.persist.unknown.is_empty()
         && !w.has_portal_arrivals()
         && w.server_trips.is_empty()
         && !w.regions.crossing.has_parcels()
         && !has_queued_parcels
+        && !has_queued_transfers
         && !w.player_beds.iter().any(|(d, _)| *d == w.dim)
         && !w.streaming.busy()
 }
@@ -1222,6 +1246,15 @@ impl Game<'_> {
             if let Some(slots) = self.persist.passenger_slots.remove(&id) {
                 w.persist.passenger_slots.insert(id, slots);
             }
+            if self.persist.unsaved.remove(&id) {
+                w.persist.unsaved.insert(id);
+            }
+            if let Some(v) = self.persist.no_physics.remove(&id) {
+                w.persist.no_physics.insert(id, v);
+            }
+            if let Some(v) = self.persist.forced_meta.remove(&id) {
+                w.persist.forced_meta.insert(id, v);
+            }
             if self.died.remove(&id) {
                 w.died.insert(id);
             }
@@ -1240,6 +1273,31 @@ impl Game<'_> {
                 w.portals.entities.insert(id, v);
             }
         }
+        // Unsimulated entities (`persist.unknown`) and anonymous entity NBT (`persist.anon`)
+        // travel with the chunks that hold them; restored vehicle UUIDs are copied so neither
+        // side spawns a duplicate chunk copy.
+        for &chunk_key in w.world.chunks.keys() {
+            if let Some(tags) = self.persist.unknown.remove(&chunk_key) {
+                w.persist.unknown.entry(chunk_key).or_default().extend(tags);
+            }
+        }
+        let anon_keys: Vec<_> = self
+            .persist
+            .anon
+            .iter()
+            .filter_map(|(k, (pos, _))| {
+                let c = ((pos.x.floor() as i32) >> 4, (pos.z.floor() as i32) >> 4);
+                w.world.chunks.contains_key(&c).then(|| k.clone())
+            })
+            .collect();
+        for key in anon_keys {
+            if let Some(entry) = self.persist.anon.remove(&key) {
+                w.persist.anon.insert(key, entry);
+            }
+        }
+        w.persist
+            .restored
+            .extend(self.persist.restored.iter().copied());
         // Occupied player beds in the lent chunks move with them, so the region
         // holding each bed frees it when its sleeper leaves.
         let dim = self.dim;
@@ -1354,6 +1412,16 @@ impl Game<'_> {
         self.persist
             .passenger_slots
             .extend(w.persist.passenger_slots.drain());
+        for (key, tags) in w.persist.unknown.drain() {
+            self.persist.unknown.entry(key).or_default().extend(tags);
+        }
+        self.persist.anon.extend(w.persist.anon.drain());
+        self.persist.unsaved.extend(w.persist.unsaved.drain());
+        self.persist.no_physics.extend(w.persist.no_physics.drain());
+        self.persist
+            .forced_meta
+            .extend(w.persist.forced_meta.drain());
+        self.persist.restored.extend(w.persist.restored.drain());
         self.entity_attachments.extend(w.entity_attachments.drain());
         self.died.extend(w.died.drain());
         self.love_cause.extend(w.love_cause.drain());
@@ -1578,6 +1646,9 @@ impl Game<'_> {
                     .collect()
             })
             .unwrap_or_default();
+        // Wait for any in-flight server-thread async player autosave before lending players out
+        // to worker regions so an older snapshot can never overwrite a newer region save.
+        let _ = self.finish_player_autosaves(true);
         let mut host = self.lan.take().expect("checked above");
         let mut split_guests = host
             .hub
@@ -2410,6 +2481,9 @@ impl Game<'_> {
         let home = self.dim;
         let until = std::time::Instant::now() + super::region_cell::hang_limit();
         let dims: Vec<Dim> = self.regions.resident.keys().copied().collect();
+        // Pass 1: park every worker region across every dimension, repeatedly adopting any child
+        // regions born during a worker's final tick (`slot.born`) until no worker is running.
+        let mut parked: Vec<(Dim, ResidentSet)> = Vec::with_capacity(dims.len());
         for dim in dims {
             if dim != self.dim && self.enter_level(dim).is_err() {
                 continue;
@@ -2417,11 +2491,17 @@ impl Game<'_> {
             let Some(mut set) = self.regions.resident.remove(&dim) else {
                 continue;
             };
-            set.take_in_born();
             let mut k = 0;
-            while k < set.games.len() {
+            loop {
+                set.take_in_born();
+                if k >= set.games.len() {
+                    break;
+                }
                 match set.games[k].home(Some(until)) {
-                    Ok(true) => k += 1,
+                    Ok(true) => {
+                        set.take_in_born();
+                        k += 1;
+                    }
                     Ok(false) => {
                         self.let_region_go(&mut set, k, None, "it did not end its tick to stop")
                     }
@@ -2434,16 +2514,71 @@ impl Game<'_> {
                     }
                 }
             }
+            parked.push((dim, set));
+        }
+        // Now that every worker thread is parked, drain any in-flight player transfers and
+        // handoffs back into the server game so their sole live `PlayerKit` (inventory, stats,
+        // advancements) is saved and disconnected by `remove_all_players` instead of stranded.
+        let transfers = self.regions.tasks.take_all_transfers();
+        let handoffs = self.regions.tasks.take_handoffs(|_| true);
+        if !transfers.is_empty() || !handoffs.is_empty() {
+            let mut restored_conns = Vec::new();
+            if let Some(host) = self.lan.as_mut() {
+                for (_, transfer) in transfers {
+                    let conn = transfer.kit.guest.conn;
+                    host.give_player_kit(transfer.kit, transfer.arrival.dim);
+                    restored_conns.push(conn);
+                }
+                for handoff in handoffs {
+                    let conn = handoff.kit.guest.conn;
+                    host.give_player_kit(handoff.kit, handoff.from);
+                    restored_conns.push(conn);
+                }
+                host.hub.release_away_conns(&restored_conns);
+            }
+            for &conn in &restored_conns {
+                for (_, set) in &mut parked {
+                    for slot in &mut set.games {
+                        slot.conns.retain(|&c| c != conn);
+                    }
+                }
+                self.forget_away_conn(conn);
+            }
+            self.bind_lan_residents();
+        }
+        // Pass 2: stop and save every parked region, merge its shutdown player-save ledger back
+        // into the server's `stop_players`, and pull back any raids/fight returned on the final tick.
+        for (dim, mut set) in parked {
+            if dim != self.dim && self.enter_level(dim).is_err() {
+                self.regions.resident.insert(dim, set);
+                continue;
+            }
             for slot in &mut set.games {
                 if let Some(w) = slot.game.as_deref_mut() {
                     for (_, parcel) in w.take_arrivals_by(|_, _| Some(())) {
                         self.give_arrivals(parcel);
                     }
-                    w.stop_region();
+                    let stop_res = w.stop_region();
+                    if let Some(region_stop_players) = w.stop_players.take() {
+                        self.stop_players
+                            .get_or_insert_default()
+                            .extend(region_stop_players);
+                    }
+                    if let Err(e) = stop_res {
+                        log::error!("regions: stop_region failed in {}: {e}", dim.id());
+                    }
                 }
                 slot.stopped = true;
             }
             self.regions.resident.insert(dim, set);
+            self.take_in_level_owned();
+        }
+        // Drain any remaining dimensions that returned raids or a dragon fight to `global.data.home`
+        // (for example, a level whose last region went spent on its final tick).
+        for dim in self.level_owned_home_dims() {
+            if dim == self.dim || self.enter_level(dim).is_ok() {
+                self.take_in_level_owned();
+            }
         }
         if self.dim != home {
             let _ = self.enter_level(home);
@@ -2944,6 +3079,7 @@ impl Game<'_> {
         area: Area,
         link: &RegionLink,
     ) -> std::result::Result<Born, Box<Game<'static>>> {
+        let _ = self.finish_player_autosaves(true);
         let Some(mut host) = self.lan.take() else {
             return Err(dest);
         };
@@ -4695,7 +4831,7 @@ pub(super) mod tests {
                 assert_eq!(bed_occupied(b, head_b), Some("true"));
                 assert_eq!(bed_occupied(b, foot_b), Some("true"));
 
-                b.stop_region();
+                b.stop_region().unwrap();
                 assert!(b.player_beds.is_empty());
                 assert_eq!(bed_occupied(b, head_b), Some("false"));
                 assert_eq!(bed_occupied(b, foot_b), Some("false"));
@@ -4767,6 +4903,274 @@ pub(super) mod tests {
                 assert_eq!(
                     home.player_beds,
                     vec![(Dim::Overworld, head_near), (Dim::Overworld, head_far)]
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn stop_regions_adopts_born_drains_transfers_and_takes_returned_raids() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, mut spare, shared, _spares| {
+                // Prepare a server game with a resident set containing region `a` (id 1) and a
+                // child region born during `a`'s final tick in `slot.born`.
+                let mut server = spare_game(a);
+                server.dim = Dim::Overworld;
+                server.regions.tasks = Arc::clone(&a.regions.tasks);
+                server.regions.global = Arc::clone(&a.regions.global);
+                server.lan = a.lan.as_ref().map(|h| h.region_shell());
+                let born_chunk = (300, 0);
+                spare.dim = Dim::Overworld;
+                spare.world.chunks.insert(
+                    born_chunk,
+                    Arc::new(horizon_client::chunk::Chunk::empty(
+                        born_chunk.0,
+                        born_chunk.1,
+                    )),
+                );
+                spare.world.modified.insert(born_chunk);
+                spare.save = a.save.clone();
+                spare.world_root = a.world_root.clone();
+
+                // Take a live player kit out of `a` and queue it as an in-flight direct transfer
+                // to region 2 (which will never tick again because shutdown starts now).
+                let kit = a
+                    .lan
+                    .as_mut()
+                    .unwrap()
+                    .take_player_kit(12, Dim::Overworld)
+                    .expect("guest 12 kit");
+                let transfer_uuid = kit.guest.uuid;
+                server.regions.tasks.transfer_player(
+                    2,
+                    kit,
+                    crate::game::region_tasks::Arrival {
+                        dim: Dim::Overworld,
+                        position: [4805.0, 64.0, 5.0],
+                        rotation: None,
+                        keep_motion: false,
+                    },
+                );
+
+                // Simulate a raid handed back to `global.data.home` on the final worker tick.
+                let mut returned = horizon_client::raid::Raids::default();
+                returned.next_id = 7;
+                returned.map.insert(
+                    6,
+                    horizon_client::raid::Raid::new([16, 64, 16], 2, 100),
+                );
+                server.push_returned_raids_for_test(Dim::Overworld, returned);
+
+                // Put `a` into a ResidentSet with `spare` queued in `slot.born`.
+                let mut a_game = spare_game(a);
+                a_game.dim = Dim::Overworld;
+                a_game.save = a.save.clone();
+                a_game.world_root = a.world_root.clone();
+                let mut slot = Slot::new(a_game, 1);
+                slot.born.push(Born {
+                    id: 2,
+                    game: spare,
+                    conns: Vec::new(),
+                });
+                let set = ResidentSet {
+                    games: vec![slot],
+                    lent: Default::default(),
+                    shared,
+                };
+                server.regions.resident.insert(Dim::Overworld, set);
+
+                server.stop_regions();
+
+                // 1. Final-tick born child region was adopted, stopped, and saved.
+                let set = server.regions.resident.get(&Dim::Overworld).unwrap();
+                assert_eq!(set.games.len(), 2, "born child region must be adopted");
+                assert!(
+                    set.games.iter().all(|s| s.stopped),
+                    "both parent and born child must be stopped"
+                );
+                assert!(
+                    a.save
+                        .load(born_chunk.0, born_chunk.1, a.pack.assets.registry, a.res.biomes())
+                        .is_some(),
+                    "born child region's modified chunk must be saved on stop_regions"
+                );
+
+                // 2. In-flight player transfer kit was drained back into the server game.
+                let server_guests = &server.lan.as_ref().unwrap().hub.guests;
+                assert!(
+                    server_guests.iter().any(|g| g.uuid == transfer_uuid),
+                    "in-flight player kit must be restored to server game on stop_regions"
+                );
+
+                // 3. Raid returned to `global.data.home` on final tick was taken in for saving.
+                assert!(
+                    server.raiding.raids.map.contains_key(&6),
+                    "final-tick returned raid must be absorbed into server raids on stop_regions"
+                );
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn persist_unknown_unsaved_and_spent_entity_families() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, mut spare, _shared, spares| {
+                // Seed `persist.unknown`, `persist.unsaved`, `persist.no_physics`,
+                // `persist.forced_meta`, `persist.restored`, and `persist.anon` on `a`.
+                let chunk_far = (300, 0);
+                let unknown_tag = horizon_core::nbt::Tag::compound([(
+                    "id",
+                    horizon_core::nbt::Tag::String("minecraft:custom_unsimulated".into()),
+                )]);
+                a.persist
+                    .unknown
+                    .entry(chunk_far)
+                    .or_default()
+                    .push(unknown_tag.clone());
+                let mob_id = 77_001;
+                let cow = a.res.mob_types().get("minecraft:cow").unwrap().clone();
+                a.mobs.push(crate::game::Mob::new(
+                    mob_id,
+                    cow,
+                    horizon_core::geometry::Vec3::new(4805.0, 64.0, 5.0),
+                    0.0,
+                ));
+                a.persist.unsaved.insert(mob_id);
+                a.persist.no_physics.insert(mob_id, true);
+                a.persist.forced_meta.insert(mob_id, [1, 2, 3, 4]);
+                let restored_uuid = [11, 22, 33, 44];
+                a.persist.restored.insert(restored_uuid);
+                let anon_pos = horizon_core::geometry::Vec3::new(4805.0, 64.0, 5.0);
+                let anon_key = (
+                    "minecraft:end_crystal".to_owned(),
+                    [
+                        anon_pos.x.to_bits(),
+                        anon_pos.y.to_bits(),
+                        anon_pos.z.to_bits(),
+                    ],
+                );
+                a.persist
+                    .anon
+                    .insert(anon_key.clone(), (anon_pos, unknown_tag.clone()));
+
+                // Spares::give must clear stale persist entries.
+                spare.persist.unknown.insert((99, 99), vec![unknown_tag.clone()]);
+                spare.persist.unsaved.insert(999);
+                spare.end.pending_gateways.push([1, 2, 3]);
+                spares.give(spare);
+                let recycled = spares.take().unwrap();
+                assert!(recycled.persist.unknown.is_empty());
+                assert!(recycled.persist.unsaved.is_empty());
+                assert!(recycled.end.pending_gateways.is_empty());
+                spares.give(recycled);
+
+                // Split (`carve_into` -> `lend_region`): far chunk's unknown/anon and mob's
+                // persist flags move into the born child region.
+                let mut born = a.region_topology().born.into_iter().next().unwrap();
+                assert!(!a.persist.unknown.contains_key(&chunk_far));
+                assert_eq!(born.game.persist.unknown.get(&chunk_far).map(Vec::len), Some(1));
+                assert!(born.game.persist.unsaved.contains(&mob_id));
+                assert_eq!(born.game.persist.no_physics.get(&mob_id), Some(&true));
+                assert_eq!(
+                    born.game.persist.forced_meta.get(&mob_id),
+                    Some(&[1, 2, 3, 4])
+                );
+                assert!(born.game.persist.restored.contains(&restored_uuid));
+                assert!(born.game.persist.anon.contains_key(&anon_key));
+
+                // Take-back (`take_region_back`): everything returns without data loss.
+                let mut home = spare_game(a);
+                home.dim = a.dim;
+                let chunks = chunks_of(&born.game);
+                home.take_region_back(&mut born.game, &chunks);
+                assert_eq!(home.persist.unknown.get(&chunk_far).map(Vec::len), Some(1));
+                assert!(home.persist.unsaved.contains(&mob_id));
+                assert_eq!(home.persist.no_physics.get(&mob_id), Some(&true));
+                assert_eq!(home.persist.forced_meta.get(&mob_id), Some(&[1, 2, 3, 4]));
+                assert!(home.persist.restored.contains(&restored_uuid));
+                assert!(home.persist.anon.contains_key(&anon_key));
+
+                // `region_is_spent` stays false while any previously uncounted entity family is non-empty.
+                let mut g = spare_game(a);
+                g.dim = Dim::Overworld;
+                g.lan = None;
+                g.world.chunks.clear();
+                assert!(region_is_spent(&g), "empty region starts spent");
+
+                g.crystals.push(crate::game::dragon::Crystal::new(
+                    1,
+                    horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+                    true,
+                    0,
+                ));
+                assert!(!region_is_spent(&g), "crystals prevent spent");
+                g.crystals.clear();
+
+                g.others.push(crate::game::commands::OtherEntity {
+                    attachment_lifetime: Default::default(),
+                    join: Default::default(),
+                    id: 2,
+                    kind: "minecraft:marker".into(),
+                    position: horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    item_transformation: None,
+                    interaction: None,
+                    knot_check: None,
+                    eye: None,
+                });
+                assert!(!region_is_spent(&g), "others prevent spent");
+                g.others.clear();
+
+                g.dragon.replace(crate::game::dragon::Dragon::new(
+                    horizon_core::geometry::Vec3::ZERO,
+                    0.0,
+                    3,
+                ));
+                assert!(!region_is_spent(&g), "dragon prevents spent");
+                let _ = g.dragon.extract();
+
+                g.resident_entities.knots.push(crate::game::leads::Knot {
+                    attachment_lifetime: Default::default(),
+                    id: 4,
+                    join: Default::default(),
+                    fence: [0, 70, 0],
+                    base: Default::default(),
+                });
+                assert!(!region_is_spent(&g), "knots prevent spent");
+                g.resident_entities.knots.clear();
+
+                g.world.loaded_entities.push(((0, 0), Vec::new()));
+                assert!(!region_is_spent(&g), "world.loaded_entities prevent spent");
+                g.world.loaded_entities.clear();
+
+                g.persist.unknown.insert((0, 0), vec![unknown_tag]);
+                assert!(!region_is_spent(&g), "persist.unknown prevents spent");
+                g.persist.unknown.clear();
+
+                assert!(region_is_spent(&g), "region is spent once all families are empty");
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn fight_move_preserves_pending_gateways() {
+        crate::game::region_teleport_tests::on_server_stack(|| {
+            region_of_two_far_players(|a, mut spare, _shared, _spares| {
+                let gateways = vec![[96, 75, 0], [-96, 75, 0]];
+                a.end.pending_gateways = gateways.clone();
+                let moving = a.take_fight_out();
+                assert!(
+                    a.end.pending_gateways.is_empty(),
+                    "take_fight_out drains pending_gateways from source"
+                );
+                spare.put_fight_in(moving);
+                assert_eq!(
+                    spare.end.pending_gateways, gateways,
+                    "put_fight_in restores pending_gateways on destination"
                 );
             });
         });

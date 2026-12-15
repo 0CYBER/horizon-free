@@ -176,6 +176,9 @@ impl Game<'_> {
         if !at_rest(&mut set.games[k]) {
             return;
         }
+        // Wait for any in-flight server-thread async player autosave before lending the player to
+        // a worker region so an older snapshot can never overwrite a newer region save.
+        let _ = self.finish_player_autosaves(true);
         let dim = self.dim;
         let Some(mut host) = self.lan.take() else {
             return;
@@ -246,6 +249,9 @@ impl Game<'_> {
             return;
         }
         let layout = Regions::for_area(&area, (id as usize) << 20);
+        // Wait for any in-flight server-thread async player autosave before lending players to
+        // the new region so an older snapshot can never overwrite a newer region save.
+        let _ = self.finish_player_autosaves(true);
         let Some(mut host) = self.lan.take() else {
             self.take_waiting_pearls_back(&mut w);
             self.regions.spares.give(w);

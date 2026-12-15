@@ -4526,13 +4526,14 @@ impl SaveDir {
         Err(error)
     }
     fn save_poi(&self, chunks: &[Arc<Chunk>], wait: bool) -> Result<()> {
-        self.save_poi_fenced(chunks, wait, None)
+        self.save_poi_fenced_with_claims(chunks, wait, None, None)
     }
-    fn save_poi_fenced(
+    fn save_poi_fenced_with_claims(
         &self,
         chunks: &[Arc<Chunk>],
         wait: bool,
         fence: Option<&std::sync::atomic::AtomicBool>,
+        poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
     ) -> Result<()> {
         let Some(tables) = self.tables.get() else {
             return Ok(());
@@ -4542,11 +4543,12 @@ impl SaveDir {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let taken = self
-            .poi_taken
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let taken = poi_taken.or_else(|| {
+            self.poi_taken
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone()
+        });
         let records = chunks
             .iter()
             .map(|c| {
@@ -4571,7 +4573,7 @@ impl SaveDir {
         registry: &'static BlockRegistry,
         biomes: &Arc<Biomes>,
     ) -> Result<usize> {
-        self.save_later_fenced(chunks, registry, biomes, None)
+        self.save_later_with_poi_claims(chunks, registry, biomes, None, None)
     }
     /// `save_later` gated by an optional region-abandonment fence checked atomically right before
     /// registering pending records.
@@ -4581,6 +4583,18 @@ impl SaveDir {
         registry: &'static BlockRegistry,
         biomes: &Arc<Biomes>,
         fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<usize> {
+        self.save_later_with_poi_claims(chunks, registry, biomes, fence, None)
+    }
+    /// `save_later_fenced` carrying an explicit per-batch POI claim snapshot so concurrent
+    /// region saves never overwrite each other's villager ticket counts in a shared slot.
+    pub fn save_later_with_poi_claims(
+        &self,
+        chunks: &[Arc<Chunk>],
+        registry: &'static BlockRegistry,
+        biomes: &Arc<Biomes>,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+        poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
     ) -> Result<usize> {
         let encoding = self.encoding_for_save_later(chunks, registry, biomes)?;
         let records = chunks
@@ -4594,7 +4608,7 @@ impl SaveDir {
             })
             .collect();
         self.queue_fenced(Folder::Region, records, false, fence)?;
-        self.save_poi_fenced(chunks, false, fence)?;
+        self.save_poi_fenced_with_claims(chunks, false, fence, poi_taken)?;
         Ok(chunks.len())
     }
     /// Write the entity chunks (`EntityStorage`): an empty list deletes it.

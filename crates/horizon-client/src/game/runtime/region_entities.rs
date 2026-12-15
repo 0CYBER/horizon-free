@@ -124,6 +124,10 @@ struct Memory {
     uuids: Vec<(u32, [i32; 4])>,
     raw: Vec<(u32, horizon_core::nbt::Tag)>,
     passenger_slots: Vec<(u32, Vec<super::persist::PassengerSlot>)>,
+    unsaved: Vec<u32>,
+    no_physics: Vec<(u32, bool)>,
+    forced_meta: Vec<(u32, [u64; 4])>,
+    restored: Vec<[i32; 4]>,
     died: Vec<u32>,
     love_cause: Vec<(u32, Option<u32>)>,
     last_hurt_by_player: Vec<(u32, super::combat::PlayerCredit)>,
@@ -732,6 +736,9 @@ impl Game<'_> {
                 m.attachments.push((id, a));
             }
             if let Some(u) = self.persist.uuids.remove(&id) {
+                if self.persist.restored.contains(&u) {
+                    m.restored.push(u);
+                }
                 m.uuids.push((id, u));
             }
             if let Some(t) = self.persist.raw.remove(&id) {
@@ -739,6 +746,15 @@ impl Game<'_> {
             }
             if let Some(s) = self.persist.passenger_slots.remove(&id) {
                 m.passenger_slots.push((id, s));
+            }
+            if self.persist.unsaved.remove(&id) {
+                m.unsaved.push(id);
+            }
+            if let Some(v) = self.persist.no_physics.remove(&id) {
+                m.no_physics.push((id, v));
+            }
+            if let Some(v) = self.persist.forced_meta.remove(&id) {
+                m.forced_meta.push((id, v));
             }
             if self.died.remove(&id) {
                 m.died.push(id);
@@ -838,6 +854,10 @@ impl Game<'_> {
             uuids,
             raw,
             passenger_slots,
+            unsaved,
+            no_physics,
+            forced_meta,
+            restored,
             died,
             love_cause,
             last_hurt_by_player,
@@ -852,6 +872,10 @@ impl Game<'_> {
         }
         self.persist.raw.extend(raw);
         self.persist.passenger_slots.extend(passenger_slots);
+        self.persist.unsaved.extend(unsaved);
+        self.persist.no_physics.extend(no_physics);
+        self.persist.forced_meta.extend(forced_meta);
+        self.persist.restored.extend(restored);
         self.died.extend(died);
         self.love_cause.extend(love_cause);
         self.last_hurt_by_player.extend(last_hurt_by_player);

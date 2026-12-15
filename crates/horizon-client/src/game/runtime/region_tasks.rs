@@ -127,6 +127,14 @@ pub(super) struct HandOff {
     pub respawn: bool,
 }
 
+/// A player transferred directly from one region to another within the same level.
+/// Kept separate from opaque region task closures so shutdown, spent checks, and merges can
+/// inspect or drain them without losing the player's sole live [`PlayerKit`].
+pub(super) struct PlayerTransfer {
+    pub kit: super::lan::PlayerKit,
+    pub arrival: Arrival,
+}
+
 /// A player's trip through a nether or end portal, handed from a region to the server thread.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PortalTrip {
@@ -173,6 +181,9 @@ pub(super) struct Tasks {
     /// Crossing entity parcels queued for each region (oldest first), kept separate from opaque
     /// task closures so terminal stops, spent checks, and watchdog recovery can drain them safely.
     parcels: Mutex<FxHashMap<RegionId, Vec<super::region_entities::Parcel>>>,
+    /// Direct same-level player transfers queued for each region (oldest first), kept separate
+    /// from opaque task closures so shutdown and spent checks never strand a player's sole live kit.
+    transfers: Mutex<FxHashMap<RegionId, Vec<PlayerTransfer>>>,
     entities: Mutex<FxHashMap<u128, VecDeque<Task>>>,
     /// Players handed off by a region's task, for the server thread to deliver at a tick boundary.
     handoffs: Mutex<Vec<HandOff>>,
@@ -282,6 +293,42 @@ impl Tasks {
             .is_some_and(|q| !q.is_empty())
     }
 
+    /// Queues a direct same-level player transfer for `region`.
+    pub(super) fn transfer_player(
+        &self,
+        region: RegionId,
+        kit: super::lan::PlayerKit,
+        arrival: Arrival,
+    ) {
+        lock(&self.transfers)
+            .entry(region)
+            .or_default()
+            .push(PlayerTransfer { kit, arrival });
+    }
+
+    /// Takes every player transfer queued for `region`, oldest first.
+    pub(super) fn take_transfers(&self, region: RegionId) -> Vec<PlayerTransfer> {
+        lock(&self.transfers).remove(&region).unwrap_or_default()
+    }
+
+    /// Whether `region` has any player transfer waiting in its queue.
+    pub(super) fn has_transfers(&self, region: RegionId) -> bool {
+        lock(&self.transfers)
+            .get(&region)
+            .is_some_and(|q| !q.is_empty())
+    }
+
+    /// Drains every queued direct player transfer across all regions (for server shutdown).
+    pub(super) fn take_all_transfers(&self) -> Vec<(RegionId, PlayerTransfer)> {
+        let mut out = Vec::new();
+        for (region, list) in lock(&self.transfers).drain() {
+            for transfer in list {
+                out.push((region, transfer));
+            }
+        }
+        out
+    }
+
     /// The tasks of `from`, now `to`'s: the region merged into it.
     pub(super) fn merge_region(&self, from: RegionId, to: RegionId) {
         let mut regions = lock(&self.regions);
@@ -292,6 +339,11 @@ impl Tasks {
         let mut parcels = lock(&self.parcels);
         if let Some(mut queue) = parcels.remove(&from) {
             parcels.entry(to).or_default().append(&mut queue);
+        }
+        drop(parcels);
+        let mut transfers = lock(&self.transfers);
+        if let Some(mut queue) = transfers.remove(&from) {
+            transfers.entry(to).or_default().append(&mut queue);
         }
     }
 
@@ -552,6 +604,9 @@ impl Game<'_> {
         for task in tasks.take_region(id) {
             (task.run)(self);
         }
+        for transfer in tasks.take_transfers(id) {
+            self.adopt_player(transfer.kit, transfer.arrival);
+        }
         for parcel in tasks.take_parcels(id) {
             self.adopt_parcel(parcel);
         }
@@ -744,9 +799,7 @@ impl Game<'_> {
         self.regions.conns_dirty = true;
         match owner {
             Some(o) if o.id != link.id => {
-                self.regions
-                    .tasks
-                    .region(o.id, move |region| region.adopt_player(kit, arrival));
+                self.regions.tasks.transfer_player(o.id, kit, arrival);
             }
             _ => self.regions.tasks.hand_off(HandOff {
                 kit,

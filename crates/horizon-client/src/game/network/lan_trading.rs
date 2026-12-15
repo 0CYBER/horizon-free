@@ -306,12 +306,14 @@ impl Game<'_> {
         let mut session = gm.merchant.session.clone();
         self.merchant_sync_in(&mut session, gm.merchant.mob);
         let next_map = self.peek_map_id();
+        let map_pool = self.map_id_pool();
         let tag = |t: &str| self.structure_tag(t);
         let maps = super::trading::GameMaps {
             terrain: self.end.locator(),
             structure_tag: &tag,
             made: Default::default(),
             next_id: std::cell::Cell::new(next_map),
+            pool: map_pool,
         };
         let trade_env = merchant::TradeEnv {
             trades: &self.stations().trades,

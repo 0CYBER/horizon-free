@@ -550,6 +550,83 @@ fn an_installed_claim_snapshot_overrides_the_saved_poi_counts() {
 }
 
 #[test]
+fn concurrent_region_poi_writes_preserve_each_regions_claim_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let backend = Arc::new(MemoryBackend::default());
+    let save = SaveDir::with_backend(
+        root.path().to_path_buf(),
+        LevelShape::OVERWORLD,
+        backend.clone(),
+    );
+    assert!(save.tables.set(Arc::new(tables())).is_ok());
+
+    // Gate the writer thread so both regions queue their POI writes before the writer encodes them.
+    let (signal_started, started) = mpsc::channel();
+    let (release, wait_for_release) = mpsc::channel();
+    *backend.write_gate.lock().unwrap() = Some((signal_started, wait_for_release));
+
+    let mut chunk_a = Chunk::empty(0, 0);
+    chunk_a.set(1, 70, 2, 1);
+    let mut chunk_b = Chunk::empty(1, 0);
+    chunk_b.set(1, 70, 2, 1); // world x = 17
+
+    let claims_a = Arc::new(HashMap::from([([1, 70, 2], 3)]));
+    let claims_b = Arc::new(HashMap::from([([17, 70, 2], 5)]));
+
+    save.save_later_with_poi_claims(
+        &[Arc::new(chunk_a)],
+        registry(),
+        biomes(),
+        None,
+        Some(claims_a),
+    )
+    .unwrap();
+    started
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("writer picked up first batch");
+
+    save.save_later_with_poi_claims(
+        &[Arc::new(chunk_b)],
+        registry(),
+        biomes(),
+        None,
+        Some(claims_b),
+    )
+    .unwrap();
+
+    let _ = release.send(());
+    save.flush().unwrap();
+
+    let free_tickets_at = |cx: i32, wx: i32| {
+        let poi = save.read_record("poi", cx, 0).expect("POI saved");
+        let Some(Tag::List(records)) = poi
+            .tag
+            .get("Sections")
+            .and_then(|s| s.get("4"))
+            .and_then(|s| s.get("Records"))
+        else {
+            panic!("POI records are missing for chunk ({cx}, 0)");
+        };
+        let record = records
+            .iter()
+            .find(|r| r.get("pos") == Some(&Tag::IntArray(vec![wx, 70, 2])))
+            .expect("POI record at expected pos");
+        number(record.get("free_tickets"))
+    };
+
+    assert_eq!(
+        free_tickets_at(0, 1),
+        Some(29),
+        "region A's POI write must preserve its own 3 taken tickets"
+    );
+    assert_eq!(
+        free_tickets_at(1, 17),
+        Some(27),
+        "region B's POI write must preserve its own 5 taken tickets"
+    );
+}
+
+#[test]
 fn queued_backend_write_overrides_the_stored_chunk() {
     let root = tempfile::tempdir().unwrap();
     let backend = Arc::new(MemoryBackend::default());
