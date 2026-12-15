@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::set_sneaking"]
+why = "Adds PlayerRef::set_sneaking, Paper's Player#setSneaking: sets the shift-key state a server player or guest crouches by, so the crouching pose and hitbox follow, as a guest's own sneak key sets it. A fake player takes it too."
+migrate = "Additive. Returns false for a stale handle, a client, or a player the server does not hold in place."

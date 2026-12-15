@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::take_inventory"]
+why = "Adds PlayerRef::take_inventory: it takes everything a player carries (slots 0 to 42, as player_inventory_slots lists them) out in one write and returns it, leaving the slots empty. It is the one inventory write a dead player allows, for a grave collecting a keep-inventory death."
+migrate = "Additive. Refuses, taking nothing, with Stale (no online player behind the handle) and Client. An open transaction journals the write; an abort restores the items, a dead player's too."

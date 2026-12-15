@@ -2362,6 +2362,17 @@ impl Game<'_> {
     ) {
         self.fire_player_bucket_entity(player, name, entity_id, entity);
     }
+    /// A server player milked a cow, a mooshroom or a goat with a bucket, after the milk bucket
+    /// was given. `entity` is the species id. Server-side.
+    pub(in crate::game) fn native_player_milk_entity(
+        &mut self,
+        player: u128,
+        name: &str,
+        entity_id: i32,
+        entity: &str,
+    ) {
+        self.fire_player_milk_entity(player, name, entity_id, entity);
+    }
     /// A server player changed a beacon's selected effects, after they were stored. Each selected
     /// effect is its load-owned key; None means no effect. Server-side.
     pub(in crate::game) fn native_player_change_beacon_effect(
@@ -3274,6 +3285,13 @@ impl Game<'_> {
         hand: &str,
     ) {
         self.fire_player_arm_swing(player, name, hand);
+    }
+    /// A guest's raw `UseItem` packet reached the server, with the held item's id. Server-side.
+    pub(in crate::game) fn native_player_air_right_click(
+        &mut self,
+        call: mod_api::__private::PlayerAirRightClickCall<'_>,
+    ) {
+        self.fire_player_air_right_click(call);
     }
     /// A guest's accepted movement made the server jump them from the ground. Server-side.
     pub(in crate::game) fn native_player_jump(&mut self, player: u128, name: &str) {

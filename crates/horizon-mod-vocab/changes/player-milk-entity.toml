@@ -1,0 +1,3 @@
+ids = ["hook:player_milk_entity", "type:PlayerMilkEntityEvent"]
+why = "Adds the listen-only player_milk_entity hook: a server player milked a cow, a mooshroom or a goat with a bucket, heard with the player, name, entity id and species after the milk bucket was given. A bowl on a mooshroom is not milking."
+migrate = "Additive. Listen-only: it fires after the bucket was used up and the milk bucket given."

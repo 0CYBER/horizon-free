@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::swap_hands"]
+why = "Adds PlayerRef::swap_hands, a mod's call of the swap-hands key: the main-hand and off-hand stacks trade places for a player who is not a spectator. It is not a key press, so the player_swap_hands hook is not heard for it."
+migrate = "Additive. Returns false, changing nothing, for a spectator, a client and a stale or dead handle."

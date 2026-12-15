@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::drop_selected"]
+why = "Adds PlayerRef::drop_selected, Paper's Player#dropItem(boolean) as the drop key does it: the selected stack is thrown from the player's eyes, one item or the whole stack. It goes through the held item's on_dropped_by_player part and the listeners, which may keep the stack."
+migrate = "Additive. Returns false, throwing nothing, for an empty hand, a spectator, a stack kept by a part or a listener, a client and a stale or dead handle."

@@ -412,6 +412,42 @@ impl Game<'_> {
             _ => false,
         }
     }
+    /// Sets a server player's or guest's sneaking (the shift-key state the crouching pose
+    /// follows), as Paper's `Player#setSneaking`. False for a stale or unavailable player and
+    /// for an entity that is not a player.
+    pub(super) fn player_set_sneaking(&mut self, player: PlayerRef, sneaking: bool) -> bool {
+        match self.native_entity_target(player.entity()) {
+            Some(Target::Player) => {
+                let set = self.player.as_mut().is_some_and(|motion| {
+                    motion.shift_key_down = sneaking;
+                    true
+                });
+                // The acting guest's record is what other players' flags and the guest's own
+                // tick read, so it moves with the swapped-in body.
+                if set && let Some(conn) = self.lan_acting
+                    && let Some(host) = self.lan.as_mut() {
+                    let _ = host.hub.update_guest(conn, |guest| guest.sneaking = sneaking);
+                }
+                set
+            }
+            // A guest's ticking and packet sync read `Guest.sneaking`, so write that and the
+            // body projection (`motion.shift_key_down`) together.
+            Some(Target::Guest(conn)) => self
+                .lan
+                .as_mut()
+                .and_then(|host| {
+                    host.hub.update_guest(conn, |guest| {
+                        let motion = guest.motion.as_deref_mut()?;
+                        motion.shift_key_down = sneaking;
+                        guest.sneaking = sneaking;
+                        Some(())
+                    })
+                })
+                .flatten()
+                .is_some(),
+            _ => false,
+        }
+    }
     /// Changes a player's velocity with `change` and sends their client the
     /// result: the acting player's record (`Target::Player`) or a guest's.
     fn native_player_motion(&mut self, target: Target, change: impl FnOnce(Vec3) -> Vec3) -> bool {

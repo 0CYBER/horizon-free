@@ -795,6 +795,62 @@ mod tests {
 
     #[test]
     #[ignore = "daily"]
+    fn player_set_sneaking_sets_a_guests_shift_key() {
+        fn fake_shift<'a>(game: &'a mut super::super::Game<'_>) -> &'a mut bool {
+            let host = game.lan.as_mut().unwrap();
+            let conn = host.hub.guests.iter().find(|g| g.uuid == 2).unwrap().conn;
+            &mut host
+                .hub
+                .guests
+                .motion_mut(conn)
+                .expect("a fake has a motion")
+                .shift_key_down
+        }
+        super::super::native_entity_refs::tests::with_game(|game| {
+            super::super::bossbars::audience_tests::add_real_and_fake(game);
+            game.options.dedicated = Some(Vec::new());
+            // A fake guest crouches, then stands.
+            let level = game.level(game.dim.id()).unwrap();
+            let fake = game.fake_player(level, 2, "fake").unwrap();
+            let guest_sneaking = |game: &mut super::super::Game<'_>| {
+                let host = game.lan.as_mut().unwrap();
+                host.hub
+                    .guests
+                    .iter()
+                    .find(|g| g.uuid == 2)
+                    .unwrap()
+                    .sneaking
+            };
+            assert!(game.player_set_sneaking(fake, true));
+            assert!(*fake_shift(game));
+            assert!(guest_sneaking(game));
+            assert!(game.player_set_sneaking(fake, false));
+            assert!(!*fake_shift(game));
+            assert!(!guest_sneaking(game));
+            // The acting guest (swapped in) moves its record too, not only the body.
+            let conn = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guests
+                .iter()
+                .find(|g| g.uuid == 2)
+                .unwrap()
+                .conn;
+            assert!(
+                game.as_guest(conn, |g| {
+                    assert!(g.player_set_sneaking(fake, true));
+                    guest_sneaking(g)
+                })
+                .unwrap()
+            );
+            assert!(guest_sneaking(game), "the record keeps the acting guest's sneak");
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
     fn only_a_mount_its_rider_controls_takes_the_riders_speed() {
         use super::super::commands::Target;
         use horizon_client::mobs::{Mob, equine::Rider};

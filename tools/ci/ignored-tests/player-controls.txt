@@ -1,0 +1,8 @@
+# Player control calls (swap hands, drop, take inventory, sneaking, simulation distance, revert): each test needs prepared resources.
+horizon-client game::native_entity_motion::tests::player_set_sneaking_sets_a_guests_shift_key lib daily resources
+horizon-client game::native_player_inventory::drop_selected_tests::a_guest_drops_one_then_the_rest lib daily resources
+horizon-client game::native_player_inventory::swap_hands_call_tests::a_guests_hands_trade_places_per_call lib daily resources
+horizon-client game::native_player_inventory_tests::take_inventory_empties_every_slot_and_works_on_a_dead_player lib daily resources
+horizon-client game::native_player_simulation_distance::tests::a_simulation_distance_is_sent_to_that_player_only lib daily resources
+horizon-client game::native_player_visibility_tests::a_revert_sends_the_world_block_back lib daily resources
+horizon-client game::native_player_visibility_tests::each_revert_refusal_has_its_own_name lib daily resources

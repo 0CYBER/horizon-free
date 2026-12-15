@@ -1,0 +1,3 @@
+ids = ["hook:player_air_right_click", "type:PlayerAirRightClickEvent"]
+why = "Adds the listen-only player_air_right_click hook: a guest's raw UseItem packet, with the player, name, hand and held item, heard before the server uses the item and with the guest's state swapped in. Vanilla and Horizon clients send no UseItem for an empty hand, so an empty-hand right click is not heard."
+migrate = "Additive. A notice only: it cannot cancel the click; use_item and right_click_item still answer a held item's use."

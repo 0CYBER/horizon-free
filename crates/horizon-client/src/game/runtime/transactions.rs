@@ -1489,7 +1489,7 @@ impl Game<'_> {
         }
         level.actions.rollback_in(self);
         for (uuid, kept) in level.players {
-            self.native_as_player(uuid, |g| {
+            self.native_as_player_allowing_dead(uuid, |g| {
                 g.ender_items = kept.ender_items;
                 g.level.player_extra = kept.player_extra;
                 g.inventory = kept.inventory;
