@@ -49,7 +49,25 @@ tools/testbox_job.sh --driver worldgen --bench palette_bench --self-test \
 
 Exit code is the driver's. Driver output is teed to `<out-dir>.driver.log`
 (beside the out dir, so chunkload's fresh-dir guard is not tripped). A dead
-box loses nothing but time — rerun the same command; a new box rebuilds.
+box loses nothing but time — rerun on a new box; a new box rebuilds. For
+chunkload retries, pick a **fresh** `--out-dir` (or omit it, for a new
+timestamped `benchmarks/chunk-loading/<run-id>/`): that driver rejects a
+nonempty `--out` dir left by the failed run (exit 2). If the failed run used
+an explicit `--run-id` (via `--driver-arg=--run-id=...`), the retry must
+also omit or change that ID — reusing it reselects the same directory and
+exits 2. Keep the old dir for partial results, with this caveat: after a
+poll failure there is no `sequence.json`, and `--compare-only <old-dir>`
+scans only top-level JSONs, so it prints an empty `NO-WIN` and ignores the
+copied runs (the driver's own "compare-only {out}" hint is wrong on this
+path). Point it at the wrapped per-run files instead:
+`tools/chunk_loading_bench.py --compare-only <old-dir>/runs` (verified: this
+reads `runs/<seq>-<label>.json`), or compare two wrapped files directly.
+
+Timeouts: if chunkload times out, it prints that the detached job continues
+on the box with a poll command. The wrapper honours that even for a box it
+warmed itself (without `--keep-box`): the box is retained — stop it manually
+with `blacksmith testbox stop --id <id>` when done. Protection for reused
+boxes and `--keep-box` is unchanged (never stopped).
 
 ## Valgrind / instruction counts
 

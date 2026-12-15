@@ -75,9 +75,15 @@ Options:
   --keep-box                    do not stop a box we warmed
   --with-data                   rsync prepared game files once, before the
                                 driver runs (drivers are told to skip theirs)
-  --data-dir DIR                prepared files (default: $HORIZON_TEST_RESOURCES
-                                else /home/bob/Documents/horizon/.local/horizon-client/26.3)
-  --out-dir DIR                 results dir (driver default if omitted)
+  --data-dir DIR                source prepared files only (default:
+                                $HORIZON_TEST_RESOURCES else
+                                ~/Documents/horizon/.local/horizon-client/<pinned version>);
+                                the box destination is always
+                                ~/.local/horizon-client/<pinned version> from
+                                research-lock.json, whatever DIR is named
+  --out-dir DIR                 results dir (driver default if omitted);
+                                chunkload retries need a FRESH dir (the driver
+                                rejects a nonempty one from a failed run)
   --driver-arg A                repeatable verbatim passthrough to the driver,
                                 e.g. --driver-arg=--base --driver-arg=origin/main
                                 or --driver-arg=--allow-identical (self-test)
@@ -143,12 +149,19 @@ command -v blacksmith >/dev/null || die "blacksmith CLI not found"
 
 OWN_BOX=0
 stop_box() { # $1=driver exit code; a preserved box is never stopped
+  # chunkload, always invoked here with --box, prints on timeout that the
+  # detached job continues on the box and gives a poll command. Honour that:
+  # retain even a wrapper-warmed box on that path (stop it manually with the
+  # printed id when done) instead of stopping the box the instructions point
+  # at. Driver-owned timeouts (no --box) print different text and cannot
+  # occur through this wrapper. Reused boxes and --keep-box are unchanged.
   if [ "$OWN_BOX" = 1 ] && [ "$KEEP_BOX" = 0 ] && [ -n "${BOX_ID:-}" ] \
-      && ! grep -qi 'box preserved\|PRESERVED' "${DRIVER_LOG:-/nonexistent}" 2>/dev/null; then
+      && ! grep -qi 'box preserved\|PRESERVED' "${DRIVER_LOG:-/nonexistent}" 2>/dev/null \
+      && ! grep -q 'detached job continues on box' "${DRIVER_LOG:-/nonexistent}" 2>/dev/null; then
     log "stopping testbox $BOX_ID"
     blacksmith testbox stop --id "$BOX_ID" >/dev/null 2>&1 || true
   elif [ -n "${BOX_ID:-}" ]; then
-    log "testbox $BOX_ID kept (reused, --keep-box, or driver preserved it)"
+    log "testbox $BOX_ID kept (reused, --keep-box, driver preserved it, or chunkload timeout continuation)"
   fi
 }
 
@@ -181,9 +194,16 @@ SSH=(ssh -i "$CONN_DIR/id_ed25519" -p "$BOX_PORT"
 RSYNC_SSH="${SSH[*]}"; RSYNC_SSH="${RSYNC_SSH% $HOST}"
 
 if [ "$WITH_DATA" = 1 ]; then
-  DATA_DIR="${DATA_DIR:-${HORIZON_TEST_RESOURCES:-/home/bob/Documents/horizon/.local/horizon-client/26.3}}"
+  # The remote destination is the pinned Minecraft version from
+  # research-lock.json (the same source lab.VERSION reads), never the
+  # basename of the source dir: both drivers look under
+  # horizon-client/<pinned version>/, so a differently-named source dir
+  # copied elsewhere would silently go unused. DATA_DIR is source only.
+  DATA_VER="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["minecraft"]["version"])' "$ROOT/research-lock.json")" \
+    || die "cannot read minecraft.version from research-lock.json"
+  case "$DATA_VER" in *[!A-Za-z0-9._-]*|""|"."|"..") die "implausible pinned minecraft version: $DATA_VER" ;; esac
+  DATA_DIR="${DATA_DIR:-${HORIZON_TEST_RESOURCES:-$HOME/Documents/horizon/.local/horizon-client/$DATA_VER}}"
   [ -d "$DATA_DIR" ] || die "--with-data but data dir missing: $DATA_DIR"
-  DATA_VER="$(basename "$DATA_DIR")"
   "${SSH[@]}" "mkdir -p ~/.local/horizon-client/$DATA_VER" || die "cannot create box data dir"
   log "rsyncing prepared game files $DATA_DIR -> box ~/.local/horizon-client/$DATA_VER (outside the synced checkout)"
   rsync -aL -e "$RSYNC_SSH" "$DATA_DIR/" "$HOST:.local/horizon-client/$DATA_VER/" \
