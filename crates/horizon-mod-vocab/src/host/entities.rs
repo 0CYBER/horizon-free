@@ -837,6 +837,26 @@ pub trait EntitiesBackendMut {
         viewer: PlayerRef,
     ) -> Result<bool, EntityVisibilityRefusal>;
     /// Side: server.
+    /// Shows every client the entity as `kind` (`None` shows it as itself again), as a
+    /// disguise plugin does: the spawn packet names `kind` and the entity's data is cut to the
+    /// entries every type shares (flags, air, custom name and its visibility, silent, no gravity,
+    /// pose, frozen ticks); the type's own entries, the attributes and the equipment are not
+    /// sent. The server's entity is untouched: its type, hitbox, AI, saved data and every
+    /// `entity_*` read stay the real ones. A client that tracks the entity is sent it again at
+    /// once (removed, then added as `kind`), so mods hear its tracking stop and start. A
+    /// disguised entity is shown the same way to every client, including ones that start
+    /// tracking it later, until a mod clears the disguise, so a mod that removes the entity
+    /// clears it first. A `kind` that needs entries of its own (an item
+    /// stack, a block state, a display's content) shows with their defaults. Refuses with
+    /// `EntityDisguiseRefusal`: `Client`, `StaleEntity` and `Unsupported` (`minecraft:player`
+    /// and a mod's type).
+    #[access(WorldOnly)]
+    fn entity_set_disguise(
+        &mut self,
+        entity: EntityRef,
+        kind: Option<EntityTypeKey>,
+    ) -> Result<(), EntityDisguiseRefusal>;
+    /// Side: server.
     /// Shows one viewer an entity that exists on that client alone (what a Paper plugin does
     /// with ProtocolLib's spawn packets): `ClientboundAddEntityPacket` plus the spec's data
     /// entries, to that player only. The server's level never holds it, so nothing else sees it, it

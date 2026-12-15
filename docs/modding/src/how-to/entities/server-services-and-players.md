@@ -229,6 +229,26 @@ the viewer leaves; a rejoin starts with nothing hidden. A hidden player stays in
 Tab list (`hide` lists them out too), and chat is not filtered. The calls return whether
 anything changed, and refuse with `EntityVisibilityRefusal`: `Client`, `Stale`, `NoConnection` for a
 fake viewer and `StaleEntity` for an entity handle that names nothing or the viewer's own player.
+To show every client an entity as another type, call `entity.set_disguise(host, Some(kind))` (`None`
+shows it as itself again). The spawn packet names `kind` and the entity's data is cut to the entries
+every type shares (flags, custom name, pose and the like); the real type's own entries, attributes and
+equipment are not sent. The server's entity is untouched: its type, hitbox, AI and every `entity.*` read stay
+the real ones. Clients that track it are sent it again at once, so mods hear its tracking stop and start.
+The disguise is kept by the entity's UUID until a mod clears it, so a mod that removes the entity clears it
+first. It refuses with `EntityDisguiseRefusal`: `Client`, `StaleEntity` and `Unsupported` for
+`minecraft:player` and a type of a mod.
+
+Four calls change what one player's client shows and nothing on the server; each refuses with
+`ViewerPresentationRefusal` (`Client`, `Stale`, `NoConnection`, then its own):
+`player.set_camera_entity(host, Some(entity))` points the view at an entity the client tracks (`None`
+gives it back to the player; `StaleEntity`); `player.set_profile_name(host, Some(name))` sets the name
+the other clients' player list gives the player, 1 to 16 printable ASCII characters (`InvalidName`), which
+shows once the player is sent again with `player.refresh(host)`, while chat, commands and scoreboards keep the real
+name; `player.set_display_score_text(host, slot, target, score, Some(text))` shows `text` instead of the
+number of `target`'s score in the objective shown in `slot` (`list`, `sidebar`, `below_name`; `NoObjective`,
+`EmptyTarget`, `TooLarge`), and `None` sends the score with the objective's own format; and
+`player.show_block_entity(host, pos, state, nbt)` is `show_block` with a block entity's data for the
+client to draw (a sign's text, a banner, a skull), refusing `NoBlockEntity` for a state without one.
 
 To show an entity to one player only, spawn it with `player.spawn_viewer_entity(host, kind, pos)`.
 Its `AddEntity` goes to that client alone; the level does not hold it, and the other players do not

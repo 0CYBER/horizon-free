@@ -2000,6 +2000,72 @@ pub trait PlayersBackendMut {
         state: BlockState,
     ) -> Result<(), PlayerWorldRefusal>;
     /// Side: server.
+    /// Points that player's view at `entity` (`ClientboundSetCameraPacket`), as a spectator's
+    /// click on an entity does, or with `None` back at the player. Only the client's view
+    /// changes: the server keeps no camera for the player, moves nothing and checks nothing, so
+    /// the game mode, position and chunks stay the player's own. The client follows an entity it
+    /// tracks and ignores one it does not have, so a mod points the camera from
+    /// `player_start_tracking` or at an entity the player sees. A client takes the view back on
+    /// its own when the entity goes, and the player's sneak key ends the view of a client in
+    /// spectator mode only. Refuses with `ViewerPresentationRefusal`: `Client`, `Stale`, `NoConnection`
+    /// and `StaleEntity`.
+    #[access(WorldOnly)]
+    fn player_set_camera_entity(
+        &mut self,
+        player: PlayerRef,
+        entity: Option<EntityRef>,
+    ) -> Result<(), ViewerPresentationRefusal>;
+    /// Side: server.
+    /// Sets the name the player's profile has in the Tab list entry other clients are sent
+    /// (`name` in `ClientboundPlayerInfoUpdatePacket`'s add-player entry), which their name tag
+    /// shows when no team or display name replaces it, or with `None` the real one again. Other
+    /// players see it once the player is sent to them again (`player_refresh`); chat, commands,
+    /// scoreboards, saves and `player_profile` keep the real name. A name is 1 to 16 characters
+    /// from the printable ASCII range 33..=126 (vanilla's `isValidPlayerName`). Refuses with
+    /// `ViewerPresentationRefusal`: `Client`, `Stale`, `NoConnection` and `InvalidName`.
+    #[access(WorldOnly)]
+    fn player_set_profile_name(
+        &mut self,
+        player: PlayerRef,
+        name: Option<&str>,
+    ) -> Result<(), ViewerPresentationRefusal>;
+    /// Side: server.
+    /// Shows that player alone `text` in place of the number of `target`'s score in the
+    /// objective the world shows in display slot `slot` (`list`, `sidebar`, `below_name`, or a
+    /// team colour's `sidebar.team.<colour>`): `ClientboundSetScorePacket` with a fixed number
+    /// format. `score` is the value the client holds the score at (it orders a sidebar); `None`
+    /// sends it with the objective's own format, which is how the real number shows again. The
+    /// server's scoreboard is untouched, and the next score update the server sends for that
+    /// holder shows the real number again. Refuses, sending nothing, with `ViewerPresentationRefusal`:
+    /// `Client`, `Stale`, `NoConnection`, `NoObjective` (no such slot, or nothing shown in it),
+    /// `EmptyTarget` and `TooLarge` (a text the network cannot carry).
+    #[access(WorldOnly)]
+    fn player_set_display_score_text(
+        &mut self,
+        player: PlayerRef,
+        slot: &str,
+        target: &str,
+        score: i32,
+        text: Option<Text>,
+    ) -> Result<(), ViewerPresentationRefusal>;
+    /// Side: server.
+    /// Shows that player alone `state` at `pos` with the block entity data `nbt`
+    /// (`ClientboundBlockUpdatePacket` then `ClientboundBlockEntityDataPacket`), for the data a
+    /// client draws from a block entity: a sign's text, a banner's patterns, a skull's profile,
+    /// a structure block's box. Like `player_show_block` the world is not changed and the real
+    /// block comes back when it or its chunk is next sent. Refuses, sending nothing, with
+    /// `ViewerPresentationRefusal`: `Client`, `Stale`, `NoConnection`, `UnknownState`,
+    /// `PositionNotSendable`, `NoBlockEntity` (a state whose block has no block entity) and
+    /// `TooLarge` (data past the network NBT limits).
+    #[access(WorldOnly)]
+    fn player_show_block_entity(
+        &mut self,
+        player: PlayerRef,
+        pos: [i32; 3],
+        state: BlockState,
+        nbt: Compound,
+    ) -> Result<(), ViewerPresentationRefusal>;
+    /// Side: server.
     /// Sends that player the block the world has at `pos` in `level` now, as a
     /// `ClientboundBlockUpdatePacket` (Paper's `Player.sendBlockChange` with the block's own
     /// data): the undo of an earlier `show_block` at that position. The world is not changed.

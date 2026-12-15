@@ -288,6 +288,9 @@ pub struct Guest {
     /// The properties a native mod set (`player_set_profile_property`): overrides by name over the login
     /// ones in what is published (the player list, the profile lookups), never in `properties` itself.
     pub profile_overrides: Vec<horizon_protocol::packets::login::Property>,
+    /// The name other clients' player list gives the player (`player_set_profile_name`), in place
+    /// of `name`; nothing else reads it.
+    pub profile_name: Option<String>,
     pub entity_id: i32,
     pub sender: PlayerSender,
     pub latency: Arc<AtomicI32>,
@@ -935,6 +938,7 @@ impl Guest {
             name: j.name,
             properties: j.properties,
             profile_overrides: Vec::new(),
+            profile_name: None,
             entity_id,
             sender: j.sender,
             latency: j.latency,

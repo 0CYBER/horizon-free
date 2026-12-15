@@ -4,6 +4,7 @@ pub(crate) mod armor_stand;
 pub(crate) mod attachment_holder;
 pub(crate) mod attachment_query;
 pub(crate) mod chunk_areas;
+pub(crate) mod entity_disguise;
 pub(crate) mod client_entity;
 pub(crate) mod death_loot;
 pub(crate) mod entity_reach;
@@ -14,6 +15,7 @@ pub(crate) mod player_collision;
 pub(crate) mod player_connect;
 pub(crate) mod player_data;
 pub(crate) mod player_pack;
+pub(crate) mod player_view;
 pub(crate) mod player_world;
 // hidden: a module of game-side types; mods use their re-exports
 #[doc(hidden)]

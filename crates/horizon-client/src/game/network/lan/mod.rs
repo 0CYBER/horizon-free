@@ -2339,9 +2339,16 @@ impl Game<'_> {
                 velocity: [m.velocity.x, m.velocity.y, m.velocity.z],
             };
             let kind = m.kind.id.as_str();
+            // A pending disguise repair forgets the entity from its viewers and drops its
+            // server state, so it must be exported in full (not bare) for the re-pairing;
+            // the range check uses the disguised kind, whose range may be the wider one.
+            let uuid = entity_uuid(m.id);
+            let shown_kind = hub.disguise_of(uuid).unwrap_or(kind);
             let bare = idle
-                && (kept.as_deref_mut()).is_some_and(|k| k.bare(hub, m.id as i32, kind, &place))
-                && !m.needs_sync;
+                && (kept.as_deref_mut())
+                    .is_some_and(|k| k.bare(hub, m.id as i32, shown_kind, &place))
+                && !m.needs_sync
+                && !hub.disguise_repair_pending(uuid);
             let slot = out.as_slice().len();
             let e = out.add(m.id as i32, entity_uuid(m.id), kind);
             e.position = place.position;
@@ -2376,10 +2383,13 @@ impl Game<'_> {
                 on_ground: d.on_ground,
                 velocity: [d.velocity.x, d.velocity.y, d.velocity.z],
             };
+            let uuid = entity_uuid(d.id);
+            let shown_kind = host.hub.disguise_of(uuid).unwrap_or("minecraft:item");
             let bare = idle
                 && (kept.as_deref_mut())
-                    .is_some_and(|k| k.bare(&host.hub, d.id as i32, "minecraft:item", &place))
-                && !d.needs_sync;
+                    .is_some_and(|k| k.bare(&host.hub, d.id as i32, shown_kind, &place))
+                && !d.needs_sync
+                && !host.hub.disguise_repair_pending(uuid);
             let e = out.add(d.id as i32, entity_uuid(d.id), "minecraft:item");
             e.position = place.position;
             (e.yaw, e.pitch, e.head_yaw) = place.rotation;

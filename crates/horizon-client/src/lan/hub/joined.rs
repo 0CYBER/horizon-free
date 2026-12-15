@@ -7,11 +7,12 @@ impl Hub {
     /// Fresh entities that joined during the current tick before the tracking pass:
     /// paired from their state as they joined (ChunkMap.addEntity), before their first tick.
     pub fn note_fresh_joined(&mut self, entities: &[EntityState]) {
-        let joined: Vec<_> = entities
+        let mut joined: Vec<_> = entities
             .iter()
             .filter(|e| !self.tracks(e.id))
             .cloned()
             .collect();
+        self.disguise_all(&mut joined);
         if joined.is_empty() {
             return;
         }
@@ -27,6 +28,15 @@ impl Hub {
         if entities.is_empty() {
             return;
         }
+        let disguised;
+        let entities = if self.disguises.is_empty() {
+            entities
+        } else {
+            let mut all = entities.to_vec();
+            self.disguise_all(&mut all);
+            disguised = all;
+            &disguised[..]
+        };
         let dimension = &self.config.dimension;
         let mut outs: Vec<Vec<crate::lan::Body>> = self
             .guests

@@ -1362,6 +1362,33 @@ impl Bodies {
 }
 
 impl Entities {
+    /// Sends the entities `uuids` to the clients that track them again, because what they are
+    /// shown as changed (`entity_set_disguise`): each such client loses them, with their
+    /// tracking stopping, and the next pass pairs them as they are now.
+    pub fn repair(&mut self, uuids: &[u128], viewers: &mut [Viewer]) {
+        for v in viewers {
+            let ids: Vec<i32> = v
+                .tracker
+                .seen
+                .iter()
+                .filter(|(_, t)| uuids.contains(&t.uuid))
+                .map(|(id, _)| *id)
+                .collect();
+            if ids.is_empty() {
+                continue;
+            }
+            for &id in &ids {
+                v.tracker.forget(id);
+            }
+            v.out.push(
+                play::Clientbound::RemoveEntities(play::RemoveEntities { ids })
+                    .encode()
+                    .into(),
+            );
+        }
+        self.states.retain(|s| !uuids.contains(&s.tracked.uuid));
+    }
+
     /// `ChunkMap.addEntity` after this tick's tracking pass: pair now without
     /// running sendChanges or advancing either clock. The first sendChanges
     /// belongs to the next pass, including for an arrow that lands meanwhile.
@@ -2942,6 +2969,15 @@ mod tests {
             }
         }
         fn tick(&mut self, level: &mut Entities, entities: &[&EntityState]) {
+            self.tick_repairing(level, entities, &[]);
+        }
+        /// A tick that first sends the entities `repair` names to their trackers again.
+        fn tick_repairing(
+            &mut self,
+            level: &mut Entities,
+            entities: &[&EntityState],
+            repair: &[u128],
+        ) {
             for sent in &mut self.sent {
                 sent.clear();
             }
@@ -2977,6 +3013,9 @@ mod tests {
                     gone: None,
                 },
             ];
+            if !repair.is_empty() {
+                level.repair(repair, &mut viewers);
+            }
             level.tick(entities, &Riding::default(), &mut viewers, |_| Some(100));
             for (out, sent) in self.out.iter_mut().zip(&self.sent) {
                 *out = super::super::Body::flatten(sent);
@@ -3745,6 +3784,49 @@ mod tests {
             matches!(paired, Some(play::Clientbound::AddEntity(ref a)) if a.id == 1),
             "{paired:?}"
         );
+    }
+    /// `entity_set_disguise`: the clients tracking an entity lose it and are paired with it again,
+    /// their tracking stopping and starting, and another entity is left alone.
+    #[test]
+    fn a_changed_disguise_sends_the_entity_to_its_trackers_again() {
+        let mut level = Entities::default();
+        let mut c = Clients::new();
+        let zombie = state(0.0);
+        let mut pig = state(0.0);
+        (pig.id, pig.uuid) = (8, 2);
+        c.tick(&mut level, &[&zombie, &pig]);
+        c.tick(&mut level, &[&zombie, &pig]);
+        for t in &mut c.trackers {
+            t.take_events();
+        }
+        c.tick_repairing(&mut level, &[&zombie, &pig], &[1]);
+        let decoded = |bytes: &Vec<u8>| play::Clientbound::decode(i32::from(bytes[0]), &bytes[1..]);
+        for (i, t) in c.trackers.iter_mut().enumerate() {
+            assert!(t.is_tracking(7) && t.is_tracking(8));
+            let events: Vec<_> = t
+                .take_events()
+                .iter()
+                .map(|e| (e.start, e.entity))
+                .collect();
+            assert_eq!(events, [(false, 7), (true, 7)], "client {i}");
+            let packets: Vec<_> = c.out[i].iter().map(decoded).collect();
+            assert!(
+                matches!(&packets[0], Ok(play::Clientbound::RemoveEntities(r)) if r.ids == [7]),
+                "{packets:?}"
+            );
+            assert!(
+                packets
+                    .iter()
+                    .any(|p| matches!(p, Ok(play::Clientbound::AddEntity(a)) if a.id == 7)),
+                "{packets:?}"
+            );
+            assert!(
+                !packets
+                    .iter()
+                    .any(|p| matches!(p, Ok(play::Clientbound::AddEntity(a)) if a.id == 8)),
+                "the pig was not touched"
+            );
+        }
     }
 
     #[test]

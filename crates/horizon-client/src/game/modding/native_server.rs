@@ -1462,7 +1462,7 @@ impl Game<'_> {
     pub(super) fn native_send(&mut self, uuid: u128, packet: C) -> bool {
         self.native_send_all(uuid, vec![packet])
     }
-    fn native_send_all(&mut self, uuid: u128, packets: Vec<C>) -> bool {
+    pub(super) fn native_send_all(&mut self, uuid: u128, packets: Vec<C>) -> bool {
         if self.lan_acting_uuid == Some(uuid) && !self.lan_acting_fake {
             self.guest_packets.extend(packets);
             return true;
