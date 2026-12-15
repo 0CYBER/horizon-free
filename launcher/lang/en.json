@@ -1860,5 +1860,9 @@
   "{version}, with your mods": "{version}, with your mods",
   "~/.claude.json (or .mcp.json in a project)": "~/.claude.json (or .mcp.json in a project)",
   "← All servers": "← All servers",
-  "← Newer": "← Newer"
+  "← Newer": "← Newer",
+  "Stable": "Stable",
+  "follows the newest {channel} build": "follows the newest {channel} build",
+  "not played yet; follows the newest {channel} build": "not played yet; follows the newest {channel} build",
+  "not played yet; stays on {version}": "not played yet; stays on {version}"
 }
