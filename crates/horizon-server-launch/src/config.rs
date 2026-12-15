@@ -1326,20 +1326,25 @@ pub fn sync_back(dir: &Path, written: &[(String, String)]) -> Result<Vec<String>
     let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     let mut doc: toml_edit::DocumentMut = text.parse().map_err(|e| format!("{e}"))?;
     let defaults = toml::Table::try_from(Config::default()).map_err(|e| e.to_string())?;
+    let mut copied = Vec::new();
     for (key, value) in &changed {
         match TYPED.iter().find(|t| t.2 == *key) {
             Some((section, field, _)) => {
                 if let Some(v) = typed_value(value, &defaults[*section][*field]) {
                     set(&mut doc, section, field, &v);
+                    copied.push((*key).to_owned());
                 }
             }
-            None => set(&mut doc, "properties", key, &loose_value(value)),
+            None => {
+                set(&mut doc, "properties", key, &loose_value(value));
+                copied.push((*key).to_owned());
+            }
         }
     }
     let updated = doc.to_string();
     Config::parse(&updated)?;
     replace(&path, &updated).map_err(|e| e.to_string())?;
-    Ok(changed.iter().map(|(k, _)| (*k).to_owned()).collect())
+    Ok(copied)
 }
 
 /// Held while `server.toml` is read, changed and written back, so two of this process's writers
@@ -1548,6 +1553,23 @@ fn set(doc: &mut toml_edit::DocumentMut, section: &str, key: &str, value: &toml:
             .and_then(toml_edit::Item::as_table_like_mut)
     {
         properties.remove(untyped);
+    }
+    // An inline section (`server = { port = 25565 }`) has no table to set into: expand
+    // it to a standard table first, so the write lands (and can be reported as copied).
+    if let Some(item) = doc.get_mut(section) {
+        let entries = item.as_inline_table().map(|inline| {
+            inline
+                .iter()
+                .map(|(k, v)| (k.to_owned(), v.clone()))
+                .collect::<Vec<_>>()
+        });
+        if let Some(entries) = entries {
+            let mut table = toml_edit::Table::new();
+            for (k, v) in entries {
+                table.insert(&k, toml_edit::Item::Value(v));
+            }
+            *item = toml_edit::Item::Table(table);
+        }
     }
     let Some(section_table) = doc
         .entry(section)
@@ -2432,6 +2454,22 @@ words_file = \"../a.txt\"
     }
 
     #[test]
+    fn an_inline_section_syncs_back_instead_of_reporting_unwritten() {
+        let dir = std::env::temp_dir().join(format!(
+            "horizon-server-config-inline-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE), "server = { port = 25565 }\n").unwrap();
+        std::fs::write(dir.join(PROPERTIES), "server-port=25566\n").unwrap();
+        let copied = sync_back(&dir, &[("server-port".into(), "25565".into())]).unwrap();
+        assert_eq!(copied, ["server-port"]);
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().server.port, 25566, "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn settings_changed_at_once_are_all_kept() {
         let dir =
             std::env::temp_dir().join(format!("horizon-server-at-once-{}", std::process::id()));
@@ -2500,6 +2538,14 @@ words_file = \"../a.txt\"
         );
         let back = Config::parse(&text).unwrap();
         assert!(!back.server.whitelist);
+        // A typed value the game wrote that does not parse is dropped, not reported copied.
+        let mut p = read_properties(&dir.join(PROPERTIES)).unwrap();
+        p.put("server-port", "abc".into());
+        std::fs::write(dir.join(PROPERTIES), p.store(None, "date", false)).unwrap();
+        let dropped = sync_back(&dir, &[("server-port".into(), "25565".into())]).unwrap();
+        assert!(dropped.is_empty(), "{dropped:?}");
+        let text = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert_eq!(Config::parse(&text).unwrap().server.port, 25565);
         assert_eq!(back.properties["spawn-protection"], toml::Value::Integer(4));
         std::fs::remove_dir_all(&dir).unwrap();
     }
