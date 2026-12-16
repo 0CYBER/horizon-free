@@ -1,0 +1,2 @@
+# A Part on a vanilla block hears its existing block entity's tick through block_entity_tick_post.
+horizon-client game::block_entity_ticks::own_block_entity_tests::a_part_on_a_vanilla_block_hears_its_existing_block_entity_tick lib daily child-process

@@ -33,6 +33,10 @@ restart. Use a type ID, not a block ID (`minecraft:shulker_box`, not `minecraft:
 Lookup keys may answer capabilities for vanilla and native types. `block_entity_part` accepts only
 native types and returns `BlockEntityPartError::VanillaType { kind }` immediately for a vanilla key. Native
 Parts are expanded after every mod has registered, so a Part can target a type declared later.
+To run on a vanilla block entity that is already in the world (a furnace, a hopper, a spawner),
+attach the Part to its block instead: `let hopper = r.block_key("minecraft:hopper");
+r.block_entity_part_on_block(hopper, Watch);` reaches the block-scoped hooks, such as
+`block_entity_tick_post`, once per tick of that block's block entity.
 
 ## Part state
 

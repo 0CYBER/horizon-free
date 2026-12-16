@@ -168,6 +168,18 @@ impl dyn Registrar + '_ {
     ) -> Result<(), crate::BlockEntityPartError> {
         self.attach_block_entity_part(kind, type_name::<P>(), Arc::new(part))
     }
+    /// Attach `part` to block `block` for the block entity hooks asked by block,
+    /// such as `block_entity_tick_post`: the vanilla block entities already in the
+    /// world (a furnace, a hopper, a spawner) are reached by their blocks, since
+    /// `block_entity_part` takes only a mod's own type. `block` may be any block
+    /// (`minecraft:hopper`); a part on a block without a block entity is never asked.
+    pub fn block_entity_part_on_block<P: BlockEntityPart>(
+        &mut self,
+        block: crate::BlockKey,
+        part: P,
+    ) {
+        self.attach_block_entity_part_on_block(block, type_name::<P>(), Arc::new(part));
+    }
     /// [`Self::block_entity_part`] for a Part with typed state (`BlockEntityPartState`):
     /// each block entity of type `kind` keeps one `P::Data`, under `P::DATA`. Refused, and
     /// reported as the mod's registration refusal, when `P::DATA` syncs, copies on death,
@@ -248,6 +260,15 @@ pub trait BlockEntitiesRegistrar {
         kind: &'static str,
         part: Arc<dyn BlockEntityPart>,
     ) -> Result<(), crate::BlockEntityPartError>;
+
+    /// Attach `part`, of kind `kind`, to block `block` for the block entity hooks asked by
+    /// block. Mods reach it through `block_entity_part_on_block`.
+    fn attach_block_entity_part_on_block(
+        &mut self,
+        block: crate::BlockKey,
+        kind: &'static str,
+        part: Arc<dyn BlockEntityPart>,
+    );
 
     /// Record the state declaration of Part `part`, or refuse it (as the mod's registration
     /// refusal too): see `PartStateDeclaration::check`, and a key outside this mod's

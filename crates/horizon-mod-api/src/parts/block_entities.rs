@@ -308,6 +308,54 @@ pub mod tests {
         assert!(r.parts.block_entities.is_empty());
     }
 
+    /// A vanilla block entity is reached by its block: the part joins the block's table, not a
+    /// type's, and `block_entity_listens` finds it for the hook it names only.
+    #[test]
+    pub(crate) fn a_part_on_a_vanilla_block_serves_the_block_scoped_hooks() {
+        struct Watch;
+        #[mod_api::horizon_part]
+        impl BlockPart for Watch {}
+        #[mod_api::horizon_part]
+        impl BlockEntityPart for Watch {
+            fn block_entity_tick_post(
+                &self,
+                _: &mut dyn ServerHost,
+                _: &mut BlockEntityTickPostEvent<'_>,
+            ) {
+            }
+        }
+        struct Watcher;
+        #[mod_api::__subscriptions]
+        impl Hooks for Watcher {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let hopper = r.block_key("minecraft:hopper");
+                r.block_entity_part_on_block(hopper, Watch);
+            }
+        }
+        let mut r = super::PartRegistrar::new("test");
+        let hopper = r.block_key("minecraft:hopper");
+        (&mut r as &mut dyn Registrar).block_entity_part_on_block(hopper, Watch);
+        assert_eq!(r.parts.block_entities["minecraft:hopper"].len(), 1);
+        assert!(r.parts.block_entity_kinds.is_empty());
+
+        mark_game_thread();
+        let mods: Mods = vec![ModEntry::new("test", Box::new(Watcher))].into();
+        crate::__private::install(mods.clone());
+        install_parts(&mods, &crate::parts::tests::rule_schema(), |_| false).unwrap();
+        assert!(crate::__private::block_entity_listens(
+            HookId::BlockEntityTickPost,
+            "minecraft:hopper"
+        ));
+        assert!(!crate::__private::block_entity_listens(
+            HookId::BlockEntityTickPost,
+            "minecraft:furnace"
+        ));
+        assert!(!crate::__private::block_entity_listens(
+            HookId::BlockEntitySubmit,
+            "minecraft:hopper"
+        ));
+    }
+
     #[test]
     pub(crate) fn a_duplicate_native_part_returns_its_typed_error_and_keeps_the_first() {
         let mut r = super::PartRegistrar::new("test");
@@ -577,6 +625,29 @@ impl BlockEntitiesRegistrar for PartRegistrar {
                 part: kind,
             })
         }
+    }
+
+    fn attach_block_entity_part_on_block(
+        &mut self,
+        block: crate::BlockKey,
+        kind: &'static str,
+        part: Arc<dyn BlockEntityPart>,
+    ) {
+        let slot = mod_vocab::__private::parts_installation::block_key_slot(block);
+        let id = self
+            .registry_keys
+            .borrow()
+            .blocks
+            .id(slot)
+            .map(str::to_owned);
+        let Some(id) = id else {
+            self.refused.push(format!(
+                "mod {}: invalid block key slot {slot}",
+                self.mod_id
+            ));
+            return;
+        };
+        self.attach_known(|p| &mut p.block_entities, kind, &id, part);
     }
 
     fn declare_block_entity_part_state(

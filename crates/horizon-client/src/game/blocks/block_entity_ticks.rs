@@ -435,6 +435,10 @@ impl Game<'_> {
         this.pass_mobs = Some(Default::default());
         let awake = this.world.awake_block_entity_tickers();
         let wake_epoch = this.world.block_entities.wake_epoch();
+        // The post notice of each ticked block entity: with no part listening, one
+        // check here and nothing per tick.
+        let tick_post_hooked =
+            mod_api::__private::has_part_hook(mod_api::HookId::BlockEntityTickPost);
         // Once something wakes mid-pass, the rest of the pass walks the full ticker list from
         // where it got to, skipping sleepers below: one switch, not a rebuild per wake.
         let mut all: Option<std::sync::Arc<Vec<(Pos, u32)>>> = None;
@@ -548,6 +552,41 @@ impl Game<'_> {
                     this.pack.assets.registry,
                     this.world.block(pos.0, pos.1, pos.2),
                 );
+            // The post notice is about the entity that ticks: its block and handle are
+            // taken before, so a tick that removes or replaces it still tells its listener
+            // (the handle then reads as gone). Nothing is built without a listening block.
+            let tick_post = if tick_post_hooked && !suppressed {
+                let state = this.world.block(pos.0, pos.1, pos.2);
+                let block = {
+                    let name = this
+                        .pack
+                        .assets
+                        .registry
+                        .state(state)
+                        .map(|definition| &*definition.name);
+                    match name {
+                        Some(name)
+                            if mod_api::__private::block_entity_listens(
+                                mod_api::HookId::BlockEntityTickPost,
+                                name,
+                            ) =>
+                        {
+                            Some(name.to_owned())
+                        }
+                        _ => None,
+                    }
+                };
+                block.and_then(|block| {
+                    let level = this.level(this.dim.id())?;
+                    Some((
+                        block,
+                        state,
+                        this.block_entity_identity(level, [pos.0, pos.1, pos.2])?,
+                    ))
+                })
+            } else {
+                None
+            };
             let timer = crate::game::native_profile_session::block_entity_timer();
             match kind {
                 // A mod block's template ticker (a furnace burning its fuel and input) is the
@@ -589,6 +628,9 @@ impl Game<'_> {
                 this.dim.id(),
                 chunk,
             );
+            if let Some((block, state, entity)) = tick_post {
+                this.native_block_entity_tick_post(&block, state, entity);
+            }
             slot.after(&mut BlockEntityTick {
                 game: this,
                 pos,
@@ -2130,5 +2172,54 @@ mod own_block_entity_tests {
             assert_eq!(ticks_of(game, b), [1, 1, 1]);
             assert_eq!(ticks_of(game, c), [1]);
         });
+    }
+
+    /// A part on a vanilla block hears the tick of that block's existing block entity
+    /// (`block_entity_tick_post`) after it ticks, with a handle to it, and not another
+    /// block's.
+    #[test]
+    #[ignore = "daily"]
+    fn a_part_on_a_vanilla_block_hears_its_existing_block_entity_tick() {
+        if run_fresh_cases(
+            "game::block_entity_ticks::own_block_entity_tests::a_part_on_a_vanilla_block_hears_its_existing_block_entity_tick",
+            "HORIZON_OWN_BLOCK_ENTITIES_CHILD",
+            &["run"],
+        ) {
+            return;
+        }
+        static HEARD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        struct Watch;
+        #[mod_api::horizon_part]
+        impl BlockPart for Watch {}
+        #[mod_api::horizon_part]
+        impl BlockEntityPart for Watch {
+            fn block_entity_tick_post(
+                &self,
+                host: &mut dyn ServerHost,
+                event: &mut BlockEntityTickPostEvent<'_>,
+            ) {
+                assert_eq!(event.block, "minecraft:hopper");
+                assert_eq!(event.entity.position(host), Some([1, 64, 1]));
+                HEARD.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        struct Watcher;
+        #[mod_api::__subscriptions]
+        impl Hooks for Watcher {
+            fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+                let hopper = r.block_key("minecraft:hopper");
+                r.block_entity_part_on_block(hopper, Watch);
+            }
+        }
+        let mods: Mods = vec![ModEntry::new("tick_post", Box::new(Watcher))].into();
+        let (hopper, furnace) = ((1, 64, 1), (3, 64, 1));
+        with_machines(
+            mods,
+            &[(hopper, "minecraft:hopper"), (furnace, "minecraft:furnace")],
+            |game| {
+                game.tick_block_entities().unwrap();
+                assert_eq!(HEARD.load(std::sync::atomic::Ordering::SeqCst), 1);
+            },
+        );
     }
 }
