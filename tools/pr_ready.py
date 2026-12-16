@@ -6,6 +6,7 @@
     python3 tools/pr_ready.py --host macmini        # builds and harnesses on a fleet machine (~/fleet/rbuild)
     python3 tools/pr_ready.py --harnesses           # also run the affected vanilla harnesses here
     python3 tools/pr_ready.py --quick               # never run the vanilla harnesses
+    python3 tools/pr_ready.py --timings             # also report each cargo step's slowest compile units
 
 From the files the branch changes since its merge base with --base (committed or not) it decides what to run:
 rustfmt, and clippy with warnings denied exactly as CI's verify job runs it (the whole workspace with the game's code
@@ -20,6 +21,9 @@ Harnesses run where the vanilla data is (a prepared .local/ here, or the Mac min
 Tests select library, binary and integration targets explicitly, followed by doc tests, so unrelated example
 executables are not built and linked again.
 
+--timings additionally runs each cargo step with `--timings`: each report is kept as
+`cargo-timing-<step>.html` under that step's own Cargo target directory (its cargo-timings folder, wherever
+CARGO_TARGET_DIR or cargo config puts the target directory), and the block gains the step's slowest units.
 It prints one Markdown block for the pull request's body (stdout) and exits non-zero when a check fails.
 Progress, and the end of a failed check's output, go to stderr (--verbose: all of it).
 """
@@ -54,7 +58,7 @@ if "PARITY_SHARED" not in os.environ and not (ROOT / ".local" / "minecraft").exi
     # A fleet worktree without vanilla data still knows each harness's dependencies.
     os.environ["PARITY_SHARED"] = str(FLEET_SHARED)
 from tools import lab, parity, process_tree, release_train  # noqa: E402
-from tools.ci import rust_changes  # noqa: E402
+from tools.ci import cargo_timings, rust_changes  # noqa: E402
 
 RBUILD = Path.home() / "fleet" / "rbuild"
 LINE_LIMIT = 3000
@@ -491,6 +495,8 @@ class Step:
     def __init__(self, name, command=None, where="host", skip=None, summary=None):
         self.name, self.command, self.where, self.skip, self.summary = name, command, where, skip, summary
         self.status, self.detail, self.seconds, self.output = ("skip", skip, None, "") if skip else (None, "", None, "")
+        # --timings (main): set by mark_timings on cargo steps; timings_lines is the summarised report.
+        self.timings, self.timings_slug, self.timings_dir, self.timings_lines = False, "", "target/cargo-timings", []
 
 
 def tests_passed(output):
@@ -568,6 +574,87 @@ def parity_summary(output):
 # CI's lint (.github/workflows/ci.yml verify): collect warnings across the whole graph before rejecting them.
 CI_CLIPPY = "python3 tools/ci/check_warnings.py cargo clippy --keep-going --workspace --all-targets --locked"
 CI_CLIPPY_SERVER = "python3 tools/ci/check_warnings.py cargo clippy --keep-going -p horizon-client -p horizon-game -p horizon-mod-host --all-targets --locked --no-default-features"
+
+
+# --timings: each cargo step runs with --timings, its report is kept as cargo-timing-<slug>.html beside Cargo's
+# own cargo-timing.html, and the printed block gains the slowest units (tools/ci/cargo_timings.py). Opt-in, like
+# --datafix: always-on would write a report per cargo invocation into every run's block.
+TIMINGS_TOP = 10
+CARGO_TIMINGS_RE = re.compile(r"\b(cargo (?:test|build|clippy))\b")
+
+
+def timings_slug(name):
+    return re.sub(r"[^A-Za-z0-9]+", "-", name).strip("-").lower() or "step"
+
+
+def is_cargo_step(step):
+    """The steps that invoke cargo test/build/clippy (never cargo fmt, the Python steps or Parity)."""
+    name = step.name
+    return (name in ("holder actor", "tokens.css up to date", "doc tests", "content root tests", "launcher tests",
+                     "dispatch tests tests", "mod registry tests tests")
+            or name.startswith("tests:") or name.endswith("clippy"))
+
+
+def timings_report_dir(step):
+    """Where cargo writes this step's report, relative to the root (CARGO_TARGET_DIR still wins in the shell)."""
+    if step.name.startswith("launcher "):
+        return "launcher/target/cargo-timings"
+    if step.name.startswith("mod registry"):
+        return "crates/horizon-mod-registry/target/cargo-timings"  # its own workspace
+    return "target/cargo-timings"
+
+
+def mark_timings(steps):
+    """--timings on every cargo step's command, and the step marked to collect its report afterwards."""
+    for step in steps:
+        if step.command and is_cargo_step(step) and CARGO_TIMINGS_RE.search(step.command):
+            step.command = CARGO_TIMINGS_RE.sub(r"\1 --timings", step.command)
+            step.timings = True
+            step.timings_slug = timings_slug(step.name)
+            step.timings_dir = timings_report_dir(step)
+    return steps
+
+
+def timings_base(step):
+    """The target directory the shell fragment falls back to when cargo metadata cannot be asked."""
+    return step.timings_dir.removesuffix("/cargo-timings")
+
+
+def timings_workspace(step):
+    """The workspace directory whose cargo writes this step's report ("" for the root workspace)."""
+    base = timings_base(step)
+    return "" if base == "target" else base.removesuffix("/target")
+
+
+def timings_target_dir(step, environment=None):
+    """Where cargo writes this step's reports: its own target_directory (CARGO_TARGET_DIR and cargo config
+    honoured, as on a box whose config points elsewhere), else the conventional <workspace>/target."""
+    env = os.environ if environment is None else environment
+    workspace = ROOT / timings_workspace(step) if timings_workspace(step) else ROOT
+    try:
+        output = subprocess.run(["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=workspace,
+                                capture_output=True, text=True, env=env, timeout=60).stdout
+        target = json.loads(output)["target_directory"]
+        if target:
+            return Path(target)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    target = Path(env.get("CARGO_TARGET_DIR") or timings_base(step))
+    return target if target.is_absolute() else ROOT / target
+
+
+def collect_timings(step, environment=None):
+    """Summarise a finished step's report for the block (the Windows runner, where no shell fragment ran):
+    copies cargo-timing.html to the step's preserved name and returns the summary lines, [] if there is none."""
+    directory = timings_target_dir(step, environment) / "cargo-timings"
+    report = directory / "cargo-timing.html"
+    try:
+        text = report.read_text(encoding="utf-8")
+        preserved = directory / f"cargo-timing-{step.timings_slug}.html"
+        shutil.copyfile(report, preserved)
+        return cargo_timings.summary(cargo_timings.units(text), TIMINGS_TOP)
+    except (OSError, ValueError):
+        return []
 
 
 # CI installs the current stable each run (rustup toolchain install stable), and Rust ships one every six weeks
@@ -749,6 +836,8 @@ PARITY_HOSTS= python3 tools/parity.py --changed-files "$RUNNER_TEMP/changed" --t
         if harness.command:
             harness.command += ' --exclude datafix'
     steps.append(harness)
+    if getattr(args, "timings", False):
+        mark_timings(steps)
     return steps
 
 
@@ -953,8 +1042,47 @@ def run_script(steps, host, verbose):
             first_clippy = False
             parts.append('case "${RUSTC_WRAPPER:-}" in sccache|*/sccache|sccache.exe|*/sccache.exe) ;; '
                          f'*) printf \'%s\\n\' {shlex.quote("@@pr_ready:hint:" + CLIPPY_CACHE_HINT)} ;; esac')
-        parts.append(f"echo '@@pr_ready:begin:{index}'; started=$(date +%s)\n( {step.command}\n) 2>&1 < /dev/null\n"
-                     f"status=$?; echo; echo \"@@pr_ready:end:{index}:$status:$(( $(date +%s) - started ))\"")
+        clear = summary = ""
+        command = step.command
+        if getattr(step, "timings", False):
+            # Clear Cargo's report first so only this step's own report is summarised (tools/parity.py does the
+            # same), then keep a per-step copy and report its slowest units back between the step's markers.
+            # The target directory is cargo's own (cargo metadata), honouring CARGO_TARGET_DIR and config.
+            workspace = timings_workspace(step)
+            metadata = "cargo metadata --no-deps --format-version 1"
+            if workspace:
+                metadata = f"(cd {shlex.quote(workspace)} && {metadata})"
+            preserved = f"$timings_dir/cargo-timing-{step.timings_slug}.html"
+            clear = (f"timings_target=$({metadata} 2>/dev/null | python3 -c \"import json,sys; "
+                     f"print(json.load(sys.stdin).get('target_directory', ''))\" 2>/dev/null); "
+                     f"timings_dir=\"${{timings_target:-${{CARGO_TARGET_DIR:-{timings_base(step)}}}}}/cargo-timings\"; "
+                     f"rm -f \"$timings_dir/cargo-timing.html\" \"$timings_dir/cargo-timing-{step.timings_slug}.html\" "
+                     f"\"$timings_dir\"/cargo-timing-{step.timings_slug}-*.html\n")
+            # A step may invoke cargo more than once on separate lines (the client clippy step runs CI's two
+            # clippy commands in sequence): cargo replaces cargo-timing.html each time, so preserve each report
+            # but the last between invocations, and the summary below combines every preserved report's units.
+            if command:
+                lines = command.split("\n")
+                cargo_lines = [at for at, line in enumerate(lines)
+                               if "--timings" in line and CARGO_TIMINGS_RE.search(line)]
+                if len(cargo_lines) > 1:
+                    rebuilt, kept = [], 0
+                    for at, line in enumerate(lines):
+                        rebuilt.append(line)
+                        if at in cargo_lines[:-1]:
+                            kept += 1
+                            rebuilt.append(f'[ -f "$timings_dir/cargo-timing.html" ] && '
+                                           f'cp "$timings_dir/cargo-timing.html" '
+                                           f'"$timings_dir/cargo-timing-{step.timings_slug}-{kept}.html" '
+                                           f'2>/dev/null || true; rm -f "$timings_dir/cargo-timing.html"')
+                    command = "\n".join(rebuilt)
+            summary = (f'if [ -f "$timings_dir/cargo-timing.html" ]; then '
+                       f'cp "$timings_dir/cargo-timing.html" "{preserved}" 2>/dev/null || true; fi; '
+                       f'if ls "$timings_dir"/cargo-timing-{step.timings_slug}*.html >/dev/null 2>&1; then '
+                       f'python3 tools/ci/cargo_timings.py "$timings_dir"/cargo-timing-{step.timings_slug}*.html '
+                       f'--top {TIMINGS_TOP} | sed "s|^|@@pr_ready:timings:{index}:|" || true; fi\n:\n')
+        parts.append(f"{clear}echo '@@pr_ready:begin:{index}'; started=$(date +%s)\n( {command}\n) 2>&1 < /dev/null\n"
+                     f"status=$?;\n{summary}echo; echo \"@@pr_ready:end:{index}:$status:$(( $(date +%s) - started ))\"")
     script = "\n".join(parts)
     if host == "local":
         command = ["bash", "-c", script]
@@ -980,6 +1108,13 @@ def run_script(steps, host, verbose):
                     step.seconds = int(marker.group(4))
                     finish(step, verbose)
                     current = None
+                elif line.startswith("@@pr_ready:timings:"):
+                    _, _, rest = line.partition("@@pr_ready:timings:")
+                    number, _, text = rest.partition(":")
+                    try:
+                        steps[int(number)].timings_lines.append(text.rstrip("\n"))
+                    except (ValueError, IndexError):
+                        pass
                 elif line.startswith("@@pr_ready:hint:"):
                     print(line.removeprefix("@@pr_ready:hint:"), end="", file=sys.stderr, flush=True)
                 elif current is not None:
@@ -1060,6 +1195,17 @@ def run_windows(steps, verbose, environment=None):
         elif command and command[0] == "python3":
             command[0] = sys.executable
 
+        if getattr(step, "timings", False):
+            # The commands rebuilt above (clippy, the launcher's) never saw plan()'s --timings.
+            if "--timings" not in command:
+                for at in range(len(command) - 1):
+                    if command[at] == "cargo" and command[at + 1] in ("test", "build", "clippy"):
+                        command.insert(at + 2, "--timings")
+                        break
+            try:
+                (timings_target_dir(step, env) / "cargo-timings" / "cargo-timing.html").unlink(missing_ok=True)
+            except OSError:
+                pass
         if step.name.endswith("clippy") and first_clippy:
             first_clippy = False
             if Path(env.get("RUSTC_WRAPPER", "")).name not in ("sccache", "sccache.exe"):
@@ -1084,6 +1230,8 @@ def run_windows(steps, verbose, environment=None):
                 reaper.join()
                 status = process.returncode
             step.status = "pass" if status == 0 else "fail"
+            if getattr(step, "timings", False):
+                step.timings_lines = collect_timings(step, env)
         except OSError as error:
             step.status, step.detail = "fail", str(error)
         finally:
@@ -1155,7 +1303,7 @@ def block(args, base, merge_base, changed, counts, steps, label, elapsed, revisi
     where = socket.gethostname().split(".")[0] if args.host == "local" else args.host
     head, status, _ = revision
     dirty = bool(status)
-    flags = "".join(f" --{flag}" for flag in ("quick", "harnesses") if getattr(args, flag)) + \
+    flags = "".join(f" --{flag}" for flag in ("quick", "harnesses", "timings") if getattr(args, flag, False)) + \
         (" --serial-python-tests" if getattr(args, "serial_python_tests", False) else "") + \
         ("" if args.host == "local" else f" --host {args.host}") + ("" if base == "origin/main" else f" --base {base}")
     added, removed = (sum(count[i] for count in counts.values()) for i in (0, 1))
@@ -1188,6 +1336,21 @@ def block(args, base, merge_base, changed, counts, steps, label, elapsed, revisi
         data_tests = "data-backed tests not run: content root untouched"
     lines.append(f"| Data-backed cargo tests | {data_tests} |")
     lines.append(f"| Label | {label} |")
+    if getattr(args, "timings", False):
+        # After the table, so the table's rows keep their exact shape with or without --timings.
+        lines.append("")
+        lines.append(f"Cargo timings (top {TIMINGS_TOP} slowest units per cargo step; HTML reports kept as "
+                     "`cargo-timing-<step>.html` under each step's Cargo target directory):")
+        for step in steps:
+            if not getattr(step, "timings", False):
+                continue
+            body = step.timings_lines or [f"not run ({step.skip})" if step.skip else "no timings report"]
+            lines.append(f"<details><summary>{step.name}</summary>")
+            lines.append("")
+            lines.append("```text")
+            lines.extend(body)
+            lines.append("```")
+            lines.append("</details>")
     return "\n".join(lines)
 
 
@@ -1203,6 +1366,8 @@ def main():
     parser.add_argument("--serial-python-tests", action="store_true",
                         help="run the Python tests in one unittest discover process instead of parallel workers")
     parser.add_argument('--datafix', action='store_true', help='opt in to datafix parity downloads in a private HORIZON_DATAFIX_ROOT')
+    parser.add_argument("--timings", action="store_true",
+                        help="run cargo steps with --timings and add each step's slowest units to the printed block")
     args = parser.parse_args()
     if args.host != "local" and not RBUILD.exists():
         parser.error(f"--host {args.host} needs {RBUILD}; without the fleet, run it here (no --host)")

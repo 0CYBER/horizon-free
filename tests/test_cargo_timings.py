@@ -16,6 +16,10 @@ class CargoTimingsEmptyReportTests(unittest.TestCase):
         self.assertEqual(data, [])
         self.assertEqual(cargo_timings.summary(data, 25), ["units=0 wall=0.0s summed=0.0s"])
 
+    def test_unit_data_at_eof_without_a_trailing_newline_parses(self):
+        html = 'const UNIT_DATA = [{"name": "a", "target": "lib", "mode": "build", "start": 0, "duration": 1}];'
+        self.assertEqual(cargo_timings.units(html)[0]["name"], "a")
+
 
 if __name__ == "__main__":
     unittest.main()
