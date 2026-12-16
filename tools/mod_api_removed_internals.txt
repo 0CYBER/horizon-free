@@ -359,6 +359,32 @@ horizon_client::game::Game<'_>::lever_puff  kind=method  #11857
 # Terrain view state split from per-hub Views into SharedViews + per-hub terrain_resident for [regions] anti-xray sharing (#24896).
 horizon_client_lib::lan::hub::Hub::terrain  #24890
 horizon_client_lib::lan::terrain_view::Views  #24890
+# Display telemetry and watch moved from gfx into gfx::display_watch (#17504); the items still exist at the new path.
+horizon_client_render::gfx::DISPLAY_LOG  #17504
+horizon_client_render::gfx::DISPLAY_LOG_QUIET  #17504
+horizon_client_render::gfx::DISPLAY_POLL  #17504
+horizon_client_render::gfx::DisplayLog  #17504
+horizon_client_render::gfx::DisplayLog::at  #17504
+horizon_client_render::gfx::DisplayLog::last  #17504
+horizon_client_render::gfx::DisplayLog::pending  #17504
+horizon_client_render::gfx::DisplayReading::os  #17504
+horizon_client_render::gfx::DisplayReading::read  #17504
+horizon_client_render::gfx::DisplayWatch  #17504
+horizon_client_render::gfx::DisplayWatch::new  #17504
+horizon_client_render::gfx::DisplayWatch::poll  #17504
+horizon_client_render::gfx::DisplayWatch::polled  #17504
+horizon_client_render::gfx::DisplayWatch::reader  #17504
+horizon_client_render::gfx::DisplayWatch::wayland  #17504
+horizon_client_render::gfx::flush_display_log  #17504
+horizon_client_render::gfx::log_display  #17504
+horizon_client_render::gfx::log_os_reported  #17504
+horizon_client_render::gfx::macos_hdr  #17504
+horizon_client_render::gfx::os_primaries  #17504
+horizon_client_render::gfx::os_reported  #17504
+horizon_client_render::gfx::reported  #17504
+horizon_client_render::gfx::wayland_reading  #17504
+horizon_client_render::gfx::window_on_wayland  #17504
+horizon_hdr::wayland::Luminances  #17504
 # Renamed to SentBossBar/SentBossBarScope in lan::guest for the #24894 region-transfer fix (#24889).
 horizon_client::game::bossbars::Offer  #24889
 horizon_client::game::bossbars::Offer::color  #24889
