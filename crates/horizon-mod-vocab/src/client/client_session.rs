@@ -286,3 +286,69 @@ impl ClientFishingHook {
         Self { position, biting }
     }
 }
+
+/// A server dialog as open now, read with `ClientSession::client_dialog_view`:
+/// title, body text, inputs and button labels. Read-only; filling or
+/// submitting is not part of this read.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ClientDialogView {
+    /// The dialog title.
+    pub title: Text,
+    /// Plain-message body lines and item descriptions, in sent order.
+    pub body: Vec<Text>,
+    /// Inputs in sent order.
+    pub inputs: Vec<ClientDialogInput>,
+    /// Button labels in drawn order.
+    pub buttons: Vec<Text>,
+}
+impl ClientDialogView {
+    /// A dialog view from its parts.
+    pub fn new(
+        title: Text,
+        body: Vec<Text>,
+        inputs: Vec<ClientDialogInput>,
+        buttons: Vec<Text>,
+    ) -> Self {
+        Self {
+            title,
+            body,
+            inputs,
+            buttons,
+        }
+    }
+}
+/// The control kind of a dialog input, as the server sent it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub enum ClientDialogInputKind {
+    /// A text field.
+    Text,
+    /// A boolean toggle.
+    Boolean,
+    /// A single-choice option list.
+    SingleOption,
+    /// A number range slider.
+    NumberRange,
+}
+
+/// One dialog input as read: its key, label and control kind.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ClientDialogInput {
+    /// The key its value goes by.
+    pub key: String,
+    /// The input label.
+    pub label: Text,
+    /// The control kind.
+    pub kind: ClientDialogInputKind,
+}
+impl ClientDialogInput {
+    /// An input from its parts.
+    pub fn new(key: String, label: Text, kind: ClientDialogInputKind) -> Self {
+        Self { key, label, kind }
+    }
+}

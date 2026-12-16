@@ -86,6 +86,12 @@ impl Game<'_> {
         ))
     }
 
+    /// The server dialog open now, read-only. No session gate: dialogs open
+    /// during configuration, before a logged-in world exists.
+    pub(super) fn native_client_dialog_view(&self) -> Option<mod_api::ClientDialogView> {
+        self.dialogs.open_dialog().map(dialog_view)
+    }
+
     /// The title, subtitle and action bar on screen now: a title or action bar whose time has
     /// run out reads as None, and a subtitle shows only with its title. None outside a
     /// logged-in client world.
@@ -525,6 +531,58 @@ impl Game<'_> {
     }
 }
 
+/// The open dialog as `client_dialog_view` reads it: title, body, inputs
+/// with typed kinds, and button labels, in sent order.
+fn dialog_view(dialog: &horizon_client::dialog::Dialog) -> mod_api::ClientDialogView {
+    use super::api_values::TryIntoApi;
+    use horizon_client::dialog::{Body, Control, Kind};
+    let text = |text: &horizon_client::text::Text| {
+        text.try_into_api()
+            .unwrap_or_else(|_| mod_api::Text::literal(text.plain()))
+    };
+    let body = dialog
+        .body
+        .iter()
+        .filter_map(|body| match body {
+            Body::Message { contents, .. } => Some(text(contents)),
+            Body::Item { description, .. } => description.as_ref().map(|(d, _)| text(d)),
+        })
+        .collect();
+    let inputs = dialog
+        .inputs
+        .iter()
+        .map(|input| {
+            let (label, kind) = match &input.control {
+                Control::Text { label, .. } => (label, mod_api::ClientDialogInputKind::Text),
+                Control::Boolean { label, .. } => (label, mod_api::ClientDialogInputKind::Boolean),
+                Control::SingleOption { label, .. } => {
+                    (label, mod_api::ClientDialogInputKind::SingleOption)
+                }
+                Control::NumberRange { label, .. } => {
+                    (label, mod_api::ClientDialogInputKind::NumberRange)
+                }
+            };
+            mod_api::ClientDialogInput::new(input.key.clone(), text(label), kind)
+        })
+        .collect();
+    let buttons = match &dialog.kind {
+        Kind::Notice(button) => vec![text(&button.label)],
+        Kind::Confirmation { yes, no } => vec![text(&yes.label), text(&no.label)],
+        Kind::MultiAction { actions, exit, .. } => actions
+            .iter()
+            .chain(exit.iter())
+            .map(|button| text(&button.label))
+            .collect(),
+        Kind::ServerLinks { exit, .. } => exit.iter().map(|button| text(&button.label)).collect(),
+        Kind::DialogList { entries, exit, .. } => entries
+            .iter()
+            .chain(exit.iter())
+            .map(|button| text(&button.label))
+            .collect(),
+    };
+    mod_api::ClientDialogView::new(text(&dialog.title), body, inputs, buttons)
+}
+
 /// `PlayerTabOverlay`'s list: the overlay's own order and cap (`tab_list::sorted_players`) and
 /// names (`tab_list::name_for_display`), so the read cannot drift from what is drawn.
 fn tab_list(
@@ -593,6 +651,82 @@ pub(super) mod tests {
     use super::super::native_entity_refs::tests::with_client_game;
     use super::*;
 
+    /// A pre-join server dialog reads with its title, body, typed input
+    /// kinds and button labels; no logged-in session is involved in the read.
+    #[test]
+    fn a_server_dialog_reads_with_typed_input_kinds() {
+        use horizon_client::dialog::{Body, Button, Control, Dialog, Input, Kind};
+        use horizon_client::text::Text as EngineText;
+        fn plain(text: &mod_api::Text) -> String {
+            let own = match &text.content {
+                mod_api::text::TextContent::Literal(words) => words.as_str(),
+                _ => "",
+            };
+            text.children
+                .iter()
+                .map(plain)
+                .fold(own.to_owned(), |all, c| all + &c)
+        }
+        let button = |label: &str| Button {
+            label: EngineText::literal(label),
+            tooltip: None,
+            width: 150,
+            action: None,
+        };
+        let dialog = Dialog {
+            kind: Kind::Confirmation {
+                yes: button("Log in"),
+                no: button("Cancel"),
+            },
+            title: EngineText::literal("Login"),
+            external_title: None,
+            can_close_with_escape: true,
+            pause: true,
+            after_action: horizon_client::dialog::AfterAction::Close,
+            body: vec![Body::Message {
+                contents: EngineText::literal("Enter your password"),
+                width: 200,
+            }],
+            inputs: vec![
+                Input {
+                    key: "password".into(),
+                    control: Control::Text {
+                        width: 200,
+                        label: EngineText::literal("Password"),
+                        label_visible: true,
+                        initial: String::new(),
+                        max_length: 64,
+                        multiline: None,
+                    },
+                },
+                Input {
+                    key: "remember".into(),
+                    control: Control::Boolean {
+                        label: EngineText::literal("Remember me"),
+                        initial: false,
+                        on_true: "true".into(),
+                        on_false: "false".into(),
+                    },
+                },
+            ],
+        };
+        let view = dialog_view(&dialog);
+        assert_eq!(plain(&view.title), "Login");
+        assert_eq!(
+            view.body.iter().map(plain).collect::<Vec<_>>(),
+            ["Enter your password"]
+        );
+        assert_eq!(view.inputs.len(), 2);
+        assert_eq!(view.inputs[0].key, "password");
+        assert_eq!(plain(&view.inputs[0].label), "Password");
+        assert_eq!(view.inputs[0].kind, mod_api::ClientDialogInputKind::Text);
+        assert_eq!(view.inputs[1].key, "remember");
+        assert_eq!(view.inputs[1].kind, mod_api::ClientDialogInputKind::Boolean);
+        assert_eq!(
+            view.buttons.iter().map(plain).collect::<Vec<_>>(),
+            ["Log in", "Cancel"]
+        );
+    }
     /// The Tab overlay's names, order, cap, header and footer, as `client_tab_list` reads them.
     #[test]
     fn the_tab_list_reads_as_the_overlay_draws_it() {
@@ -1023,7 +1157,8 @@ pub(super) mod tests {
             assert_eq!(game.client_session().client_frame_stats(), None);
             game.remote = None;
             // A reconnect target must not be mistaken for the current session.
-            game.last_server.connecting("stale.example:25565", "OldPlayer", false);
+            game.last_server
+                .connecting("stale.example:25565", "OldPlayer", false);
             assert_eq!(game.client_session().client_server(), None);
         });
     }

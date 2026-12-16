@@ -1,0 +1,2 @@
+ids = ["type:ClientDialogView", "type:ClientDialogInput", "type:ClientDialogInputKind", "method:ClientSession::client_dialog_view"]
+why = "Adds a read-only client_dialog_view read so a client mod can tell a Register/Login server dialog from a language picker or terms dialog by title, body, inputs and buttons before deciding how to react. Filling or submitting inputs is not included."

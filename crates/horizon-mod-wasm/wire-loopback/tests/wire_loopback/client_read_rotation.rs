@@ -2,7 +2,10 @@ use super::*;
 use mod_api::prelude::{
     ClientSession, ClientViewClientHost, ItemsClientHost, ItemsHost, ServicesClientHost,
 };
-use mod_api::{Hand, ItemStack, ItemUse, LocalRotationError, Text, TextFormError};
+use mod_api::{
+    ClientDialogInput, ClientDialogInputKind, ClientDialogView, Hand, ItemStack, ItemUse,
+    LocalRotationError, Text, TextFormError,
+};
 use std::cell::Cell;
 
 struct Client {
@@ -43,6 +46,18 @@ impl ClientSession for Client {
     }
     fn client_server_brand(&self) -> Option<String> {
         self.world.get().then(|| "Paper".into())
+    }
+    fn client_dialog_view(&self) -> Option<ClientDialogView> {
+        Some(ClientDialogView::new(
+            Text::literal("Login"),
+            vec![Text::literal("Enter your password")],
+            vec![ClientDialogInput::new(
+                "password".into(),
+                Text::literal("Password"),
+                ClientDialogInputKind::Text,
+            )],
+            vec![Text::literal("Log in"), Text::literal("Cancel")],
+        ))
     }
 }
 impl ClientViewClientHost for Client {
@@ -98,6 +113,19 @@ fn client_reads_and_rotation_keep_literal_values_across_the_host_call() {
         let stack = ItemStack::new(REGISTERED_ITEM.get().unwrap(), count).unwrap();
         assert_eq!(guest::Guest.hover_name_text(&stack), expected);
     }
+    assert_eq!(
+        guest::Guest.client_dialog_view(),
+        Some(ClientDialogView::new(
+            Text::literal("Login"),
+            vec![Text::literal("Enter your password")],
+            vec![ClientDialogInput::new(
+                "password".into(),
+                Text::literal("Password"),
+                ClientDialogInputKind::Text,
+            )],
+            vec![Text::literal("Log in"), Text::literal("Cancel")],
+        ))
+    );
     assert_eq!(guest::Guest.client_latency(), Some(87));
     assert_eq!(guest::Guest.client_server_brand().as_deref(), Some("Paper"));
     assert_eq!(

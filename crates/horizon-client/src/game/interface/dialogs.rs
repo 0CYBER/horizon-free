@@ -93,6 +93,11 @@ pub(super) struct DialogState {
 }
 
 impl DialogState {
+    /// The open dialog, for the mod API read.
+    pub(super) fn open_dialog(&self) -> Option<&Dialog> {
+        self.open.as_ref().map(|open| &open.dialog)
+    }
+
     /// `Minecraft.pause` over these screens: `DialogScreen.isPauseScreen` is
     /// the dialog's own `pause` (`CommonDialogData.pause`, true by default),
     /// `WaitingForResponseScreen` overrides it false, and the warning above
