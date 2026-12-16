@@ -352,57 +352,69 @@ impl Game<'_> {
         }
     }
     pub(in crate::game) fn target_type(&self, t: Target) -> String {
+        self.target_type_cow(t).into_owned()
+    }
+    /// [`Self::target_type`] without allocating for the families whose type
+    /// is a fixed id: a selector resolves every candidate's type, and only
+    /// the variable families (a mob's kind, a boat's wood, a mod's `Other`)
+    /// own a string. The text is exactly `target_type`'s.
+    pub(in crate::game) fn target_type_cow(
+        &self,
+        t: Target,
+    ) -> std::borrow::Cow<'static, str> {
+        use std::borrow::Cow;
         match t {
-            Target::Player | Target::Guest(_) => "minecraft:player".into(),
-            Target::Mob(id) => self.mob_by_id(id).map_or_else(String::new, |m| {
-                horizon_client::command::args::normalize(&m.kind.id)
-            }),
-            Target::Item(_) => "minecraft:item".into(),
-            Target::Orb(_) => "minecraft:experience_orb".into(),
+            Target::Player | Target::Guest(_) => Cow::Borrowed("minecraft:player"),
+            Target::Mob(id) => self.mob_by_id(id).map_or_else(
+                || Cow::Borrowed(""),
+                |m| Cow::Owned(horizon_client::command::args::normalize(&m.kind.id)),
+            ),
+            Target::Item(_) => Cow::Borrowed("minecraft:item"),
+            Target::Orb(_) => Cow::Borrowed("minecraft:experience_orb"),
             Target::Projectile(id) => self
                 .creatures
                 .projectiles
                 .iter()
                 .find(|p| p.id == id)
-                .map_or_else(String::new, |p| p.entity_type().into()),
-            Target::Stand(_) => "minecraft:armor_stand".into(),
-            Target::General(_) => String::new(),
+                .map_or_else(|| Cow::Borrowed(""), |p| Cow::Borrowed(p.entity_type())),
+            Target::Stand(_) => Cow::Borrowed("minecraft:armor_stand"),
+            Target::General(_) => Cow::Borrowed(""),
             Target::Frame(id) => {
                 if self.item_frames.iter().any(|f| f.id == id && f.glow) {
-                    "minecraft:glow_item_frame".into()
+                    Cow::Borrowed("minecraft:glow_item_frame")
                 } else {
-                    "minecraft:item_frame".into()
+                    Cow::Borrowed("minecraft:item_frame")
                 }
             }
-            Target::Painting(_) => "minecraft:painting".into(),
-            Target::Boat(id) => self
-                .boats
-                .iter()
-                .find(|b| b.id == id)
-                .map_or_else(|| "minecraft:oak_boat".into(), |b| b.entity_type()),
-            Target::Cart(id) => self
-                .carts
-                .iter()
-                .find(|c| c.id == id)
-                .map_or_else(|| "minecraft:minecart".into(), |c| c.kind.id().into()),
+            Target::Painting(_) => Cow::Borrowed("minecraft:painting"),
+            Target::Boat(id) => self.boats.iter().find(|b| b.id == id).map_or_else(
+                || Cow::Borrowed("minecraft:oak_boat"),
+                |b| Cow::Owned(b.entity_type()),
+            ),
+            Target::Cart(id) => self.carts.iter().find(|c| c.id == id).map_or_else(
+                || Cow::Borrowed("minecraft:minecart"),
+                |c| c.kind.id().into(),
+            ),
             Target::Other(id) => self
                 .others
                 .iter()
                 .find(|o| o.id == id)
-                .map_or_else(String::new, |o| o.kind.clone()),
-            Target::Crystal(_) => "minecraft:end_crystal".into(),
+                .map_or_else(|| Cow::Borrowed(""), |o| Cow::Owned(o.kind.clone())),
+            Target::Crystal(_) => Cow::Borrowed("minecraft:end_crystal"),
             // `EnderDragonPart` takes its parent's type.
-            Target::Dragon(_) | Target::DragonPart(_) => "minecraft:ender_dragon".into(),
-            Target::Tnt(_) => "minecraft:tnt".into(),
-            Target::Cushion(_) => "minecraft:cushion".into(),
-            Target::Falling(_) => "minecraft:falling_block".into(),
-            Target::Rocket(_) => "minecraft:firework_rocket".into(),
-            Target::Trident(_) => "minecraft:trident".into(),
-            Target::Fangs(_) => "minecraft:evoker_fangs".into(),
-            Target::Spawner(_) => "minecraft:ominous_item_spawner".into(),
-            Target::Cloud(_) => "minecraft:area_effect_cloud".into(),
-            Target::Hook(_) => "minecraft:fishing_bobber".into(),
-            Target::Knot(_) => "minecraft:leash_knot".into(),
+            Target::Dragon(_) | Target::DragonPart(_) => {
+                Cow::Borrowed("minecraft:ender_dragon")
+            }
+            Target::Tnt(_) => Cow::Borrowed("minecraft:tnt"),
+            Target::Cushion(_) => Cow::Borrowed("minecraft:cushion"),
+            Target::Falling(_) => Cow::Borrowed("minecraft:falling_block"),
+            Target::Rocket(_) => Cow::Borrowed("minecraft:firework_rocket"),
+            Target::Trident(_) => Cow::Borrowed("minecraft:trident"),
+            Target::Fangs(_) => Cow::Borrowed("minecraft:evoker_fangs"),
+            Target::Spawner(_) => Cow::Borrowed("minecraft:ominous_item_spawner"),
+            Target::Cloud(_) => Cow::Borrowed("minecraft:area_effect_cloud"),
+            Target::Hook(_) => Cow::Borrowed("minecraft:fishing_bobber"),
+            Target::Knot(_) => Cow::Borrowed("minecraft:leash_knot"),
         }
     }
 }

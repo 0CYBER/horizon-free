@@ -780,24 +780,45 @@ impl Game<'_> {
     ) -> Vec<(Target, f64)> {
         let level = self.experience.level;
         // A selector asks a candidate's type repeatedly; fill the mob id cache once for this
-        // selection so `target_type` does not scan every mob for every candidate.
-        if candidates.len() >= 4 && candidates.iter().any(|t| matches!(t, Target::Mob(_))) {
+        // selection so `target_type` does not scan every mob for every candidate, unless the
+        // cache already names every mob where it stands (the common case when one command
+        // block re-runs its selector every tick).
+        if candidates.len() >= 4
+            && candidates.iter().any(|t| matches!(t, Target::Mob(_)))
+            && !self.mob_index.covers(&self.mobs)
+        {
             self.mob_index.rebuild(&self.mobs);
         }
         let candidates = self.filter_alive_candidates(s, candidates);
-        // EntitySelector tests the type before any predicate. With no scores=
-        // or team= (whose holders may be made as they are read), the rest of
-        // the extra filter is a pure test of each candidate, so the ones of
-        // another type leave first: `@e[type=marker,tag=…]` no longer reads
-        // the tags of every falling block and item in the level.
-        let candidates = if !s.types.is_empty() && s.scores.is_empty() && s.teams.is_empty() {
-            candidates
-                .into_iter()
-                .filter(|&t| self.selector_types_match(s, &self.target_type(t)))
-                .collect()
-        } else {
-            candidates
-        };
+        // Resolve each candidate's type once, for this selection only: the
+        // type test below and the one in the loop used to build the string
+        // twice per candidate. With no `type=` the loop's test is vacuous
+        // and no candidate's type is read at all.
+        let mut types: Vec<std::borrow::Cow<'static, str>> = Vec::new();
+        let mut candidates = candidates;
+        if !s.types.is_empty() {
+            types = candidates
+                .iter()
+                .map(|&t| self.target_type_cow(t))
+                .collect();
+            // EntitySelector tests the type before any predicate. With no scores=
+            // or team= (whose holders may be made as they are read), the rest of
+            // the extra filter is a pure test of each candidate, so the ones of
+            // another type leave first: `@e[type=marker,tag=…]` no longer reads
+            // the tags of every falling block and item in the level.
+            if s.scores.is_empty() && s.teams.is_empty() {
+                let mut kept = Vec::with_capacity(candidates.len());
+                let mut kept_types = Vec::with_capacity(types.len());
+                for (t, ty) in candidates.into_iter().zip(types) {
+                    if self.selector_types_match(s, &ty) {
+                        kept.push(t);
+                        kept_types.push(ty);
+                    }
+                }
+                candidates = kept;
+                types = kept_types;
+            }
+        }
         // Scores, teams, tags, NBT, predicates and advancements are the only options that
         // need the extra filter. A type/distance selector skips its set: every candidate
         // already passes.
@@ -810,20 +831,25 @@ impl Game<'_> {
         let passing = needs_extra.then(|| self.selector_extra_filter(&candidates, s));
         candidates
             .into_iter()
-            .filter_map(|t| {
-                let p = self.target_position(t)?;
-                let ty = self.target_type(t);
-                if !self.selector_types_match(s, &ty) {
+            .enumerate()
+            .filter_map(|(i, t)| {
+                // `types` holds this candidate's type when the selector named any; with
+                // none named the test is vacuous and the "" here is never read. The type
+                // test is pure, so it runs before the position lookup it can spare a
+                // wrong-typed candidate.
+                let ty: &str = types.get(i).map_or("", |ty| ty.as_ref());
+                if !self.selector_types_match(s, ty) {
                     return None;
                 }
                 if !s.include_entities
                     && !t.is_player()
-                    && s.types.iter().all(|(w, n)| *n || w != &ty)
+                    && s.types.iter().all(|(w, n)| *n || w != ty)
                     && s.kind != 'e'
                     && s.kind != 'n'
                 {
                     return None;
                 }
+                let p = self.target_position(t)?;
                 for (name, neg) in &s.names {
                     let n = self.target_plain_name(t);
                     if (n == *name) == *neg {
@@ -861,8 +887,13 @@ impl Game<'_> {
                 {
                     return None;
                 }
-                // x_rotation is the pitch, y_rotation the yaw (getXRot, getYRot).
-                let [yaw, pitch] = self.target_rotation(t);
+                // x_rotation is the pitch, y_rotation the yaw (getXRot, getYRot). A
+                // selector with no rotation filter never reads a rotation.
+                let [yaw, pitch] = if s.x_rotation.is_some() || s.y_rotation.is_some() {
+                    self.target_rotation(t)
+                } else {
+                    [0.0; 2]
+                };
                 if let Some(range) = s.x_rotation
                     && !rotation_in(range, pitch)
                 {
@@ -904,7 +935,8 @@ impl Game<'_> {
         let original = self.level_candidates();
         // Counts preserve every occurrence, including nonwalk fallback targets.
         // The map is never iterated to choose order and is not an order store.
-        let mut remaining = std::collections::HashMap::<Target, usize>::new();
+        let mut remaining = horizon_client::fast_hash::FxHashMap::<Target, usize>::default();
+        remaining.reserve(original.len());
         for target in &original {
             *remaining.entry(*target).or_default() += 1;
         }

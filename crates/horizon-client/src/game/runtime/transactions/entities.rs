@@ -250,6 +250,11 @@ impl Game<'_> {
     pub(in crate::game) fn removal_pending(&self, target: &Target) -> bool {
         self.removal_pending_in(self.dim, target)
     }
+    /// Whether no transaction is open and no root commit is being told, so
+    /// [`Self::removal_pending_in`] answers false for every target.
+    pub(in crate::game) fn no_removal_pending(&self) -> bool {
+        self.transactions.is_empty() && self.transactions.committing.is_empty()
+    }
     /// [`Self::removal_pending`] of the entity in `dimension`, parked or not: the transactions
     /// stay with the game when a level is swapped out.
     pub(in crate::game) fn removal_pending_in(&self, dimension: Dim, target: &Target) -> bool {

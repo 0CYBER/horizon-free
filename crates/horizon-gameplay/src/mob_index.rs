@@ -26,6 +26,19 @@ impl MobIndex {
         self.position(mobs, |m| m.id, id)
     }
 
+    /// Whether the cache already names every mob where it stands, so a
+    /// caller about to rebuild it can keep it instead: same answers as
+    /// [`Self::rebuild`], found by reading the slots rather than rewriting
+    /// them. A list with a repeated id can never cover (its rebuild keeps
+    /// the first slot only), which is the safe side to miss on.
+    pub fn covers(&self, mobs: &[Mob]) -> bool {
+        self.slots.len() == mobs.len()
+            && mobs
+                .iter()
+                .enumerate()
+                .all(|(i, m)| self.slots.get(&m.id) == Some(&(i as u32)))
+    }
+
     /// Fills the cache from `mobs`, replacing the old slots.
     pub fn rebuild(&mut self, mobs: &[Mob]) {
         self.slots.clear();
