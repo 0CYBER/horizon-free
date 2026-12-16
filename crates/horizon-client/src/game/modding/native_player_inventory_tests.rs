@@ -512,3 +512,31 @@ fn a_stack_is_taken_from_one_player_and_given_to_another_and_a_far_player_is_els
         );
     });
 }
+
+/// A stack mods can't be handed (an item id the registry doesn't know, as a removed mod leaves
+/// in a save) is left out of both inventory reads, and the rest is still read; a take hands over
+/// only the rest, so that stack stays in its slot.
+#[test]
+#[ignore = "daily"]
+fn an_unknown_item_leaves_the_rest_of_the_inventory_readable() {
+    with_guests(|game| {
+        let b = game.players().server_players()[1];
+        let blade = stack(game, BLADE);
+        assert_eq!(b.set_inventory_slot(game, 8, Some(blade.clone())), Ok(()));
+        let host = game.lan.as_mut().unwrap();
+        let index = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
+        host.hub.guests.update(index, |g| {
+            g.inventory[9] = Some(horizon_client::items::ItemStack::new("missing:item", 1));
+        });
+        assert_eq!(b.inventory_slots(game), Some(vec![(8, blade.clone())]));
+        assert_eq!(b.inventory(game), Some(vec![blade.clone()]));
+        assert_eq!(b.take_inventory(game), Ok(vec![(8, blade)]));
+        let g = guest(game, 13);
+        assert!(g.inventory[8].is_none(), "the blade was taken");
+        assert_eq!(
+            g.inventory[9].as_ref().map(|s| s.item.as_ref()),
+            Some("missing:item"),
+            "the unknown stack stays"
+        );
+    });
+}

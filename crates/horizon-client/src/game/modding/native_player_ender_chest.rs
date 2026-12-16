@@ -93,12 +93,13 @@ impl Game<'_> {
         }
     }
 
-    /// `PlayerEnderChestContainer.getItem` for every slot that holds something.
+    /// `PlayerEnderChestContainer.getItem` for every slot that holds a stack mods can be handed
+    /// (`native_player_inventory::convertible_stacks`).
     pub(super) fn player_ender_chest(&self, player: PlayerRef) -> Option<Vec<(u32, ItemStack)>> {
         if self.remote.is_some() {
             return None;
         }
-        Some(match self.player_handle_read(player)? {
+        let slots = match self.player_handle_read(player)? {
             // An open ender chest menu holds the live copy until it closes. A
             // replaced block entity is not that copy: its items belong to the
             // replacement, so the player's own inventory stands.
@@ -118,7 +119,8 @@ impl Game<'_> {
                 _ => numbered(&self.ender_items),
             },
             PlayerRead::Guest(g) => numbered(&g.ender_items),
-        })
+        };
+        Some(super::native_player_inventory::convertible_stacks(slots, |(_, stack)| stack))
     }
 
     /// `PlayerEnderChestContainer.setItem`, in the player's turn.

@@ -1,6 +1,6 @@
 //! A server player's inventory by vanilla's slot numbers (`Inventory.getItem`/`setItem`), for
 //! mods that copy or edit it whole: player data sync, `/invsee`.
-use super::{Game, commands::items::Slot, native_server::PlayerRead};
+use super::{Game, api_values::TryIntoApi, commands::items::Slot, native_server::PlayerRead};
 use horizon_client::items::ItemStack;
 use horizon_items::equipment::{BODY, Equipment, SADDLE};
 use mod_api::{PlayerDataRefusal, PlayerRef};
@@ -44,8 +44,39 @@ fn numbered(
         .collect()
 }
 
+/// The entries of `entries` whose stack converts for mods. The host converts a returned list
+/// whole, so one stack that doesn't (an item id the registry no longer knows, as a removed mod
+/// leaves in a save) would turn the whole answer into `None`: such a stack is left out instead,
+/// and the rest is still read. Each item id left out is logged once a run, as a mod may read
+/// inventories every tick.
+pub(in crate::game) fn convertible_stacks<T>(
+    entries: impl IntoIterator<Item = T>,
+    stack: impl Fn(&T) -> &ItemStack,
+) -> Vec<T> {
+    entries
+        .into_iter()
+        .filter(|entry| {
+            let stack = stack(entry);
+            match stack.try_into_api() {
+                Ok(_) => true,
+                Err(error) => {
+                    static LOGGED: std::sync::Mutex<Vec<std::sync::Arc<str>>> =
+                        std::sync::Mutex::new(Vec::new());
+                    let mut logged = LOGGED.lock().unwrap_or_else(|e| e.into_inner());
+                    if !logged.contains(&stack.item) {
+                        log::warn!("{} left out of mods' inventory reads: {error:?}", stack.item);
+                        logged.push(stack.item.clone());
+                    }
+                    false
+                }
+            }
+        })
+        .collect()
+}
+
 impl Game<'_> {
-    /// `Inventory.getItem` for every slot that holds something.
+    /// `Inventory.getItem` for every slot that holds a stack mods can be handed
+    /// ([`convertible_stacks`]).
     pub(super) fn player_inventory_slots(
         &self,
         player: PlayerRef,
@@ -53,12 +84,13 @@ impl Game<'_> {
         if self.remote.is_some() {
             return None;
         }
-        Some(match self.player_handle_read(player)? {
+        let slots = match self.player_handle_read(player)? {
             PlayerRead::Acting { .. } => {
                 numbered(&self.inventory, &self.armor, &self.offhand, &self.equipment)
             }
             PlayerRead::Guest(g) => numbered(&g.inventory, &g.armor, &g.offhand, &g.equipment),
-        })
+        };
+        Some(convertible_stacks(slots, |(_, stack)| stack))
     }
 
     /// Why a write to this player's inventory, ender chest, hands or saved data is refused

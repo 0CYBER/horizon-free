@@ -317,3 +317,21 @@ fn an_ender_chest_open_is_heard_and_a_chest_open_is_not() {
         assert_eq!(*seen.lock().unwrap(), vec![(guest_uuid, ender)]);
     });
 }
+
+/// A stack mods can't be handed (an item id the registry doesn't know) is left out of the ender
+/// chest read, and the rest is still read.
+#[test]
+#[ignore = "daily"]
+fn an_unknown_item_leaves_the_rest_of_the_ender_chest_readable() {
+    with_guests(|game| {
+        let b = game.players().server_players()[1];
+        let pearls = api_item(game, r#"{id:"minecraft:ender_pearl",count:16}"#).unwrap();
+        assert_eq!(b.set_ender_chest_slot(game, 1, Some(pearls.clone())), Ok(()));
+        let host = game.lan.as_mut().unwrap();
+        let index = host.hub.guests.iter().position(|g| g.conn == 13).unwrap();
+        host.hub.guests.update(index, |g| {
+            g.ender_items[0] = Some(horizon_client::items::ItemStack::new("missing:item", 1));
+        });
+        assert_eq!(b.ender_chest(game), Some(vec![(1, pearls)]));
+    });
+}
