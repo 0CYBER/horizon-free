@@ -2981,6 +2981,7 @@ name = "horizon-mod-host"
 version = "0.1.0"
 dependencies = [
  "horizon-antidupe",
+ "horizon-chat-filter",
  "horizon-chunk-native",
  "horizon-client",
  "horizon-engine-slots",

@@ -49,6 +49,9 @@ pub fn main_with(
     };
     mod_render::render::install();
     horizon_antidupe::install();
+    // The chat filter's word list, before the engine seals its lists: every executable that
+    // starts the game goes through here, the game binary and the SDK ones alike.
+    horizon_chat_filter::install();
     crate::mods_button::register();
     horizon_client::entry::start(
         native,

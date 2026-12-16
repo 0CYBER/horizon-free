@@ -161,7 +161,6 @@
   ],
   "allowed": [
     "horizon-client -> horizon-anticheat",
-    "horizon-client -> horizon-chat-filter",
     "horizon-client -> horizon-dualsense",
     "horizon-client -> horizon-friends",
     "horizon-client -> horizon-optifine",
