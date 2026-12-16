@@ -194,6 +194,26 @@ impl Game<'_> {
         Ok(Some(merchant.session.offers.as_slice()))
     }
 
+    /// The selected offer index of the local player's open merchant menu:
+    /// the session's selection hint (`MerchantContainer.setSelectionHint`),
+    /// an index into `menu_merchant_offers`. `Ok(None)` for a stale or
+    /// foreign handle or another menu; `Unavailable` when the merchant
+    /// screen's copy is missing. A menu without offers still reads its hint.
+    pub(super) fn menu_merchant_selected_trade(
+        &self,
+        menu: MenuRef,
+    ) -> Result<Option<usize>, LevelReadError> {
+        if self.native_client_menu_name(menu) != Some("minecraft:merchant") {
+            return Ok(None);
+        }
+        let merchant = self
+            .station
+            .as_ref()
+            .and_then(|station| station.merchant.as_ref())
+            .ok_or(LevelReadError::Unavailable)?;
+        Ok(Some(merchant.session.selection_hint))
+    }
+
     /// `AbstractVillager.getOffers`, as they are now (a copy). Offers not
     /// rolled yet read as empty: they are rolled when a player first trades,
     /// or by `add_offer`; reading never draws a random.
@@ -787,6 +807,11 @@ pub(super) mod tests {
                 Ok(None),
                 "not a merchant's"
             );
+            assert_eq!(
+                inventory.merchant_selected_trade(game),
+                Ok(None),
+                "not a merchant's"
+            );
 
             game.handle_packet(C::OpenScreen(play::OpenScreen {
                 container: 3,
@@ -796,6 +821,11 @@ pub(super) mod tests {
             .unwrap();
             let menu = game.player_container_menu(player).unwrap();
             assert_eq!(menu.merchant_offers(game), Ok(Some(Vec::new())));
+            assert_eq!(
+                menu.merchant_selected_trade(game),
+                Ok(Some(0)),
+                "no offers yet, the fresh hint"
+            );
             assert_eq!(inventory.merchant_offers(game), Ok(None), "replaced");
             game.handle_packet(C::MerchantOffers(play::MerchantOffers {
                 container: 3,
@@ -855,10 +885,14 @@ pub(super) mod tests {
                     ),
                 ]
             );
+            assert_eq!(menu.merchant_selected_trade(game), Ok(Some(0)));
+            assert!(game.merchant_click((0.0, 48.0)), "pick the second offer");
+            assert_eq!(menu.merchant_selected_trade(game), Ok(Some(1)));
 
             game.handle_packet(C::ContainerClose(play::ContainerClose { container: 3 }))
                 .unwrap();
             assert_eq!(menu.merchant_offers(game), Ok(None), "closed");
+            assert_eq!(menu.merchant_selected_trade(game), Ok(None), "closed");
         });
     }
 }

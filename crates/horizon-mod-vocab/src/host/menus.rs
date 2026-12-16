@@ -223,6 +223,21 @@ pub trait MenusClientBackend {
         &self,
         menu: MenuRef,
     ) -> Result<Option<Vec<MerchantOffer>>, LevelReadError>;
+    /// Side: client.
+    /// The selected offer index of the local player's open merchant menu
+    /// (`MerchantContainer`'s selection hint, set when the player picks a
+    /// trade on the merchant screen): an index into the offers
+    /// [`MenuRef::merchant_offers`] returns, in the same display order.
+    /// Reading does not select or take a trade or send a packet.
+    ///
+    /// `Ok(None)` means the menu is stale, foreign, closed, or not a merchant
+    /// menu. A fresh menu starts at 0; later reads return the raw hint even
+    /// when refreshed offers are empty or shrunk, so check the index against
+    /// the offers before using it. Returns
+    /// [`LevelReadError::Unavailable`] when the phase or backend cannot
+    /// supply the read.
+    #[access(WorldOnly)]
+    fn menu_merchant_selected_trade(&self, menu: MenuRef) -> Result<Option<usize>, LevelReadError>;
 }
 /// The handles' client writes of the `menus` area, implemented by the game and reached through [`ClientBackendMut`].
 // hidden: a handle's backend, reached through `Backend`; mods call the handle, never this trait

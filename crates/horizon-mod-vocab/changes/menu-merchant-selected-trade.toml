@@ -1,0 +1,2 @@
+ids = ["handle:MenuRef::merchant_selected_trade"]
+why = "Client mods can read the selected offer index of the open merchant menu via MenuRef::merchant_selected_trade, beside the existing merchant_offers read."
