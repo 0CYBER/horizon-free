@@ -2578,6 +2578,28 @@ impl HudBatch {
         self.inline_profiles.clear();
         self.stock_hotbar_origin = None;
     }
+    /// Appends `other`'s geometry after this batch's: its vertex ranges are rebased, and its
+    /// scene passes take identities after this batch's own, so two scenes that happen to be
+    /// pass 0 in both batches stay apart.
+    pub fn append(&mut self, other: &mut HudBatch) {
+        let base = self.vertices.len() as u32;
+        let pass = self.next_scene_pass;
+        let mut passes = other.next_scene_pass;
+        for (range, blend) in &mut other.blends {
+            range.start += base;
+            range.end += base;
+            if let Blend::DepthScene { pass: at, .. } = blend {
+                passes = passes.max(*at + 1);
+                *at += pass;
+            }
+        }
+        self.next_scene_pass = pass + passes;
+        self.blends.append(&mut other.blends);
+        self.vertices.append(&mut other.vertices);
+        self.patches.append(&mut other.patches);
+        self.pictures.append(&mut other.pictures);
+        self.inline_profiles.append(&mut other.inline_profiles);
+    }
     /// Draw the vertices added since `start` with the inverting blend.
     pub fn invert_since(&mut self, start: usize) {
         self.blend_since(start, Blend::Invert);
@@ -4760,6 +4782,33 @@ mod tests {
     }
     use super::*;
 
+    #[test]
+    fn an_appended_batch_keeps_its_scenes_apart() {
+        let clip = [0, 0, 64, 64];
+        let scene = |pass| Blend::DepthScene {
+            clip,
+            pass,
+            overlay: None,
+        };
+        let mut hud = HudBatch::scratch([64, 64]);
+        hud.next_scene_pass = 2;
+        hud.blends.push((0..1, scene(0)));
+        hud.blends.push((1..2, scene(1)));
+        let mut draw = HudBatch::scratch([64, 64]);
+        draw.blends.push((0..1, scene(0)));
+        hud.append(&mut draw);
+        let passes: Vec<u32> = hud
+            .blends
+            .iter()
+            .filter_map(|(_, blend)| match blend {
+                Blend::DepthScene { pass, .. } => Some(*pass),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(passes, [0, 1, 2]);
+        // The counter moves on, so a scene drawn after the merge is distinct too.
+        assert_eq!(hud.next_scene_pass, 3);
+    }
     #[test]
     fn scratch_batch_ignores_view_settings() {
         let batch = HudBatch::scratch([960, 720]);

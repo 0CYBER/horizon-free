@@ -1,0 +1,2 @@
+horizon-client game::native_hooks::reload_overlay::tests::a_mod_hides_the_reload_overlay_and_keeps_the_frame lib daily resources
+horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_global_press_fires_while_the_reload_overlay_is_hidden lib daily game-boot

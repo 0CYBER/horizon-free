@@ -60,3 +60,19 @@ impl LoadingOverlayStyle {
         }
     }
 }
+
+/// The step of an in-flight resource-pack reload a `reload_overlay` hook is asked about,
+/// in the order the staging worker runs them. Mirrors the stock overlay's status lines
+/// ("Preparing resources", "Loading assets", "Loading pack tables", "Applying resources").
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum ReloadOverlayStage {
+    /// The reload is being prepared (`Preparing resources`).
+    Preparing,
+    /// Pack assets are loading (`Loading assets`).
+    LoadingAssets,
+    /// Pack tables are loading (`Loading pack tables`).
+    LoadingTables,
+    /// The staged resources are being applied (`Applying resources`).
+    Applying,
+}

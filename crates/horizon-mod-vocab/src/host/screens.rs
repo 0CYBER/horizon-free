@@ -229,7 +229,9 @@ pub trait ScreensClientHost {
     /// resource pack reload's start (the player's own selection or a server's
     /// packs) until the overlay is gone (`Minecraft.getOverlay() != null` for a
     /// `LoadingOverlay`). While the overlay covers the window, the world is not
-    /// rendered behind it. Other overlays (the preview overlay and the startup
+    /// rendered behind it; a mod that cancels the overlay in `reload_overlay`
+    /// hides it, so this then reads `false` while the reload is still in
+    /// flight. Other overlays (the preview overlay and the startup
     /// overlay) are not a resource reload, so this returns `false` while they
     /// show.
     #[access(ClientSetup)]

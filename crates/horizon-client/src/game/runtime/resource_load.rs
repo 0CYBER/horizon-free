@@ -45,6 +45,15 @@ impl Progress {
     pub(super) fn line(&self) -> &'static str {
         self.lines[(self.value.load(Ordering::Relaxed) as usize).min(self.lines.len() - 1)]
     }
+    /// The checkpoint once: its stage, line and fraction all describe one value.
+    pub(super) fn checkpoint(&self) -> (u32, &'static str, f32) {
+        let value = self.value.load(Ordering::Relaxed);
+        (
+            value,
+            self.lines[(value as usize).min(self.lines.len() - 1)],
+            value as f32 / (self.lines.len() - 1) as f32,
+        )
+    }
 }
 
 /// Harness and dedicated runs keep the fully-synchronous startup so their

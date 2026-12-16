@@ -1,0 +1,3 @@
+ids = ["hook:reload_overlay", "type:ReloadOverlayStage"]
+why = "Lets a client mod hide the resource reload overlay and keep playing while packs load in the background, drawing its own progress or tint on the normal frame."
+migrate = "Additive. Without a listener the stock overlay covers the frame and takes no input, as before; `reload_overlay_visible` reads `false` for a reload a cancelling listener hid."

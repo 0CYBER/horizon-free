@@ -778,6 +778,37 @@ mod global_mouse_tests {
         });
     }
 
+    /// A mod that hid the overlay in `reload_overlay` (`reload_overlay_hidden`,
+    /// set on the last frame it was consulted) keeps input live while the
+    /// reload is still in flight: a mouse-bound global key fires as if the
+    /// overlay were gone, drag/button tracking included.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mouse_bound_global_press_fires_while_the_reload_overlay_is_hidden() {
+        with_scratch_game(|game, _dir| {
+            game.settings.keys.set("key.fullscreen", "key.mouse.7");
+            game.test_pack_reload();
+            game.reload_overlay_hidden = true;
+            let was = game.settings.fullscreen;
+            game.handle_window_event_inner(
+                &Loop,
+                mouse(ElementState::Pressed, MouseButton::Other(6)),
+            );
+            assert_ne!(
+                game.settings.fullscreen, was,
+                "the press fires while a mod hid the overlay"
+            );
+            assert_eq!(
+                game.drag_button,
+                Some(MouseButton::Other(6)),
+                "the press is still tracked as the drag button"
+            );
+
+            game.reload_overlay_hidden = false;
+            assert!(game.reload_overlay_shown());
+        });
+    }
+
     /// `MouseHandler.onButton`'s `KeyMapping.set(mouseKey, pressed)` runs
     /// above the loading and pending-save gates, as the keyboard's debug
     /// keys do: a mouse-bound debug modifier pressed while a world entry

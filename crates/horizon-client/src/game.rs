@@ -1055,6 +1055,14 @@ struct Game<'a> {
     /// A pack reload staged on a worker (`LoadingOverlay`): the frame draws
     /// its progress until `drive_pack_reload` applies it.
     pack_reload: Option<packs::PackReload>,
+    /// A mod hid the reload overlay in `reload_overlay` on the last frame it
+    /// was consulted: the world or screen draws as usual and input stays
+    /// live until the reload applies. Cleared when a reload starts or applies.
+    reload_overlay_hidden: bool,
+    /// The hiding mod's draw for the frame being built, merged onto its HUD
+    /// in `prepare_frame_hud`; taken there, so a frame that never reaches it
+    /// drops it with the next frame's clear.
+    reload_overlay_draw: Option<HudBatch>,
     loading_overlay_preview: Cell<Option<LoadingOverlayPreview>>,
     loading_overlay_preview_input: LoadingOverlayPreviewInput,
     /// A server's resource packs (game/world/server_packs.rs).
@@ -8227,6 +8235,7 @@ impl Game<'_> {
         consume: impl FnOnce(&mut Renderer, &Frame<'_>) -> Result<bool>,
     ) -> Result<bool> {
         self.shader_overlay_frame = false;
+        self.reload_overlay_draw = None;
         // Every read of `hud_layer_bounds` in this frame sees the last HUD pass's boxes.
         self.hud_layers_drawn.frame_start();
         self.begin_frame_draws();
@@ -8358,26 +8367,51 @@ impl Game<'_> {
             return Ok(false);
         }
         // A pack reload covers the frame with its progress
-        // (`LoadingOverlay`) until `drive_pack_reload` applies it.
-        if let Some(reload) = &self.pack_reload {
-            if let Some(renderer) = &mut self.renderer {
-                let mut hud = HudBatch::new(
-                    [renderer.config.width, renderer.config.height],
-                    self.settings.gui_scale_inputs(),
-                );
+        // (`LoadingOverlay`) until `drive_pack_reload` applies it, unless a
+        // mod hides it in `reload_overlay`: then the frame below draws the
+        // world or screen as usual, input stays live (the input gate reads
+        // `reload_overlay_hidden`), and the mod's draw rides on its HUD.
+        let reload_frame = self.pack_reload.as_ref().map(packs::PackReload::checkpoint);
+        if let Some((line, progress, stage)) = reload_frame {
+            let Some(size) = self
+                .renderer
+                .as_ref()
+                .map(|r| [r.config.width, r.config.height])
+            else {
+                return Ok(false);
+            };
+            let mut canceled = false;
+            let mut draw = None;
+            if mod_api::__private::listened(mod_api::HookId::ReloadOverlay) {
+                let mut batch = HudBatch::new(size, self.settings.gui_scale_inputs());
+                self.native_reload_overlay(progress, stage, line, &mut batch, &mut canceled);
+                draw = canceled.then_some(batch);
+            }
+            let was_hidden = self.reload_overlay_hidden;
+            self.reload_overlay_hidden = canceled;
+            self.reload_overlay_draw = draw;
+            if was_hidden && !canceled {
+                // The stock overlay takes input again: let go of what was pressed
+                // while it was hidden (`KeyMapping.releaseAll`).
+                self.keys.clear();
+                self.physical_keys.clear();
+                self.left = false;
+                self.right = false;
+            }
+            if !canceled {
+                let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
                 Self::draw_native_loading_overlay(
                     &mut hud,
                     &self.gui.atlas,
-                    reload.progress.line(),
-                    reload.progress.fraction(),
+                    line,
+                    progress,
                     self.settings.file.bool("darkMojangStudiosBackground"),
                     mod_api::LoadingOverlayPhase::Reload,
                 );
                 pr.lap("pr_loading");
                 drop(prepare);
-                return consume(renderer, &loading_frame(&hud));
+                return consume(self.renderer.as_mut().unwrap(), &loading_frame(&hud));
             }
-            return Ok(false);
         }
         let Some(size) = self
             .renderer
@@ -9327,6 +9361,11 @@ impl Game<'_> {
         horizon_client::spans::time("hud", || self.hud_into(size, &mut hud));
         self.flush_ime(&mut hud);
         self.native_gui_render_post(&mut hud, self.ui.hide_gui, self.focused);
+        // A mod hiding the reload overlay drew over this frame in
+        // `reload_overlay`; its vertices ride on top of the HUD and screen.
+        if let Some(mut draw) = self.reload_overlay_draw.take() {
+            hud.append(&mut draw);
+        }
         self.resolve_inline_profiles(&hud.inline_profiles);
         hud
     }
@@ -9578,7 +9617,7 @@ impl Game<'_> {
             let pressed = *state == ElementState::Pressed;
             if pressed {
                 self.track_drag_button(*button, true);
-                if self.pack_reload.is_none() && self.global_mouse_press(*button) {
+                if !self.reload_overlay_shown() && self.global_mouse_press(*button) {
                     return;
                 }
             } else {
@@ -9656,7 +9695,8 @@ impl Game<'_> {
         }
         // The pack reload's progress overlay takes no input
         // (`LoadingOverlay`): `spawn_pack_reload` released what was held.
-        if self.pack_reload.is_some()
+        // A mod that hid it in `reload_overlay` keeps input live instead.
+        if self.reload_overlay_shown()
             && !matches!(
                 &event,
                 WindowEvent::CloseRequested
@@ -11234,6 +11274,8 @@ impl<'a> Game<'a> {
             frame_attempted: render_settings::FrameAttempt::default(),
             pack_folder: None,
             pack_reload: None,
+            reload_overlay_hidden: false,
+            reload_overlay_draw: None,
             loading_overlay_preview: Cell::new(None),
             loading_overlay_preview_input: LoadingOverlayPreviewInput::default(),
             server_packs: Default::default(),
