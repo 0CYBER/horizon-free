@@ -97,6 +97,11 @@ pub struct ChunkTicks {
     pending: Option<Vec<SavedTick>>,
     deferred: Vec<ScheduledTick>,
     positions: FxHashSet<(TickTypeId, BlockPos)>,
+    /// Head of this chunk's deferred-removal list in the owning level's
+    /// arena, as a 1-based index (`0` = none). Set only by `poll_collected`
+    /// during a `begin_tick` collection and reset to `0` before it returns,
+    /// so it is `0` whenever the chunk is observed or mutated elsewhere.
+    polled_head: u32,
 }
 impl ChunkTicks {
     pub fn from_saved(ticks: Vec<SavedTick>) -> Self {
@@ -114,6 +119,34 @@ impl ChunkTicks {
         self.positions.remove(&tick.key());
         self.trim();
         Some(tick)
+    }
+    /// Poll during `LevelTicks::begin_tick` collection, deferring the
+    /// `positions` removal: nothing observes the set between the first poll
+    /// and the end of collection, so a chunk drained to empty settles by
+    /// `trim` alone and its polled keys never hash. The collecting level
+    /// records each polled key in its arena (see `polled_head`) and settles
+    /// a partially drained chunk with the same removals before
+    /// `begin_tick` returns.
+    fn poll_collected(&mut self) -> Option<ScheduledTick> {
+        let tick = self.queue.pop(ScheduledTick::drain_cmp)?;
+        self.trim();
+        Some(tick)
+    }
+    /// Reclaim excess `positions` capacity after settlement removed the
+    /// polled keys. `trim` cannot do this during collection, when the
+    /// polled keys are still in the set, and by settlement the queue may
+    /// already have shrunk below `trim`'s threshold, so a partially
+    /// drained chunk would otherwise keep its peak allocation until a
+    /// later mutation.
+    fn trim_positions(&mut self) {
+        let len = self.positions.len();
+        if len == 0 {
+            if self.positions.capacity() > 0 {
+                self.positions = FxHashSet::default();
+            }
+        } else if self.positions.capacity() >= 64 && len * 4 < self.positions.capacity() {
+            self.positions.shrink_to(len * 2);
+        }
     }
     /// The queue and its position set give back what they no longer use: generation schedules thousands of
     /// ticks in a new chunk, and once they ran both kept their peak capacity for as long as the chunk stayed
@@ -274,6 +307,28 @@ mod tests {
         assert!(plain.values.is_empty());
         assert_eq!(chunk.queue.values.capacity(), 0);
         assert_eq!(chunk.positions.capacity(), 0);
+    }
+    #[test]
+    fn settlement_reclaims_position_capacity_of_a_partially_drained_chunk() {
+        let mut level = level();
+        for order in 0..3999_u32 {
+            assert_eq!(
+                level.schedule(tick(order, 0, 0, 0, i64::from(order))),
+                ScheduleResult::Added
+            );
+        }
+        assert_eq!(
+            level.schedule(tick(3999, 0, 1000, 0, 3999)),
+            ScheduleResult::Added
+        );
+        let key = ChunkPos::new(0, 0).pack();
+        assert!(level.chunks[&key].positions.capacity() >= 64);
+        level.tick(0, 10_000, |_| true, |_, _| {}).unwrap();
+        assert_eq!(level.count(), 1);
+        assert!(level.has_scheduled(BlockPos::new(0, 64, 0), TickTypeId(3999)));
+        let chunk = &level.chunks[&key];
+        assert_eq!(chunk.positions.len(), 1);
+        assert!(chunk.positions.capacity() < 64);
     }
     #[test]
     fn due_chunks_compete_by_priority_not_trigger_time() {
@@ -928,6 +983,11 @@ struct DueChunk {
     key: i64,
     deadline: i64,
     order: (TickPriority, i64),
+    /// This chunk was already recorded in `dirty_chunks` by an earlier pop
+    /// in the same collection; nothing drains that set mid-collection, so
+    /// later pops of it need not hash into it again. Not part of the heap
+    /// comparison, which reads `order` alone.
+    dirty: bool,
 }
 impl DueChunk {
     fn new(key: i64, head: ScheduledTick) -> Self {
@@ -935,8 +995,19 @@ impl DueChunk {
             key,
             deadline: head.trigger_tick,
             order: head.intra_key(),
+            dirty: false,
         }
     }
+}
+
+/// One key polled during a collection, linked from its chunk's head through
+/// the level's arena so settlement removes a partially drained chunk's keys
+/// without per-chunk storage or allocation.
+#[derive(Clone, Copy)]
+struct PolledKey {
+    key: (TickTypeId, BlockPos),
+    /// 1-based index of the previous entry for the same chunk, or `0`.
+    next: u32,
 }
 
 #[derive(Default)]
@@ -946,6 +1017,11 @@ pub struct LevelTicks {
     dirty_chunks: FxHashSet<i64>,
     // Cached heads are live only during the exclusive borrow in begin_tick.
     containers_to_tick: Heap<DueChunk>,
+    /// Chunks with `poll_collected` keys awaiting settlement at the end of
+    /// the current collection; each key appears once per collection. Their
+    /// polled keys are linked through `polled_arena` by `ChunkTicks` heads.
+    polled_chunks: Vec<i64>,
+    polled_arena: Vec<PolledKey>,
     to_run: VecDeque<ScheduledTick>,
     already_run: Vec<ScheduledTick>,
     to_run_set: FxHashSet<(TickTypeId, BlockPos)>,
@@ -1053,6 +1129,14 @@ impl LevelTicks {
     pub fn all_queued(&self) -> impl Iterator<Item = &ScheduledTick> {
         self.chunks.values().flat_map(|c| c.queued())
     }
+    fn record_polled(arena: &mut Vec<PolledKey>, chunk: &mut ChunkTicks, tick: ScheduledTick) {
+        let head = arena.len() as u32 + 1;
+        arena.push(PolledKey {
+            key: tick.key(),
+            next: chunk.polled_head,
+        });
+        chunk.polled_head = head;
+    }
     /// Collect due ticks for dispatch by [`Self::next_tick`]. Scheduling
     /// during dispatch affects a later collection, not this batch.
     pub fn begin_tick(
@@ -1090,12 +1174,21 @@ impl LevelTicks {
         });
         let maximum = maximum.max(0) as usize;
         while self.to_run.len() < maximum {
-            let Some(DueChunk { key, .. }) = containers.pop(compare) else {
+            let Some(DueChunk { key, dirty, .. }) = containers.pop(compare) else {
                 break;
             };
             let chunk = self.chunks.get_mut(&key).unwrap();
-            self.to_run.push_back(chunk.poll().unwrap());
-            self.dirty_chunks.insert(key);
+            if chunk.polled_head == 0 {
+                self.polled_chunks.push(key);
+            }
+            let tick = chunk.poll_collected().unwrap();
+            Self::record_polled(&mut self.polled_arena, chunk, tick);
+            self.to_run.push_back(tick);
+            let mut dirty = dirty;
+            if !dirty {
+                self.dirty_chunks.insert(key);
+                dirty = true;
+            }
             let competing = containers.peek().map(|head| head.order);
             while self.to_run.len() < maximum {
                 let Some(head) = chunk.peek() else {
@@ -1106,11 +1199,15 @@ impl LevelTicks {
                 {
                     break;
                 }
-                self.to_run.push_back(chunk.poll().unwrap());
+                let tick = chunk.poll_collected().unwrap();
+                Self::record_polled(&mut self.polled_arena, chunk, tick);
+                self.to_run.push_back(tick);
             }
             if let Some(head) = chunk.peek() {
                 if head.trigger_tick <= game_time && self.to_run.len() < maximum {
-                    containers.push(DueChunk::new(key, head), compare);
+                    let mut due = DueChunk::new(key, head);
+                    due.dirty = dirty;
+                    containers.push(due, compare);
                 } else {
                     self.deadlines.put(key, head.trigger_tick);
                 }
@@ -1121,6 +1218,33 @@ impl LevelTicks {
         }
         containers.values.clear();
         self.containers_to_tick = containers;
+        // Collection is done and nothing has observed the deferred removals;
+        // settle each polled chunk now, before dispatch can schedule again.
+        let mut polled = std::mem::take(&mut self.polled_chunks);
+        for &key in &polled {
+            let Some(chunk) = self.chunks.get_mut(&key) else {
+                continue;
+            };
+            if chunk.queue.values.is_empty()
+                && chunk.pending.as_ref().is_none_or(|p| p.is_empty())
+                && chunk.deferred.is_empty()
+            {
+                // `trim` already gave the whole set back when the queue emptied.
+                chunk.polled_head = 0;
+                continue;
+            }
+            let mut index = chunk.polled_head;
+            while index != 0 {
+                let entry = self.polled_arena[(index - 1) as usize];
+                chunk.positions.remove(&entry.key);
+                index = entry.next;
+            }
+            chunk.polled_head = 0;
+            chunk.trim_positions();
+        }
+        polled.clear();
+        self.polled_chunks = polled;
+        self.polled_arena.clear();
         Ok(())
     }
     /// Pop immediately before invoking block/fluid behavior. The current tick is
