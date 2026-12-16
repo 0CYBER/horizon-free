@@ -452,7 +452,7 @@ impl Game<'_> {
             return;
         };
         title.gated = gated;
-        let Some(mode) = title.take_requested() else {
+        let Some((mode, pending)) = title.take_requested() else {
             return;
         };
         let (current, id) = (title.mode.id(), mode.id());
@@ -465,16 +465,17 @@ impl Game<'_> {
             let to = screen_view_with_id(&none, id);
             self.decide_screen(&from, &to, true)
         };
-        let accepted = matches!(decision, ScreenDecision::Open);
         if let ScreenDecision::Keep = decision {
+            // Vetoed: the requested screen drops, and so does its pending
+            // side effect — a Realms-create request it carried is restored
+            // to the form still on screen, nothing is started or removed.
+            if let Some(title) = self.title.as_mut() {
+                title.reject_requested(pending);
+            }
             return;
         }
         if let Some(title) = self.title.as_mut() {
-            if accepted {
-                title.apply_accepted_mode(mode);
-            } else {
-                title.mode = mode;
-            }
+            title.apply_requested(mode, pending);
             title.clear_removed_children();
         }
         self.build_screen();

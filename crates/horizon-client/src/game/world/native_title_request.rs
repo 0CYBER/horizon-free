@@ -125,9 +125,6 @@ impl Game<'_> {
         }
         let request = match request {
             PendingTitleRequest::OptionsPage(page) => {
-                if let Some(title) = self.title.as_mut() {
-                    title.discard_title_fade();
-                }
                 self.open_options_at(true, page);
                 return Ok(());
             }
@@ -150,14 +147,8 @@ impl Game<'_> {
                 None
             }
             TitleRequest::Connect(address) => title.direct_join(&address),
-            TitleRequest::Options => {
-                title.discard_title_fade();
-                Some(horizon_client::title::Action::Options)
-            }
-            TitleRequest::Mods => {
-                title.discard_title_fade();
-                Some(horizon_client::title::Action::Mods)
-            }
+            TitleRequest::Options => Some(horizon_client::title::Action::Options),
+            TitleRequest::Mods => Some(horizon_client::title::Action::Mods),
             TitleRequest::Quit => Some(horizon_client::title::Action::Quit),
             TitleRequest::MainPage => {
                 title.set_mode(horizon_client::title::Mode::Main);

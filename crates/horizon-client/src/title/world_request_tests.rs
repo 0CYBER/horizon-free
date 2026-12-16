@@ -193,7 +193,7 @@ fn an_alert_after_yes_returns_to_main_not_to_the_question_when_the_title_is_gate
     // The game gates the title: Yes's screens are asked for, then applied by the game.
     f.title.gated = true;
     assert_eq!(f.click("Yes"), Action::None);
-    let asked = f
+    let (asked, _) = f
         .title
         .take_requested()
         .expect("the symlink alert is asked for");

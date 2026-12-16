@@ -1106,12 +1106,12 @@ impl Game<'_> {
             // restore. Start the next world in first person with visible hands.
             self.camera_type = horizon_client::camera::CameraType::FirstPerson;
             if let Some(title) = self.title.as_mut() {
-                title.mode = horizon_client::title::Mode::Main;
+                title.apply_mode(horizon_client::title::Mode::Main);
             }
         } else if self.integrated.is_none() && self.lan.is_none() {
             let _ = self.close_world();
             if let Some(title) = self.title.as_mut() {
-                title.mode = horizon_client::title::Mode::Main;
+                title.apply_mode(horizon_client::title::Mode::Main);
             }
         }
         closed

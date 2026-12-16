@@ -286,7 +286,7 @@ fn a_gated_title_asks_for_the_multiplayer_lists_steps() {
         f.title.mode,
         Mode::Multiplayer(Screen::List { .. })
     ));
-    let next = f
+    let (next, _) = f
         .title
         .take_requested()
         .expect("Direct Connection is asked for");
@@ -302,7 +302,7 @@ fn a_gated_title_asks_for_the_multiplayer_lists_steps() {
     ));
     assert!(matches!(
         f.title.take_requested(),
-        Some(Mode::Multiplayer(Screen::List { .. }))
+        Some((Mode::Multiplayer(Screen::List { .. }), _))
     ));
 }
 
@@ -326,7 +326,10 @@ fn a_gated_title_asks_for_realms_after_a_realm_disconnect() {
         f.title.mode,
         Mode::Multiplayer(crate::multiplayer::Screen::Disconnected { .. })
     ));
-    assert!(matches!(f.title.take_requested(), Some(Mode::Realms(_))));
+    assert!(matches!(
+        f.title.take_requested(),
+        Some((Mode::Realms(_), _))
+    ));
 }
 
 #[test]
@@ -3472,6 +3475,111 @@ fn cancelling_a_realms_new_world_returns_to_the_realm() {
         screen.subscreen,
         crate::realms::SubScreen::Configure { .. }
     ));
+    let _ = fs::remove_dir_all(&f.root);
+}
+
+fn realms_create_request() -> crate::realms::CreateWorldRequest {
+    crate::realms::CreateWorldRequest {
+        server: crate::realms::client::RealmServer::default(),
+        slot: 1,
+        kind: crate::realms::ResetKind::Empty,
+        creation: None,
+    }
+}
+
+/// A gated transition a mod vetoes (`Cancel`) keeps the screen asking: the
+/// settlement drops the requested Realms screen, so neither the request nor
+/// the Create form's temp pack folder may be consumed before admission.
+#[test]
+fn a_vetoed_realms_cancel_keeps_the_request_and_the_create_form() {
+    let mut f = Fixture::new();
+    let pack_dir = f.root.join("temp-data-packs");
+    fs::create_dir_all(&pack_dir).unwrap();
+    f.title.mode = Mode::Create {
+        name: "New World".into(),
+        seed: String::new(),
+        creative: false,
+        focus: 0,
+        options: WorldOptions {
+            pack_dir: Some(pack_dir.clone()),
+            ..WorldOptions::default()
+        },
+    };
+    f.title.realms_create = Some(realms_create_request());
+    f.title.gated = true;
+    f.title.cancel_create();
+    assert!(matches!(f.title.mode, Mode::Create { .. }));
+    let (_, pending) = f.title.take_requested().expect("cancel is asked for");
+    f.title.reject_requested(pending);
+    assert_eq!(f.title.realms_create.as_ref().unwrap().slot, 1);
+    assert!(
+        pack_dir.exists(),
+        "the form's temp folder survives the veto"
+    );
+    // Asked again and admitted, the cancel runs as before.
+    f.title.gated = false;
+    f.title.cancel_create();
+    assert!(f.title.realms_create.is_none());
+    assert!(!pack_dir.exists());
+    assert!(matches!(f.title.mode, Mode::Realms(_)));
+    let _ = fs::remove_dir_all(&f.root);
+}
+
+/// Same for the upload: no worker starts (no Realms screen, no error
+/// subscreen) until Realms opens, and the request survives the veto.
+#[test]
+fn a_vetoed_realms_upload_keeps_the_request_and_starts_no_worker() {
+    let mut f = Fixture::new();
+    f.title.mode = Mode::Create {
+        name: "New World".into(),
+        seed: String::new(),
+        creative: false,
+        focus: 0,
+        options: WorldOptions::default(),
+    };
+    f.title.realms_create = Some(realms_create_request());
+    f.title.gated = true;
+    assert!(matches!(f.title.create_or_upload(), Action::None));
+    assert!(matches!(f.title.mode, Mode::Create { .. }));
+    let (_, pending) = f.title.take_requested().expect("Realms is asked for");
+    f.title.reject_requested(pending);
+    assert_eq!(f.title.realms_create.as_ref().unwrap().slot, 1);
+    // Admitted, the upload runs (and fails without a session, as above).
+    f.title.gated = false;
+    assert!(matches!(f.title.create_or_upload(), Action::None));
+    assert!(f.title.realms_create.is_none());
+    assert!(matches!(f.title.mode, Mode::Realms(_)));
+    let _ = fs::remove_dir_all(&f.root);
+}
+
+/// The other direction: the tile's request is installed only once Create
+/// opens, so a vetoed Realms -> Create transition leaves a later local
+/// creation local.
+#[test]
+fn a_vetoed_realms_create_transition_installs_no_request() {
+    let mut f = Fixture::new();
+    f.title.create_return_to_main = true;
+    f.title.gated = true;
+    let world = f.title.new_world();
+    f.title.set_mode_with_pending(
+        world,
+        Some(PendingRealmsCreate::Install(realms_create_request())),
+    );
+    assert!(matches!(f.title.mode, Mode::Main));
+    let (_, pending) = f.title.take_requested().expect("Create is asked for");
+    f.title.reject_requested(pending);
+    assert!(f.title.realms_create.is_none());
+    assert!(f.title.create_return_to_main);
+    // Admitted (ungated), Create opens with the request installed.
+    f.title.gated = false;
+    let world = f.title.new_world();
+    f.title.set_mode_with_pending(
+        world,
+        Some(PendingRealmsCreate::Install(realms_create_request())),
+    );
+    assert!(matches!(f.title.mode, Mode::Create { .. }));
+    assert_eq!(f.title.realms_create.as_ref().unwrap().slot, 1);
+    assert!(!f.title.create_return_to_main);
     let _ = fs::remove_dir_all(&f.root);
 }
 #[cfg(test)]

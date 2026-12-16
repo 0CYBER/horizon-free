@@ -501,6 +501,29 @@ pub enum Action {
         selected: Vec<String>,
     },
 }
+
+/// A Realms-create side effect carried with a gated `set_mode` request. It
+/// runs only once that request's transition is admitted (`apply_mode` via
+/// the game settling it, or at once when ungated); a mod veto
+/// (`reject_requested`) drops it without touching `realms_create`, the
+/// Create form's temp pack folder, or any upload worker.
+pub enum PendingRealmsCreate {
+    /// Realms -> Create: install the tile's request (and the flags naming
+    /// Create's destination) only once Create actually opens.
+    Install(crate::realms::CreateWorldRequest),
+    /// Create -> Realms on Cancel: return to the reset screen's Realm and
+    /// remove the form's temp pack folder, only once Realms opens.
+    Cancel {
+        request: crate::realms::CreateWorldRequest,
+        pack_dir: Option<PathBuf>,
+    },
+    /// Create -> Realms on Create: start the settings upload only once
+    /// Realms opens.
+    Upload {
+        request: crate::realms::CreateWorldRequest,
+        world: crate::realms::CreatedWorld,
+    },
+}
 pub struct Title {
     rule_registry: std::sync::Arc<crate::gamerules::RuleRegistry>,
     /// The screen shown. Code here changes it through `set_mode`.
@@ -510,6 +533,9 @@ pub struct Title {
     /// (`screen_opening`) and apply, so a mod's answer can keep it shut.
     pub gated: bool,
     requested: Option<Mode>,
+    /// The `requested` screen's `PendingRealmsCreate`, if any: committed by
+    /// `apply_requested`, restored/dropped by `reject_requested`.
+    pending_realms_create: Option<PendingRealmsCreate>,
     /// Direct Connection's address, synchronized with `options.txt`'s `lastServer`.
     pub last_server: String,
     /// `skipMultiplayerWarning`, synchronized with `options.txt` the same way.
@@ -530,6 +556,12 @@ pub struct Title {
     /// `LogoRenderer.keepLogoThroughFade`: the logo stays opaque through the
     /// fade (true when `Gui.addInitialScreens` queued the onboarding screen).
     keep_logo_through_fade: bool,
+    /// This `Title` is vanilla's initial `TitleScreen(true, …)`: set by
+    /// `start_title_fade`, cleared only when a fresh `TitleScreen()` takes
+    /// its place (`discard_title_fade`). The ban chain ends by constructing
+    /// that initial screen, so its completion re-arms the fade from
+    /// `initial_title` even if a pre-ban main draw already ran it out.
+    initial_title: bool,
     /// Tests pin the fade's clock so exact alpha assertions stay deterministic.
     #[cfg(test)]
     fade_now_override: Cell<Option<std::time::Instant>>,
@@ -1000,7 +1032,25 @@ impl Title {
     /// Opens `mode` (`Minecraft.setScreen`). While `gated`, a screen with a
     /// different id waits in `requested` for the game; the same screen again
     /// (its id unchanged) is applied at once.
-    pub fn set_mode(&mut self, mut mode: Mode) {
+    ///
+    /// Every transition here is internal to this one `Title`: vanilla opens
+    /// these as sub-screens over the same `TitleScreen` instance (a
+    /// `SelectWorldScreen(this)`, an `OptionsScreen(this)`, …) and returns
+    /// to that instance (`setScreen(lastScreen)`), so the cold-start fade
+    /// is neither discarded nor restarted — it resumes on its original
+    /// `fadeInStart` clock. The onboarding and ban prefixes precede the
+    /// initial title's construction, and the fade clock only starts on the
+    /// main title's first draw. A fresh vanilla `TitleScreen()` is a new
+    /// `Title` here (unfaded by construction); the rare fresh entry on a
+    /// reused `Title` calls `discard_title_fade` first.
+    pub fn set_mode(&mut self, mode: Mode) {
+        self.set_mode_with_pending(mode, None);
+    }
+    /// `set_mode` carrying a `PendingRealmsCreate`: the side effect runs
+    /// only if this transition is admitted (applied now, or by the game
+    /// settling the gated request); a veto leaves `realms_create`, the
+    /// Create form's resources and any upload worker untouched.
+    fn set_mode_with_pending(&mut self, mut mode: Mode, pending: Option<PendingRealmsCreate>) {
         if matches!(mode, Mode::Main) {
             self.request_folder = None;
         }
@@ -1010,16 +1060,80 @@ impl Title {
         }
         if self.gated && mode.id() != self.mode.id() {
             self.requested = Some(mode);
+            self.pending_realms_create = pending;
         } else {
-            self.requested = None;
-            if mode.id() != self.mode.id() {
-                self.clear_removed_children();
+            self.apply_mode(mode);
+            self.commit_pending_realms_create(pending);
+        }
+    }
+    /// Runs a pending side effect against the mode just applied.
+    fn commit_pending_realms_create(&mut self, pending: Option<PendingRealmsCreate>) {
+        match pending {
+            None => {}
+            Some(PendingRealmsCreate::Install(request)) => {
+                self.realms_create = Some(request);
+                self.create_return_to_main = false;
+                self.create_recreated = false;
             }
-            self.mode = mode;
-            if !matches!(self.mode, Mode::Main | Mode::Onboarding(_)) {
-                self.discard_title_fade();
+            Some(PendingRealmsCreate::Cancel { request, pack_dir }) => {
+                self.realms_create = None;
+                if let Some(dir) = pack_dir {
+                    // removeTempDataPackDir.
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                if let Mode::Realms(screen) = &mut self.mode {
+                    screen.cancel_create_world(request);
+                }
+            }
+            Some(PendingRealmsCreate::Upload { request, world }) => {
+                self.realms_create = None;
+                if let Mode::Realms(screen) = &mut self.mode {
+                    screen.start_create_world_upload(request, world);
+                }
             }
         }
+    }
+    /// The game admitted a gated request: apply its mode and run its
+    /// pending side effect against it.
+    pub fn apply_requested(&mut self, mode: Mode, pending: Option<PendingRealmsCreate>) {
+        self.apply_mode(mode);
+        self.commit_pending_realms_create(pending);
+    }
+    /// The game vetoed a gated request (`Cancel`): the current screen
+    /// stays, so restore the request it was carrying and drop the rest
+    /// (Install's request is dropped with the transition; Cancel's pack
+    /// folder and Upload's world stay with the form still on screen).
+    pub fn reject_requested(&mut self, pending: Option<PendingRealmsCreate>) {
+        match pending {
+            Some(PendingRealmsCreate::Cancel { request, .. })
+            | Some(PendingRealmsCreate::Upload { request, .. }) => {
+                self.realms_create = Some(request);
+            }
+            Some(_) | None => {}
+        }
+    }
+    /// Applies `mode` now, with no gating and no preparation: the tail of
+    /// `set_mode`, for the game settling a gated request it approved, and
+    /// for a fresh `Title`'s opening mode. The fade decision is `set_mode`'s
+    /// (resume on the original clock); a fresh-title entry on a reused
+    /// `Title` discards the fade first (`discard_title_fade`).
+    pub fn apply_mode(&mut self, mode: Mode) {
+        self.requested = None;
+        self.pending_realms_create = None;
+        if mode.id() != self.mode.id() {
+            self.clear_removed_children();
+        }
+        self.mode = mode;
+    }
+    /// `new TitleScreen()` taking this `Title`'s place (`Gui.setScreen(null)`
+    /// with no level, a disconnect screen's "Back to Title Screen"): the
+    /// cold-start fade is gone and never re-arms. Most fresh titles are new
+    /// `Title` objects, unfaded by construction; this covers the reused ones.
+    pub fn discard_title_fade(&mut self) {
+        self.fading.set(false);
+        self.fade_in_start.set(None);
+        self.keep_logo_through_fade = false;
+        self.initial_title = false;
     }
     /// The child id of the main title screen's bottom notice (`PlainTextButton`).
     pub const NOTICE_CHILD_ID: &'static str = "not-affiliated-with-mojang-or-microsoft";
@@ -1089,9 +1203,12 @@ impl Title {
     pub fn is_child_removed(&self, id: &str) -> bool {
         self.removed_children.contains(id)
     }
-    /// The screen `set_mode` left for the game to announce and apply.
-    pub fn take_requested(&mut self) -> Option<Mode> {
-        self.requested.take()
+    /// The screen `set_mode` left for the game to announce and apply, with
+    /// its pending side effect: the game applies it (`apply_requested`) or
+    /// vetoes it (`reject_requested`).
+    pub fn take_requested(&mut self) -> Option<(Mode, Option<PendingRealmsCreate>)> {
+        let mode = self.requested.take()?;
+        Some((mode, self.pending_realms_create.take()))
     }
     /// Supply the installed definitions for world creation.
     pub fn set_rule_registry(&mut self, registry: std::sync::Arc<crate::gamerules::RuleRegistry>) {
@@ -1125,43 +1242,7 @@ impl Title {
         self.fading.set(true);
         self.fade_in_start.set(None);
         self.keep_logo_through_fade = keep_logo_through_fade;
-    }
-
-    /// Discard the cold-start fade: leaving the title (the onboarding prefix
-    /// still precedes it) discards this TitleScreen, and vanilla returns
-    /// with a fresh, unfaded `new TitleScreen()`.
-    pub fn discard_title_fade(&mut self) {
-        self.fading.set(false);
-        self.fade_in_start.set(None);
-    }
-
-    /// Apply a mode the game accepted for this title (a gated `set_mode`
-    /// request the screen hooks let through, applied by the game itself):
-    /// leaving to a screen other than the main title or its onboarding
-    /// prefix discards the fade, as `set_mode` does when it applies at once.
-    pub fn apply_accepted_mode(&mut self, mode: Mode) {
-        let discard = !matches!(mode, Mode::Main | Mode::Onboarding(_));
-        self.mode = mode;
-        if discard {
-            self.discard_title_fade();
-        }
-    }
-
-    /// Discard the fade when `action` opens a screen the game owns (the
-    /// options pages): the title is left behind it, so the return is the
-    /// fresh, unfaded title.
-    fn discard_fade_for_external_action(&mut self, action: &Action) {
-        if matches!(
-            action,
-            Action::Options
-                | Action::Accessibility
-                | Action::Language
-                | Action::Sounds
-                | Action::Credits
-                | Action::Mods
-        ) {
-            self.discard_title_fade();
-        }
+        self.initial_title = true;
     }
 
     #[cfg(test)]
@@ -1254,6 +1335,7 @@ impl Title {
             mode,
             gated: false,
             requested: None,
+            pending_realms_create: None,
             last_server: String::new(),
             skip_multiplayer_warning: false,
             saves,
@@ -1264,6 +1346,7 @@ impl Title {
             fading: Cell::new(false),
             fade_in_start: Cell::new(None),
             keep_logo_through_fade: false,
+            initial_title: false,
             #[cfg(test)]
             fade_now_override: Cell::new(None),
             search: String::new(),
@@ -1547,19 +1630,29 @@ impl Title {
         row
     }
     fn cancel_create(&mut self) {
+        if let Some(request) = self.realms_create.clone() {
+            // `CreateWorldScreen.openFresh`'s cancel: the screen the reset screen was
+            // opened from (the configuration screen, or the list for a new Realm).
+            // The request, the reset screen's fetches and the temp pack folder
+            // (`removeTempDataPackDir`) wait until Realms actually opens, so a
+            // vetoed transition leaves the Create form intact.
+            let pack_dir = if let Mode::Create { options, .. } = &self.mode {
+                options.pack_dir.clone()
+            } else {
+                None
+            };
+            let screen = crate::realms::Screen::with_saves(Some(self.saves.clone()));
+            self.set_mode_with_pending(
+                Mode::Realms(screen),
+                Some(PendingRealmsCreate::Cancel { request, pack_dir }),
+            );
+            return;
+        }
         // removeTempDataPackDir.
         if let Mode::Create { options, .. } = &self.mode
             && let Some(dir) = &options.pack_dir
         {
             let _ = std::fs::remove_dir_all(dir);
-        }
-        if let Some(request) = self.realms_create.take() {
-            // `CreateWorldScreen.openFresh`'s cancel: the screen the reset screen was
-            // opened from (the configuration screen, or the list for a new Realm).
-            let mut screen = crate::realms::Screen::with_saves(Some(self.saves.clone()));
-            screen.cancel_create_world(request);
-            self.mode = Mode::Realms(screen);
-            return;
         }
         if self.create_return_to_main {
             self.set_mode(Mode::Main);
@@ -2560,7 +2653,9 @@ impl Title {
     /// Generate New World tile asked for the screen, its settings go back to that screen
     /// and upload there (`RealmsCreateWorldFlow.createWorld`), no local world made.
     fn create_or_upload(&mut self) -> Action {
-        let Some(request) = self.realms_create.take() else {
+        // Cloned, not taken: the request is consumed only when the Realms
+        // transition is admitted (see `PendingRealmsCreate::Upload`).
+        let Some(request) = self.realms_create.clone() else {
             return self.create_action();
         };
         let Mode::Create {
@@ -2631,9 +2726,13 @@ impl Title {
             data_packs: (options.data_packs.clone(), disabled),
             pack_dir: options.pack_dir.clone(),
         };
-        let mut screen = crate::realms::Screen::with_saves(Some(self.saves.clone()));
-        screen.start_create_world_upload(request, world);
-        self.mode = Mode::Realms(screen);
+        let screen = crate::realms::Screen::with_saves(Some(self.saves.clone()));
+        // The upload worker starts only once Realms opens: a vetoed
+        // transition keeps the request and the Create form, with no worker.
+        self.set_mode_with_pending(
+            Mode::Realms(screen),
+            Some(PendingRealmsCreate::Upload { request, world }),
+        );
         Action::None
     }
     /// The folder a new world named `name` gets (`findResultFolder`).
@@ -3101,7 +3200,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         if matches!(self.mode, Mode::Main) && !self.is_child_removed(Self::NOTICE_CHILD_ID) {
             let [bx, by, bw, bh] = self.credits_button.get();
             if (bx..bx + bw).contains(&x) && (by..by + bh).contains(&y) {
-                self.discard_title_fade();
                 return (Action::Credits, true);
             }
         }
@@ -3127,7 +3225,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         let sound = hit.is_some()
             || matches!(&self.mode, Mode::Realms(screen) if screen.reset_tile_at(x, y, (w, h)).is_some());
         let action = self.click_action(x, y, (w, h), hit);
-        self.discard_fade_for_external_action(&action);
         self.drop_button_focus_for_field(hit);
         // World list selection is silent; launching its selected entry sounds.
         let sound = sound || matches!(action, Action::Play { .. });
@@ -3197,9 +3294,9 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Main, Some(8)) => {
                 // The upload screen lists the game's own worlds (`saves`).
-                self.discard_title_fade();
-                self.mode =
-                    Mode::Realms(crate::realms::Screen::from_title(Some(self.saves.clone())));
+                self.set_mode(Mode::Realms(crate::realms::Screen::from_title(Some(
+                    self.saves.clone(),
+                ))));
                 Action::None
             }
             (Mode::Realms(screen), hit) => {
@@ -3211,7 +3308,7 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 }
                 match outcome {
                     crate::realms::Outcome::Back => {
-                        self.mode = Mode::Main;
+                        self.set_mode(Mode::Main);
                         Action::None
                     }
                     crate::realms::Outcome::Connect(address) => Action::Connect {
@@ -3224,11 +3321,13 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                     crate::realms::Outcome::Copy(text) => Action::CopyText(text),
                     crate::realms::Outcome::CreateWorld(request) => {
                         // `RealmsCreateWorldFlow.createWorld`: Create New World's settings
-                        // upload into the Realm's slot instead of a local world.
-                        self.realms_create = Some(request);
-                        self.create_return_to_main = false;
-                        self.create_recreated = false;
-                        self.mode = self.new_world();
+                        // upload into the Realm's slot instead of a local world. The
+                        // request is installed only once Create opens, so a vetoed
+                        // transition cannot retarget a later local creation.
+                        self.set_mode_with_pending(
+                            self.new_world(),
+                            Some(PendingRealmsCreate::Install(request)),
+                        );
                         Action::None
                     }
                     crate::realms::Outcome::None => Action::None,
@@ -3240,6 +3339,15 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             }
             (Mode::Multiplayer(_), hit) => match self.multiplayer_click(hit, x, y, (w, h)) {
                 crate::multiplayer::Outcome::Back => {
+                    if matches!(
+                        self.mode,
+                        Mode::Multiplayer(crate::multiplayer::Screen::Disconnected { .. })
+                    ) {
+                        // `DisconnectedScreen`'s button opens a fresh
+                        // `TitleScreen()`; the server list's Back resumes the
+                        // title it was opened from.
+                        self.discard_title_fade();
+                    }
                     self.set_mode(Mode::Main);
                     Action::None
                 }
@@ -3864,7 +3972,6 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             let buttons = self.buttons(w, h);
             if let Some(b) = buttons.into_iter().find(|b| b.id == id && b.enabled) {
                 let action = self.click_action(b.x, b.y, (w, h), Some(id));
-                self.discard_fade_for_external_action(&action);
                 return (action, true);
             }
             return (Action::None, false);
@@ -4442,10 +4549,19 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     }
     /// `Gui.buildInitialScreens`' chain: the next queued ban notice, else the title.
     fn next_ban_notice(&mut self) {
+        let was_ban_notice = matches!(self.mode, Mode::BanNotice(_));
         let mode = match self.ban_queue.pop_front() {
             Some(notice) => Mode::BanNotice(notice),
             None => Mode::Main,
         };
+        if was_ban_notice && matches!(mode, Mode::Main) && self.initial_title {
+            // The chain's last `next` constructs the initial
+            // `TitleScreen(true, …)`: its fade runs from the first main draw
+            // after the chain, whatever a main draw before the (async) chain
+            // opened did to the clock.
+            self.fading.set(true);
+            self.fade_in_start.set(None);
+        }
         self.set_mode(mode);
     }
     /// `DisconnectedScreen.init`: while the account may not play multiplayer, the disconnect
@@ -4581,6 +4697,12 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
             Mode::Onboarding(_) => self.onboarding_close(),
             // ConfirmScreen.keyPressed: Escape answers no, which runs `next`.
             Mode::BanNotice(_) => self.next_ban_notice(),
+            // A disconnect screen's Escape runs its button, which opens a
+            // fresh `TitleScreen()`.
+            Mode::Multiplayer(crate::multiplayer::Screen::Disconnected { .. }) => {
+                self.discard_title_fade();
+                self.set_mode(Mode::Main);
+            }
             _ => self.set_mode(Mode::Main),
         }
     }
@@ -5318,49 +5440,94 @@ mod classic_tests {
         assert_eq!(title.logo_tint(title.title_fade(at(3.5))), u32::MAX);
         assert!((title.title_fade(at(4.5)) - 0.5).abs() < 1e-3);
 
-        // Leaving the title discards it: the return is unfaded.
+        // A sub-screen excursion resumes the same TitleScreen instance on
+        // its original clock (vanilla `SelectWorldScreen(this)` returning to
+        // `lastScreen`): neither discarded nor restarted. The fade above
+        // started at 3 s, so 1 s in is still at the curve's foot and 1.5 s
+        // in is halfway.
         title.set_mode(Mode::Select {
             worlds: Vec::new(),
             selected: None,
         });
-        assert!(!title.fading.get());
-        assert_eq!(title.fade_in_start.get(), None);
-        assert_eq!(title.title_fade(at(5.0)), 1.0);
-
-        // A gated request the game accepted discards it the same way.
-        title.start_title_fade(false);
-        assert_eq!(title.title_fade(at(5.0)), 0.0);
-        title.apply_accepted_mode(Mode::Main);
         assert!(title.fading.get());
-        title.apply_accepted_mode(Mode::Select {
-            worlds: Vec::new(),
-            selected: None,
-        });
-        assert!(!title.fading.get());
-        assert_eq!(title.fade_in_start.get(), None);
+        title.set_mode(Mode::Main);
+        assert_eq!(title.title_fade(at(4.0)), 0.0);
+        assert!((title.title_fade(at(4.5)) - 0.5).abs() < 1e-3);
 
-        // The direct Realms transition (no `set_mode`) discards it too.
-        title.mode = Mode::Main;
-        title.start_title_fade(false);
-        assert_eq!(title.title_fade(at(6.0)), 0.0);
-        assert_eq!(
-            title.click_action(0.0, 0.0, (854.0, 480.0), Some(8)),
-            Action::None
+        // A fresh `TitleScreen()` discards it for good.
+        title.discard_title_fade();
+        assert!(!title.fading.get());
+        assert!(!title.initial_title);
+        assert_eq!(title.title_fade(at(4.5)), 1.0);
+    }
+
+    #[test]
+    fn the_ban_chain_constructs_the_initial_title_with_a_fresh_fade() {
+        let mut title = Title::new(
+            PathBuf::new(),
+            Path::new("/nonexistent/horizon-test-resources"),
+            "",
         );
-        assert!(matches!(title.mode, Mode::Realms(_)));
-        assert!(!title.fading.get());
-        assert_eq!(title.fade_in_start.get(), None);
-
-        // An externally owned settings screen (Options, here through the
-        // focused-button confirm) discards it as well.
-        title.mode = Mode::Main;
+        let t0 = std::time::Instant::now();
+        let at = |s: f32| t0 + std::time::Duration::from_secs_f32(s);
         title.start_title_fade(false);
-        assert_eq!(title.title_fade(at(7.0)), 0.0);
-        title.focused_button = Some(3);
-        let (action, _) = title.confirm_key_size((854.0, 480.0));
-        assert_eq!(action, Action::Options);
-        assert!(!title.fading.get());
+        // A main draw before the async account fetch landed starts the clock.
+        assert_eq!(title.title_fade(t0), 0.0);
+        title.ban_queue = [crate::ban_notice::Notice::Name("Steve".into())].into();
+        title.next_ban_notice();
+        assert!(matches!(title.mode, Mode::BanNotice(_)));
+        // The ban prefix does not discard the fade...
+        assert!(title.fading.get());
+        title.next_ban_notice();
+        assert!(matches!(title.mode, Mode::Main));
+        // ...but `Gui.buildInitialScreens` constructs the initial title
+        // only after the chain, so its fade runs from the first main draw
+        // after it, not from the pre-ban draw.
         assert_eq!(title.fade_in_start.get(), None);
+        assert_eq!(title.title_fade(at(30.0)), 0.0);
+        assert!((title.title_fade(at(31.5)) - 0.5).abs() < 1e-3);
+
+        // A title that never opted into the initial fade stays unfaded
+        // through the chain.
+        let mut plain = Title::new(
+            PathBuf::new(),
+            Path::new("/nonexistent/horizon-test-resources"),
+            "",
+        );
+        plain.ban_queue = [crate::ban_notice::Notice::Skin].into();
+        plain.next_ban_notice();
+        plain.next_ban_notice();
+        assert!(matches!(plain.mode, Mode::Main));
+        assert_eq!(plain.title_fade(at(31.5)), 1.0);
+    }
+
+    #[test]
+    fn a_disconnect_screens_escape_opens_a_fresh_unfaded_title() {
+        let mut title = Title::new(
+            PathBuf::new(),
+            Path::new("/nonexistent/horizon-test-resources"),
+            "",
+        );
+        let t0 = std::time::Instant::now();
+        title.start_title_fade(false);
+        assert_eq!(title.title_fade(t0), 0.0);
+        title.mode = Mode::Multiplayer(crate::multiplayer::Screen::Disconnected {
+            title: crate::multiplayer::DisconnectTitle::Lost,
+            reason: Text::empty(),
+            retry: None,
+            lines: std::cell::Cell::new(1),
+            back: crate::multiplayer::DisconnectBack::SinglePlayer,
+            report: None,
+            bug_report: None,
+        });
+        // `DisconnectedScreen`'s button constructs a fresh `TitleScreen()`.
+        title.escape();
+        assert!(matches!(title.mode, Mode::Main));
+        assert!(!title.fading.get());
+        assert_eq!(
+            title.title_fade(t0 + std::time::Duration::from_millis(500)),
+            1.0
+        );
     }
 
     #[test]
