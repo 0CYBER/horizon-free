@@ -112,6 +112,32 @@ pub struct Fluids {
     pub eye_in_water: bool,
     pub eye_in_lava: bool,
 }
+impl Fluids {
+    /// No water or lava in the box, and no boat interaction: the dry state
+    /// `update_fluids` leaves with no current, splash or fall reset to repeat.
+    fn is_dry(&self) -> bool {
+        self.boat.is_none()
+            && !self.in_water
+            && !self.in_lava
+            && !self.eye_in_water
+            && !self.eye_in_lava
+            && self.water.to_bits() == 0
+            && self.lava.to_bits() == 0
+    }
+}
+/// The deflated box can change inside a cell, notably when a mod makes
+/// an entity thinner than twice the deflation. Fluid surfaces are compared
+/// with its exact lower bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FluidMeasureStamp {
+    lo_bits: [u64; 3],
+    hi_bits: [u64; 3],
+    bottom_bits: u64,
+    eye_y_bits: u64,
+    world_revision: u64,
+    chunks_revision: u64,
+    mod_effect_ticks: u64,
+}
 /// `FluidFlowWorld` over the mob's scene: the neighbours a flow vector reads.
 struct FlowScene<'a, 'w>(&'a MobWorld<'w>);
 impl FluidFlowWorld for FlowScene<'_, '_> {
@@ -1072,9 +1098,11 @@ impl Mob {
         moved: Vec3,
         events: &mut Vec<MobEvent>,
     ) {
-        if !self.fluids.in_water {
+        if !self.fluids.in_water && !self.can_skip_fluid_measure(w) {
             self.update_fluids(w, events);
         }
+        // Only the base tick and its paired landing share a measurement.
+        self.fluid_measure = None;
         // Strider.checkFallDamage: in lava the fall is reset and the base never
         // runs, so a strider that drops into a lava sea lands with no damage and
         // no dust, and walks out of it owing nothing.
@@ -1133,19 +1161,57 @@ impl Mob {
     /// all of a passenger it reaches the head of, so a mob sitting in a boat
     /// on a lake is neither in the water (it burns in daylight, isn't pushed
     /// by the flow) nor splashes.
-    fn fluid_interaction(&self, w: &MobWorld, boat: Option<crate::motion::RiddenBoat>) -> Fluids {
+    fn fluid_interaction(
+        &self,
+        w: &MobWorld,
+        boat: Option<crate::motion::RiddenBoat>,
+    ) -> (Fluids, bool) {
         let b = self.bounds();
         let Some(boat) = boat.filter(|boat| !boat.under_water) else {
-            return w.fluids(b, self.eye_y());
+            return (w.fluids(b, self.eye_y()), true);
         };
         // `fluids` deflates the box by 0.001 itself: the deflated top against
         // the boat's, and the deflated bottom raised to it, as vanilla does.
         let (lo, hi) = (b.min_position(), b.max_position());
         if boat.max_y >= hi.y - 0.001 {
-            return Fluids::default();
+            return (Fluids::default(), false);
         }
         let lo = Vec3::new(lo.x, lo.y.max(boat.max_y - 0.001), lo.z);
-        w.fluids_from(Aabb::new(lo, hi), b.min_position().y, self.eye_y())
+        (
+            w.fluids_from(Aabb::new(lo, hi), b.min_position().y, self.eye_y()),
+            false,
+        )
+    }
+    /// The inputs `MobWorld::fluids_from` reads for the mob's own box, in the
+    /// same arithmetic order, for comparing against a later measure.
+    fn fluid_measure_stamp(&self, w: &MobWorld) -> FluidMeasureStamp {
+        let bounds = self.bounds();
+        let b = bounds.deflate(Vec3::new(0.001, 0.001, 0.001));
+        let (lo, hi) = (b.min_position(), b.max_position());
+        FluidMeasureStamp {
+            lo_bits: [lo.x.to_bits(), lo.y.to_bits(), lo.z.to_bits()],
+            hi_bits: [hi.x.to_bits(), hi.y.to_bits(), hi.z.to_bits()],
+            bottom_bits: bounds.min_position().y.to_bits(),
+            eye_y_bits: self.eye_y().to_bits(),
+            world_revision: w.world.revision,
+            chunks_revision: w.world.chunks.membership_revision(),
+            mod_effect_ticks: self.mod_effect_ticks,
+        }
+    }
+    /// Clears the cached dry own-box fluid measure: a remote fluid state is
+    /// not a local measurement of this world.
+    pub fn clear_fluid_measure(&mut self) {
+        self.fluid_measure = None;
+    }
+    /// Whether the dry fluid measure of the mob's own box is still current:
+    /// the last `update_fluids` measured that box dry at the same world
+    /// revision with no mod effect tick since, the mob is not mounted, and
+    /// `update_fluids` would leave the dry fluid state unchanged.
+    fn can_skip_fluid_measure(&self, w: &MobWorld) -> bool {
+        let Some(stamp) = self.fluid_measure else {
+            return false;
+        };
+        self.extra.mount.is_none() && self.fluids.is_dry() && stamp == self.fluid_measure_stamp(w)
     }
     /// Entity.updateFluidInteraction: the fluid state, then touching water
     /// resets the fall and entering it (after the first tick) splashes.
@@ -1155,8 +1221,12 @@ impl Mob {
             .fluids
             .boat
             .filter(|(id, _)| self.extra.mount == Some(*id));
-        self.fluids = self.fluid_interaction(w, boat.map(|(_, b)| b));
+        let (measured, own_box) = self.fluid_interaction(w, boat.map(|(_, b)| b));
+        self.fluids = measured;
         self.fluids.boat = boat;
+        let stamp = (own_box && self.extra.mount.is_none() && self.fluids.is_dry())
+            .then(|| self.fluid_measure_stamp(w));
+        self.fluid_measure = stamp;
         // EntityFluidInteraction.applyCurrentTo: the flow pushes the mob.
         if (self.fluids.in_water || self.fluids.in_lava) && self.pushed_by_fluid() {
             self.velocity = w.pushed_by_currents(self.bounds(), self.velocity);
@@ -4248,6 +4318,8 @@ pub mod teleports;
 
 #[cfg(test)]
 mod farmland_event_tests;
+#[cfg(test)]
+mod fluid_measure_tests;
 
 #[cfg(test)]
 #[path = "living_amethyst_tests.rs"]

@@ -4541,6 +4541,7 @@ pub(crate) fn tick_effects(
                 if let Some(mods) = mods
                     && let Some(index) = m.extra.effects[pos].registry_index
                 {
+                    m.mod_effect_ticks = m.mod_effect_ticks.wrapping_add(1);
                     // Removed before it counts down.
                     expired = !mods.tick_mod_effect(level, index, m, count, amp);
                     after_hurt(m);

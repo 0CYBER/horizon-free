@@ -1769,6 +1769,12 @@ pub struct Mob {
     pub ai: Box<ai::Ai>,
     pub extra: Extra,
     pub fluids: living::Fluids,
+    /// The dry own-box fluid measure `update_fluids` last took, for
+    /// `check_fall_damage` to reuse when the inputs and revision still match.
+    pub(crate) fluid_measure: Option<living::FluidMeasureStamp>,
+    /// Monotonic count of mod effect ticks run on this mob; a fluid measure
+    /// is not reused once one has run between the measures.
+    pub(crate) mod_effect_ticks: u64,
     /// Entity.wasEyeInWater: the eyes were in water before this tick's fluid
     /// update (`isUnderWater` reads it).
     pub was_eye_in_water: bool,
@@ -4235,6 +4241,8 @@ impl Mob {
             ai: Box::default(),
             extra: Extra::default(),
             fluids: living::Fluids::default(),
+            fluid_measure: None,
+            mod_effect_ticks: 0,
             was_eye_in_water: false,
             first_tick: true,
             no_gravity: false,
