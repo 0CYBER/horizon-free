@@ -106,6 +106,8 @@ pub(crate) struct TestLevel {
     /// `Level.getWorldBorder`, for `within_world_border`: centred on the
     /// origin at vanilla's default size unless a test moves it.
     pub border: horizon_core::geometry::border::BorderGeometry,
+    /// Entity boxes `count_entities` reports, as the game level's trigger boxes.
+    pub entity_boxes: Vec<Aabb>,
     /// `Level.getGameRules`.
     pub rules: GameRules,
     /// What `creaking_active` samples at every position; None reads the
@@ -170,6 +172,7 @@ impl TestLevel {
                 29_999_984,
             )
             .unwrap(),
+            entity_boxes: Vec::new(),
             rules: GameRules::default(),
             creaking_active: None,
             disable_rail_duplication: false,
@@ -293,6 +296,12 @@ impl LevelAccess for TestLevel {
     }
     fn is_client_side(&self) -> bool {
         self.client_side
+    }
+    fn count_entities(&self, area: Aabb, _query: EntityQuery) -> usize {
+        self.entity_boxes
+            .iter()
+            .filter(|b| area.intersects(**b))
+            .count()
     }
     fn block_state(&self, pos: BlockPos) -> BlockStateId {
         self.blocks.get(&pos).copied().unwrap_or(self.air)

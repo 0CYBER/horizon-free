@@ -59,6 +59,84 @@ fn tripwire_hooks_attach_from_two_to_forty_one_blocks_apart() {
     }
 }
 
+/// `TripWireBlock.checkPressed` queries the wire shape's bounds moved to its
+/// position: attached `column(16, 1, 2.5)`, not-attached `column(16, 0, 8)`.
+/// A box topping out in the bottom 1/16 strip presses a not-attached wire but
+/// not an attached one (whose bounds start at 1/16); a box entirely below the
+/// block's y, or entirely above the shape's top, presses neither.
+#[test]
+#[ignore = "daily"]
+fn a_tripwire_is_pressed_by_an_entity_reaching_into_its_shape_bounds() {
+    use horizon_core::geometry::{Aabb, Vec3};
+    // (attached, entity min/max y offset from the block's y in 1/16s, pressed)
+    let cases: [(bool, f64, f64, bool, &str); 6] = [
+        (
+            false,
+            -8.0 / 16.0,
+            0.5 / 16.0,
+            true,
+            "not-attached: topping out in the bottom strip",
+        ),
+        (
+            false,
+            -16.0 / 16.0,
+            -4.0 / 16.0,
+            false,
+            "not-attached: entirely below y",
+        ),
+        (
+            false,
+            9.0 / 16.0,
+            16.0 / 16.0,
+            false,
+            "not-attached: entirely above the 8/16 top",
+        ),
+        (
+            true,
+            -8.0 / 16.0,
+            0.5 / 16.0,
+            false,
+            "attached: topping out below the 1/16 floor",
+        ),
+        (
+            true,
+            -8.0 / 16.0,
+            1.5 / 16.0,
+            true,
+            "attached: reaching past the 1/16 floor",
+        ),
+        (
+            true,
+            3.0 / 16.0,
+            8.0 / 16.0,
+            false,
+            "attached: entirely above the 2.5/16 top",
+        ),
+    ];
+    for (attached, min_y, max_y, pressed, what) in cases {
+        let mut w = world!();
+        let pos = BlockPos::new(0, 5, 0);
+        let wire = if attached {
+            w.id("tripwire", &[("attached", "true")])
+        } else {
+            w.id("tripwire", &[])
+        };
+        w.put(pos, wire);
+        w.level.entity_boxes.push(Aabb::new(
+            Vec3::new(0.25, 5.0 + min_y, 0.25),
+            Vec3::new(0.75, 5.0 + max_y, 0.75),
+        ));
+        w.f.behaviours
+            .sim(&mut w.level, &mut w.ticks)
+            .tripwire_check_pressed(pos);
+        assert_eq!(
+            w.prop(pos, "powered"),
+            if pressed { "true" } else { "false" },
+            "{what}"
+        );
+    }
+}
+
 /// `ObserverBlock.updateShape` schedules a tick two ticks out when the block on
 /// the side it faces changes; that tick turns the observer on and schedules
 /// another two ticks out, which turns it off. A lamp behind it is lit by it

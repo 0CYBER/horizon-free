@@ -147,6 +147,7 @@ horizon-world level::tests::redstone::a_stair_takes_its_corner_shape_from_the_st
 horizon-world level::tests::redstone::a_target_block_gives_vanillas_strength_for_where_a_projectile_hit lib daily resources
 horizon-world level::tests::redstone::a_target_block_holds_its_output_for_20_ticks_for_an_arrow_and_8_otherwise lib daily resources
 horizon-world level::tests::redstone::a_torch_toggled_eight_times_in_sixty_ticks_burns_out_and_relights_after_160 lib daily resources
+horizon-world level::tests::redstone::a_tripwire_is_pressed_by_an_entity_reaching_into_its_shape_bounds lib daily resources
 horizon-world level::tests::redstone::an_observer_ignores_changes_on_the_sides_it_does_not_face lib daily resources
 horizon-world level::tests::redstone::an_observer_pulses_from_two_to_four_ticks_after_its_faced_side_changes lib daily resources
 horizon-world level::tests::redstone::buttons_stay_pressed_for_their_own_ticks_and_a_second_click_does_not_extend_it lib daily resources

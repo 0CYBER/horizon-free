@@ -118,8 +118,28 @@ def torch_cases(facts):
     yield case(8, 2, standing=True)
 
 
+def tripwire_cases(facts):
+    """`TripWireBlock.tick` -> `checkPressed` on a powered wire with one
+    entity box: the not-attached shape's bounds start at the block's y, so a
+    box topping out in the bottom 1/16 strip keeps it powered, where an
+    attached wire (bounds from 1/16 to 2.5/16) releases; boxes entirely below
+    or above either shape release both. The wire starts powered so its tick
+    runs the check on both sides."""
+    def state(name, **props):
+        return next(i for i in facts.by_block['minecraft:' + name]
+                    if all(facts.states[i][4]['properties'].get(k) == str(v) for k, v in props.items()))
+    y = 64
+    for attached, lo, hi in [
+            (False, y - 8 / 16, y + 0.5 / 16), (False, y - 16 / 16, y - 4 / 16), (False, y + 9 / 16, y + 16 / 16),
+            (True, y - 8 / 16, y + 0.5 / 16), (True, y - 8 / 16, y + 1.5 / 16), (True, y + 3 / 16, y + 16 / 16)]:
+        wire = state('tripwire', powered='true', attached='true' if attached else 'false')
+        yield dict(seed=1, mode='tick', pos=[0, y, 0], cells=[[0, y, 0, wire]],
+                   entity_box=[0.25, lo, 0.25, 0.75, hi, 0.75])
+
+
 def cases(facts, count, seed, only, burnout=True):
     yield from border_cases(facts)
+    yield from tripwire_cases(facts)
     if burnout:
         yield from torch_cases(facts)
     rng = random.Random(seed)

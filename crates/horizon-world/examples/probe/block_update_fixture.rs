@@ -3,7 +3,7 @@
 //! `test_redstone_parity.py`): replays `VanillaBlockUpdateOracle` cases against
 //! `Behaviours` over a map-backed level and prints the same result text.
 use horizon_core::{
-    geometry::{Aabb, Direction},
+    geometry::{Aabb, Direction, Vec3},
     position::{BlockPos, ChunkPos},
     random::{LegacyRandom, RandomSource},
 };
@@ -42,6 +42,8 @@ struct Cells {
     lecterns_with_books: std::rc::Rc<std::collections::HashSet<BlockStateId>>,
     /// `preRemoveSideEffects` of each state's block entity.
     removals: std::rc::Rc<Vec<PreRemove>>,
+    /// Entity boxes a case opts into with `entity_box`, for `count_entities`.
+    entity_boxes: Vec<Aabb>,
 }
 impl horizon_world::level::BlockEntityNeighbors for Cells {}
 impl LevelAccess for Cells {
@@ -125,8 +127,11 @@ impl LevelAccess for Cells {
     fn game_rules(&self) -> GameRules {
         GameRules::default()
     }
-    fn count_entities(&self, _area: Aabb, _query: EntityQuery) -> usize {
-        0
+    fn count_entities(&self, area: Aabb, _query: EntityQuery) -> usize {
+        self.entity_boxes
+            .iter()
+            .filter(|b| area.intersects(**b))
+            .count()
     }
     fn emit(&mut self, event: LevelEvent) {
         self.events.push(event);
@@ -299,6 +304,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
             opening_shulker: None,
             lecterns_with_books: lecterns_with_books.clone(),
             removals: removals.clone(),
+            entity_boxes: Vec::new(),
         };
         let mut ticks = Ticks::new(0);
         for x in -3..=3 {
@@ -308,6 +314,13 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut result = format!("case {index}\n");
         let origin = pos_of(&case["pos"]);
+        if let Some(box_) = case.get("entity_box") {
+            let v = |i: usize| box_[i].as_f64().unwrap();
+            level.entity_boxes.push(Aabb::new(
+                Vec3::new(v(0), v(1), v(2)),
+                Vec3::new(v(3), v(4), v(5)),
+            ));
+        }
         match case["mode"].as_str().unwrap() {
             "shulker_conductor" => {
                 let progress = case["lid_progress"].as_f64().unwrap() as f32;

@@ -11,7 +11,9 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.RandomSource;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.Level;
@@ -33,8 +35,8 @@ import net.minecraft.world.ticks.LevelTicks;
  * updates, setBlock cascades and multi-tick runs) over a map-backed headless
  * ServerLevel. Shared by tools/test_block_update_parity.py,
  * test_random_tick_parity.py and test_redstone_parity.py. Block entities do not
- * exist here; entities never exist; every side effect is appended to an event
- * log compared against the Rust port.
+ * exist here; entities exist only when a case opts in with an `entity_box`;
+ * every side effect is appended to an event log compared against the Rust port.
  */
 public final class VanillaBlockUpdateOracle {
     static Object unsafe;
@@ -687,6 +689,18 @@ public final class VanillaBlockUpdateOracle {
 
     static void run(JsonObject f, StringBuilder result) throws Exception {
         World w = build(f);
+        // A case may opt in to one entity with an exact bounding box (the
+        // tripwire checkPressed cases), searched like the dispenser oracle's.
+        if (f.has("entity_box")) {
+            if (ParityData.access == null) ParityData.init();
+            w.entities = new ArrayList<>();
+            w.registries = ParityData.access;
+            var box = f.getAsJsonArray("entity_box");
+            var ent = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse("minecraft:item")).create(w, EntitySpawnReason.LOAD);
+            ent.setBoundingBox(new AABB(box.get(0).getAsDouble(), box.get(1).getAsDouble(), box.get(2).getAsDouble(),
+                box.get(3).getAsDouble(), box.get(4).getAsDouble(), box.get(5).getAsDouble()));
+            w.entities.add(ent);
+        }
         Map<BlockPos, BlockState> before = new HashMap<>(w.cells);
         String mode = f.get("mode").getAsString();
         BlockPos p = readPos(f.getAsJsonArray("pos"));

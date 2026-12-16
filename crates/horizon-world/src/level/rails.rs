@@ -608,15 +608,17 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let b = self.b;
         let state = self.state(pos);
         let was = b.table.bool(state, b.props.powered);
-        let top = if b.table.bool(state, b.props.attached) {
-            2.5 / 16.0
+        // The shape's bounds: attached `column(16, 1, 2.5)`, not-attached
+        // `column(16, 0, 8)` (`TripWireBlock`; `checkPressed` queries them).
+        let (bottom, top) = if b.table.bool(state, b.props.attached) {
+            (1.0 / 16.0, 2.5 / 16.0)
         } else {
-            8.0 / 16.0
+            (0.0, 8.0 / 16.0)
         };
         let area = Aabb::new(
             Vec3::new(
                 f64::from(pos.x),
-                f64::from(pos.y) + 1.0 / 16.0,
+                f64::from(pos.y) + bottom,
                 f64::from(pos.z),
             ),
             Vec3::new(
