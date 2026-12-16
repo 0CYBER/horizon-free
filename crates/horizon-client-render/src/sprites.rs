@@ -325,9 +325,10 @@ pub struct Sprites {
     /// The width and height of the frames of each layer whose frames are not square: they are
     /// squared once, at the layers' size, by [`Sprites::finish`].
     shapes: std::collections::HashMap<u32, [u32; 2]>,
-    /// Each layer's LabPBR maps (`_n` normals, `_s` specular) beside its texture: their
-    /// frames at their own resolution (square).
-    pbr: Vec<[Option<(u32, Arc<Vec<Vec<u8>>>)>; 2]>,
+    /// LabPBR maps (`_n` normals, `_s` specular) beside their texture, by layer: only layers
+    /// that have either map appear (a layer absent here has neither), so the common case
+    /// retains no per-layer slots. Their frames are at their own resolution (square).
+    pbr: BTreeMap<u32, [Option<(u32, Arc<Vec<Vec<u8>>>)>; 2]>,
     /// The layers' normal and specular maps at `pbr_size`, layer after layer, set by
     /// [`Sprites::finish`]: empty when no texture has either.
     pub normals: Vec<u8>,
@@ -766,7 +767,7 @@ impl Sprites {
             self.pixels = Vec::new();
             self.oversized_pixels.clear();
             self.animations = Vec::new();
-            self.pbr = Vec::new();
+            self.pbr.clear();
             self.size = size;
             return;
         }
@@ -809,7 +810,7 @@ impl Sprites {
         self.size = size;
         self.normals.clear();
         self.specular.clear();
-        let largest_map = self.pbr.iter().flatten().flatten().map(|m| m.0).max();
+        let largest_map = self.pbr.values().flatten().flatten().map(|m| m.0).max();
         self.pbr_size = largest_map.map_or(SPRITE_SIZE, |l| {
             pbr_side(
                 l,
@@ -826,17 +827,18 @@ impl Sprites {
             // into pre-reserved buffers. Animations share the companion frames as stored without
             // moving `self.pbr` out, so repeated layouts keep every map aligned with its layer.
             let map_layer_bytes = pbr_size as usize * pbr_size as usize * 4;
-            self.normals.reserve_exact(self.pbr.len() * map_layer_bytes);
-            self.specular
-                .reserve_exact(self.pbr.len() * map_layer_bytes);
-            for (layer, maps) in self.pbr.iter().enumerate() {
+            self.normals.reserve_exact(layer_count * map_layer_bytes);
+            self.specular.reserve_exact(layer_count * map_layer_bytes);
+            let no_maps: [Option<(u32, Arc<Vec<Vec<u8>>>)>; 2] = [None, None];
+            for (layer, (_, _, initial)) in self.native.iter().enumerate() {
+                let maps = self.pbr.get(&(layer as u32)).unwrap_or(&no_maps);
                 for (map, (out, none)) in maps.iter().zip([
                     (&mut self.normals, FLAT_NORMAL),
                     (&mut self.specular, NO_SPECULAR),
                 ]) {
                     match map {
                         Some((from, frames)) => {
-                            let initial = self.native[layer].2 % frames.len();
+                            let initial = *initial % frames.len();
                             resample_into(&frames[initial], *from, pbr_size, out);
                         }
                         None => {
@@ -852,11 +854,12 @@ impl Sprites {
                 }
             }
             for animation in &mut self.animations {
-                if let Some(maps) = self.pbr.get(animation.layer as usize) {
-                    animation.materials = maps
+                animation.materials = match self.pbr.get(&animation.layer) {
+                    Some(maps) => maps
                         .each_ref()
-                        .map(|map| map.as_ref().map(|(_, frames)| Arc::clone(frames)));
-                }
+                        .map(|map| map.as_ref().map(|(_, frames)| Arc::clone(frames))),
+                    None => [None, None],
+                };
             }
         } else {
             for animation in &mut self.animations {
@@ -961,7 +964,6 @@ impl Sprites {
             .collect();
         let layer = u32::try_from(self.native.len())?;
         self.opaque.push(true);
-        self.pbr.push([None, None]);
         self.translucent.push(false);
         self.mips.push(crate::mipmap::Settings::default());
         self.native.push((SPRITE_SIZE, Arc::new(vec![frame]), 0));
@@ -984,7 +986,6 @@ impl Sprites {
             let frame = vec![255u8; (SPRITE_SIZE * SPRITE_SIZE * 4) as usize];
             let layer = u32::try_from(self.native.len())?;
             self.opaque.push(true);
-            self.pbr.push([None, None]);
             self.translucent.push(false);
             self.mips.push(crate::mipmap::Settings::default());
             self.native.push((SPRITE_SIZE, Arc::new(vec![frame]), 0));
@@ -1305,7 +1306,11 @@ impl Sprites {
         self.opaque[l] = self.opaque[s];
         self.translucent[l] = self.translucent[s];
         self.mips[l] = self.mips[s];
-        self.pbr[l] = self.pbr[s].clone();
+        if let Some(maps) = self.pbr.get(&source).cloned() {
+            self.pbr.insert(layer, maps);
+        } else {
+            self.pbr.remove(&layer);
+        }
         self.animations.retain(|a| a.layer != layer);
         if old_charge > 0 {
             if let Some(other) = self
@@ -1630,7 +1635,9 @@ impl Sprites {
         self.mips.push(settings);
         self.opaque.push(opaque);
         self.translucent.push(translucent);
-        self.pbr.push(pbr);
+        if pbr.iter().any(Option::is_some) {
+            self.pbr.insert(layer, pbr);
+        }
         self.layers.insert(name.to_owned(), layer);
         self.native.push((side, frames, initial));
         self.alpha_prefix.push(std::sync::OnceLock::new());
@@ -2008,7 +2015,7 @@ mod tests {
                 (SPRITE_SIZE, Arc::clone(&native), 1),
                 (8, Arc::clone(&smaller), 0),
             ],
-            pbr: vec![[None, None], [None, None]],
+            pbr: BTreeMap::new(),
             animations: vec![
                 test_frames(0, pixels.clone(), metadata),
                 test_frames(1, smaller.as_ref().clone(), metadata),
@@ -2091,13 +2098,13 @@ mod tests {
                 (SPRITE_SIZE, Arc::new(vec![vec![0; 16 * 16 * 4]]), 0),
                 (SPRITE_SIZE, Arc::new(vec![vec![0; 16 * 16 * 4]]), 0),
             ],
-            pbr: vec![
+            pbr: BTreeMap::from([(
+                0,
                 [
                     Some((16, Arc::new(vec![[9, 8, 7, 6].repeat(16 * 16)]))),
                     None,
                 ],
-                [None, None],
-            ],
+            )]),
             ..Default::default()
         };
         sprites.finish();
@@ -2122,13 +2129,16 @@ mod tests {
                 (16, Arc::new(vec![vec![0; 16 * 16 * 4]; 4]), 2),
                 (128, Arc::new(vec![vec![0; 128 * 128 * 4]]), 0),
             ],
-            pbr: vec![
-                [None, Some((16, Arc::new(maps.clone())))],
-                [
-                    None,
-                    Some((128, Arc::new(vec![[7, 7, 7, 255].repeat(128 * 128)]))),
-                ],
-            ],
+            pbr: BTreeMap::from([
+                (0, [None, Some((16, Arc::new(maps.clone())))]),
+                (
+                    1,
+                    [
+                        None,
+                        Some((128, Arc::new(vec![[7, 7, 7, 255].repeat(128 * 128)]))),
+                    ],
+                ),
+            ]),
             animations: vec![test_frames(
                 0,
                 vec![vec![0; 16 * 16 * 4]; 4],
@@ -2157,10 +2167,13 @@ mod tests {
         assert_eq!(side(64), 64);
         let mut sprites = Sprites {
             native: vec![(16, Arc::new(vec![vec![0; 16 * 16 * 4]]), 0)],
-            pbr: vec![[
-                Some((64, Arc::new(vec![[9, 8, 7, 6].repeat(64 * 64)]))),
-                None,
-            ]],
+            pbr: BTreeMap::from([(
+                0,
+                [
+                    Some((64, Arc::new(vec![[9, 8, 7, 6].repeat(64 * 64)]))),
+                    None,
+                ],
+            )]),
             ..Default::default()
         };
         sprites.finish();
@@ -2231,7 +2244,7 @@ mod tests {
     fn textures_without_labpbr_maps_keep_none() {
         let mut sprites = Sprites {
             native: vec![(SPRITE_SIZE, Arc::new(vec![vec![0; 16 * 16 * 4]]), 0)],
-            pbr: vec![[None, None]],
+            pbr: BTreeMap::new(),
             ..Default::default()
         };
         sprites.finish();
@@ -2827,10 +2840,13 @@ mod tests {
         let normal_1 = vec![[70, 80, 90, 255].repeat(16 * 16)];
         let mut sprites = Sprites {
             native: vec![(16, Arc::new(vec![vec![0; 16 * 16 * 4]; 2]), 1)],
-            pbr: vec![[
-                Some((16, Arc::new(normal_0.clone()))),
-                Some((16, Arc::new(spec_0.clone()))),
-            ]],
+            pbr: BTreeMap::from([(
+                0,
+                [
+                    Some((16, Arc::new(normal_0.clone()))),
+                    Some((16, Arc::new(spec_0.clone()))),
+                ],
+            )]),
             animations: vec![test_frames(
                 0,
                 vec![vec![0; 16 * 16 * 4]; 2],
@@ -2851,7 +2867,7 @@ mod tests {
             .push((16, Arc::new(vec![vec![0; 16 * 16 * 4]]), 0));
         sprites
             .pbr
-            .push([Some((16, Arc::new(normal_1.clone()))), None]);
+            .insert(1, [Some((16, Arc::new(normal_1.clone()))), None]);
         sprites.finish();
         let layer_bytes = 16 * 16 * 4;
         assert_eq!(sprites.normals.len(), 2 * layer_bytes);
@@ -3217,7 +3233,7 @@ mod png_size_tests {
         let mut sprites = super::Sprites {
             native: vec![(2048, native.clone(), 0)],
             shapes: std::collections::HashMap::from([(0, [2048, 1])]),
-            pbr: vec![[None, None]],
+            pbr: std::collections::BTreeMap::new(),
             animations: vec![super::test_frames(0, frames, r#"{"frametime":1}"#)],
             ..Default::default()
         };
@@ -3423,7 +3439,7 @@ mod png_size_tests {
                 (32, std::sync::Arc::new(vec![non_square_32x16.clone()]), 0),
             ],
             shapes: std::collections::HashMap::from([(2, [32, 16])]),
-            pbr: vec![[None, None]; 3],
+            pbr: std::collections::BTreeMap::new(),
             ..Default::default()
         };
         let at = |layer| crate::block_sprites::SpriteRef {
@@ -3539,7 +3555,6 @@ mod png_size_tests {
         sprites.opaque.push(false);
         sprites.translucent.push(true);
         sprites.mips.push(crate::mipmap::Settings::default());
-        sprites.pbr.push([None, None]);
         sprites
             .native
             .push((16, Arc::new(vec![f0.clone(), f1.clone()]), 0));
@@ -3552,7 +3567,6 @@ mod png_size_tests {
         sprites.opaque.push(false);
         sprites.translucent.push(false);
         sprites.mips.push(crate::mipmap::Settings::default());
-        sprites.pbr.push([None, None]);
         sprites.native.push((16, Arc::new(vec![rect.clone()]), 0));
         sprites.alpha_prefix.push(std::sync::OnceLock::new());
         sprites.native_charges.push(0);
@@ -3563,7 +3577,6 @@ mod png_size_tests {
         sprites.opaque.push(false);
         sprites.translucent.push(false);
         sprites.mips.push(crate::mipmap::Settings::default());
-        sprites.pbr.push([None, None]);
         sprites.native.push((16, Arc::new(vec![solid]), 0));
         sprites.alpha_prefix.push(std::sync::OnceLock::new());
         sprites.native_charges.push(0);
