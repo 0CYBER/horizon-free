@@ -3,8 +3,8 @@
 
 pub trait Hooks {
     /// A guest opened an ender chest: the menu shows the guest's own inventory. Heard after
-    /// `container_opened` let the menu open, so a cancelled open is not heard. `player` is the
-    /// guest's UUID and `pos` the chest's block position. Server-side.
+    /// `container_opened` and `container_opening` let the menu open, so a cancelled open is not
+    /// heard. `player` is the guest's UUID and `pos` the chest's block position. Server-side.
     #[hook(
         side = "server",
         contract = "listen",
