@@ -527,6 +527,14 @@ block's name breaking ties (`_pane`, `_gate`, `_trapdoor`). Walls and vines have
 property names; sides tested as `true` / `false` make a vine (Chipped's 11 vines, which the game
 refused as walls: their blockstates did not load).
 
+A mod's own processing recipes (a crusher's, an alloy smelter's) are recipes of a type the game
+has no recipe for. When one is a plain processing recipe - an input list, an output list and a
+time - carry writes it to `data/<id>/horizon/machine/<type path>.json`, grouped by recipe type:
+inputs in 26.3's ingredient form (`"id"`, `"#tag"`), outputs with their count and chance, the
+time in ticks and the energy in FE. Only the mod's own recipe types become machines, and a recipe
+whose result is an item the mod does not declare is left out as its recipe is. `carry-report.json`
+counts the machines and their recipes.
+
 ### 1. Import
 
 | Format | Read | Jars come from |

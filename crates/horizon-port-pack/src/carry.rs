@@ -148,6 +148,12 @@ pub struct Report {
     pub convention_biome_tags: usize,
     /// The loader's convention item tags the recipes name, carried or merged into the mod's.
     pub convention_item_tags: usize,
+    /// Machine declarations written from the mod's own processing recipes.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub machines: usize,
+    /// Processing recipes they hold.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub machine_recipes: usize,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1279,6 +1285,8 @@ pub fn carry(
     // The convention item tags the mod's own item tags include (`#c:dusts/redstone` in its
     // `c:dusts`): they need the loader's as much as a recipe naming them does.
     let mut item_tag_conventions = BTreeSet::new();
+    // Recipes of the mod's own types, by (zip entry, recipe file, json), for machine declarations.
+    let mut machine_files: Vec<(String, String, Value)> = Vec::new();
     let set_tags = crate::worldgen::structure_set_tags(&mut zip);
     let piece_counts = crate::worldgen::piece_counts(&mut zip);
     let mut java_carvers = crate::worldgen::java_carvers(&mut zip);
@@ -1392,6 +1400,15 @@ pub fn carry(
                     }
                     if upgraded || renamed {
                         bytes = serde_json::to_vec_pretty(&recipe).unwrap_or(bytes);
+                    }
+                    // A custom type of the mod's own is a machine's, if its
+                    // recipes are plain processing ones ([crate::machine]).
+                    if recipe["type"]
+                        .as_str()
+                        .and_then(|t| t.split_once(':'))
+                        .is_some_and(|(ns, _)| ns == id.as_str())
+                    {
+                        machine_files.push((name.clone(), file.to_owned(), recipe.clone()));
                     }
                 }
             } else if let Some(kind) = rel
@@ -1905,6 +1922,50 @@ pub fn carry(
     let owned: Vec<String> = owned.iter().map(|n| n.to_string()).collect();
     let owned: Vec<&str> = owned.iter().map(String::as_str).collect();
     unregistered_recipes(&inside, &outside, id, &owned, &mut report)?;
+    // A mod's own processing recipes become machine declarations the game ticks
+    // from when no native mod claims the block (`horizon/machine/`). A recipe
+    // moved to `outside/` above leaves its machine out too.
+    let carried: Vec<(&str, &Value)> = machine_files
+        .iter()
+        .filter(|(entry, _, _)| !report.recipes_unregistered.contains(entry))
+        .map(|(_, file, recipe)| (file.as_str(), recipe))
+        .collect();
+    let mut converted_files: BTreeMap<&str, usize> = BTreeMap::new();
+    for (kind, (machine, sources)) in crate::machine::machines_with_files(carried, id) {
+        let Some((ns, path)) = kind.split_once(':') else {
+            continue;
+        };
+        // The type names a folder under machine/: no component may climb out of it.
+        if !crate::machine::safe_path(path) {
+            continue;
+        }
+        let bytes = serde_json::to_vec_pretty(&machine).unwrap_or_default();
+        // The loader refuses a declaration file this big, and the whole mod with it.
+        if bytes.len() as u64 > horizon_mod_package::content::MAX_FILE {
+            continue;
+        }
+        write(
+            &inside.join(format!("data/{ns}/horizon/machine/{path}.json")),
+            &bytes,
+        )?;
+        report.machines += 1;
+        report.machine_recipes += machine.recipes.len();
+        for file in sources {
+            *converted_files.entry(file).or_default() += 1;
+        }
+    }
+    // Recipes written as machine declarations are ported, not skipped custom types.
+    if !converted_files.is_empty() {
+        report
+            .recipes_kept
+            .retain(|f| match converted_files.get_mut(f.as_str()) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            });
+    }
     let q = |s: &str| toml::Value::String(s.to_owned()).to_string();
     if folder != *id {
         report.namespaces.retain(|n| *n != folder);
@@ -1977,12 +2038,23 @@ fn recipe_off(
     }
 }
 
-/// The item a recipe makes: `result.id` (1.21 and later), `result.item` or a bare id.
-fn recipe_result(recipe: &Value) -> Option<&str> {
-    let r = &recipe["result"];
-    r.as_str()
-        .or_else(|| r["id"].as_str())
-        .or_else(|| r["item"].as_str())
+/// The items a recipe makes, from every output key the machine converter reads
+/// (`result`, `output`, `results`, `outputs`): a bare id, an object's `id` or `item`, or a list
+/// of them.
+fn recipe_results(recipe: &Value) -> Vec<&str> {
+    ["result", "output", "results", "outputs"]
+        .iter()
+        .filter_map(|key| recipe.get(*key))
+        .flat_map(|v| match v {
+            Value::Array(list) => list.iter().collect::<Vec<&Value>>(),
+            one => vec![one],
+        })
+        .filter_map(|v| {
+            v.as_str()
+                .or_else(|| v["id"].as_str())
+                .or_else(|| v["item"].as_str())
+        })
+        .collect()
 }
 
 /// Moves the recipes whose result is an undeclared item of the mod's own namespaces from
@@ -2033,12 +2105,15 @@ fn unregistered_recipes(
                 else {
                     continue;
                 };
-                let Some(result) = recipe_result(&recipe) else {
+                let results = recipe_results(&recipe);
+                if results.is_empty() {
                     continue;
-                };
-                let unknown = result
-                    .split_once(':')
-                    .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(result));
+                }
+                let unknown = results.iter().any(|result| {
+                    result
+                        .split_once(':')
+                        .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(*result))
+                });
                 if !unknown {
                     continue;
                 }
@@ -2051,7 +2126,7 @@ fn unregistered_recipes(
                 report.copied = report.copied.saturating_sub(1);
                 report
                     .recipes_unregistered
-                    .push(rel.to_string_lossy().into_owned());
+                    .push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
     }
@@ -2442,6 +2517,7 @@ mod tests {
     fn carry_alone(jar: &Path, out: &Path) -> Result<Report, String> {
         let info = crate::jar::JarInfo {
             mod_id: "example".into(),
+            version: "1.0".into(),
             ..Default::default()
         };
         let pack = Pack {
@@ -3584,6 +3660,78 @@ mod tests {
         assert_eq!(blocks, ["gem:gem_block", "gem:gem_door"]);
         assert_eq!(content.items.len(), 1);
         assert_eq!(content.items[0].id, "gem:gem");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A mod's own processing recipes become machine declarations the content
+    /// loader reads, grouped by recipe type; another mod's type stays out, and a
+    /// recipe the game would refuse (an undeclared result) leaves its machine out.
+    #[test]
+    fn machine_recipes_become_machine_declarations() {
+        let dir = temp_dir("machines");
+        let jar = dir.join("machines.jar");
+        let model: &[u8] = br#"{"parent": "minecraft:item/generated"}"#;
+        write_jar(
+            &jar,
+            &[
+                ("assets/example/models/item/crusher.json", model),
+                ("assets/example/models/item/dust.json", model),
+                (
+                    "assets/example/blockstates/crusher.json",
+                    br#"{"variants": {"": {"model": "example:block/crusher"}}}"#,
+                ),
+                (
+                    "data/example/recipe/crushing/iron.json",
+                    br#"{"type": "example:crushing", "ingredients": [{"item": "example:dust"}], "result": {"id": "example:dust", "count": 2}, "processing_time": 100, "energy": 20}"#,
+                ),
+                (
+                    "data/example/recipe/crushing/gold.json",
+                    br#"{"type": "example:crushing", "ingredients": [{"tag": "c:raw_materials"}], "result": {"item": "example:dust"}, "processing_time": 60}"#,
+                ),
+                (
+                    "data/example/recipe/crushing/ghost.json",
+                    br#"{"type": "example:crushing", "ingredients": [{"item": "example:dust"}], "result": {"id": "example:ghost"}, "processing_time": 10}"#,
+                ),
+                (
+                    "data/example/recipe/other.json",
+                    br#"{"type": "other:crushing", "ingredients": [{"item": "example:dust"}], "result": {"id": "example:dust"}, "time": 10}"#,
+                ),
+            ],
+        );
+        let out = dir.join("out");
+        let report = carry_alone(&jar, &out).unwrap();
+        assert_eq!((report.machines, report.machine_recipes), (1, 2));
+        assert_eq!(
+            report.recipes_unregistered,
+            ["data/example/recipe/crushing/ghost.json"]
+        );
+        // Converted machine recipes are no longer reported as kept unknown types.
+        assert!(
+            !report
+                .recipes_kept
+                .iter()
+                .any(|f| f == "crushing/iron.json" || f == "crushing/gold.json")
+        );
+        assert!(report.recipes_kept.iter().any(|f| f == "other.json"));
+        let machine: Value = serde_json::from_slice(
+            &fs::read(out.join("carry/data/example/horizon/machine/crushing.json")).unwrap(),
+        )
+        .unwrap();
+        let recipes = machine["recipes"].as_array().unwrap();
+        assert_eq!(recipes.len(), 2);
+        assert_eq!(recipes[0]["inputs"], json!(["example:dust"]));
+        assert_eq!(recipes[0]["time"], 100);
+        assert_eq!(recipes[0]["energy"], 20);
+        assert_eq!(
+            recipes[1]["outputs"],
+            json!([{"id": "example:dust", "count": 1}])
+        );
+        // The content loader reads it as a machine.
+        let carried = out.join("carry");
+        let package = horizon_mod_package::Package::read(&carried).unwrap();
+        let content = horizon_mod_package::Content::read(&carried, &package.manifest).unwrap();
+        assert_eq!(content.machines.len(), 1);
+        assert_eq!(content.machines[0].id, "example:crushing");
         fs::remove_dir_all(&dir).unwrap();
     }
 

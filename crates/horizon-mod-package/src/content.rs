@@ -1,7 +1,7 @@
 //! A content mod's `assets/` and `data/` (API 0.2, docs/modpacks.md): the
 //! files it adds to the game's resource tree, and the blocks, items, mob
-//! effects, entity types and menu types it declares in
-//! `data/<id>/horizon/{block,item,mob_effect,entity_type,menu}/`.
+//! effects, entity types, menu types and processing machines it declares in
+//! `data/<id>/horizon/{block,item,mob_effect,entity_type,menu,machine}/`.
 //!
 //! Content is data, not code: nothing here executes. What a mod
 //! may add is fenced instead. Its own namespaces (its id and the ones its
@@ -13,7 +13,7 @@
 //! share a namespace ([`clash`]).
 use crate::manifest::Manifest;
 pub use horizon_core::arm_pose::ArmPose;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Read,
@@ -1178,6 +1178,124 @@ impl MenuCrafting {
 /// container (`native_block_entity_container`) may.
 pub const MAX_MENU_SLOTS: u16 = 256;
 
+/// A processing machine a mod adds (`data/<id>/horizon/machine/`): the recipes
+/// its block entity runs, read from a Java mod's own recipe type by the port
+/// pack (`horizon-port-pack`). A block entity no native mod claims ticks from it.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+    /// `<mod id>:<path>`, from the file's name.
+    #[serde(skip)]
+    pub id: String,
+    /// The recipes it runs, in file order.
+    pub recipes: Vec<MachineRecipe>,
+}
+
+impl Machine {
+    fn check(&self) -> Result<(), String> {
+        if self.recipes.is_empty() {
+            return Err("a machine has no recipes".into());
+        }
+        for (i, recipe) in self.recipes.iter().enumerate() {
+            recipe.check().map_err(|e| format!("recipe {i}: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// One recipe a machine runs: what goes in, what comes out, after `time` ticks
+/// and `energy` FE.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MachineRecipe {
+    /// Ingredient forms the game matches: an item id, `#tag`, or a list of item ids.
+    pub inputs: Vec<serde_json::Value>,
+    /// What it makes.
+    pub outputs: Vec<MachineOutput>,
+    /// Ticks of work, 1 or more.
+    pub time: u32,
+    /// FE the work takes, 0 for none.
+    #[serde(default)]
+    pub energy: u32,
+}
+
+impl MachineRecipe {
+    fn check(&self) -> Result<(), String> {
+        if self.inputs.is_empty() {
+            return Err("no inputs".into());
+        }
+        for input in &self.inputs {
+            check_machine_ingredient(input)?;
+        }
+        if self.outputs.is_empty() {
+            return Err("no outputs".into());
+        }
+        for output in &self.outputs {
+            if !namespaced_id(&output.id) {
+                return Err(format!(
+                    "output {:?} is not a namespaced item id",
+                    output.id
+                ));
+            }
+            if !(1..=99).contains(&output.count) {
+                return Err(format!("{}: count is 1 to 99", output.id));
+            }
+            if let Some(chance) = output.chance
+                && (!chance.is_finite() || !(0.0..=1.0).contains(&chance))
+            {
+                return Err(format!("{}: chance is 0 to 1", output.id));
+            }
+        }
+        if self.time == 0 {
+            return Err("time is 1 or more".into());
+        }
+        Ok(())
+    }
+}
+
+/// One output of a machine recipe.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MachineOutput {
+    /// Item id, in a mod's own namespace or vanilla's.
+    pub id: String,
+    /// 1 to 99.
+    #[serde(default = "MachineOutput::one")]
+    pub count: u32,
+    /// 0 to 1: how often it is made; unset, every time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chance: Option<f32>,
+}
+
+impl MachineOutput {
+    fn one() -> u32 {
+        1
+    }
+}
+
+/// An ingredient of a machine recipe: an item id, `#tag`, or a list of item ids.
+fn check_machine_ingredient(v: &serde_json::Value) -> Result<(), String> {
+    let item = |id: &str| !id.starts_with('#') && namespaced_id(id);
+    match v {
+        serde_json::Value::String(s) if s.starts_with('#') => {
+            if namespaced_id(&s[1..]) {
+                Ok(())
+            } else {
+                Err(format!("ingredient {v} is not a #tag of a namespaced item"))
+            }
+        }
+        serde_json::Value::String(s) if namespaced_id(s) => Ok(()),
+        serde_json::Value::Array(list)
+            if !list.is_empty() && list.iter().all(|v| v.as_str().is_some_and(item)) =>
+        {
+            Ok(())
+        }
+        _ => Err(format!(
+            "ingredient {v} is not an item id, a #tag or a list of item ids"
+        )),
+    }
+}
+
 #[derive(Debug, Clone)]
 enum Source {
     Dir(PathBuf),
@@ -1207,6 +1325,8 @@ pub struct Content {
     /// Block entity types declared by native code, not content files.
     pub block_entity_types: Vec<BlockEntityType>,
     pub menu_types: Vec<MenuType>,
+    /// Processing machines its recipes run, by id.
+    pub machines: Vec<Machine>,
     /// Entity-context shapes it gives vanilla blocks, from its files and its code.
     pub vanilla_shapes: Vec<VanillaBlockShapes>,
     /// The namespaces it owns: the mod id, then the manifest's `namespaces`.
@@ -1341,6 +1461,7 @@ impl Content {
             entity_types: Vec::new(),
             block_entity_types: Vec::new(),
             menu_types: Vec::new(),
+            machines: Vec::new(),
             vanilla_shapes: Vec::new(),
             namespaces: manifest.owned_namespaces().map(str::to_owned).collect(),
         };
@@ -1363,6 +1484,7 @@ impl Content {
             entity_types: Vec::new(),
             block_entity_types: Vec::new(),
             menu_types: Vec::new(),
+            machines: Vec::new(),
             vanilla_shapes: Vec::new(),
             namespaces: vec![namespace.to_owned()],
         }
@@ -1519,6 +1641,7 @@ impl Content {
         let mut fluids = Vec::new();
         let mut types = Vec::new();
         let mut menus = Vec::new();
+        let mut machines = Vec::new();
         let mut vanilla_shapes = Vec::new();
         for name in &self.files {
             let mut parts = name.splitn(3, '/');
@@ -1562,11 +1685,13 @@ impl Content {
                 types.push((kind, name.clone()));
             } else if let Some(menu) = parse("menu") {
                 menus.push((menu, name.clone()));
+            } else if let Some(machine) = parse("machine") {
+                machines.push((machine, name.clone()));
             } else if parse("vanilla_block_shapes").is_some() {
                 vanilla_shapes.push(name.clone());
             } else {
                 return Err(format!(
-                    "{name}: data/{id}/horizon/ holds block/, item/, mob_effect/, creative_tab/, fluid/, entity_type/, menu/ and vanilla_block_shapes/*.json only"
+                    "{name}: data/{id}/horizon/ holds block/, item/, mob_effect/, creative_tab/, fluid/, entity_type/, menu/, machine/ and vanilla_block_shapes/*.json only"
                 ));
             }
         }
@@ -1937,6 +2062,15 @@ impl Content {
                 }
             }
             self.menu_types.push(MenuType { id: menu, ..file });
+        }
+        for (machine, name) in machines {
+            let file: Machine =
+                serde_json::from_slice(&reader.read(&name)?).map_err(|e| format!("{name}: {e}"))?;
+            file.check().map_err(|e| format!("{name}: {e}"))?;
+            self.machines.push(Machine {
+                id: machine,
+                ..file
+            });
         }
         // After every menu, so a block may name one declared in a later file.
         let menu_ids: BTreeSet<&str> = self.menu_types.iter().map(|m| m.id.as_str()).collect();
@@ -3298,6 +3432,83 @@ capabilities = ["registries"]
             ("menu-missing", r#"{"data_slots": 1}"#, "missing field"),
         ] {
             let files: &[(&str, &[u8])] = &[("data/ruby/horizon/menu/a.json", file.as_bytes())];
+            let e = hmod(case, MANIFEST_TEXT, files).unwrap_err();
+            assert!(e.contains(why), "{case}: {e}");
+        }
+    }
+
+    #[test]
+    fn machine_recipes_are_read_and_checked() {
+        let files: &[(&str, &[u8])] = &[(
+            "data/ruby/horizon/machine/crushing.json",
+            br##"{"recipes": [
+                {"inputs": ["minecraft:iron_ore", "#c:raw_materials"],
+                 "outputs": [{"id": "ruby:gem", "count": 2}, {"id": "minecraft:gravel", "chance": 0.25}],
+                 "time": 200, "energy": 400}
+            ]}"##,
+        )];
+        let content = hmod("machines", MANIFEST_TEXT, files).unwrap();
+        let machine = &content.machines[0];
+        assert_eq!(machine.id, "ruby:crushing");
+        let recipe = &machine.recipes[0];
+        assert_eq!(
+            recipe.inputs,
+            [
+                serde_json::json!("minecraft:iron_ore"),
+                serde_json::json!("#c:raw_materials")
+            ]
+        );
+        assert_eq!(
+            recipe.outputs,
+            [
+                MachineOutput {
+                    id: "ruby:gem".into(),
+                    count: 2,
+                    chance: None
+                },
+                MachineOutput {
+                    id: "minecraft:gravel".into(),
+                    count: 1,
+                    chance: Some(0.25)
+                }
+            ]
+        );
+        assert_eq!((recipe.time, recipe.energy), (200, 400));
+        for (case, text, why) in [
+            ("machine-empty", r#"{"recipes": []}"#, "no recipes"),
+            (
+                "machine-input",
+                r#"{"recipes": [{"inputs": [1], "outputs": [{"id": "ruby:gem"}], "time": 1}]}"#,
+                "ingredient",
+            ),
+            (
+                "machine-output",
+                r#"{"recipes": [{"inputs": ["minecraft:stone"], "outputs": [{"id": "Gem"}], "time": 1}]}"#,
+                "namespaced",
+            ),
+            (
+                "machine-count",
+                r#"{"recipes": [{"inputs": ["minecraft:stone"], "outputs": [{"id": "ruby:gem", "count": 0}], "time": 1}]}"#,
+                "count is 1 to 99",
+            ),
+            (
+                "machine-chance",
+                r#"{"recipes": [{"inputs": ["minecraft:stone"], "outputs": [{"id": "ruby:gem", "chance": 2.0}], "time": 1}]}"#,
+                "chance is 0 to 1",
+            ),
+            (
+                "machine-time",
+                r#"{"recipes": [{"inputs": ["minecraft:stone"], "outputs": [{"id": "ruby:gem"}], "time": 0}]}"#,
+                "time is 1 or more",
+            ),
+            (
+                "machine-field",
+                r#"{"recipes": [{"inputs": ["minecraft:stone"], "outputs": [{"id": "ruby:gem"}], "time": 1, "slots": 2}]}"#,
+                "unknown field",
+            ),
+        ] {
+            let name = format!("data/ruby/horizon/machine/{case}.json");
+            let files: &[(&str, &[u8])] = &[(name.as_str(), text.as_bytes())];
             let e = hmod(case, MANIFEST_TEXT, files).unwrap_err();
             assert!(e.contains(why), "{case}: {e}");
         }
