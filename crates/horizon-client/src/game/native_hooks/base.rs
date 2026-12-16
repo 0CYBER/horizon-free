@@ -1376,6 +1376,29 @@ impl Game<'_> {
     ) {
         self.fire_screen_mouse_dragged_pre(screen, button, delta, modifiers, canceled);
     }
+    /// Before pointer motion with no button held reaches screen handlers.
+    /// `screen.mouse` is the current GUI position; `delta` is its GUI-space movement.
+    /// Cancel keeps the new cursor position but skips all screen motion handlers.
+    pub(in crate::game) fn native_screen_mouse_moved_pre(
+        &self,
+        screen: &ScreenView<'_>,
+        delta: [f32; 2],
+        modifiers: u32,
+        canceled: &mut bool,
+    ) {
+        self.fire_screen_mouse_moved_pre(screen, delta, modifiers, canceled);
+    }
+    /// Pointer motion over the open screen that was not cancelled, for mods
+    /// that only observe. `screen.mouse` is the current GUI position; `delta`
+    /// is its GUI-space movement.
+    pub(in crate::game) fn native_screen_pointer_motion(
+        &self,
+        screen: &ScreenView<'_>,
+        delta: [f32; 2],
+        modifiers: u32,
+    ) {
+        self.fire_screen_pointer_motion(screen, delta, modifiers);
+    }
     /// The wheel turned over the open screen (`ScreenEvent.MouseScrolled.Pre`,
     /// vanilla's `Screen.mouseScrolled`): `screen` is the screen it is,
     /// `screen.mouse` where the pointer is (so there is no position of its
@@ -5408,7 +5431,7 @@ mod held_break_slot_tests {
     #[test]
     #[ignore = "daily"]
     fn held_durability_retains_the_stack_hand_and_explicit_break_slot() {
-        use crate::game::{Audio, Game, Hand, Options, Progress, Settings, load_resources};
+        use crate::game::{load_resources, Audio, Game, Hand, Options, Progress, Settings};
         use horizon_client::{items::ItemStack, motion::PlayerMotion};
         use horizon_core::equipment_slot::EquipmentSlot;
         use horizon_core::geometry::Vec3;

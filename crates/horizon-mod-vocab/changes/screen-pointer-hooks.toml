@@ -1,0 +1,3 @@
+ids = ["method:Hooks::screen_mouse_moved_pre", "method:Hooks::screen_pointer_motion"]
+why = "Pointer motion over a screen with no button held was invisible to mods: only press, release, drag and scroll hooks existed. screen_mouse_moved_pre is the cancel-contract hover hook and screen_pointer_motion the listen notification for motion that was not cancelled."
+migrate = "Additive. Implement either hook to observe or cancel hover motion; existing hooks are unchanged."

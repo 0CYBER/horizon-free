@@ -61,6 +61,8 @@ impl Game {
     fn studio_mouse_dragged(&mut self, _: f32) -> bool { false }
     fn screen_mouse_hooks_input(&self) -> bool { !self.pad_synthetic_input() }
     fn container_mouse_input_pre(&mut self, _: &ScreenMousePost) -> bool { false }
+    fn screen_pointer_motion_drag(&self, _: &ScreenMousePost) {}
+    fn screen_mouse_moved_canceled(&self, _: (f32, f32)) -> bool { false }
     fn screen_view_now(&self) -> Option<View> { self.open.then_some(View { mouse: self.cursor }) }
     fn native_screen_mouse_dragged_pre(&self, view: &View, button: i32, delta: [f32; 2], modifiers: u32, canceled: &mut bool) {
         assert_eq!(modifiers, 5);
@@ -123,6 +125,188 @@ fn lifecycle_and_cancellation() {
 """.replace("TRACK", track).replace("DISPATCH", dispatch).replace("CURSOR", cursor).replace("FOCUS", focus)
         with tempfile.TemporaryDirectory() as folder:
             src, exe = Path(folder) / "drag.rs", Path(folder) / "drag.exe"
+            src.write_text(fixture, encoding="utf-8")
+            subprocess.run(["rustc", "--edition=2024", "--test", str(src), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    @unittest.skipUnless(shutil.which("rustc"), "requires Rust")
+    def test_hover_motion_cancel_held_buttons_and_observer(self):
+        source = (ROOT / "crates/horizon-client/src/game.rs").read_text(encoding="utf-8")
+        hooks = native_hook_sources()
+        hooks = hooks.replace("pub(super) fn", "fn").replace("super::glfw_", "glfw_")
+        track = method(hooks, "track_drag_button")
+        drag = method(hooks, "screen_mouse_dragged")
+        moved = method(hooks, "screen_mouse_moved_canceled")
+        observe_drag = method(hooks, "screen_pointer_motion_drag")
+        start = source.index("                        let previous = self.cursor;", source.index("WindowEvent::CursorMoved { position"))
+        cursor_end = source.index("                        if self.dialog_open()", start)
+        cursor = source[start:cursor_end]
+        fixture = r"""
+use std::{cell::RefCell, collections::HashSet};
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)] enum MouseButton { Left, Right }
+mod winit {
+    pub mod keyboard {
+        #[derive(Clone, Copy)]
+        pub struct ModifiersState(pub u32);
+    }
+}
+use winit::keyboard::ModifiersState;
+mod native_hooks {
+    pub enum ScreenMousePost { Drag { button: i32, delta: [f32; 2] } }
+    pub enum ScreenMousePre { NotFired, Canceled, Passed(ScreenMousePost) }
+}
+use native_hooks::{ScreenMousePost, ScreenMousePre};
+fn glfw_button(button: MouseButton) -> i32 { match button { MouseButton::Left => 0, MouseButton::Right => 1 } }
+fn glfw_modifiers(state: ModifiersState) -> u32 { state.0 }
+struct View { mouse: (f32, f32) }
+struct Point { x: f64, y: f64 }
+struct Batch { scale: f32, width: f32 }
+struct Pad { menu: PadMenu }
+struct PadMenu { held: [bool; 2] }
+struct Game {
+    drag_button: Option<MouseButton>,
+    physical_buttons: HashSet<MouseButton>,
+    pad: Pad,
+    cursor: (f32, f32),
+    modifiers: ModifiersState,
+    synthetic: bool,
+    editor: bool,
+    open: bool,
+    cancel_drag: bool,
+    cancel_container: bool,
+    cancel_hover: bool,
+    handled: usize,
+    drags: RefCell<Vec<(i32, [f32; 2], (f32, f32))>>,
+    hovers: RefCell<Vec<([f32; 2], (f32, f32))>>,
+    observed: RefCell<Vec<([f32; 2], (f32, f32))>>,
+}
+impl Game {
+    fn pad_synthetic_input(&self) -> bool { self.synthetic }
+    fn active_editor_overlay(&self) -> Option<()> { self.editor.then_some(()) }
+    fn studio_mouse_dragged(&mut self, _: f32) -> bool { false }
+    fn screen_mouse_hooks_input(&self) -> bool { !self.pad_synthetic_input() || self.active_editor_overlay().is_some() }
+    fn container_mouse_input_pre(&mut self, _: &ScreenMousePost) -> bool { self.cancel_container }
+    fn screen_view_now(&self) -> Option<View> { (self.open || self.editor).then_some(View { mouse: self.cursor }) }
+    fn native_screen_mouse_dragged_pre(&self, view: &View, button: i32, delta: [f32; 2], modifiers: u32, canceled: &mut bool) {
+        assert_eq!(modifiers, 5);
+        self.drags.borrow_mut().push((button, delta, view.mouse));
+        *canceled = self.cancel_drag;
+    }
+    fn native_screen_mouse_moved_pre(&self, view: &View, delta: [f32; 2], modifiers: u32, canceled: &mut bool) {
+        assert_eq!(modifiers, 5);
+        self.hovers.borrow_mut().push((delta, view.mouse));
+        *canceled = self.cancel_hover;
+    }
+    fn native_screen_pointer_motion(&self, view: &View, delta: [f32; 2], modifiers: u32) {
+        assert_eq!(modifiers, 5);
+        self.observed.borrow_mut().push((delta, view.mouse));
+    }
+    TRACK
+    DRAG
+    MOVED
+    OBSERVE
+    fn pointer(&mut self, position: Point) -> Result<(), ()> {
+        let b = Batch { scale: 2.0, width: 640.0 };
+        let mut mouse_post = None;
+        CURSOR
+        let _ = mouse_post;
+        self.handled += 1;
+        Ok(())
+    }
+}
+fn new_game() -> Game {
+    Game {
+        drag_button: None,
+        physical_buttons: HashSet::new(),
+        pad: Pad { menu: PadMenu { held: [false, false] } },
+        cursor: (10.0, 10.0),
+        modifiers: ModifiersState(5),
+        synthetic: false,
+        editor: false,
+        open: true,
+        cancel_drag: false,
+        cancel_container: false,
+        cancel_hover: false,
+        handled: 0,
+        drags: RefCell::new(vec![]),
+        hovers: RefCell::new(vec![]),
+        observed: RefCell::new(vec![]),
+    }
+}
+#[test]
+fn hover_cancel_world_and_synthetic() {
+    let mut game = new_game();
+    // Uncancelled hover reaches pre, observer and screen handlers.
+    game.pointer(Point { x: 50.0, y: 30.0 }).unwrap();
+    assert_eq!(game.cursor, (25.0, 15.0));
+    assert_eq!(game.handled, 1);
+    assert_eq!(*game.hovers.borrow(), [([15.0, 5.0], (25.0, 15.0))]);
+    assert_eq!(*game.observed.borrow(), [([15.0, 5.0], (25.0, 15.0))]);
+
+    // Cancelled hover keeps cursor, skips handlers and observer.
+    game.cancel_hover = true;
+    game.pointer(Point { x: 60.0, y: 40.0 }).unwrap();
+    assert_eq!(game.cursor, (30.0, 20.0));
+    assert_eq!(game.handled, 1);
+    assert_eq!(game.hovers.borrow().len(), 2);
+    assert_eq!(game.observed.borrow().len(), 1);
+
+    // Motion over the world reports nothing.
+    game.cancel_hover = false;
+    game.open = false;
+    game.pointer(Point { x: 70.0, y: 50.0 }).unwrap();
+    assert_eq!(game.hovers.borrow().len(), 2);
+    assert_eq!(game.observed.borrow().len(), 1);
+
+    // Synthetic movement over an editor overlay reaches hover and observer.
+    game.synthetic = true;
+    game.editor = true;
+    game.pointer(Point { x: 80.0, y: 60.0 }).unwrap();
+    assert_eq!(game.hovers.borrow().last(), Some(&([5.0, 5.0], (40.0, 30.0))));
+    assert_eq!(game.observed.borrow().last(), Some(&([5.0, 5.0], (40.0, 30.0))));
+}
+#[test]
+fn held_button_blocks_hover_and_container_cancel_blocks_drag_observer() {
+    use MouseButton::{Left, Right};
+    let mut game = new_game();
+    // Press Left, press Right, release Left: drag_button is None, Right still held.
+    game.physical_buttons.insert(Left);
+    game.track_drag_button(Left, true);
+    game.physical_buttons.insert(Right);
+    game.track_drag_button(Right, true);
+    game.physical_buttons.remove(&Left);
+    game.track_drag_button(Left, false);
+    assert_eq!(game.drag_button, None);
+    game.pointer(Point { x: 30.0, y: 30.0 }).unwrap();
+    assert!(game.hovers.borrow().is_empty());
+    assert!(game.drags.borrow().is_empty());
+    assert!(game.observed.borrow().is_empty());
+
+    // Release Right: movement is now hover.
+    game.physical_buttons.remove(&Right);
+    game.track_drag_button(Right, false);
+    game.pointer(Point { x: 40.0, y: 40.0 }).unwrap();
+    assert_eq!(*game.hovers.borrow(), [([5.0, 5.0], (20.0, 20.0))]);
+    assert_eq!(*game.observed.borrow(), [([5.0, 5.0], (20.0, 20.0))]);
+
+    // Drag cancelled by container gate does not notify observer.
+    game.observed.borrow_mut().clear();
+    game.physical_buttons.insert(Left);
+    game.track_drag_button(Left, true);
+    game.cancel_container = true;
+    game.pointer(Point { x: 50.0, y: 50.0 }).unwrap();
+    assert_eq!(game.drags.borrow().len(), 1);
+    assert!(game.observed.borrow().is_empty());
+
+    // Accepted drag notifies observer once.
+    game.cancel_container = false;
+    game.pointer(Point { x: 60.0, y: 60.0 }).unwrap();
+    assert_eq!(game.drags.borrow().len(), 2);
+    assert_eq!(*game.observed.borrow(), [([5.0, 5.0], (30.0, 30.0))]);
+}
+""".replace("TRACK", track).replace("DRAG", drag).replace("MOVED", moved).replace("OBSERVE", observe_drag).replace("CURSOR", cursor)
+        with tempfile.TemporaryDirectory() as folder:
+            src, exe = Path(folder) / "motion.rs", Path(folder) / "motion.exe"
             src.write_text(fixture, encoding="utf-8")
             subprocess.run(["rustc", "--edition=2024", "--test", str(src), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
