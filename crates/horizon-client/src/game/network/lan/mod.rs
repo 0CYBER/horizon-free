@@ -165,6 +165,13 @@ impl LanHost {
         }
     }
 
+    /// Test only: mark `uuid` as this host's integrated owner, as the
+    /// integrated server does for its own player.
+    #[cfg(test)]
+    pub(in crate::game) fn set_owner_for_test(&mut self, uuid: u128) {
+        self.owner = Some(Owner { uuid, saved: None });
+    }
+
     /// The players on `conns` (with their turns' state) and what is kept for the mobs `mobs` (the guest each sees,
     /// its hurt and swing state), lent to region host `r` for its tick; `guests` are the ones the hub split off for
     /// every region at once.

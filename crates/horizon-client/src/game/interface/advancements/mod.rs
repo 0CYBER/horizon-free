@@ -7,6 +7,9 @@ mod icons;
 #[cfg(test)]
 #[path = "inventory_changed_tests.rs"]
 mod inventory_changed_tests;
+#[cfg(test)]
+#[path = "local_player_triggers_tests.rs"]
+mod local_player_triggers_tests;
 use horizon_client::actions::Action;
 use horizon_client::{
     advancements::{self as adv, EntityView, Frame, ItemView, Progress, Tree},
@@ -2701,6 +2704,27 @@ impl Game<'_> {
             };
             adv::conditions(&c["player"], &ctx, w) && adv::block(c, pos, w)
         });
+    }
+    /// The block-contact criteria of a tick's motion events
+    /// (`ServerPlayer.onInsideBlock`, `HoneyBlock.entityInside`):
+    /// `enter_block` for every block the player's pass was inside, and
+    /// `slide_down_block` on the twentieth tick. Shared by the guest drain
+    /// (`guest_body`) and the integrated owner's drain (`record_combat`), so
+    /// both fire the same triggers once per event.
+    pub(super) fn drain_motion_triggers(&mut self, events: &[horizon_client::motion::MotionEvent]) {
+        for event in events {
+            match event {
+                horizon_client::motion::MotionEvent::EnterBlock { state } => {
+                    self.trigger_enter_block(*state);
+                }
+                horizon_client::motion::MotionEvent::HoneySlide { pos, .. }
+                    if self.world.game_time % 20 == 0 =>
+                {
+                    self.trigger_honey_slide([pos.x, pos.y, pos.z]);
+                }
+                _ => {}
+            }
+        }
     }
     /// `TargetBlockTrigger`: signal and projectile conditions are evaluated in
     /// the shooter's context, including distance from the shooter.

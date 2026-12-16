@@ -819,6 +819,15 @@ impl Game<'_> {
         blow: Option<(String, Option<u32>)>,
     ) {
         const TRIGGER: &str = "minecraft:entity_killed_player";
+        // The integrated owner already fired it in its serving turn
+        // (`record_combat`'s local drain); a LAN guest's fires only here.
+        if self
+            .guest_combat
+            .get(&conn)
+            .is_some_and(|c| c.killed_player_already_fired())
+        {
+            return;
+        }
         let now = self.world.game_time;
         let Some(id) = self
             .guest_combat
@@ -876,7 +885,7 @@ impl Game<'_> {
     /// The dying guest's last blow (`LivingEntity.getLastDamageSource`), its
     /// damage type and causing entity as the combat record held them, as a
     /// damage source: the projectile as the direct entity.
-    pub(super) fn guest_killing_blow(
+    pub(in crate::game) fn guest_killing_blow(
         &self,
         blow: Option<(String, Option<u32>)>,
         at: [f64; 3],
@@ -893,7 +902,7 @@ impl Game<'_> {
 
     /// The entity behind a combat record's id, as `trigger`'s predicates see
     /// it: the player in place, a guest, or a mob.
-    pub(super) fn guest_entity_view(
+    pub(in crate::game) fn guest_entity_view(
         &self,
         id: u32,
         trigger: &str,

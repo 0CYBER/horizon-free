@@ -99,6 +99,10 @@ pub(super) struct CombatTracker {
     /// at removal, in `guest_respawn` (`PlayerList.respawn` removes the dead
     /// player, and `LivingEntity.remove` rechecks the tracker).
     death_leave_pending: bool,
+    /// The integrated owner's `entity_killed_player` already fired for this
+    /// death (`Entity.awardKillScore`, once at `die`); cleared while the
+    /// player is alive, so the next death fires again.
+    killed_player_fired: bool,
     /// Attackers of damage dealt this tick, claimed by the matching
     /// `RecordedDamage` event.
     pending: Vec<PendingAttacker>,
@@ -319,6 +323,12 @@ impl CombatTracker {
     fn mark(&mut self) {
         let marks = (self.pending.len(), self.pending_direct.len());
         self.noted_since.get_or_insert(marks);
+    }
+    /// Whether `entity_killed_player` already fired for this death (the
+    /// owner's drain in `record_combat`); `guest_die` then owes
+    /// the integrated owner nothing more.
+    pub(in crate::game) fn killed_player_already_fired(&self) -> bool {
+        self.killed_player_fired
     }
     /// `CombatTracker.getKiller`'s credited attacker: the entity that last
     /// hurt the body, within a hundred ticks of the hurt.
@@ -845,6 +855,70 @@ impl Game<'_> {
         self.combat.projectile_direct = None;
         self.combat.projectile_attacker = None;
         self.combat.fall_before = self.player.as_ref().map_or(0.0, |p| p.fall_distance);
+        // The integrated owner's block-contact criteria and death trigger:
+        // a LAN guest's turn drains theirs in its body (`guest_body`) and
+        // its death fires from `guest_die`; the owner's serving turn drains
+        // here instead, exactly once per event.
+        if self.acting_is_integrated_owner() {
+            self.drain_motion_triggers(events);
+            self.owner_killed_player_trigger();
+        }
+    }
+    /// Whether `conn` is the integrated server's owner: the guest whose
+    /// uuid is the host's owner (`IntegratedServer`'s own player), as
+    /// opposed to a LAN guest.
+    pub(in crate::game) fn conn_is_integrated_owner(&self, conn: u32) -> bool {
+        let Some(host) = self.lan.as_ref() else {
+            return false;
+        };
+        let Some(owner) = host.owner.as_ref() else {
+            return false;
+        };
+        host.hub.guest(conn).is_some_and(|g| g.uuid == owner.uuid)
+    }
+
+    /// Whether the player in place is the integrated owner in its serving
+    /// turn. A LAN guest's turn is not: its drains stay in `guest_body` and
+    /// `guest_die`, unchanged. Nobody acting (a fixture's in-place player)
+    /// is not a production turn and drains nothing here.
+    pub(in crate::game) fn acting_is_integrated_owner(&self) -> bool {
+        match self.lan_acting {
+            None => false,
+            Some(conn) => self.conn_is_integrated_owner(conn),
+        }
+    }
+
+    /// `Entity.awardKillScore` for the integrated owner: when the damage
+    /// this drain recorded killed them, `entity_killed_player` with the
+    /// entity the combat record credits (`LivingEntity.getKillCredit`) and
+    /// the killing blow, once per death.
+    pub(super) fn owner_killed_player_trigger(&mut self) {
+        const TRIGGER: &str = "minecraft:entity_killed_player";
+        let Some(player) = self.player.as_ref() else {
+            return;
+        };
+        // A totem that fired on the lethal blow leaves health ≤ 0 with
+        // `totem_used` set until `apply_totem` restores it at turn-leave,
+        // after this drain: that save is no death, so nothing fires (as
+        // `guest_die` only ever saw the restored health).
+        if !player.health.dead_or_dying() || player.health.totem_used {
+            self.combat.killed_player_fired = false;
+            return;
+        }
+        if self.combat.killed_player_fired {
+            return;
+        }
+        let now = self.world.game_time;
+        let Some(id) = self.combat.kill_credit(now) else {
+            return;
+        };
+        let at = [player.position.x, player.position.y, player.position.z];
+        let Some(killer) = self.guest_entity_view(id, TRIGGER) else {
+            return;
+        };
+        let blow = self.guest_killing_blow(self.combat.killing_blow(), at, TRIGGER);
+        self.combat.killed_player_fired = true;
+        self.trigger_killed_as(TRIGGER, &killer, blow.as_ref());
     }
     /// `FallLocation.getCurrentFallLocation` and the fall distance so far.
     fn fall_location(&self) -> (Option<&'static str>, f32) {
