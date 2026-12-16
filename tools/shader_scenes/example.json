@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "seed": "5",
+  "resolution": [
+    1280,
+    720
+  ],
+  "options": {
+    "renderDistance": 12,
+    "fov": 70
+  },
+  "gamerules": {
+    "advance_time": false,
+    "advance_weather": false,
+    "spawn_mobs": false
+  },
+  "settle_seconds": 3,
+  "scenes": [
+    {
+      "name": "example_ground_noon",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        68,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear",
+      "setup": [
+        "setblock 10 67 -16 minecraft:torch"
+      ]
+    }
+  ]
+}

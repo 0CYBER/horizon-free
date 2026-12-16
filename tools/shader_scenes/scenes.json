@@ -1,0 +1,261 @@
+{
+  "version": 1,
+  "seed": "5",
+  "resolution": [
+    1280,
+    720
+  ],
+  "options": {
+    "renderDistance": 12,
+    "simulationDistance": 8,
+    "fov": 70,
+    "gamma": 0.5,
+    "ao": "true",
+    "biomeBlendRadius": 2,
+    "mipmapLevels": 4,
+    "renderClouds": "true",
+    "cloudRange": 64,
+    "entityShadows": "true",
+    "particles": 0,
+    "entityDistanceScaling": 1,
+    "chunkSectionFadeInTime": 0,
+    "vignette": "false",
+    "bobView": "true",
+    "fovEffectScale": 1,
+    "screenEffectScale": 1,
+    "improvedTransparency": "false",
+    "cutoutLeaves": "true",
+    "weatherRadius": 10
+  },
+  "gamerules": {
+    "advance_time": false,
+    "advance_weather": false,
+    "spawn_mobs": false,
+    "random_tick_speed": 0
+  },
+  "settle_seconds": 3,
+  "scenes": [
+    {
+      "name": "ow_ground_noon",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        68,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "ow_ground_sunset",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        68,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 0,
+      "time": 12500,
+      "weather": "clear"
+    },
+    {
+      "name": "ow_ground_night",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        68,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 0,
+      "time": 18000,
+      "weather": "clear"
+    },
+    {
+      "name": "ow_ground_rain",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        68,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "rain"
+    },
+    {
+      "name": "ow_birdseye_noon",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        150,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 45,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "ow_mobs_noon",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        13.5,
+        68,
+        -13.5
+      ],
+      "yaw": 90,
+      "pitch": 5,
+      "time": 6000,
+      "weather": "clear",
+      "setup": [
+        "summon minecraft:villager 8.5 68.5 -15.0 {NoAI:1b,NoGravity:1b,Silent:1b,Rotation:[90f,0f]}",
+        "summon minecraft:pig 8.5 68.5 -13.5 {NoAI:1b,NoGravity:1b,Silent:1b,Rotation:[90f,0f]}",
+        "summon minecraft:sheep 8.5 68.5 -12.0 {NoAI:1b,NoGravity:1b,Silent:1b,Rotation:[90f,0f]}"
+      ]
+    },
+    {
+      "name": "ow_cave_dark",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        -220.5,
+        -7,
+        -193.5
+      ],
+      "yaw": 150,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "ow_cave_lit",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        -220.5,
+        -7,
+        -193.5
+      ],
+      "yaw": 150,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear",
+      "setup": [
+        "setblock -233 -8 -204 minecraft:torch",
+        "setblock -232 -6 -200 minecraft:torch",
+        "setblock -230 -8 -207 minecraft:torch",
+        "setblock -229 -8 -203 minecraft:torch",
+        "setblock -228 -8 -199 minecraft:torch",
+        "setblock -226 -8 -209 minecraft:torch"
+      ]
+    },
+    {
+      "name": "ow_lush_cave",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        -542.5,
+        22,
+        116.5
+      ],
+      "yaw": 330,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "ow_underwater",
+      "dimension": "minecraft:overworld",
+      "pos": [
+        -556.5,
+        55,
+        212.5
+      ],
+      "yaw": 315,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear",
+      "settle_seconds": 35
+    },
+    {
+      "name": "nether_wastes",
+      "dimension": "minecraft:the_nether",
+      "pos": [
+        -88.5,
+        82,
+        7.5
+      ],
+      "yaw": 330,
+      "pitch": 15,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "nether_crimson",
+      "dimension": "minecraft:the_nether",
+      "pos": [
+        -154.5,
+        83,
+        -84.5
+      ],
+      "yaw": 30,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "nether_warped",
+      "dimension": "minecraft:the_nether",
+      "pos": [
+        119.5,
+        96,
+        -84.5
+      ],
+      "yaw": 180,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "nether_soul_sand",
+      "dimension": "minecraft:the_nether",
+      "pos": [
+        -52.5,
+        69,
+        5.5
+      ],
+      "yaw": 120,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "nether_basalt",
+      "dimension": "minecraft:the_nether",
+      "pos": [
+        -18.5,
+        39,
+        19.5
+      ],
+      "yaw": 270,
+      "pitch": 0,
+      "time": 6000,
+      "weather": "clear"
+    },
+    {
+      "name": "end_island",
+      "dimension": "minecraft:the_end",
+      "pos": [
+        0.5,
+        80,
+        45.5
+      ],
+      "yaw": 180,
+      "pitch": 15,
+      "time": 6000,
+      "weather": "clear"
+    }
+  ]
+}

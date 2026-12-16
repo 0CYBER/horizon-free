@@ -1,0 +1,6 @@
+__pycache__/
+*.world/
+*.world.new/
+*.world.old/
+reference/**/*.png
+out/
