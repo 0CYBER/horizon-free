@@ -355,6 +355,43 @@ pub trait BlockStatesBackend {
         stack: &ItemStack,
     ) -> Option<bool>;
     /// Side: both.
+    /// `BlockState.getLightDampening()`: how many light levels `state` stops, 0 to 15 (stone 15,
+    /// water and leaves 1, glass and air 0). None for an unknown state.
+    #[access(Metadata)]
+    fn block_state_light_dampening(&self, state: BlockState) -> Option<u8>;
+    /// Side: both.
+    /// `BlockState.isSuffocating` for the state alone (without a level position): stone and mud
+    /// yes, glass, leaves, moving pistons and extended pistons no, retracted pistons yes. Reads
+    /// the level's suffocation rules (the world's `#minecraft:causes_suffocation` on the server).
+    /// None for an unknown state and when the answer needs a position or a block entity (a
+    /// shulker box or a dynamic collision shape); use [`LevelRef::state_is_suffocating`] there.
+    #[access(Metadata)]
+    fn block_state_is_suffocating(&self, state: BlockState) -> Option<bool>;
+    /// Side: both.
+    /// `BlockState.isValidSpawn` for `state` and `entity_type` (`minecraft:zombie`,
+    /// `minecraft:parrot`, `minecraft:polar_bear`): whether a mob of that type may spawn on top
+    /// of `state`. None for an unknown state or an entity type with no spawn species.
+    #[access(Metadata)]
+    fn block_state_is_valid_spawn(&self, state: BlockState, entity_type: &str) -> Option<bool>;
+    /// Side: both.
+    /// `BlockState.isSuffocating(level, pos)` for a supplied `state` at `pos`, which need not be
+    /// the block stored there, so a camouflaged block can ask about the state it shows. Runs the
+    /// level's suffocation rules over its block entities: a shulker box suffocates unless the
+    /// shulker box block entity at `pos` is not closed (no block entity there counts as closed);
+    /// a dynamic collision shape is tested at `pos`. Reads active and parked server levels and
+    /// the client's current or viewed level, never loads chunks. On a viewed level, whose
+    /// shulker animation state is not maintained, an answer that needs a position or block
+    /// entity is None rather than a guessed closed box; constant answers still read. None for
+    /// an unloaded or out-of-height position, a stale handle, an unknown state, or a collision
+    /// query error.
+    #[access(WorldOnly)]
+    fn level_state_is_suffocating(
+        &self,
+        level: LevelRef,
+        state: BlockState,
+        pos: [i32; 3],
+    ) -> Option<bool>;
+    /// Side: both.
     /// Whether `state`'s block belongs to `class` (`block instanceof ...`), read from the game's
     /// exported block-behaviour tables (including mod blocks inheriting a vanilla template).
     /// None for an unknown state.

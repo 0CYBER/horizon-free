@@ -6,7 +6,7 @@ use super::native_server::PlayerRead;
 use horizon_client::items::ItemStack;
 use horizon_core::geometry::VoxelShape;
 use horizon_world::registry::BlockStateId;
-use mod_api::{BlockLanding, Identifier, PathType, PlayerRef, StateCollision};
+use mod_api::{BlockLanding, Identifier, LevelRef, PathType, PlayerRef, StateCollision};
 
 /// Convert a [`VoxelShape`] into block-local `[min_x, min_y, min_z, max_x, max_y, max_z]` boxes.
 pub(in crate::game) fn voxel_shape_boxes(shape: &VoxelShape) -> Vec<[f64; 6]> {
@@ -135,6 +135,68 @@ impl Game<'_> {
         self.pack.assets.registry.state(state)?;
         let name = &self.res.facts().get(state).name;
         Some(self.items().correct_for_drops(Some(stack), name))
+    }
+    /// `BlockState.getLightDampening()`. None for an unknown state.
+    pub(super) fn block_state_light_dampening(&self, state: BlockStateId) -> Option<u8> {
+        self.pack.assets.registry.state(state)?;
+        Some(self.res.facts().get(state).dampening)
+    }
+    /// `BlockState.isSuffocating` for the state alone (without a level position). None for an
+    /// unknown state or when the answer depends on a position or block entity.
+    pub(super) fn block_state_is_suffocating(&self, state: BlockStateId) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        self.mob_suffocation().constant(state)
+    }
+    /// `BlockState.isValidSpawn` for `state` and `entity_type`. None for an unknown state or an
+    /// entity type with no spawn species.
+    pub(super) fn block_state_is_valid_spawn(
+        &self,
+        state: BlockStateId,
+        entity_type: &str,
+    ) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        let species = horizon_client::mobs::spawn_rules::species_of_vanilla_id(entity_type)
+            .or_else(|| self.res.mob_types().get(entity_type).map(|t| t.species))?;
+        Some(horizon_client::mobs::spawn_rules::is_valid_spawn_on(
+            species,
+            self.res.facts(),
+            self.res.mob_data(),
+            state,
+        ))
+    }
+    /// `BlockState.isSuffocating(level, pos)` for a supplied `state` at `pos` (which need not
+    /// be the block stored there). Reads active and parked server levels and the client's
+    /// current or viewed level, never loads chunks. On a viewed level, whose shulker
+    /// animation state is not maintained (its block events change nothing yet), an answer
+    /// that needs a position or block entity is None rather than a guessed closed box;
+    /// constant answers still read. None for an unloaded or out-of-height position, a stale
+    /// handle, an unknown state, or a collision query error.
+    pub(super) fn level_state_is_suffocating(
+        &self,
+        level: LevelRef,
+        state: BlockStateId,
+        pos: [i32; 3],
+    ) -> Option<bool> {
+        self.pack.assets.registry.state(state)?;
+        let world = self.native_level_view_world(level)?;
+        if !world.is_loaded_at(pos[0], pos[1], pos[2]) {
+            return None;
+        }
+        let suffocation = self.mob_suffocation();
+        let viewed = !self.is_logical_server()
+            && self
+                .remote
+                .as_ref()
+                .is_some_and(|remote| remote.logged_in && level.dimension() != remote.level_key);
+        if viewed && suffocation.constant(state).is_none() {
+            return None;
+        }
+        let mut scene = horizon_client::collisions::SceneCollisions {
+            world,
+            binding: suffocation.collisions(),
+            subject: None,
+        };
+        suffocation.is_suffocating(&mut scene, state, pos).ok()
     }
     /// Whether `state`'s block belongs to `class` (`block instanceof ...`), read from the game's
     /// exported block-behaviour tables. None for an unknown state.
@@ -397,6 +459,55 @@ mod tests {
             );
             assert_eq!(facts.enchant_power_bonus(stone), Some(0.0));
 
+            // Light dampening: stone 15, water and leaves 1, glass and air 0.
+            let water = state("minecraft:water");
+            let leaves = state("minecraft:oak_leaves");
+            let air = state("minecraft:air");
+            assert_eq!(facts.light_dampening(stone), Some(15));
+            assert_eq!(facts.light_dampening(water), Some(1));
+            assert_eq!(facts.light_dampening(leaves), Some(1));
+            assert_eq!(facts.light_dampening(glass), Some(0));
+            assert_eq!(facts.light_dampening(air), Some(0));
+
+            // Constant suffocation: stone and mud yes, glass/leaves/moving piston no,
+            // shulker box needs a position so None.
+            let mud = state("minecraft:mud");
+            let moving_piston = state("minecraft:moving_piston");
+            let shulker = state("minecraft:shulker_box");
+            let piston_retracted = state("minecraft:piston");
+            assert_eq!(facts.is_suffocating(stone), Some(true));
+            assert_eq!(facts.is_suffocating(mud), Some(true));
+            assert_eq!(facts.is_suffocating(glass), Some(false));
+            assert_eq!(facts.is_suffocating(leaves), Some(false));
+            assert_eq!(facts.is_suffocating(moving_piston), Some(false));
+            assert_eq!(facts.is_suffocating(piston_retracted), Some(true));
+            assert_eq!(facts.is_suffocating(shulker), None);
+
+            // Spawn validity: stone yes, slab/glowstone no, leaves for ocelot/parrot,
+            // ice for polar bear, magma for fire-immune mobs, non-mob entity None.
+            let slab = state("minecraft:stone_slab");
+            let magma = state("minecraft:magma_block");
+            assert_eq!(facts.is_valid_spawn(stone, "minecraft:zombie"), Some(true));
+            assert_eq!(facts.is_valid_spawn(slab, "minecraft:zombie"), Some(false));
+            assert_eq!(
+                facts.is_valid_spawn(glowstone, "minecraft:zombie"),
+                Some(false)
+            );
+            assert_eq!(facts.is_valid_spawn(leaves, "minecraft:ocelot"), Some(true));
+            assert_eq!(facts.is_valid_spawn(leaves, "minecraft:parrot"), Some(true));
+            assert_eq!(
+                facts.is_valid_spawn(leaves, "minecraft:zombie"),
+                Some(false)
+            );
+            assert_eq!(
+                facts.is_valid_spawn(ice, "minecraft:polar_bear"),
+                Some(true)
+            );
+            assert_eq!(facts.is_valid_spawn(ice, "minecraft:zombie"), Some(false));
+            assert_eq!(facts.is_valid_spawn(magma, "minecraft:blaze"), Some(true));
+            assert_eq!(facts.is_valid_spawn(magma, "minecraft:zombie"), Some(false));
+            assert_eq!(facts.is_valid_spawn(stone, "minecraft:arrow"), None);
+
             // Guest 12's hand: empty harvests dirt but not stone; a wooden pickaxe stone too.
             let player = game.player(12).unwrap();
             let hold = |game: &mut super::Game<'_>, stack: Option<ItemStack>| {
@@ -474,6 +585,59 @@ mod tests {
             assert_eq!(level.is_redstone_conductor(game, [6, 64, 5]), Some(false));
             // A chunk the level doesn't hold has no block to read.
             assert_eq!(level.is_redstone_conductor(game, [500, 64, 5]), None);
+
+            // `LevelRef::state_is_suffocating`: tests a supplied state (not the stored block) at
+            // a level position, consulting the shulker box block entity there when needed.
+            use horizon_client::block_entity_anim::{Shulker, ShulkerStatus};
+            let state = |name: &str| -> BlockState {
+                registry
+                    .default_state(name)
+                    .unwrap()
+                    .try_into_api()
+                    .unwrap()
+            };
+            let stone = state("minecraft:stone");
+            let glass = state("minecraft:glass");
+            let shulker = state("minecraft:shulker_box");
+            let pos = [7, 64, 5];
+
+            // State-only read of a shulker box stays None (needs a position).
+            assert_eq!(game.block_states().is_suffocating(shulker), None);
+
+            // Supplied states over an air cell, without modifying the world.
+            assert_eq!(level.state_is_suffocating(game, stone, pos), Some(true));
+            assert_eq!(level.state_is_suffocating(game, glass, pos), Some(false));
+            // No shulker block entity at `pos` counts as closed (`Blocks.shulkerBox`).
+            assert_eq!(level.state_is_suffocating(game, shulker, pos), Some(true));
+
+            // With a shulker box block entity at `pos`, only Closed suffocates; stone ignores it.
+            for status in [
+                ShulkerStatus::Closed,
+                ShulkerStatus::Opening,
+                ShulkerStatus::Opened,
+                ShulkerStatus::Closing,
+            ] {
+                game.world.shulkers.insert(
+                    pos,
+                    Shulker {
+                        status,
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(
+                    level.state_is_suffocating(game, shulker, pos),
+                    Some(status == ShulkerStatus::Closed),
+                );
+                assert_eq!(level.state_is_suffocating(game, stone, pos), Some(true));
+            }
+            // Adjacent loaded cell with no shulker box block entity still counts as closed.
+            assert_eq!(
+                level.state_is_suffocating(game, shulker, [8, 64, 5]),
+                Some(true)
+            );
+            // Unloaded chunk and out-of-height positions return None.
+            assert_eq!(level.state_is_suffocating(game, stone, [500, 64, 5]), None);
+            assert_eq!(level.state_is_suffocating(game, stone, [7, 1000, 5]), None);
         });
     }
 

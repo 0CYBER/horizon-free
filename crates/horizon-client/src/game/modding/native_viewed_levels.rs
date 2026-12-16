@@ -196,6 +196,22 @@ mod tests {
         assert_eq!(state(&game, own, POCKET), Some(1));
         assert_eq!(state(&game, viewed, [3, 71, 5]), Some(1));
         assert_eq!(state(&game, viewed, [3, 80, 5]), Some(0));
+        // `state_is_suffocating`: a constant answer reads on a viewed level, but a shulker
+        // box needs its animation state, which a viewed level does not maintain, so it is
+        // None there rather than a guessed closed box; the player's own level (no block
+        // entity at `POCKET`) counts it closed.
+        let stone = api(1);
+        let shulker: BlockState = game
+            .pack
+            .assets
+            .registry
+            .default_state("minecraft:shulker_box")
+            .unwrap()
+            .try_into_api()
+            .unwrap();
+        assert_eq!(viewed.state_is_suffocating(&game, stone, POCKET), Some(true));
+        assert_eq!(viewed.state_is_suffocating(&game, shulker, POCKET), None);
+        assert_eq!(own.state_is_suffocating(&game, shulker, POCKET), Some(true));
         // A level the server did not open has no handle.
         assert_eq!(game.level("minecraft:the_end"), None);
     }

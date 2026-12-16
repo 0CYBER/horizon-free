@@ -197,6 +197,41 @@ fn immune_tag(s: Species) -> Option<&'static str> {
         _ => None,
     }
 }
+/// The species of a vanilla entity type id (`minecraft:zombie`), or `None` for an id that has
+/// no spawn species.
+pub fn species_of_vanilla_id(id: &str) -> Option<Species> {
+    static BY_ID: std::sync::LazyLock<std::collections::HashMap<&'static str, Species>> =
+        std::sync::LazyLock::new(|| {
+            super::species::ALL
+                .iter()
+                .map(|d| (d.name, d.species))
+                .collect()
+        });
+    BY_ID.get(id.strip_prefix("minecraft:")?).copied()
+}
+/// `BlockState.isValidSpawn(level, pos, type)` for a block state alone (from its name and
+/// exported spawn flags).
+pub fn spawn_state_valid(s: Species, block_name: &str, state_flags: u16) -> bool {
+    if block_name == "minecraft:magma_block" {
+        return fire_immune(s);
+    }
+    let bit = match s {
+        Species::Ocelot | Species::Parrot => data::VALID_SPAWN_LEAVES,
+        Species::PolarBear => data::VALID_SPAWN_ICE,
+        _ => data::VALID_SPAWN,
+    };
+    state_flags & bit != 0
+}
+/// `BlockState.isValidSpawn` for a state id, reading its block name and spawn flags from the
+/// tables.
+pub fn is_valid_spawn_on(
+    s: Species,
+    facts: &BlockFacts,
+    mob_data: &data::MobData,
+    state: BlockStateId,
+) -> bool {
+    spawn_state_valid(s, &facts.get(state).name, mob_data.state(state).flags)
+}
 /// `BlockState.isValidSpawn(level, pos, type)` for the block at a position.
 pub fn is_valid_spawn<L: SpawnLevel>(s: Species, l: &L, x: i32, y: i32, z: i32) -> bool {
     // One read of the block: its name and its flags come from the same state.
@@ -1157,6 +1192,69 @@ mod mod_spawn_rule_tests {
             level.data.heightmap("ruby:undeclared"),
             "MOTION_BLOCKING_NO_LEAVES"
         );
+    }
+
+    #[test]
+    fn spawn_state_valid_handles_leaves_ice_magma_and_species_lookup() {
+        assert!(spawn_state_valid(
+            Species::Zombie,
+            "minecraft:stone",
+            data::VALID_SPAWN
+        ));
+        assert!(!spawn_state_valid(
+            Species::Zombie,
+            "minecraft:stone_slab",
+            0
+        ));
+        // Leaves admit ocelots and parrots, not zombies.
+        assert!(spawn_state_valid(
+            Species::Ocelot,
+            "minecraft:oak_leaves",
+            data::VALID_SPAWN_LEAVES
+        ));
+        assert!(spawn_state_valid(
+            Species::Parrot,
+            "minecraft:oak_leaves",
+            data::VALID_SPAWN_LEAVES
+        ));
+        assert!(!spawn_state_valid(
+            Species::Zombie,
+            "minecraft:oak_leaves",
+            data::VALID_SPAWN_LEAVES
+        ));
+        // Ice admits polar bears, not zombies.
+        assert!(spawn_state_valid(
+            Species::PolarBear,
+            "minecraft:ice",
+            data::VALID_SPAWN_ICE
+        ));
+        assert!(!spawn_state_valid(
+            Species::Zombie,
+            "minecraft:ice",
+            data::VALID_SPAWN_ICE
+        ));
+        // Magma blocks admit only fire-immune species.
+        assert!(spawn_state_valid(
+            Species::Blaze,
+            "minecraft:magma_block",
+            data::VALID_SPAWN
+        ));
+        assert!(!spawn_state_valid(
+            Species::Zombie,
+            "minecraft:magma_block",
+            data::VALID_SPAWN
+        ));
+        // Species lookup resolves vanilla mob ids and rejects non-mob ids.
+        assert_eq!(
+            species_of_vanilla_id("minecraft:zombie"),
+            Some(Species::Zombie)
+        );
+        assert_eq!(
+            species_of_vanilla_id("minecraft:polar_bear"),
+            Some(Species::PolarBear)
+        );
+        assert_eq!(species_of_vanilla_id("minecraft:arrow"), None);
+        assert_eq!(species_of_vanilla_id("zombie"), None);
     }
 
     /// `NaturalSpawner.isValidEmptySpawnBlock` also rejects a signal source.

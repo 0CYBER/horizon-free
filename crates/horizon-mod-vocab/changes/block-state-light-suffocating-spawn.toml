@@ -1,0 +1,8 @@
+ids = [
+    "handle:BlockStates::light_dampening",
+    "handle:BlockStates::is_suffocating",
+    "handle:BlockStates::is_valid_spawn",
+    "handle:LevelRef::state_is_suffocating",
+]
+why = "Mods inspecting or camouflaging as other blocks need vanilla's block-state answers for light dampening (getLightDampening), suffocation (isSuffocating, both state-only with None when position or block entity state matters and level-positional for a supplied state), and spawn validity (isValidSpawn) without guessing from shapes and block lists."
+migrate = "Additive."
