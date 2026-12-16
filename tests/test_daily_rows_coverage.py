@@ -48,6 +48,19 @@ class DailyRowsCoverage(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("no leg runs horizon-world's shard", problems[0])
 
+    def test_a_split_daily_rows_leg_runs_rows_by_either_leg_name(self):
+        rows = [row("horizon-relay", "b", "test:tunnel")]
+        with unittest.mock.patch.dict(ignored_shards.DAILY_ROWS_COUNTS, {".": 2}):
+            split = [*ignored_shards.expand(ignored_shards.SHARDS),
+                     *ignored_shards.daily_rows_leg_names("."), "daily-rows-launcher"]
+            self.assertIn("daily-rows#1of2", split)
+            self.assertEqual(check.daily_problems(rows, self.TARGETS, split), [])
+            # The plain leg name no longer runs anything once split.
+            plain = [*ignored_shards.expand(ignored_shards.SHARDS), "daily-rows", "daily-rows-launcher"]
+            problems = check.daily_problems(rows, self.TARGETS, plain)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("no leg runs it", problems[0])
+
     def test_a_row_must_name_a_package_and_one_of_its_targets(self):
         problems = check.daily_problems([row("horizon-nothing", "a"), row("horizon-relay", "b", "test:missing")],
                                         self.TARGETS, FULL)

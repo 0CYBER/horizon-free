@@ -112,7 +112,7 @@ def expected_shards():
     """The `shards` leg's matrix jobs the daily run must have, from the matrix's own source
     (tools/ci/ignored_shards.py --matrix --all): every package shard and every daily-rows leg."""
     return [f"shards / ignored-tests-shards ({shard})"
-            for shard in [*ignored_shards.expand(ignored_shards.SHARDS), *ignored_shards.DAILY_ROWS_LEGS.values()]]
+            for shard in [*ignored_shards.expand(ignored_shards.SHARDS), *(leg for workspace in ignored_shards.WORKSPACES for leg in ignored_shards.daily_rows_leg_names(workspace))]]
 
 
 def job_green(job):

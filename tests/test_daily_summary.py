@@ -228,6 +228,13 @@ class DailySummaryTests(unittest.TestCase):
         self.assertEqual(text, "a run did not complete; still running past 60 s: `ok::name`")
         self.assertEqual(summary.stopped_text({"shard": "x"}), "`x` did not complete")
 
+    def test_a_split_daily_rows_leg_is_expected_by_its_leg_names(self):
+        with mock.patch.dict(summary.ignored_shards.DAILY_ROWS_COUNTS, {".": 2}):
+            expected = summary.expected_shards()
+        self.assertIn("shards / ignored-tests-shards (daily-rows#1of2)", expected)
+        self.assertIn("shards / ignored-tests-shards (daily-rows#2of2)", expected)
+        self.assertNotIn("shards / ignored-tests-shards (daily-rows)", expected)
+
     def test_every_shard_of_the_matrix_must_report_by_name(self):
         launcher = "shards / ignored-tests-shards (daily-rows-launcher)"
         self.assertIn(launcher, summary.expected_shards())

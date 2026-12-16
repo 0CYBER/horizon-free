@@ -48,6 +48,10 @@ DAILY_ROWS = "daily-rows"
 # workspace builds GPUI and the launcher from nothing (25 minutes on 8 cores, measured cold), which does not fit beside
 # the other packages' groups in one 60-minute leg. Coverage, not spreading a slow job.
 DAILY_ROWS_LEGS = {".": DAILY_ROWS, "launcher": "daily-rows-launcher"}
+# A daily-rows leg split over several jobs (`daily-rows#1of2`, ...), by workspace folder: the
+# longest leg is split first when its time outgrows one job (the partitioning itself is in
+# tools/ci/ignored_tests.py). Empty today: every workspace's daily rows run in one leg.
+DAILY_ROWS_COUNTS = {}
 # What a package's tests need built that `cargo test` does not build itself, by package: the one command, run
 # before its tests by the daily run (tools/ci/ignored_tests.py), so they
 # cannot drift. horizon-mod-package's holder tests start the `holder_actor` example from beside their test executable
@@ -98,6 +102,16 @@ def workspace_members():
 def daily_rows_leg(package):
     """The leg that runs `package`'s daily rows that no package shard runs (DAILY_ROWS_LEGS, by its workspace)."""
     return DAILY_ROWS_LEGS[workspace_members()[package][1]]
+
+
+def daily_rows_leg_names(workspace="."):
+    """Every daily-rows leg of `workspace`: `daily-rows#1of2`, ... when its leg is split
+    /// (DAILY_ROWS_COUNTS), else the plain leg; empty for a workspace with no daily-rows leg."""
+    leg = DAILY_ROWS_LEGS.get(workspace)
+    if leg is None:
+        return []
+    count = DAILY_ROWS_COUNTS.get(workspace, 1)
+    return [leg] if count == 1 else [f"{leg}#{number}of{count}" for number in range(1, count + 1)]
 
 
 def workspace_targets():
@@ -201,7 +215,7 @@ if __name__ == "__main__":
     every = arguments[:2] == ["--matrix", "--all"]
     selected = len(arguments) == 3 and arguments[0] == "--matrix"
     if every:
-        shards = [*expand(SHARDS), *DAILY_ROWS_LEGS.values()]
+        shards = [*expand(SHARDS), *(leg for workspace in WORKSPACES for leg in daily_rows_leg_names(workspace))]
     elif selected:
         shards = expand(select(rust_changes.changed_paths(arguments[1], arguments[2]), workspace_dependencies()))
     else:

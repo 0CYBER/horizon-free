@@ -50,8 +50,10 @@ def daily_problems(rows, targets, matrix):
         elif ignored_tests.shard_runs(row.package, row.reference):
             if not any(ignored_tests.parse_shard(shard)[0] == row.package for shard in matrix):
                 problems.append(f"{where}: no leg runs {row.package}'s shard")
-        elif (leg := ignored_shards.daily_rows_leg(row.package)) not in matrix or \
+        elif not any(leg in matrix for leg in ignored_shards.daily_rows_leg_names(
+                ignored_shards.workspace_members()[row.package][1])) or \
                 row.test not in groups.get((row.package, row.reference), ()):
+            leg = ignored_shards.daily_rows_leg(row.package)
             problems.append(f"{where}: no leg runs it (the {leg} leg is missing)")
     return problems
 
