@@ -290,3 +290,59 @@ fn piglin_picks_up_wanted_item_in_reach_without_line_of_sight() {
         })
     });
 }
+
+/// `Mob.aiStep` pickup reach (#20559): a piglin whose brain did not turn this
+/// tick (NoAI, paused, or a DAB-skipped turn) still takes a wanted item whose
+/// box overlaps its box grown by (1, 0, 1), and leaves one that does not --
+/// sideways, above its head, and below its feet. Sensing an item stays with
+/// the brain turn (paused_piglin_only_notices_gold_on_resume).
+#[test]
+#[ignore = "daily"]
+fn a_piglin_without_a_brain_turn_picks_up_by_box_reach() {
+    use horizon_core::geometry::Vec3;
+
+    mod_platform::testing::with_mods(Vec::new().into(), || {
+        with_game(|g| {
+            g.build_registries();
+            g.set_allow_commands(true);
+            g.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            // (piglin feet, item position, takes): centres may be up to
+            // width/2 + 1 + 0.125 apart sideways, and the item's box may lie
+            // from 0.25 below the feet to the mob's height above them.
+            for (piglin, item, takes) in [
+                ([0.5, 100.0, 0.5], [1.85, 100.0, 0.5], true),
+                ([0.5, 100.0, 0.5], [2.0, 100.0, 0.5], false),
+                ([0.5, 100.0, 0.5], [1.5, 101.5, 0.5], true),
+                ([0.5, 100.5, 0.5], [1.5, 100.0, 0.5], false),
+            ] {
+                g.mobs.clear();
+                g.dropped.clear();
+                assert!(
+                    g.run_command("summon minecraft:piglin 0 100 0 {IsImmuneToZombification:1b}")
+                );
+                g.mobs[0].extra.set_main_hand(None);
+                g.mobs[0].position = Vec3::new(piglin[0], piglin[1], piglin[2]);
+                g.mobs[0].no_ai = true;
+                g.mobs[0].age = 10;
+                assert_ne!(g.mobs[0].extra.piglin.brain_tick, g.mobs[0].age);
+                let id = g.mobs[0].id;
+                g.creatures.ticked.insert(id);
+                g.spawn_item(ItemStack::new("minecraft:gold_ingot", 1), item, [0.0; 3], 0);
+                g.piglin_pickups();
+                assert_eq!(
+                    item_stack(&g.mobs[0], OFFHAND).is_some(),
+                    takes,
+                    "piglin {piglin:?} item {item:?}"
+                );
+                assert_eq!(
+                    g.dropped.is_empty(),
+                    takes,
+                    "piglin {piglin:?} item {item:?}"
+                );
+            }
+        })
+    });
+}

@@ -246,12 +246,11 @@ pub fn piglin_pickups<L: PiglinLevel + ?Sized>(l: &mut L) {
         let p = l.parts();
         let m = &p.mobs[i];
         // This pass runs after travel even on a paused or DAB-skipped tick.
-        // Only a brain turn can sense an item and start or advance admiration.
-        if m.species() != Species::Piglin
-            || !m.alive()
-            || !p.ticked.contains(&m.id)
-            || m.extra.piglin.brain_tick != m.age
-        {
+        // `Mob.aiStep`'s looting runs on every ticked tick, with or without a
+        // brain turn (NoAI included); only sensing an item and counting
+        // admiration down from a sighting need the brain turn.
+        let brain_turn = m.extra.piglin.brain_tick == m.age;
+        if m.species() != Species::Piglin || !m.alive() || !p.ticked.contains(&m.id) {
             continue;
         }
         let id = m.id;
@@ -281,33 +280,43 @@ pub fn piglin_pickups<L: PiglinLevel + ?Sized>(l: &mut L) {
             .map(|(j, _)| j);
         // NearestItemSensor: the nearest wanted item within 32 that the piglin
         // sees (eye to eye); GoToWantedItem then walks to it within 9 blocks.
-        let w = l.mob_world();
-        let eye = Vec3::new(pos.x, m.eye_y(), pos.z);
-        let nearest = dropped
-            .iter()
-            .enumerate()
-            .map(|(j, e)| (j, e.position.distance_squared(pos)))
-            .filter(|(_, d)| *d < 32.0 * 32.0)
-            .filter(|&(j, _)| l.piglin_wants(m, &dropped[j].stack))
-            .filter(|&(j, _)| {
-                // ItemEntity's eye height is 0.2125.
-                // Pass the piglin's feet Y so `CollisionContext.of(piglin)` treats
-                // scaffolding occupied by the piglin as open rather than its stable top slab.
-                // Position-only context is sufficient because piglins never hold scaffolding.
-                let e = &dropped[j];
-                let at = Vec3::new(
-                    e.position.x,
-                    e.position.y + ItemEntity::EYE_HEIGHT,
-                    e.position.z,
-                );
-                w.line_of_sight_for(Some(pos.y), eye, at)
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1));
-        let loved = nearest.is_some_and(|(j, _)| l.piglin_loved(&dropped[j].stack.item));
-        l.admire_seen_item(i, nearest.map(|(_, d)| d), loved);
+        // That sensing is the brain's, so it needs a brain turn; the pickup
+        // above it (`Mob.aiStep`, and `PiglinAi.pickUpItem`'s admiration) does not.
+        let nearest = if brain_turn {
+            let w = l.mob_world();
+            let eye = Vec3::new(pos.x, m.eye_y(), pos.z);
+            dropped
+                .iter()
+                .enumerate()
+                .map(|(j, e)| (j, e.position.distance_squared(pos)))
+                .filter(|(_, d)| *d < 32.0 * 32.0)
+                .filter(|&(j, _)| l.piglin_wants(m, &dropped[j].stack))
+                .filter(|&(j, _)| {
+                    // ItemEntity's eye height is 0.2125.
+                    // Pass the piglin's feet Y so `CollisionContext.of(piglin)` treats
+                    // scaffolding occupied by the piglin as open rather than its stable top slab.
+                    // Position-only context is sufficient because piglins never hold scaffolding.
+                    let e = &dropped[j];
+                    let at = Vec3::new(
+                        e.position.x,
+                        e.position.y + ItemEntity::EYE_HEIGHT,
+                        e.position.z,
+                    );
+                    w.line_of_sight_for(Some(pos.y), eye, at)
+                })
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        } else {
+            None
+        };
+        if brain_turn {
+            let loved = nearest.is_some_and(|(j, _)| l.piglin_loved(&dropped[j].stack.item));
+            l.admire_seen_item(i, nearest.map(|(_, d)| d), loved);
+        }
         let target = in_reach.or_else(|| nearest.filter(|(_, d)| *d <= 81.0).map(|(j, _)| j));
         let Some(j) = target else {
-            l.parts().mobs[i].extra.point = None;
+            if brain_turn {
+                l.parts().mobs[i].extra.point = None;
+            }
             continue;
         };
         let p = l.parts();

@@ -364,3 +364,73 @@ fn the_liked_player_lookup_only_accepts_survival_and_creative() {
         }
     });
 }
+
+/// `Mob.aiStep` pickup reach (#20559): an allay's reach is its box grown by
+/// (1, 1, 1), so a matching drop whose box overlaps that grown box is taken
+/// with no AI even when its centre point lies outside it, one past the grow
+/// is left, and one whose box top reaches the grow from below is taken.
+#[test]
+#[ignore = "daily"]
+fn an_allay_takes_a_drop_by_its_box_within_one_grown_reach() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    let held_allay = |game: &mut Game<'_>, tail: i32, at: &str| {
+        assert!(game.run_command(&format!(
+            "summon allay {at} {{NoAI:1b,PersistenceRequired:1b,NoGravity:1b,UUID:[I;24726,0,0,{tail}]}}"
+        )));
+        let i = match game.target_with_uuid([24726, 0, 0, tail]) {
+            Some(super::commands::Target::Mob(id)) => {
+                game.mobs.iter().position(|m| m.id == id).unwrap()
+            }
+            other => panic!("{other:?}"),
+        };
+        game.mobs[i]
+            .extra
+            .set_main_hand_stack(Some(ItemStack::new("minecraft:diamond", 1)));
+        game.creatures.ticked.insert(game.mobs[i].id);
+        i
+    };
+    let i = held_allay(&mut game, 6, "10.5 101 8.5");
+    // Past the grow: the drop's box (centre 1.45 away, box from 1.325) does
+    // not meet the grown box (edge at width/2 + 1 = 1.175 from the centre).
+    game.spawn_item(
+        ItemStack::new("minecraft:diamond", 1),
+        [11.95, 101.0, 8.5],
+        [0.0; 3],
+        0,
+    );
+    game.tick_allays();
+    assert_eq!(allay::inventory(&game.mobs[i]).map(|s| s.count), None);
+    assert_eq!(game.dropped.len(), 1);
+    game.dropped.clear();
+    // Centre 1.25 away: its point is outside the grown box, its box (from
+    // 1.125) overlaps it, so the allay takes it.
+    game.spawn_item(
+        ItemStack::new("minecraft:diamond", 1),
+        [11.75, 101.0, 8.5],
+        [0.0; 3],
+        0,
+    );
+    let reach = allay::pickup_reach(game.mobs[i].bounds());
+    let drop = &game.dropped[0];
+    assert!(!reach.contains(drop.position));
+    assert!(reach.intersects(drop.bounds()));
+    game.tick_allays();
+    assert_eq!(allay::inventory(&game.mobs[i]).map(|s| s.count), Some(1));
+    assert!(game.dropped.is_empty());
+    // The (1, 1, 1) grow reaches one block below the feet as well: a drop
+    // whose box top (feet - 0.95) crosses the grown box's bottom is taken.
+    let below = held_allay(&mut game, 7, "20.5 101 8.5");
+    game.spawn_item(
+        ItemStack::new("minecraft:diamond", 1),
+        [20.5, 99.8, 8.5],
+        [0.0; 3],
+        0,
+    );
+    game.tick_allays();
+    assert_eq!(
+        allay::inventory(&game.mobs[below]).map(|s| s.count),
+        Some(1)
+    );
+    assert!(game.dropped.is_empty());
+}

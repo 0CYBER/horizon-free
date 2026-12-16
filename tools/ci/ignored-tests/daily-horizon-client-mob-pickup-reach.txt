@@ -1,0 +1,3 @@
+horizon-client game::piglin_admire_tests::a_piglin_without_a_brain_turn_picks_up_by_box_reach lib daily resources
+horizon-client game::allay_pickup_cooldown_tests::an_allay_takes_a_drop_by_its_box_within_one_grown_reach lib daily resources
+horizon-client game::sulfur_cubes::tests::a_sulfur_cube_swallows_by_box_reach lib daily resources
