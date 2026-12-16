@@ -223,19 +223,24 @@ impl VegetationPatchFeature {
                         || (self.extra_edge != 0.0 && random.next_float() <= self.extra_edge))
                 {
                     let mut pos = tb::offset(origin, dx, 0, dz);
+                    // The column scans read each position once: the state at `pos` is carried
+                    // across both scans and the surface test below.
+                    let mut state = read(world, pos)?;
                     let mut offset = 0;
-                    while self.blocks.is_air(read(world, pos)?) && offset < self.vertical_range {
+                    while self.blocks.is_air(state) && offset < self.vertical_range {
                         pos = tb::relative(pos, inwards, 1);
                         offset += 1;
+                        state = read(world, pos)?;
                     }
                     let mut offset = 0;
-                    while !self.blocks.is_air(read(world, pos)?) && offset < self.vertical_range {
+                    while !self.blocks.is_air(state) && offset < self.vertical_range {
                         pos = tb::relative(pos, outwards, 1);
                         offset += 1;
+                        state = read(world, pos)?;
                     }
                     let below = tb::relative(pos, inwards, 1);
                     let below_state = read(world, below)?;
-                    if self.blocks.is_air(read(world, pos)?)
+                    if self.blocks.is_air(state)
                         && world
                             .state_face_sturdy(below_state, below, outwards)
                             .map_err(query)?
@@ -813,8 +818,7 @@ impl MultifaceGrowthFeature {
                     direction.opposite(),
                 ),
             };
-            if self.can_spread_into(world, pos, target, face)? {
-                let old = read(world, target)?;
+            if let Some(old) = self.can_spread_into(world, pos, target, face)? {
                 let Some(new) = self.state_for_placement(world, old, target, face)? else {
                     return Ok(false);
                 };
@@ -824,13 +828,14 @@ impl MultifaceGrowthFeature {
         }
         Ok(false)
     }
+    /// The state at `target` when the spread may land there, so the caller does not re-read it.
     fn can_spread_into<W: FeatureWorld + PlacementContext>(
         &self,
         world: &mut W,
         source: [i32; 3],
         target: [i32; 3],
         face: Direction,
-    ) -> TreeResult<bool, W::Error> {
+    ) -> TreeResult<Option<BlockStateId>, W::Error> {
         let existing = read(world, target)?;
         let replaceable = if self.sculk {
             let against = read(world, tb::relative(target, face, 1))?;
@@ -858,7 +863,10 @@ impl MultifaceGrowthFeature {
         } else {
             self.default_replaceable(existing)
         };
-        Ok(replaceable && self.valid_for_placement(world, existing, target, face)?)
+        Ok(
+            (replaceable && self.valid_for_placement(world, existing, target, face)?)
+                .then_some(existing),
+        )
     }
     fn default_replaceable(&self, existing: BlockStateId) -> bool {
         self.blocks.is_air(existing)
