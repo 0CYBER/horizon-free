@@ -19,7 +19,13 @@
   <a href="https://playhorizon.dev/docs/install"><b>Install guide</b></a> ·
   <a href="https://playhorizon.dev/docs/"><b>Docs</b></a> ·
   <a href="https://playhorizon.dev/mods"><b>Mods</b></a> ·
+  <a href="#official-smp"><b>SMP</b></a> ·
   <a href="https://discord.gg/playhorizon"><b>Discord</b></a>
+</p>
+
+<p align="center">
+  <b>Official SMP:</b> <code>play.playhorizon.dev</code><br>
+  <sub>Running on Horizon's Rust server. Join with Horizon or any Minecraft: Java Edition 26.3 client.</sub>
 </p>
 
 <p align="center">
@@ -32,6 +38,13 @@
 
 <p align="center">
   <sub>*Against Java Edition with Sodium, Lithium, FerriteCore and ImmediatelyFast on a Ryzen 7 9800X3D with an RTX 5080. More computers on the <a href="https://playhorizon.dev/benchmarks">benchmarks page</a>.</sub>
+</p>
+
+<h2 align="center">Official SMP</h2>
+
+<p align="center">
+  Our community survival server at <code>play.playhorizon.dev</code> runs on Horizon's own Rust server.<br>
+  Everyone is welcome with Horizon or any Minecraft: Java Edition 26.3 client, no mods required. Say hi on <a href="https://discord.gg/playhorizon">Discord</a>.
 </p>
 
 <h2 align="center">What you get</h2>
