@@ -273,10 +273,13 @@ fn bake_into(
                 continue;
             }
             let face = face.as_ref().ok_or_else(|| error("null model face"))?;
-            let material = model.material(&face.texture)?.cloned().unwrap_or(Material {
-                sprite: "minecraft:missingno".to_owned(),
-                force_translucent: false,
-            });
+            let material = model
+                .material(&face.texture)?
+                .cloned()
+                .unwrap_or_else(|| Material {
+                    sprite: "minecraft:missingno".to_owned(),
+                    force_translucent: false,
+                });
             output.push(bake_face(
                 element,
                 face,
@@ -385,7 +388,7 @@ fn bake_obj(
         } else {
             model.material(slot)?
         };
-        let material = material.cloned().unwrap_or(Material {
+        let material = material.cloned().unwrap_or_else(|| Material {
             sprite: "minecraft:missingno".to_owned(),
             force_translucent: false,
         });
