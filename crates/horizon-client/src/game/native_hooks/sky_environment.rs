@@ -26,7 +26,8 @@ mod sky_environment_tests {
     #[mod_api::__subscriptions]
     impl Hooks for NoonRain {
         fn sky_environment(&self, _: &dyn ClientHost, event: &mut SkyEnvironmentEvent) {
-            event.day_time = event.day_time.div_euclid(24000) * 24000 + 6000;
+            let noon = i128::from(event.day_time).div_euclid(24000) * 24000 + 6000;
+            event.day_time = i64::try_from(noon).unwrap_or(event.day_time);
             event.rain = 1.0;
             event.thunder = f32::NAN;
         }

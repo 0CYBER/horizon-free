@@ -9297,6 +9297,11 @@ impl Game<'_> {
         // boundary, not while constructing Frame after geometry has been extracted.
         let fog = self.frame_fog(camera, &sky, biome, water_fog);
         if !title {
+            // Cloud colour follows the frame's sky, as fog does: a client mod may tint it
+            // or hide the clouds, and only the picture follows.
+            let mut cloud_color = sky.cloud_color;
+            self.native_compute_cloud_color(alpha as f32, camera.to_array(), &mut cloud_color);
+            sky.cloud_color = horizon_client::clouds::accepted_color(sky.cloud_color, cloud_color);
             self.client_particle_geometry(camera, alpha, fov_degrees, &mut entities);
         }
         let mut world_geometry = self.world_geometry.take().expect("view storage");

@@ -12,6 +12,19 @@ pub fn visible(mode: &str, alpha: f32) -> bool {
     mode != "false" && has_color(alpha)
 }
 
+/// `compute_cloud_color`'s answer: the edited colour replaces the game's only when every
+/// component is finite and in 0..=1; otherwise the game's whole colour stays.
+pub fn accepted_color(original: [f32; 4], edited: [f32; 4]) -> [f32; 4] {
+    if edited
+        .iter()
+        .all(|v| v.is_finite() && (0.0..=1.0).contains(v))
+    {
+        edited
+    } else {
+        original
+    }
+}
+
 /// `buildFlatCell`: bottom plane, in both windings for the culled cloud pipeline.
 pub fn flat_cell(x: f32, z: f32, bottom: f32) -> [[[f32; 3]; 4]; 2] {
     let p = [
@@ -1322,6 +1335,23 @@ mod tests {
             let (rebuilt, uniform) = mesh.prepare(&input);
             assert_eq!(rebuilt, rebuild);
             assert_eq!(uniform.offset[1], offset);
+        }
+    }
+
+    #[test]
+    fn a_mod_cloud_colour_is_accepted_only_when_finite_and_in_range() {
+        let original = [0.4, 0.5, 0.6, 0.7];
+        assert_eq!(
+            accepted_color(original, [0.0, 1.0, 0.25, 0.0]),
+            [0.0, 1.0, 0.25, 0.0]
+        );
+        for edited in [
+            [f32::NAN, 0.5, 0.5, 1.0],
+            [0.5, f32::INFINITY, 0.5, 1.0],
+            [0.5, 0.5, -0.1, 1.0],
+            [0.5, 0.5, 0.5, 1.1],
+        ] {
+            assert_eq!(accepted_color(original, edited), original, "{edited:?}");
         }
     }
 }

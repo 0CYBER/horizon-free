@@ -1,0 +1,3 @@
+ids = ["hook:compute_cloud_color", "type:ComputeCloudColorEvent"]
+why = "Adds a client hook where the frame's cloud colour is read: mods may tint the clouds or hide them by writing the RGBA colour, after the dimension's visual/cloud_color is sampled and before the cloud mesh is prepared. Only finite components in 0..=1 are accepted; any other write keeps the game's whole colour. It fires once a frame in a world, not on title panoramas, and changes the picture only."
+migrate = "Additive. Listen on the client and write event.color; later listeners see earlier listeners' writes."
