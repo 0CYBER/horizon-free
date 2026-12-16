@@ -1,0 +1,3 @@
+horizon-client game::recipe_book::tests::remote_recipe_book_add_remove_fires_once_per_packet lib daily resources
+horizon-client game::recipe_book::tests::local_recipe_book_sync_fires_once_per_change lib daily resources
+horizon-client game::native_recipes::tests::synced_install_coalesces_a_held_recipe_book_change lib daily resources

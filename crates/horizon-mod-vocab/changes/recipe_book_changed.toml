@@ -1,0 +1,3 @@
+ids = ["hook:recipe_book_changed", "method:Hooks::recipe_book_changed", "type:RecipeBookChangedEvent"]
+why = "When the client's recipe book entries change (added, replaced, removed, or renumbered), including on join, on recipe reload, and when recipes arrive from the server. Fires once per applied book update. Client-side."
+migrate = "Mods using the mod API should listen to the RecipeBookChangedEvent hook. Existing mod code continues to compile unchanged."

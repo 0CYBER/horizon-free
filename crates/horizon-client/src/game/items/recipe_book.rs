@@ -525,6 +525,9 @@ impl Game<'_> {
         }
         ui.client_known = Some(known.clone());
         ui.client_version += 1;
+        // Local changes reach mods where the client book catches up, once per
+        // sync that changed it.
+        self.recipe_book_changed_now();
     }
     /// Every entry of the book, in its order (`native_recipes`).
     pub(super) fn recipe_book_entries(&mut self) -> Vec<Entry> {
@@ -1856,6 +1859,7 @@ impl Game<'_> {
         // the empty fallback until the book panel next opens (#21435).
         self.ensure_book();
         self.recipe_toast(&toast);
+        self.recipe_book_changed_now();
     }
     /// ClientboundRecipeBookRemovePacket.
     pub(super) fn remote_recipe_book_remove(
@@ -1870,6 +1874,7 @@ impl Game<'_> {
             }
         }
         self.recipe_ui.client_version += 1;
+        self.recipe_book_changed_now();
     }
     /// ClientboundRecipeBookSettingsPacket: each book's open and filter flags.
     pub(super) fn remote_recipe_book_settings(
@@ -2515,6 +2520,143 @@ mod tests {
             };
             assert_eq!(open(game, "minecraft:crafting"), Some(BookType::Crafting));
             assert_eq!(open(game, "minecraft:cartography_table"), None);
+        });
+    }
+
+    /// `remote_recipe_book_add` and `remote_recipe_book_remove` each deliver
+    /// `recipe_book_changed` exactly once per packet, not once per entry. A
+    /// packet applied before the player exists is delivered once on the
+    /// retry, and not again after.
+    #[test]
+    #[ignore = "daily"]
+    fn remote_recipe_book_add_remove_fires_once_per_packet() {
+        use crate::game::Screen;
+        use mod_api::{ClientHost, Hooks, ModEntry, RecipeBookChangedEvent};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct Listener(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Listener {
+            fn recipe_book_changed(&self, _: &mut dyn ClientHost, _: &mut RecipeBookChangedEvent) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let mods: mod_api::Mods = vec![ModEntry::new(
+            "listener",
+            Box::new(Listener(delivered.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                let (pipe, _server) = horizon_protocol::connection::Pipe::pair();
+                game.connect_local(pipe, "Crafter").unwrap();
+                game.screen = Screen::Inventory;
+                game.container = None;
+                let entry = |id| horizon_protocol::packets::recipes::RecipeBookEntry {
+                    id,
+                    display: horizon_protocol::packets::recipes::RecipeDisplay::Shapeless {
+                        ingredients: Vec::new(),
+                        result: horizon_protocol::packets::recipes::SlotDisplay::Empty,
+                        station: horizon_protocol::packets::recipes::SlotDisplay::Empty,
+                    },
+                    group: 0,
+                    category: 0,
+                    requirements: None,
+                    flags: 0,
+                };
+                let version_before = game.recipe_ui.client_version;
+
+                // Applied before the player exists: held, not delivered.
+                game.remote_recipe_book_add(horizon_protocol::packets::recipes::RecipeBookAdd {
+                    replace: false,
+                    entries: vec![entry(0), entry(1)],
+                });
+                assert_eq!(game.recipe_ui.client.displays().len(), 2);
+                assert_eq!(delivered.load(Ordering::Relaxed), 0);
+
+                // The retry delivers the held update once, and only once.
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::new(0.5, 100.0, 0.5),
+                    )
+                    .unwrap(),
+                );
+                game.recipes_received_now();
+                assert_eq!(delivered.load(Ordering::Relaxed), 1);
+                game.recipes_received_now();
+                assert_eq!(delivered.load(Ordering::Relaxed), 1);
+
+                // With a player, each packet delivers once.
+                game.remote_recipe_book_add(horizon_protocol::packets::recipes::RecipeBookAdd {
+                    replace: false,
+                    entries: vec![entry(2)],
+                });
+                assert_eq!(game.recipe_ui.client.displays().len(), 3);
+                assert_eq!(delivered.load(Ordering::Relaxed), 2);
+                game.remote_recipe_book_remove(
+                    horizon_protocol::packets::recipes::RecipeBookRemove { ids: vec![1] },
+                );
+                assert_eq!(game.recipe_ui.client.displays().len(), 2);
+                assert_eq!(delivered.load(Ordering::Relaxed), 3);
+                assert_eq!(game.recipe_ui.client_version, version_before + 3);
+            });
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn local_recipe_book_sync_fires_once_per_change() {
+        use crate::game::Screen;
+        use mod_api::{ClientHost, Hooks, ModEntry, RecipeBookChangedEvent};
+        use std::sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        };
+        struct Listener(Arc<AtomicUsize>);
+        #[mod_api::__subscriptions]
+        impl Hooks for Listener {
+            fn recipe_book_changed(&self, _: &mut dyn ClientHost, _: &mut RecipeBookChangedEvent) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let delivered = Arc::new(AtomicUsize::new(0));
+        let mods: mod_api::Mods = vec![ModEntry::new(
+            "listener",
+            Box::new(Listener(delivered.clone())),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_client_game(|game| {
+                game.screen = Screen::Inventory;
+                game.container = None;
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::new(0.5, 100.0, 0.5),
+                    )
+                    .unwrap(),
+                );
+                game.level.recipe_book.recipes.remove("minecraft:stick");
+                let (_, initial) = game.recipe_book_displays();
+                assert_eq!(delivered.load(Ordering::Relaxed), 1);
+                game.level
+                    .recipe_book
+                    .recipes
+                    .insert("minecraft:stick".to_owned());
+                let (_, displays) = game.recipe_book_displays();
+                assert_eq!(delivered.load(Ordering::Relaxed), 2);
+                assert!(displays.len() > initial.len());
+                game.recipe_book_displays();
+                assert_eq!(delivered.load(Ordering::Relaxed), 2);
+                game.level.recipe_book.recipes.remove("minecraft:stick");
+                let (_, displays) = game.recipe_book_displays();
+                assert_eq!(delivered.load(Ordering::Relaxed), 3);
+                assert_eq!(displays.len(), initial.len());
+            });
         });
     }
 }
