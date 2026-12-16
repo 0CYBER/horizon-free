@@ -351,19 +351,33 @@ impl PalettedContainer {
 
 /// Resolve duplicate imported palette tags once, not once per cell on every save.
 fn duplicate_palette_slots(palette: &[Tag]) -> Option<Box<[u32]>> {
-    use std::collections::hash_map::Entry;
+    // Small palettes dominate chunk sections: scanning for an earlier equal
+    // tag avoids hashing every Tag (usually a compound) into a throwaway
+    // HashMap. Larger palettes keep the hash index.
+    if palette.len() > 16 {
+        use std::collections::hash_map::Entry;
 
-    let mut seen = HashMap::with_capacity(palette.len());
+        let mut seen = HashMap::with_capacity(palette.len());
+        let mut aliases: Option<Box<[u32]>> = None;
+        for (id, tag) in (0u32..).zip(palette) {
+            match seen.entry(tag) {
+                Entry::Vacant(slot) => {
+                    slot.insert(id);
+                }
+                Entry::Occupied(slot) => {
+                    let aliases =
+                        aliases.get_or_insert_with(|| (0..palette.len() as u32).collect());
+                    aliases[id as usize] = *slot.get();
+                }
+            }
+        }
+        return aliases;
+    }
     let mut aliases: Option<Box<[u32]>> = None;
-    for (id, tag) in (0u32..).zip(palette) {
-        match seen.entry(tag) {
-            Entry::Vacant(slot) => {
-                slot.insert(id);
-            }
-            Entry::Occupied(slot) => {
-                let aliases = aliases.get_or_insert_with(|| (0..palette.len() as u32).collect());
-                aliases[id as usize] = *slot.get();
-            }
+    for (id, tag) in palette.iter().enumerate() {
+        if let Some(first) = palette[..id].iter().position(|t| t == tag) {
+            let aliases = aliases.get_or_insert_with(|| (0..palette.len() as u32).collect());
+            aliases[id] = first as u32;
         }
     }
     aliases
