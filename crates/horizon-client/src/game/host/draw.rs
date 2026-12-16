@@ -232,6 +232,19 @@ impl DrawContext for GameDrawContext<'_, '_> {
         let rect = self.translated_rect(rect);
         self.clips.push(self.surface, rect)
     }
+    fn request_cursor(&mut self, shape: CursorShape) {
+        use horizon_client::widgets::{Cursor, request_cursor};
+        request_cursor(match shape {
+            CursorShape::Ibeam => Cursor::Ibeam,
+            CursorShape::Crosshair => Cursor::Crosshair,
+            CursorShape::PointingHand => Cursor::PointingHand,
+            CursorShape::ResizeNs => Cursor::ResizeNs,
+            CursorShape::ResizeEw => Cursor::ResizeEw,
+            CursorShape::ResizeAll => Cursor::ResizeAll,
+            CursorShape::NotAllowed => Cursor::NotAllowed,
+            _ => Cursor::Arrow,
+        });
+    }
     fn pop_clip(&mut self) -> Result<(), GuiClipRefusal> {
         self.clips.pop(self.surface)
     }

@@ -40,6 +40,35 @@ the sign's block position and whether its front side is being edited. It returns
 editor open, or outside a world. A close of the sign editor always sends the sign update, however it
 closes; there is no close that skips it, because the vanilla client never omits that packet.
 
+## The mouse cursor over a mod's controls
+
+The game shows a pointing hand over its buttons and an I-beam over its text fields. A mod that draws its own
+controls asks for the same with `DrawContext::request_cursor(shape)`, vanilla's
+`GuiGraphicsExtractor.requestCursor`, while the mouse is over one:
+
+```rust,ignore
+fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+    if host.mod_screen() != Some(ID) {
+        return;
+    }
+    let [x, y, w, h] = self.divider;
+    let [mx, my] = event.screen.mouse;
+    if (x..x + w).contains(&mx) && (y..y + h).contains(&my) {
+        event.draw.request_cursor(CursorShape::ResizeEw);
+    }
+}
+```
+
+`CursorShape` has vanilla's eight `CursorTypes`: `Arrow`, `Ibeam`, `Crosshair`, `PointingHand`, `ResizeNs`,
+`ResizeEw`, `ResizeAll` and `NotAllowed`. The enum is `#[non_exhaustive]`.
+
+- **One frame.** A request lasts for the frame it is made in, so ask in each frame the mouse is over your control.
+  A frame that asks for nothing shows the arrow: there is nothing to reset when the mouse leaves or the screen
+  closes.
+- **The last request wins**, whether a mod or one of the game's widgets made it.
+- **When it doesn't show.** While the pointer is grabbed (it is hidden), with the player's Allow Cursor Changes
+  option off, or while the keyboard or a controller moves the focus.
+
 ## Grabbing the pointer on a mod's own screen
 
 A mod's own screen (`mod_screen_open`) frees the pointer, as every screen does. A screen that turns a

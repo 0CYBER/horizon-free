@@ -6,8 +6,7 @@
 use crate::gamepad::ScrollArea;
 use std::cell::{Cell, RefCell};
 
-/// The mouse cursor a frame's widgets asked for (`CursorTypes`; the others
-/// aren't asked for yet).
+/// The mouse cursor a frame's widgets asked for (`CursorTypes`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cursor {
     #[default]
@@ -20,6 +19,10 @@ pub enum Cursor {
     ResizeNs,
     /// `CursorTypes.RESIZE_EW`: a slider held horizontally.
     ResizeEw,
+    /// `CursorTypes.RESIZE_ALL`: only mods ask for it.
+    ResizeAll,
+    /// `CursorTypes.CROSSHAIR`: only mods ask for it.
+    Crosshair,
 }
 
 thread_local! {

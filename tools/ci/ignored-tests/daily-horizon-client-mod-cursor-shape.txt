@@ -1,0 +1,2 @@
+# A mod's cursor requests (DrawContext::request_cursor, #24951) through the game's dispatch to the window's cursor.
+horizon-client game::gui_cursor_tests::a_mods_last_cursor_request_shows_for_that_frame_only lib daily resources

@@ -265,6 +265,16 @@ pub trait DrawContext {
     fn pop_clip(&mut self) -> Result<(), GuiClipRefusal> {
         unimplemented!("DrawContext::pop_clip")
     }
+    /// `GuiGraphicsExtractor.requestCursor`: the mouse cursor becomes `shape` for this frame, as
+    /// vanilla shows the hand over its buttons and the I-beam over its text fields. Ask in each
+    /// frame the mouse is over your control ([`ClientHost::cursor`](crate::ClientHost)): a frame
+    /// that asks for nothing shows the arrow, so there is nothing to reset. The frame's last
+    /// request wins, the game's own widgets included. Nothing shows while the pointer is
+    /// grabbed, with the player's Allow Cursor Changes option off, or while the keyboard or a
+    /// controller drives the screen.
+    fn request_cursor(&mut self, shape: CursorShape) {
+        unimplemented!("DrawContext::request_cursor")
+    }
     /// Draws living entity `entity` standing in `view.rect`, `view.size` GUI
     /// pixels a block, turned as `view.look` says: vanilla's
     /// `InventoryScreen.renderEntityInInventoryFollowsMouse` (`GuiEntityLook::At`

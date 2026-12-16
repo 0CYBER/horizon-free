@@ -538,6 +538,8 @@ impl Game<'_> {
                 Cursor::NotAllowed => winit::window::CursorIcon::NotAllowed,
                 Cursor::ResizeNs => winit::window::CursorIcon::NsResize,
                 Cursor::ResizeEw => winit::window::CursorIcon::EwResize,
+                Cursor::ResizeAll => winit::window::CursorIcon::Move,
+                Cursor::Crosshair => winit::window::CursorIcon::Crosshair,
             });
         }
         self.cursor_icon = effective;

@@ -1,0 +1,2 @@
+ids = ["method:DrawContext::request_cursor", "type:CursorShape"]
+why = "A mod's screen can ask for a mouse cursor shape over the controls it draws itself (GuiGraphicsExtractor.requestCursor, #24951): DrawContext::request_cursor(CursorShape), with vanilla's eight CursorTypes. It lasts for that frame and the frame's last request wins, as in vanilla."
