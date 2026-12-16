@@ -13,6 +13,7 @@
 pub mod artifacts;
 mod check;
 pub mod exporters;
+pub mod facts;
 mod files;
 mod inventory;
 pub mod java;
@@ -1507,13 +1508,29 @@ const BLOCK_BEHAVIOR_FILES: [&str; 6] = [
 /// The chunk generator's resource bundle in `<resources>/worldgen` (see GeneratorData::load), from
 /// the jars: structure templates and the worldgen registries.
 fn worldgen_bundles(run: &Run) -> Result<(), String> {
-    (run.log)("Writing the world generator's bundle");
+    write_worldgen_bundles(
+        &run.server,
+        &run.client,
+        &run.resources.join("worldgen"),
+        run.log,
+    )
+}
+
+/// Writes the chunk generator's bundle in `out` from the `server` and `client` jars. Also
+/// `assemble`'s, which has the client jar alone and passes it for both: it holds both sides'
+/// data pack.
+pub(crate) fn write_worldgen_bundles(
+    server_jar: &Path,
+    client_jar: &Path,
+    out: &Path,
+    log: Log,
+) -> Result<(), String> {
+    (log)("Writing the world generator's bundle");
     let started = Instant::now();
-    let out = run.resources.join("worldgen");
-    mkdir(&out)?;
+    mkdir(out)?;
     // Structure templates: gzip NBT files under structure/<namespace>/<path>.nbt.
     let prefix = "data/minecraft/structure/";
-    let (server, client) = (open_zip(&run.server)?, open_zip(&run.client)?);
+    let (server, client) = (open_zip(server_jar)?, open_zip(client_jar)?);
     // zip_names gives each name once.
     let templates: Vec<String> = zip_names(&server)?
         .into_iter()
@@ -1537,7 +1554,7 @@ fn worldgen_bundles(run: &Run) -> Result<(), String> {
             &pyjson::dumps(&resources, &pyjson::COMPACT),
         )
     })?;
-    (run.log)(&format!(
+    (log)(&format!(
         "Wrote the world generator's bundle{}",
         took(started)
     ));

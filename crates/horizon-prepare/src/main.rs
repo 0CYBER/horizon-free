@@ -19,6 +19,8 @@ Usage: horizon-prepare [--prepare] [--server-jar PATH] [--minecraft-dir PATH] [-
                        [--version-json PATH] [--client-jar PATH] [--libraries-dir PATH] [--assets-dir PATH]
                        [--java-home PATH] [--complete] [--progress json]
        horizon-prepare --check [--root PATH] [--output PATH]
+       horizon-prepare pack-facts --resources DIR --out FILE
+       horizon-prepare assemble --facts FILE --client-jar JAR --asset-index FILE --output DIR [--assets-dir PATH]
        horizon-prepare --launch-api [--root PATH]
        horizon-prepare compile-exporters [--root PATH]
        horizon-prepare sounds [--minecraft-dir PATH] [--version-json PATH] [--assets-dir PATH] [--root PATH] [--output PATH]
@@ -52,6 +54,11 @@ Usage: horizon-prepare [--prepare] [--server-jar PATH] [--minecraft-dir PATH] [-
                         stderr when it can't check. Runs no Java and reads no game files; it tests
                         which files are there and their versions, not their contents (on doubt,
                         prepare again)
+  --resources PATH      pack-facts: the prepared resources to pack (a finished preparation)
+  --out PATH            pack-facts: the facts archive to write (horizon-facts-<version>.zip)
+  --facts PATH          assemble: the published facts archive to combine with your own game files
+  --asset-index PATH    assemble: your version's asset index (assets/indexes/<id>.json); the asset
+                        store is the assets folder above it, or --assets-dir
   --complete            Also copy the sounds, then fail unless --check would pass: one command
                         for resources the game plays with nothing missing
   --progress json       One JSON object a line on stdout: {\"message\": ...} for each log line,
@@ -75,6 +82,10 @@ Full preparation also imports all four after extracting the client JAR's placeho
 horizon-prepare sounds copies the pinned version's sounds (about 380 MB) from the official
 launcher's asset store into the same folder, checking every file. It is optional: without it the
 game is silent. Nothing is downloaded; it needs the version played once from the official launcher.
+
+horizon-prepare pack-facts writes the tables a preparation computes (the exporters' and data
+generator's output) into one archive to publish per version; assemble combines that archive with
+your own client jar and asset store, without Java (docs/prepare-without-java.md).
 ";
 
 /// The folder with research-lock.json: beside the executable in a release folder, else the
@@ -103,6 +114,10 @@ fn main() -> ExitCode {
         output: None,
     };
     let mut root = None;
+    let mut resources = None;
+    let mut out = None;
+    let mut facts_archive = None;
+    let mut asset_index = None;
     let mut check = false;
     let mut complete = false;
     let mut json = false;
@@ -111,7 +126,16 @@ fn main() -> ExitCode {
     let assets = args.next_if(|a| {
         matches!(
             a.to_str(),
-            Some("sounds" | "panorama" | "fonts" | "packs" | "languages" | "compile-exporters")
+            Some(
+                "sounds"
+                    | "panorama"
+                    | "fonts"
+                    | "packs"
+                    | "languages"
+                    | "compile-exporters"
+                    | "pack-facts"
+                    | "assemble"
+            )
         )
     });
     while let Some(arg) = args.next() {
@@ -153,6 +177,10 @@ fn main() -> ExitCode {
             "--java-home" => value("--java-home").map(|v| options.java_home = Some(v)),
             "--root" => value("--root").map(|v| root = Some(v)),
             "--output" => value("--output").map(|v| options.output = Some(v)),
+            "--resources" => value("--resources").map(|v| resources = Some(v)),
+            "--out" => value("--out").map(|v| out = Some(v)),
+            "--facts" => value("--facts").map(|v| facts_archive = Some(v)),
+            "--asset-index" => value("--asset-index").map(|v| asset_index = Some(v)),
             "--check" if inline.is_none() => {
                 check = true;
                 Ok(())
@@ -188,13 +216,42 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    let Some(root) = root.or_else(default_root) else {
-        eprintln!(
-            "horizon-prepare: error: no research-lock.json beside this program or above the current folder; pass --root"
-        );
-        return ExitCode::from(2);
+    // A subcommand missing its flags refused the command line (exit 2), before any work.
+    let command = assets.as_deref().and_then(|a| a.to_str());
+    let missing = match command {
+        Some("pack-facts") if resources.is_none() || out.is_none() => {
+            Some("pack-facts needs --resources DIR and --out FILE")
+        }
+        Some("assemble")
+            if facts_archive.is_none()
+                || options.inputs.client_jar.is_none()
+                || asset_index.is_none()
+                || options.output.is_none() =>
+        {
+            Some(
+                "assemble needs --facts FILE, --client-jar JAR, --asset-index FILE and --output DIR",
+            )
+        }
+        _ => None,
     };
-    options.root = root;
+    if let Some(message) = missing {
+        eprintln!("horizon-prepare: error: {message}");
+        return ExitCode::from(2);
+    }
+    let root = root.or_else(default_root);
+    // Packing and assembling need no research-lock.json: the facts carry the version, and
+    // assembling writes into --output.
+    let standalone = matches!(command, Some("pack-facts" | "assemble"));
+    match root {
+        Some(root) => options.root = root,
+        None if standalone => {}
+        None => {
+            eprintln!(
+                "horizon-prepare: error: no research-lock.json beside this program or above the current folder; pass --root"
+            );
+            return ExitCode::from(2);
+        }
+    }
     if launch_api {
         return match horizon_prepare::artifacts::Lock::read(&options.root) {
             Ok(lock) => {
@@ -241,6 +298,37 @@ fn main() -> ExitCode {
     let result = match assets.as_deref().and_then(|a| a.to_str()) {
         Some("compile-exporters") => horizon_prepare::compile_exporters(&options, &log)
             .inspect(|dir| log(&dir.display().to_string())),
+        Some("pack-facts") => match (resources.as_deref(), out.as_deref()) {
+            (Some(resources), Some(out)) => {
+                horizon_prepare::facts::pack_facts(resources, out, &log)
+            }
+            _ => Err("pack-facts needs --resources DIR and --out FILE".into()),
+        },
+        Some("assemble") => {
+            let sources = match (
+                facts_archive.as_deref(),
+                options.inputs.client_jar.as_deref(),
+                asset_index.as_deref(),
+                options.output.as_deref(),
+            ) {
+                (Some(facts), Some(client_jar), Some(asset_index), Some(output)) => Some((
+                    horizon_prepare::facts::Sources {
+                        facts,
+                        client_jar,
+                        asset_index,
+                        assets_dir: options.inputs.assets_dir.as_deref(),
+                    },
+                    output,
+                )),
+                _ => None,
+            };
+            match sources {
+                Some((sources, output)) => {
+                    horizon_prepare::facts::assemble(&sources, output, &log, &progress)
+                }
+                None => Err("assemble needs --facts FILE, --client-jar JAR, --asset-index FILE and --output DIR".into()),
+            }
+        }
         Some(kind @ ("sounds" | "panorama" | "fonts" | "packs" | "languages")) => {
             horizon_prepare::add_assets(
                 kind,
