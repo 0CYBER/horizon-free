@@ -2270,19 +2270,16 @@ pub fn entry<'a>(
     }
 }
 
-/// The names in WGSL `text` outside its comments (block comments nest), each with its byte
-/// offset, in order.
-pub(crate) fn identifiers(text: &str) -> Vec<(usize, &str)> {
-    let bytes = text.as_bytes();
-    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let mut names = Vec::new();
-    let mut at = 0;
-    while at < bytes.len() {
-        if text[at..].starts_with("//") {
-            at += text[at..].find('\n').unwrap_or(text.len() - at);
+/// Advance over whitespace and WGSL comments, including nested block comments.
+fn skip_trivia(text: &str, mut at: usize) -> usize {
+    while at < text.len() {
+        let rest = text[at..].trim_start();
+        at = text.len() - rest.len();
+        if rest.starts_with("//") {
+            at += text[at..].find(['\n', '\r']).unwrap_or(text.len() - at);
         } else if text[at..].starts_with("/*") {
             let mut depth = 0;
-            while at < bytes.len() {
+            while at < text.len() {
                 let (opens, closes) = (text[at..].starts_with("/*"), text[at..].starts_with("*/"));
                 depth += i32::from(opens) - i32::from(closes);
                 // A character of any width: `at` stays on a boundary.
@@ -2294,7 +2291,26 @@ pub(crate) fn identifiers(text: &str) -> Vec<(usize, &str)> {
                     break;
                 }
             }
-        } else if word(bytes[at]) {
+        } else {
+            break;
+        }
+    }
+    at
+}
+
+/// The names in WGSL `text` outside its comments (block comments nest), each with its byte
+/// offset, in order.
+pub(crate) fn identifiers(text: &str) -> Vec<(usize, &str)> {
+    let bytes = text.as_bytes();
+    let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let mut names = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        at = skip_trivia(text, at);
+        if at == bytes.len() {
+            break;
+        }
+        if word(bytes[at]) {
             let end = at + bytes[at..].iter().take_while(|b| word(**b)).count();
             names.push((at, &text[at..end]));
             at = end;
@@ -2712,9 +2728,67 @@ pub(crate) fn compose_traced(
     composed
 }
 
+/// Count calls to `set_surface` in WGSL `text`: occurrences followed by `(` (across whitespace
+/// and comments) and not immediately preceded by `fn`.
+fn count_set_surface_calls(text: &str) -> usize {
+    let idents = identifiers(text);
+    idents
+        .iter()
+        .enumerate()
+        .filter(|&(i, &(at, name))| {
+            name == "set_surface"
+                && text[skip_trivia(text, at + name.len())..].starts_with('(')
+                && !i.checked_sub(1).is_some_and(|prev| {
+                    let (prev_at, prev_name) = idents[prev];
+                    prev_name == "fn" && skip_trivia(text, prev_at + prev_name.len()) == at
+                })
+        })
+        .count()
+}
+
 /// Whether a material stage's `source` (with its prelude) calls `set_surface` itself, and so
 /// needs the surface target, which a pack without it doesn't pay for.
 pub fn calls_set_surface(source: &str) -> bool {
-    let call = "set_surface(";
-    source.matches(call).count() > MATERIAL_HELPERS.matches(call).count()
+    count_set_surface_calls(source) > count_set_surface_calls(MATERIAL_HELPERS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calls_set_surface_ignores_fields_locals_and_definitions() {
+        let with_prelude = |body: &str| format!("{MATERIAL_HELPERS}\n{body}");
+
+        // Field and local accesses named `set_surface` must not trigger the surface target.
+        assert!(!calls_set_surface(&with_prelude(
+            "struct Flags { set_surface: f32 }\nfn m(flags: Flags) -> f32 { let set_surface = flags.set_surface; return set_surface; }"
+        )));
+        // Function definitions named `set_surface` must not trigger the surface target.
+        assert!(!calls_set_surface("fn set_surface(a: f32) {}"));
+        assert!(!calls_set_surface(
+            "fn /* note */ set_surface /* args */ (a: f32) {}"
+        ));
+        assert!(!calls_set_surface(&with_prelude(
+            "fn set_surface(a: f32) {}"
+        )));
+        // Commented-out calls must not trigger the surface target.
+        assert!(!calls_set_surface(&with_prelude(
+            "// set_surface(n, 0.5, 1.0);\n/* set_surface(n, 0.5, 1.0); */"
+        )));
+    }
+
+    #[test]
+    fn calls_set_surface_detects_spaced_and_commented_calls() {
+        let with_prelude = |body: &str| format!("{MATERIAL_HELPERS}\n{body}");
+
+        for call in [
+            "set_surface(n, 0.5, 1.0);",
+            "set_surface (n, 0.5, 1.0);",
+            "set_surface /* c */ (n, 0.5, 1.0);",
+            "set_surface /* outer /* nested */ */ // line\n(n, 0.5, 1.0);",
+        ] {
+            assert!(calls_set_surface(&with_prelude(call)), "{call}");
+        }
+    }
 }
