@@ -10,6 +10,7 @@ pub trait Hooks {
     /// it had been sent, so the server never hears of it. Client-side, on any server, single
     /// player's own included. Every packet exposes its protocol type id; custom payloads also
     /// expose their channel and raw bytes, as `client_packet` does for the packets that arrive.
+    /// `client_packet_send_body` offers each packet's bytes after its id.
     /// Play-phase pongs pass through this hook; return `Flow::Cancel` to drop a packet.
     /// Beyond NeoForge: there is no counterpart. Diverges from upstream: new hook.
     #[hook(

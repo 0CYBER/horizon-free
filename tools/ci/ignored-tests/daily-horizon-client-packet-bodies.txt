@@ -1,0 +1,3 @@
+# The client packet body hooks use a game fixture.
+horizon-client game::native_hooks::client_packet_body::client_packet_body_tests::a_client_mod_hears_packet_bodies_only_when_listening lib daily resources
+horizon-client game::native_hooks::client_packet_send_body::client_packet_send_body_tests::a_client_mod_hears_sent_packet_bodies_and_not_cancelled_ones lib daily resources

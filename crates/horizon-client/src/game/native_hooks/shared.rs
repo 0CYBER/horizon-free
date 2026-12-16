@@ -1360,11 +1360,19 @@ impl Game<'_> {
         &mut self,
         packet: &horizon_protocol::packets::play::Clientbound,
     ) {
-        if !mod_api::__private::listened(mod_api::HookId::ClientPacket) {
+        let heard = mod_api::__private::listened(mod_api::HookId::ClientPacket);
+        let body = mod_api::__private::listened(mod_api::HookId::ClientPacketBody);
+        if !heard && !body {
             return;
         }
         let view = client_packet_view(packet);
-        self.native_client_packet(&view);
+        if heard {
+            self.native_client_packet(&view);
+        }
+        if body {
+            let mut bytes = body_after_id(&packet.encode());
+            self.native_client_packet_body(&view, &mut bytes);
+        }
     }
     /// Whether a mod cancelled `packet` on its way to the server (`client_packet_send`).
     /// Builds the packet's view only when a mod listens.
@@ -1372,11 +1380,20 @@ impl Game<'_> {
         &self,
         packet: &horizon_protocol::packets::play::Serverbound,
     ) -> bool {
-        if !mod_api::__private::listened(mod_api::HookId::ClientPacketSend) {
+        let heard = mod_api::__private::listened(mod_api::HookId::ClientPacketSend);
+        let body = mod_api::__private::listened(mod_api::HookId::ClientPacketSendBody);
+        if !heard && !body {
             return false;
         }
+        let view = serverbound_packet_view(packet);
         let mut canceled = false;
-        self.native_client_packet_send(&serverbound_packet_view(packet), &mut canceled);
+        if heard {
+            self.native_client_packet_send(&view, &mut canceled);
+        }
+        if body && !canceled {
+            let mut bytes = body_after_id(&packet.encode());
+            self.native_client_packet_send_body(&view, &mut bytes);
+        }
         canceled
     }
     /// The living entity an effect decision names: `Some(id)` a mob's
@@ -4120,6 +4137,14 @@ pub(in crate::game) fn refocus_regrabs(held: bool, screen: Screen, mod_grab: boo
     held && (screen == Screen::Playing || (screen == Screen::Mod && mod_grab))
 }
 
+/// A play packet's bytes after its VarInt id, as `client_packet_body` and
+/// `client_packet_send_body` offer them: its encoding, read back and stripped.
+pub(in crate::game) fn body_after_id(encoded: &[u8]) -> Vec<u8> {
+    let mut reader = horizon_protocol::buf::Reader::new(encoded);
+    let _ = reader.varint();
+    reader.rest().to_vec()
+}
+
 fn client_packet_view(packet: &horizon_protocol::packets::play::Clientbound) -> ClientPacket {
     use horizon_protocol::packets::play::Clientbound;
     use mod_api::Identifier;
@@ -4258,6 +4283,14 @@ mod tests {
             super::mod_menu("ruby:large_menu"),
             Some(("ruby:large_menu", 257))
         );
+    }
+
+    #[test]
+    fn body_after_id_strips_the_varint_id() {
+        assert_eq!(super::body_after_id(&[5, 1, 2, 3]), [1, 2, 3]);
+        // A two-byte VarInt id, as a high packet id encodes.
+        assert_eq!(super::body_after_id(&[0x80, 0x01, 9]), [9]);
+        assert_eq!(super::body_after_id(&[7]), Vec::<u8>::new());
     }
 
     #[test]

@@ -13,6 +13,7 @@ pub trait Hooks {
     /// Client-side, on any server, single player's own included.
     /// Every packet exposes its protocol type id. Custom payloads also expose
     /// their channel and raw bytes; no other decoded fields cross the API.
+    /// `client_packet_body` offers each packet's bytes after its id.
     #[notes = r#"## Decoded client packets
 
 `Hooks::client_packet` receives `&mut dyn ClientHost` and a read-only
