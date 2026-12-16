@@ -112,6 +112,9 @@ impl Game<'_> {
         use horizon_client::container_screen::Target;
         use horizon_client::menu::Input;
         self.direct_craft_stop();
+        // A new press is a new physical click: the mods may be asked again (the guard only
+        // stops the fallbacks of one press from asking twice).
+        self.mod_quick_move_declined = None;
         if self.mod_browser_press(right) {
             return;
         }

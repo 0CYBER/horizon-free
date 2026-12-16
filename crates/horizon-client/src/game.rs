@@ -1165,6 +1165,8 @@ struct Game<'a> {
     /// `lastQuickMoved`: what the last Shift click moved, which a Shift
     /// double click moves every stack of.
     last_quick_moved: Option<ItemStack>,
+    /// The slot and tick of a shift-click the mods declined, so one physical click asks `menu_quick_move` once.
+    mod_quick_move_declined: Option<(usize, u64)>,
     /// Open container block entity, if any.
     container: Option<(i32, i32, i32)>,
     /// The open container and the slots it had when it opened:
@@ -11550,6 +11552,7 @@ impl<'a> Game<'a> {
             last_inv_click: None,
             inv_double_click: false,
             last_quick_moved: None,
+            mod_quick_move_declined: None,
             container: None,
             open_container_slots: None,
             station: None,

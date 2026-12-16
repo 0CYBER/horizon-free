@@ -188,6 +188,15 @@ impl Game<'_> {
             // On a server the clicks are the server's: predicted and sent.
             return self.remote_menu_ops(ops);
         }
+        // The owner's shift-click in a mod block entity's menu asks the mods first, as a
+        // guest's does (`lan_mod_quick_move`).
+        if let [(Some(slot), button @ 0..=1, Input::QuickMove)] = ops
+            && self.owner_mod_quick_move(*slot, *button)
+        {
+            // The mod moved the stack: the selected tool may be gone, as after any menu click.
+            self.apply_equipment();
+            return true;
+        }
         if let [(Some(slot), button, input)] = ops {
             self.crafter_slot_clicked(*slot, *button, *input);
         }

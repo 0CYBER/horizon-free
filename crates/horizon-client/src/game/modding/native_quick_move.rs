@@ -46,6 +46,18 @@ pub(super) fn quick_move_slot(
     }
 }
 
+/// The menu slot of the game's slot id `game_slot` in a container menu of `size` container
+/// slots: the container's slot k is 300 + k, the inventory's hotbar is 0 to 8 and its main
+/// slots 9 to 35, while the menu lists the container, then the main slots, then the hotbar.
+fn owner_menu_slot(game_slot: usize, size: usize) -> Option<usize> {
+    match game_slot {
+        300.. if game_slot < 300 + size => Some(game_slot - 300),
+        9..36 => Some(size + game_slot - 9),
+        0..9 => Some(size + 27 + game_slot),
+        _ => None,
+    }
+}
+
 /// What a quick move the mods were asked about leaves: when one took it
 /// (`handled`), the clicked slot holds what is left of `stack`, whatever the
 /// mods wrote there, and their other changes to the block's items stay;
@@ -179,6 +191,45 @@ impl Game<'_> {
         true
     }
 
+    /// The world owner's own shift-click (`game_slot`, the game's slot id: 300 + k
+    /// for the container's slot k, 0 to 35 for the inventory) in the open mod
+    /// container menu: the same `native_menu_quick_move` ask a guest's click gets
+    /// in `lan_mod_quick_move`, before the local menu engine routes it. True when a
+    /// mod took it (the slot then holds what is left); false for every other click
+    /// and for one no mod took, so the local routing runs as before.
+    pub(in crate::game) fn owner_mod_quick_move(&mut self, game_slot: usize, button: i32) -> bool {
+        if self.remote.is_some() || self.mod_quick_move_declined == Some((game_slot, self.ticks)) {
+            return false;
+        }
+        let Some(pos) = self.container else {
+            return false;
+        };
+        if !matches!(
+            self.world.block_entities.get(&pos),
+            Some(BlockEntity::Mod(m)) if !m.id().is_empty()
+        ) {
+            return false;
+        }
+        let size = self.open_container_size();
+        // The menu lists the container's slots, then the 27 main slots, then the hotbar.
+        let Some(menu_slot) = owner_menu_slot(game_slot, size) else {
+            return false;
+        };
+        // A container slot the mod's screen hides is not in the menu.
+        if game_slot >= 300 && !self.slots().contains(&game_slot) {
+            return false;
+        }
+        let Some(at) = quick_move_slot(QUICK_MOVE, button, menu_slot as i32, size, &[]) else {
+            return false;
+        };
+        // The input fallbacks reach `menu_ops` again for the same click: ask only once.
+        let taken = self.mod_menu_quick_move(pos, size, menu_slot, at);
+        if !taken {
+            self.mod_quick_move_declined = Some((game_slot, self.ticks));
+        }
+        taken
+    }
+
     /// The mods' `native_menu_quick_move` on menu slot `slot` (living at
     /// `at`) of the mod container at `pos` (`size` container slots), for the
     /// player in place: true when
@@ -221,7 +272,7 @@ impl Game<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{MenuSlot, quick_move_slot, settle};
+    use super::{MenuSlot, owner_menu_slot, quick_move_slot, settle};
     use horizon_client::items::ItemStack;
 
     fn stack(item: &str, count: u32) -> ItemStack {
@@ -232,6 +283,28 @@ mod tests {
             damage: 0,
             extra: None,
         }
+    }
+
+    /// The owner's local slot ids map onto the same menu slots a guest's click names.
+    #[test]
+    fn the_owner_s_game_slots_map_to_menu_slots() {
+        assert_eq!(owner_menu_slot(300, 9), Some(0));
+        assert_eq!(owner_menu_slot(308, 9), Some(8));
+        assert_eq!(owner_menu_slot(309, 9), None);
+        assert_eq!(owner_menu_slot(9, 9), Some(9));
+        assert_eq!(owner_menu_slot(35, 9), Some(35));
+        assert_eq!(owner_menu_slot(0, 9), Some(36));
+        assert_eq!(owner_menu_slot(8, 9), Some(44));
+        assert_eq!(owner_menu_slot(36, 9), None);
+        // The mapping and `quick_move_slot` agree on what each slot is.
+        assert_eq!(
+            owner_menu_slot(0, 9).and_then(|m| quick_move_slot(1, 0, m as i32, 9, &[])),
+            Some(MenuSlot::Inventory(0))
+        );
+        assert_eq!(
+            owner_menu_slot(9, 9).and_then(|m| quick_move_slot(1, 0, m as i32, 9, &[])),
+            Some(MenuSlot::Inventory(9))
+        );
     }
 
     /// A quick move asks about the clicked slot only: a `generic_9x1` menu
