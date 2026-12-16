@@ -699,7 +699,6 @@
   "Older versions kept": "גרסאות ישנות יותר נשמרו",
   "Older →": "ישן יותר →",
   "On": "פועל",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "ב-Linux, הפעל את `{cmd}` בטרמינל ופתח את הקישור שהוא מדפיס.",
   "On this computer": "במחשב הזה",
   "On this network": "ברשת הזו",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "פועל: כל תכונת AI מוסתרת וכבויה. המשחק לא פותח שקע בקרה, ושרתי horizon-ctl ושרתי ה-MCP מסרבים.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "הצטרף ל-Horizon SMP הרשמי ({count} מחוברים)",
   "Join Official Horizon SMP ({address})": "הצטרף ל-Horizon SMP הרשמי ({address})",
   "Wait for the game to finish starting or installing": "המתן לסיום ההפעלה או ההתקנה של המשחק",
-  "Multiplayer is disabled in offline developer sessions.": "משחק מרובה משתתפים מושבת בהפעלות מפתחים לא מקוונות."
+  "Multiplayer is disabled in offline developer sessions.": "משחק מרובה משתתפים מושבת בהפעלות מפתחים לא מקוונות.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

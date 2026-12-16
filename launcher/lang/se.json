@@ -699,7 +699,6 @@
   "Older versions kept": "Boares veršuvnnat leat vurkejuvvon",
   "Older →": "Boarrásat →",
   "On": "Ál",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linux:s, čađat `{cmd}` terminálas ja rahpat liŋkka maid dat prente.",
   "On this computer": "Dán dihtoris",
   "On this network": "Dán neahttafierpmádagas",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "On: juohke AI-doaibma lea čihkkojuvvon ja heaittihuvvon. Speallu ii rahpat makkárge stivrenjoavkku, ja horizon-ctl ja MCP-bálvaleaddjit biehttalit.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Searvva almmolaš Horizon SMP:ii ({count} neahtas)",
   "Join Official Horizon SMP ({address})": "Searvva almmolaš Horizon SMP:ii ({address})",
   "Wait for the game to finish starting or installing": "Vuordde dassái go speallu lea geargan álggaheames dahje sajáiduhttimis",
-  "Multiplayer is disabled in offline developer sessions.": "Máŋggaspeallan lea váldon eret anus offline-ovddideaddjiseašuvnnain."
+  "Multiplayer is disabled in offline developer sessions.": "Máŋggaspeallan lea váldon eret anus offline-ovddideaddjiseašuvnnain.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

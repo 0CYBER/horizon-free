@@ -441,6 +441,41 @@ impl Launcher {
         }
     }
 
+    /// The game refused `tag`'s prepared resources: they are marked stale and prepared again,
+    /// then `instance` (the run that crashed) starts once that ends well. False when the
+    /// preparation didn't start (another job owns it, or the version is gone).
+    pub(crate) fn prepare_again(&mut self, tag: String, instance: Option<String>) -> bool {
+        // The same guard `prepare_version` starts under, before the manifest is touched:
+        // an install of this version could still replace it, so a blocked recovery must
+        // leave its prepared resources (and manifest) unchanged.
+        if self.preparing
+            || self.installing.as_ref().is_some_and(|(install, _)| {
+                prepare_overlaps_install(&tag, &backend::prepared_in(&tag), install)
+            })
+        {
+            return false;
+        }
+        let line = match backend::unprepare(&tag) {
+            Ok(()) => format!(
+                "Horizon launcher: the game refused the prepared resources of {tag}, so they are prepared again"
+            ),
+            Err(e) => format!("Horizon launcher: the prepared resources of {tag} weren't reset: {e}"),
+        };
+        eprintln!("{line}");
+        // Starting a preparation clears the log: the line goes in after.
+        let started = self.prepare_version(tag.clone(), backend::MinecraftFrom::Install);
+        crate::console_page::keep_line(&mut self.prepare_log, &mut self.log_revision, line);
+        if !started {
+            return false;
+        }
+        self.crash = None;
+        self.client_error = None;
+        if let Some(instance) = instance {
+            self.play_when_prepared = Some((tag, instance));
+        }
+        true
+    }
+
     pub(super) fn prepare_and_play(&mut self) {
         if self.pending_build_import.is_some() || self.play_blocked_by_migration() {
             return;

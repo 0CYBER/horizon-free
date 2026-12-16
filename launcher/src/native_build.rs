@@ -36,10 +36,27 @@ impl Launcher {
     /// of the Horizon the instance plays; with `back_up`, the player chose to back up the worlds
     /// saved with mods the build switches off, then build without those mods.
     pub(super) fn build_native_on(&mut self, base: Option<String>, back_up: bool) {
+        let instance = instances::selected();
+        self.build_native_for(instance, base, back_up);
+    }
+
+    /// [`Self::build_native_on`] for `instance` itself, whichever is selected now: the build
+    /// tools' Install resumes the build that failed for it, even if the player selected
+    /// another instance meanwhile. The request is kept (`native_failed_request`), with the
+    /// base it resolves to, so that resume builds what failed.
+    pub(super) fn build_native_for(
+        &mut self,
+        instance: instances::Instance,
+        base: Option<String>,
+        back_up: bool,
+    ) {
         if self.native_step.is_some() {
             return;
         }
-        let instance = instances::selected();
+        // A build starting now owns the card: an Install still running for an earlier
+        // failure must not clear or replace this build's end when it finishes.
+        self.native_tools_install = None;
+        self.native_failed_request = Some((instance.id.clone(), base.clone(), back_up));
         // A mod that cannot be read has no digest to consent to: asking would loop (allow
         // records nothing for it, the next ask names it again). Report it for repair, as a
         // build that reached staging always did, and ask about the rest next time.
@@ -87,6 +104,9 @@ impl Launcher {
             self.native_error = Some(error);
             return;
         };
+        // The base this build resolved to, kept with its instance: a plain build resumed
+        // after installing the tools builds that base, not the one played when it resumes.
+        self.native_failed_request = Some((instance.id.clone(), Some(base.clone()), back_up));
         if let Err(e) = native_mods::installed_mods(&instance.home).and_then(native_mods_to_build) {
             self.native_log_preflight(&e);
             self.native_error = Some(e);

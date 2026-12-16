@@ -613,6 +613,7 @@ impl Launcher {
                             self.screenshots.stale();
                             self.game_packs.stale();
                             let vars = std::mem::take(&mut self.client_vars);
+                            let run_instance = self.client_run.as_ref().map(|(id, _)| id.clone());
                             if let Some((id, started)) = self.client_run.take() {
                                 if let Err(e) = instances::record_play(&id, started.elapsed()) {
                                     eprintln!("Play time not saved: {e}");
@@ -679,12 +680,29 @@ impl Launcher {
                                     })
                                     .unwrap_or_default();
                                 let has_report = report.is_some();
+                                // The game refused its prepared resources: the launcher prepares
+                                // them again and starts the game, once; a second refusal asks.
+                                let prepare = self
+                                    .client_build
+                                    .clone()
+                                    .filter(|_| backend::crash_needs_prepare(&summary))
+                                    .map(|tag| (tag, run_instance));
+                                if let Some((tag, instance)) = prepare
+                                    .clone()
+                                    .filter(|(tag, _)| self.auto_prepared.as_ref() != Some(tag))
+                                {
+                                    if self.prepare_again(tag.clone(), instance) {
+                                        self.auto_prepared = Some(tag);
+                                        continue;
+                                    }
+                                }
                                 self.crash = Some(Crash {
                                     home,
                                     report,
                                     summary,
                                     copied: false,
                                     leases_refused,
+                                    prepare,
                                 });
                                 if console_page::should_open_logs_on_exit(
                                     false,
@@ -694,6 +712,9 @@ impl Launcher {
                                 ) {
                                     self.open_logs_after_crash();
                                 }
+                            } else {
+                                // A run that ended well: a later refusal is fixed on its own again.
+                                self.auto_prepared = None;
                             }
                         }
                         Job::Server => {}

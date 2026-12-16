@@ -699,7 +699,6 @@
   "Older versions kept": "Versionet e vjetra të ruajtura",
   "Older →": "Më e vjetër →",
   "On": "Aktiv",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Në Linux, ekzekutoni `{cmd}` në një terminal dhe hapni lidhjen që printon.",
   "On this computer": "Në këtë kompjuter",
   "On this network": "Në këtë rrjet",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Aktiv: çdo veçori e AI është e fshehur dhe e çaktivizuar. Loja nuk hap asnjë prizë kontrolli, dhe horizon-ctl dhe serverët MCP refuzojnë.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Bashkohu me Horizon SMP zyrtar ({count} në linjë)",
   "Join Official Horizon SMP ({address})": "Bashkohu me Horizon SMP zyrtar ({address})",
   "Wait for the game to finish starting or installing": "Prisni derisa loja të përfundojë nisjen ose instalimin",
-  "Multiplayer is disabled in offline developer sessions.": "Modaliteti me shumë lojtarë është çaktivizuar në sesionet e zhvilluesit jashtë linje."
+  "Multiplayer is disabled in offline developer sessions.": "Modaliteti me shumë lojtarë është çaktivizuar në sesionet e zhvilluesit jashtë linje.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

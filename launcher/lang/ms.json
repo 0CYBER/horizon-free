@@ -699,7 +699,6 @@
   "Older versions kept": "Versi lama disimpan",
   "Older →": "Lebih tua →",
   "On": "hidup",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Di Linux, jalankan `{cmd}` dalam terminal dan buka pautan yang dicetaknya.",
   "On this computer": "Pada komputer ini",
   "On this network": "Pada rangkaian ini",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Hidup: setiap ciri AI disembunyikan dan dimatikan. Permainan ini tidak membuka soket kawalan, dan horizon-ctl dan pelayan MCP menolak.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Sertai Horizon SMP Rasmi ({count} dalam talian)",
   "Join Official Horizon SMP ({address})": "Sertai Horizon SMP Rasmi ({address})",
   "Wait for the game to finish starting or installing": "Tunggu sehingga permainan selesai dimulakan atau dipasang",
-  "Multiplayer is disabled in offline developer sessions.": "Berbilang pemain dilumpuhkan dalam sesi pembangun luar talian."
+  "Multiplayer is disabled in offline developer sessions.": "Berbilang pemain dilumpuhkan dalam sesi pembangun luar talian.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

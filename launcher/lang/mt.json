@@ -699,7 +699,6 @@
   "Older versions kept": "Verżjonijiet anzjani miżmuma",
   "Older →": "Anzjani →",
   "On": "Fuq",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Fuq Linux, mexxi `{cmd}` f'terminal u iftaħ il-link li jistampa.",
   "On this computer": "Fuq dan il-kompjuter",
   "On this network": "Fuq dan in-netwerk",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Mixgħul: kull karatteristika AI hija moħbija u mitfija. Il-logħba ma tiftaħ l-ebda socket ta 'kontroll, u horizon-ctl u s-servers MCP jirrifjutaw.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Ingħaqad mal-Horizon SMP uffiċjali ({count} onlajn)",
   "Join Official Horizon SMP ({address})": "Ingħaqad mal-Horizon SMP uffiċjali ({address})",
   "Wait for the game to finish starting or installing": "Stenna sakemm il-logħba tispiċċa tibda jew tinstalla",
-  "Multiplayer is disabled in offline developer sessions.": "Il-multiplayer huwa diżattivat f'sessjonijiet tal-iżviluppatur offline."
+  "Multiplayer is disabled in offline developer sessions.": "Il-multiplayer huwa diżattivat f'sessjonijiet tal-iżviluppatur offline.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

@@ -699,7 +699,6 @@
   "Older versions kept": "Edere ụdị ochie",
   "Older →": "Oke →",
   "On": "Gbanye",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Na Linux, gbaa `{cmd}` n'ime ọdụ ma mepee njikọ ọ na-ebipụta.",
   "On this computer": "Na kọmputa a",
   "On this network": "Na netwọkụ a",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Na: A na-ezobe ma gbanyụọ njirimara AI ọ bụla. Egwuregwu ahụ anaghị emeghe oghere njikwa, na horizon-ctl na sava MCP jụrụ.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Sonye na Horizon SMP gọọmentị ({count} n'ịntanetị)",
   "Join Official Horizon SMP ({address})": "Sonye na Horizon SMP gọọmentị ({address})",
   "Wait for the game to finish starting or installing": "Chere ka egwuregwu ahụ mechaa mmalite ma ọ bụ nwụnye",
-  "Multiplayer is disabled in offline developer sessions.": "Akwụsịla ọtụtụ ndị egwuregwu na nnọkọ onye nrụpụta na-anọghị n'ịntanetị."
+  "Multiplayer is disabled in offline developer sessions.": "Akwụsịla ọtụtụ ndị egwuregwu na nnọkọ onye nrụpụta na-anọghị n'ịntanetị.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

@@ -1132,11 +1132,20 @@ fn link(full: bool) -> Result<(), String> {
     };
     match std::env::consts::OS {
         // `xcode-select -p` only says where they are; running `cc` without them would open
-        // Apple's install dialog by surprise.
-        "macos" if !ok("xcode-select", &["-p"]) => Err(
-            "Native mods need Apple's Command Line Tools to link the game. Run `xcode-select --install` in Terminal, then build again."
-                .into(),
-        ),
+        // Apple's install dialog by surprise, so the build opens it itself, and says so.
+        "macos" if !ok("xcode-select", &["-p"]) => Err(if ok("xcode-select", &["--install"]) {
+            crate::i18n::tr(
+                "Native mods need Apple's Command Line Tools to link the game. \
+                     Apple's installer is open: finish it, then build again.",
+            )
+        } else {
+            crate::i18n::tr(
+                "Native mods need Apple's Command Line Tools to link the game, and \
+                     Apple's installer didn't open. Install Xcode or its Command Line \
+                     Tools from the App Store, then build again.",
+            )
+        }
+        .to_string()),
         "linux" => linux_needs(
             ok,
             &fs::read_to_string("/etc/os-release").unwrap_or_default(),
@@ -1189,8 +1198,11 @@ fn linux_needs(ok: impl Fn(&str, &[&str]) -> bool, os: &str, full: bool) -> Resu
         "/dev/null",
     ];
     let mut missing: Vec<&str> = [
-        (cc, "a C compiler (cc)"),
-        (!cc || ok("cc", &headers), "the C library's headers"),
+        (cc, crate::i18n::tr("a C compiler (cc)")),
+        (
+            !cc || ok("cc", &headers),
+            crate::i18n::tr("the C library's headers"),
+        ),
     ]
     .into_iter()
     .filter(|(found, _)| !found)
@@ -1202,8 +1214,11 @@ fn linux_needs(ok: impl Fn(&str, &[&str]) -> bool, os: &str, full: bool) -> Resu
         missing.extend(
             [
                 (pkg_config, "pkg-config"),
-                (has("alsa"), "ALSA's development files"),
-                (has("libudev"), "libudev's development files"),
+                (has("alsa"), crate::i18n::tr("ALSA's development files")),
+                (
+                    has("libudev"),
+                    crate::i18n::tr("libudev's development files"),
+                ),
             ]
             .into_iter()
             .filter(|(found, _)| !found)
@@ -1225,30 +1240,30 @@ fn linux_needs(ok: impl Fn(&str, &[&str]) -> bool, os: &str, full: bool) -> Resu
             .chain(like.split_whitespace())
             .any(|n| names.contains(&n))
     };
-    let apt = if full {
-        "sudo apt install build-essential pkg-config libasound2-dev libudev-dev"
-    } else {
-        "sudo apt install build-essential"
-    };
+    // Each runs without questions: the system's password prompt (pkexec) is the player's yes.
     let command = if family(&["debian", "ubuntu"]) {
-        Some(apt)
+        Some(if full {
+            "apt-get install -y build-essential pkg-config libasound2-dev libudev-dev"
+        } else {
+            "apt-get install -y build-essential"
+        })
     } else if family(&["fedora", "rhel"]) {
         Some(if full {
-            "sudo dnf install gcc pkgconf-pkg-config alsa-lib-devel systemd-devel"
+            "dnf install -y gcc pkgconf-pkg-config alsa-lib-devel systemd-devel"
         } else {
-            "sudo dnf install gcc glibc-devel"
+            "dnf install -y gcc glibc-devel"
         })
     } else if family(&["arch"]) && id != "steamos" {
         Some(if full {
-            "sudo pacman -S --needed base-devel alsa-lib systemd-libs"
+            "pacman -S --needed --noconfirm base-devel alsa-lib systemd-libs"
         } else {
-            "sudo pacman -S --needed base-devel"
+            "pacman -S --needed --noconfirm base-devel"
         })
     } else if family(&["suse", "opensuse"]) {
         Some(if full {
-            "sudo zypper install gcc pkg-config alsa-devel libudev-devel"
+            "zypper --non-interactive install gcc pkg-config alsa-devel libudev-devel"
         } else {
-            "sudo zypper install gcc glibc-devel"
+            "zypper --non-interactive install gcc glibc-devel"
         })
     } else {
         None
@@ -1258,18 +1273,82 @@ fn linux_needs(ok: impl Fn(&str, &[&str]) -> bool, os: &str, full: bool) -> Resu
     // changes nothing for a build started from the desktop (#5248). Its shell is the launcher's
     // `shell.nix`, so point at that rather than at a package manager that would not help.
     let how = match command {
-        _ if id == "nixos" => {
-            "On NixOS they are only visible inside a shell that provides them: run `nix-shell` in the launcher's folder (its shell.nix has these packages), then build again."
-                .to_owned()
-        }
-        _ if id == "steamos" => "SteamOS ships without them and its system is read-only, so native mods can't be built on it yet.".to_owned(),
-        Some(command) => format!("Install them in a terminal, then build again:\n{command}"),
-        None => format!("Install them with your distribution's package manager, then build again (on Debian, Ubuntu or Mint: {apt})."),
+        _ if id == "nixos" => crate::i18n::tr(
+            "On NixOS they are only visible inside a shell that provides them: run \
+             `nix-shell` in the launcher's folder (its shell.nix has these packages), \
+             then build again.",
+        )
+        .to_string(),
+        _ if id == "steamos" => crate::i18n::tr(
+            "SteamOS ships without them and its system is read-only, so native mods \
+             can't be built on it yet.",
+        )
+        .to_string(),
+        // The `Install runs:` line after it is not display text: `tools_install_command`
+        // reads the command there, so it stays untranslated in every language.
+        Some(command) => format!(
+            "{}\n{INSTALL_RUNS}{command}",
+            crate::i18n::tr(
+                "Install adds them (your system asks for your password), then the build \
+                 starts again.",
+            )
+        ),
+        None => crate::i18n::tr(
+            "Install them with your distribution's package manager, then build again.",
+        )
+        .to_string(),
     };
-    Err(format!(
-        "Native mods need these to build the game on Linux, and this computer lacks them: {}. {how}",
-        missing.join(", ")
+    Err(crate::i18n::trf(
+        "Native mods need these to build the game on Linux, and this computer lacks \
+         them: {missing}. {how}",
+        &[("missing", &missing.join(", ")), ("how", &how)],
     ))
+}
+
+/// What starts the line of [`linux_needs`]' refusal that names the command its Install button
+/// runs. The line is command metadata, kept untranslated on purpose (`linux_needs`): the
+/// refusal around it is translated, and this prefix is the same in every language, so
+/// translation never disables Install.
+const INSTALL_RUNS: &str = "Install runs: ";
+
+/// The package manager command a refusal of [`linux_needs`] offers to run, if it names one.
+pub fn tools_install_command(error: &str) -> Option<&str> {
+    error.lines().last()?.strip_prefix(INSTALL_RUNS)
+}
+
+/// Runs `command` (from [`tools_install_command`]) as root through pkexec, which asks for the
+/// player's password in the desktop's own prompt. Blocks until the package manager ends.
+pub fn install_tools(command: &str) -> Result<(), String> {
+    let output = Command::new("pkexec")
+        .args(command.split_whitespace())
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| {
+            crate::i18n::trf(
+                "The system's password prompt (pkexec) didn't start: {error}",
+                &[("error", &e.to_string())],
+            )
+        })?;
+    match output.status.code() {
+        Some(0) => Ok(()),
+        // pkexec: the prompt was dismissed (126) or the password not accepted (127).
+        Some(126 | 127) => Err(crate::i18n::tr(
+            "The build tools weren't installed: the password prompt was closed.",
+        )
+        .into()),
+        _ => {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let last = stderr
+                .lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .unwrap_or("");
+            Err(crate::i18n::trf(
+                "The build tools weren't installed: {status} {last}",
+                &[("status", &output.status.to_string()), ("last", last)],
+            ))
+        }
+    }
 }
 
 /// Removes every toolchain, the native builds' Cargo homes and their scratch folder: the build
@@ -2181,8 +2260,9 @@ mod tests {
             e.contains("lacks them: ALSA's development files, libudev's development files."),
             "{e}"
         );
-        assert!(
-            e.ends_with("\nsudo apt install build-essential pkg-config libasound2-dev libudev-dev")
+        assert_eq!(
+            tools_install_command(&e),
+            Some("apt-get install -y build-essential pkg-config libasound2-dev libudev-dev")
         );
         // The headless server build needs none of those: only a C compiler and its headers.
         assert_eq!(
@@ -2196,6 +2276,7 @@ mod tests {
         let e = linux_needs(nothing, deck, true).unwrap_err();
         assert!(e.contains("a C compiler (cc), pkg-config, ALSA's"), "{e}");
         assert!(e.contains("SteamOS") && !e.contains("pacman"), "{e}");
+        assert_eq!(tools_install_command(&e), None);
         // Headless, the same system names only what it lacks: cc and the C library's headers.
         let e = linux_needs(nothing, deck, false).unwrap_err();
         assert!(e.contains("lacks them: a C compiler (cc)."), "{e}");
@@ -2211,14 +2292,15 @@ mod tests {
             "{e}"
         );
         let arch = linux_needs(nothing, "ID=endeavouros\nID_LIKE=arch\n", true).unwrap_err();
-        assert!(arch.contains("pacman -S --needed base-devel"), "{arch}");
+        assert!(
+            arch.contains("pacman -S --needed --noconfirm base-devel"),
+            "{arch}"
+        );
         let fedora = linux_needs(nothing, "ID=fedora\n", true).unwrap_err();
         assert!(fedora.contains("dnf install"), "{fedora}");
         let other = linux_needs(nothing, "ID=gentoo\n", true).unwrap_err();
-        assert!(
-            other.contains("package manager") && other.contains("apt install"),
-            "{other}"
-        );
+        assert!(other.contains("package manager"), "{other}");
+        assert_eq!(tools_install_command(&other), None);
         // NixOS's packages are in the store: a shell that lists them is the only way in (#5248).
         let nixos = linux_needs(nothing, "NAME=NixOS\nID=nixos\n", true).unwrap_err();
         assert!(nixos.contains("nix-shell"), "{nixos}");
@@ -2226,7 +2308,7 @@ mod tests {
             nixos.contains("lacks them: a C compiler (cc), pkg-config"),
             "{nixos}"
         );
-        assert!(!nixos.contains("apt install"), "{nixos}");
+        assert!(!nixos.contains("apt-get install"), "{nixos}");
         assert_eq!(linux_needs(|_: &str, _: &[&str]| true, mint, true), Ok(()));
     }
 

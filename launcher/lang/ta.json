@@ -699,7 +699,6 @@
   "Older versions kept": "பழைய பதிப்புகள் வைக்கப்பட்டுள்ளன",
   "Older →": "பழையது →",
   "On": "அன்று",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linux-இல், டெர்மினலில் `{cmd}`-ஐ இயக்கி, அது அச்சிடும் இணைப்பைத் திறக்கவும்.",
   "On this computer": "இந்த கணினியில்",
   "On this network": "இந்த நெட்வொர்க்கில்",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "ஆன்: ஒவ்வொரு AI அம்சமும் மறைக்கப்பட்டு முடக்கப்பட்டுள்ளது. விளையாட்டு எந்த கட்டுப்பாட்டு சாக்கெட்டையும் திறக்காது, மேலும் horizon-ctl மற்றும் MCP சேவையகங்கள் மறுக்கின்றன.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "அதிகாரப்பூர்வ Horizon SMP இல் சேரவும் ({count} ஆன்லைன்)",
   "Join Official Horizon SMP ({address})": "அதிகாரப்பூர்வ Horizon SMP இல் சேரவும் ({address})",
   "Wait for the game to finish starting or installing": "விளையாட்டு தொடங்குவது அல்லது நிறுவுவது முடியும் வரை காத்திருக்கவும்",
-  "Multiplayer is disabled in offline developer sessions.": "ஆஃப்லைன் டெவலப்பர் அமர்வுகளில் மல்டிபிளேயர் முடக்கப்பட்டுள்ளது."
+  "Multiplayer is disabled in offline developer sessions.": "ஆஃப்லைன் டெவலப்பர் அமர்வுகளில் மல்டிபிளேயர் முடக்கப்பட்டுள்ளது.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

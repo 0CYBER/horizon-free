@@ -699,7 +699,6 @@
   "Older versions kept": "Las versions mai ancianas gardadas",
   "Older →": "Mai vièlh →",
   "On": "Sus",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Sus Linux, executatz `{cmd}` dins un terminal e dobrissètz lo ligam qu'imprimís.",
   "On this computer": "Sus aqueste ordenador",
   "On this network": "Sus aquesta ret",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Activat: cada foncionalitat d'IA es amagada e desactivada. Lo jòc dobrís pas cap de socket de contraròtle, e horizon-ctl e los servidors MCP refusan.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Rejónher Horizon SMP oficial ({count} en linha)",
   "Join Official Horizon SMP ({address})": "Rejónher Horizon SMP oficial ({address})",
   "Wait for the game to finish starting or installing": "Esperatz que lo jòc acabe d'aviar o d'installar",
-  "Multiplayer is disabled in offline developer sessions.": "Lo multijogaire es desactivat dins las sessions de desvolopaire fòra linha."
+  "Multiplayer is disabled in offline developer sessions.": "Lo multijogaire es desactivat dins las sessions de desvolopaire fòra linha.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

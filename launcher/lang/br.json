@@ -699,7 +699,6 @@
   "Older versions kept": "Stummoù koshoc'h miret",
   "Older →": "Koshoc'h →",
   "On": "War",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "War Linux, lañsit `{cmd}` en un dermenell ha digorit al liamm moullet gantañ.",
   "On this computer": "War an urzhiataer-mañ",
   "On this network": "War ar rouedad-mañ",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "War : kuzhet ha diweredekaet eo pep elfenn IA. Ne zigor ket ar c'hoari soket kontroll ebet, ha nac'h a ra horizon-ctl hag ar servijerioù MCP.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Kevreañ ouzh Horizon SMP ofisiel ({count} enlinenn)",
   "Join Official Horizon SMP ({address})": "Kevreañ ouzh Horizon SMP ofisiel ({address})",
   "Wait for the game to finish starting or installing": "Gortozit ma echufe ar c'hoari da loc'hañ pe da staliañ",
-  "Multiplayer is disabled in offline developer sessions.": "Diweredekaet eo ar mod liesc'hoarier en dalc'hoù diorroer ezlinenn."
+  "Multiplayer is disabled in offline developer sessions.": "Diweredekaet eo ar mod liesc'hoarier en dalc'hoù diorroer ezlinenn.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

@@ -699,7 +699,6 @@
   "Older versions kept": "จำนวนเวอร์ชันเก่าที่เก็บไว้",
   "Older →": "เก่ากว่า →",
   "On": "เปิด",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "บน Linux ให้รัน `{cmd}` ในเทอร์มินัลแล้วเปิดลิงก์ที่มันพิมพ์ออกมา",
   "On this computer": "บนคอมพิวเตอร์เครื่องนี้",
   "On this network": "บนเครือข่ายนี้",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "เปิด: ฟีเจอร์ AI ทั้งหมดถูกซ่อนและปิดไว้ เกมจะไม่เปิดซ็อกเก็ตควบคุม และ horizon-ctl กับเซิร์ฟเวอร์ MCP จะปฏิเสธการเชื่อมต่อ",
@@ -1385,5 +1384,8 @@
   "Join Official Horizon SMP ({count} online)": "เข้าร่วม Horizon SMP ทางการ ({count} ออนไลน์)",
   "Join Official Horizon SMP ({address})": "เข้าร่วม Horizon SMP ทางการ ({address})",
   "Wait for the game to finish starting or installing": "รอให้เกมเริ่มทำงานหรือติดตั้งให้เสร็จก่อน",
-  "Multiplayer is disabled in offline developer sessions.": "ปิดใช้งานโหมดผู้เล่นหลายคนในเซสชันนักพัฒนาแบบออฟไลน์"
+  "Multiplayer is disabled in offline developer sessions.": "ปิดใช้งานโหมดผู้เล่นหลายคนในเซสชันนักพัฒนาแบบออฟไลน์",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

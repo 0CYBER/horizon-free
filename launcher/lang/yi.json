@@ -699,7 +699,6 @@
   "Older versions kept": "עלטערע ווערסיעס געהאלטן",
   "Older →": "עלטער →",
   "On": "אויף",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "אויף Linux, לויפן `{cmd}` אין אַ וואָקזאַל און עפֿענען די לינק עס פּרינץ.",
   "On this computer": "אויף דעם קאָמפּיוטער",
   "On this network": "אויף דעם נעץ",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "אויף: יעדער אַי שטריך איז פאַרבאָרגן און אַוועק. דער שפּיל אָפּענס קיין קאָנטראָל כאָלעל, און האָריזאָנט-קטל און די MCP סערווערס אָפּזאָגן.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "צושטיין צו אָפיציעלן Horizon SMP ({count} אָנליין)",
   "Join Official Horizon SMP ({address})": "צושטיין צו אָפיציעלן Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "וואַרט ביז דער שפּיל ענדיקט אָנהייבן אָדער אינסטאַלירן",
-  "Multiplayer is disabled in offline developer sessions.": "מולטיפּלייער איז אויסגעשלאָסן אין אָפליין דעוועלאָפּער סעסיעס."
+  "Multiplayer is disabled in offline developer sessions.": "מולטיפּלייער איז אויסגעשלאָסן אין אָפליין דעוועלאָפּער סעסיעס.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

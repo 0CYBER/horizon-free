@@ -699,7 +699,6 @@
   "Older versions kept": "Seanleaganacha coinnithe",
   "Older →": "Níos sine →",
   "On": "Ar",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Ar Linux, rith `{cmd}` i teirminéal agus oscail an nasc a phriontálann sé.",
   "On this computer": "Ar an ríomhaire seo",
   "On this network": "Ar an líonra seo",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Ar: tá gach gné AI i bhfolach agus as. Ní osclaíonn an cluiche soicéad rialaithe, agus diúltaíonn horizon-ctl agus freastalaithe MCP.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Bí páirteach in Horizon SMP oifigiúil ({count} ar líne)",
   "Join Official Horizon SMP ({address})": "Bí páirteach in Horizon SMP oifigiúil ({address})",
   "Wait for the game to finish starting or installing": "Fan go gcríochnóidh an cluiche ag tosú nó ag suiteáil",
-  "Multiplayer is disabled in offline developer sessions.": "Tá ilimreoir díchumasaithe i seisiúin forbróra as líne."
+  "Multiplayer is disabled in offline developer sessions.": "Tá ilimreoir díchumasaithe i seisiúin forbróra as líne.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

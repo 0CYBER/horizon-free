@@ -699,7 +699,6 @@
   "Older versions kept": "Vanhemmat versiot säilytetty",
   "Older →": "Vanhempi →",
   "On": "Päällä",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linuxissa suorita `{cmd}` terminaalissa ja avaa sen tulostama linkki.",
   "On this computer": "Tällä tietokoneella",
   "On this network": "Tässä verkossa",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Päällä: jokainen tekoälyominaisuus on piilotettu ja pois päältä. Peli ei avaa ohjausliitäntää, ja horizon-ctl ja MCP-palvelimet kieltäytyvät.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Liity viralliselle Horizon SMP:lle ({count} paikalla)",
   "Join Official Horizon SMP ({address})": "Liity viralliselle Horizon SMP:lle ({address})",
   "Wait for the game to finish starting or installing": "Odota, että peli käynnistyy tai asentuu loppuun",
-  "Multiplayer is disabled in offline developer sessions.": "Moninpeli on poistettu käytöstä offline-kehittäjäistunnoissa."
+  "Multiplayer is disabled in offline developer sessions.": "Moninpeli on poistettu käytöstä offline-kehittäjäistunnoissa.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

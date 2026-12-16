@@ -699,7 +699,6 @@
   "Older versions kept": "Eldre versjoner beholdt",
   "Older →": "Eldre →",
   "On": "På",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "På Linux, kjør `{cmd}` i en terminal og åpne koblingen den skriver ut.",
   "On this computer": "På denne datamaskinen",
   "On this network": "På dette nettverket",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "På: hver AI-funksjon er skjult og av. Spillet åpner ingen kontrollsocket, og horizon-ctl og MCP-servere nekter.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Bli med på offisiell Horizon SMP ({count} pålogget)",
   "Join Official Horizon SMP ({address})": "Bli med på offisiell Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "Vent til spillet er ferdig med å starte eller installere",
-  "Multiplayer is disabled in offline developer sessions.": "Flerspiller er deaktivert i frakoblede utviklerøkter."
+  "Multiplayer is disabled in offline developer sessions.": "Flerspiller er deaktivert i frakoblede utviklerøkter.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

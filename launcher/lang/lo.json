@@ -699,7 +699,6 @@
   "Older versions kept": "ສະບັບເກົ່າເກັບຮັກສາໄວ້",
   "Older →": "ເກົ່າ →",
   "On": "ສຸດ",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "ໃນ Linux, ແລ່ນ `{cmd}` ໃນເຄື່ອງໝາຍປາຍທາງ ແລະເປີດລິ້ງທີ່ມັນພິມອອກ.",
   "On this computer": "ໃນຄອມພິວເຕີນີ້",
   "On this network": "ໃນເຄືອຂ່າຍນີ້",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "ເປີດ: ທຸກໆຄຸນສົມບັດ AI ຖືກເຊື່ອງໄວ້ ແລະປິດ. ເກມເປີດບໍ່ມີເຕົ້າຮັບຄວບຄຸມ, ແລະ horizon-ctl ແລະເຊີບເວີ MCP ປະຕິເສດ.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "ເຂົ້າຮ່ວມ Horizon SMP ທາງການ ({count} ອອນລາຍ)",
   "Join Official Horizon SMP ({address})": "ເຂົ້າຮ່ວມ Horizon SMP ທາງການ ({address})",
   "Wait for the game to finish starting or installing": "ລໍຖ້າໃຫ້ເກມເລີ່ມຕົ້ນ ຫຼື ຕິດຕັ້ງໃຫ້ສຳເລັດ",
-  "Multiplayer is disabled in offline developer sessions.": "ໂໝດຫຼິ້ນຫຼາຍຄົນຖືກປິດໃຊ້ງານໃນເຊດຊັນນັກພັດທະນາແບບອອບລາຍ."
+  "Multiplayer is disabled in offline developer sessions.": "ໂໝດຫຼິ້ນຫຼາຍຄົນຖືກປິດໃຊ້ງານໃນເຊດຊັນນັກພັດທະນາແບບອອບລາຍ.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

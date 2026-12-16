@@ -699,7 +699,6 @@
   "Older versions kept": "Seann dreachan air an cumail",
   "Older →": "As sine →",
   "On": "Air adhart",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Air Linux, ruith `{cmd}` ann an inneal-crìochnachaidh agus fosgail an ceangal a tha e a’ clò-bhualadh.",
   "On this computer": "Air a’ choimpiutair seo",
   "On this network": "Air an lìonra seo",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Air adhart: tha a h-uile feart AI falaichte agus dheth. Chan eil an geama a’ fosgladh socaid smachd, agus tha horizon-ctl agus na frithealaichean MCP a’ diùltadh.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Gabh pàirt ann an Horizon SMP oifigeil ({count} air loidhne)",
   "Join Official Horizon SMP ({address})": "Gabh pàirt ann an Horizon SMP oifigeil ({address})",
   "Wait for the game to finish starting or installing": "Fuirich gus an crìochnaich an geama a' tòiseachadh no ga stàladh",
-  "Multiplayer is disabled in offline developer sessions.": "Tha ioma-chluicheadair à comas ann an seiseanan leasaiche far loidhne."
+  "Multiplayer is disabled in offline developer sessions.": "Tha ioma-chluicheadair à comas ann an seiseanan leasaiche far loidhne.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

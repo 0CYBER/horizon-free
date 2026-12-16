@@ -699,7 +699,6 @@
   "Older versions kept": "Παλαιότερες εκδόσεις διατηρήθηκαν",
   "Older →": "Παλαιότερο →",
   "On": "Ενεργό",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Σε Linux, εκτελέστε το «{cmd}» σε ένα τερματικό και ανοίξτε τον σύνδεσμο που εκτυπώνει.",
   "On this computer": "Σε αυτόν τον υπολογιστή",
   "On this network": "Σε αυτό το δίκτυο",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Ενεργό: κάθε χαρακτηριστικό AI είναι κρυφό και απενεργοποιημένο. Το παιχνίδι δεν ανοίγει υποδοχή ελέγχου και το horizon-ctl και οι διακομιστές MCP αρνούνται.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Σύνδεση στον επίσημο Horizon SMP ({count} συνδεδεμένοι)",
   "Join Official Horizon SMP ({address})": "Σύνδεση στον επίσημο Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "Περιμένετε να ολοκληρωθεί η εκκίνηση ή η εγκατάσταση του παιχνιδιού",
-  "Multiplayer is disabled in offline developer sessions.": "Το multiplayer είναι απενεργοποιημένο σε συνεδρίες προγραμματιστή εκτός σύνδεσης."
+  "Multiplayer is disabled in offline developer sessions.": "Το multiplayer είναι απενεργοποιημένο σε συνεδρίες προγραμματιστή εκτός σύνδεσης.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

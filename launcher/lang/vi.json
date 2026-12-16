@@ -699,7 +699,6 @@
   "Older versions kept": "Các phiên bản cũ hơn được giữ lại",
   "Older →": "Cũ hơn →",
   "On": "Bật",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Trên Linux, chạy `{cmd}` trong một thiết bị đầu cuối và mở liên kết mà nó in ra.",
   "On this computer": "Trên máy tính này",
   "On this network": "Trên mạng này",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Bật: mọi tính năng AI đều bị ẩn và tắt. Trò chơi không mở ổ cắm điều khiển và các máy chủ Horizon-ctl và MCP từ chối.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Tham gia Horizon SMP chính thức ({count} trực tuyến)",
   "Join Official Horizon SMP ({address})": "Tham gia Horizon SMP chính thức ({address})",
   "Wait for the game to finish starting or installing": "Chờ trò chơi khởi động hoặc cài đặt xong",
-  "Multiplayer is disabled in offline developer sessions.": "Chế độ nhiều người chơi bị tắt trong các phiên nhà phát triển ngoại tuyến."
+  "Multiplayer is disabled in offline developer sessions.": "Chế độ nhiều người chơi bị tắt trong các phiên nhà phát triển ngoại tuyến.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

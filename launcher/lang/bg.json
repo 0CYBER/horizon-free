@@ -699,7 +699,6 @@
   "Older versions kept": "Запазени по-стари версии",
   "Older →": "По-стари →",
   "On": "включено",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "В Linux стартирайте `{cmd}` в терминал и отворете връзката, която отпечатва.",
   "On this computer": "На този компютър",
   "On this network": "В тази мрежа",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Включено: всяка AI функция е скрита и изключена. Играта не отваря контролен сокет и horizon-ctl и MCP сървърите отказват.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Присъединете се към официалния Horizon SMP ({count} онлайн)",
   "Join Official Horizon SMP ({address})": "Присъединете се към официалния Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "Изчакайте играта да приключи със стартирането или инсталирането",
-  "Multiplayer is disabled in offline developer sessions.": "Мултиплейърът е деактивиран в офлайн сесии за разработчици."
+  "Multiplayer is disabled in offline developer sessions.": "Мултиплейърът е деактивиран в офлайн сесии за разработчици.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

@@ -559,6 +559,7 @@ impl Launcher {
                                     .map(|id| self.switch_off_button(id, cx)),
                             )
                             .children(self.refusal_button(e, cx))
+                            .children(self.install_tools_button(e, cx))
                             .child(
                                 button("native-copy-error", tr("Copy error"), Kind::Ghost, &t)
                                     .on_click(move |_: &ClickEvent, _, cx| {
@@ -635,6 +636,61 @@ impl Launcher {
                 ))
             }
         })
+    }
+
+    /// Linux lacks the system's build tools: Install adds them with the distribution's package
+    /// manager (the system asks for the password), then builds again.
+    fn install_tools_button(&self, error: &str, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let command = horizon_launcher::rust_toolchain::tools_install_command(error)?.to_owned();
+        Some(
+            button(
+                "native-install-tools",
+                tr("Install"),
+                Kind::Primary,
+                &self.theme,
+            )
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let command = command.clone();
+                // The build that failed: this button is its card's, for the instance it is
+                // for. Captured now, so the end resumes it (its instance, base and back-up
+                // choice) rather than whatever is selected when the install ends.
+                let request = match &this.native_failed_request {
+                    Some(request) => Some(request.clone()),
+                    None => this.native_for.clone().map(|id| (id, None, false)),
+                };
+                this.native_tools_install = request.clone();
+                this.native_error = Some(tr("Installing the build tools…").into());
+                let work = cx.background_executor().spawn(async move {
+                    horizon_launcher::rust_toolchain::install_tools(&command)
+                });
+                cx.spawn(async move |this, cx| {
+                    let installed = work.await;
+                    let _ = this.update(cx, |this, cx| {
+                        // A build started meanwhile cleared `native_tools_install` and owns
+                        // the card: this install's end neither clears nor replaces its error.
+                        if this.native_tools_install == request {
+                            this.native_tools_install = None;
+                            match installed {
+                                Ok(()) => {
+                                    this.native_error = None;
+                                    if let Some((id, base, back_up)) = request.clone() {
+                                        if let Some(instance) =
+                                            instances::list().into_iter().find(|i| i.id == id)
+                                        {
+                                            this.build_native_for(instance, base, back_up);
+                                        }
+                                    }
+                                }
+                                Err(e) => this.native_error = Some(e),
+                            }
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            })),
+        )
     }
 
     /// The button that switches a mod that stopped the build off, as its row's menu does.

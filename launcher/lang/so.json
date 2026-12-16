@@ -699,7 +699,6 @@
   "Older versions kept": "Noocyadii hore waa la hayaa",
   "Older →": "Ka weyn →",
   "On": "Daar",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linux, ku orod `{cmd}` Terminal oo fur isku xirka ay daabacdo.",
   "On this computer": "Kumbiyuutarkan",
   "On this network": "Shabakaddan",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "On: muuqaal kasta oo AI ah ayaa qarsoon oo maqan. Ciyaartu ma furto gogol kontorool, horizon-ctl iyo adeegayaasha MCP way diideen.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Ku biir Horizon SMP rasmiga ah ({count} onlayn)",
   "Join Official Horizon SMP ({address})": "Ku biir Horizon SMP rasmiga ah ({address})",
   "Wait for the game to finish starting or installing": "Sug ilaa ciyaartu dhammayso bilaabidda ama rakibidda",
-  "Multiplayer is disabled in offline developer sessions.": "Ciyaarta wadajirka ah waa la damiyay kulannada horumariyaha ee khadka ka baxsan."
+  "Multiplayer is disabled in offline developer sessions.": "Ciyaarta wadajirka ah waa la damiyay kulannada horumariyaha ee khadka ka baxsan.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

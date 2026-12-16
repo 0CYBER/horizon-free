@@ -699,7 +699,6 @@
   "Older versions kept": "Starší verze zachovány",
   "Older →": "Starší →",
   "On": "Zapnuto",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "V Linuxu spusťte `{cmd}` v terminálu a otevřete odkaz, který vytiskne.",
   "On this computer": "Na tomto počítači",
   "On this network": "Na této síti",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Zapnuto: všechny funkce umělé inteligence jsou skryty a vypnuty. Hra neotevře žádnou ovládací zásuvku a horizon-ctl a servery MCP odmítají.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Připojit se k oficiálnímu Horizon SMP ({count} online)",
   "Join Official Horizon SMP ({address})": "Připojit se k oficiálnímu Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "Počkejte, než hra dokončí spouštění nebo instalaci",
-  "Multiplayer is disabled in offline developer sessions.": "Hra pro více hráčů je v offline vývojářských relacích zakázána."
+  "Multiplayer is disabled in offline developer sessions.": "Hra pro více hráčů je v offline vývojářských relacích zakázána.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

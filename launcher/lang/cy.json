@@ -699,7 +699,6 @@
   "Older versions kept": "Cedwir fersiynau hŷn",
   "Older →": "Hyn →",
   "On": "Ar",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Ar Linux, rhedeg `{cmd}` mewn terfynell ac agor y ddolen y mae'n ei hargraffu.",
   "On this computer": "Ar y cyfrifiadur hwn",
   "On this network": "Ar y rhwydwaith hwn",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Ar: mae pob nodwedd AI wedi'i chuddio ac i ffwrdd. Mae'r gêm yn agor dim soced rheoli, a horizon-ctl a'r gweinyddwyr MCP yn gwrthod.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Ymuno â Horizon SMP swyddogol ({count} ar-lein)",
   "Join Official Horizon SMP ({address})": "Ymuno â Horizon SMP swyddogol ({address})",
   "Wait for the game to finish starting or installing": "Arhoswch i'r gêm orffen cychwyn neu osod",
-  "Multiplayer is disabled in offline developer sessions.": "Mae aml-chwaraewr wedi'i analluogi mewn sesiynau datblygwr all-lein."
+  "Multiplayer is disabled in offline developer sessions.": "Mae aml-chwaraewr wedi'i analluogi mewn sesiynau datblygwr all-lein.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

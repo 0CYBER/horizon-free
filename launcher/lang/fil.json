@@ -699,7 +699,6 @@
   "Older versions kept": "Pinapanatili ang mga mas lumang bersyon",
   "Older →": "Mas matanda →",
   "On": "Naka-on",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Sa Linux, patakbuhin ang `{cmd}` sa isang terminal at buksan ang link na pin-print nito.",
   "On this computer": "Sa computer na ito",
   "On this network": "Sa network na ito",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Naka-on: nakatago at naka-off ang bawat feature ng AI. Ang laro ay hindi nagbubukas ng control socket, at ang horizon-ctl at ang mga MCP server ay tumanggi.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Sumali sa Opisyal na Horizon SMP ({count} online)",
   "Join Official Horizon SMP ({address})": "Sumali sa Opisyal na Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "Hintaying matapos ang pag-start o pag-install ng laro",
-  "Multiplayer is disabled in offline developer sessions.": "Naka-disable ang multiplayer sa mga offline na session ng developer."
+  "Multiplayer is disabled in offline developer sessions.": "Naka-disable ang multiplayer sa mga offline na session ng developer.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

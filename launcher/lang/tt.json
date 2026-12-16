@@ -699,7 +699,6 @@
   "Older versions kept": "Иске версияләр сакланган",
   "Older →": "Олы →",
   "On": "Яна",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linux, терминалда \"{cmd}\" эшләгез һәм ул бастырган сылтаманы ачыгыз.",
   "On this computer": "Бу санакта",
   "On this network": "Бу челтәрдә",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Якынча: һәр ЯИ үзенчәлеге яшерелгән һәм сүндерелгән. Уен контроль розетканы ачмый, һәм горизонт-ctl һәм MCP серверлары баш тарта.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Рәсми Horizon SMP серверына кушылу ({count} онлайн)",
   "Join Official Horizon SMP ({address})": "Рәсми Horizon SMP серверына кушылу ({address})",
   "Wait for the game to finish starting or installing": "Уенның башлануын яки урнаштырылуын көтегез",
-  "Multiplayer is disabled in offline developer sessions.": "Офлайн-эшләүче сессияләрендә күп уенчы режимы сүндерелгән."
+  "Multiplayer is disabled in offline developer sessions.": "Офлайн-эшләүче сессияләрендә күп уенчы режимы сүндерелгән.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

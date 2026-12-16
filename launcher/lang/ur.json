@@ -699,7 +699,6 @@
   "Older versions kept": "پرانے ورژن رکھے گئے۔",
   "Older →": "پرانا →",
   "On": "پر",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "لینکس پر، ٹرمینل میں `{cmd}` چلائیں اور اس کے پرنٹ کردہ لنک کو کھولیں۔",
   "On this computer": "اس کمپیوٹر پر",
   "On this network": "اس نیٹ ورک پر",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "آن: ہر AI فیچر پوشیدہ اور آف ہے۔ گیم کوئی کنٹرول ساکٹ نہیں کھولتا، اور Horizon-ctl اور MCP سرور انکار کرتے ہیں۔",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "آفیشل Horizon SMP میں شامل ہوں ({count} آن لائن)",
   "Join Official Horizon SMP ({address})": "آفیشل Horizon SMP میں شامل ہوں ({address})",
   "Wait for the game to finish starting or installing": "گیم کے شروع یا انسٹال ہونے تک انتظار کریں",
-  "Multiplayer is disabled in offline developer sessions.": "آف لائن ڈویلپر سیشنز میں ملٹی پلیئر غیر فعال ہے۔"
+  "Multiplayer is disabled in offline developer sessions.": "آف لائن ڈویلپر سیشنز میں ملٹی پلیئر غیر فعال ہے۔",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

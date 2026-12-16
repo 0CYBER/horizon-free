@@ -699,7 +699,6 @@
   "Older versions kept": "Ավելի հին տարբերակները պահպանվել են",
   "Older →": "Ավելի հին →",
   "On": "Միացված է",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linux-ում գործարկեք «{cmd}» տերմինալում և բացեք դրա տպած հղումը:",
   "On this computer": "Այս համակարգչի վրա",
   "On this network": "Այս ցանցում",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Միացված. AI-ի յուրաքանչյուր հատկանիշ թաքնված և անջատված է: Խաղը բացում է ոչ մի կառավարման վարդակ, և horizon-ctl և MCP սերվերները հրաժարվում են:",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Միանալ պաշտոնական Horizon SMP-ին ({count} առցանց)",
   "Join Official Horizon SMP ({address})": "Միանալ պաշտոնական Horizon SMP-ին ({address})",
   "Wait for the game to finish starting or installing": "Սպասեք, մինչև խաղի գործարկումը կամ տեղադրումն ավարտվի",
-  "Multiplayer is disabled in offline developer sessions.": "Բազմախաղացող ռեժիմն անջատված է օֆլայն մշակողի սեսիաներում:"
+  "Multiplayer is disabled in offline developer sessions.": "Բազմախաղացող ռեժիմն անջատված է օֆլայն մշակողի սեսիաներում:",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

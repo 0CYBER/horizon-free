@@ -699,7 +699,6 @@
   "Older versions kept": "A régebbi verziók megmaradtak",
   "Older →": "Régebbi →",
   "On": "Be",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linuxon futtassa a `{cmd}` parancsot egy terminálon, és nyissa meg a kinyomtatott hivatkozást.",
   "On this computer": "Ezen a számítógépen",
   "On this network": "Ezen a hálózaton",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Be: minden mesterséges intelligencia funkció rejtett és ki van kapcsolva. A játék nem nyit vezérlőaljzatot, és a horizon-ctl és az MCP szerverek elutasítják.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Csatlakozás a hivatalos Horizon SMP-hez ({count} online)",
   "Join Official Horizon SMP ({address})": "Csatlakozás a hivatalos Horizon SMP-hez ({address})",
   "Wait for the game to finish starting or installing": "Várd meg, amíg a játék elindul vagy települ",
-  "Multiplayer is disabled in offline developer sessions.": "A többjátékos mód le van tiltva az offline fejlesztői munkamenetekben."
+  "Multiplayer is disabled in offline developer sessions.": "A többjátékos mód le van tiltva az offline fejlesztői munkamenetekben.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

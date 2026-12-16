@@ -699,7 +699,6 @@
   "Older versions kept": "Ua mālama ʻia nā mana kahiko",
   "Older →": "Kahiko →",
   "On": "Ma",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Ma Linux, holo `{cmd}` i loko o kahi pahu a wehe i ka loulou e pa'i ana.",
   "On this computer": "Ma kēia kamepiula",
   "On this network": "Ma kēia pūnaewele",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "On: huna ʻia nā hiʻohiʻona AI a pau. ʻAʻole wehe ka pāʻani i ke kumu mana, a hōʻole ka horizon-ctl a me nā kikowaena MCP.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Komokomo i ka Horizon SMP kūhelu ({count} ma ka pūnaewele)",
   "Join Official Horizon SMP ({address})": "Komokomo i ka Horizon SMP kūhelu ({address})",
   "Wait for the game to finish starting or installing": "E kali a pau ka hoʻomaka ʻana a i ʻole ka hoʻouka ʻana o ka pāʻani",
-  "Multiplayer is disabled in offline developer sessions.": "Ua pio ke pāʻani lehulehu i nā kau mea hoʻomohala waho pūnaewele."
+  "Multiplayer is disabled in offline developer sessions.": "Ua pio ke pāʻani lehulehu i nā kau mea hoʻomohala waho pūnaewele.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

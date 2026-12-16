@@ -699,7 +699,6 @@
   "Older versions kept": "保持する過去バージョン数",
   "Older →": "古い →",
   "On": "有効",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linuxでは、ターミナルで `{cmd}` を実行し、表示されたリンクを開いてください。",
   "On this computer": "このコンピューター上",
   "On this network": "このネットワーク上",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "有効：すべてのAI機能は非表示かつ無効になります。ゲームは制御ソケットを開かず、horizon-ctlおよびMCPサーバーも接続を拒否します。",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "公式 Horizon SMP に参加 ({count}人オンライン)",
   "Join Official Horizon SMP ({address})": "公式 Horizon SMP に参加 ({address})",
   "Wait for the game to finish starting or installing": "ゲームの起動またはインストールが完了するまでお待ちください",
-  "Multiplayer is disabled in offline developer sessions.": "オフライン開発者セッションではマルチプレイは無効です。"
+  "Multiplayer is disabled in offline developer sessions.": "オフライン開発者セッションではマルチプレイは無効です。",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

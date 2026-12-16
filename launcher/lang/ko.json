@@ -699,7 +699,6 @@
   "Older versions kept": "보관할 이전 버전 수",
   "Older →": "이전 버전 →",
   "On": "켜기",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Linux의 터미널에서 `{cmd}`을(를) 실행하고 출력되는 링크를 여세요.",
   "On this computer": "이 컴퓨터에서",
   "On this network": "이 네트워크에서",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "켜짐: 모든 AI 기능이 숨겨지고 꺼집니다. 게임에서 제어 소켓을 열지 않으며, horizon-ctl 및 MCP 서버가 거부됩니다.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "공식 Horizon SMP 참여 ({count}명 온라인)",
   "Join Official Horizon SMP ({address})": "공식 Horizon SMP 참여 ({address})",
   "Wait for the game to finish starting or installing": "게임 시작 또는 설치가 완료될 때까지 기다려 주세요",
-  "Multiplayer is disabled in offline developer sessions.": "오프라인 개발자 세션에서는 멀티플레이어가 비활성화됩니다."
+  "Multiplayer is disabled in offline developer sessions.": "오프라인 개발자 세션에서는 멀티플레이어가 비활성화됩니다.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

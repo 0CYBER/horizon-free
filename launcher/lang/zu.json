@@ -699,7 +699,6 @@
   "Older versions kept": "Izinguqulo ezindala zigciniwe",
   "Older →": "Okudadlana →",
   "On": "Vuliwe",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Ku-Linux, sebenzisa `{cmd}` kutheminali bese uvula isixhumanisi esiphrintayo.",
   "On this computer": "Kule khompyutha",
   "On this network": "Kule nethiwekhi",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Vuliwe: zonke izici ze-AI zifihliwe futhi zivaliwe. Umdlalo awuvuli isokhethi yokulawula, futhi i-horizon-ctl kanye namaseva e-MCP ayenqaba.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Joyina i-Horizon SMP esemthethweni ({count} ku-inthanethi)",
   "Join Official Horizon SMP ({address})": "Joyina i-Horizon SMP esemthethweni ({address})",
   "Wait for the game to finish starting or installing": "Linda umdlalo uqede ukuqala noma ukufakwa",
-  "Multiplayer is disabled in offline developer sessions.": "Ukudlala nabanye kukhutshaziwe kumaseshini kanjiniyela angaxhunyiwe ku-inthanethi."
+  "Multiplayer is disabled in offline developer sessions.": "Ukudlala nabanye kukhutshaziwe kumaseshini kanjiniyela angaxhunyiwe ku-inthanethi.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

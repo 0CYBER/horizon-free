@@ -699,7 +699,6 @@
   "Older versions kept": "Saglabātas vecās versijas",
   "Older →": "Vecāks →",
   "On": "Ieslēgts",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Operētājsistēmā Linux terminālī palaidiet `{cmd}` un atveriet tā izdrukāto saiti.",
   "On this computer": "Šajā datorā",
   "On this network": "Šajā tīklā",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Ieslēgts: katra AI funkcija ir paslēpta un izslēgta. Spēle neatver vadības ligzdu, un horizon-ctl un MCP serveri atsakās.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Pievienoties oficiālajam Horizon SMP ({count} tiešsaistē)",
   "Join Official Horizon SMP ({address})": "Pievienoties oficiālajam Horizon SMP ({address})",
   "Wait for the game to finish starting or installing": "Uzgaidiet, līdz spēle pabeigs palaišanu vai instalēšanu",
-  "Multiplayer is disabled in offline developer sessions.": "Vairākspēlētāju režīms ir atspējots bezsaistes izstrādātāja sesijās."
+  "Multiplayer is disabled in offline developer sessions.": "Vairākspēlētāju režīms ir atspējots bezsaistes izstrādātāja sesijās.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

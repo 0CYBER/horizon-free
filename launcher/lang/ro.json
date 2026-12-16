@@ -699,7 +699,6 @@
   "Older versions kept": "Versiunile mai vechi păstrate",
   "Older →": "Mai vechi →",
   "On": "Pornit",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "Pe Linux, rulați `{cmd}` într-un terminal și deschideți linkul pe care îl imprimă.",
   "On this computer": "Pe acest computer",
   "On this network": "Pe această rețea",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Activat: fiecare caracteristică AI este ascunsă și dezactivată. Jocul nu deschide nicio soclu de control, iar horizon-ctl și serverele MCP refuză.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Alătură-te Horizon SMP oficial ({count} online)",
   "Join Official Horizon SMP ({address})": "Alătură-te Horizon SMP oficial ({address})",
   "Wait for the game to finish starting or installing": "Așteaptă ca jocul să termine pornirea sau instalarea",
-  "Multiplayer is disabled in offline developer sessions.": "Modul multiplayer este dezactivat în sesiunile de dezvoltator offline."
+  "Multiplayer is disabled in offline developer sessions.": "Modul multiplayer este dezactivat în sesiunile de dezvoltator offline.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }

@@ -699,7 +699,6 @@
   "Older versions kept": "Antiquiores versiones servandae",
   "Older →": "Maior →",
   "On": "On",
-  "On Linux, run `{cmd}` in a terminal and open the link it prints.": "OnLinuxCurrite `{cmd}`in termino terminato et aperi nexum quo imprimit.",
   "On this computer": "De hoc computatrum",
   "On this network": "De hoc network",
   "On: every AI feature is hidden and off. The game opens no control socket, and horizon-ctl and the MCP servers refuse.": "Die: omne AI pluma in occulto et longe est. Ludus nullum imperium nervum aperit, et horizon-ctl et ministri MCP recusant.",
@@ -1377,5 +1376,8 @@
   "Join Official Horizon SMP ({count} online)": "Iungere ad Horizon SMP publicum ({count} in rete)",
   "Join Official Horizon SMP ({address})": "Iungere ad Horizon SMP publicum ({address})",
   "Wait for the game to finish starting or installing": "Exspecta dum ludus incipere vel institui desinat",
-  "Multiplayer is disabled in offline developer sessions.": "Modus plurium lusorum in sessionibus machinatoris sine rete debilitatus est."
+  "Multiplayer is disabled in offline developer sessions.": "Modus plurium lusorum in sessionibus machinatoris sine rete debilitatus est.",
+  "Wait for the preparation under way to finish, then press Prepare again.": "Wait for the preparation under way to finish, then press Prepare again.",
+  "Installing the build tools…": "Installing the build tools…",
+  "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page.": "On Linux, Sign in asks for your password to start Tailscale, then opens its sign-in page."
 }
