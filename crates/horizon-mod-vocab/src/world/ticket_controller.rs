@@ -17,32 +17,58 @@ pub(crate) struct ControllerInfo {
 /// handle `chunk.set_mod_forced` and `level.mod_forced_chunks` take. Only the registrar makes
 /// one, resolved once there, and it is `Copy`: keep it from `register`, for example in a
 /// `OnceLock`. Another mod's controller does not work.
-// no wire: decoding from_slot requires membership in the installed ticket-controller table.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+// no wire: host decoding requires membership in the installed ticket-controller table; a wasm guest carries the host-issued opaque slot and its registered id without consulting guest tables.
+#[derive(Clone, Copy, Debug)]
 // exhaustive: its fields are private, so mods cannot build or destructure it
 pub struct TicketController {
     /// Its place in the installed controller table.
     pub(crate) slot: u32,
+    /// The registered id carried with the handle, empty when the table is the
+    /// source (a native handle made before installation) or registration was refused.
+    pub(crate) registered_id: &'static str,
+}
+
+// Identity is the slot alone: a handle that carries its id and one that reads
+// it from the installed table are the same controller.
+impl PartialEq for TicketController {
+    fn eq(&self, other: &Self) -> bool {
+        self.slot == other.slot
+    }
+}
+impl Eq for TicketController {}
+impl std::hash::Hash for TicketController {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.slot.hash(state);
+    }
 }
 
 impl TicketController {
     /// The controller's namespaced id (`mymod:quarry`), as its tickets are saved under it; empty
     /// for a registration that was refused.
     pub fn id(self) -> &'static str {
+        if !self.registered_id.is_empty() {
+            return self.registered_id;
+        }
         self.info().map_or("", |info| &info.id)
     }
     /// The controller in slot `slot` of the installed table. For the game.
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn from_slot(slot: u32) -> Option<Self> {
-        controllers().get(slot as usize).map(|_| Self { slot })
+        controllers().get(slot as usize).map(|info| Self {
+            slot,
+            registered_id: &info.id,
+        })
     }
     /// The installed controller with this id. For the game.
     // hidden: a game-side helper, not part of the mod surface
     #[doc(hidden)]
     pub fn from_id(id: &str) -> Option<Self> {
         let slot = controllers().iter().position(|info| &*info.id == id)?;
-        Some(Self { slot: slot as u32 })
+        Some(Self {
+            slot: slot as u32,
+            registered_id: &controllers()[slot].id,
+        })
     }
     /// Its slot in the installed table. For the game.
     // hidden: a game-side helper, not part of the mod surface

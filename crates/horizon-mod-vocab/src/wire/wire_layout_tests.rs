@@ -1232,9 +1232,20 @@ fn out_of_scan_projections_keep_their_fields_both_ways() {
         },
     ]));
     let before = TEST_CONTROLLERS.replace(Some(table));
-    let controller = TicketController { slot: 1 };
+    let controller = TicketController {
+        slot: 1,
+        registered_id: "",
+    };
     assert_eq!(controller.slot(), 1);
-    both_ways(controller, (1u32,));
+    assert_eq!(controller.id(), "example:pump");
+    both_ways(controller, (1u32, "example:pump".to_string()));
+    // Host decoding still refuses a slot outside the installed table.
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut out = Writer::new();
+        out.put(&(7u32, "example:unknown".to_string()));
+        assert!(Reader::decode::<TicketController>(out.bytes()).is_err());
+    }
     TEST_CONTROLLERS.set(before);
 
     let holder = AttachmentHolder::Entity(EntityRef::new(WorldEpoch::new(43), 29));

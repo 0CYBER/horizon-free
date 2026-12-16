@@ -730,14 +730,33 @@ impl Wire for crate::InstanceGroupRef {
     }
 }
 impl Wire for crate::TicketController {
-    layout_fields!("0" => u32);
+    layout_fields!("slot" => u32, "id" => String);
     const LAYOUT_SEED: u64 = crate::wire::layout_seed(stringify!(crate::TicketController));
-    const MIN: usize = 4;
+    const MIN: usize = 8;
     fn put(&self, out: &mut Writer) {
         out.put(&self.slot());
+        out.put(&self.id());
     }
     fn take(input: &mut Reader<'_>) -> Result<Self, WireError> {
-        Self::from_slot(input.take()?).ok_or(WireError::Invalid("unknown ticket controller"))
+        let slot = input.take::<u32>()?;
+        let registered_id = input.take::<&str>()?;
+        // The slot belongs to the host's controller table. A wasm guest carries the
+        // opaque token and its registered id back; its separate table cannot
+        // validate a host slot or resolve the id, so the handle carries both.
+        // Host decoding remains the authoritative validation boundary and reads
+        // the id from its own table, never from the wire.
+        #[cfg(target_arch = "wasm32")]
+        {
+            Ok(Self {
+                slot,
+                registered_id,
+            })
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = registered_id;
+            Self::from_slot(slot).ok_or(WireError::Invalid("unknown ticket controller"))
+        }
     }
 }
 
