@@ -527,6 +527,12 @@ impl Sdk {
         &self.index.build.commit
     }
 
+    /// The signed index's SHA-256: what slice stamps name, and what a build
+    /// key must not reuse across.
+    pub(super) fn sha256(&self) -> &str {
+        &self.sha256
+    }
+
     /// The build as people read it.
     pub(super) fn shown(&self) -> String {
         shown(self.commit(), self.index.build.nightly.as_deref())
@@ -554,6 +560,17 @@ fn index_in(root: &Path, base: &Base, commit: &str) -> Result<Sdk, Refusal> {
         // Written only once verified: read as the same checks would, without the signature.
         if let Ok(mut sdk) = checked(&bytes, commit, dir.clone()) {
             sdk.vouched = vouched(base, &base.kept_keys, commit, &dir, &bytes);
+            // The current list pins a different index than the one kept (a
+            // republished SDK for this commit): fetch the pinned one fresh
+            // instead of judging/building against the superseded index, whose
+            // SHA a build key would then reuse. Offline (the fetch fails) the
+            // kept index stands, as it did: the slice paths still refuse
+            // anything today's pin does not agree with.
+            if !sdk.vouched && base.pin(&tag(commit), INDEX).is_some() {
+                if let Ok(fresh) = fetched(base, commit, dir.clone()) {
+                    return Ok(fresh);
+                }
+            }
             return Ok(sdk);
         }
     }

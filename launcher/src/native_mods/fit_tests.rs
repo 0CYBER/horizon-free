@@ -111,6 +111,7 @@ fn uses_table_changes_and_removal_invalidate_the_installed_build() {
             Profile::Optimized,
             Target::Client,
             None,
+            None,
             &[copied],
         )
         .unwrap();

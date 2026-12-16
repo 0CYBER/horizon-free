@@ -1119,6 +1119,51 @@ fn a_listed_sdk_is_read_at_the_lists_pin() {
     );
 }
 
+/// A kept index the current list no longer pins (a republished SDK for the
+/// same commit) is refreshed at the pin before anything builds on it; with
+/// the pin unreachable, the kept index stands.
+#[test]
+fn a_kept_index_superseded_by_the_lists_pin_is_refreshed() {
+    let fixture = Fixture::new();
+    fixture.sdk(&[]).unwrap();
+    let (runtime, api) = (runtime(), api());
+    let index_b = index_of(
+        &[(runtime.as_str(), SLICE), (api.as_str(), b"other slice")],
+        rust_toolchain::VERSION,
+    )
+    .to_json();
+    let tag = tag(COMMIT);
+    publish(
+        &fixture.scratch.path().join("base"),
+        &tag,
+        &tag,
+        &fixture.key,
+        index_b.as_bytes(),
+        &[(runtime.as_str(), SLICE), (api.as_str(), b"other slice")],
+    );
+    let pinned_b = Base {
+        keys: Vec::new(),
+        listed: vec![listed_tag(&tag, index_b.as_bytes())],
+        ..fixture.base()
+    };
+    let fresh = index_in(&fixture.kept(), &pinned_b, COMMIT).unwrap();
+    assert_eq!(
+        fresh.sha256(),
+        sha256(index_b.as_bytes()),
+        "the pinned index, not the kept one"
+    );
+
+    // The pin names bytes nobody serves: the kept (just refreshed) index stands.
+    let unreachable = Base {
+        from: Source::Folder(fixture.scratch.path().join("nowhere")),
+        keys: Vec::new(),
+        listed: vec![listed_tag(&tag, b"another index")],
+        ..fixture.base()
+    };
+    let kept = index_in(&fixture.kept(), &unreachable, COMMIT).unwrap();
+    assert_eq!(kept.sha256(), sha256(index_b.as_bytes()));
+}
+
 /// A game version the list names takes its index at the list's pin, with no signature beside it.
 #[test]
 fn a_listed_version_names_its_build_at_the_lists_pin() {
