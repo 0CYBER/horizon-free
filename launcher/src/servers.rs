@@ -74,11 +74,9 @@ pub fn list() -> Vec<Entry> {
 }
 
 fn list_in(file: &Path) -> Vec<Entry> {
-    entries_at(file)
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|e| e.host.is_some() || e.dir.is_dir())
-        .collect()
+    let mut entries = entries_at(file).unwrap_or_default();
+    entries.retain(|e| e.host.is_some() || e.dir.is_dir());
+    entries
 }
 
 /// Every entry the file holds, readable now or not: a mutation writes this

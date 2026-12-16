@@ -479,12 +479,25 @@ fn own_folders(game_home: &Path) -> Result<Option<Vec<String>>, String> {
         let mut names = Vec::new();
         for entry in entries {
             let entry = entry?;
-            let metadata = match fs::metadata(entry.path()) {
-                Ok(metadata) => metadata,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(e),
+            // The entry's own type comes with the directory read on the
+            // platforms that report it; only a link (whose target decides,
+            // as `fs::metadata` judged before) or an unreported type still
+            // pays for a stat.
+            let is_dir = match entry.file_type() {
+                Ok(t) if t.is_dir() => true,
+                Ok(t) if t.is_symlink() => match fs::metadata(entry.path()) {
+                    Ok(metadata) => metadata.is_dir(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e),
+                },
+                Ok(_) => false,
+                Err(_) => match fs::metadata(entry.path()) {
+                    Ok(metadata) => metadata.is_dir(),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e),
+                },
             };
-            if metadata.is_dir() {
+            if is_dir {
                 if let Ok(name) = entry.file_name().into_string() {
                     names.push(name);
                 }
@@ -526,18 +539,19 @@ fn list_with_packs(
     let mut out = vec![instance_at(
         store,
         DEFAULT.into(),
-        "Horizon".into(),
+        "Horizon",
         Kind::Default,
         game_home.to_path_buf(),
         game_home.to_path_buf(),
     )];
     out.extend(own.into_iter().map(|slug| {
         let dir = game_home.join(OWN).join(&slug);
-        instance_at(store, slug.clone(), slug, Kind::Own, dir.clone(), dir)
+        instance_at(store, slug.clone(), &slug, Kind::Own, dir.clone(), dir)
     }));
     out.extend(ports.into_iter().map(|pack| port_instance(store, pack)));
     out.extend(packs.into_iter().map(|pack| registry_instance(store, pack)));
-    out[1..].sort_by_key(|i| {
+    // The lowercased keys are computed once per instance, not per comparison.
+    out[1..].sort_by_cached_key(|i| {
         (
             i.group.as_deref().map(str::to_lowercase),
             i.name.to_lowercase(),
@@ -723,53 +737,53 @@ pub(crate) fn refuse_server_path_structural(path: &Path) -> Result<(), String> {
 }
 
 fn port_instance(store: &Store, pack: modpacks::Listed) -> Instance {
-    let home = modpacks::profile_home(&pack.work);
+    let modpacks::Listed { slug, title, work } = pack;
+    let home = modpacks::profile_home(&work);
     instance_at(
         store,
-        format!("port:{}", pack.slug),
-        pack.title,
+        format!("port:{slug}"),
+        &title,
         Kind::Port,
-        pack.work,
+        work,
         home,
     )
 }
 
 fn registry_instance(store: &Store, pack: registry_pack::Installed) -> Instance {
-    let home = registry_pack::home(&pack.work);
-    instance_at(
-        store,
-        format!("pack:{}", pack.id),
-        pack.name,
-        Kind::Pack,
-        pack.work,
-        home,
-    )
+    let registry_pack::Installed { id, name, work, .. } = pack;
+    let home = registry_pack::home(&work);
+    instance_at(store, format!("pack:{id}"), &name, Kind::Pack, work, home)
 }
 
 fn instance_at(
     store: &Store,
     id: String,
-    name: String,
+    fallback: &str,
     kind: Kind,
     work: PathBuf,
     home: PathBuf,
 ) -> Instance {
-    let meta = store.instances.get(&id).cloned().unwrap_or_default();
+    // Each shown field is taken from the saved meta on its own, so a meta
+    // the instance does not show (its kept Java settings) is never cloned
+    // whole, and the fallback name is copied only when no saved name wins.
+    let meta = store.instances.get(&id);
     Instance {
-        name: meta.name.unwrap_or(name),
-        icon: meta.icon,
-        group: meta.group,
-        version: meta.version,
-        channel: meta.channel.unwrap_or_default(),
+        name: meta
+            .and_then(|m| m.name.clone())
+            .unwrap_or_else(|| fallback.to_string()),
+        icon: meta.and_then(|m| m.icon.clone()),
+        group: meta.and_then(|m| m.group.clone()),
+        version: meta.and_then(|m| m.version.clone()),
+        channel: meta.and_then(|m| m.channel).unwrap_or_default(),
         native_profile: meta
-            .native_profile
+            .and_then(|m| m.native_profile)
             .unwrap_or(crate::native_mods::Profile::Optimized),
-        played: Duration::from_secs(meta.played_secs),
+        played: Duration::from_secs(meta.map_or(0, |m| m.played_secs)),
         last_played: meta
-            .last_played
+            .and_then(|m| m.last_played)
             .map(|d| UNIX_EPOCH + Duration::from_secs(d)),
-        launch: meta.launch,
-        java: meta.java,
+        launch: meta.map_or_default(|m| m.launch.clone()),
+        java: meta.and_then(|m| m.java.clone()),
         id,
         kind,
         work,

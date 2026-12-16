@@ -148,18 +148,196 @@ pub fn icon_picture(world: &Path) -> Option<Vec<u8>> {
     crate::pictures::list_picture(bytes)
 }
 
+/// level.dat's bytes, inflated when gzip (as vanilla writes it), plain otherwise.
+fn level_bytes(path: &Path) -> Option<Vec<u8>> {
+    let bytes = crate::instances::read_capped(path, crate::instances::MAX_LEVEL_DAT).ok()?;
+    // Plain NBT starts with a tag id (0..=12), never the gzip magic, so only
+    // gzip data pays for trying the decoder (which then falls back to the
+    // stored bytes on error, as before).
+    if bytes.starts_with(&[0x1f, 0x8b]) {
+        let mut raw = Vec::new();
+        return match flate2::read::GzDecoder::new(&bytes[..])
+            .take(64 << 20)
+            .read_to_end(&mut raw)
+        {
+            Ok(_) => Some(raw),
+            Err(_) => Some(bytes),
+        };
+    }
+    Some(bytes)
+}
+
 /// level.dat: gzip, as vanilla writes it, or plain.
 fn level_dat(path: &Path) -> Option<Tag> {
-    let bytes = crate::instances::read_capped(path, crate::instances::MAX_LEVEL_DAT).ok()?;
-    let mut raw = Vec::new();
-    let raw = match flate2::read::GzDecoder::new(&bytes[..])
-        .take(64 << 20)
-        .read_to_end(&mut raw)
-    {
-        Ok(_) => raw,
-        Err(_) => bytes,
-    };
+    let raw = level_bytes(path)?;
     Some(nbt::read_named(&raw, Limits::default()).ok()?.0.tag)
+}
+
+/// The fields a world list shows, read out of one level.dat by walking its
+/// compounds with [`nbt::Cursor`] instead of building the whole tag tree:
+/// the cursor rejects the same bytes the tree reader does, and a key that
+/// repeats keeps its last value, as the tree's map does.
+#[derive(Default)]
+struct LevelFields {
+    name: Option<String>,
+    last_played: i64,
+    game_type: i64,
+    hardcore: bool,
+    ds_hardcore: bool,
+    version: Option<String>,
+    mods: Vec<String>,
+}
+
+fn number_of(tag: &Tag) -> i64 {
+    match tag {
+        Tag::Byte(v) => i64::from(*v),
+        Tag::Int(v) => i64::from(*v),
+        Tag::Long(v) => *v,
+        _ => 0,
+    }
+}
+
+fn text_of(tag: &Tag) -> Option<String> {
+    match tag {
+        Tag::String(s) => Some(s.to_string_lossy()),
+        _ => None,
+    }
+}
+
+/// `difficulty_settings.hardcore` of the compound at depth 2 the cursor is
+/// inside; a non-compound reads as no hardcore flag.
+fn scan_hardcore(cursor: &mut nbt::Cursor, id: u8) -> Result<bool, nbt::Error> {
+    if id != 10 {
+        cursor.tag(id, 2)?;
+        return Ok(false);
+    }
+    cursor.compound(2)?;
+    let mut hardcore = false;
+    while let Some((key, id)) = cursor.next_key()? {
+        let value = cursor.tag(id, 3)?;
+        if key.is("hardcore") {
+            hardcore = number_of(&value) != 0;
+        }
+    }
+    Ok(hardcore)
+}
+
+/// `Version.Name` of the compound at depth 2 the cursor is inside; a
+/// non-compound reads as no version.
+fn scan_version_name(cursor: &mut nbt::Cursor, id: u8) -> Result<Option<String>, nbt::Error> {
+    if id != 10 {
+        cursor.tag(id, 2)?;
+        return Ok(None);
+    }
+    cursor.compound(2)?;
+    let mut name = None;
+    while let Some((key, id)) = cursor.next_key()? {
+        if key.is("Name") {
+            name = text_of(&cursor.tag(id, 3)?);
+        } else {
+            cursor.tag(id, 3)?;
+        }
+    }
+    Ok(name)
+}
+
+/// The `Data` compound at depth 1 the cursor is inside, as the list shows
+/// it; a non-compound reads as every field absent.
+fn scan_data(cursor: &mut nbt::Cursor, id: u8) -> Result<LevelFields, nbt::Error> {
+    let mut fields = LevelFields::default();
+    if id != 10 {
+        cursor.tag(id, 1)?;
+        return Ok(fields);
+    }
+    cursor.compound(1)?;
+    while let Some((key, id)) = cursor.next_key()? {
+        if key.is("LevelName") {
+            fields.name = text_of(&cursor.tag(id, 2)?);
+        } else if key.is("LastPlayed") {
+            fields.last_played = number_of(&cursor.tag(id, 2)?);
+        } else if key.is("GameType") {
+            fields.game_type = number_of(&cursor.tag(id, 2)?);
+        } else if key.is("hardcore") {
+            fields.hardcore = number_of(&cursor.tag(id, 2)?) != 0;
+        } else if key.is("difficulty_settings") {
+            // 26.3 keeps hardcore with the difficulty; either place counts,
+            // so the two are kept apart and ORed by the caller.
+            fields.ds_hardcore = scan_hardcore(cursor, id)?;
+        } else if key.is("Version") {
+            fields.version = scan_version_name(cursor, id)?;
+        } else {
+            cursor.tag(id, 2)?;
+        }
+    }
+    Ok(fields)
+}
+
+/// One mod-list (`fml.LoadingModList` / `horizon.ContentModList`): the
+/// non-empty `ModId`s of its elements, in order, as [`LevelFields::mods`]
+/// collects them. A repeated list key keeps only its last list, and a
+/// non-list under the key reads as none.
+fn scan_mods(cursor: &mut nbt::Cursor, id: u8, list_key: &str) -> Result<Vec<String>, nbt::Error> {
+    if id != 10 {
+        cursor.tag(id, 1)?;
+        return Ok(Vec::new());
+    }
+    cursor.compound(1)?;
+    let mut mods = Vec::new();
+    while let Some((key, id)) = cursor.next_key()? {
+        if !key.is(list_key) {
+            cursor.tag(id, 2)?;
+        } else if id == 9 {
+            mods.clear();
+            let (element_id, len) = cursor.list(2)?;
+            for _ in 0..len {
+                let entry = cursor.element(element_id, 3)?;
+                if let Some(tag) = entry.get("ModId") {
+                    if let Some(id) = text_of(tag) {
+                        if !id.is_empty() {
+                            mods.push(id);
+                        }
+                    }
+                }
+            }
+        } else {
+            cursor.tag(id, 2)?;
+            mods.clear();
+        }
+    }
+    Ok(mods)
+}
+
+fn scan_level(bytes: &[u8], want_data: bool) -> Option<LevelFields> {
+    fn walk(cursor: &mut nbt::Cursor, want_data: bool) -> Result<LevelFields, nbt::Error> {
+        let mut fields = LevelFields::default();
+        let mut fml_mods = Vec::new();
+        let mut horizon_mods = Vec::new();
+        while let Some((key, id)) = cursor.next_key()? {
+            if key.is("Data") {
+                fields = if want_data {
+                    scan_data(cursor, id)?
+                } else {
+                    cursor.tag(id, 1)?;
+                    LevelFields::default()
+                };
+            } else if key.is("fml") {
+                fml_mods = scan_mods(cursor, id, "LoadingModList")?;
+            } else if key.is("horizon") {
+                horizon_mods = scan_mods(cursor, id, "ContentModList")?;
+            } else {
+                cursor.tag(id, 1)?;
+            }
+        }
+        fields.mods = fml_mods;
+        fields.mods.extend(horizon_mods);
+        Ok(fields)
+    }
+    match nbt::Cursor::file(bytes, Limits::default()) {
+        // Not a compound: no Data and no mod lists, as the tree read gives.
+        Ok(Some(mut cursor)) => walk(&mut cursor, want_data).ok(),
+        Ok(None) => Some(LevelFields::default()),
+        Err(_) => None,
+    }
 }
 
 /// The time a `LastPlayed` of `millis` after the epoch names, or None for one that can't be a
@@ -174,78 +352,96 @@ fn played_at(millis: i64) -> Option<SystemTime> {
 }
 
 fn read(path: &Path) -> Option<World> {
-    let dat = path.join("level.dat");
-    let changed = fs::metadata(&dat).and_then(|m| m.modified()).ok()?;
     let folder = path.file_name()?.to_string_lossy().into_owned();
-    let root = level_dat(&dat);
-    let data = root.as_ref().and_then(|r| r.get("Data"));
-    let field = |key: &str| data.and_then(|d| d.get(key));
-    let number = |tag: Option<&Tag>| match tag {
-        Some(Tag::Byte(v)) => i64::from(*v),
-        Some(Tag::Int(v)) => i64::from(*v),
-        Some(Tag::Long(v)) => *v,
-        _ => 0,
+    // One walk of the world's own folder gives level.dat's change time, the
+    // icon's presence and the size — but eligibility comes first: only a
+    // folder with a level.dat pays for the recursive size, as before. The
+    // named files are asked about by path, following links as
+    // `fs::metadata` and `is_file` did (an entry's own metadata describes
+    // a link itself); a folder that cannot be walked at all falls back to
+    // asking for level.dat by name, as before.
+    let (changed, has_icon, world_size) = match fs::read_dir(path) {
+        Ok(entries) => {
+            let entries: Vec<_> = entries.flatten().collect();
+            let mut changed = None;
+            let mut has_icon = false;
+            for entry in &entries {
+                let name = entry.file_name();
+                if name == "level.dat" {
+                    changed = fs::metadata(entry.path()).and_then(|m| m.modified()).ok();
+                } else if name == "icon.png" {
+                    has_icon = entry.path().is_file();
+                }
+            }
+            // No exact level.dat that resolves: ask by name, which also
+            // finds a case variant on a case-insensitive volume.
+            if changed.is_none() {
+                changed = fs::metadata(path.join("level.dat"))
+                    .and_then(|m| m.modified())
+                    .ok();
+                changed?;
+            }
+            // Likewise for the icon, independently: a case variant beside
+            // an exact level.dat must not be missed.
+            if !has_icon {
+                has_icon = path.join("icon.png").is_file();
+            }
+            let mut total = 0u64;
+            for entry in &entries {
+                match entry.file_type() {
+                    Ok(t) if t.is_dir() => total += size(&entry.path()),
+                    Ok(_) => total += entry.metadata().map_or(0, |m| m.len()),
+                    Err(_) => {}
+                }
+            }
+            (changed?, has_icon, total)
+        }
+        Err(_) => {
+            let changed = fs::metadata(path.join("level.dat"))
+                .and_then(|m| m.modified())
+                .ok()?;
+            let has_icon = path.join("icon.png").is_file();
+            (changed, has_icon, size(path))
+        }
     };
-    let text = |tag: Option<&Tag>| match tag {
-        Some(Tag::String(s)) => Some(s.to_string_lossy()),
-        _ => None,
-    };
+    let fields = level_bytes(&path.join("level.dat"))
+        .and_then(|bytes| scan_level(&bytes, true))
+        .unwrap_or_default();
     // 26.3 keeps hardcore with the difficulty; older saves at the top of Data.
-    let hardcore = number(field("difficulty_settings").and_then(|d| d.get("hardcore"))) != 0
-        || number(field("hardcore")) != 0;
-    let mode = match (hardcore, number(field("GameType"))) {
+    let hardcore = fields.hardcore || fields.ds_hardcore;
+    let mode = match (hardcore, fields.game_type) {
         (true, _) => "Hardcore",
         (_, 1) => "Creative",
         (_, 2) => "Adventure",
         (_, 3) => "Spectator",
         _ => "Survival",
     };
-    let last_played = played_at(number(field("LastPlayed"))).unwrap_or(changed);
-    let icon = path.join("icon.png");
-    // `[{ModId, ModVersion}]` lists, as `save::level_mods` writes them; anything else reads as none.
-    let listed = |list: Option<&Tag>| -> Vec<String> {
-        let Some(Tag::List(entries)) = list else {
-            return Vec::new();
-        };
-        entries
-            .iter()
-            .filter_map(|entry| text(entry.get("ModId")))
-            .filter(|id| !id.is_empty())
-            .collect()
-    };
-    let mods_of = |root: Option<&Tag>| -> Vec<String> {
-        let mut ids = listed(
-            root.and_then(|r| r.get("fml"))
-                .and_then(|fml| fml.get("LoadingModList")),
-        );
-        ids.extend(listed(
-            root.and_then(|r| r.get("horizon"))
-                .and_then(|horizon| horizon.get("ContentModList")),
-        ));
-        ids
-    };
-    let mut mods = mods_of(root.as_ref());
+    let last_played = played_at(fields.last_played).unwrap_or(changed);
+    let mut mods = fields.mods;
     // Mods recorded only in the backup level file still count: a world last saved with them was
     // saved with them however the current save has moved on. Display fields above keep coming
     // from `level.dat`; a missing or unreadable backup reads as none.
-    if let Some(backup) = level_dat(&path.join("level.dat_old")) {
-        for id in mods_of(Some(&backup)) {
+    if let Some(backup) =
+        level_bytes(&path.join("level.dat_old")).and_then(|bytes| scan_level(&bytes, false))
+    {
+        for id in backup.mods {
             if !mods.contains(&id) {
                 mods.push(id);
             }
         }
     }
     Some(World {
-        name: text(field("LevelName"))
+        name: fields
+            .name
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| folder.clone()),
         folder,
         path: path.to_path_buf(),
         mode,
         last_played,
-        version: text(field("Version").and_then(|v| v.get("Name"))),
-        size: size(path),
-        icon: icon.is_file().then_some(icon),
+        version: fields.version,
+        size: world_size,
+        icon: has_icon.then(|| path.join("icon.png")),
         mods,
     })
 }
