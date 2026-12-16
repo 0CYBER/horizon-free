@@ -463,6 +463,16 @@ impl TerrainState {
         let selection = self.players.get(&conn)?.get(dimension)?;
         Some((selection, self.rules.get(&selection.id?)?))
     }
+
+    pub(super) fn view_mut(
+        &mut self,
+        conn: u32,
+        dimension: &str,
+    ) -> Option<(&mut Selection, &Arc<Rules>)> {
+        let selection = self.players.get_mut(&conn)?.get_mut(dimension)?;
+        let rules = self.rules.get(&selection.id?)?;
+        Some((selection, rules))
+    }
 }
 
 /// Terrain view definitions and per-player assignments shared across the server hub and every

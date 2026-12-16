@@ -440,11 +440,7 @@ impl Hub {
 
     /// Called after an authoritative successful break. Keeps a bounded set of revealed positions.
     pub fn reveal_terrain_after_break(&mut self, conn: u32, world: &mut World, at: [i32; 3]) {
-        let Some(rules) = self.terrain_rules(conn) else {
-            return;
-        };
-        let radius = i32::from(rules.spec.reveal_radius);
-        if radius == 0 {
+        if !self.terrain_active() {
             return;
         }
         let Some(guest) = self.guest(conn) else {
@@ -453,19 +449,25 @@ impl Hub {
         if guest.dimension != self.config.dimension {
             return;
         }
+        if self
+            .terrain_rules(conn)
+            .is_none_or(|rules| rules.spec.reveal_radius == 0)
+        {
+            return;
+        }
         let [x, y, z] = at;
         // An entry can be kept while the player stays near its chunk. When full, only already
         // revealed positions stay revealed, until the next tracking or view change frees room.
         let mut revealed = Vec::new();
         {
             let mut views = self.lan.shared.terrain.write();
-            let Some(selection) = views
-                .players
-                .get_mut(&conn)
-                .and_then(|levels| levels.get_mut(&self.config.dimension))
-            else {
+            let Some((selection, rules)) = views.view_mut(conn, &self.config.dimension) else {
                 return;
             };
+            let radius = i32::from(rules.spec.reveal_radius);
+            if radius == 0 {
+                return;
+            }
             for dx in -radius..=radius {
                 for dy in -radius..=radius {
                     for dz in -radius..=radius {
@@ -484,6 +486,9 @@ impl Hub {
                     }
                 }
             }
+        }
+        if revealed.is_empty() {
+            return;
         }
         let Some(guest) = self.guest(conn) else {
             return;
