@@ -356,6 +356,8 @@ horizon_client::game::lan_mobs::Game<'_>::lan_hook_triggers  #24494
 horizon_client::game::Game<'_>::candle_offsets  kind=method  #11857
 horizon_client::game::Game<'_>::candle_smoke  kind=method  #11857
 horizon_client::game::Game<'_>::lever_puff  kind=method  #11857
+horizon_client::game::place_whole_in_empty  kind=fn  #11857
+horizon_client::game::inventory_add  kind=fn  #11857
 # Terrain view state split from per-hub Views into SharedViews + per-hub terrain_resident for [regions] anti-xray sharing (#24896).
 horizon_client_lib::lan::hub::Hub::terrain  #24890
 horizon_client_lib::lan::terrain_view::Views  #24890
