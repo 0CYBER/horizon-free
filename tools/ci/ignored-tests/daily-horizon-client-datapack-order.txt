@@ -1,0 +1,4 @@
+# /datapack enable places packs around the built-in pack: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::functions::tests::datapack_enable_places_packs_around_the_vanilla_pack lib daily resources
+horizon-client game::functions::tests::datapack_enable_puts_a_feature_pack_on_top lib daily resources

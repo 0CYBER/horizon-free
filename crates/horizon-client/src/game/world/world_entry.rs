@@ -733,10 +733,12 @@ impl Game<'_> {
             .iter()
             .filter_map(|declaration| declaration.key.split_once(':'))
             .collect();
-        // Content files come before the world's enabled packs, lowest priority first.
-        let packs: Vec<_> = std::iter::once(&stack.content)
-            .chain(stack.enabled_packs())
-            .collect();
+        // The content overlay's layers, lowest priority first, as the content
+        // tables read them: the packs below the built-in pack (with the
+        // built-in pack on their shared paths), the passive content, then the
+        // packs above it.
+        let (base, above) = stack.overlay_layers();
+        let packs: Vec<_> = base.into_iter().chain(above).collect();
         let files: Vec<_> = horizon_client::datapack::registry_files(
             &packs,
             &keys,

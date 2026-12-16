@@ -59,7 +59,7 @@ impl Game<'_> {
     }
     /// A saved world template, or the winning passive/world-pack resource.
     pub(in crate::game) fn read_template_tag(&self, id: &str) -> Option<Tag> {
-        use horizon_assets::resource_source::{Resource, stays_inside};
+        use horizon_assets::resource_source::stays_inside;
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
         if !stays_inside(ns) || !stays_inside(path) {
             return None;
@@ -77,12 +77,14 @@ impl Game<'_> {
             .join(ns)
             .join(format!("{path}.nbt"));
         let name = format!("data/{ns}/structure/{path}.nbt");
-        let resource = self.fns.data_resource(&name).or_else(|| {
-            self.pack
-                .data_source
-                .contains(&name)
-                .then(|| Resource::file(self.pack.data_source.clone(), name))
-        });
+        // The built-in layers as `Game::resource` orders them: the game's own data unless
+        // `vanilla` is disabled, then the passive content.
+        let mut base = Vec::new();
+        if !self.cmds.vanilla_disabled {
+            base.push(&self.pack.data_source);
+        }
+        base.push(&self.pack.data_changes);
+        let resource = self.fns.data_resource(&name, &base);
         read_template_data(&saved, &prepared, resource)
     }
     /// `/place structure` for a mod (`level.generate_structure`): `Structure.generate` for the

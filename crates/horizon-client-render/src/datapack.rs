@@ -306,7 +306,9 @@ pub fn feature_packs(resources: &Path) -> Vec<DataPack> {
                 ),
                 icon: None,
                 required: false,
-                position: crate::packs::Position::Bottom,
+                // `ServerPacksSource.FEATURE_SELECTION_CONFIG`: not required,
+                // inserted at the top, free to move.
+                position: crate::packs::Position::Top,
                 fixed: false,
                 hidden: false,
             });
@@ -535,9 +537,9 @@ pub fn for_recreate(world: &Path, saved: Option<&Selection>) -> (Option<PathBuf>
     // `enabled_features`, and the flag-aware load re-adds the feature packs
     // it asks for (`for_recreate`'s selection only seeds the new world's
     // `DataPacks`).
-    let mut selected = enabled_ids(saved, &packs, &[]);
+    let (mut selected, below) = enabled_ids_with_below(saved, &packs, &[]);
     if vanilla_selected(saved, &selected, &packs) {
-        selected.insert(0, "vanilla".into());
+        selected.insert(below.min(selected.len()), "vanilla".into());
     }
     if packs.is_empty() {
         return (None, selected);
@@ -987,8 +989,13 @@ impl DataStore {
                 // Preserve JSON stacks independently of the command views
                 // below. World-table readers evaluate the winning resource's
                 // conditions using their captured server inventory.
-                if !builtin
-                    && let Some(id) = content_id(&f)
+                // The tables read the built-in pack from the resource root,
+                // under every pack. A pack selected below it still loses to
+                // it, so its file for a path the built-in pack has is
+                // followed by the built-in one (`MultiPackResourceManager`
+                // opens the selected packs lowest first).
+                if let Some(id) = content_id(&f)
+                    && (!builtin || s.files.contains_key(&id))
                     && let Some(bytes) = pack.read(&f)
                 {
                     s.files.entry(id).or_default().push(bytes);
@@ -1442,7 +1449,9 @@ fn features_enabled(pack: &DataPack, enabled_features: &[String]) -> bool {
 /// `datapacks.json`) lists as enabled, in its order ("Missing data pack" for
 /// the rest), then every world pack it lists neither way, in name order
 /// ("Found new data pack {}, loading it automatically"). The built-in
-/// `vanilla` pack is not among `packs`: [`vanilla_selected`] says whether it is on.
+/// `vanilla` pack is not among `packs`: a `vanilla` the saved selection lists
+/// keeps its place in the rebuild ([`enabled_ids_with_below`]), and whether
+/// it is on at all is [`vanilla_selected`]'s call for the caller.
 ///
 /// `enabled_features` are the world's feature flags
 /// (`WorldDataConfiguration.enabledFeatures`): a pack a pack file selected
@@ -1455,9 +1464,30 @@ pub fn enabled_ids(
     packs: &[DataPack],
     enabled_features: &[String],
 ) -> Vec<String> {
+    enabled_ids_with_below(saved, packs, enabled_features).0
+}
+
+/// [`enabled_ids`] with how many of the enabled packs sit below the built-in
+/// pack, from the one rebuild that places both: a required pack inserted at
+/// the bottom goes under `vanilla` too, never ejecting the packs the saved
+/// selection already had below it.
+pub fn enabled_ids_with_below(
+    saved: Option<&Selection>,
+    packs: &[DataPack],
+    enabled_features: &[String],
+) -> (Vec<String>, usize) {
     let (listed, disabled) = saved.map_or((&[][..], &[][..]), |(on, off)| (&on[..], &off[..]));
     let mut enabled: Vec<String> = Vec::new();
     for id in listed {
+        // The built-in pack has no entry in `packs`: it stays in the list at
+        // the place the saved selection gave it, and `selected_split` takes
+        // it out again, reporting how many enabled packs sit below it.
+        if id == "vanilla" {
+            if !enabled.contains(id) {
+                enabled.push(id.clone());
+            }
+            continue;
+        }
         let Some(pack) = packs.iter().find(|p| &p.id == id) else {
             continue;
         };
@@ -1486,7 +1516,7 @@ pub fn enabled_ids(
             enabled.push(p.id.clone());
         }
     }
-    selected_ids(packs.iter(), &enabled)
+    selected_split(packs.iter(), &enabled)
 }
 
 /// `MinecraftServer.configurePackRepository`'s safe mode (a dedicated server's `--safeMode`):
@@ -1544,9 +1574,23 @@ pub fn selected_ids<'a>(
     packs: impl Iterator<Item = &'a DataPack>,
     selected: &[String],
 ) -> Vec<String> {
+    selected_split(packs, selected).0
+}
+
+/// [`selected_ids`] for a selection that may name the built-in pack: the
+/// rebuild runs with `vanilla` among the available packs
+/// (`ServerPacksSource.VANILLA_SELECTION_CONFIG`: not required, at the
+/// bottom, free to move), so a required pack at the bottom lands under it
+/// and the packs the selection already had below it stay there. Returns the
+/// enabled ids without `vanilla` and how many of them sit below it (0 when
+/// the selection does not select it).
+pub fn selected_split<'a>(
+    packs: impl Iterator<Item = &'a DataPack>,
+    selected: &[String],
+) -> (Vec<String>, usize) {
     // Existing selections keep their order; mandatory additions use the same
     // insertion rules as the pack screen.
-    let available = packs
+    let mut available: Vec<crate::packs::Selectable> = packs
         .map(|pack| {
             pack.selection.as_ref().map_or_else(
                 || crate::packs::Selectable::optional(&pack.id, true),
@@ -1554,12 +1598,29 @@ pub fn selected_ids<'a>(
             )
         })
         .collect();
-    crate::packs::SelectionModel::new(available, selected)
+    available.push(crate::packs::Selectable {
+        id: "vanilla".into(),
+        required: false,
+        position: crate::packs::Position::Bottom,
+        fixed: false,
+        compatible: true,
+    });
+    let rebuilt: Vec<String> = crate::packs::SelectionModel::new(available, selected)
         .selected
         .into_iter()
         .rev()
         .map(|pack| pack.id)
-        .collect()
+        .collect();
+    match rebuilt.iter().position(|id| id == "vanilla") {
+        Some(at) => {
+            let below = at;
+            (
+                rebuilt.into_iter().filter(|id| id != "vanilla").collect(),
+                below,
+            )
+        }
+        None => (rebuilt, 0),
+    }
 }
 
 /// The files of `packs` under `kinds`, lowest priority first, with each pack's
@@ -1677,6 +1738,78 @@ pub fn worldgen_overrides_over(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pack selected below the built-in one loses its shared paths to it:
+    /// the built-in file follows the pack's, while a path only the pack has
+    /// and the built-in files no pack shares stay out of the overlay (the
+    /// tables read those from the resource root).
+    #[test]
+    fn the_builtin_pack_follows_a_pack_below_it_on_shared_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let file = |pack: &str, path: &str, body: &str| {
+            let path = root.path().join(pack).join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        };
+        file("below", "data/minecraft/recipe/stick.json", "below");
+        file("below", "data/test/recipe/own.json", "own");
+        file("vanilla", "data/minecraft/recipe/stick.json", "vanilla");
+        file("vanilla", "data/minecraft/recipe/torch.json", "torch");
+        let below = DataPack::from_source(
+            "file/below".into(),
+            ResourceSource::directory(root.path().join("below")),
+        );
+        let builtin = DataPack::from_source(
+            "vanilla".into(),
+            ResourceSource::directory(root.path().join("vanilla")),
+        );
+        let files = DataStore::load(&[&below, &builtin]).files;
+        assert_eq!(
+            files["recipe/minecraft:stick"],
+            [b"below".to_vec(), b"vanilla".to_vec()]
+        );
+        assert_eq!(files["recipe/test:own"], [b"own".to_vec()]);
+        assert!(!files.contains_key("recipe/minecraft:torch"));
+    }
+
+    /// A required pack inserted at the bottom goes under the built-in pack
+    /// too, and the packs the selection had below it stay below it
+    /// (`PackRepository.rebuildSelected` with `vanilla` in the selection).
+    #[test]
+    fn a_required_bottom_pack_lands_below_vanilla_with_the_packs_already_there() {
+        use crate::pack_screen::{Compat, PackInfo, Source};
+        use crate::packs::Position;
+        use crate::text::{Style, Text};
+        let root = tempfile::tempdir().unwrap();
+        let pack = |id: &str, required: bool, position: Position| {
+            let mut pack = DataPack::from_source(
+                id.into(),
+                ResourceSource::directory(root.path().join(id.replace('/', "_"))),
+            );
+            pack.selection = Some(PackInfo {
+                icon: None,
+                id: id.into(),
+                title: Text::literal(id),
+                description: Text::literal(id),
+                description_style: Style::default(),
+                source: Source::World,
+                compat: Compat::Compatible,
+                required,
+                position,
+                fixed: false,
+                hidden: false,
+            });
+            pack
+        };
+        let required = pack("mod/req", true, Position::Bottom);
+        let below = pack("file/a", false, Position::Top);
+        let above = pack("file/b", false, Position::Top);
+        let packs = [&required, &below, &above];
+        let selected = ["file/a".to_owned(), "vanilla".into(), "file/b".into()];
+        let (enabled, below_count) = selected_split(packs.iter().copied(), &selected);
+        assert_eq!(enabled, ["mod/req", "file/a", "file/b"]);
+        assert_eq!(below_count, 2);
+    }
 
     /// `MultiPackResourceManager`: a pack's `filter` hides the matching files
     /// of the packs below it, never its own.

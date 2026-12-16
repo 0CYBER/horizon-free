@@ -216,7 +216,7 @@ impl Game<'_> {
         let mut functions = mod_api::GameTestFunctions::default();
         self.native_register_game_tests(&mut functions);
         let mut defs = std::collections::HashMap::new();
-        for pack in stack.builtin.iter().chain(stack.enabled_packs()) {
+        for pack in stack.selected_packs() {
             for file in pack.list_folder("test_instance") {
                 let Some(id) = file
                     .strip_prefix("data/")

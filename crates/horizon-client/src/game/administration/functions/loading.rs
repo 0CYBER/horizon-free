@@ -23,11 +23,7 @@ impl PackStack {
         if let Some(tags) = self.tags.get() {
             return Ok(tags);
         }
-        let packs = self
-            .builtin
-            .iter()
-            .chain(self.enabled_packs())
-            .collect::<Vec<_>>();
+        let packs = self.selected_packs();
         match registry_graph::check(&packs) {
             Ok(tags) => Ok(self.tags.get_or_init(|| tags)),
             Err(error) => {
