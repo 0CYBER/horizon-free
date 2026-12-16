@@ -1,0 +1,2 @@
+# A mod block's item, fluid and energy faces turn with its facing state (horizon-rust/horizon#22642).
+horizon-client game::machines::faces_follow_facing_tests::a_mod_blocks_faces_turn_with_its_facing_and_an_unturnable_one_keeps_them_fixed lib daily resources

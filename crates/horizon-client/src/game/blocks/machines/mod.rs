@@ -19,6 +19,8 @@ mod prepare_block_craft_tests;
 mod screen;
 #[cfg(test)]
 mod tank_reopen_tests;
+#[cfg(test)]
+mod faces_follow_facing_tests;
 use horizon_client::{
     Result,
     block_contact::sweep_movement_segments,
@@ -236,7 +238,7 @@ impl Iterator for Slots<'_> {
 }
 impl ExactSizeIterator for Slots<'_> {}
 
-pub(super) fn dir_from_name(name: &str) -> Option<Direction> {
+pub(in crate::game) fn dir_from_name(name: &str) -> Option<Direction> {
     Some(match name {
         "down" => Direction::Down,
         "up" => Direction::Up,
@@ -247,6 +249,49 @@ pub(super) fn dir_from_name(name: &str) -> Option<Direction> {
         _ => return None,
     })
 }
+/// The side of a faces table written for the block facing north that world side `side` is, at a
+/// state facing `facing`: the table turned as a blockstate turns a north-facing model, `east`,
+/// `south` and `west` by `y` 90, 180 and 270, `up` and `down` by `x` 270 and 90 (vanilla's
+/// observer). Its inverse: the world side a table side is turned to, read back.
+pub(in crate::game) fn table_side(side: Direction, facing: Direction) -> Direction {
+    use Direction::{Down, East, North, South, Up, West};
+    match (facing, side) {
+        (North, side) => side,
+        // y 90: north to east, east to south, south to west, west to north.
+        (East, East) => North,
+        (East, South) => East,
+        (East, West) => South,
+        (East, North) => West,
+        // y 180.
+        (South, South) => North,
+        (South, North) => South,
+        (South, West) => East,
+        (South, East) => West,
+        // y 270: north to west, west to south, south to east, east to north.
+        (West, West) => North,
+        (West, North) => East,
+        (West, East) => South,
+        (West, South) => West,
+        // x 270: north to up, up to south, south to down, down to north.
+        (Up, Up) => North,
+        (Up, South) => Up,
+        (Up, Down) => South,
+        (Up, North) => Down,
+        // x 90: north to down, down to south, south to up, up to north.
+        (Down, Down) => North,
+        (Down, South) => Down,
+        (Down, Up) => South,
+        (Down, North) => Up,
+        // The axis a turn is about keeps its sides.
+        (_, side) => side,
+    }
+}
+
+/// A six-face table written for the block facing north, as a state facing `facing` reads it.
+pub(in crate::game) fn turned_faces<T: Clone>(table: &[T; 6], facing: Direction) -> [T; 6] {
+    std::array::from_fn(|world| table[table_side(Direction::ALL[world], facing) as usize].clone())
+}
+
 fn step(d: Direction) -> [i32; 3] {
     match d {
         Direction::Down => [0, -1, 0],
@@ -3308,6 +3353,43 @@ mod mod_container_tests {
     use horizon_core::geometry::Direction;
     use std::sync::Arc;
 
+    /// A table written for the block facing north, read at each facing, lands where vanilla's
+    /// observer blockstate turns its north-facing model's faces (`y` 90/180/270 for
+    /// east/south/west, `x` 270 for up, `x` 90 for down): front, back and top as below, each
+    /// remaining side one of the table's four others, none twice.
+    #[test]
+    fn a_north_written_table_turns_as_the_observer_model() {
+        use Direction::{Down, East, North, South, Up, West};
+        let mut table = [""; 6];
+        table[North as usize] = "front";
+        table[South as usize] = "back";
+        table[Up as usize] = "top";
+        table[Down as usize] = "bottom";
+        table[West as usize] = "left";
+        table[East as usize] = "right";
+        // (facing, front, back, top, bottom), from observer.json; left and right follow.
+        for (facing, front, back, top, bottom) in [
+            (North, North, South, Up, Down),
+            (East, East, West, Up, Down),
+            (South, South, North, Up, Down),
+            (West, West, East, Up, Down),
+            (Up, Up, Down, South, North),
+            (Down, Down, Up, North, South),
+        ] {
+            let turned = super::turned_faces(&table, facing);
+            assert_eq!(turned[front as usize], "front", "{facing:?}");
+            assert_eq!(turned[back as usize], "back", "{facing:?}");
+            assert_eq!(turned[top as usize], "top", "{facing:?}");
+            assert_eq!(turned[bottom as usize], "bottom", "{facing:?}");
+            let mut seen = turned.to_vec();
+            seen.sort_unstable();
+            assert_eq!(seen, ["back", "bottom", "front", "left", "right", "top"]);
+        }
+        // The machine's own left (west while it faces north) is north when it faces east: the
+        // model's west face turned by `y` 90.
+        assert_eq!(super::turned_faces(&table, East)[North as usize], "left");
+    }
+
     /// A mod's container reaches the slots its block names for each face;
     /// without a face, every slot.
     #[test]
@@ -3325,6 +3407,7 @@ mod mod_container_tests {
                 inputs: vec![0, 1],
                 outputs: vec![2],
                 menu: None,
+                facing: None,
             })),
         };
         assert_eq!(

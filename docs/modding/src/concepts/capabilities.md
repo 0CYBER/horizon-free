@@ -60,6 +60,14 @@ The three block-storage declarations accept mod blocks only, not `minecraft` blo
 `block_capability` to expose storage on a vanilla block. The first enabled declaration for a block
 type supplies its default storage. Item-container declarations may target vanilla items too, and
 their callbacks run in registration order until one returns `Some`.
+Each block-storage declaration's faces (`faces`, or energy's `insert_faces` and `extract_faces`) are
+fixed to the world unless its `facing` names a direction-valued state property of the block
+(`facing`, `horizontal_facing`, a mod's own). Then the faces are written for the block facing north
+and each state reads them turned as a blockstate turns a north-facing model: `east`, `south` and `west`
+by `y` 90, 180 and 270, `up` by `x` 270 and `down` by `x` 90, as vanilla's observer. A machine whose
+input is on its front and output on its back declares them on north and south once. A block whose
+states don't all give a direction for that property keeps the declaration with its faces fixed to the
+world, with a warning, so its stored contents are handled as any declared block's are.
 A declared container's stacks scatter when its block entity goes, as a vanilla container's do
 (`Containers.dropContents`). `block_container_keeps_contents(&block)` keeps them instead, as a Java
 block entity that isn't a `Container` keeps its own (Mekanism's machines carry theirs in their item):

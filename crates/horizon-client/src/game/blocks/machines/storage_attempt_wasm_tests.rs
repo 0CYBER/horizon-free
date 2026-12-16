@@ -117,6 +117,7 @@ fn run() {
                         outputs: vec![0],
                         faces: std::array::from_fn(|_| vec![0]),
                         menu: None,
+                        facing: None,
                     }),
                 )]
                 .into_iter()
