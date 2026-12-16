@@ -1887,11 +1887,10 @@ fn content_root_loads_with_every_table() {
             None,
             None,
         ];
-        let (id, result) = recipes
-            .find(crate::test_resources::server_loop_context(), &grid, 2)
-            .unwrap();
+        let ctx = crate::test_resources::server_loop_context();
+        let (id, result) = recipes.find(ctx, &grid, 2).unwrap();
         assert_eq!(&*result.item, "ruby:ruby");
-        let rest = recipes.remainders(id, &grid, 2, &|s| items.crafting_remainder(s));
+        let rest = recipes.remainders(ctx, id, &grid, 2, &|s| items.crafting_remainder(s));
         assert_eq!(rest[0].as_ref().map(|s| &*s.item), Some("minecraft:bowl"));
         assert!(!items.items.contains_key("ruby:ruby_glass"));
         let pickaxe = &items.block_tags["minecraft:mineable/pickaxe"];

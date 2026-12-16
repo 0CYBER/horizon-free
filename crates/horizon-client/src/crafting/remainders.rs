@@ -6,6 +6,7 @@ impl Recipes {
     /// keeps and the written book a clone keeps.
     pub fn remainders(
         &self,
+        context: &LoopContext,
         recipe: &str,
         grid: &[Option<ItemStack>],
         size: usize,
@@ -18,7 +19,7 @@ impl Recipes {
             .find(|(n, _)| n == recipe)
             .map(|(_, r)| r);
         if let Some(Recipe::Mod(recipe)) = kind
-            && let Some(result) = recipe.remainders(grid, size)
+            && let Some(result) = recipe.remainders(context, grid, size, remainder)
         {
             return result;
         }

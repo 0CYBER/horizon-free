@@ -143,7 +143,7 @@ impl FluidIngredient {
         let keys = std::cell::RefCell::new(std::collections::HashMap::new());
         let unknown = std::cell::RefCell::new(None);
         let source =
-            WalkedIngredient::walk_resolved(v, &tags, &|_| None, &|_| None, &|_| None, &|id| {
+            WalkedIngredient::walk_registry::<false>(v, &tags, &|_| None, &|_| None, &|_| None, &|id| {
                 let Some(key) = context.fluid_key(id) else {
                     *unknown.borrow_mut() = Some(id.to_owned());
                     return None;

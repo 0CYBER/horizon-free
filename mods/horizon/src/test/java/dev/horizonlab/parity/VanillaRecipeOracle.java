@@ -42,6 +42,18 @@ public final class VanillaRecipeOracle {
 
     static String run(String[] f) throws Exception {
         switch (f[0]) {
+            case "ingredient": {
+                var registry = BuiltInRegistries.ITEM;
+                var tag = net.minecraft.tags.TagKey.create(registry.key(), net.minecraft.resources.Identifier.parse("test:with_air"));
+                var members = List.<net.minecraft.core.Holder<net.minecraft.world.item.Item>>of(
+                    net.minecraft.world.item.Items.AIR.builtInRegistryHolder(),
+                    net.minecraft.world.item.Items.STONE.builtInRegistryHolder());
+                var pending = registry.prepareTagReload(new net.minecraft.tags.TagLoader.LoadResult<>(registry.key(), Map.of(tag, members)));
+                var lookup = net.minecraft.core.HolderLookup.Provider.create(java.util.stream.Stream.of(pending.lookup()));
+                var ops = net.minecraft.resources.RegistryOps.create(com.mojang.serialization.JsonOps.INSTANCE, lookup);
+                return Ingredient.CODEC.parse(ops, com.google.gson.JsonParser.parseString(f[1])).result()
+                    .map(VanillaRecipeOracle::items).orElse("invalid");
+            }
             case "craft": {
                 int n = Integer.parseInt(f[1]);
                 List<ItemStack> items = new ArrayList<>();

@@ -1,4 +1,4 @@
 pub use parts::{
-    CraftingGrid, CraftingRecipeCodec, CraftingRecipeHandler, CraftingRecipeKind,
-    CraftingRecipeValue,
+    CraftingGrid, CraftingRecipeCodec, CraftingRecipeHandler, CraftingRecipeHandlerV2,
+    CraftingRecipeKind, CraftingRecipeKindV2, CraftingRecipeValue, CraftingRemainders, RecipeOwner,
 };

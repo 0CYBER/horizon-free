@@ -1,0 +1,9 @@
+ids = [
+    "trait:CraftingRecipeKindV2",
+    "trait:CraftingRecipeHandlerV2",
+    "method:CraftingRecipeHandlerV2::matches",
+    "method:CraftingRecipeHandlerV2::assemble",
+    "method:CraftingRecipeHandlerV2::remaining_items",
+]
+why = "Custom crafting recipe kinds now receive a frozen `&dyn LoopContext` in `matches` and `assemble` (supporting zero-allocation item-tag reads via `is_in_tag`, `item_count`, and `item_at`), and `&dyn CraftingRemainders` (a `LoopContext` subtrait adding `default_remainder(cell)`) in `remaining_items` so kinds can mix custom and component-aware default remainders per cell."
+migrate = "Use `register_crafting_recipe_serializer_v2` with `CraftingRecipeKindV2`. Add `context: &dyn LoopContext` before `value` in `CraftingRecipeKindV2::matches` and `assemble`, and `context: &dyn CraftingRemainders` before `value` in `remaining_items`. Rebuild native and wasm mods against this SDK."

@@ -199,7 +199,9 @@ impl Game<'_> {
         // The remainders come from the grid as it was before anything moved.
         let remainders = self
             .recipes()
-            .remainders(&recipe, &grid, 3, &|s| self.crafting_remainder(s));
+            .remainders(&self.loop_context, &recipe, &grid, 3, &|s| {
+                self.crafting_remainder(s)
+            });
         if self.provenance_on() {
             let count = result.count;
             self.provenance_minted_count_by(

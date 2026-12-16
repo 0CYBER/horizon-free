@@ -50,9 +50,52 @@ impl Game<'_> {
                 sets.insert(key.to_owned(), items);
             }
         }
-        Arc::make_mut(&mut self.loop_context).set_recipe_properties(Arc::new(sets));
+        let item_tags = if let Some(remote) = &self.remote {
+            remote
+                .tags
+                .as_ref()
+                .filter(|_| remote.has_item_tags)
+                .map(|tags| {
+                    filter_item_tags(
+                        &tags.item_tag_order,
+                        self.res.rest.get().map(|_| self.res.items()),
+                    )
+                })
+        } else if self.session_lock.is_some() {
+            let items = self.items();
+            Some(filter_item_tags(
+                &items.item_tag_order,
+                self.res.rest.get().map(|_| self.res.items()),
+            ))
+        } else {
+            None
+        };
+        let loop_context = Arc::make_mut(&mut self.loop_context);
+        loop_context.set_recipe_properties(Arc::new(sets));
+        loop_context.set_item_tags(item_tags);
         if let Some(host) = self.lan.as_mut() {
             host.hub.loop_context = self.loop_context.clone();
         }
     }
+}
+
+/// Filter each item tag's ordered members against the completed item registry
+/// when available, so absent optional items cannot create index gaps or inflate counts.
+fn filter_item_tags(
+    tags: &HashMap<String, Vec<String>>,
+    registry: Option<&horizon_client::items::Items>,
+) -> HashMap<String, Vec<String>> {
+    tags.iter()
+        .map(|(tag, members)| {
+            let filtered = match registry {
+                Some(items) => members
+                    .iter()
+                    .filter(|name| items.get(name).is_some())
+                    .cloned()
+                    .collect(),
+                None => members.clone(),
+            };
+            (tag.clone(), filtered)
+        })
+        .collect()
 }

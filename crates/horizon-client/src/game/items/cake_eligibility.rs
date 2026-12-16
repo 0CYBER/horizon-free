@@ -9,6 +9,7 @@ impl Game<'_> {
         mut use_block: impl FnMut(&Behaviours, &mut GameLevel<'_>, &mut Ticks) -> R,
     ) -> R {
         if !mod_api::__private::listened(mod_api::HookId::CanEat)
+            && !mod_api::__private::listened(mod_api::HookId::CanEatV2)
             && !mod_api::__private::listened(mod_api::HookId::CanEatWithPlayer)
         {
             return self.with_level(use_block);
@@ -22,8 +23,9 @@ impl Game<'_> {
             return result;
         }
         // The hook has a shared Host: it cannot write game state between the
-        // decision and apply. The held hand and vanilla hunger are unchanged.
-        let answer = self.can_eat(self.held(), false);
+        // decision and apply. Vanilla `CakeBlock` asks `Player.canEat(false)`
+        // with no item stack; vanilla hunger is unchanged.
+        let answer = self.can_eat(None, false);
         self.with_level(|b, level, ticks| {
             level.cake_answer = Some(answer);
             use_block(b, level, ticks)

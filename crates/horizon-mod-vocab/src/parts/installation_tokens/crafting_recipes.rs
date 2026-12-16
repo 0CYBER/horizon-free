@@ -19,3 +19,8 @@ pub fn recipe_serializer(
 pub fn recipe_serializers() -> Vec<(String, String)> {
     crate::parts::installed_recipe_serializers()
 }
+
+/// Either supported serializer ABI, for engine dispatch.
+pub fn recipe_owner(name: &str) -> Option<(String, crate::RecipeOwner)> {
+    crate::parts::installed_recipe_owner(name)
+}

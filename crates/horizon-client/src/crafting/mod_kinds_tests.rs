@@ -9,7 +9,7 @@ struct Kind {
     rest: mod_api::ItemKey,
     calls: Calls,
 }
-impl mod_api::CraftingRecipeKind for Kind {
+impl mod_api::CraftingRecipeKindV2 for Kind {
     type Value = u32;
     fn codec(&self) -> Option<mod_api::CraftingRecipeCodec<u32>> {
         Some(mod_api::CraftingRecipeCodec::wire())
@@ -25,7 +25,7 @@ impl mod_api::CraftingRecipeKind for Kind {
     fn write(&self, value: &u32) -> Result<String, String> {
         Ok(format!("{{\"rest\":{value}}}"))
     }
-    fn matches(&self, _: &u32, grid: CraftingGrid) -> bool {
+    fn matches(&self, _: &dyn mod_api::LoopContext, _: &u32, grid: CraftingGrid) -> bool {
         if self
             .shape
             .is_some_and(|shape| shape != (grid.width, grid.height))
@@ -40,11 +40,17 @@ impl mod_api::CraftingRecipeKind for Kind {
             }
         })
     }
-    fn assemble(&self, _: &u32, _: CraftingGrid) -> Option<mod_api::ItemStack> {
+    fn assemble(
+        &self,
+        _: &dyn mod_api::LoopContext,
+        _: &u32,
+        _: CraftingGrid,
+    ) -> Option<mod_api::ItemStack> {
         mod_api::ItemStack::new(self.output, 3)
     }
     fn remaining_items(
         &self,
+        _: &dyn mod_api::CraftingRemainders,
         value: &u32,
         grid: CraftingGrid,
     ) -> Option<Vec<Option<mod_api::ItemStack>>> {
@@ -77,7 +83,7 @@ impl mod_api::Hooks for Mod {
             rest: r.item_key("test:rest"),
             calls: self.calls.clone(),
         };
-        r.register_crafting_recipe_serializer("literal", kind);
+        r.register_crafting_recipe_serializer_v2("literal", kind);
     }
 }
 pub(crate) fn with_recipe(rest: u32, f: impl FnOnce(Recipes, Calls)) {
@@ -197,7 +203,7 @@ fn registered_kind_written_value_syncs_only_to_horizon_clients() {
 }
 
 struct EmptyKind(mod_api::ItemKey);
-impl mod_api::CraftingRecipeKind for EmptyKind {
+impl mod_api::CraftingRecipeKindV2 for EmptyKind {
     type Value = ();
     fn codec(&self) -> Option<mod_api::CraftingRecipeCodec<()>> {
         Some(mod_api::CraftingRecipeCodec::wire())
@@ -208,10 +214,15 @@ impl mod_api::CraftingRecipeKind for EmptyKind {
     fn write(&self, _: &()) -> Result<String, String> {
         Ok("{}".into())
     }
-    fn matches(&self, _: &(), grid: CraftingGrid) -> bool {
+    fn matches(&self, _: &dyn mod_api::LoopContext, _: &(), grid: CraftingGrid) -> bool {
         grid.width == 2 && grid.height == 2 && grid.cells.iter().all(Option::is_none)
     }
-    fn assemble(&self, _: &(), _: CraftingGrid) -> Option<mod_api::ItemStack> {
+    fn assemble(
+        &self,
+        _: &dyn mod_api::LoopContext,
+        _: &(),
+        _: CraftingGrid,
+    ) -> Option<mod_api::ItemStack> {
         mod_api::ItemStack::new(self.0, 3)
     }
 }
@@ -220,7 +231,7 @@ struct EmptyMod;
 impl mod_api::Hooks for EmptyMod {
     fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
         let key = r.item_key("test:output");
-        r.register_crafting_recipe_serializer("empty", EmptyKind(key));
+        r.register_crafting_recipe_serializer_v2("empty", EmptyKind(key));
     }
 }
 #[test]
@@ -254,9 +265,163 @@ fn registered_kind_receives_the_full_empty_grid_at_every_match_entry() {
                 ItemStack::new("test:output", 3)
             );
             assert_eq!(
-                recipes.remainders("test:empty", &grid, 2, &|_| None),
+                recipes.remainders(context, "test:empty", &grid, 2, &|_| None),
                 [None, None, None, None]
             );
+        },
+    );
+}
+
+#[test]
+fn crafting_kind_reads_frozen_tags_and_per_cell_default_remainders() {
+    use mod_api::{
+        CraftingGrid, CraftingRecipeCodec, CraftingRecipeKindV2, CraftingRemainders, ItemKey,
+        ItemStack as ApiStack, LoopContext as ApiLoopContext, TagKey,
+    };
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TagAndRemainderKind {
+        tag: TagKey,
+        output: ItemKey,
+        custom_rest: ItemKey,
+        remainder_calls: Arc<AtomicUsize>,
+    }
+    impl CraftingRecipeKindV2 for TagAndRemainderKind {
+        type Value = ();
+        fn codec(&self) -> Option<CraftingRecipeCodec<()>> {
+            Some(CraftingRecipeCodec::wire())
+        }
+        fn decode(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn write(&self, _: &()) -> Result<String, String> {
+            Ok("{}".into())
+        }
+        fn matches(&self, context: &dyn ApiLoopContext, _: &(), grid: CraftingGrid) -> bool {
+            let Some(cell) = grid.cells.first().and_then(Option::as_ref) else {
+                return false;
+            };
+            context.is_in_tag(cell.item(), self.tag) == Some(true)
+                && context.item_count(self.tag) == Some(2)
+                && context.item_at(self.tag, 0) == Some(cell.item())
+        }
+        fn assemble(
+            &self,
+            context: &dyn ApiLoopContext,
+            _: &(),
+            _: CraftingGrid,
+        ) -> Option<ApiStack> {
+            let second = context.item_at(self.tag, 1)?;
+            assert_ne!(second, self.output);
+            ApiStack::new(self.output, 1)
+        }
+        fn remaining_items(
+            &self,
+            context: &dyn CraftingRemainders,
+            _: &(),
+            grid: CraftingGrid,
+        ) -> Option<Vec<Option<ApiStack>>> {
+            self.remainder_calls.fetch_add(1, Ordering::Relaxed);
+            assert_eq!((grid.width, grid.height), (2, 1));
+            // Out-of-range cell returns None.
+            assert_eq!(context.default_remainder(2), None);
+            let mut custom = ApiStack::new(self.custom_rest, 1)?;
+            custom.set_damage(4);
+            Some(vec![context.default_remainder(0), Some(custom)])
+        }
+    }
+    struct TagMod(Arc<AtomicUsize>);
+    #[mod_api::__subscriptions]
+    impl mod_api::Hooks for TagMod {
+        fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+            let tag =
+                mod_api::__private::tag_key(&mod_api::Identifier::parse("test:catalysts").unwrap())
+                    .unwrap();
+            let output = r.item_key("test:output");
+            let custom_rest = r.item_key("test:custom_rest");
+            r.register_crafting_recipe_serializer_v2(
+                "tagged",
+                TagAndRemainderKind {
+                    tag,
+                    output,
+                    custom_rest,
+                    remainder_calls: self.0.clone(),
+                },
+            );
+        }
+    }
+    let remainder_calls = Arc::new(AtomicUsize::new(0));
+    mod_platform::testing::with_mods(
+        vec![mod_api::ModEntry::new(
+            "test",
+            Box::new(TagMod(remainder_calls.clone())),
+        )]
+        .into(),
+        || {
+            mod_platform::__private::part_tests::install_parts_fixture(&[mod_api::ModEntry::new(
+                "test",
+                Box::new(TagMod(remainder_calls.clone())),
+            )])
+            .unwrap();
+            mod_api::__private::resolve_items([
+                "test:first",
+                "test:second",
+                "test:output",
+                "test:custom_rest",
+                "test:bucket",
+            ])
+            .unwrap();
+            let mut recipes = Recipes::empty();
+            recipes.mod_crafting = true;
+            recipes.crafting.push((
+                "test:tagged".into(),
+                load("test:tagged", &serde_json::json!({"type":"test:tagged"})).unwrap(),
+            ));
+            let mut context = crate::test_resources::server_loop_context().clone();
+            let grid = vec![
+                Some(ItemStack::new("test:first", 1)),
+                Some(ItemStack::new("test:second", 1)),
+                None,
+                None,
+            ];
+            // Before item tags are published, tag reads return None and the recipe does not match.
+            assert!(
+                recipes
+                    .find_with_dimensions(&context, Crafter::NOBODY, &grid, 2, 2, 1, &|_| None)
+                    .is_none()
+            );
+            context.set_item_tags(Some(HashMap::from([(
+                "test:catalysts".into(),
+                vec!["test:first".into(), "test:second".into()],
+            )])));
+            let (id, out) = recipes
+                .find_with_dimensions(&context, Crafter::NOBODY, &grid, 2, 2, 1, &|_| None)
+                .unwrap();
+            assert_eq!(id, "test:tagged");
+            assert_eq!(out, ItemStack::new("test:output", 1));
+
+            let placed = recipes.mod_remainders_rect(&context, id, &grid, (2, 2, 1), &|s| {
+                if &*s.item == "test:first" {
+                    Some(ItemStack {
+                        damage: 9,
+                        ..ItemStack::new("test:bucket", 1)
+                    })
+                } else {
+                    None
+                }
+            });
+            assert_eq!(remainder_calls.load(Ordering::Relaxed), 1);
+            assert_eq!(
+                placed[0].as_ref().map(|s| (&*s.item, s.damage)),
+                Some(("test:bucket", 9))
+            );
+            assert_eq!(
+                placed[1].as_ref().map(|s| (&*s.item, s.damage)),
+                Some(("test:custom_rest", 4))
+            );
+            assert_eq!(placed[2], None);
+            assert_eq!(placed[3], None);
         },
     );
 }

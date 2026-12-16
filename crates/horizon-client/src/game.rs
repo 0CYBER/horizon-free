@@ -6271,10 +6271,10 @@ impl Game<'_> {
         self.resolve_parts()?;
         // A code-mod switch can have rebuilt the root since `Game::new`.
         self.structure_spawns = horizon_client::mobs::spawn_selection::StructureSpawns::load(&root);
-        // Native tag reads use the lock to tell that the tag tables are ready.
+        // Native tag reads use the lock to tell that the tag tables are ready; refresh loop tags.
         self.session_lock = Some(session_lock);
-        // Keep the no-pack preload; a world's packs replace it atomically.
-        // A later /reload keeps this session's synchronized registries.
+        self.refresh_recipe_property_context();
+        // Keep the no-pack preload; a world's packs replace it atomically (reloads keep sync).
         lan::sync::open_world_sync_data(
             &self.options.resources,
             &self.res.core.item_data,

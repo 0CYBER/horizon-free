@@ -1,0 +1,3 @@
+ids = ["hook:can_eat_v2"]
+why = "Cake and candle-cake bites now pass `stack = None` (with `can_always_eat = false`) to `can_eat_v2`, matching vanilla `Player.canEat(false)` so listeners that refuse a held food stack do not also refuse an unrelated cake bite. Food-item checks continue to pass the eaten food stack."
+migrate = "Replace `mod_api::Hooks::can_eat` with `can_eat_v2` (`CanEatV2Event`) to handle `event.stack == None` for cake and candle-cake bites even when the player holds an item. The original listener still sees the held stack."

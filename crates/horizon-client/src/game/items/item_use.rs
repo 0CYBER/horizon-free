@@ -532,14 +532,22 @@ impl Game<'_> {
                 .as_ref()
                 .is_some_and(|p| p.health.food.food < 20);
         let mut answer = None;
-        self.native_can_eat(stack, vanilla, &mut answer);
+        self.native_can_eat_v2(stack, vanilla, &mut answer);
+        if answer.is_none() {
+            self.native_can_eat(stack.or_else(|| self.held()), vanilla, &mut answer);
+        }
         let current = answer.unwrap_or(vanilla);
         // Without a resident eater the legacy answer still stands.
         if mod_api::__private::listened(mod_api::HookId::CanEatWithPlayer)
             && let Some(player) = self.can_eat_player()
         {
             let mut with_player = None;
-            self.native_can_eat_with_player(player, stack, current, &mut with_player);
+            self.native_can_eat_with_player(
+                player,
+                stack.or_else(|| self.held()),
+                current,
+                &mut with_player,
+            );
             if let Some(answer) = with_player {
                 return answer;
             }
@@ -1432,7 +1440,7 @@ pub(super) mod interact_vibration_tests {
     #[test]
     #[ignore = "daily"]
     fn cake_context_uses_can_eat_instead_of_raw_hunger() {
-        use mod_api::{CanEatEvent, CanEatWithPlayerEvent, Hooks, PlayerRef};
+        use mod_api::{CanEatEvent, CanEatV2Event, CanEatWithPlayerEvent, Hooks, PlayerRef};
         use std::sync::{
             Arc, Mutex,
             atomic::{AtomicUsize, Ordering},
@@ -1440,10 +1448,23 @@ pub(super) mod interact_vibration_tests {
         struct Reverse {
             calls: Arc<AtomicUsize>,
             legacy_calls: Arc<AtomicUsize>,
+            v2_calls: Arc<AtomicUsize>,
             seen: Arc<Mutex<Vec<(PlayerRef, Option<i32>)>>>,
         }
         #[mod_api::__subscriptions]
         impl Hooks for Reverse {
+            fn can_eat_v2(
+                &self,
+                _host: &dyn mod_api::Host,
+                event: &mut CanEatV2Event<'_>,
+            ) -> Option<bool> {
+                self.v2_calls.fetch_add(1, Ordering::Relaxed);
+                assert!(
+                    event.stack.is_none(),
+                    "cake bites ask can_eat_v2 with no stack"
+                );
+                None
+            }
             fn can_eat(
                 &self,
                 _host: &dyn mod_api::Host,
@@ -1470,12 +1491,14 @@ pub(super) mod interact_vibration_tests {
         }
         let calls = Arc::new(AtomicUsize::new(0));
         let legacy_calls = Arc::new(AtomicUsize::new(0));
+        let v2_calls = Arc::new(AtomicUsize::new(0));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "cake-refusal",
             Box::new(Reverse {
                 calls: calls.clone(),
                 legacy_calls: legacy_calls.clone(),
+                v2_calls: v2_calls.clone(),
                 seen: seen.clone(),
             }),
         )]
@@ -1490,6 +1513,7 @@ pub(super) mod interact_vibration_tests {
                 assert!(game.can_eat(None, false));
                 game.player.as_mut().unwrap().health.food.food = 20;
                 assert!(!game.can_eat(None, false));
+                assert_eq!(v2_calls.load(Ordering::Relaxed), 2);
                 assert_eq!(legacy_calls.load(Ordering::Relaxed), 2);
                 assert_eq!(calls.load(Ordering::Relaxed), 0);
                 assert!(seen.lock().unwrap().is_empty());

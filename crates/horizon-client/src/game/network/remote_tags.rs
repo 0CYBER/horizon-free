@@ -51,8 +51,11 @@ impl Game<'_> {
         };
         if r.registries.tags.is_empty() {
             r.tags = None;
+            r.has_item_tags = false;
+            self.refresh_recipe_property_context();
             return;
         }
+        let has_item_tags = r.registries.tags.contains_key("minecraft:item");
         let names = SyncedNames {
             builtin: &r.builtin,
             dynamic: &r.registries,
@@ -101,7 +104,9 @@ impl Game<'_> {
         self.install_parts(parts);
         if let Some(r) = self.remote.as_mut() {
             r.tags = Some(items);
+            r.has_item_tags = has_item_tags;
         }
+        self.refresh_recipe_property_context();
         self.announce_data_bound(mod_api::TagsUpdateCause::ClientPacketReceived {
             integrated_server: self.integrated.is_some(),
         });

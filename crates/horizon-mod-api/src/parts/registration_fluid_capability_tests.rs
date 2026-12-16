@@ -73,6 +73,10 @@ mod tests {
                 matches!(FluidIngredient::from_json(&serde_json::from_str(json).unwrap(), &context), Err(FluidIngredientError::UnknownFluid(name)) if name == "absent:fluid")
             );
         }
+        assert!(matches!(
+            FluidIngredient::from_json(&serde_json::json!("minecraft:air"), &context),
+            Err(FluidIngredientError::UnknownFluid(name)) if name == "minecraft:air"
+        ));
         let water = FluidIngredient::from_json(&serde_json::json!("water"), &context).unwrap();
         assert!(water.test(&stack("minecraft:water", 1)));
     }

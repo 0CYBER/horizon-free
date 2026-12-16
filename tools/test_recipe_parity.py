@@ -277,16 +277,20 @@ def main():
     parser.add_argument('--random', type=int, default=4000)
     parser.add_argument('--limit', type=int, default=3)
     parser.add_argument('--smithing-transforms-only', action='store_true')
+    parser.add_argument('--ingredients-only', action='store_true')
     args = parser.parse_args()
     work = lib.work_dir('recipe-parity')
     vanilla = lib.Vanilla(work)
     vanilla.compile('ParityData', 'VanillaRecipeOracle')
-    if args.smithing_transforms_only:
-        cases = list(smithing_transform_cases())
+    ingredients = ['ingredient\t' + json.dumps(value) for value in (
+        ['minecraft:stone', 42], 'minecraft:air', ['minecraft:stone', 'minecraft:air'],
+        ['minecraft:stone', 'minecraft:apple'], '#test:with_air')]
+    if args.smithing_transforms_only or args.ingredients_only:
+        cases = ingredients if args.ingredients_only else list(smithing_transform_cases())
         (work / 'cases.txt').write_text(''.join(c + '\n' for c in cases))
         vanilla.run('VanillaRecipeOracle', work / 'cases.txt', work / 'native.txt')
         lib.cargo_example('horizon-client', 'recipe_fixture', lib.RESOURCES, work / 'cases.txt', work / 'rust.txt')
-        raise SystemExit(bool(lib.compare(cases, work / 'native.txt', work / 'rust.txt', lambda *_: 'smithing transform', limit=args.limit)))
+        raise SystemExit(bool(lib.compare(cases, work / 'native.txt', work / 'rust.txt', lambda case, _: case.split('\t')[0], limit=args.limit)))
     vanilla.run('VanillaRecipeOracle', 'dump', work / 'recipes.jsonl')
     recipes = [json.loads(line) for line in (work / 'recipes.jsonl').read_text().splitlines()]
     # Shaped recipes: widths come from the data pack.
@@ -317,6 +321,7 @@ def main():
         cases.append('stonecut\t' + stack(item))
     cases += list(smithing_cases(g))
     cases += list(smithing_transform_cases())
+    cases += ingredients
     (work / 'cases.txt').write_text(''.join(c + '\n' for c in cases))
     vanilla.run('VanillaRecipeOracle', work / 'cases.txt', work / 'native.txt')
     lib.cargo_example('horizon-client', 'recipe_fixture', lib.RESOURCES, work / 'cases.txt', work / 'rust.txt')

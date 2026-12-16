@@ -23,6 +23,27 @@ impl RecipeSerializersRegistrar for PartRegistrar {
         recipe_type: &str,
         handler: Option<Arc<dyn crate::CraftingRecipeHandler>>,
     ) {
+        self.install_recipe(name, recipe_type, handler.map(crate::RecipeOwner::Legacy));
+    }
+    fn add_recipe_serializer_v2(
+        &mut self,
+        name: &str,
+        handler: Option<Arc<dyn crate::CraftingRecipeHandlerV2>>,
+    ) {
+        self.install_recipe(
+            name,
+            "minecraft:crafting",
+            handler.map(crate::RecipeOwner::Context),
+        );
+    }
+}
+impl PartRegistrar {
+    fn install_recipe(
+        &mut self,
+        name: &str,
+        recipe_type: &str,
+        handler: Option<crate::RecipeOwner>,
+    ) {
         let id = match self.owned_declaration_id(name) {
             Ok(id) => id,
             Err(error) => {
