@@ -13,6 +13,121 @@ pub struct DensityCompiler {
     /// Distinguishes this compiler's function ids from other compilers'.
     instance: u64,
 }
+
+/// Why a density definition cannot export to the rung 1-2 program tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProgramExportReason {
+    NoiseKind,
+    NeedsContext,
+    UnsupportedOperation,
+    BoundSampler,
+    UnknownFunction,
+    /// The export expanded past MAX_PROGRAM_NODES.
+    ProgramTooLarge,
+}
+
+/// The first (or one collected) reason a definition stays off the tier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgramExportError {
+    pub node_kind: &'static str,
+    pub reason: ProgramExportReason,
+}
+
+impl std::fmt::Display for ProgramExportError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} cannot export to the exact tier: {:?}",
+            self.node_kind, self.reason
+        )
+    }
+}
+
+impl std::error::Error for ProgramExportError {}
+
+/// The most program nodes one rung 1-2 export may produce. A shared subgraph
+/// expands once per reference, so a small acyclic graph can describe an
+/// exponentially large program; the budget bounds the allocation, not the graph.
+pub const MAX_PROGRAM_NODES: usize = 1 << 16;
+
+fn push_blocker(
+    out: &mut Vec<ProgramExportError>,
+    node_kind: &'static str,
+    reason: ProgramExportReason,
+) {
+    let blocker = ProgramExportError { node_kind, reason };
+    if !out.contains(&blocker) {
+        out.push(blocker);
+    }
+}
+
+fn graph_node_name(node: &GraphNode) -> &'static str {
+    match node {
+        GraphNode::Constant(_) => "Constant",
+        GraphNode::Spline(_) => "Spline",
+        GraphNode::Noise { .. } => "Noise",
+        GraphNode::OffsetNoise { .. } => "OffsetNoise",
+        GraphNode::BlendedNoise(_) => "BlendedNoise",
+        GraphNode::EndIslands => "EndIslands",
+        GraphNode::WorldField(_) => "WorldField",
+        GraphNode::BlendDensity(_) => "BlendDensity",
+        GraphNode::Reference { .. } => "Reference",
+        GraphNode::Gradient { .. } => "Gradient",
+        GraphNode::Unary { .. } => "Unary",
+        GraphNode::Binary { .. } => "Binary",
+        GraphNode::Round { .. } => "Round",
+        GraphNode::Power { .. } => "Power",
+        GraphNode::Clamp { .. } => "Clamp",
+        GraphNode::Choice { .. } => "Choice",
+        GraphNode::Lerp { .. } => "Lerp",
+        GraphNode::Slice { .. } => "Slice",
+        GraphNode::Cache(_) => "Cache",
+        GraphNode::Interpolated { .. } => "Interpolated",
+        GraphNode::Surface { .. } => "Surface",
+        GraphNode::IntervalSelect { .. } => "IntervalSelect",
+        GraphNode::DistanceToPoint { .. } => "DistanceToPoint",
+    }
+}
+
+/// `None` for definitions the rung 1-2 tier represents: constants,
+/// references and caches (both unwrapped), `Clamp`, every `Unary` except
+/// the `f64` libm kinds, and every `Binary`.
+fn rung2_blocker(node: &GraphNode) -> Option<ProgramExportError> {
+    use ProgramExportReason::*;
+    let reason = match node {
+        GraphNode::Constant(_)
+        | GraphNode::Reference { .. }
+        | GraphNode::Cache(_)
+        | GraphNode::Clamp { .. }
+        | GraphNode::Binary { .. } => return None,
+        GraphNode::Unary { kind, .. } => match kind {
+            GraphUnary::Sqrt | GraphUnary::Log => UnsupportedOperation,
+            _ => return None,
+        },
+        GraphNode::Noise { .. }
+        | GraphNode::OffsetNoise { .. }
+        | GraphNode::BlendedNoise(_)
+        | GraphNode::EndIslands => NoiseKind,
+        GraphNode::WorldField(_)
+        | GraphNode::BlendDensity(_)
+        | GraphNode::Slice { .. }
+        | GraphNode::Interpolated { .. }
+        | GraphNode::Surface { .. } => NeedsContext,
+        GraphNode::Spline(_)
+        | GraphNode::Gradient { .. }
+        | GraphNode::Round { .. }
+        | GraphNode::Power { .. }
+        | GraphNode::Choice { .. }
+        | GraphNode::Lerp { .. }
+        | GraphNode::IntervalSelect { .. }
+        | GraphNode::DistanceToPoint { .. } => UnsupportedOperation,
+    };
+    Some(ProgramExportError {
+        node_kind: graph_node_name(node),
+        reason,
+    })
+}
+
 impl DensityCompiler {
     pub fn new(graph: DensityGraph) -> Self {
         static INSTANCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -435,6 +550,173 @@ impl DensityCompiler {
             )?),
         };
         Ok(sampler)
+    }
+    /// Export the rung 1-2 pointwise subset of this definition: constants,
+    /// unwrapped references and caches (rung 1), `Clamp`, `Unary` except
+    /// `Sqrt`/`Log`, and every `Binary` (rung 2). Constant-right folds mirror
+    /// `compile_binary` (`x - c` -> `x + -c`, `x / c` -> `x * (1.0 / c)`), so
+    /// an exported program evaluates like the compiled sampler. CPU sampler
+    /// compilation is independent and unchanged.
+    pub fn try_export_rung2(&self, id: FunctionId) -> Result<DensityProgram, ProgramExportError> {
+        let mut budget = MAX_PROGRAM_NODES;
+        self.export_rung2(id, &mut budget)
+    }
+
+    fn export_rung2(
+        &self,
+        id: FunctionId,
+        budget: &mut usize,
+    ) -> Result<DensityProgram, ProgramExportError> {
+        *budget = budget.checked_sub(1).ok_or(ProgramExportError {
+            node_kind: "program",
+            reason: ProgramExportReason::ProgramTooLarge,
+        })?;
+        let entry = self.graph.entry(id).map_err(|_| ProgramExportError {
+            node_kind: "unknown function",
+            reason: ProgramExportReason::UnknownFunction,
+        })?;
+        let Definition::Node(node) = &entry.definition else {
+            return Err(ProgramExportError {
+                node_kind: if matches!(entry.definition, Definition::Seeded { .. }) {
+                    "seeded sampler"
+                } else {
+                    "bound sampler"
+                },
+                reason: ProgramExportReason::BoundSampler,
+            });
+        };
+        match node {
+            GraphNode::Constant(value) => Ok(DensityProgram::Constant(*value)),
+            GraphNode::Reference { input, .. } | GraphNode::Cache(input) => {
+                self.export_rung2(*input, budget)
+            }
+            GraphNode::Clamp { input, min, max } => Ok(DensityProgram::Clamp {
+                input: Box::new(self.export_rung2(*input, budget)?),
+                min: *min,
+                max: *max,
+            }),
+            GraphNode::Unary { kind, input } => {
+                let kind = match kind {
+                    GraphUnary::Abs => UnaryKind::Abs,
+                    GraphUnary::Negate => UnaryKind::Negate,
+                    GraphUnary::Square => UnaryKind::Square,
+                    GraphUnary::Cube => UnaryKind::Cube,
+                    GraphUnary::HalfNegative => UnaryKind::HalfNegative,
+                    GraphUnary::QuarterNegative => UnaryKind::QuarterNegative,
+                    GraphUnary::Reciprocal => UnaryKind::Reciprocal,
+                    GraphUnary::Sign => UnaryKind::Sign,
+                    GraphUnary::Squeeze => UnaryKind::Squeeze,
+                    // `f64` libm behind an `f32` result: not bit-reproducible
+                    // off-CPU, so these stay off the exact tier.
+                    GraphUnary::Sqrt | GraphUnary::Log => {
+                        return Err(ProgramExportError {
+                            node_kind: "Unary",
+                            reason: ProgramExportReason::UnsupportedOperation,
+                        });
+                    }
+                };
+                Ok(DensityProgram::Unary {
+                    kind,
+                    input: Box::new(self.export_rung2(*input, budget)?),
+                })
+            }
+            GraphNode::Binary { kind, left, right } => {
+                let left_program = Box::new(self.export_rung2(*left, budget)?);
+                let right_program = Box::new(self.export_rung2(*right, budget)?);
+                let right_constant = self
+                    .constant(*right)
+                    .filter(|_| self.constant(*left).is_none());
+                if let Some(value) = right_constant {
+                    match kind {
+                        GraphBinary::Subtract => {
+                            return Ok(DensityProgram::Binary {
+                                kind: BinaryKind::Add,
+                                left: left_program,
+                                right: Box::new(DensityProgram::Constant(-value)),
+                            });
+                        }
+                        GraphBinary::Divide => {
+                            return Ok(DensityProgram::Binary {
+                                kind: BinaryKind::Multiply,
+                                left: left_program,
+                                right: Box::new(DensityProgram::Constant(1.0 / value)),
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+                let kind = match kind {
+                    GraphBinary::Add => BinaryKind::Add,
+                    GraphBinary::Subtract => BinaryKind::Subtract,
+                    GraphBinary::Multiply => BinaryKind::Multiply,
+                    GraphBinary::Divide => BinaryKind::Divide,
+                    GraphBinary::Minimum => BinaryKind::Minimum,
+                    GraphBinary::Maximum => BinaryKind::Maximum,
+                };
+                Ok(DensityProgram::Binary {
+                    kind,
+                    left: left_program,
+                    right: right_program,
+                })
+            }
+            other => Err(rung2_blocker(other).expect("unblocked nodes handled above")),
+        }
+    }
+
+    /// Every distinct blocker reachable from `id` under the rung 1-2 export
+    /// rules, in first-reached order. Empty means the subtree exports.
+    pub fn rung2_blockers(&self, id: FunctionId) -> Vec<ProgramExportError> {
+        let mut visited = Vec::new();
+        let mut blockers = Vec::new();
+        self.collect_rung2_blockers(id, &mut visited, &mut blockers);
+        blockers
+    }
+
+    fn collect_rung2_blockers(
+        &self,
+        id: FunctionId,
+        visited: &mut Vec<FunctionId>,
+        blockers: &mut Vec<ProgramExportError>,
+    ) {
+        if visited.contains(&id) {
+            return;
+        }
+        visited.push(id);
+        let entry = match self.graph.entry(id) {
+            Ok(entry) => entry,
+            Err(_) => {
+                push_blocker(
+                    blockers,
+                    "unknown function",
+                    ProgramExportReason::UnknownFunction,
+                );
+                return;
+            }
+        };
+        match &entry.definition {
+            Definition::Bound { .. } => {
+                push_blocker(blockers, "bound sampler", ProgramExportReason::BoundSampler)
+            }
+            Definition::Seeded { .. } => push_blocker(
+                blockers,
+                "seeded sampler",
+                ProgramExportReason::BoundSampler,
+            ),
+            Definition::Node(node) => {
+                if let Some(blocker) = rung2_blocker(node) {
+                    push_blocker(blockers, blocker.node_kind, blocker.reason);
+                }
+                let mut node = node.clone();
+                let children: Vec<FunctionId> = node
+                    .children_mut()
+                    .into_iter()
+                    .map(|child| *child)
+                    .collect();
+                for child in children {
+                    self.collect_rung2_blockers(child, visited, blockers);
+                }
+            }
+        }
     }
     fn compile_binary(
         &self,

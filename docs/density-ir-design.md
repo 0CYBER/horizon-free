@@ -5,6 +5,14 @@
 > `main`. The one claimable next step is
 > [#19146](https://github.com/horizon-rust/horizon/issues/19146). Read the
 > per-phase evidence in `gpu-noise-parity-progress.md` first.
+>
+> The rung 1-2 gate/classification subset (`density/program.rs`,
+> `try_export_rung2`/`rung2_blockers` in `density/graph/compiler.rs`) has
+> since landed on `main` as a CPU-only skeleton (#19146): non-FMA
+> production-mirrored evaluation, exporter classification, and an
+> exact-or-off decision gate. The SPIR-V emitter, GPU dispatch and the
+> llvmpipe gate remain prototype-only/open; see the Phase 48 rung-2 section
+> in the progress log.
 
 This document is the design source of truth for a small, additive density
 program representation used by CPU/GPU parity probes. The production CPU path

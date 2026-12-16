@@ -7,7 +7,7 @@ mod compiler;
 mod seeded;
 #[cfg(test)]
 mod tests;
-pub use compiler::DensityCompiler;
+pub use compiler::{DensityCompiler, MAX_PROGRAM_NODES, ProgramExportError, ProgramExportReason};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionId(usize);

@@ -2131,3 +2131,46 @@ claimed as a passed gate unless it says VERIFIED.
 - Resume from `docs/session-handoff.md`; the next concrete step is to finish the
   rung-2 probe (assemble, dispatch, compare 60,000 samples against
   `evaluate_fma`) and then re-run `vanilla_router_export`.
+
+### Phase 48 rung 2 port onto main — skeleton landed, GPU gate OPEN (#19146)
+
+- **Landed (this change)**: `crates/horizon-core/src/density/program.rs` — the
+  narrowed rung 1-2 IR (`Constant`, `Input`, `Clamp`, `Unary`, `Binary`) with
+  non-FMA evaluation that mirrors the production scalar samplers
+  (`UnaryOp::apply(..., false)`, the `clamp` helper, `java_min`/`java_max`,
+  and the `BinarySampler` zero-left-operand `+0.0` early-out for multiply and
+  divide). `density/graph/compiler.rs` gains `try_export_rung2` (rung 1:
+  `Cache`/`Reference` unwrap; rung 2: `Clamp`, `Unary` except `Sqrt`/`Log`,
+  every `Binary`, with `compile_binary` constant-right folds mirrored) and
+  `rung2_blockers` (blocker classification: `NoiseKind`, `NeedsContext`,
+  `UnsupportedOperation`, `BoundSampler`, `UnknownFunction`). The gate harness
+  is `compare_bit_exact` plus `decide_tier`: GPU is allowed only when the
+  program exports, the adapter is allowlisted by the caller, and a gate over
+  at least 60,000 samples shows zero bit mismatches; every other outcome is
+  the CPU fallback. Tests pin independent expected values per operation
+  (including NaN and signed-zero edges) and compare the program against a
+  production sampler tree over the full 60,000-sample gate on CPU.
+- **[OPEN] Not run**: no SPIR-V emitter (`density/spirv.rs`) and no
+  `perlin_spirv_probe` were ported, and no GPU dispatch exists, so the
+  llvmpipe 0/60,000 gate has **not** run for this code (no llvmpipe/Vulkan
+  adapter was available in this environment). RADV remains **PENDING-HW**.
+  Do not describe rung 2 as gated. Compile/test results for this change come
+  from hosted CI; no local cargo run was made.
+- **[OPEN] Router export not re-measured**: `vanilla_router_export` is not on
+  `main` (it exists only in #19144) and the prepared
+  `.local/horizon-client/26.3` bundle is absent here, so current-main field
+  and blocker numbers remain unmeasured. The #19144 branch measurement
+  (0 of 8 fields export, 93 `final_density` blockers) is not a `main` result.
+- **Superseded framing** (per the #19146 handover): production worldgen is
+  non-FMA, so the prototype `evaluate_fma` mirror is deliberately not ported;
+  WGSL via naga cannot be exact on RADV. Known edge, unchanged: generic
+  `java_min`/`java_max` differ from a compiled `BinarySampler`'s range
+  early-outs only for NaN operands and signed zero on the early-out path;
+  the gate fails closed to CPU on any such mismatch.
+- **[OPEN] Economics**: the handover reports later phases closed the tier on
+  economics (measured hybrid 1.03x, modelled upper bound at most 1.12x).
+  Dispatch work should not resume until the reopen conditions in the
+  closeout doc on the local wip branch are met; this change lands only the
+  classification and gate layer such a resumption would need.
+- Protected files untouched: `noise/perlin.rs`, `density/interpolation.rs`,
+  `worldgen/generator.rs`, `worldgen/terrain.rs`.

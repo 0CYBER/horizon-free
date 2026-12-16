@@ -603,3 +603,122 @@ fn positive_y_bounds_read_a_y_range_choice_with_a_nonpositive_fallback() {
     assert_eq!(graph.positive_y_bounds(not_y), Ok(None));
     assert_eq!(graph.positive_y_bounds(gradient), Ok(None));
 }
+
+#[test]
+fn rung2_export_unwraps_cache_and_mirrors_divide_fold() {
+    let mut graph = DensityGraph::new();
+    let two = graph.insert(GraphNode::Constant(2.0)).unwrap();
+    let four = graph.insert(GraphNode::Constant(4.0)).unwrap();
+    let square = graph
+        .insert(GraphNode::Unary {
+            kind: GraphUnary::Square,
+            input: two,
+        })
+        .unwrap();
+    let divide = graph
+        .insert(GraphNode::Binary {
+            kind: GraphBinary::Divide,
+            left: square,
+            right: four,
+        })
+        .unwrap();
+    let clamp = graph
+        .insert(GraphNode::Clamp {
+            input: divide,
+            min: -1.0,
+            max: 10.0,
+        })
+        .unwrap();
+    let cached = graph.insert(GraphNode::Cache(clamp)).unwrap();
+    let compiler = DensityCompiler::new(graph);
+    let program = compiler.try_export_rung2(cached).unwrap();
+    // compile_binary folds x / 4.0 to x * (1.0 / 4.0); export mirrors it.
+    let DensityProgram::Clamp { input, .. } = &program else {
+        panic!("expected clamp export, got {program:?}")
+    };
+    let DensityProgram::Binary { kind, right, .. } = &**input else {
+        panic!("expected binary export, got {input:?}")
+    };
+    assert_eq!(*kind, BinaryKind::Multiply);
+    assert_eq!(**right, DensityProgram::Constant(0.25));
+    let sampler = compiler.compile_raw(clamp).unwrap();
+    let expected = sampler
+        .sample_value(&mut SamplerContext::default(), [0; 3])
+        .unwrap();
+    assert_eq!(expected.to_bits(), 1.0f32.to_bits());
+    assert_eq!(program.evaluate(123.0).to_bits(), expected.to_bits());
+    assert!(compiler.rung2_blockers(cached).is_empty());
+}
+
+#[test]
+fn rung2_export_bounds_shared_subgraph_expansion() {
+    let mut graph = DensityGraph::new();
+    let mut root = graph.insert(GraphNode::Constant(1.0)).unwrap();
+    // Every node references the previous one twice, so n + 1 graph nodes
+    // describe 2^n program nodes. The graph is tiny and within the depth
+    // limit; only the export budget bounds the expansion.
+    let depth = MAX_PROGRAM_NODES.ilog2() as usize + 1;
+    for _ in 0..depth {
+        root = graph
+            .insert(GraphNode::Binary {
+                kind: GraphBinary::Add,
+                left: root,
+                right: root,
+            })
+            .unwrap();
+    }
+    let compiler = DensityCompiler::new(graph);
+    assert!(compiler.rung2_blockers(root).is_empty());
+    assert_eq!(
+        compiler.try_export_rung2(root).unwrap_err().reason,
+        ProgramExportReason::ProgramTooLarge
+    );
+}
+
+#[test]
+fn rung2_blockers_classify_each_reachable_blocker_once() {
+    let mut graph = DensityGraph::new();
+    let four = graph.insert(GraphNode::Constant(4.0)).unwrap();
+    let sqrt = graph
+        .insert(GraphNode::Unary {
+            kind: GraphUnary::Sqrt,
+            input: four,
+        })
+        .unwrap();
+    let slice = graph
+        .insert(GraphNode::Slice {
+            axis: crate::geometry::Axis::Y,
+            coordinate: 0,
+            input: sqrt,
+        })
+        .unwrap();
+    let bound = graph
+        .bind(
+            Arc::new(ConstantSampler(1.0)),
+            Interval::exact(1.0).unwrap(),
+            7,
+        )
+        .unwrap();
+    let root = graph
+        .insert(GraphNode::Binary {
+            kind: GraphBinary::Add,
+            left: slice,
+            right: bound,
+        })
+        .unwrap();
+    let compiler = DensityCompiler::new(graph);
+    let blockers = compiler.rung2_blockers(root);
+    let reasons: Vec<ProgramExportReason> = blockers.iter().map(|blocker| blocker.reason).collect();
+    assert_eq!(
+        reasons,
+        vec![
+            ProgramExportReason::NeedsContext,
+            ProgramExportReason::UnsupportedOperation,
+            ProgramExportReason::BoundSampler,
+        ]
+    );
+    assert_eq!(
+        compiler.try_export_rung2(root).unwrap_err().reason,
+        ProgramExportReason::NeedsContext
+    );
+}

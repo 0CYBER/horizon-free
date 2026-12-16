@@ -25,6 +25,11 @@ pub mod graph;
 pub use cache::CachingDensitySampler;
 mod arithmetic;
 mod interpolation;
+mod program;
+pub use program::{
+    BinaryKind, DensityProgram, FallbackReason, GATE_SAMPLES, GateReport, TierDecision, UnaryKind,
+    compare_bit_exact, decide_tier,
+};
 mod interval;
 pub use interpolation::InterpolatedSampler;
 pub use interval::{Interval, IntervalError};
