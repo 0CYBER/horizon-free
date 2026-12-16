@@ -563,9 +563,9 @@ impl Game<'_> {
         }
         (boxes, fire, hooks, containers)
     }
-    /// The same guests' feet and whether they stand on the ground, for the
+    /// The same guests' feet, whether they stand on the ground and their ids, for the
     /// blocks that also ask that (`BigDripleafBlock.canEntityTilt`).
-    pub(super) fn lan_guest_feet(&self) -> Vec<([f64; 3], bool)> {
+    pub(super) fn lan_guest_feet(&self) -> Vec<([f64; 3], bool, u32)> {
         let Some(host) = self.lan.as_ref() else {
             return Vec::new();
         };
@@ -573,7 +573,7 @@ impl Game<'_> {
             .guests
             .iter()
             .filter(|g| host.hub.here(g) && g.loaded && !g.dead && !g.spectator())
-            .map(|g| (g.position, g.on_ground))
+            .map(|g| (g.position, g.on_ground, g.entity_id as u32))
             .collect()
     }
 

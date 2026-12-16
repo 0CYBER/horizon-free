@@ -77,6 +77,10 @@ pub(crate) struct TestLevel {
     pub lava_ignites: HashMap<BlockStateId, bool>,
     /// Positions where `allow_block_burn` refuses, as a `block_burn` listener would.
     pub unburnable: HashSet<BlockPos>,
+    /// Entities `allow_big_dripleaf_tilt` refuses, as a `big_dripleaf_tilt` listener would, and
+    /// every ask: position, tilt and entity.
+    pub light_feet: HashSet<u32>,
+    pub tilt_asks: std::cell::RefCell<Vec<(BlockPos, &'static str, u32)>>,
     /// Every `on_caught_fire`: position, old state, face and the level events before it.
     pub caught_fire: Vec<(BlockPos, BlockStateId, Direction, usize)>,
     /// What `before_smoke_source` answers for a state.
@@ -148,6 +152,8 @@ impl TestLevel {
             fire_sources: HashMap::new(),
             lava_ignites: HashMap::new(),
             unburnable: HashSet::new(),
+            light_feet: HashSet::new(),
+            tilt_asks: Default::default(),
             caught_fire: Vec::new(),
             smoke_sources: HashMap::new(),
             openers: HashMap::new(),
@@ -375,6 +381,16 @@ impl LevelAccess for TestLevel {
     }
     fn allow_block_burn(&self, pos: BlockPos) -> bool {
         !self.unburnable.contains(&pos)
+    }
+    fn allow_big_dripleaf_tilt(
+        &self,
+        pos: BlockPos,
+        _: BlockStateId,
+        tilt: &'static str,
+        entity: u32,
+    ) -> bool {
+        self.tilt_asks.borrow_mut().push((pos, tilt, entity));
+        !self.light_feet.contains(&entity)
     }
     fn on_caught_fire(
         &mut self,
@@ -3943,7 +3959,7 @@ fn big_dripleaf_tilts_under_an_entity_standing_on_it() {
     w.put(pos, leaf);
     let stand = |w: &mut World, on_ground: bool, feet: f64| {
         w.f.behaviours
-            .entity_on_big_dripleaf(&mut w.level, &mut w.ticks, pos, on_ground, feet);
+            .entity_on_big_dripleaf(&mut w.level, &mut w.ticks, pos, on_ground, feet, 7);
     };
     // canEntityTilt: in the air, or with its feet at or under 0.6875, nothing.
     stand(&mut w, false, 1.9375);
@@ -3973,6 +3989,57 @@ fn big_dripleaf_tilts_under_an_entity_standing_on_it() {
     w.put(BlockPos::new(1, 1, 0), power);
     stand(&mut w, true, 1.9375);
     assert_eq!(w.prop(pos, "tilt"), "none");
+}
+
+/// `allow_big_dripleaf_tilt` is asked only once vanilla's own checks passed, and a refusal
+/// leaves the leaf flat: no block change, no sound, no game event and no scheduled tick.
+#[test]
+#[ignore = "daily"]
+fn a_level_can_keep_a_big_dripleaf_flat() {
+    let mut w = world!();
+    w.floor(0, 2, "clay");
+    let pos = BlockPos::new(0, 1, 0);
+    let leaf = w.id("big_dripleaf", &[("facing", "north")]);
+    w.put(pos, leaf);
+    let stand = |w: &mut World, on_ground: bool, feet: f64, entity: u32| {
+        w.f.behaviours.entity_on_big_dripleaf(
+            &mut w.level,
+            &mut w.ticks,
+            pos,
+            on_ground,
+            feet,
+            entity,
+        );
+    };
+    let shoot = |w: &mut World, projectile: u32| {
+        w.f.behaviours
+            .big_dripleaf_projectile_hit(&mut w.level, &mut w.ticks, pos, projectile)
+    };
+    w.level.light_feet.extend([7, 8]);
+    stand(&mut w, false, 1.9375, 7);
+    stand(&mut w, true, 1.6875, 7);
+    assert!(
+        w.level.tilt_asks.borrow().is_empty(),
+        "vanilla says no first"
+    );
+    w.level.events.clear();
+    stand(&mut w, true, 1.9375, 7);
+    assert!(shoot(&mut w, 8), "still a hit on a leaf");
+    assert_eq!(
+        *w.level.tilt_asks.borrow(),
+        [(pos, "unstable", 7), (pos, "full", 8)]
+    );
+    assert!(w.level.events.is_empty(), "{:?}", w.level.events);
+    for _ in 0..120 {
+        w.tick();
+        assert_eq!(w.get(pos), leaf, "no tick was scheduled");
+    }
+    // Another entity on the same leaf is asked for itself.
+    stand(&mut w, true, 1.9375, 9);
+    assert_eq!(w.prop(pos, "tilt"), "unstable");
+    w.put(pos, leaf);
+    assert!(shoot(&mut w, 10));
+    assert_eq!(w.prop(pos, "tilt"), "full");
 }
 
 #[test]

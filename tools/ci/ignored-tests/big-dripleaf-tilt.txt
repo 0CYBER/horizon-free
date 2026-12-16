@@ -1,0 +1,2 @@
+horizon-client game::big_dripleaf_tests::a_mod_keeps_a_leaf_flat_under_one_entity_and_one_projectile lib daily resources
+horizon-world level::tests::a_level_can_keep_a_big_dripleaf_flat lib daily resources

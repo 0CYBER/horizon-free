@@ -101,10 +101,11 @@ impl Game<'_> {
                 [p.position.x, p.position.y, p.position.z],
                 p.ground.on_ground,
                 f64::from(p.dimensions.width) / 2.0,
+                self.own_entity_id() as u32,
             );
         }
-        for (at, on_ground) in self.lan_guest_feet() {
-            standing_feet(&mut scratch.standing, at, on_ground, 0.3);
+        for (at, on_ground, id) in self.lan_guest_feet() {
+            standing_feet(&mut scratch.standing, at, on_ground, 0.3, id);
         }
         {
             use entity::{Entity as _, entity_lists_of, for_each_entity};
@@ -125,6 +126,7 @@ impl Game<'_> {
                         [at.x, at.y, at.z],
                         e.on_ground(),
                         (b.max_position().x - b.min_position().x) / 2.0,
+                        e.id(),
                     );
                 }
             });
@@ -143,6 +145,7 @@ impl Game<'_> {
                         [at.x, at.y, at.z],
                         t.on_ground,
                         (b.max_position().x - b.min_position().x) / 2.0,
+                        t.id,
                     );
                 }
             }
@@ -150,7 +153,7 @@ impl Game<'_> {
         for c in &self.carts {
             let at = c.position;
             if entity_ticking(at.x.floor_i32(), at.z.floor_i32()) {
-                standing_feet(&mut scratch.standing, [at.x, at.y, at.z], c.on_ground, 0.49);
+                standing_feet(&mut scratch.standing, [at.x, at.y, at.z], c.on_ground, 0.49, c.id);
             }
         }
         let first_contact_drop = self.next_entity + 1;
@@ -249,8 +252,8 @@ impl Game<'_> {
                     break;
                 }
             }
-            for (pos, on_ground, feet_y) in scratch.standing.drain(..) {
-                b.entity_on_big_dripleaf(level, ticks, pos, on_ground, feet_y);
+            for (pos, on_ground, feet_y, entity) in scratch.standing.drain(..) {
+                b.entity_on_big_dripleaf(level, ticks, pos, on_ground, feet_y, entity);
             }
         });
         self.process_level_events()?;
@@ -621,21 +624,22 @@ impl Game<'_> {
 
 /// The blocks the feet layer of an entity centred at `at` and `w` wide is
 /// inside, with whether it stands on the ground and how high its feet are:
-/// what `BigDripleafBlock.canEntityTilt` reads. Vanilla's `checkInsideBlocks`
+/// what `BigDripleafBlock.canEntityTilt` reads, and its id `entity`. Vanilla's `checkInsideBlocks`
 /// sweeps the whole deflated box, but `canEntityTilt` needs the feet above the
 /// leaf's 0.6875 and a box starts at its feet, so only a leaf in the feet
 /// layer can pass it.
 pub(in crate::game) fn standing_feet(
-    out: &mut Vec<(BlockPos, bool, f64)>,
+    out: &mut Vec<(BlockPos, bool, f64, u32)>,
     at: [f64; 3],
     on_ground: bool,
     w: f64,
+    entity: u32,
 ) {
     let epsilon = f64::from(1.0e-5_f32);
     let y = (at[1] + epsilon).floor_i32();
     for x in (at[0] - w + epsilon).floor_i32()..=(at[0] + w - epsilon).floor_i32() {
         for z in (at[2] - w + epsilon).floor_i32()..=(at[2] + w - epsilon).floor_i32() {
-            out.push((BlockPos::new(x, y, z), on_ground, at[1]));
+            out.push((BlockPos::new(x, y, z), on_ground, at[1], entity));
         }
     }
 }

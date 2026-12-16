@@ -21,7 +21,7 @@ use std::sync::Arc;
 #[test]
 fn feet_exclude_a_leaf_only_touched_by_the_undeflated_box() {
     let mut standing = Vec::new();
-    standing_feet(&mut standing, [1.3 - 0.000005, 64.9, 0.5], true, 0.3);
+    standing_feet(&mut standing, [1.3 - 0.000005, 64.9, 0.5], true, 0.3, 1);
     assert_eq!(standing.len(), 1);
     assert_eq!(
         standing[0].0,
@@ -232,4 +232,100 @@ fn a_leaf_stays_flat_under_an_entity_that_cannot_tilt_it() {
         xs.map(|x| tilt(&game, [x, 64, 8])).to_vec(),
         ["none", "none", "none"]
     );
+}
+
+/// What a `big_dripleaf_tilt` listener heard: the leaf's x, the entity's id and the tilt.
+type Heard = Arc<std::sync::Mutex<Vec<(i32, u32, String)>>>;
+
+/// Keeps every leaf flat under the entities `light` names.
+struct LightFeet {
+    light: Vec<u32>,
+    heard: Heard,
+}
+
+#[mod_api::__subscriptions]
+impl mod_api::Hooks for LightFeet {
+    fn big_dripleaf_tilt(
+        &self,
+        _: &dyn mod_api::LevelHost,
+        event: &mut mod_api::BigDripleafTiltEvent<'_>,
+    ) -> mod_api::Flow {
+        let id = event.entity.id();
+        let heard = (event.pos.x, id, event.tilt.to_owned());
+        self.heard.lock().unwrap().push(heard);
+        if self.light.contains(&id) {
+            mod_api::Flow::Cancel
+        } else {
+            mod_api::Flow::Continue
+        }
+    }
+}
+
+/// `big_dripleaf_tilt` names the entity on the leaf, or the projectile that hit it, and its
+/// cancel keeps that leaf flat; the leaf another entity stands on still tilts.
+#[test]
+#[ignore = "daily"]
+fn a_mod_keeps_a_leaf_flat_under_one_entity_and_one_projectile() {
+    use crate::game::creatures::ProjectileHitter;
+    let heard = Heard::default();
+    let listener = LightFeet {
+        light: vec![1, 11],
+        heard: heard.clone(),
+    };
+    let mods: mod_api::Mods =
+        vec![mod_api::ModEntry::new("light_feet", Box::new(listener))].into();
+    mod_platform::testing::with_mods(mods, || {
+        let mut resources = None;
+        let mut game = test_game(&mut resources);
+        let registry = game.pack.assets.registry;
+        let clay = registry.default_state("minecraft:clay").unwrap();
+        let leaf = registry.default_state("minecraft:big_dripleaf").unwrap();
+        let xs = [0, 2, 4, 6];
+        for x in xs {
+            game.world.set(x, 63, 8, clay).unwrap();
+            game.world.set(x, 64, 8, leaf).unwrap();
+        }
+        for (id, x) in [(1, 0.5), (2, 2.5)] {
+            let kind = game.res.mob_types().get("minecraft:zombie").unwrap();
+            let mut zombie = Mob::new(id, kind.clone(), Vec3::new(x, 64.9375, 8.5), 0.0);
+            zombie.on_ground = true;
+            game.mobs.push(zombie);
+        }
+        tick_blocks(&mut game, 1);
+        for (id, x) in [(11, 4), (12, 6)] {
+            let at = Vec3::new(f64::from(x) + 0.5, 64.9375, 8.5);
+            let arrow = ProjectileHitter {
+                id,
+                owner: None,
+                guest: None,
+                arrow: true,
+                kind: "minecraft:arrow",
+                position: at,
+            };
+            game.projectile_block_impact(&arrow, [x, 64, 8], at, [0, 1, 0])
+                .unwrap();
+        }
+        assert_eq!(
+            xs.map(|x| tilt(&game, [x, 64, 8])),
+            ["none", "unstable", "none", "full"]
+        );
+        let mut asked = heard.lock().unwrap().clone();
+        asked.sort();
+        let ask = |x, id, tilt: &str| (x, id, tilt.to_owned());
+        assert_eq!(
+            asked,
+            [
+                ask(0, 1, "unstable"),
+                ask(2, 2, "unstable"),
+                ask(4, 11, "full"),
+                ask(6, 12, "full"),
+            ]
+        );
+        // The refused leaves stay flat while the others go through their tilts.
+        tick_blocks(&mut game, 10);
+        assert_eq!(
+            xs.map(|x| tilt(&game, [x, 64, 8])),
+            ["none", "partial", "none", "full"]
+        );
+    });
 }

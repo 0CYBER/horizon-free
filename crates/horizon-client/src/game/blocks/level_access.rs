@@ -244,6 +244,15 @@ impl LevelAccess for GameLevel<'_> {
     fn allow_block_burn(&self, pos: BlockPos) -> bool {
         self.block_burn_allowed(pos)
     }
+    fn allow_big_dripleaf_tilt(
+        &self,
+        pos: BlockPos,
+        state: BlockStateId,
+        tilt: &'static str,
+        entity: u32,
+    ) -> bool {
+        self.big_dripleaf_tilt_allowed(pos, state, tilt, entity)
+    }
     fn allow_leaves_decay(&self, pos: BlockPos) -> bool {
         let mut cancel = false;
         if self.native_authoritative {

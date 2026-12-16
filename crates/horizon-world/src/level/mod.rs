@@ -563,6 +563,17 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn allow_block_burn(&self, _pos: BlockPos) -> bool {
         true
     }
+    /// Whether the big dripleaf `state` at `pos` may take `tilt` (`unstable` under an entity
+    /// standing on it, `full` from a projectile) because of the entity with id `entity`.
+    fn allow_big_dripleaf_tilt(
+        &self,
+        _pos: BlockPos,
+        _state: BlockStateId,
+        _tilt: &'static str,
+        _entity: u32,
+    ) -> bool {
+        true
+    }
     /// Select or cancel the feature a block is about to grow into; `None` when
     /// vanilla has none to place.
     fn block_grow_feature<'a>(
@@ -2067,6 +2078,7 @@ impl Behaviours {
     }
     /// `BigDripleafBlock.entityInside` for an entity whose box is inside
     /// `pos`: whether it is on the ground and its feet's y (`canEntityTilt`).
+    /// `entity` is its id.
     pub fn entity_on_big_dripleaf<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,
@@ -2074,19 +2086,22 @@ impl Behaviours {
         pos: BlockPos,
         on_ground: bool,
         feet_y: f64,
+        entity: u32,
     ) {
         self.sim(level, ticks)
-            .big_dripleaf_entity_inside(pos, on_ground, feet_y);
+            .big_dripleaf_entity_inside(pos, on_ground, feet_y, entity);
     }
     /// `BigDripleafBlock.onProjectileHit`: true when a projectile hit a leaf.
-    /// Unlike entityInside, this tilts powered leaves too.
+    /// Unlike entityInside, this tilts powered leaves too. `projectile` is its id.
     pub fn big_dripleaf_projectile_hit<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,
         ticks: &mut Ticks,
         pos: BlockPos,
+        projectile: u32,
     ) -> bool {
-        self.sim(level, ticks).big_dripleaf_projectile_hit(pos)
+        self.sim(level, ticks)
+            .big_dripleaf_projectile_hit(pos, projectile)
     }
     /// `BellBlock.onProjectileHit` for a projectile that hit `face` of the
     /// block at `pos` at height `hit_y`. False when the block is not a bell

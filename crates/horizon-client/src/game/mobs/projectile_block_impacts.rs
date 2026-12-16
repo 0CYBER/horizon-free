@@ -17,7 +17,12 @@ impl Game<'_> {
         self.amethyst_projectile_hit(pos);
         // The level is built only for a big dripleaf.
         if self.with_level_at_class(pos, Class::BigDripleaf, |blocks, level, ticks| {
-            blocks.big_dripleaf_projectile_hit(level, ticks, BlockPos::new(pos[0], pos[1], pos[2]))
+            blocks.big_dripleaf_projectile_hit(
+                level,
+                ticks,
+                BlockPos::new(pos[0], pos[1], pos[2]),
+                projectile.id,
+            )
         }) {
             self.process_level_events()?;
         }
