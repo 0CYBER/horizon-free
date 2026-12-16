@@ -16,24 +16,32 @@
 
 ## Signing and notarization
 
-Releases are signed with Ludovic's **Developer ID** ("Developer ID Application: Ludovic Marie
-(YYJU63HSD4)"), with the hardened runtime and a secure timestamp, then **notarized** by Apple and
-**stapled**, so Gatekeeper opens them on any Mac without a warning, offline too:
+### Launcher
 
-- the launcher (`package.sh`): Horizon.app is signed, notarized and stapled first, so the zip the
-  launcher updates itself from and the .dmg both hold it stapled; then the .dmg is signed,
-  notarized and stapled. The script ends with what Gatekeeper says of each, which must read
-  `accepted` and `source=Notarized Developer ID`.
-- the game (`.github/workflows/release.yml`): `horizon-client`, `horizon-ctl` and
-  `horizon-prepare` are signed right after they are built (so the checks and the 1500-frame smoke
-  run use them as players will), and the zip is notarized. Programs outside a bundle can't hold a
-  ticket: Gatekeeper asks Apple online the first time each one runs.
+The [launcher workflow](../../.github/workflows/launcher.yml) uses Developer ID only for builds
+on `main` on the signing Mac with the repository variable `MACOS_SIGN_IDENTITY` set. A build off
+`main`, a run without that variable, or a manual run with `hosted_macos` enabled uses
+[ad hoc signing](#gatekeeper-with-an-ad-hoc-build) for the app and skips notarization.
+This includes hosted runs on `main` even when the repository has a signing identity.
+
+On the signing Mac, [package.sh](package.sh) signs Horizon.app with the hardened runtime and a
+secure timestamp, then notarizes and staples it before creating the update zip and disk image.
+It signs, notarizes and staples the .dmg separately. Both Gatekeeper checks must report
+`accepted` and `source=Notarized Developer ID`.
+
+When running the script locally, the default is ad hoc signing. Set `MACOS_SIGN_IDENTITY` to a
+Developer ID Application identity to sign the app and disk image. Also set `MACOS_NOTARY_PROFILE`
+to notarize and staple both.
 
 No entitlements are needed. The launcher checks an update's signature before swapping the new
 Horizon.app in, and again where it lands; when it doesn't hold, the old app is put back.
 
-The switch is the repository variable `MACOS_SIGN_IDENTITY`: set to the identity's name, the
-builds sign and notarize; empty (as in forks), they are signed **ad hoc** as before.
+### Game
+
+The [Nightly workflow](../../.github/workflows/nightly-build.yml) passes `developer_id: false`.
+The [game build](../../.github/workflows/game-build.yml) signs each macOS program ad hoc and
+skips notarization in this case. Developer ID signing and zip notarization require both
+`developer_id: true` and a nonempty `MACOS_SIGN_IDENTITY`.
 
 ### The signing keychain on the Mac mini
 
@@ -42,7 +50,7 @@ LaunchAgent whose jobs run in their own security session, where the login keycha
 So signing uses a keychain of its own, `~/Library/Keychains/horizon-signing.keychain-db`,
 holding only the Developer ID identity, Apple's "Developer ID Certification Authority" and the
 notarytool profile `horizon-notary` (an App Store Connect API key of Horizon's own Apple team,
-YYJU63HSD4, the team of the Developer ID above; never a key of another team). Its password is the item "Horizon signing keychain" in the Agents vault.
+YYJU63HSD4, the team of the signing identity; never a key of another team). Its password is the item "Horizon signing keychain" in the Agents vault.
 `keychain.sh unlock` (each job's first macOS step) reads it with the fleet's 1Password service
 account, unlocks the keychain, checks the identity and the profile are there and hands both to
 the later steps; `keychain.sh lock` ends the job. Nothing secret is in the repository or on
