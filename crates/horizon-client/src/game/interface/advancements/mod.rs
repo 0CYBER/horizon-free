@@ -27,6 +27,8 @@ use std::{
     time::Instant,
 };
 
+#[cfg(test)]
+mod criterion_view_tests;
 mod location_memo;
 #[cfg(test)]
 mod progress_tests;
@@ -952,7 +954,33 @@ impl Game<'_> {
             all.or(tree.player_facts_asked(t))
         });
         me.player_facts = self.player_facts(asked);
+        if triggers.iter().any(|t| tree.may_test_scores(t)) {
+            me.scores = Some(self.known_scores(super::commands::Target::Player));
+        }
         me
+    }
+    /// `Scoreboard.getPlayerScoreInfo` of `t` for every objective, for
+    /// `EntityHasScoreCondition`: its holder is the player's name or the
+    /// entity's UUID text, as `/scoreboard` writes it. An entity that was
+    /// never given a UUID has no scores under any holder.
+    fn known_scores(&self, t: super::commands::Target) -> BTreeMap<String, i32> {
+        use super::commands::Target;
+        let holder = match t {
+            Target::Player => Some(self.acting_player_name().to_owned()),
+            Target::Mob(id) => self
+                .try_known_resident_entity_uuid_at(self.dim.key(), id)
+                .or_else(|| self.persist.uuids.get(&id).copied())
+                .map(horizon_client::save::uuid_text),
+            _ => None,
+        };
+        holder.map_or_else(BTreeMap::new, |holder| {
+            self.score
+                .board
+                .holder_scores(&holder)
+                .into_iter()
+                .map(|(objective, value)| (objective.name.clone(), value))
+                .collect()
+        })
     }
     /// The player's level, statistics, advancements and recipes that
     /// `asked` names, and its food, for `PlayerPredicate`; records not
@@ -1009,7 +1037,14 @@ impl Game<'_> {
                 self.craft_size,
             )
         });
+        let known = self.known_player_movement();
         EntityView {
+            // `ServerPlayer.getKnownMovement`: what its client moved this
+            // tick, or its vehicle's when it does not steer it.
+            movement: Some(adv::MovementView {
+                per_tick: [known.x, known.y, known.z],
+                fall_distance: p.fall_distance,
+            }),
             kind: "minecraft:player".into(),
             position: [p.position.x, p.position.y, p.position.z],
             // Entity.isOnFire on a server: remainingFireTicks (players aren't fire immune).
@@ -1257,6 +1292,8 @@ impl Game<'_> {
             targeted_entity: m.ai.target,
             nbt,
             team: self.mob_team_of(m).map(|t| t.name.clone()),
+            scores: (self.adv.tree.tests_scores())
+                .then(|| self.known_scores(super::commands::Target::Mob(m.id))),
             ..Default::default()
         }
     }

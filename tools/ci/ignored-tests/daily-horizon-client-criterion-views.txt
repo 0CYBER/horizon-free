@@ -1,0 +1,5 @@
+# horizon-rust/horizon#24863, #24864: these tests read the prepared 26.3 data.
+horizon-client game::advancements::criterion_view_tests::a_tick_criterion_tests_the_players_scores lib daily resources
+horizon-client game::advancements::criterion_view_tests::an_entity_criterion_tests_the_mobs_scores lib daily resources
+horizon-client game::advancements::criterion_view_tests::a_tick_criterion_tests_the_players_movement lib daily resources
+horizon-client game::advancements::criterion_view_tests::a_criterion_naming_a_scores_predicate_by_id_reads_the_players_scores lib daily resources

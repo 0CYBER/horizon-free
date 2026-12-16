@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Named entity_scores predicates against actual target holders."""
+"""Named entity_scores predicates against actual target holders, and tick criteria on the
+player's scores and known movement."""
 import hashlib
 import json
 from pathlib import Path
@@ -13,6 +14,21 @@ PREDICATES = {
     'h270:min2': {'type': 'minecraft:entity_scores', 'entity': 'this', 'scores': {'pts': {'min': 2}}},
     'h270:always': {'type': 'minecraft:all_of', 'terms': []},
     'h270:pig': {'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'minecraft:entity_type': 'minecraft:pig'}},
+}
+# Tick criteria on the player (#24863, #24864): its scores, and its known movement while it stands.
+def _tick(player):
+    return {'criteria': {'c': {'trigger': 'minecraft:tick', 'conditions': {'player': player}}}}
+def _movement(movement):
+    return _tick({'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'minecraft:movement': movement}})
+ADVANCEMENTS = {
+    'h270:player_min2': _tick(PREDICATES['h270:min2']),
+    # The same condition named by the predicate file's bare id, alone on its trigger: LOCATION, read
+    # when the player's own tick count is a multiple of 20.
+    'h270:player_by_id': {'criteria': {'c': {'trigger': 'minecraft:location', 'conditions': {'player': 'h270:min2'}}}},
+    'h270:player_missing': _tick({'type': 'minecraft:entity_scores', 'entity': 'this', 'scores': {'absent': {'min': 0}}}),
+    'h270:still': _movement({'speed': {'max': 0}, 'horizontal_speed': {'max': 0}, 'fall_distance': {'max': 0}}),
+    'h270:moving': _movement({'speed': {'min': 0.1}}),
+    'h270:any_movement': _movement({}),
 }
 
 def uuid_string(words):
@@ -71,6 +87,28 @@ def program():
     cmd('/execute store result score end h270 run time query gametime', 'clock-end', diagnostic=True)
     cmd('/scoreboard players operation end h270 -= start h270', 'clock-delta-operation', 0)
     cmd('/scoreboard players get end h270', 'clock-delta', 0)
+    # Tick criteria read the player's own scores (by its name) and its known movement.
+    def loop(label):
+        ops.append(dict(op='player_loop', label=label, n=2, expect_result=2, admission=True))
+    def criteria(label):
+        for advancement in ADVANCEMENTS:
+            for sign in ['if', 'unless']:
+                cmd(f'/execute {sign} entity @s[advancements={{{advancement}=true}}]', f'{label}-{advancement}-{sign}')
+    cmd('/execute if entity @s[type=player,nbt={Pos:[14.5d,200d,14.5d]}]', 'player-standing', 1)
+    for value, label in [(None, 'unscored'), (1, 'score1'), (2, 'score2')]:
+        if value is not None:
+            cmd(f'/scoreboard players set @s pts {value}', f'player-{label}-set', value)
+        for advancement in ADVANCEMENTS:
+            # Unrecorded: whether the criterion was already met before this section is not its subject.
+            cmd(f'/advancement revoke @s only {advancement}', f'player-{label}-revoke-{advancement}', diagnostic=True)
+        loop(f'player-{label}')
+        criteria(f'player-{label}')
+    # Twenty more ticks: one LOCATION read, with the score at 2.
+    ops.append(dict(op='player_loop', label='player-location', n=20, expect_result=20, admission=True))
+    criteria('player-location')
+    cmd('/scoreboard players reset @s pts', 'player-score-reset')
+    for advancement in ADVANCEMENTS:
+        cmd(f'/advancement revoke @s only {advancement}', f'player-cleanup-{advancement}', diagnostic=True)
     return ops
 
 
@@ -85,7 +123,7 @@ def main():
     build = Path(sys.argv[sys.argv.index('--work-dir')+1]).resolve()
     assert not build.exists(), 'preserve attempts; choose a fresh directory'
     build.mkdir(parents=True)
-    ops = program(); recorded = [op for op in ops if op['op']=='cmd' and op.get('record', True)]
+    ops = program(); recorded = [op for op in ops if op['op'] in ('cmd', 'player_loop') and op.get('record', True)]
     (build/'declaration.json').write_text(json.dumps(dict(
         script_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(), records=len(recorded),
         cases=CASES, labels=[op['label'] for op in recorded],
@@ -93,6 +131,7 @@ def main():
         comparison='complete records, no masks/tolerances; bodies and absolute clocks are separate raw traces'), indent=2)+'\n')
     expected_bytes = reference.read_bytes() if reference else None
     driver.corpus_module.predicate_selector_fixtures = lambda names: PREDICATES
+    driver.corpus_module.advancement_reward_fixtures = lambda names: ADVANCEMENTS
     driver.corpus_module.groups = lambda: [('Named entity scores', ops)]
     sys.argv.append('--allow-gaps'); driver.main()
     java_bytes = (build/'vanilla.jsonl').read_bytes()

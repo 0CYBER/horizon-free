@@ -71,6 +71,9 @@ pub struct Tree {
     /// The triggers with a criterion that may test an entity's `nbt`
     /// (`index_nbt`).
     nbt_triggers: BTreeSet<String>,
+    /// The triggers with a criterion that may test an entity's scores
+    /// (`index_scores`).
+    scores_triggers: BTreeSet<String>,
     /// The triggers with a criterion that may read entity slots
     /// (`index_slots`).
     slots_triggers: BTreeSet<String>,
@@ -252,6 +255,7 @@ impl Tree {
         tree.index_recipes();
         tree.index_looking_at();
         tree.index_nbt();
+        tree.index_scores();
         tree.index_slots();
         tree.index_player_facts();
         tree.index_tick_filters();
@@ -318,6 +322,36 @@ impl Tree {
     /// Whether a criterion of `trigger` may test an entity's `nbt`.
     pub fn may_test_nbt(&self, trigger: &str) -> bool {
         self.nbt_triggers.contains(trigger)
+    }
+    /// Index the triggers whose criteria name `entity_scores`, or a predicate
+    /// file that might: a `minecraft:reference`, or a condition written as
+    /// the file's bare id. The text is searched first; a criterion it does
+    /// not settle is read for a bare id.
+    pub fn index_scores(&mut self) {
+        let keys = [
+            "entity_scores\"",
+            "\"minecraft:reference\"",
+            "\"reference\"",
+        ];
+        self.scores_triggers = (self.list.iter().flat_map(|a| &a.criteria))
+            .filter(|c| {
+                let json = c.conditions.json();
+                keys.iter().any(|k| json.contains(k))
+                    || c.conditions
+                        .read()
+                        .as_object()
+                        .is_some_and(|o| o.values().any(has_string_reference))
+            })
+            .map(|c| c.trigger.clone())
+            .collect();
+    }
+    /// Whether a criterion of `trigger` may test an entity's scores.
+    pub fn may_test_scores(&self, trigger: &str) -> bool {
+        self.scores_triggers.contains(trigger)
+    }
+    /// Whether any criterion may test an entity's scores.
+    pub fn tests_scores(&self) -> bool {
+        !self.scores_triggers.is_empty()
     }
     /// Index the triggers whose criteria name `slots`, or a
     /// `minecraft:reference` to a predicate file that might: the text is
@@ -904,9 +938,11 @@ pub struct EntityView {
     /// `Entity.getTeam().getName()` (a tamed pet answers its owner's team);
     /// `None` without a team or where the identity is not bound.
     pub team: Option<String>,
-    /// Existing objective scores for the bound command source holder. `None`
-    /// means this context did not bind a scoreboard holder; an empty map is a
-    /// real holder without scores. Named predicates snapshot current values.
+    /// Existing objective scores for the entity's scoreboard holder, for
+    /// `entity_scores`: a command source's, and a criterion's entity when a
+    /// criterion may ask (`Tree::tests_scores`). `None` means this context did
+    /// not bind a scoreboard holder; an empty map is a real holder without
+    /// scores. Named predicates snapshot current values.
     pub scores: Option<BTreeMap<String, i32>>,
 }
 /// What `PlayerPredicate` reads of a player beyond its entity. Each record

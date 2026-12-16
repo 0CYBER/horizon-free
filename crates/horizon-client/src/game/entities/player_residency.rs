@@ -46,6 +46,20 @@ impl Game<'_> {
         (at.owner.dimension == dimension).then_some(uuid).flatten()
     }
 
+    /// [`Self::known_resident_entity_uuid_at`] for a reader that may run while
+    /// the table is borrowed: `None` then, as for an entity it does not file.
+    pub(super) fn try_known_resident_entity_uuid_at(
+        &self,
+        dimension: mod_api::DimensionKey,
+        id: u32,
+    ) -> Option<[i32; 4]> {
+        let mut table = self.resident_entities.table.try_borrow_mut().ok()?;
+        let (at, _, details) =
+            table.server_admitted_identity(id, |at| self.locate_server_resident_owner(at))?;
+        let uuid = details.known_uuid;
+        (at.owner.dimension == dimension).then_some(uuid).flatten()
+    }
+
     pub(super) fn resident_target_id(&self, target: Target) -> Option<u32> {
         match target {
             Target::Player => match self.lan_acting {
