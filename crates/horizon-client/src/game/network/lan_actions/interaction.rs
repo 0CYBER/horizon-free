@@ -3046,4 +3046,83 @@ mod display_provenance_tests {
             );
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_hooked_grindstone_quick_move_does_not_inflate_count() {
+        use crate::game::stations::Kind as StationKind;
+        use horizon_protocol::packets::play;
+        let dir = tempfile::tempdir().unwrap();
+        let Loaded::Active(sink) =
+            horizon_antidupe::load_from_server_toml("[antidupe]\nenabled=true\nlog=''", dir.path())
+        else {
+            panic!("expected ledger")
+        };
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            let mut enchanted_book = ItemStack::new("minecraft:enchanted_book", 1);
+            enchanted_book
+                .data_mut()
+                .stored_enchantments
+                .push(("minecraft:sharpness".into(), 1));
+            let window = game
+                .lan_open_station_at(
+                    12,
+                    StationKind::Grindstone,
+                    [0, 64, 0],
+                    vec![Some(enchanted_book)],
+                )
+                .expect("guests use grindstones")
+                .expect("grindstone window opened");
+            // Simulate a loaded native mod deferring Grindstone onTake until after menu.click().
+            game.lan
+                .as_mut()
+                .unwrap()
+                .menus
+                .get_mut(&12)
+                .unwrap()
+                .station
+                .as_mut()
+                .unwrap()
+                .menu
+                .grind_hook = true;
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "{alerts:?}");
+
+            // QUICK_MOVE (mode 1) on the grindstone result slot (slot 2) disenchants
+            // `enchanted_book` into `minecraft:book`.
+            let click = play::ContainerClick {
+                container: window,
+                state: 0,
+                slot: 2,
+                button: 0,
+                input: 1,
+                changed: Vec::new(),
+                carried: None,
+            };
+            assert!(game.lan_station_click(12, &click));
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts.is_empty(),
+                "hooked grindstone QUICK_MOVE result take must not trigger CountInflation: {alerts:?}"
+            );
+            let has_book = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guest(12)
+                .unwrap()
+                .inventory
+                .iter()
+                .flatten()
+                .any(|stack| stack.item.as_ref() == "minecraft:book");
+            assert!(has_book, "player should receive the disenchanted book");
+        });
+    }
 }

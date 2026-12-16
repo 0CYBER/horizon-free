@@ -4,3 +4,4 @@ horizon-client game::block_items::styled_name_model_tests::provenance_eager_save
 horizon-client game::block_items::styled_name_model_tests::provenance_eager_save_defers_seal_until_write_persists_and_skips_failed_write lib daily game-boot
 horizon-client game::block_items::styled_name_model_tests::provenance_unloaded_chunk_census_preserves_placed_shulker_and_flags_stale_reload lib daily game-boot
 horizon-client game::lan_actions::interaction::display_provenance_tests::provenance_closed_menu_click_ignores_higher_id_ground_items_from_other_regions lib daily game-boot
+horizon-client game::lan_actions::interaction::display_provenance_tests::provenance_hooked_grindstone_quick_move_does_not_inflate_count lib daily game-boot
