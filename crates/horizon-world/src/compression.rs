@@ -180,8 +180,8 @@ fn zlib_encode(bytes: &[u8]) -> io::Result<Vec<u8>> {
 
 /// The zlib stream in `bytes` decoded onto `output`, at most `max_output`
 /// bytes in all. A whole stream that fits is inflated straight into
-/// `output`, which grows as it fills (from about eight times the stream, a
-/// chunk's usual ratio, never past one byte over the limit); any other
+/// `output`, which grows as it fills (from about eight times the stream,
+/// tripling as it fills, never past one byte over the limit); any other
 /// stream (damaged, cut short, too long) is decoded again by
 /// [`zlib_blocks`], so what an error leaves in `output` stays as it was.
 fn zlib_into(bytes: &[u8], max_output: usize, output: &mut Vec<u8>) -> io::Result<()> {
@@ -193,7 +193,14 @@ fn zlib_into(bytes: &[u8], max_output: usize, output: &mut Vec<u8>) -> io::Resul
         let mut first = Some(bytes.len().saturating_mul(8));
         loop {
             if output.capacity() == output.len() {
-                let want = first.take().unwrap_or(output.len() - start).max(8192);
+                // Each growth adds twice what has been decoded so far, so the
+                // capacity roughly triples: a stream expanding far past the
+                // first reserve reaches its size in fewer reallocations (and
+                // copies less in total) than doubling from it would.
+                let want = first
+                    .take()
+                    .unwrap_or_else(|| (output.len() - start).saturating_mul(2))
+                    .max(8192);
                 output.reserve_exact(want.min((start + room).saturating_add(1) - output.len()));
             }
             let before_in = decoder.total_in();
