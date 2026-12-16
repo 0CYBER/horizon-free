@@ -197,6 +197,7 @@ impl ServerVersion {
         };
         static V26_1: ids::Ids = ids::Ids {
             quirks: ids::Quirks {
+                attribute_ids_renumbered: true,
                 trim_copper_darker: true,
                 block_components_renumbered: true,
                 ..BEFORE_26_3

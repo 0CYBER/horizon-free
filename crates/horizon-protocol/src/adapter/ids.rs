@@ -135,6 +135,10 @@ pub struct Quirks {
     /// `zombie_nautilus/variant` are EitherHolders (a flag, then an entry's holder or key) instead of
     /// holders, and `damage_resistant` a bare damage type tag instead of a HolderSet (1.21.11).
     pub either_holders_and_tag_resistance: bool,
+    /// Attribute ids in attribute modifiers are this release's own numbering where it differs from the pinned
+    /// one (26.1.x: attack damage is 2, pinned 3). The 1.21.6 to 1.21.11 releases are covered by
+    /// `either_holders_and_tag_resistance`.
+    pub attribute_ids_renumbered: bool,
     /// `use_remainder` holds an ItemStack and `container` a list of optional ones (a count first, 0 for
     /// none) instead of item stack templates (1.21.11).
     pub stacks_in_components: bool,
@@ -181,6 +185,7 @@ impl Quirks {
         trim_material_asset_group: false,
         trim_copper_darker: false,
         either_holders_and_tag_resistance: false,
+        attribute_ids_renumbered: false,
         stacks_in_components: false,
         shoulder_parrots_as_nbt: false,
         components_before_1_21_6: false,

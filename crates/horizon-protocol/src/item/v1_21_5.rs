@@ -20,6 +20,8 @@ pub(super) fn read(kind: i32, r: &mut Reader) -> Result<Option<Vec<u8>>> {
     }
     if ids::quirks().components_before_1_21_6 {
         rewrite(kind, r, true)
+    } else if kind == component::ATTRIBUTE_MODIFIERS && renumbers_attributes(ids::quirks()) {
+        attribute_ids(r, true).map(Some)
     } else {
         Ok(None)
     }
@@ -73,9 +75,58 @@ pub(super) fn write(kind: i32, bytes: &[u8]) -> Option<Vec<u8>> {
     }
     if matches!(ids::active(), Some((ids, ids::Way::Down)) if ids.quirks.components_before_1_21_6) {
         rewrite(kind, &mut Reader::new(bytes), false).ok().flatten()
+    } else if kind == component::ATTRIBUTE_MODIFIERS
+        && matches!(ids::active(), Some((ids, ids::Way::Down)) if renumbers_attributes(ids.quirks))
+    {
+        attribute_ids(&mut Reader::new(bytes), false).ok()
     } else {
         None
     }
+}
+
+/// Whether the release numbers attributes differently from the pinned registry: 1.21.6 to 1.21.11 and 26.1.x.
+/// (Before 1.21.6 the components are rewritten whole, so those releases never reach this.)
+fn renumbers_attributes(quirks: ids::Quirks) -> bool {
+    quirks.either_holders_and_tag_resistance || quirks.attribute_ids_renumbered
+}
+
+/// Attribute modifiers in the pinned layout, each attribute's id renumbered the way the active direction says
+/// (read from the 1.21.6 to 1.21.11 releases, which keep the pinned layout but number attributes their own way).
+/// Everything after the id is the same on both sides, so it is copied as it is.
+fn attribute_ids(r: &mut Reader, up: bool) -> Result<Vec<u8>> {
+    let n = r.count(65536)?;
+    let mut kept = 0;
+    let mut body = Writer::new();
+    for _ in 0..n {
+        let attribute = ids::attribute(r.varint()?);
+        let start = r.position();
+        r.string(32767)?;
+        r.f64()?;
+        r.varint()?;
+        r.varint()?;
+        match r.varint()? {
+            0 | 1 => {}
+            2 => {
+                r.nbt()?;
+            }
+            _ => return Err(Error::new("unknown attribute modifier display")),
+        }
+        if attribute < 0 {
+            // An attribute the older client lacks: its id would lie past that client's registry and kick it, so the
+            // modifier is left out. A client cannot send one it does not have.
+            if up {
+                return Err(Error::new("attribute absent from target registry"));
+            }
+            continue;
+        }
+        kept += 1;
+        body.varint(attribute);
+        body.bytes(r.since(start));
+    }
+    let mut w = Writer::new();
+    w.varint(kept);
+    w.bytes(&body.data);
+    Ok(w.data)
 }
 
 /// TypedEntityData and the bee/mob-visibility holder sets written for an
@@ -545,22 +596,22 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
     match kind {
         component::ATTRIBUTE_MODIFIERS => {
             let n = r.count(65536)?;
-            w.varint(n as i32);
+            let mut kept = 0;
+            let mut body = Writer::new();
             for _ in 0..n {
                 let attribute = r.varint()?;
                 let mapped = match ids::active() {
                     Some((ids, ids::Way::Up)) => ids.attribute.up(attribute),
                     Some((ids, ids::Way::Down)) => ids.attribute.down(attribute),
                     None => Some(attribute),
-                }
-                .ok_or_else(|| Error::new("attribute absent from target registry"))?;
-                w.varint(mapped);
-                w.string(&r.string(32767)?);
-                w.f64(r.f64()?);
-                w.varint(r.varint()?);
-                w.varint(r.varint()?);
+                };
+                let mut entry = Writer::new();
+                entry.string(&r.string(32767)?);
+                entry.f64(r.f64()?);
+                entry.varint(r.varint()?);
+                entry.varint(r.varint()?);
                 if up {
-                    w.varint(0); // Display.Default, added in 1.21.6.
+                    entry.varint(0); // Display.Default, added in 1.21.6.
                 } else {
                     match r.varint()? {
                         0 | 1 => {}
@@ -570,7 +621,20 @@ fn rewrite(kind: i32, r: &mut Reader, up: bool) -> Result<Option<Vec<u8>>> {
                         _ => return Err(Error::new("unknown attribute modifier display")),
                     }
                 }
+                match mapped {
+                    Some(mapped) => {
+                        kept += 1;
+                        body.varint(mapped);
+                        body.bytes(&entry.data);
+                    }
+                    // An attribute the older client lacks: its id would lie past that client's registry and kick it,
+                    // so the modifier is left out. A client cannot send one it does not have.
+                    None if !up => {}
+                    None => return Err(Error::new("attribute absent from target registry")),
+                }
             }
+            w.varint(kept);
+            w.bytes(&body.data);
         }
         component::EQUIPPABLE => {
             w.varint(r.varint()?);
@@ -689,6 +753,98 @@ mod tests {
             Reader::new(&out.data).varint().unwrap(),
             ids::sound_event(known) + 1
         );
+    }
+
+    /// From 1.21.6 the pinned layout is kept, but attribute ids are the older release's: attack damage is 3 in
+    /// 26.3 and 2 in 1.21.11, where 3 is attack knockback. Only that id changes; the rest is copied both ways.
+    #[test]
+    fn attribute_ids_are_renumbered_from_1_21_6_and_the_rest_is_copied() {
+        // One modifier: attack damage, id "minecraft:test", amount 2.5, add_value, any slot, default display.
+        let pinned = bytes(concat!(
+            "01",
+            "03",
+            "0e",
+            "6d696e6563726166743a74657374",
+            "4004000000000000",
+            "000000"
+        ));
+        let old = bytes(concat!(
+            "01",
+            "02",
+            "0e",
+            "6d696e6563726166743a74657374",
+            "4004000000000000",
+            "000000"
+        ));
+        {
+            let _down = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Down);
+            assert_eq!(
+                write(component::ATTRIBUTE_MODIFIERS, &pinned),
+                Some(old.clone())
+            );
+        }
+        {
+            let _up = ids::renumbering(ServerVersion::V1_21_11.ids().unwrap(), Way::Up);
+            let read_back = read(component::ATTRIBUTE_MODIFIERS, &mut Reader::new(&old)).unwrap();
+            assert_eq!(read_back, Some(pinned));
+        }
+    }
+
+    /// 26.1 numbers attributes as 1.21.11 does (attack damage 2, pinned 3), so its modifiers are renumbered the same
+    /// way both ways. 26.2 has the pinned numbering, so its bytes are left as they are.
+    #[test]
+    fn attribute_ids_are_renumbered_for_26_1_and_not_for_26_2() {
+        // The same one modifier as above: attack damage (pinned 3), id "minecraft:test", amount 2.5, add_value.
+        let pinned = bytes(concat!(
+            "01",
+            "03",
+            "0e",
+            "6d696e6563726166743a74657374",
+            "4004000000000000",
+            "000000"
+        ));
+        let old = bytes(concat!(
+            "01",
+            "02",
+            "0e",
+            "6d696e6563726166743a74657374",
+            "4004000000000000",
+            "000000"
+        ));
+        {
+            let _down = ids::renumbering(ServerVersion::V26_1.ids().unwrap(), Way::Down);
+            assert_eq!(
+                write(component::ATTRIBUTE_MODIFIERS, &pinned),
+                Some(old.clone())
+            );
+        }
+        {
+            let _up = ids::renumbering(ServerVersion::V26_1.ids().unwrap(), Way::Up);
+            let read_back = read(component::ATTRIBUTE_MODIFIERS, &mut Reader::new(&old)).unwrap();
+            assert_eq!(read_back, Some(pinned.clone()));
+        }
+        {
+            let _down = ids::renumbering(ServerVersion::V26_2.ids().unwrap(), Way::Down);
+            assert_eq!(write(component::ATTRIBUTE_MODIFIERS, &pinned), None);
+        }
+    }
+
+    /// An attribute the older client lacks (pinned 0, `air_drag_modifier`, is in no release before 26.2) is left out
+    /// of the list, and the modifiers around it keep their renumbered ids; the count shrinks with it.
+    #[test]
+    fn modifiers_of_attributes_the_client_lacks_are_left_out_from_1_21_6() {
+        let entry = |attribute: &str| {
+            format!("{attribute}0e6d696e6563726166743a746573744004000000000000000000")
+        };
+        let pinned = bytes(&format!("02{}{}", entry("00"), entry("03")));
+        let old = bytes(&format!("01{}", entry("02")));
+        for version in [ServerVersion::V1_21_11, ServerVersion::V26_1] {
+            let _down = ids::renumbering(version.ids().unwrap(), Way::Down);
+            assert_eq!(
+                write(component::ATTRIBUTE_MODIFIERS, &pinned),
+                Some(old.clone())
+            );
+        }
     }
 
     fn styled_click() -> Tag {
@@ -1055,5 +1211,19 @@ mod tests {
             let read_back = DelimitedSlot::read(&mut Reader::new(&w.data)).unwrap();
             assert_eq!(read_back, stack, "{label}");
         }
+    }
+
+    /// A modifier naming an attribute the older client lacks is left out (1.21.4 has no air_drag_modifier, pinned 0);
+    /// the others are renumbered (attack damage: pinned 3, 2 there) and lose the display VarInt 1.21.6 added.
+    #[test]
+    fn modifiers_of_attributes_the_client_lacks_are_left_out_before_1_21_6() {
+        let entry = "0e6d696e6563726166743a746573744004000000000000";
+        let pinned = bytes(&format!("0200{entry}00000003{entry}000000"));
+        let expected = bytes(&format!("0102{entry}0000"));
+        let _down = ids::renumbering(ServerVersion::V1_21_4.ids().unwrap(), Way::Down);
+        assert_eq!(
+            write(component::ATTRIBUTE_MODIFIERS, &pinned),
+            Some(expected)
+        );
     }
 }
