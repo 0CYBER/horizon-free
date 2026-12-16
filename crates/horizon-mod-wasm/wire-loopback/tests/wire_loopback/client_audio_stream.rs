@@ -1,8 +1,9 @@
 use super::*;
 use mod_api::prelude::*;
 use mod_api::{
-    AudioRefusal, AudioStreamRef, AudioStreamSource, AudioStreamState, SoundSource,
-    StreamPlacement, StreamSpec,
+    AudioRefusal, AudioStreamRef, AudioStreamSource, AudioStreamState, CaptureRefusal, CaptureSpec,
+    MicrophonePermission, MicrophoneRef, SoundSource, StreamPlacement, StreamSpec,
+    SyntheticMicrophone,
 };
 use std::sync::Mutex;
 
@@ -81,6 +82,16 @@ impl AudioClientHost for Client {
             channels: spec.channels,
         }))
     }
+    fn microphone_permission(&self) -> MicrophonePermission {
+        MicrophonePermission::Granted
+    }
+    fn request_microphone_permission(&self) -> MicrophonePermission {
+        MicrophonePermission::Granted
+    }
+    fn open_microphone_capture(&self, spec: &CaptureSpec) -> Result<MicrophoneRef, CaptureRefusal> {
+        spec.validate().map_err(CaptureRefusal::InvalidSpec)?;
+        Ok(Arc::new(SyntheticMicrophone::new(vec![7, 8, 9])))
+    }
 }
 
 #[test]
@@ -126,6 +137,24 @@ fn audio_stream_round_trips_and_refuses_wrong_phase_by_name() {
             range: 24.0,
         }));
         drop(handle);
+    }
+
+    // The microphone handle crosses the same boundary: open returns a held
+    // source whose poll returns the synthetic samples by value.
+    {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        assert_eq!(
+            guest::Guest.microphone_permission(),
+            MicrophonePermission::Granted
+        );
+        let mic = guest::Guest
+            .open_microphone_capture(&CaptureSpec::new(48_000))
+            .unwrap();
+        assert!(mic.running());
+        assert_eq!(mic.poll(3), [7, 8, 9]);
+        mic.stop();
+        assert!(!mic.running());
+        assert_eq!(mic.poll(3), Vec::<i16>::new());
     }
 
     let calls = calls.lock().unwrap().clone();

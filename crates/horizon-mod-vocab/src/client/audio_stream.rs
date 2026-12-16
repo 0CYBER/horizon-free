@@ -258,3 +258,165 @@ const _: () = {
     fn assert_send<T: Send>() {}
     let _ = assert_send::<AudioStreamRef>;
 };
+
+/// Microphone permission state for client mods (`ClientHost::microphone_permission`).
+/// A mod declares `[native] microphone = true` in its manifest before requesting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum MicrophonePermission {
+    /// The player has not been asked yet.
+    #[default]
+    NotAsked,
+    /// The player granted microphone access.
+    Granted,
+    /// The player denied microphone access, or it was revoked.
+    Denied,
+}
+
+/// Configuration for opening a microphone capture stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub struct CaptureSpec {
+    /// Sample rate in Hz (`8_000` to `192_000`); capture is always mono.
+    pub rate: u32,
+}
+
+impl CaptureSpec {
+    /// Construct a capture spec at `rate` Hz.
+    pub fn new(rate: u32) -> Self {
+        Self { rate }
+    }
+    /// Validate the sample rate.
+    pub fn validate(&self) -> Result<(), SpecFault> {
+        if (StreamSpec::MIN_RATE..=StreamSpec::MAX_RATE).contains(&self.rate) {
+            Ok(())
+        } else {
+            Err(SpecFault::BadRate)
+        }
+    }
+}
+
+/// Why `ClientHost::open_microphone_capture` refused to open a stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
+#[non_exhaustive]
+pub enum CaptureRefusal {
+    /// The supplied [`CaptureSpec`] failed validation.
+    InvalidSpec(SpecFault),
+    /// Microphone permission is not granted; read the state and request first.
+    PermissionDenied(MicrophonePermission),
+    /// No capture device is available.
+    NoInput,
+    /// Capture is unavailable on this side, phase, host, or without a calling mod
+    /// that declared `[native] microphone = true`.
+    Unavailable,
+}
+
+impl std::fmt::Display for CaptureRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::InvalidSpec(fault) => write!(f, "invalid capture spec: {fault}"),
+            Self::PermissionDenied(_) => f.write_str("microphone permission is not granted"),
+            Self::NoInput => f.write_str("no microphone input is available"),
+            Self::Unavailable => f.write_str("microphone capture is unavailable in this context"),
+        }
+    }
+}
+impl std::error::Error for CaptureRefusal {}
+impl NoBackend for CaptureRefusal {
+    fn no_backend() -> Self {
+        Self::Unavailable
+    }
+}
+impl AccessRefusal for CaptureRefusal {
+    fn access_refused() -> Self {
+        Self::Unavailable
+    }
+}
+
+/// The game's side of an open microphone capture stream. Frames arrive only
+/// while the stream is open and permission stays granted; revocation closes it.
+pub trait MicrophoneSource: Send + Sync + 'static {
+    /// Poll up to `max` mono signed 16-bit PCM samples at the spec rate.
+    /// Empty when none are ready or the stream closed. The samples return by
+    /// value so the same call crosses the wire boundary for wasm mods.
+    fn poll(&self, max: u32) -> Vec<i16>;
+    /// Whether capture is still running.
+    fn running(&self) -> bool;
+    /// Permanently stop capture and release the device.
+    fn stop(&self);
+}
+crate::wire::wire_handlers::handler!(dyn MicrophoneSource, "MicrophoneSource");
+
+/// A held handle to an open microphone capture stream.
+// no wire: the alias uses the handler's held Arc slot, not a separate value codec.
+pub type MicrophoneRef = Arc<dyn MicrophoneSource>;
+
+impl std::fmt::Debug for dyn MicrophoneSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MicrophoneRef")
+            .field("running", &self.running())
+            .finish()
+    }
+}
+
+/// Synthetic capture source: deterministic samples for tests and host bring-up,
+/// standing in for a device until the platform capture backend lands.
+// no wire: a host-side source behind MicrophoneRef, never a value on the wire.
+#[non_exhaustive]
+pub struct SyntheticMicrophone {
+    samples: std::sync::Mutex<std::collections::VecDeque<i16>>,
+    running: std::sync::atomic::AtomicBool,
+}
+
+impl SyntheticMicrophone {
+    /// A synthetic source preloaded with `samples`, running until drained or stopped.
+    pub fn new(samples: Vec<i16>) -> Self {
+        Self {
+            samples: std::sync::Mutex::new(samples.into()),
+            running: std::sync::atomic::AtomicBool::new(true),
+        }
+    }
+}
+
+impl MicrophoneSource for SyntheticMicrophone {
+    fn poll(&self, max: u32) -> Vec<i16> {
+        if !self.running() {
+            return Vec::new();
+        }
+        let mut queue = self.samples.lock().unwrap();
+        let n = (max as usize).min(queue.len());
+        let samples: Vec<i16> = queue.drain(..n).collect();
+        if queue.is_empty() {
+            self.stop();
+        }
+        samples
+    }
+    fn running(&self) -> bool {
+        self.running.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    fn stop(&self) {
+        self.running
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    #[test]
+    fn synthetic_frames_flow_then_stop_on_close() {
+        let mic = SyntheticMicrophone::new(vec![1, 2, 3, 4]);
+        assert_eq!(mic.poll(3), [1, 2, 3]);
+        assert!(mic.running());
+        mic.stop();
+        assert_eq!(mic.poll(3), Vec::<i16>::new());
+        assert!(!mic.running());
+    }
+
+    #[test]
+    fn capture_spec_validates_rate() {
+        assert!(CaptureSpec::new(48_000).validate().is_ok());
+        assert_eq!(CaptureSpec::new(100).validate(), Err(SpecFault::BadRate));
+    }
+}

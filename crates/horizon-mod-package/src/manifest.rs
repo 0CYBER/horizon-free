@@ -288,6 +288,11 @@ pub struct Native {
     /// server admin's `[mod_http.<mod id>] hosts` in `server.toml` must also name each host, and by default none does.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub http: bool,
+    /// Lets the mod use microphone capture (`microphone_permission`, `open_microphone_capture`);
+    /// default off. Declaring it grants nothing by itself: the runtime permission state still
+    /// decides, and capture refuses until a platform backend lands.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub microphone: bool,
 }
 
 /// One declared game internal, as listed in the pinned game's `internals.json`.

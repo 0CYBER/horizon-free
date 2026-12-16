@@ -18,4 +18,25 @@ pub trait AudioClientHost {
         &self,
         _spec: &StreamSpec,
     ) -> Result<std::sync::Arc<dyn AudioStreamSource>, AudioRefusal>;
+
+    /// Side: client.
+    /// Current microphone permission state for the calling mod. The mod declares
+    /// `[native] microphone = true` in its manifest; without that declaration this
+    /// reads [`MicrophonePermission::Denied`].
+    #[access(ClientSetup)]
+    fn microphone_permission(&self) -> MicrophonePermission;
+    /// Side: client.
+    /// Ask the player for microphone access and return the resulting state.
+    /// Mod-triggered: call from a settings or voice screen, not every frame.
+    #[access(ClientSetup)]
+    fn request_microphone_permission(&self) -> MicrophonePermission;
+    /// Side: client.
+    /// Opens a mono PCM microphone capture stream at `spec.rate`. Frames are polled
+    /// from the returned [`MicrophoneRef`]; capture runs only while the stream is
+    /// open and permission stays granted, and revocation closes it.
+    #[access(ClientSetup)]
+    fn open_microphone_capture(
+        &self,
+        _spec: &CaptureSpec,
+    ) -> Result<std::sync::Arc<dyn MicrophoneSource>, CaptureRefusal>;
 }
