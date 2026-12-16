@@ -2,6 +2,7 @@
 template, name only things the server has: its HORIZON_* variables, its start script, its ready line and the `port`
 key of server.toml."""
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -14,13 +15,13 @@ SERVER = ROOT / "packaging/server"
 EGG = SERVER / "pterodactyl-egg.json"
 START = SERVER / "panel-start.sh"
 AMP = SERVER / "amp"
-INIT_RS = (ROOT / "crates/horizon-server/src/init.rs").read_text()
-CONFIG_RS = (ROOT / "crates/horizon-server-launch/src/config.rs").read_text()
-DEDICATED_RS = (next(ROOT.glob('crates/horizon-client/src/game/*/dedicated/mod.rs'))).read_text()
+INIT_RS = (ROOT / "crates/horizon-server/src/init.rs").read_text(encoding="utf-8")
+CONFIG_RS = (ROOT / "crates/horizon-server-launch/src/config.rs").read_text(encoding="utf-8")
+DEDICATED_RS = (next(ROOT.glob('crates/horizon-client/src/game/*/dedicated/mod.rs'))).read_text(encoding="utf-8")
 # The leave lines are logged by the shared leave path (native_hooks/player_leave.rs).
-LAN_RS = (ROOT / "crates/horizon-client/src/game/network/lan/mod.rs").read_text() + (
+LAN_RS = (ROOT / "crates/horizon-client/src/game/network/lan/mod.rs").read_text(encoding="utf-8") + (
     ROOT / "crates/horizon-client/src/game/native_hooks/player_leave.rs"
-).read_text()
+).read_text(encoding="utf-8")
 
 # Read at install only, so init.rs does not know them.
 INSTALL_ONLY = {"HORIZON_VERSION"}
@@ -38,7 +39,7 @@ def init_variables():
 class EggTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.egg = json.loads(EGG.read_text())
+        cls.egg = json.loads(EGG.read_text(encoding="utf-8"))
 
     def test_fields_pterodactyl_requires_for_a_PTDL_v2_import(self):
         # EggParserService accepts meta.version PTDL_v1 or PTDL_v2; the Egg model requires these.
@@ -84,7 +85,7 @@ class EggTests(unittest.TestCase):
     def test_the_start_script_is_the_one_in_the_repository(self):
         script = self.egg["scripts"]["installation"]["script"]
         embedded = script.split("<<'START'\n", 1)[1].split("\nSTART\n", 1)[0] + "\n"
-        self.assertEqual(embedded, START.read_text())
+        self.assertEqual(embedded, START.read_text(encoding="utf-8"))
         self.assertIn("horizon-start.sh", self.egg["startup"])
 
     def test_the_ready_line_is_the_one_the_game_logs(self):
@@ -92,7 +93,7 @@ class EggTests(unittest.TestCase):
         self.assertIn(done, DEDICATED_RS)
 
     def test_the_script_rewrites_a_key_server_toml_has(self):
-        self.assertIn('^port = ', START.read_text())
+        self.assertIn('^port = ', START.read_text(encoding="utf-8"))
         self.assertRegex(CONFIG_RS + INIT_RS, r"\bport\b")
 
     def test_scripts_parse(self):
@@ -101,7 +102,7 @@ class EggTests(unittest.TestCase):
             self.skipTest("no sh")
         install = self.egg["scripts"]["installation"]["script"]
         with tempfile.TemporaryDirectory() as tmp:
-            for name, text in (("install.sh", install), ("start.sh", START.read_text())):
+            for name, text in (("install.sh", install), ("start.sh", START.read_text(encoding="utf-8"))):
                 path = Path(tmp) / name
                 path.write_text(text)
                 interpreter = shutil.which("bash") if name == "install.sh" else shell
@@ -171,7 +172,11 @@ class EggTests(unittest.TestCase):
                    "HORIZON_VERSION": "nightly-2026-12-06-89abcde"}
             done = subprocess.run([bash, str(tmp / "install.sh")], capture_output=True, text=True, env=env)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            program = subprocess.run([str(server / "horizon" / "horizon-server")], capture_output=True, text=True)
+            command = [str(server / "horizon" / "horizon-server")]
+            if os.name == "nt":
+                # Windows cannot launch the installed #!/bin/sh fixture directly.
+                command.insert(0, bash)
+            program = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(program.stdout.strip(), "nightly-2026-12-06-89abcde")
             self.assertFalse((server / "horizon" / ".local").exists())
             self.assertFalse((server / "horizon" / "stale").exists())
@@ -217,7 +222,7 @@ class EggTests(unittest.TestCase):
 def read_kvp(path):
     """AMP's `Key=Value` lines (the value may itself hold `=`)."""
     pairs = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
             key, value = line.split("=", 1)
             pairs[key] = value
@@ -228,10 +233,10 @@ class AmpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.kvp = read_kvp(AMP / "horizon.kvp")
-        cls.config = json.loads((AMP / "horizonconfig.json").read_text())
-        cls.updates = json.loads((AMP / "horizonupdates.json").read_text())
-        cls.ports = json.loads((AMP / "horizonports.json").read_text())
-        cls.egg = json.loads(EGG.read_text())
+        cls.config = json.loads((AMP / "horizonconfig.json").read_text(encoding="utf-8"))
+        cls.updates = json.loads((AMP / "horizonupdates.json").read_text(encoding="utf-8"))
+        cls.ports = json.loads((AMP / "horizonports.json").read_text(encoding="utf-8"))
+        cls.egg = json.loads(EGG.read_text(encoding="utf-8"))
 
     def test_every_file_the_template_names_is_there(self):
         kvp = self.kvp
@@ -242,7 +247,7 @@ class AmpTests(unittest.TestCase):
             name = re.fullmatch(r"@IncludeJson\[(.+)\]", kvp[key]).group(1)
             self.assertTrue((AMP / name).is_file(), name)
         for path in AMP.glob("*.json"):
-            json.loads(path.read_text())
+            json.loads(path.read_text(encoding="utf-8"))
 
     def test_settings_are_the_eggs_variables(self):
         # Same names, defaults and kinds, so both panels set a server up the same way.
