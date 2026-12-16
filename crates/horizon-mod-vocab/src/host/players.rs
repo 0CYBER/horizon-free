@@ -703,6 +703,19 @@ pub trait PlayersBackend {
     /// experience orb.
     #[access(WorldOnly)]
     fn player_exp_cooldown(&self, player: PlayerRef) -> Option<u32>;
+    /// Side: server.
+    /// The player's `WardenSpawnTracker.cooldownTicks`: the ticks left
+    /// during which sculk shriekers they set off, or set off near them,
+    /// don't warn. `Some(0)` when no cooldown is running. None for a
+    /// stale, offline, or displaced player.
+    #[access(WorldOnly)]
+    fn player_warden_warning_cooldown(&self, player: PlayerRef) -> Option<u32>;
+    /// Side: server.
+    /// The player's `WardenSpawnTracker.warningLevel`: how close they are
+    /// to a warden spawn, as stored. None for a stale, offline, or
+    /// displaced player.
+    #[access(WorldOnly)]
+    fn player_warden_warning_level(&self, player: PlayerRef) -> Option<i32>;
     /// Side: both.
     /// The dimension and block of the player's last death
     /// (`Player.getLastDeathLocation`).

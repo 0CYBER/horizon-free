@@ -1,0 +1,6 @@
+ids = [
+    "handle:PlayerRef::warden_warning_cooldown",
+    "handle:PlayerRef::warden_warning_level",
+]
+why = "Server mods can read a player's warden warning cooldown and warning level (WardenSpawnTracker.cooldownTicks and warningLevel) beside the existing player_set_warden_warning_cooldown write, instead of shadow-tracking state the game owns."
+migrate = "Additive. Both reads return None for a stale, offline, or displaced player, matching player_exp_cooldown."

@@ -1,7 +1,7 @@
 //! A player's cooldowns for native server mods, through a `PlayerRef`: item
 //! cooldowns (`Player.getCooldowns()`, vanilla's `ItemCooldowns`), the
 //! experience orb pickup delay (`Player.takeXpDelay`) and the warden warning
-//! cooldown (`WardenSpawnTracker.cooldownTicks`). A cooldown group
+//! tracker (`WardenSpawnTracker.cooldownTicks` and `warningLevel`). A cooldown group
 //! is an item id unless the item's `use_cooldown` component names another
 //! (`minecraft:ender_pearl`, a mod's `mymod:wands`...);
 //! `item_cooldown_group` gives a stack's. Reads return None for a stale
@@ -12,6 +12,7 @@
 use super::Game;
 use horizon_client::cooldowns::Cooldowns;
 use horizon_client::items::ItemStack;
+use horizon_client::sculk::WardenSpawnTracker;
 use mod_api::{ItemCooldown, PlayerRef};
 use std::sync::Arc;
 
@@ -126,6 +127,42 @@ impl Game<'_> {
             game.sculk.tracker.cooldown_ticks = i32::try_from(ticks).unwrap_or(i32::MAX);
         })
     }
+    /// The player's own `WardenSpawnTracker`, where it is kept now: swapped
+    /// into the game for the acting player's turn, on the guest record
+    /// while they rest. An acting player whose tracker has not loaded yet
+    /// answers from their saved player data, as `load_warden_tracker`
+    /// would read it, without loading it.
+    fn player_warden_tracker(&self, player: PlayerRef) -> Option<WardenSpawnTracker> {
+        match self.player_handle_read(player)? {
+            super::native_server::PlayerRead::Acting { .. } => {
+                if self.sculk.tracker_loaded {
+                    Some(self.sculk.tracker)
+                } else {
+                    Some(
+                        self.level
+                            .player_extra
+                            .as_ref()
+                            .and_then(|p| p.get("warden_spawn_tracker"))
+                            .map_or_else(WardenSpawnTracker::default, WardenSpawnTracker::from_nbt),
+                    )
+                }
+            }
+            super::native_server::PlayerRead::Guest(g) => Some(g.warden),
+        }
+    }
+    /// The player's `WardenSpawnTracker.cooldownTicks`: the ticks left
+    /// during which sculk shriekers they set off, or set off near them,
+    /// don't warn. `Some(0)` when no cooldown is running.
+    pub(super) fn player_warden_warning_cooldown(&self, player: PlayerRef) -> Option<u32> {
+        self.player_warden_tracker(player)
+            .map(|tracker| u32::try_from(tracker.cooldown_ticks).unwrap_or(0))
+    }
+    /// The player's `WardenSpawnTracker.warningLevel`: how close they are
+    /// to a warden spawn, as stored.
+    pub(super) fn player_warden_warning_level(&self, player: PlayerRef) -> Option<i32> {
+        self.player_warden_tracker(player)
+            .map(|tracker| tracker.warning_level)
+    }
 }
 
 /// What a guest with no play state yet waits on: nothing.
@@ -219,30 +256,71 @@ mod tests {
             });
             let (a, b) = (game.player(12).unwrap(), game.player(13).unwrap());
 
+            // Each player's saved warning level reads back as their own,
+            // with no cooldown running yet.
+            assert_eq!(game.player_warden_warning_level(a), Some(2));
+            assert_eq!(game.player_warden_warning_level(b), Some(4));
+            assert_eq!(game.player_warden_warning_cooldown(a), Some(0));
+            assert_eq!(game.player_warden_warning_cooldown(b), Some(0));
+
             // A write reaches that player's tracker alone, out of their turn
-            // or inside another player's.
+            // or inside another player's, and reads back from it alone.
             assert!(game.player_set_warden_warning_cooldown(b, 40));
             assert_eq!(tracker(game, 13).cooldown_ticks, 40);
             assert_eq!(tracker(game, 12), level(2));
+            assert_eq!(game.player_warden_warning_cooldown(b), Some(40));
+            assert_eq!(game.player_warden_warning_cooldown(a), Some(0));
             game.as_guest(12, |game| {
                 assert!(game.player_set_warden_warning_cooldown(a, 5));
                 assert_eq!(game.sculk.tracker.cooldown_ticks, 5);
+                assert_eq!(game.player_warden_warning_cooldown(a), Some(5));
+                assert_eq!(game.player_warden_warning_level(a), Some(2));
                 assert!(game.player_set_warden_warning_cooldown(b, 30));
                 assert_eq!(game.sculk.tracker.cooldown_ticks, 5);
+                assert_eq!(game.player_warden_warning_cooldown(b), Some(30));
+                assert_eq!(game.player_warden_warning_level(b), Some(4));
                 // A's state is displaced while B's turn runs inside A's.
                 game.as_guest(13, |game| {
                     assert!(!game.player_set_warden_warning_cooldown(a, 1));
+                    assert_eq!(game.player_warden_warning_cooldown(a), None);
+                    assert_eq!(game.player_warden_warning_level(a), None);
                 })
                 .unwrap();
             })
             .unwrap();
             assert!(!game.player_set_warden_warning_cooldown(stale(a), 40));
+            assert_eq!(game.player_warden_warning_cooldown(stale(a)), None);
+            assert_eq!(game.player_warden_warning_level(stale(a)), None);
+            assert_eq!(game.player_warden_warning_cooldown(a), Some(5));
+            assert_eq!(game.player_warden_warning_level(a), Some(2));
             let (a_now, b_now) = (tracker(game, 12), tracker(game, 13));
             assert_eq!((a_now.warning_level, a_now.cooldown_ticks), (2, 5));
             assert_eq!((b_now.warning_level, b_now.cooldown_ticks), (4, 30));
             // The game's own tracker, a server's no one's, is left as it was.
             assert!(!game.sculk.tracker_loaded);
             assert_eq!(game.sculk.tracker, WardenSpawnTracker::default());
+        });
+        // An acting player whose tracker has not loaded yet reads from saved
+        // player data without loading it, and matches once loaded.
+        with_game(|game| {
+            crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
+            let player = game.player(123).unwrap();
+            game.level.player_extra = Some(Tag::compound([(
+                "warden_spawn_tracker",
+                Tag::compound([
+                    ("ticks_since_last_warning", Tag::Int(0)),
+                    ("warning_level", Tag::Int(3)),
+                    ("cooldown_ticks", Tag::Int(37)),
+                ]),
+            )]));
+            assert!(!game.sculk.tracker_loaded);
+            assert_eq!(game.player_warden_warning_cooldown(player), Some(37));
+            assert_eq!(game.player_warden_warning_level(player), Some(3));
+            assert!(!game.sculk.tracker_loaded);
+            game.load_warden_tracker();
+            assert!(game.sculk.tracker_loaded);
+            assert_eq!(game.player_warden_warning_cooldown(player), Some(37));
+            assert_eq!(game.player_warden_warning_level(player), Some(3));
         });
     }
 }
