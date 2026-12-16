@@ -381,21 +381,6 @@ pub const fn opaque(rgb: u32) -> u32 {
     0xFF00_0000 | (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF)
 }
 
-/// `LoadingOverlay.LOGO_BACKGROUND_COLOR` (RGB: 239, 50, 61).
-pub const LOGO_BACKGROUND_COLOR: u32 = opaque(0xEF323D);
-/// `LoadingOverlay.LOGO_BACKGROUND_COLOR_DARK` (black).
-pub const LOGO_BACKGROUND_COLOR_DARK: u32 = opaque(0x000000);
-
-/// `LoadingOverlay.BRAND_BACKGROUND`: black when `darkMojangStudiosBackground` is set,
-/// Mojang red otherwise.
-pub fn brand_background(dark: bool) -> u32 {
-    if dark {
-        LOGO_BACKGROUND_COLOR_DARK
-    } else {
-        LOGO_BACKGROUND_COLOR
-    }
-}
-
 /// `LevelLoadingScreen.extractRenderState` over its background: the text,
 /// the progress bar and the chunk map, `status(x, z)` for x and z in
 /// `0..=2 * STATUS_RADIUS` from the map's north-west corner.
@@ -441,8 +426,17 @@ pub fn draw(
     }
 }
 
-/// `LoadingOverlay.MOJANG_STUDIOS_LOGO_LOCATION`, from the player's own resources.
-pub const MOJANG_STUDIOS_LOGO: &str = "gui/title/mojangstudios";
+/// One solid piece of the overlay's logo: `[x, y, width, height]` on the GUI and its
+/// ARGB color. The engine draws no logo of its own; the game supplies one.
+pub type LogoFill = ([i32; 4], u32);
+
+/// Multiply two ARGB colors channel by channel.
+fn modulate(a: u32, b: u32) -> u32 {
+    (0..4).fold(0, |out, i| {
+        let (x, y) = ((a >> (i * 8)) & 0xFF, (b >> (i * 8)) & 0xFF);
+        out | ((x * y + 127) / 255) << (i * 8)
+    })
+}
 
 /// `LoadingOverlay.extractRenderState`'s logo on a GUI `w` x `h`: the left
 /// half's corner, then each half's width and height.
@@ -468,20 +462,10 @@ fn fill_corners(batch: &mut HudBatch, atlas: &HudAtlas, [x0, y0, x1, y1]: [i32; 
     batch.fill(atlas, left as f32, top as f32, w, h, color);
 }
 
-/// Draw the branded loading overlay with its stock colors and logo.
-pub fn draw_loading_overlay(
-    batch: &mut HudBatch,
-    atlas: &HudAtlas,
-    line: &str,
-    progress: f32,
-    dark: bool,
-) {
-    draw_loading_overlay_with_style(batch, atlas, line, progress, &stock_style(dark));
-}
-
-/// The stock overlay's style, its colors in public ARGB.
-pub fn stock_style(dark: bool) -> LoadingOverlayStyle {
-    LoadingOverlayStyle::new(swap_red_blue(brand_background(dark)))
+/// The overlay's plain style: black, with no logo, in place of `LoadingOverlay`'s
+/// Mojang logo on red. Colors are public ARGB.
+pub fn stock_style() -> LoadingOverlayStyle {
+    LoadingOverlayStyle::new(0xFF00_0000)
 }
 
 /// Convert between public ARGB and the HUD vertex's little-endian RGBA.
@@ -489,7 +473,7 @@ const fn swap_red_blue(color: u32) -> u32 {
     (color & 0xFF00_FF00) | (color & 0xFF) << 16 | (color >> 16 & 0xFF)
 }
 
-/// `LoadingOverlay.extractRenderState`: background, two logo halves, the
+/// `LoadingOverlay.extractRenderState`: background, the `logo` fills, the
 /// progress bar at 83.25% of the height, then the stage text above it.
 pub fn draw_loading_overlay_with_style(
     batch: &mut HudBatch,
@@ -497,57 +481,29 @@ pub fn draw_loading_overlay_with_style(
     line: &str,
     progress: f32,
     style: &LoadingOverlayStyle,
+    logo: &[LogoFill],
 ) {
     let (w, h) = (batch.width, batch.height);
     batch.fill(atlas, 0.0, 0.0, w, h, swap_red_blue(style.background));
-    let (x, y, half_width, logo_height) = logo_layout(w, h);
-    if !matches!(&style.logo, LoadingOverlayLogo::Hidden)
-        && let Some(r) = atlas.sprites.get(MOJANG_STUDIOS_LOGO).copied()
-    {
-        // blit(.., u, v, width, height, 120, 60, 120, 120): the left half
-        // samples the texture's top half from u = -0.0625, the right half its
-        // bottom half from u = 0.0625 (clamped, as the logo's sampler is).
-        let at = |u: f32, v: f32| {
-            let (u, v) = ((u / 120.0).clamp(0.0, 1.0), v / 120.0);
-            (r.u0 + (r.u1 - r.u0) * u, r.v0 + (r.v1 - r.v0) * v)
-        };
-        let halves = [(-0.0625, 0.0), (0.0625, 60.0)].map(|(u, v)| {
-            let (u0, v0) = at(u, v);
-            let (u1, v1) = at(u + 120.0, v + 60.0);
-            crate::hud::Rect {
-                u0,
-                v0,
-                u1,
-                v1,
-                ..r
+    let (_, _, half_width, _) = logo_layout(w, h);
+    // Native fills record one run under `blend`; a pack's `core/gui` would add a second.
+    let mut draw_logo = |tint: u32, blend| {
+        for &([x, y, rw, rh], color) in logo {
+            let color = swap_red_blue(modulate(color, tint));
+            let rect = [x as f32, y as f32, rw as f32, rh as f32];
+            batch.fill_native(atlas, rect, color, blend);
+        }
+    };
+    match &style.logo {
+        LoadingOverlayLogo::Original => draw_logo(u32::MAX, Blend::Alpha),
+        LoadingOverlayLogo::Hidden => {}
+        LoadingOverlayLogo::Tint(color) => draw_logo(*color, Blend::Alpha),
+        LoadingOverlayLogo::ChannelDeltas { darken, lighten } => {
+            if darken >> 24 != 0 {
+                draw_logo(*darken, Blend::AlphaSubtract);
             }
-        });
-        let mut draw_logo = |color, blend| {
-            let start = batch.vertices.len();
-            for (i, half) in halves.into_iter().enumerate() {
-                let left = x + i as i32 * half_width;
-                batch.rect_uv(
-                    left as f32,
-                    y as f32,
-                    half_width as f32,
-                    logo_height as f32,
-                    half,
-                    swap_red_blue(color),
-                );
-            }
-            batch.blend_since(start, blend);
-        };
-        match &style.logo {
-            LoadingOverlayLogo::Original => draw_logo(u32::MAX, Blend::Alpha),
-            LoadingOverlayLogo::Hidden => {}
-            LoadingOverlayLogo::Tint(color) => draw_logo(*color, Blend::Alpha),
-            LoadingOverlayLogo::ChannelDeltas { darken, lighten } => {
-                if darken >> 24 != 0 {
-                    draw_logo(*darken, Blend::AlphaSubtract);
-                }
-                if lighten >> 24 != 0 {
-                    draw_logo(*lighten, Blend::AlphaAdd);
-                }
+            if lighten >> 24 != 0 {
+                draw_logo(*lighten, Blend::AlphaAdd);
             }
         }
     }
@@ -597,10 +553,11 @@ pub fn draw_loading_overlay_with_style(
 #[cfg(test)]
 #[test]
 #[ignore = "requires a software Vulkan adapter"]
-fn styled_loading_overlay_blends_both_logo_halves_on_gpu() {
+fn styled_loading_overlay_blends_the_logo_fills_on_gpu() {
     use crate::{gfx::entity_pixel_test::render_hud, resource_source::ResourceSource};
     use std::fs;
 
+    // A pack that still ships Mojang's logo: the overlay must not draw it.
     let dir = tempfile::tempdir().unwrap();
     let title = dir.path().join("assets/minecraft/textures/gui/title");
     fs::create_dir_all(&title).unwrap();
@@ -614,7 +571,7 @@ fn styled_loading_overlay_blends_both_logo_halves_on_gpu() {
     writer.write_image_data(&texels).unwrap();
     writer.finish().unwrap();
     let atlas = HudAtlas::build(&ResourceSource::directory(dir.path().to_owned())).unwrap();
-    assert!(atlas.sprites.contains_key(MOJANG_STUDIOS_LOGO));
+    assert!(atlas.sprites.contains_key("gui/title/mojangstudios"));
 
     let size = [320, 240];
     let assert_pixel = |pixels: &[u8], x: usize, y: usize, expected: [u8; 4]| {
@@ -634,24 +591,31 @@ fn styled_loading_overlay_blends_both_logo_halves_on_gpu() {
         darken: 0xC0FF_80C8,
         lighten: 0x80A0_C85A,
     };
-    draw_loading_overlay_with_style(&mut styled, &atlas, "", 0.5, &style);
+    // A stem-like fill and a translucent one, in the mark's colors.
+    let logo = [
+        ([120, 75, 20, 40], 0xFFEC_EDF3),
+        ([120, 125, 20, 40], 0x5CEC_EDF3),
+    ];
+    draw_loading_overlay_with_style(&mut styled, &atlas, "", 0.5, &style, &logo);
     let pixels = render_hud(&styled, &atlas, size).expect("styled overlay software Vulkan draw");
-    // Each pass scales the color delta by texel RGB, texel alpha, and delta alpha.
-    // Red darkens to zero on both halves before the lighten pass can add to it.
-    assert_pixel(&pixels, 100, 120, [32, 101, 130, 255]);
-    assert_pixel(&pixels, 220, 120, [32, 103, 44, 255]);
+    // Each pass scales the color delta by the fill's color, its alpha, and delta alpha.
+    // On the opaque fill, red and blue darken to zero before the lighten pass adds to them.
+    assert_pixel(&pixels, 130, 95, [74, 104, 43, 255]);
     assert_pixel(&pixels, 5, 5, [24, 100, 140, 255]);
+    assert_pixel(&pixels, 60, 100, [24, 100, 140, 255]);
     assert_pixel(&pixels, 200, 199, [48, 64, 80, 255]);
     assert_pixel(&pixels, 100, 199, [160, 176, 192, 255]);
     assert_pixel(&pixels, 200, 194, [1, 2, 3, 255]);
 
-    let mut original = HudBatch::scratch(size);
-    draw_loading_overlay(&mut original, &atlas, "", 0.5, false);
-    let pixels = render_hud(&original, &atlas, size).expect("stock overlay software Vulkan draw");
-    assert_pixel(&pixels, 100, 120, [219, 75, 55, 255]);
-    assert_pixel(&pixels, 220, 120, [100, 200, 250, 255]);
-    assert_pixel(&pixels, 5, 5, [239, 50, 61, 255]);
-    assert_pixel(&pixels, 200, 199, [239, 50, 61, 255]);
+    let mut plain = HudBatch::scratch(size);
+    draw_loading_overlay_with_style(&mut plain, &atlas, "", 0.5, &stock_style(), &logo);
+    let pixels = render_hud(&plain, &atlas, size).expect("stock overlay software Vulkan draw");
+    assert_pixel(&pixels, 130, 95, [236, 237, 243, 255]);
+    assert_pixel(&pixels, 130, 145, [85, 86, 88, 255]);
+    // Where Mojang's logo was, only the background shows.
+    assert_pixel(&pixels, 60, 100, [0, 0, 0, 255]);
+    assert_pixel(&pixels, 5, 5, [0, 0, 0, 255]);
+    assert_pixel(&pixels, 200, 199, [0, 0, 0, 255]);
     assert_pixel(&pixels, 100, 199, [255; 4]);
     assert_pixel(&pixels, 200, 194, [255; 4]);
 }
@@ -909,7 +873,7 @@ mod tests {
     }
 
     #[test]
-    fn the_mojang_logo_is_a_quarter_of_the_shorter_side_and_four_times_as_wide() {
+    fn the_logo_area_is_a_quarter_of_the_shorter_side_and_four_times_as_wide() {
         // 320x240: min(240, 240) / 4 = 60 high, two halves of 120.
         assert_eq!(logo_layout(320.0, 240.0), (40, 90, 120, 60));
         // A tall frame sizes the logo by three quarters of its width.
@@ -924,14 +888,6 @@ mod tests {
         let eased = smooth(0.0, 1.0);
         assert_eq!(eased, 0.2);
         assert!((smooth(eased, 1.0) - 0.36).abs() < 1e-6);
-    }
-
-    #[test]
-    fn brand_background_matches_dark_mojang_studios_setting() {
-        assert_eq!(brand_background(true), LOGO_BACKGROUND_COLOR_DARK);
-        assert_eq!(brand_background(false), LOGO_BACKGROUND_COLOR);
-        assert_eq!(LOGO_BACKGROUND_COLOR_DARK, 0xFF00_0000);
-        assert_eq!(LOGO_BACKGROUND_COLOR, crate::hud::rgba(239, 50, 61, 255));
     }
 
     #[test]
@@ -952,12 +908,6 @@ mod tests {
     fn file_fixer_cancel_sits_below_the_centre() {
         assert_eq!(file_fixer_cancel(427.0, 240.0), (113.0, 220.0));
         assert_eq!(file_fixer_cancel(426.0, 241.0), (113.0, 220.0));
-    }
-
-    #[test]
-    fn the_stock_style_hands_mods_mojang_red_as_argb() {
-        assert_eq!(stock_style(false).background, 0xFFEF_323D);
-        assert_eq!(stock_style(true).background, 0xFF00_0000);
     }
 
     #[test]

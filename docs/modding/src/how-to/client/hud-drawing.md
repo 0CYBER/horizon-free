@@ -220,9 +220,11 @@ fn loading_overlay_style(&self, event: &mut LoadingOverlayStyleEvent<'_>) {
 }
 ```
 
-Colors are straight-alpha ARGB. The two logo sprites keep their original
-positions and UVs. `ChannelDeltas` subtracts RGB first, then adds RGB; each pass
-is scaled by the texel and the supplied alpha. `Tint` uses ordinary alpha
+Colors are straight-alpha ARGB. In Horizon builds the logo is Horizon's mark: two
+stems, their reflection, and a line across the screen, drawn as solid fills in
+fixed places. Builds without `horizon-extras` draw no logo on a black background.
+`ChannelDeltas` subtracts RGB first, then adds RGB; each pass is scaled by the
+logo's own color and alpha and by the supplied alpha. `Tint` uses ordinary alpha
 blending, `Hidden` omits the logo, and `Original` leaves it unchanged.
 
 From an in-game settings callback, call `host.preview_loading_overlay(ms)` to

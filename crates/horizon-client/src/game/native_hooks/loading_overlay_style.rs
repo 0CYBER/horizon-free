@@ -21,8 +21,15 @@ impl Game<'_> {
         dark: bool,
         phase: LoadingOverlayPhase,
     ) {
-        let mut style = level_loading::stock_style(dark);
+        let mut style = level_loading::stock_style();
+        #[cfg(feature = "horizon-extras")]
+        let logo = crate::game::loading_mark::brand(&mut style, dark, batch.width, batch.height);
+        #[cfg(not(feature = "horizon-extras"))]
+        let logo: [level_loading::LogoFill; 0] = {
+            let _ = dark;
+            []
+        };
         Self::native_loading_overlay_style(phase, progress, &mut style);
-        level_loading::draw_loading_overlay_with_style(batch, atlas, line, progress, &style);
+        level_loading::draw_loading_overlay_with_style(batch, atlas, line, progress, &style, &logo);
     }
 }
