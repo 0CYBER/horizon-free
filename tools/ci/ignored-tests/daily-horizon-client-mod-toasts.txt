@@ -1,0 +1,3 @@
+# A client mod's own toast (ToastsClientHost::add_toast, #21557): admitted through toast_add on the next frame, refused on a server's thread, dropped with its mod.
+horizon-client game::native_hooks::client_toasts_tests::a_mods_toast_is_admitted_next_frame_and_a_server_has_none lib daily resources
+horizon-client game::native_hooks::client_toasts_tests::a_mod_turned_off_loses_the_toasts_not_on_screen_yet lib daily resources

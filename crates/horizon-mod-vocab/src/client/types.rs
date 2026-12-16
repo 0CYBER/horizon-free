@@ -16,6 +16,8 @@ pub enum ToastKind {
     System,
     /// A toast without one of the above families, including now-playing music.
     Other,
+    /// A toast a mod added with `ToastsClientHost::add_toast`.
+    Mod,
 }
 
 /// What a key did in an `input_key` event (GLFW's `action`: release 0, press 1, repeat 2).

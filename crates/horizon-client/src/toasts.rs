@@ -120,6 +120,20 @@ impl SystemToast {
     pub fn display_time(&self) -> f64 {
         self.display_time
     }
+    /// `addOrUpdate` with a token whose display time is the caller's to change.
+    pub fn set_display_time(&mut self, ms: f64) {
+        self.display_time = ms;
+    }
+    /// `Toast.occupiedSlotCount`: the 32-pixel slots its height covers.
+    pub fn slot_count(&self, atlas: &HudAtlas) -> usize {
+        let rows = |text: &Text| atlas.font.split_formatted(text, Self::MAX_LINE_SIZE).len();
+        let height = Self::height(rows(&self.title), self.message.as_ref().map_or(0, rows));
+        (height / 32.0).ceil().max(1.0) as usize
+    }
+    /// `SystemToast.height` for this many title and message rows.
+    fn height(title: usize, message: usize) -> f32 {
+        2.0 * MARGIN + (title as f32 - 1.0) * LINE_SPACING + message.max(1) as f32 * LINE_SPACING
+    }
     /// `addOrUpdate` on a toast that is still shown: `reset` to `other`'s text.
     pub fn reset_from(&mut self, other: SystemToast) {
         self.title_color = other.title_color;
@@ -159,9 +173,7 @@ impl SystemToast {
             .ceil()
             .max(160.0)
             + 30.0;
-        let height = 2.0 * MARGIN
-            + (title.len() as f32 - 1.0) * LINE_SPACING
-            + message.len().max(1) as f32 * LINE_SPACING;
+        let height = Self::height(title.len(), message.len());
         let x = batch.width - width * self.slide.portion;
         crate::ui::blit_sprite(
             batch,

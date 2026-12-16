@@ -1634,6 +1634,8 @@ struct Game<'a> {
     narrator_toast: Option<horizon_client::toasts::SystemToast>,
     /// Per-mod holds that defer newly queued toasts until the last holder releases.
     toast_holds: native_hooks::ToastHolds,
+    /// The toasts mods added (`ToastsClientHost::add_toast`).
+    mod_toasts: native_hooks::ModToasts,
     /// The open screen's narration (`Screen`'s narration state and timing).
     narration: horizon_client::screen_narrator::ScreenNarrator,
     /// Where the options screen returns: true = title, false = pause menu.
@@ -11582,6 +11584,7 @@ impl<'a> Game<'a> {
             tutorial_toasts: Vec::new(),
             narrator_toast: None,
             toast_holds: Default::default(),
+            mod_toasts: Default::default(),
             narration: Default::default(),
             options_from_title: false,
             dragging: false,

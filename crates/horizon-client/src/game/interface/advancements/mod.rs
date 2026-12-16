@@ -3066,8 +3066,8 @@ impl Game<'_> {
             }
         }
     }
-    /// The slots held by shown advancement, recipe, pack, narrator and insecure-chat toasts,
-    /// as bits. While any enabled mod holds toasts, all slots report occupied so newly
+    /// The slots held by shown advancement, recipe, pack, narrator, insecure-chat and mods'
+    /// toasts, as bits. While any enabled mod holds toasts, all slots report occupied so newly
     /// queued toasts wait until the last holder releases.
     pub(super) fn toast_slots_used(&self) -> u32 {
         let packs = self.server_packs.toast_slots();
@@ -3079,7 +3079,10 @@ impl Game<'_> {
             .chain(packs)
             .chain(self.narrator_toast.as_ref().and_then(|t| t.slot))
             .chain(self.insecure_chat.toast.as_ref().and_then(|t| t.slot))
-            .fold(self.tutorial_toast_slots(), |used, slot| used | 1 << slot);
+            .fold(
+                self.tutorial_toast_slots() | self.mod_toasts.slots(),
+                |used, slot| used | 1 << slot,
+            );
         self.toast_holds.blocked_slots(occupied, Self::TOAST_SLOTS)
     }
     pub(super) fn add_advancement_toast(&mut self, mut toast: Toast) {

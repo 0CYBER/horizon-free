@@ -707,7 +707,7 @@ fn existing_fieldless_enum_layouts_match_baseline() {
     );
     assert_eq!(
         <crate::client::types::ToastKind as Wire>::layout(&mut vec![]),
-        0xb2ef0bed43ad3826,
+        0x62483c89c21c543d,
         "ToastKind"
     );
     assert_eq!(

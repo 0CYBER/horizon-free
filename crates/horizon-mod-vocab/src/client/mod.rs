@@ -81,6 +81,7 @@ pub(crate) mod special_model_renderers;
 pub(crate) mod star_mesh;
 pub(crate) mod terrain_draw;
 pub(crate) mod title_request;
+pub(crate) mod toasts;
 pub(crate) mod types;
 /// Buttons and text fields for mod screens.
 pub mod widgets;

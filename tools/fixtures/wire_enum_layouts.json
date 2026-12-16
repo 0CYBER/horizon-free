@@ -857,7 +857,7 @@
     {
       "name": "ToastKind",
       "path": "crate::client::types::ToastKind",
-      "hash": "b2ef0bed43ad3826",
+      "hash": "62483c89c21c543d",
       "canonical_path": "crate::client::types::ToastKind"
     },
     {

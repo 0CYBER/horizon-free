@@ -56,8 +56,10 @@ impl Game<'_> {
         self.draw_link_prompt(batch);
         self.draw_command_prompt(batch);
         // The ToastManager draws over every screen, the title and the
-        // options included: the narrator's toast follows the player there.
+        // options included: the narrator's and the mods' toasts follow the
+        // player there.
         self.draw_narrator_toast(batch);
+        self.draw_mod_toasts(batch);
         // Gui.extractRenderState: the debug overlay comes after the screen
         // and the toasts, so it is over everything, menus included.
         self.draw_debug_overlay(batch, size);
