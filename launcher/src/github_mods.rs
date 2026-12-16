@@ -107,10 +107,14 @@ pub fn parse(text: &str) -> Result<Link, String> {
                 Target::Tag(tag)
             } else if let Some(r) = value("tree/") {
                 Target::Ref(r)
-            } else if let Some(sha) = value("commit/")
-                .filter(|s| (7..=40).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit()))
-            {
-                Target::Commit(sha.to_ascii_lowercase())
+            } else if let Some(sha) = tail.strip_prefix("commit/").filter(|v| {
+                (7..=40).contains(&v.len()) && v.bytes().all(|b| b.is_ascii_hexdigit()) && ref_ok(v)
+            }) {
+                Target::Commit(if sha.bytes().any(|b| b.is_ascii_uppercase()) {
+                    sha.to_ascii_lowercase()
+                } else {
+                    sha.to_owned()
+                })
             } else if matches!(tail, "releases" | "releases/latest") {
                 Target::Latest
             } else {
@@ -154,7 +158,7 @@ impl Resolved {
 
     /// `owner/repo @ tag` for a release, `owner/repo @ 7-digit sha` for a commit.
     pub fn label(&self) -> String {
-        label(&self.name(), self.tag.as_deref(), &self.commit)
+        label(&self.owner, &self.repo, self.tag.as_deref(), &self.commit)
     }
 
     /// Where to read exactly what would be installed.
@@ -163,10 +167,10 @@ impl Resolved {
     }
 }
 
-fn label(name: &str, tag: Option<&str>, commit: &str) -> String {
+fn label(owner: &str, repo: &str, tag: Option<&str>, commit: &str) -> String {
     match tag {
-        Some(tag) => format!("{name} @ {tag}"),
-        None => format!("{name} @ {}", &commit[..commit.len().min(7)]),
+        Some(tag) => format!("{owner}/{repo} @ {tag}"),
+        None => format!("{owner}/{repo} @ {}", &commit[..commit.len().min(7)]),
     }
 }
 
@@ -193,14 +197,27 @@ const RATE_LIMIT: &str =
 
 /// Percent-encodes a ref for a URL path, keeping its `/`.
 fn encode(r: &str) -> String {
-    r.bytes()
-        .map(|b| match b {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let escapes = r
+        .bytes()
+        .filter(
+            |b| !matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/'),
+        )
+        .count();
+    let mut out = String::with_capacity(r.len() + 2 * escapes);
+    for b in r.bytes() {
+        match b {
             b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'/' => {
-                (b as char).to_string()
+                out.push(b as char)
             }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+            _ => {
+                out.push('%');
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0xf) as usize] as char);
+            }
+        }
+    }
+    out
 }
 
 fn commit_of(api: Api, link: &Link, reference: &str) -> Result<String, String> {
@@ -256,12 +273,12 @@ fn assets(release: &serde_json::Value, link: &Link) -> Option<Asset> {
     list.iter()
         .filter(|a| a["name"].as_str().is_some_and(|n| n.ends_with(".hmod")))
         .find_map(|a| {
-            let url = a["browser_download_url"].as_str()?.to_owned();
-            let name = a["name"].as_str()?.to_owned();
-            // Only this repository's own release files.
-            own_release_file(&url, link).then(|| Asset {
-                name,
-                url,
+            let url = a["browser_download_url"].as_str()?;
+            let name = a["name"].as_str()?;
+            // Only this repository's own release files; check before cloning either string.
+            own_release_file(url, link).then(|| Asset {
+                name: name.to_owned(),
+                url: url.to_owned(),
                 sha256: a["digest"]
                     .as_str()
                     .and_then(|d| d.strip_prefix("sha256:"))
@@ -298,17 +315,28 @@ fn at_commit(commit: String, link: &Link) -> Resolved {
 
 /// Resolves `link` to an exact release asset or commit, through `api`.
 pub fn resolve(link: &Link, api: Api) -> Result<Resolved, String> {
-    let base = format!("repos/{}/{}", link.owner, link.repo);
     match &link.target {
-        Target::Latest => match api(&format!("{base}/releases/latest"))? {
-            Some(release) => from_release(api, link, &release),
-            None => Ok(at_commit(default_head(api, link)?, link)),
-        },
+        Target::Latest => {
+            match api(&format!(
+                "repos/{}/{}/releases/latest",
+                link.owner, link.repo
+            ))? {
+                Some(release) => from_release(api, link, &release),
+                None => Ok(at_commit(default_head(api, link)?, link)),
+            }
+        }
         Target::Head => Ok(at_commit(default_head(api, link)?, link)),
-        Target::Tag(tag) => match api(&format!("{base}/releases/tags/{}", encode(tag)))? {
-            Some(release) => from_release(api, link, &release),
-            None => Ok(at_commit(commit_of(api, link, tag)?, link)),
-        },
+        Target::Tag(tag) => {
+            match api(&format!(
+                "repos/{}/{}/releases/tags/{}",
+                link.owner,
+                link.repo,
+                encode(tag)
+            ))? {
+                Some(release) => from_release(api, link, &release),
+                None => Ok(at_commit(commit_of(api, link, tag)?, link)),
+            }
+        }
         Target::Ref(r) | Target::Commit(r) => Ok(at_commit(commit_of(api, link, r)?, link)),
     }
 }
@@ -334,11 +362,7 @@ pub struct Origin {
 impl Origin {
     /// "from GitHub: owner/repo @ tag" (or the commit's first 7 digits).
     pub fn label(&self) -> String {
-        label(
-            &format!("{}/{}", self.owner, self.repo),
-            self.tag.as_deref(),
-            &self.commit,
-        )
+        label(&self.owner, &self.repo, self.tag.as_deref(), &self.commit)
     }
 
     pub fn source_url(&self) -> String {
@@ -379,10 +403,14 @@ pub struct Packed {
 }
 
 fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(bytes);
+    let mut out = String::with_capacity(64);
+    for &b in digest.iter() {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -530,11 +558,14 @@ pub fn choose<'a>(
 }
 
 fn ids(found: &[Packed]) -> String {
-    found
-        .iter()
-        .map(|p| p.id.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
+    let mut out = String::new();
+    for (i, p) in found.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&p.id);
+    }
+    out
 }
 
 fn origin_path(home: &Path, id: &str) -> PathBuf {
@@ -579,7 +610,7 @@ pub fn install(home: &Path, found: &Resolved, packed: &Packed) -> Result<Origin,
         version: packed.version.clone(),
         owner: found.owner.clone(),
         repo: found.repo.clone(),
-        tag: found.asset.as_ref().and(found.tag.clone()),
+        tag: found.asset.as_ref().and_then(|_| found.tag.clone()),
         commit: found.commit.clone(),
         asset: found.asset.as_ref().map(|a| a.name.clone()),
         sha256: packed.sha256.clone(),
