@@ -15,12 +15,19 @@ use horizon_client::{
 };
 use horizon_core::{
     geometry::Vec3,
+    nbt::Tag,
     random::{LegacyRandom, RandomSource},
 };
 use horizon_world::loot::{LootDamage, LootData, LootEntity, LootStack, PackOverlay};
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::Path, sync::Arc};
 
-/// `id[;enchantment:level...]`.
+/// `id[;enchantment:level...]`, plus the component patches the death-loot
+/// damage roll reads: `+minecraft:max_damage=10`, `+minecraft:damage=0` or
+/// `+minecraft:unbreakable` set that component on the worn stack, and
+/// `-minecraft:damage` (either of the three) removes it. The parsed patches
+/// ride in `components` (a removal as the `!id` entry the game keeps) for
+/// the equipment setup to put on the whole stack; `VanillaEntityDeathLootOracle`
+/// parses the same tokens.
 fn stack(spec: &str) -> LootStack {
     let mut parts = spec.split(';');
     let mut s = LootStack {
@@ -37,6 +44,34 @@ fn stack(spec: &str) -> LootStack {
         components: Vec::new(),
     };
     for e in parts {
+        if let Some(rest) = e.strip_prefix('+') {
+            let (name, int) = match rest.split_once('=') {
+                Some((name, value)) => (name, Some(value.parse().unwrap_or(0))),
+                None => (rest, None),
+            };
+            let name = if name.contains(':') {
+                name.to_owned()
+            } else {
+                format!("minecraft:{name}")
+            };
+            let tag = if name == "minecraft:unbreakable" {
+                Tag::Compound(Default::default())
+            } else {
+                Tag::Int(int.unwrap_or(0))
+            };
+            s.components.push((name, Some(tag)));
+            continue;
+        }
+        if let Some(rest) = e.strip_prefix('-') {
+            let name = if rest.contains(':') {
+                rest.to_owned()
+            } else {
+                format!("minecraft:{rest}")
+            };
+            s.components
+                .push((format!("!{name}"), Some(Tag::Compound(Default::default()))));
+            continue;
+        }
         let (name, level) = e.rsplit_once(':').unwrap_or((e, "1"));
         let name = if name.contains(':') {
             name.to_owned()
@@ -46,6 +81,18 @@ fn stack(spec: &str) -> LootStack {
         s.enchantments.push((name, level.parse().unwrap_or(1)));
     }
     s
+}
+
+/// A kept whole stack's drop line, in the oracle's `stack(...)` shape.
+fn stack_line(s: &horizon_client::items::ItemStack) -> String {
+    let mut out = format!("drop {} {}", s.item, s.count);
+    if s.damage != 0 {
+        let _ = write!(out, " damage={}", s.damage);
+    }
+    for (e, l) in s.enchantments() {
+        let _ = write!(out, " ench={e}:{l}");
+    }
+    out
 }
 
 fn line(s: &LootStack) -> String {
@@ -194,6 +241,37 @@ pub fn main() -> horizon_client::Result<()> {
                         }
                         _ => None,
                     };
+                    // A component patch needs the whole stack kept in the
+                    // slot (the id-only setters above keep a plain one): the
+                    // death roll reads the worn stack's patch, as vanilla's
+                    // `ItemStack.isDamageableItem` reads the worn stack.
+                    if !s.components.is_empty() {
+                        let mut whole = horizon_client::items::ItemStack::new(&s.item, 1);
+                        for (id, value) in &s.components {
+                            whole.data_mut().set_other(id, value.clone());
+                        }
+                        match *slot {
+                            "mainhand" => m.extra.set_main_hand_stack(Some(whole)),
+                            "offhand" => m
+                                .extra
+                                .set_slot_stack(horizon_items::equipment::OFFHAND, Some(whole)),
+                            "head" => m
+                                .extra
+                                .set_slot_stack(horizon_items::equipment::HEAD, Some(whole)),
+                            "body" => m.extra.set_body_stack(Some(whole)),
+                            "saddle" => m.set_saddle(Some(whole)),
+                            "chest" => m
+                                .extra
+                                .set_slot_stack(horizon_items::equipment::CHEST, Some(whole)),
+                            "legs" => m
+                                .extra
+                                .set_slot_stack(horizon_items::equipment::LEGS, Some(whole)),
+                            "feet" => m
+                                .extra
+                                .set_slot_stack(horizon_items::equipment::FEET, Some(whole)),
+                            _ => {}
+                        }
+                    }
                     if let Some(index) = index
                         && !s.enchantments.is_empty()
                     {
@@ -308,8 +386,7 @@ pub fn main() -> horizon_client::Result<()> {
             for d in items {
                 let _ = match d {
                     drops::Drop::Item(s) => writeln!(out, "{}", line(&s)),
-                    // The fixture's mobs keep no whole stacks.
-                    drops::Drop::Stack(s) => writeln!(out, "drop {} {}", s.item, s.count),
+                    drops::Drop::Stack(s) => writeln!(out, "{}", stack_line(&s)),
                     drops::Drop::CarriedBlock(state) => {
                         // The oracle uses NORMAL at day zero with no inhabited time.
                         let tool = enderman::carried_block_tool(

@@ -667,6 +667,8 @@ impl Transport {
                 });
             }
             set_held(m, Some(got));
+            // `pickUpItems`: `body.setGuaranteedDrop(MAINHAND)`.
+            super::finalize::set_drop_chance(m, horizon_items::equipment::MAINHAND, 2.0);
         }
         self.clear_memories(m);
     }

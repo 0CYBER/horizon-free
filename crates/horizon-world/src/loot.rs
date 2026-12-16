@@ -394,6 +394,11 @@ impl LootStack {
 struct ItemFacts {
     max_stack: i32,
     max_damage: i32,
+    /// The item's default components carry `minecraft:max_damage` /
+    /// `minecraft:damage` / `minecraft:unbreakable` (`ItemStack.isDamageableItem`).
+    has_max_damage: bool,
+    has_damage: bool,
+    has_unbreakable: bool,
     enchantable: Option<i32>,
 }
 #[derive(Debug)]
@@ -997,6 +1002,9 @@ impl LootData {
                     ItemFacts {
                         max_stack: c["minecraft:max_stack_size"].as_i64().unwrap_or(64) as i32,
                         max_damage: c["minecraft:max_damage"].as_i64().unwrap_or(0) as i32,
+                        has_max_damage: c.get("minecraft:max_damage").is_some(),
+                        has_damage: c.get("minecraft:damage").is_some(),
+                        has_unbreakable: c.get("minecraft:unbreakable").is_some(),
                         enchantable: c["minecraft:enchantable"]["value"]
                             .as_i64()
                             .map(|v| v as i32),
@@ -1139,6 +1147,18 @@ impl LootData {
     }
     pub fn max_damage(&self, item: &str) -> i32 {
         self.facts(item).max_damage
+    }
+    /// Whether the item carries `minecraft:max_damage` by default.
+    pub fn has_max_damage_component(&self, item: &str) -> bool {
+        self.facts(item).has_max_damage
+    }
+    /// Whether the item carries `minecraft:damage` by default.
+    pub fn has_damage_component(&self, item: &str) -> bool {
+        self.facts(item).has_damage
+    }
+    /// Whether the item carries `minecraft:unbreakable` by default.
+    pub fn has_unbreakable_component(&self, item: &str) -> bool {
+        self.facts(item).has_unbreakable
     }
     /// Whether a registry tag (`entity_type`, `damage_type`, `item`...) holds `id`.
     pub fn in_tag(&self, registry: &str, tag: &str, id: &str) -> bool {

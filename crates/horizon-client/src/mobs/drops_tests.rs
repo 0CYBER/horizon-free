@@ -22,10 +22,15 @@ fn mob(id: &str, species: Species) -> Mob {
 /// Loot data with no tables: only the drops `die` makes itself. `tag` keeps
 /// the tests' folders apart.
 fn empty_loot(tag: &str) -> LootData {
+    loot_with_items(tag, "{}")
+}
+
+/// As `empty_loot`, with the given item defaults (`items.json`).
+fn loot_with_items(tag: &str, items: &str) -> LootData {
     let root =
         std::env::temp_dir().join(format!("horizon-drops-tests-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(root.join("data/minecraft/loot_table")).unwrap();
-    std::fs::write(root.join("items.json"), "{}").unwrap();
+    std::fs::write(root.join("items.json"), items).unwrap();
     let defaults = horizon_world::item_defaults::read(&root).unwrap();
     let loot = LootData::load(&root, &PackOverlay::default(), &defaults).unwrap();
     std::fs::remove_dir_all(&root).unwrap();
@@ -200,4 +205,77 @@ fn a_named_saddle_and_wolfs_armor_drop_with_their_names() {
         }));
     }
     assert_eq!(names, ["Seat", "Fang"]);
+}
+
+/// `Mob.dropCustomDeathLoot`: the damage roll follows
+/// `ItemStack.isDamageableItem` (a `minecraft:max_damage` and a
+/// `minecraft:damage`, no `minecraft:unbreakable`), as the worn stack's
+/// component patch leaves those, not the item's defaults alone. A plain
+/// helmet (default max damage 165) drops damaged; an unbreakable one, one
+/// whose patch removes `minecraft:damage` or `minecraft:max_damage`, drops
+/// as it was; one patched to max damage 10 drops damaged within 10.
+#[test]
+fn equipment_damage_roll_follows_the_worn_stacks_components() {
+    let loot = loot_with_items(
+        "damageable",
+        r#"{"minecraft:iron_helmet":{"minecraft:max_damage":165,"minecraft:damage":0,"minecraft:max_stack_size":1}}"#,
+    );
+    let dropped_damage = |patch: Option<(&str, Tag)>| {
+        let mut m = mob("minecraft:zombie", Species::Zombie);
+        let mut stack = ItemStack::new("minecraft:iron_helmet", 1);
+        if let Some((id, value)) = patch {
+            stack.data_mut().set_other(id, Some(value));
+        }
+        m.extra
+            .set_slot_stack(horizon_items::equipment::HEAD, Some(stack));
+        // Chance 1.0: always drops, never preserved, so the roll applies.
+        m.extra.drop_chances = Some(Box::new([1.0; 8]));
+        let death = Death {
+            player_killed: true,
+            ..death(&loot)
+        };
+        let (out, _) = die(
+            &mut m,
+            &death,
+            &mut RandomSequences::default(),
+            &mut level_random(7),
+        );
+        out.iter().find_map(|d| match d {
+            Drop::Stack(s) if &*s.item == "minecraft:iron_helmet" => Some(s.damage as i32),
+            Drop::Item(s) if s.item == "minecraft:iron_helmet" => Some(s.damage),
+            _ => None,
+        })
+    };
+    let plain = dropped_damage(None).expect("the plain helmet drops");
+    assert!(
+        (1..=165).contains(&plain),
+        "a plain helmet drops damaged: {plain}"
+    );
+    let removal = || Tag::Compound(Default::default());
+    for (patch, what) in [
+        (
+            Some(("minecraft:unbreakable", removal())),
+            "an unbreakable helmet is not rolled",
+        ),
+        (
+            Some(("!minecraft:damage", removal())),
+            "a helmet without minecraft:damage is not rolled",
+        ),
+        (
+            Some(("!minecraft:max_damage", removal())),
+            "a helmet without minecraft:max_damage is not rolled",
+        ),
+    ] {
+        assert_eq!(
+            dropped_damage(patch).expect("the helmet drops"),
+            0,
+            "{what}"
+        );
+    }
+    let patched = dropped_damage(Some(("minecraft:max_damage", Tag::Int(10))))
+        .expect("the patched helmet drops");
+    assert!(
+        (1..=10).contains(&patched),
+        "the roll is bounded by the patched max damage: {patched}"
+    );
 }

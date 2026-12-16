@@ -6,7 +6,9 @@ source on a stand-in ServerLevel and runs LivingEntity.die's drop step; Rust
 (entity_death_loot_fixture) runs horizon_client::mobs::drops on the same cases.
 Every living entity type with a loot table is killed by a player with and
 without looting, by nothing, on fire, with a smelting weapon, as a baby, with
-luck and with worn equipment, plus each table's special conditions (sheep
+luck, with worn equipment and with worn equipment carrying a component patch
+(max_damage, damage or unbreakable set or removed ahead of a plain following
+slot, so the death damage roll's random consumption is compared too), plus each table's special conditions (sheep
 colours, cube sizes, frog kills, skeleton and charged creeper kills, fireballs,
 lightning, raid captains, vehicles and an enderman's carried block). Loot draws come from the world's random
 sequences; several victims are killed in turn per case.
@@ -75,6 +77,24 @@ def corpus(types):
             **{head: 'minecraft:carved_pumpkin', f'chance_{head}': 2.0})
         add(f'{n}-gear-mob', type=t, killer='minecraft:skeleton', source='arrow', kills=4, feet='minecraft:iron_boots', chance_feet=1.0,
             weapon='minecraft:bow;looting:3')
+    # Mob.dropCustomDeathLoot's damage roll on the worn stack's components
+    # (ItemStack.isDamageableItem): a patched mainhand (chance 1.0, so it
+    # always drops and is never preserved) ahead of a plain iron boots feet
+    # stack in SLOTS order, so a roll wrongly taken or skipped in the
+    # mainhand also shifts the feet stack's damage via the entity random the
+    # two slots share. `+component[=int]` sets a component patch on the worn
+    # stack, `-component` removes it (see the oracle's and the fixture's
+    # parsers); both handle only max_damage, damage and unbreakable.
+    for name, mainhand in [
+        ('unbreakable', 'minecraft:iron_sword;+minecraft:unbreakable'),
+        ('removed-damage', 'minecraft:iron_sword;-minecraft:damage'),
+        ('removed-max-damage', 'minecraft:iron_sword;-minecraft:max_damage'),
+        ('patched-max-damage', 'minecraft:iron_sword;+minecraft:max_damage=10'),
+        ('added-damage-components', 'minecraft:stick;+minecraft:max_damage=10;+minecraft:damage=0'),
+        ('added-max-damage-only', 'minecraft:stick;+minecraft:max_damage=10'),
+    ]:
+        add(f'gear-patch-{name}', type='minecraft:zombie', killer='player', kills=4,
+            mainhand=mainhand, chance_mainhand=1.0, feet='minecraft:iron_boots', chance_feet=1.0)
     for color in DYES:
         add(f'sheep-{color}', type='minecraft:sheep', color=color, killer='player', kills=3)
         add(f'sheep-{color}-sheared', type='minecraft:sheep', color=color, sheared=1, killer='player', kills=2)

@@ -11742,6 +11742,13 @@ mod living_drops_tests {
                         &mut golem,
                         Some(ItemStack::new("minecraft:diamond", 1)),
                     );
+                    // `TransportItemsBetweenContainers.pickUpItems`:
+                    // `setGuaranteedDrop(MAINHAND)`, so the held stack is preserved.
+                    horizon_client::mobs::finalize::set_drop_chance(
+                        &mut golem,
+                        horizon_items::equipment::MAINHAND,
+                        2.0,
+                    );
                     golem.health = 0.0;
                     golem
                 };

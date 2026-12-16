@@ -230,10 +230,30 @@ public final class VanillaEntityDeathLootOracle {
     }
 
     static ItemStack item(HolderLookup.RegistryLookup<net.minecraft.world.item.enchantment.Enchantment> enchantments, String spec) {
-        // id[;enchantment:level...]
+        // id[;enchantment:level...], plus the component patches the death
+        // roll reads: +minecraft:max_damage=10, +minecraft:damage=0 or
+        // +minecraft:unbreakable sets that component on the stack, and
+        // -minecraft:damage (either of the three) removes it. Only those
+        // three components are handled; the Rust fixture parses the same
+        // tokens the same way.
         String[] parts = spec.split(";");
         ItemStack stack = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(parts[0])));
         for (int i = 1; i < parts.length; i++) {
+            if (parts[i].startsWith("+") || parts[i].startsWith("-")) {
+                boolean set = parts[i].charAt(0) == '+';
+                String rest = parts[i].substring(1);
+                int eq = rest.indexOf('=');
+                String name = eq < 0 ? rest : rest.substring(0, eq);
+                int value = eq < 0 ? 0 : Integer.parseInt(rest.substring(eq + 1));
+                if (!name.contains(":")) name = "minecraft:" + name;
+                switch (name) {
+                    case "minecraft:max_damage" -> { if (set) stack.set(DataComponents.MAX_DAMAGE, value); else stack.remove(DataComponents.MAX_DAMAGE); }
+                    case "minecraft:damage" -> { if (set) stack.set(DataComponents.DAMAGE, value); else stack.remove(DataComponents.DAMAGE); }
+                    case "minecraft:unbreakable" -> { if (set) stack.set(DataComponents.UNBREAKABLE, net.minecraft.util.Unit.INSTANCE); else stack.remove(DataComponents.UNBREAKABLE); }
+                    default -> throw new IllegalArgumentException("unsupported component patch " + parts[i]);
+                }
+                continue;
+            }
             int colon = parts[i].lastIndexOf(':');
             String name = parts[i].substring(0, colon);
             if (!name.contains(":")) name = "minecraft:" + name;

@@ -1,0 +1,5 @@
+# A copper golem's preserved equipment drops from every slot, using prepared vanilla resources.
+horizon-client game::copper_golems::preserved_equipment_tests::preserved_equipment_drops_from_every_slot lib daily resources
+horizon-client game::copper_golems::preserved_equipment_tests::unpreserved_equipment_stays_on_the_golem lib daily resources
+horizon-client game::copper_golems::preserved_equipment_tests::a_tracked_held_stack_keeps_its_identity_on_statue_conversion lib daily resources
+horizon-client game::copper_golems::preserved_equipment_tests::a_later_preserved_slot_is_not_overwritten_by_the_held_stack lib daily resources
