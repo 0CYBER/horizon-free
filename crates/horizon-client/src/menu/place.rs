@@ -12,7 +12,7 @@
 use super::{Env, GRID, Kind, MAIN, Menu, PLAYER, RESULT, split, tidy};
 use crate::{
     crafting::{Ingredient, Placement},
-    items::ItemStack,
+    items::{ItemStack, Items},
 };
 use std::{borrow::Borrow, collections::HashMap, sync::Arc};
 #[path = "place/predicate.rs"]
@@ -34,8 +34,13 @@ pub struct CraftScratch {
     picker: Picker,
 }
 /// `Inventory.isUsableForCrafting`: not damaged, enchanted or renamed.
-pub fn usable_for_crafting(stack: &ItemStack) -> bool {
-    stack.damage == 0 && stack.enchantments().is_empty() && stack.custom_name().is_none()
+/// Damaged is `ItemStack.isDamaged`, read from the stack's own components:
+/// a stack carrying damage on a non-damageable item (or patched
+/// `minecraft:unbreakable`, or with `minecraft:max_damage` removed) is usable.
+pub fn usable_for_crafting(items: &Items, stack: &ItemStack) -> bool {
+    !crate::stations::is_damaged(items, stack)
+        && stack.enchantments().is_empty()
+        && stack.custom_name().is_none()
 }
 
 impl Stacked {
@@ -57,8 +62,8 @@ impl Stacked {
         }
     }
     /// `accountSimpleStack`.
-    pub fn account_simple(&mut self, stack: &ItemStack, max: u32) {
-        if usable_for_crafting(stack) {
+    pub fn account_simple(&mut self, items: &Items, stack: &ItemStack, max: u32) {
+        if usable_for_crafting(items, stack) {
             self.account_stack(stack, max);
         }
     }
@@ -335,7 +340,7 @@ impl Menu {
             if viewer {
                 stacked.account_stack(stack, Self::max_stack(env, stack));
             } else {
-                stacked.account_simple(stack, Self::max_stack(env, stack));
+                stacked.account_simple(env.items, stack, Self::max_stack(env, stack));
             }
         };
         for stack in self.state.containers[PLAYER][..36].iter().flatten() {
@@ -356,7 +361,7 @@ impl Menu {
             // MAIN container (`CrafterMenu.addSlots`), not a crafting GRID.
             Kind::Crafter | Kind::CrafterBlock => {
                 for stack in self.containers[MAIN].iter().flatten() {
-                    stacked.account_simple(stack, Self::max_stack(env, stack));
+                    stacked.account_simple(env.items, stack, Self::max_stack(env, stack));
                 }
             }
             _ => {
@@ -614,7 +619,7 @@ impl Menu {
             let item = used[ingredient as usize].clone();
             let mut remaining = adjusted;
             while remaining > 0 {
-                remaining = self.move_item_to_grid(target, &item, remaining, viewer);
+                remaining = self.move_item_to_grid(env.items, target, &item, remaining, viewer);
                 if remaining == -1 {
                     break;
                 }
@@ -625,13 +630,20 @@ impl Menu {
     /// `moveItemToGrid`: the rest still to move, or -1 when nothing matches.
     /// The inventory first, then the mods' extra sources in order. A viewer's
     /// (`viewer`) takes worn, enchanted and renamed stacks too.
-    fn move_item_to_grid(&mut self, target: usize, item: &str, count: i32, viewer: bool) -> i32 {
+    fn move_item_to_grid(
+        &mut self,
+        items: &Items,
+        target: usize,
+        item: &str,
+        count: i32,
+        viewer: bool,
+    ) -> i32 {
         self.touch();
         let existing = self.slot(target).cloned();
         let fits = |s: &Option<ItemStack>| {
             s.as_ref().is_some_and(|s| {
                 &*s.item == item
-                    && (viewer || usable_for_crafting(s))
+                    && (viewer || usable_for_crafting(items, s))
                     && existing
                         .as_ref()
                         .is_none_or(|e| e.same_item_same_components(s))
@@ -754,7 +766,7 @@ impl Menu {
         if stack.count == 0 {
             return;
         }
-        if Self::damageable(env, stack) && stack.damage > 0 {
+        if Self::damaged(env, stack) {
             self.state.containers[PLAYER][slot] = Some(stack.clone());
             stack.count = 0;
             return;
@@ -882,15 +894,47 @@ mod tests {
     }
     #[test]
     fn damaged_or_named_stacks_are_not_counted() {
+        // A catalog with a damageable sword and a plain stick, so damaged is
+        // read from each stack's own components, as vanilla's isDamaged does.
+        let root =
+            std::env::temp_dir().join(format!("horizon-place-usable-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("items.json"),
+            r#"{"minecraft:stick":{},"minecraft:iron_sword":{"minecraft:max_damage":250}}"#,
+        )
+        .unwrap();
+        let items = Items::catalog(
+            &root,
+            &horizon_world::loot::PackOverlay::NONE,
+            &horizon_world::item_defaults::read(&root).unwrap(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
         let mut named = ItemStack::new("minecraft:stick", 4);
         named.data_mut().custom_name = Some(horizon_core::nbt::Tag::String("x".into()));
         let mut damaged = ItemStack::new("minecraft:iron_sword", 1);
         damaged.damage = 3;
+        // Carrying damage but not damaged on its own components (patched
+        // unbreakable): still usable for crafting, unlike the damaged sword.
+        let mut unbreakable = ItemStack::new("minecraft:iron_sword", 1);
+        unbreakable.damage = 3;
+        unbreakable.data_mut().set_other(
+            "minecraft:unbreakable",
+            Some(horizon_core::nbt::Tag::Compound(Default::default())),
+        );
         let mut s = Stacked::default();
-        for stack in [&named, &damaged, &ItemStack::new("minecraft:stick", 2)] {
-            s.account_simple(stack, 64);
+        for stack in [
+            &named,
+            &damaged,
+            &unbreakable,
+            &ItemStack::new("minecraft:stick", 2),
+        ] {
+            s.account_simple(&items, stack, 64);
         }
-        assert_eq!(s.keys().len(), 1);
+        assert_eq!(s.keys().len(), 2);
+        assert!(s.can_craft(&[&ing(&["minecraft:iron_sword"])]));
         assert!(s.can_craft(&[&ing(&["minecraft:stick"]), &ing(&["minecraft:stick"])]));
         assert!(!s.can_craft(&[&ing(&["minecraft:stick"]); 3]));
     }
@@ -993,13 +1037,30 @@ mod tests {
 mod container_limit_tests {
     #[test]
     fn recipe_placement_stops_at_the_container_override() {
+        let root = std::env::temp_dir().join(format!("horizon-place-grid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("items.json"), r#"{"minecraft:stick":{}}"#).unwrap();
+        let items = crate::items::Items::catalog(
+            &root,
+            &horizon_world::loot::PackOverlay::NONE,
+            &horizon_world::item_defaults::read(&root).unwrap(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
         let mut menu = super::Menu::new(super::Kind::Furnace("smelting"));
         menu.set_container_limits(vec![Some(10); 3]);
         menu.containers[super::PLAYER][0] =
             Some(crate::items::ItemStack::new("minecraft:stick", 20));
-        assert_eq!(menu.move_item_to_grid(0, "minecraft:stick", 20, false), 10);
+        assert_eq!(
+            menu.move_item_to_grid(&items, 0, "minecraft:stick", 20, false),
+            10
+        );
         assert_eq!(menu.slot(0).unwrap().count, 10);
-        assert_eq!(menu.move_item_to_grid(0, "minecraft:stick", 10, false), -1);
+        assert_eq!(
+            menu.move_item_to_grid(&items, 0, "minecraft:stick", 10, false),
+            -1
+        );
         assert_eq!(
             menu.containers[super::PLAYER][0].as_ref().unwrap().count,
             10

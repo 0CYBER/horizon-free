@@ -219,7 +219,7 @@ impl Game<'_> {
             let max =
                 horizon_client::menu::item_max_stack(Some(&self.loop_context), self.items(), stack);
             if index < inventory_len {
-                stacked.account_simple(stack, max);
+                stacked.account_simple(self.items(), stack, max);
             } else {
                 stacked.account_stack(stack, max);
             }

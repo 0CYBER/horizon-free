@@ -28,11 +28,12 @@ impl Game<'_> {
                 ..
             } => vec![*template, *base, *addition],
         };
+        let items = self.items();
         let mut stacks: Vec<_> = self
             .inventory
             .iter()
             .flatten()
-            .filter(|stack| horizon_client::menu::place::usable_for_crafting(stack))
+            .filter(|stack| horizon_client::menu::place::usable_for_crafting(items, stack))
             .cloned()
             .collect();
         for slot in slots {

@@ -1,0 +1,3 @@
+# A remote bucket emptying against a patched use_cooldown: the fixture boots a client game
+# with prepared resources and empties a water bucket through the remote use prediction.
+horizon-client game::remote::interaction_event_tests::remote_bucket_use_starts_a_patched_use_cooldown lib daily resources

@@ -1263,6 +1263,7 @@ impl Game<'_> {
             let Some(slot) = pick_mending_slot(
                 slots,
                 &world_stations!(self).enchantments,
+                world_items!(self),
                 &mut random_source::entity(),
             ) else {
                 return amount;
@@ -1926,8 +1927,17 @@ fn equipment_changes(
     changed
 }
 
-fn mending_entries(stack: &ItemStack, slot: PlayerSlot, enchantments: &Enchantments) -> usize {
-    if stack.damage == 0 {
+fn mending_entries(
+    items: &Items,
+    stack: &ItemStack,
+    slot: PlayerSlot,
+    enchantments: &Enchantments,
+) -> usize {
+    // `ItemStack.isDamaged` (`ExperienceOrb.repairPlayerItems`'s filter): a
+    // crafted stack carrying damage on an item with no (or a removed)
+    // `minecraft:max_damage`, a removed `minecraft:damage`, or
+    // `minecraft:unbreakable` is not picked, whatever its damage field says.
+    if !horizon_client::stations::is_damaged(items, stack) {
         return 0;
     }
     stack
@@ -1991,6 +2001,7 @@ fn repaired_and_left(amount: u32, damage: u32, to_repair: u32) -> (u32, u32) {
 fn pick_mending_slot(
     slots: [(PlayerSlot, &Option<ItemStack>); 6],
     enchantments: &Enchantments,
+    items: &Items,
     random: &mut impl RandomSource,
 ) -> Option<PlayerSlot> {
     let candidates: Vec<PlayerSlot> = slots
@@ -2000,7 +2011,7 @@ fn pick_mending_slot(
                 slot,
                 stack
                     .as_ref()
-                    .map_or(0, |stack| mending_entries(stack, slot, enchantments)),
+                    .map_or(0, |stack| mending_entries(items, stack, slot, enchantments)),
             )
         })
         .collect();
@@ -2099,9 +2110,43 @@ mod tests {
         repair_from_xp, repaired_and_left, soul_speed_tick,
     };
 
-    use horizon_client::items::ItemStack;
+    use horizon_client::items::{ItemStack, Items};
     use horizon_core::random::{LegacyRandom, RandomSource};
     use horizon_world::loot::PackOverlay;
+
+    /// An item table whose durable pieces carry `minecraft:max_damage` (and
+    /// so `minecraft:damage`), as the pick tests' stacks assume.
+    fn mending_items() -> Items {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let root = std::env::temp_dir().join(format!(
+            "horizon-mending-pick-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("items.json"),
+            r#"{
+                "minecraft:diamond_pickaxe": {"minecraft:max_damage": 1561},
+                "minecraft:diamond_helmet": {"minecraft:max_damage": 363},
+                "minecraft:diamond_chestplate": {"minecraft:max_damage": 528},
+                "minecraft:diamond_leggings": {"minecraft:max_damage": 495},
+                "minecraft:diamond_boots": {"minecraft:max_damage": 429},
+                "minecraft:shield": {"minecraft:max_damage": 336},
+                "minecraft:stick": {}
+            }"#,
+        )
+        .unwrap();
+        let items = Items::catalog(
+            &root,
+            &PackOverlay::NONE,
+            &horizon_world::item_defaults::read(&root).unwrap(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        items
+    }
 
     /// The snapshot reports a newly worn piece once, then settles.
     #[test]
@@ -2317,12 +2362,13 @@ mod tests {
             (Armor(0), &none),
         ];
         let expected_candidates = [Main, Main, Off];
+        let items = mending_items();
         let mut actual_rng = LegacyRandom::new(20_002);
         let mut expected_rng = LegacyRandom::new(20_002);
         for _ in 0..32 {
             let index = expected_rng.next_int_bound(3).unwrap() as usize;
             assert_eq!(
-                pick_mending_slot(slots, &enchantments, &mut actual_rng),
+                pick_mending_slot(slots, &enchantments, &items, &mut actual_rng),
                 Some(expected_candidates[index])
             );
         }
@@ -2367,6 +2413,7 @@ mod tests {
         let mut expected_world = LegacyRandom::new(10_001);
         let mut player_rng = LegacyRandom::new(20_002);
         let mut expected_player = LegacyRandom::new(20_002);
+        let items = mending_items();
 
         let expected_candidates = [
             super::PlayerSlot::Main,
@@ -2375,7 +2422,7 @@ mod tests {
             super::PlayerSlot::Armor(0),
         ];
         for _ in 0..16 {
-            let picked = pick_mending_slot(slots, &enchantments, &mut player_rng);
+            let picked = pick_mending_slot(slots, &enchantments, &items, &mut player_rng);
             let idx = expected_player.next_int_bound(4).unwrap() as usize;
             assert_eq!(picked, Some(expected_candidates[idx]));
         }
@@ -2392,7 +2439,7 @@ mod tests {
             (super::PlayerSlot::Armor(0), &none),
         ];
         assert_eq!(
-            pick_mending_slot(empty, &enchantments, &mut player_rng),
+            pick_mending_slot(empty, &enchantments, &items, &mut player_rng),
             None
         );
         assert_eq!(player_rng.next_long(), expected_player.next_long());
@@ -2438,16 +2485,84 @@ mod tests {
             )
         });
         let candidates = [PlayerSlot::Main, PlayerSlot::Main, PlayerSlot::Off];
+        let items = mending_items();
         let mut actual = LegacyRandom::new(3215);
         let mut expected = LegacyRandom::new(3215);
         for _ in 0..64 {
             let index = expected.next_int_bound(3).unwrap() as usize;
             assert_eq!(
-                pick_mending_slot(slots, &enchantments, &mut actual),
+                pick_mending_slot(slots, &enchantments, &items, &mut actual),
                 Some(candidates[index])
             );
         }
         assert_eq!(actual.next_long(), expected.next_long());
+    }
+
+    /// `ItemStack.isDamaged`: a damaged stack is only a Mending candidate when
+    /// it is damageable on its own components — a plain stick carrying damage,
+    /// an unbreakable pickaxe, and one whose patch removes
+    /// `minecraft:max_damage` are passed over, while a stick patched with both
+    /// `minecraft:max_damage` and `minecraft:damage` is picked.
+    #[test]
+    fn mending_pick_requires_a_damageable_stack() {
+        use super::PlayerSlot;
+        let definition = serde_json::json!({
+            "description": "Mending", "supported_items": "minecraft:diamond_pickaxe",
+            "weight": 1, "max_level": 1, "anvil_cost": 1,
+            "min_cost": {"base": 1, "per_level_above_first": 0},
+            "max_cost": {"base": 1, "per_level_above_first": 0},
+            "slots": ["any"], "effects": {"minecraft:repair_with_xp": [
+                {"effect": {"type": "minecraft:multiply", "factor": 2}}
+            ]}
+        });
+        let enchantments =
+            Enchantments::default().with_entries([("minecraft:mending", &definition)]).unwrap().unwrap();
+        let items = mending_items();
+        let mending = |stack: &mut ItemStack| {
+            stack.set_crafting_enchantments(vec![("minecraft:mending".into(), 1)]);
+        };
+        let mut stick = ItemStack::new("minecraft:stick", 1);
+        stick.damage = 5;
+        mending(&mut stick);
+        let mut unbreakable = ItemStack::new("minecraft:diamond_pickaxe", 1);
+        unbreakable.damage = 20;
+        unbreakable.data_mut().set_other("minecraft:unbreakable", Some(horizon_core::nbt::Tag::Compound(Default::default())));
+        mending(&mut unbreakable);
+        let mut removed_max = ItemStack::new("minecraft:diamond_pickaxe", 1);
+        removed_max.damage = 20;
+        removed_max.data_mut().set_other("!minecraft:max_damage", Some(horizon_core::nbt::Tag::Compound(Default::default())));
+        mending(&mut removed_max);
+        let mut removed_damage = ItemStack::new("minecraft:diamond_pickaxe", 1);
+        removed_damage.damage = 20;
+        removed_damage.data_mut().set_other("!minecraft:damage", Some(horizon_core::nbt::Tag::Compound(Default::default())));
+        mending(&mut removed_damage);
+        let mut durable_stick = ItemStack::new("minecraft:stick", 1);
+        durable_stick.damage = 5;
+        durable_stick.data_mut().set_other("minecraft:max_damage", Some(horizon_core::nbt::Tag::Int(20)));
+        mending(&mut durable_stick);
+        let stacks = [
+            Some(stick),
+            Some(unbreakable),
+            Some(removed_max),
+            Some(removed_damage),
+            Some(durable_stick),
+        ];
+        let mut rng = LegacyRandom::new(7);
+        let empty: Option<ItemStack> = None;
+        for (index, stack) in stacks.iter().enumerate() {
+            let slots = super::PLAYER_SLOTS.map(|slot| {
+                (
+                    slot,
+                    if slot == PlayerSlot::Main { stack } else { &empty },
+                )
+            });
+            let picked = pick_mending_slot(slots, &enchantments, &items, &mut rng);
+            if index == stacks.len() - 1 {
+                assert_eq!(picked, Some(PlayerSlot::Main), "the patched durable stick is a candidate");
+            } else {
+                assert_eq!(picked, None, "stack {index} is not damageable");
+            }
+        }
     }
 
     /// #11309: Soul Speed's tick effects draw the 35% sound requirement from

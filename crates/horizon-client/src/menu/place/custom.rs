@@ -66,7 +66,7 @@ impl Menu {
         let mut amounts: Vec<i32> = Vec::new();
         {
             let mut account = |stack: &ItemStack, simple: bool| -> Result<(), Refused> {
-                if simple && !usable_for_crafting(stack) {
+                if simple && !usable_for_crafting(env.items, stack) {
                     return Ok(());
                 }
                 let count = i32::try_from(stack.count.min(Self::max_stack(env, stack)))

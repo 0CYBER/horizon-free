@@ -1706,8 +1706,8 @@ impl Menu {
         item_max_stack(Some(env.loop_context), env.items, stack)
     }
 
-    fn damageable(env: &Env, stack: &ItemStack) -> bool {
-        env.items.get(&stack.item).is_some_and(|i| i.max_damage > 0)
+    fn damaged(env: &Env, stack: &ItemStack) -> bool {
+        crate::stations::is_damaged(env.items, stack)
     }
 
     /// `ItemStack.isStackable`.
@@ -2379,10 +2379,12 @@ pub fn item_max_stack(context: Option<&LoopContext>, items: &Items, stack: &Item
     max
 }
 
-/// Whether a stack can merge in the player's inventory.
+/// Whether a stack can merge in the player's inventory: `ItemStack.isStackable`
+/// (`getMaxStackSize > 1 && !isDamaged`), read from the stack's own components,
+/// so a patched `minecraft:max_damage`/`minecraft:unbreakable` — not the item's
+/// default durability — decides.
 fn stackable(context: Option<&LoopContext>, items: &Items, stack: &ItemStack) -> bool {
-    item_max_stack(context, items, stack) > 1
-        && !(stack.damage > 0 && items.get(&stack.item).is_some_and(|i| i.max_damage > 0))
+    item_max_stack(context, items, stack) > 1 && !crate::stations::is_damaged(items, stack)
 }
 
 /// `Inventory.getSlotWithRemainingSpace`, preferring selected and offhand slots.
@@ -2414,7 +2416,7 @@ pub(crate) fn inventory_add(
     if stack.count == 0 || &*stack.item == "minecraft:air" {
         return false;
     }
-    if items.get(&stack.item).is_some_and(|i| i.max_damage > 0) && stack.damage > 0 {
+    if crate::stations::is_damaged(items, stack) {
         if let Some(slot) = inventory[..36].iter().position(Option::is_none) {
             inventory[slot] = Some(stack.clone());
             stack.count = 0;
@@ -3397,6 +3399,81 @@ pub(crate) mod tests {
             ));
             assert!(inventory.iter().all(Option::is_none));
             assert_eq!(stack.count, count);
+        }
+    }
+
+    /// `Inventory.add` and `ItemStack.isStackable` read the stack's own
+    /// components: a stick patched with `minecraft:max_damage` and damaged
+    /// does not merge, while a damaged pickaxe patched `minecraft:unbreakable`
+    /// or with `minecraft:max_damage` removed merges again (its item default
+    /// durability alone would have kept it apart under the old approximation).
+    #[test]
+    fn inventory_add_merging_follows_the_stacks_own_durability_components() {
+        use horizon_core::nbt::Tag;
+        let root =
+            std::env::temp_dir().join(format!("horizon-menu-damaged-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("items.json"),
+            r#"{"minecraft:stick":{},"minecraft:diamond_pickaxe":{"minecraft:max_damage":1561}}"#,
+        )
+        .unwrap();
+        let items = Items::catalog(
+            &root,
+            &horizon_world::loot::PackOverlay::NONE,
+            &horizon_world::item_defaults::read(&root).unwrap(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+        let patched = |item: &str, patch: &[(&str, Tag)]| {
+            let mut stack = ItemStack::new(item, 5);
+            stack.damage = 3;
+            for (id, value) in patch {
+                stack.data_mut().set_other(id, Some(value.clone()));
+            }
+            stack
+                .data_mut()
+                .set_other("minecraft:max_stack_size", Some(Tag::Int(16)));
+            stack
+        };
+        // A damaged, patched-durable stick: not stackable, so the incoming
+        // five take their own slot instead of merging into the existing five.
+        let durable_stick = patched("minecraft:stick", &[("minecraft:max_damage", Tag::Int(20))]);
+        let mut inventory = [const { None }; 41];
+        inventory[0] = Some(durable_stick.clone());
+        let mut incoming = durable_stick.clone();
+        assert!(super::inventory_add(
+            &mut inventory,
+            0,
+            false,
+            None,
+            &items,
+            &mut incoming
+        ));
+        assert_eq!(incoming.count, 0);
+        assert_eq!(inventory[0].as_ref().unwrap().count, 5);
+        assert_eq!(inventory[1].as_ref().unwrap().count, 5);
+        // Unbreakable, or max_damage removed: not damaged, so they merge.
+        for patch in [
+            &[("minecraft:unbreakable", Tag::Compound(Default::default()))][..],
+            &[("!minecraft:max_damage", Tag::Compound(Default::default()))][..],
+        ] {
+            let pickaxe = patched("minecraft:diamond_pickaxe", patch);
+            let mut inventory = [const { None }; 41];
+            inventory[0] = Some(pickaxe.clone());
+            let mut incoming = pickaxe;
+            assert!(super::inventory_add(
+                &mut inventory,
+                0,
+                false,
+                None,
+                &items,
+                &mut incoming
+            ));
+            assert_eq!(incoming.count, 0);
+            assert_eq!(inventory[0].as_ref().unwrap().count, 10);
+            assert!(inventory[1].is_none());
         }
     }
 

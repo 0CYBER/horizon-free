@@ -235,12 +235,25 @@ pub fn max_damage(items: &Items, stack: &ItemStack) -> i32 {
 fn damage_value(items: &Items, stack: &ItemStack) -> i32 {
     (stack.damage.min(i32::MAX as u32) as i32).clamp(0, max_damage(items, stack).max(0))
 }
+/// `ItemStack.isDamaged`: `isDamageableItem` and a clamped damage above zero.
+/// A patch removing `minecraft:damage` or `minecraft:max_damage` (or adding
+/// `minecraft:unbreakable`, which `is_damageable` already refuses) leaves the
+/// stack undamaged whatever its stored damage field says, and a patched
+/// `minecraft:max_damage` of zero clamps the damage to zero.
+pub fn is_damaged(items: &Items, stack: &ItemStack) -> bool {
+    if stack.data().is_some_and(|d| {
+        d.other("!minecraft:damage").is_some() || d.other("!minecraft:max_damage").is_some()
+    }) {
+        return false;
+    }
+    is_damageable(items, stack) && damage_value(items, stack) > 0
+}
 /// The `item.durability` line of an advanced tooltip (`ItemStack.addDetailsToTooltip`):
 /// `getMaxDamage - getDamageValue` and `getMaxDamage` of a damaged stack, from
 /// the stack's own `max_damage` rather than its item's.
 pub fn durability(items: &Items, stack: &ItemStack) -> Option<(i32, i32)> {
     let damage = damage_value(items, stack);
-    (is_damageable(items, stack) && damage > 0).then(|| {
+    is_damaged(items, stack).then(|| {
         let max = max_damage(items, stack);
         (max - damage, max)
     })

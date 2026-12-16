@@ -94,8 +94,13 @@ impl Game<'_> {
                     LevelSound::new(&name, at, volume, pitch).in_source(source),
                 );
             }
-            // BucketItem.use's SUCCESS (SwingSource.CLIENT) on this client.
+            // `ItemStack.use` runs `applyAfterUseComponentSideEffects` when the
+            // use consumes the action, so a successful bucket use starts a
+            // patched `use_cooldown` on this client too, not only when the
+            // server's cooldown packet arrives.
             if succeeded {
+                self.apply_use_cooldown(&held);
+                // BucketItem.use's SUCCESS (SwingSource.CLIENT) on this client.
                 self.with_hand(hand, Game::swing_arm);
             }
             return succeeded;

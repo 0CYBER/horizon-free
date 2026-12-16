@@ -71,13 +71,13 @@ pub fn main() -> horizon_client::Result<()> {
         let mut stock = Stacked::default();
         for s in case["inventory"].as_array().into_iter().flatten() {
             if let Some(stack) = parse_stack(s.as_str().unwrap_or("-"))? {
-                stock.account_simple(&stack, max(&stack));
+                stock.account_simple(&items, &stack, max(&stack));
             }
         }
         for s in case["slots"].as_array().into_iter().flatten() {
             if let Some(stack) = parse_stack(s.as_str().unwrap_or("-"))? {
                 if kind == "crafting" {
-                    stock.account_simple(&stack, max(&stack));
+                    stock.account_simple(&items, &stack, max(&stack));
                 } else {
                     stock.account_stack(&stack, max(&stack));
                 }
