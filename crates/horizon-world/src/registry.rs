@@ -761,6 +761,47 @@ mod tests {
         assert_eq!(registry.tolerant_state_id("test:nope", &[]), None);
     }
     #[test]
+    fn strict_resolve_supplies_defaults_and_rejects_bad_entries() {
+        let registry = registry();
+        let resolve = |name: &str, properties: &[(&str, &str)]| {
+            let descriptor = BlockState::from_nbt(&state(name, properties)).unwrap();
+            registry.resolve(&descriptor)
+        };
+        assert_eq!(resolve("minecraft:stone", &[]).unwrap(), BlockStateId(1));
+        assert_eq!(resolve("test:log", &[]).unwrap(), BlockStateId(3));
+        assert_eq!(
+            resolve("test:log", &[("axis", "z")]).unwrap(),
+            BlockStateId(4)
+        );
+        assert_eq!(
+            resolve("test:door", &[("open", "true"), ("facing", "north")]).unwrap(),
+            BlockStateId(7)
+        );
+        assert_eq!(
+            resolve("test:door", &[("open", "true")]).unwrap(),
+            BlockStateId(7)
+        );
+        assert!(
+            resolve("minecraft:nope", &[])
+                .unwrap_err()
+                .to_string()
+                .contains("unknown block name")
+        );
+        assert!(
+            resolve("test:log", &[("bogus", "x")])
+                .unwrap_err()
+                .to_string()
+                .contains("unknown block property")
+        );
+        assert!(
+            resolve("test:log", &[("axis", "bogus")])
+                .unwrap_err()
+                .to_string()
+                .contains("invalid block property value")
+        );
+    }
+
+    #[test]
     fn saved_cache_is_bounded_and_registry_local_under_concurrency() {
         let registry = registry();
         std::thread::scope(|scope| {
