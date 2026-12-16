@@ -13,7 +13,8 @@
 
 use crate::{PublicKey, SigningKey, parse_keys, sha256_hex, signed_by};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use serde::{Deserialize, Serialize};
+use serde::de::{SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -467,15 +468,13 @@ pub enum Body {
 }
 
 /// `dist/releases.json`'s body.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Releases {
     /// Every offered tag (game, SDK, launcher, mixins tool), in the publisher's order.
     pub tags: Vec<Tag>,
     /// Sources by `horizon@<commit>` or `horizon-mixins@<rev>`, fetched as `(objects, <sha256>)`.
-    #[serde(default)]
     pub objects: BTreeMap<String, Object>,
     /// What the launcher's `links.json` held: passed through as it is.
-    #[serde(default)]
     pub links: Value,
     pub bases: Vec<String>,
 }
@@ -488,7 +487,7 @@ pub struct Registry {
 }
 
 /// One offered tag: its `SHA256SUMS`'s digest and each file's pin.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tag {
     pub tag: String,
     pub title: String,
@@ -499,7 +498,6 @@ pub struct Tag {
     /// the publisher names it (serialized as `"minecraft"` on `dl.playhorizon.dev/dist/releases.json`,
     /// also accepting `"minecraft_version"`): the launcher's Versions page groups builds by it
     /// (#23669). None for other tags and in lists published before it.
-    #[serde(default, alias = "minecraft_version")]
     pub minecraft: Option<String>,
 }
 
@@ -523,6 +521,109 @@ pub struct Object {
 pub struct Pin {
     pub sha256: String,
     pub size: u64,
+}
+
+/// A `Vec` read with a capacity hint when the deserializer reports none (serde_json's
+/// from-slice path reports none for arrays): lists here are known to run to dozens of tags
+/// and a tag's files to its platform assets, and re-growing those `Vec`s per element is
+/// wasted allocation traffic. When a length is reported (serde_json's `Value` path), it is
+/// capped as `Vec`'s own visitor caps it (1 MiB of elements), never trusted verbatim.
+struct Reserved<T, const HINT: usize>(Vec<T>);
+
+impl<'de, T, const HINT: usize> Deserialize<'de> for Reserved<T, HINT>
+where
+    T: Deserialize<'de>,
+{
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct Reserve<T, const HINT: usize>(std::marker::PhantomData<T>);
+        impl<'de, T, const HINT: usize> Visitor<'de> for Reserve<T, HINT>
+        where
+            T: Deserialize<'de>,
+        {
+            type Value = Vec<T>;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a sequence")
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+                // Mirror serde's `Vec` visitor (`size_hint::cautious`): a reported hint is
+                // capped so the preallocation stays within 1 MiB of elements. Only when
+                // none is reported does `HINT` apply.
+                let hint = seq.size_hint().unwrap_or(HINT);
+                let capacity = if std::mem::size_of::<T>() == 0 {
+                    0
+                } else {
+                    std::cmp::min(hint, (1024 * 1024) / std::mem::size_of::<T>())
+                };
+                let mut vec = Vec::with_capacity(capacity);
+                while let Some(elem) = seq.next_element()? {
+                    vec.push(elem);
+                }
+                Ok(vec)
+            }
+        }
+        deserializer
+            .deserialize_seq(Reserve::<T, HINT>(std::marker::PhantomData))
+            .map(Reserved)
+    }
+}
+
+// `Releases` and `Tag` deserialize through derived shadow structs whose `Vec` fields
+// reserve capacity (`Reserved` above); every other rule (required/default fields,
+// unknown fields ignored, duplicate/missing-field errors) is the derived one, unchanged.
+// The shadows carry the outer type's name so error text ("expected struct Releases
+// with 4 elements") is the derived one's, word for word.
+impl<'de> Deserialize<'de> for Releases {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Releases {
+            tags: Reserved<Tag, 64>,
+            #[serde(default)]
+            objects: BTreeMap<String, Object>,
+            #[serde(default)]
+            links: Value,
+            bases: Reserved<String, 4>,
+        }
+        let repr = Releases::deserialize(deserializer)?;
+        Ok(Self {
+            tags: repr.tags.0,
+            objects: repr.objects,
+            links: repr.links,
+            bases: repr.bases.0,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Tag {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Tag {
+            tag: String,
+            title: String,
+            sums: String,
+            files: Reserved<File, 16>,
+            #[serde(default, alias = "minecraft_version")]
+            minecraft: Option<String>,
+        }
+        let repr = Tag::deserialize(deserializer)?;
+        Ok(Self {
+            tag: repr.tag,
+            title: repr.title,
+            sums: repr.sums,
+            files: repr.files.0,
+            minecraft: repr.minecraft,
+        })
+    }
 }
 
 fn is_sha256(hex: &str) -> bool {
@@ -552,20 +653,27 @@ fn parse_body(kind: Kind, payload: &[u8]) -> Result<Body, String> {
         Kind::Registry => Body::Registry(serde_json::from_slice(payload).map_err(bad)?),
         Kind::Roles => return Err("roles are not a list".into()),
     };
-    let (bases, hexes): (&[String], Vec<&str>) = match &body {
-        Body::Releases(r) => (
-            &r.bases,
-            r.tags
-                .iter()
-                .flat_map(|t| std::iter::once(&t.sums).chain(t.files.iter().map(|f| &f.sha256)))
-                .chain(r.objects.values().map(|o| &o.sha256))
-                .map(String::as_str)
-                .collect(),
-        ),
-        Body::Registry(r) => (&r.bases, vec![r.index.sha256.as_str()]),
+    let bases: &[String] = match &body {
+        Body::Releases(r) => &r.bases,
+        Body::Registry(r) => &r.bases,
     };
     check_bases(bases)?;
-    match hexes.into_iter().find(|hex| !is_sha256(hex)) {
+    // Streamed, not collected: the first bad hex in this order is the one reported.
+    let bad_hex = match &body {
+        Body::Releases(r) => r
+            .tags
+            .iter()
+            .flat_map(|t| {
+                std::iter::once(t.sums.as_str()).chain(t.files.iter().map(|f| f.sha256.as_str()))
+            })
+            .chain(r.objects.values().map(|o| o.sha256.as_str()))
+            .find(|hex| !is_sha256(hex)),
+        Body::Registry(r) => {
+            let hex = r.index.sha256.as_str();
+            (!is_sha256(hex)).then_some(hex)
+        }
+    };
+    match bad_hex {
         Some(hex) => Err(format!("{hex:?} is not a lowercase SHA-256")),
         None => Ok(body),
     }
@@ -592,18 +700,46 @@ pub(crate) fn hinted_bases(kind: Kind, bytes: &[u8]) -> Vec<String> {
 /// `base` filled in for one fetch: `(tag, file)`, `("objects", sha256)` or `("dist", name)`, each
 /// percent-encoded so list data supplies path components, never URL syntax.
 pub fn fill(base: &str, tag: &str, file: &str) -> String {
-    let component = |text: &str| -> String {
-        text.bytes()
-            .map(|b| match b {
-                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'@' | b'+' => {
-                    (b as char).to_string()
+    // Percent-encode each component straight into the output (safe runs copied as
+    // slices), one placeholder at a time and in the original `replace` order: tag
+    // first, then file over the tag pass's output. The second pass must rescan that
+    // output, because a tag substitution can form a new `{file}` with template
+    // braces around it (`{{tag}}` with tag `file` becomes `{file}`).
+    fn push_component(out: &mut String, text: &str) {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let mut run: Option<usize> = None; // start of the current safe (ASCII) run
+        for (i, b) in text.bytes().enumerate() {
+            let safe = matches!(
+                b,
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'@' | b'+'
+            );
+            if safe {
+                run.get_or_insert(i);
+            } else {
+                if let Some(start) = run.take() {
+                    out.push_str(&text[start..i]);
                 }
-                _ => format!("%{b:02X}"),
-            })
-            .collect()
-    };
-    base.replace("{tag}", &component(tag))
-        .replace("{file}", &component(file))
+                out.push('%');
+                out.push(HEX[(b >> 4) as usize] as char);
+                out.push(HEX[(b & 0xf) as usize] as char);
+            }
+        }
+        if let Some(start) = run {
+            out.push_str(&text[start..]);
+        }
+    }
+    fn replaced(text: &str, needle: &str, component: &str) -> String {
+        let mut out = String::with_capacity(text.len() + component.len());
+        let mut rest = text;
+        while let Some(at) = rest.find(needle) {
+            out.push_str(&rest[..at]);
+            push_component(&mut out, component);
+            rest = &rest[at + needle.len()..];
+        }
+        out.push_str(rest);
+        out
+    }
+    replaced(&replaced(base, "{tag}", tag), "{file}", file)
 }
 
 impl Releases {
@@ -755,5 +891,103 @@ pub fn read_record(kind: Kind, bytes: &[u8], roles: &Roles) -> Record {
     match check_list(kind, bytes, roles) {
         Ok(list) => Record::Current(list),
         Err(e) => Record::Damaged(e),
+    }
+}
+
+#[cfg(test)]
+mod perf_tests {
+    use super::*;
+
+    #[test]
+    fn fill_handles_repeated_overlapping_and_encoded_placeholders() {
+        for (base, tag, file, want) in [
+            (
+                "https://x/{tag}/{file}",
+                "a/b",
+                "c d",
+                "https://x/a%2Fb/c%20d",
+            ),
+            ("{tag}{tag}", "t@1", "f", "t@1t@1"),
+            ("{{tag}}", "t", "f", "{t}"),
+            ("{tag{file}}", "t", "f", "{tagf}"),
+            ("{file}", "{tag}", "x/y", "x%2Fy"),
+            ("plain", "t", "f", "plain"),
+            ("{tag}", "café", "", "caf%C3%A9"),
+            ("{tag}", "{file}", "", "%7Bfile%7D"),
+            // Placeholders formed by the tag substitution are substituted by the
+            // file pass, as with the original sequential `replace`s.
+            (
+                "https://x/{{tag}}/{tag}/{file}",
+                "file",
+                "asset",
+                "https://x/asset/file/asset",
+            ),
+            ("{{tag}le}", "fi", "asset", "asset"),
+            ("{fi{tag}}", "le", "asset", "asset"),
+        ] {
+            assert_eq!(fill(base, tag, file), want, "base={base:?}");
+        }
+    }
+
+    #[test]
+    fn releases_and_tag_keep_their_deserialize_rules() {
+        let ok: Releases = serde_json::from_str(
+            r#"{"tags":[{"tag":"v1","title":"One","sums":"s","files":[]}],"bases":[]}"#,
+        )
+        .unwrap();
+        assert!(ok.objects.is_empty());
+        assert_eq!(ok.links, Value::Null);
+        assert_eq!(ok.tags[0].tag, "v1");
+
+        let missing = serde_json::from_str::<Releases>(r#"{"bases":[]}"#).unwrap_err();
+        assert!(
+            missing.to_string().contains("missing field `tags`"),
+            "{missing}"
+        );
+        let dup =
+            serde_json::from_str::<Releases>(r#"{"tags":[],"bases":[],"bases":[]}"#).unwrap_err();
+        assert!(dup.to_string().contains("duplicate field"), "{dup}");
+        let wrong_kind = serde_json::from_str::<Releases>("[]").unwrap_err();
+        assert!(
+            wrong_kind.to_string().contains("expected struct Releases"),
+            "{wrong_kind}"
+        );
+        let tag_missing =
+            serde_json::from_str::<Tag>(r#"{"tag":"v1","title":"One","sums":"s"}"#).unwrap_err();
+        assert!(
+            tag_missing.to_string().contains("missing field `files`"),
+            "{tag_missing}"
+        );
+    }
+
+    #[test]
+    fn parse_body_reports_the_first_bad_hex_after_checking_bases() {
+        let payload = |bases: &str, sums: &str, sha: &str| {
+            format!(
+                r#"{{"tags":[{{"tag":"v1","title":"One","sums":"{sums}","files":[{{"name":"f","sha256":"{sha}","size":1}}]}}],"bases":{bases}}}"#
+            )
+        };
+        let good = "0".repeat(64);
+        // The tag's `sums` precedes its files' digests in the reported order.
+        let err = parse_body(
+            Kind::Releases,
+            payload(r#"["https://x/{tag}/{file}"]"#, "NOPE", "ALSO_BAD").as_bytes(),
+        )
+        .unwrap_err();
+        assert_eq!(err, "\"NOPE\" is not a lowercase SHA-256");
+        // A bad base is reported before any bad hex.
+        let err = parse_body(
+            Kind::Releases,
+            payload(r#"["http://x/{tag}/{file}"]"#, "NOPE", &good).as_bytes(),
+        )
+        .unwrap_err();
+        assert!(err.contains("is not an https base"), "{err}");
+        assert!(
+            parse_body(
+                Kind::Releases,
+                payload(r#"["https://x/{tag}/{file}"]"#, &good, &good).as_bytes()
+            )
+            .is_ok()
+        );
     }
 }
