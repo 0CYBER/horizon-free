@@ -785,6 +785,8 @@ mod stubs {
 }
 
 mod api {
+    #[derive(Clone)]
+    pub struct ModPostEffect;
     #[derive(Clone, Copy)]
     #[non_exhaustive]
     pub struct FluidState {
