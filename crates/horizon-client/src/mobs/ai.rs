@@ -2040,6 +2040,7 @@ impl crate::block_contact::InsideWalk for MobInside<'_, '_, '_> {
                 }
                 let moved = self.m.previous.subtract(self.m.position);
                 if self.w.prop(x, y, z, "age") != Some("0")
+                    && crate::gameplay_knobs::berry_bush_pricks(self.m)
                     && moved.horizontal_distance_squared() > 0.0
                     && (moved.x.abs() >= f64::from(0.003_f32)
                         || moved.z.abs() >= f64::from(0.003_f32))

@@ -523,7 +523,7 @@ pub fn gift_table(m: &Mob, maps: &crate::neoforge_mob_maps::NeoForgeMobMaps) -> 
 /// or a mod's item with the component counts, as one with vanilla's four does;
 /// an item the registry lacks feeds nothing.
 pub fn food_points(items: &Items, item: &str) -> i32 {
-    items.villager_food(item).unwrap_or(0)
+    crate::gameplay_knobs::villager_food_points(items, item, items.villager_food(item).unwrap_or(0))
 }
 /// The farmer's `requestedItems` (`VillagerProfession.FARMER`). Food is picked
 /// up and traded separately, through its villager food value.

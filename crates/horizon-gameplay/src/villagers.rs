@@ -313,9 +313,14 @@ pub fn villager_item_sense<L: VillagerLevel + ?Sized>(l: &mut L) {
                 continue;
             }
             let item = &e.stack.item;
-            let wants = villager::food_points(l.items(), item) > 0
-                || picks_up.as_ref().is_some_and(|t| t.contains(&**item))
-                || requested.iter().any(|key| key == &**item);
+            let wants = horizon_client::gameplay_knobs::villager_wants_item(
+                m,
+                l.items(),
+                item,
+                villager::food_points(l.items(), item) > 0
+                    || picks_up.as_ref().is_some_and(|t| t.contains(&**item))
+                    || requested.iter().any(|key| key == &**item),
+            );
             let fits = villager::ext(m).is_none_or(|x| x.can_add(&e.stack, l.item_max_stack(item)));
             // ItemEntity's eye height is 0.2125.
             let at = Vec3::new(
@@ -390,9 +395,14 @@ pub fn villager_pickups<L: VillagerLevel + ?Sized>(l: &mut L) {
                 continue;
             }
             let item = e.stack.item.clone();
-            let wants = villager::food_points(l.items(), &item) > 0
-                || picks_up.as_ref().is_some_and(|t| t.contains(&*item))
-                || requested.iter().any(|key| key == &*item);
+            let wants = horizon_client::gameplay_knobs::villager_wants_item(
+                &l.mobs()[i],
+                l.items(),
+                &item,
+                villager::food_points(l.items(), &item) > 0
+                    || picks_up.as_ref().is_some_and(|t| t.contains(&*item))
+                    || requested.iter().any(|key| key == &*item),
+            );
             if !wants {
                 j += 1;
                 continue;
