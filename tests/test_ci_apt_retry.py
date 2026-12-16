@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@unittest.skipIf(os.name == "nt", "apt-get retry script runs on Linux CI runners only")
 class AptRetryTests(unittest.TestCase):
     def run_install(self, failed_command, failures):
         """Return exit status and calls from isolated apt, sudo and timer stubs."""

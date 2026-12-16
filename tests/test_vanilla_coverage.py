@@ -87,6 +87,7 @@ class HarnessEnvironment(unittest.TestCase):
         self.assertNotIn("VANILLA_COVERAGE_JAVA", environment)
 
 
+@unittest.skipIf(os.name == "nt", "POSIX execv shebang wrapper test")
 class WrapperJava(unittest.TestCase):
     def test_the_wrapper_runs_the_selected_java_not_the_path_one(self):
         with tempfile.TemporaryDirectory() as folder:
