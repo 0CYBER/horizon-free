@@ -15,6 +15,11 @@ pub const MISSING_MODEL: &str = "minecraft:builtin/missing";
 pub const GENERATED_MODEL: &str = "minecraft:builtin/generated";
 /// Composite children nest through parents that may name the composite again.
 const MAX_LOADER_DEPTH: u8 = 8;
+/// Cycle checks scan the parent chain / alias path directly while it is at most this long
+/// (vanilla chains are a few steps, and most resolves go no further); past it they switch to
+/// a set, so a crafted chain of thousands of slots or parents does not scan per step and go
+/// quadratic. The budget alone does not bound that scan: a failed walk is never charged.
+const CYCLE_SET_THRESHOLD: usize = 16;
 /// What one top-level resolve may copy, in bytes: every model of every parent chain it walks,
 /// composite children included, is charged its name, texture slots and `visibility` names before
 /// they are copied, and every resolved material its slot and sprite name, [`ENTRY_COST`] each
@@ -42,8 +47,41 @@ fn slot_cost(name: &str, slot: &TextureSlot) -> usize {
 fn slots_cost(slots: &BTreeMap<String, TextureSlot>) -> usize {
     slots.iter().map(|(k, v)| slot_cost(k, v)).sum()
 }
-/// What resolving through `model` copies of it: its name (`name_len` bytes, held twice: in the
-/// chain's names and the cycle check), its parent's name, slots and `visibility` names.
+/// Every slot name's effective definition: the child's, else the leaf-most
+/// chain model's (`chain` is leaf first), else a fallback's. Built once per
+/// resolve, referencing the sources and copying nothing, so each lookup is a
+/// map get instead of a rescan of the whole parent chain: that rescan was
+/// charged nowhere, so thousands of empty parents times thousands of slots
+/// resolving into them escaped [`MAX_RESOLVE_WORK`]. Building it walks each
+/// source's slots once, which the chain walk's `model_cost` charges and the
+/// fallback / child charges at the top of `resolve_chain` have already paid
+/// for, so the work stays proportional to what the budget charges.
+fn effective_slots<'a>(
+    chain: &'a [Arc<CuboidModel>],
+    fallback: &'a BTreeMap<String, TextureSlot>,
+    child: Option<&'a BTreeMap<String, TextureSlot>>,
+) -> BTreeMap<&'a str, &'a TextureSlot> {
+    let mut effective: BTreeMap<&'a str, &'a TextureSlot> = fallback
+        .iter()
+        .map(|(name, slot)| (name.as_str(), slot))
+        .collect();
+    // Root first, so a leaf-most definition overwrites its ancestors'.
+    for model in chain.iter().rev() {
+        effective.extend(
+            model
+                .textures
+                .iter()
+                .map(|(name, slot)| (name.as_str(), slot)),
+        );
+    }
+    if let Some(child) = child {
+        effective.extend(child.iter().map(|(name, slot)| (name.as_str(), slot)));
+    }
+    effective
+}
+/// What resolving through `model` copies of it: its name (`name_len` bytes, charged for the
+/// chain's names and the cycle check it replaces, so the budget is unchanged), its parent's
+/// name, slots and `visibility` names.
 fn model_cost(name_len: usize, model: &CuboidModel) -> usize {
     let names =
         |map: &BTreeMap<String, bool>| -> usize { map.keys().map(|k| ENTRY_COST + k.len()).sum() };
@@ -314,15 +352,27 @@ impl ModelLibrary {
         // The inherited and child slots are copied below too. A composite child handed in was
         // charged by its parent before its label and parent name were built.
         charge(work, slots_cost(fallback) + child.map_or(0, slots_cost))?;
-        let mut visited = BTreeSet::new();
+        // `names` holds every model already in this chain, so it is the cycle check;
+        // past `CYCLE_SET_THRESHOLD` steps a set takes over (see there).
+        let mut visited: Option<BTreeSet<String>> = None;
         while let Some(name) = next.take() {
             let model = self.models.get(&name).unwrap_or(&self.missing);
             charge(work, model_cost(name.len(), model))?;
-            if !visited.insert(name.clone()) {
+            let cyclic = match &visited {
+                Some(visited) => visited.contains(&name),
+                None => names.contains(&name),
+            };
+            if cyclic {
                 return Err(error("cyclic model parent"));
             }
             chain.push(Arc::clone(model));
+            if let Some(visited) = &mut visited {
+                visited.insert(name.clone());
+            }
             names.push(name);
+            if visited.is_none() && names.len() == CYCLE_SET_THRESHOLD {
+                visited = Some(names.iter().cloned().collect());
+            }
             next = model.parent.clone();
         }
         let ambient_occlusion = chain
@@ -360,23 +410,25 @@ impl ModelLibrary {
         };
         // Resolve aliases only after applying every child override. A reference
         // inherited from a parent binds to the child's final slot definition.
-        let mut slots: BTreeMap<String, &TextureSlot> =
-            fallback.iter().map(|(k, v)| (k.clone(), v)).collect();
-        for model in chain.iter().rev() {
-            slots.extend(model.textures.iter().map(|(k, v)| (k.clone(), v)));
-        }
-        if let Some(child) = child {
-            slots.extend(child.iter().map(|(k, v)| (k.clone(), v)));
-        }
+        // The effective slots are built once here (see `effective_slots`); the
+        // walks below visit their names in sorted order, as the old merged
+        // map did, without cloning its keys.
+        let effective = effective_slots(&chain, fallback, child);
         let loader = match chain.iter().find_map(|m| m.loader.as_ref()) {
             Some(Loader::Composite {
                 children,
                 visibility,
             }) => {
-                charge(work, slots.iter().map(|(k, v)| slot_cost(k, v)).sum())?;
-                let inherited: BTreeMap<String, TextureSlot> = slots
+                charge(
+                    work,
+                    effective
+                        .iter()
+                        .map(|(name, slot)| slot_cost(name, slot))
+                        .sum(),
+                )?;
+                let inherited: BTreeMap<String, TextureSlot> = effective
                     .iter()
-                    .map(|(k, v)| (k.clone(), (*v).clone()))
+                    .map(|(name, slot)| ((*name).to_owned(), (*slot).clone()))
                     .collect();
                 // A model closer to the leaf overrides the loader's own map.
                 let mut visibility = visibility.clone();
@@ -453,10 +505,11 @@ impl ModelLibrary {
                 .map(|name| 2 * ENTRY_COST + name.len() + material.sprite.len())
                 .sum()
         };
-        for start in slots.keys() {
-            let mut current = start.as_str();
-            let mut seen = BTreeSet::new();
+        for start in effective.keys() {
+            let mut current = *start;
             let mut path = Vec::new();
+            // Past `CYCLE_SET_THRESHOLD` steps a set takes over from scanning `path`.
+            let mut seen: Option<BTreeSet<&str>> = None;
             let material = loop {
                 if let Some(material) = textures.get(current) {
                     if path.is_empty() {
@@ -465,13 +518,27 @@ impl ModelLibrary {
                     charge(work, walk_cost(&path, material))?;
                     break Some(Some(material.clone()));
                 }
-                if unresolved_textures.contains(current) || !seen.insert(current) {
+                if unresolved_textures.contains(current) {
                     break None;
                 }
-                let Some(slot) = slots.get(current) else {
+                let cyclic = match &mut seen {
+                    Some(seen) => !seen.insert(current),
+                    None => path.contains(&current),
+                };
+                if cyclic {
+                    break None;
+                }
+                let Some(slot) = effective.get(current).copied() else {
+                    // Cache the absent target too, not just the path that led
+                    // to it, so the unresolved check above ends every later
+                    // walk that reaches it a step sooner.
+                    unresolved_textures.insert(current.to_owned());
                     break None;
                 };
                 path.push(current);
+                if seen.is_none() && path.len() == CYCLE_SET_THRESHOLD {
+                    seen = Some(path.iter().copied().collect());
+                }
                 match slot {
                     TextureSlot::Reference(target) => current = target,
                     TextureSlot::Material(material) => {
@@ -904,6 +971,82 @@ mod tests {
             absent.material("particle").unwrap().unwrap().sprite,
             "minecraft:missingno"
         );
+    }
+    #[test]
+    fn parent_chains_crossing_the_cycle_set_threshold_resolve_or_cycle() {
+        // Twenty parents deep: past the point where the cycle check swaps
+        // its scan of the names so far for a set, both a valid chain and
+        // one that cycles back to its first model.
+        let build = |cycle: bool| {
+            let mut models = BTreeMap::new();
+            for i in 0..20 {
+                let json = if i < 19 {
+                    format!(r#"{{"parent":"horizon:c{}"}}"#, i + 1)
+                } else if cycle {
+                    r#"{"parent":"horizon:c0"}"#.to_owned()
+                } else {
+                    r#"{"textures":{"a":"block/a"}}"#.to_owned()
+                };
+                models.insert(
+                    format!("horizon:c{i}"),
+                    CuboidModel::from_json(&json).unwrap(),
+                );
+            }
+            ModelLibrary::new(models).unwrap()
+        };
+        assert!(build(true).resolve("horizon:c0").is_err());
+        let valid = build(false).resolve("horizon:c0").unwrap();
+        assert_eq!(valid.textures.len(), 1);
+        assert_eq!(valid.textures["a"].sprite, "minecraft:block/a");
+    }
+    #[test]
+    fn alias_chains_crossing_the_cycle_set_threshold_resolve_or_cycle() {
+        // Twenty alias hops: past the point where a walk swaps its scan of
+        // the path so far for a set, both a chain ending in a material and
+        // one cycling back to its first slot.
+        let model = |cycle: bool| {
+            let textures: Vec<String> = (0..20)
+                .map(|i| {
+                    if i == 19 {
+                        if cycle {
+                            r##""s19":"#s0""##.to_owned()
+                        } else {
+                            r#""s19":"block/a""#.to_owned()
+                        }
+                    } else {
+                        format!(r##""s{i}":"#s{}""##, i + 1)
+                    }
+                })
+                .collect();
+            format!(r#"{{"textures":{{{}}}}}"#, textures.join(","))
+        };
+        let (ok, cyclic) = (model(false), model(true));
+        let library = library(&[("block/ok", &ok), ("block/cyclic", &cyclic)]);
+        let resolved = library.resolve("block/ok").unwrap();
+        assert_eq!(resolved.textures.len(), 20);
+        assert_eq!(resolved.textures["s0"].sprite, "minecraft:block/a");
+        assert_eq!(resolved.textures["s19"].sprite, "minecraft:block/a");
+        let cyclic = library.resolve("block/cyclic").unwrap();
+        assert!(cyclic.textures.is_empty());
+        assert_eq!(cyclic.material("s0").unwrap(), None);
+        assert_eq!(cyclic.unresolved_textures.len(), 20);
+        assert!(cyclic.unresolved_textures.contains("s0"));
+        assert!(cyclic.unresolved_textures.contains("s19"));
+    }
+    #[test]
+    fn absent_alias_targets_are_cached_as_unresolved() {
+        // Every slot referencing the same absent target resolves to nothing,
+        // and the target itself is cached with them rather than re-walked
+        // from each referencing slot.
+        let library = library(&[(
+            "block/dangling",
+            r##"{"textures":{"a":"#z","b":"#z","c":"#a"}}"##,
+        )]);
+        let model = library.resolve("block/dangling").unwrap();
+        assert!(model.textures.is_empty());
+        for name in ["a", "b", "c", "z"] {
+            assert!(model.unresolved_textures.contains(name), "{name}");
+        }
     }
     #[test]
     fn a_model_resolves_only_with_its_whole_parent_chain() {
