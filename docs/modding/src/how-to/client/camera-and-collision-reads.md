@@ -167,6 +167,10 @@ when the client level is replaced or the client disconnects; a same-level respaw
 keeps its epoch. Unlike `view_hit` and `raycast`, this does not find blocks
 in distant terrain or return a block behind a targeted entity.
 
+`ClientHost::crosshair_living()` is the vanilla attack-indicator target check: it is
+`true` for an alive living target inside the current main-hand attack reach,
+and `false` otherwise or without a logged-in local client player.
+
 A client `EntityRef` supports `bounding_box(host)`, `eye_height(host)` and
 `eye_position(host)`. For the local player these use the current predicted body and pose;
 for a tracked target they use the client's displayed body. Stale handles and entities the

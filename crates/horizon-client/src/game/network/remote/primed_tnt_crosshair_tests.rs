@@ -792,3 +792,51 @@ fn check_falling_blocks_and_camera_vehicle_chain() {
         });
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn client_host_crosshair_living_gates_on_client_window_title_and_player() {
+    use crate::game::execution_role::ExecutionRole;
+    use mod_api::prelude::ClientViewClientHost;
+
+    with_interaction_game(true, |game| {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Setup);
+        game.set_mode_id(0);
+        game.entity_reach = 3.0;
+        game.block_reach = 4.5;
+        game.yaw = 0.0;
+        game.pitch = 0.0;
+
+        // Empty crosshair: false.
+        assert!(!ClientViewClientHost::crosshair_living(game));
+
+        let cow = game.res.mob_types().get("minecraft:cow").unwrap().clone();
+        game.mobs.push(horizon_client::mobs::Mob::new(
+            950,
+            cow,
+            Vec3::new(0.5, 65.0, 4.5),
+            0.0,
+        ));
+        assert_eq!(game.crosshair_living(), Some(true));
+        assert!(ClientViewClientHost::crosshair_living(game));
+
+        // Server execution role: host API is false while internal HUD path stays unchanged.
+        game.options.execution_role = ExecutionRole::IntegratedServer;
+        assert!(!ClientViewClientHost::crosshair_living(game));
+        assert_eq!(game.crosshair_living(), Some(true));
+        game.options.execution_role = ExecutionRole::Client;
+        assert!(ClientViewClientHost::crosshair_living(game));
+
+        // Title screen: host API is false.
+        game.title = Some(game.new_title(std::path::PathBuf::from("saves")));
+        assert!(!ClientViewClientHost::crosshair_living(game));
+        game.title = None;
+        assert!(ClientViewClientHost::crosshair_living(game));
+
+        // No local player: host API is false.
+        let saved_player = game.player.take();
+        assert!(!ClientViewClientHost::crosshair_living(game));
+        game.player = saved_player;
+        assert!(ClientViewClientHost::crosshair_living(game));
+    });
+}

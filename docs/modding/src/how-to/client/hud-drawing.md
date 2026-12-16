@@ -233,6 +233,35 @@ cannot start, for example when a real reload is underway. Its lifetime is
 bounded; Escape or the controller's Back action dismisses it and returns to the
 underlying settings screen. A preview does not reload resources or save settings.
 
+## Drawing over the crosshair
+
+Use `gui_layer_post` with `event.layer == "minecraft:crosshair"` to draw above vanilla's crosshair
+sprite and attack indicator. The event's `DrawContext` uses GUI pixels. The hook runs whenever the
+crosshair layer is dispatched, including when a mod cancels `gui_layer_pre` and the vanilla layer is
+skipped. Keep the same first-person, spectator and debug-crosshair gates as the indicator you are
+adding. `ClientHost::crosshair_living()` is `true` when vanilla sees an alive
+living target inside the current main-hand attack reach. `ClientHost::local_attack_strength_scale(0.0)`
+reads the predicted main-hand charge used by the HUD.
+
+```rust,ignore
+fn gui_layer_post(
+    &self,
+    host: &dyn ClientHost,
+    event: &mut GuiLayerPostEvent<'_>,
+) {
+    if event.layer != "minecraft:crosshair" || !host.crosshair_living() {
+        return;
+    }
+    let [w, h] = event.draw.size();
+    let [cx, cy] = [((w - 15.0) / 2.0).floor() + 7.0, ((h - 15.0) / 2.0).floor() + 7.0];
+    event.draw.fill([cx - 3.0, cy - 3.0, 2.0, 1.0], 0xFFFFFFFF);
+}
+```
+
+Use `gui_layer_pre` when the vanilla crosshair itself must be hidden or replaced. The existing
+`gui_layer_post` surface also fires for a mod layer placed around the vanilla crosshair, so another
+mod can wrap that layer in the same way.
+
 ## Which contextual bar is up
 
 The bar above the hotbar is one of the jump bar, the locator bar, the experience bar, or none

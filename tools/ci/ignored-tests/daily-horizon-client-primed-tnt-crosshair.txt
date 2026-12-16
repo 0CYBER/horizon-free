@@ -1,3 +1,4 @@
 horizon-client game::remote::interaction_event_tests::primed_tnt_crosshair_tests::the_crosshair_picks_only_visible_in_reach_primed_tnt lib daily resources
+horizon-client game::remote::interaction_event_tests::primed_tnt_crosshair_tests::client_host_crosshair_living_gates_on_client_window_title_and_player lib daily resources
 horizon-client game::remote::interaction_event_tests::primed_tnt_crosshair_tests::primed_tnt_packets_reach_the_hooks_and_leave_bystanders_untouched lib daily resources
 horizon-client game::pad::guide::target_tests::primed_tnt_prompts_to_attack_without_an_entity_use lib daily resources

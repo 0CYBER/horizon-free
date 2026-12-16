@@ -980,6 +980,15 @@ impl Game<'_> {
         // Only alive mobs are hit, so a picked living entity is alive.
         Some(true)
     }
+
+    /// Host-API forwarding for `ClientViewClientHost::crosshair_living`.
+    /// Outside a logged-in client world it is `false`.
+    pub(in crate::game) fn native_crosshair_living(&self) -> bool {
+        if !self.native_window() || self.title.is_some() || self.player.is_none() {
+            return false;
+        }
+        self.crosshair_living() == Some(true)
+    }
     /// `Hud.canRenderCrosshairForSpectator` for the nearest hit in reach: an
     /// entity that is a `MenuProvider` (a chest or hopper minecart, a chest
     /// boat), or a block whose `showAsInteractableInSpectatorMode` holds.

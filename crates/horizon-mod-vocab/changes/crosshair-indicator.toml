@@ -1,0 +1,3 @@
+ids = ["method:prelude::ClientViewClientHost::crosshair_living"]
+why = "Adds the vanilla crosshair attack-indicator living-target read needed by crosshair indicator HUD mods; the existing gui_layer_post hook already draws over minecraft:crosshair."
+migrate = "Read ClientHost::crosshair_living() and draw in gui_layer_post when event.layer is minecraft:crosshair."
