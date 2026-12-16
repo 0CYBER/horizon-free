@@ -1,0 +1,5 @@
+# Prepared-resource tests for particle payload dispatch (`ParticleTypes.CODEC`): /particle trail/item
+# options reaching guest packets, codec-refused options failing verbatim, and cloud block/item payloads.
+horizon-client game::commands::world_cmds::particle_command_tests::particle_options_the_codec_refuses_fail_without_success lib daily resources
+horizon-client game::commands::world_cmds::particle_command_tests::trail_and_item_options_reach_the_guest_packet lib daily resources
+horizon-client game::potions::cloud_particle::tests::cloud_block_and_item_payloads_resolve_against_the_game lib daily resources

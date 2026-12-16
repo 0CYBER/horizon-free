@@ -16,6 +16,13 @@ fn registries() -> Registries {
             tags: Vec::new(),
         },
     );
+    r.by_registry.insert(
+        "minecraft:block".into(),
+        RegistryIds {
+            ids: vec!["minecraft:stone".into()],
+            tags: Vec::new(),
+        },
+    );
     r
 }
 
@@ -108,6 +115,47 @@ fn particle_options_the_codecs_refuse_fail_the_argument() {
             "particle minecraft:item{item:{id:\"minecraft:not_an_item\",count:0}}",
             "Failed to parse either. First: Value must be within range [1;99]: 0; Unknown registry key in ResourceKey[minecraft:root / minecraft:item]: minecraft:not_an_item; Second: Not a string",
         ),
+        // TrailParticleOption.CODEC: duration is a positive int, target a Vec3.
+        (
+            "particle minecraft:trail{target:[0.0,0.0,0.0],color:0,duration:0}",
+            "Value must be within range [1;2147483647]: 0",
+        ),
+        (
+            "particle minecraft:trail{target:[1,2],color:0,duration:5}",
+            "Input is not a list of 3 elements",
+        ),
+        (
+            "particle minecraft:trail{target:[0.0,0.0,0.0],color:\"red\",duration:5}",
+            "Failed to parse either. First: Not a number; Second: Not a list: \"red\"",
+        ),
+        // VibrationParticleOption.SAFE_POSITION_SOURCE_CODEC: block only. The
+        // entity source decodes first (a required `source_entity` UUID).
+        (
+            "particle minecraft:vibration{destination:{type:\"entity\",source_entity:[I;1,2,3,4],y_offset:0.0},arrival_in_ticks:20}",
+            "Entity position sources are not allowed",
+        ),
+        (
+            "particle minecraft:vibration{destination:{type:\"entity\"},arrival_in_ticks:20}",
+            "No key source_entity in MapLike[{type:\"entity\"}]",
+        ),
+        (
+            "particle minecraft:vibration{destination:{type:\"foo\"},arrival_in_ticks:20}",
+            "Unknown registry key in ResourceKey[minecraft:root / minecraft:position_source_type]: minecraft:foo",
+        ),
+        // BlockParticleOption.BLOCK_STATE_CODEC: the block must be registered.
+        (
+            "particle minecraft:block{block_state:\"minecraft:notablock\"}",
+            "Failed to parse either. First: Failed to parse either. First: Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: minecraft:notablock; Second: Not a map: \"minecraft:notablock\"; Second: Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: minecraft:notablock",
+        ),
+        (
+            "particle minecraft:block{block_state:{id:\"minecraft:notablock\"}}",
+            "Failed to parse either. First: Failed to parse either. First: Not a string; Second: Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: minecraft:notablock; Second: Not a string",
+        ),
+        // GeyserParticleOptions.water_blocks is a positive int.
+        (
+            "particle minecraft:geyser{water_blocks:0}",
+            "Value must be within range [1;2147483647]: 0",
+        ),
     ] {
         assert_eq!(
             error(line)
@@ -134,6 +182,12 @@ fn particle_options_the_codecs_accept_still_parse() {
         "particle minecraft:item{item:{id:\"minecraft:stone\",count:5}}",
         "particle minecraft:item{item:{id:\"minecraft:stone\",count:1.5}}",
         "particle minecraft:block{block_state:\"minecraft:stone\"}",
+        "particle minecraft:block{block_state:{id:\"minecraft:stone\"}}",
+        "particle minecraft:trail{target:[0.0,0.0,0.0],color:16777215,duration:5}",
+        "particle minecraft:trail{target:[L;1L,2L,3L],color:0,duration:5}",
+        "particle minecraft:vibration{destination:{type:\"minecraft:block\",pos:[0,0,0]},arrival_in_ticks:5}",
+        "particle minecraft:entity_effect{color:[1.0,0.0,0.0,1.0]}",
+        "particle minecraft:geyser{water_blocks:3}",
     ] {
         assert_eq!(error(line), None, "{line}");
     }

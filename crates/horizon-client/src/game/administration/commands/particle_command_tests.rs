@@ -96,6 +96,14 @@ fn particle_options_carry_their_codec_data() {
         vibration.vibration,
         Some((PositionSource::Block([0, 64, 0]), [0.5, 64.5, 0.5], 20))
     );
+    // TrailParticleOption: its target, colour and duration.
+    let trail = drawn(
+        &mut game,
+        "particle minecraft:trail{target:[1.0,2.0,3.0],color:16711680,duration:20} 0.5 100.5 0.5 0 0 0 0 1",
+    );
+    assert_eq!(trail.ty, ParticleType::Trail);
+    assert_eq!(trail.trail, Some(([1.0, 2.0, 3.0], 20)));
+    assert_eq!(trail.color, [1.0, 0.0, 0.0, 1.0]);
 }
 
 /// The crumbs the command names are drawn: `TerrainParticle.CrumblingProvider`
@@ -242,5 +250,116 @@ fn the_success_line_names_the_registry_key() {
         assert_eq!(told, ["Displaying particle minecraft:item"]);
         assert_eq!(made.len(), 1);
         assert_eq!(made[0].0.ty, ParticleType::Item);
+    });
+}
+
+/// The wire data `Hub::particle` encodes for `options`, against the real
+/// registries, with the sync data it decoded against.
+fn wire_data(
+    options: &ParticleOptions,
+) -> (
+    Option<horizon_protocol::entity_data::ParticleData>,
+    Arc<horizon_client::lan::data::SyncData>,
+) {
+    let root = std::path::PathBuf::from(std::env::var_os("HORIZON_TEST_RESOURCES").unwrap());
+    let mut sync = horizon_client::lan::data::SyncData::empty();
+    sync.builtin = horizon_protocol::registry::Builtin::load(
+        &horizon_protocol::registry::Builtin::find(&root).unwrap(),
+    )
+    .unwrap();
+    let sync = Arc::new(sync);
+    let (hub, _, _) =
+        crate::game::lan_particles::tests::test_hub("Command particle", vec![], Some(sync.clone()));
+    (hub.particle(options, None).and_then(|p| p.data), sync)
+}
+
+/// Trail and item options the command makes carry what a guest's packet
+/// needs: the trail's target/colour/duration and the item's stack template.
+#[test]
+#[ignore = "daily"]
+fn trail_and_item_options_reach_the_guest_packet() {
+    with_owner_game(|game| {
+        let (ok, told, made) = run(
+            game,
+            "particle minecraft:trail{target:[1.0,64.0,3.0],color:16711680,duration:20} 0.5 65.0 0.5",
+        );
+        assert!(ok);
+        assert_eq!(told, ["Displaying particle minecraft:trail"]);
+        assert_eq!(made.len(), 1);
+        let (data, _) = wire_data(&made[0].0);
+        assert_eq!(
+            data,
+            Some(horizon_protocol::entity_data::ParticleData::Trail(
+                [1.0, 64.0, 3.0],
+                0xFF0000,
+                20
+            ))
+        );
+
+        let (ok, told, made) = run(
+            game,
+            "particle minecraft:item{item:\"minecraft:stone\"} 0.5 65.0 0.5",
+        );
+        assert!(ok);
+        assert_eq!(told, ["Displaying particle minecraft:item"]);
+        assert_eq!(made.len(), 1);
+        assert_eq!(
+            made[0].0.item_stack,
+            Some(horizon_client::items::ItemStack::new("minecraft:stone", 1))
+        );
+        let (data, sync) = wire_data(&made[0].0);
+        let Some(horizon_protocol::entity_data::ParticleData::Item(stack)) = data else {
+            panic!("not an item particle: {data:?}");
+        };
+        assert_eq!(
+            sync.builtin.get("minecraft:item").unwrap().name(stack.item),
+            Some("minecraft:stone")
+        );
+    });
+}
+
+/// Options the type's codec refuses are `particle.invalidOptions` errors and
+/// make no particle and no success line (`ParticleArgument.readParticle`).
+#[test]
+#[ignore = "daily"]
+fn particle_options_the_codec_refuses_fail_without_success() {
+    with_owner_game(|game| {
+        for (command, message) in [
+            (
+                "particle minecraft:vibration{destination:{type:\"entity\",source_entity:[I;1,2,3,4],y_offset:0.0},arrival_in_ticks:20} 0.5 65.0 0.5",
+                "Can't parse particle options: Entity position sources are not allowed",
+            ),
+            (
+                "particle minecraft:block{block_state:\"minecraft:notablock\"} 0.5 65.0 0.5",
+                "Can't parse particle options: Failed to parse either. First: Failed to parse either. First: Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: minecraft:notablock; Second: Not a map: \"minecraft:notablock\"; Second: Unknown registry key in ResourceKey[minecraft:root / minecraft:block]: minecraft:notablock",
+            ),
+            (
+                "particle minecraft:trail{target:[0.0,0.0,0.0],color:0,duration:0} 0.5 65.0 0.5",
+                "Can't parse particle options: Value must be within range [1;2147483647]: 0",
+            ),
+            // SpellParticleOption's fields are all optional, but a present
+            // one its codec refuses is still an error, never a default.
+            (
+                "particle minecraft:effect{color:\"red\",power:1} 0.5 65.0 0.5",
+                "Can't parse particle options: Not a number",
+            ),
+            (
+                "particle minecraft:instant_effect{power:\"fast\"} 0.5 65.0 0.5",
+                "Can't parse particle options: Not a number",
+            ),
+        ] {
+            let (ok, told, made) = run(game, command);
+            assert!(!ok, "{command}");
+            assert_eq!(told, [message], "{command}");
+            assert!(made.is_empty(), "{command} made a particle");
+        }
+        // `FULL_CODEC` reads block properties as a string map: a non-string
+        // property value refuses the options instead of being dropped.
+        let (ok, _told, made) = run(
+            game,
+            "particle minecraft:block{block_state:{id:\"minecraft:oak_log\",properties:{axis:1}}} 0.5 65.0 0.5",
+        );
+        assert!(!ok);
+        assert!(made.is_empty(), "a dropped property made a particle");
     });
 }

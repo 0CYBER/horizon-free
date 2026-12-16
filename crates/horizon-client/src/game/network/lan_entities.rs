@@ -873,6 +873,23 @@ impl Game<'_> {
     /// Primed TNT, falling blocks, projectiles, tridents, firework rockets and
     /// end crystals, as guests track them.
     fn lan_projectile_states(&mut self, out: &mut States, after: u32) {
+        // Cloud particles resolve against the game (block sprite/state, item
+        // layers); do it before the host borrow below is taken.
+        let cloud_particles: Vec<(
+            u32,
+            horizon_client::particles::ParticleOptions,
+            Option<horizon_world::registry::BlockStateId>,
+        )> = self
+            .breath_clouds
+            .iter()
+            .filter(|b| b.id > after)
+            .filter_map(|b| {
+                b.potion
+                    .as_ref()
+                    .map(|p| (b.id, self.resolved_cloud_particle(p, b.at)))
+            })
+            .map(|(id, (options, state))| (id, options, state))
+            .collect();
         let Some(host) = self.lan.as_mut() else {
             return;
         };
@@ -1206,7 +1223,10 @@ impl Game<'_> {
             // through `network_particle` would drop it and leave the client
             // on the default white particle.
             let particle = match &b.potion {
-                Some(p) => hub.particle(&p.particle(), None),
+                Some(_) => cloud_particles
+                    .iter()
+                    .find(|(id, _, _)| *id == b.id)
+                    .and_then(|(_, options, state)| hub.particle(options, *state)),
                 None => breath.clone(),
             };
             let e = add_state(out, b.id, "minecraft:area_effect_cloud", b.at, 0.0, false);

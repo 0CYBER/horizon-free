@@ -2,6 +2,7 @@
 //! decoded by the type's own codec (`ParticleTypes.CODEC`); `/particle`
 //! decodes its options with the same function.
 
+use horizon_client::items::ItemStack;
 use horizon_client::particles::{ParticleOptions, ParticleType};
 use horizon_core::nbt::{Compound, Tag};
 use mod_api::client::particles::PositionSource;
@@ -17,6 +18,37 @@ fn tag_f32(tag: &Tag) -> Option<f32> {
         Tag::Double(v) => f64::from_bits(*v) as f32,
         _ => return None,
     })
+}
+/// A number tag as a double.
+fn tag_f64(tag: &Tag) -> Option<f64> {
+    Some(match tag {
+        Tag::Byte(v) => f64::from(*v),
+        Tag::Short(v) => f64::from(*v),
+        Tag::Int(v) => f64::from(*v),
+        Tag::Long(v) => *v as f64,
+        Tag::Float(v) => f64::from(f32::from_bits(*v)),
+        Tag::Double(v) => f64::from_bits(*v),
+        _ => return None,
+    })
+}
+/// `Vec3.CODEC`: three numbers, as a list (or a byte/int/long array, as
+/// `BlockPos` reads its int stream).
+fn tag_vec3(tag: Option<&Tag>) -> Option<[f64; 3]> {
+    match tag? {
+        Tag::ByteArray(values) if values.len() == 3 => {
+            Some([0, 1, 2].map(|i| f64::from(values[i])))
+        }
+        Tag::IntArray(values) if values.len() == 3 => Some([0, 1, 2].map(|i| f64::from(values[i]))),
+        Tag::LongArray(values) if values.len() == 3 => Some([0, 1, 2].map(|i| values[i] as f64)),
+        Tag::List(l) if l.len() == 3 => {
+            let mut pos = [0.0; 3];
+            for (slot, value) in pos.iter_mut().zip(l) {
+                *slot = tag_f64(value)?;
+            }
+            Some(pos)
+        }
+        _ => None,
+    }
 }
 /// A number tag as `Codec.INT` reads it (`Number.intValue`).
 fn tag_i32(tag: &Tag) -> Option<i32> {
@@ -70,6 +102,104 @@ fn tag_block_pos(tag: Option<&Tag>) -> Option<[i32; 3]> {
         _ => None,
     }
 }
+/// `ItemParticleOption`'s stack (`ItemStackTemplate.CODEC`): a bare item id,
+/// or `{id, count, components}` as `ItemStack.CODEC` reads it. The count
+/// converts as `Codec.INT` converts it (`Number.intValue`, truncating a
+/// `Long`), as the command codec reads it; `from_nbt`'s saved-form range
+/// check would instead default an out-of-i64-range count.
+pub(in crate::game) fn item_particle_stack(tag: &Tag) -> Option<ItemStack> {
+    match tag {
+        Tag::String(_) => {
+            let Tag::Compound(map) = Tag::compound([("id", tag.clone())]) else {
+                return None;
+            };
+            ItemStack::from_nbt(&map)
+        }
+        Tag::Compound(map) => {
+            let mut stack = ItemStack::from_nbt(map)?;
+            if let Some(count) = map
+                .get(&"count".into())
+                .and_then(tag_i32)
+                .filter(|count| (1..=99).contains(count))
+            {
+                stack.count = count as u32;
+            }
+            Some(stack)
+        }
+        _ => None,
+    }
+}
+/// `BlockParticleOption`'s state (`BlockState.CODEC`): a block id, or
+/// `{id, properties}`; the saved-chunk forms (`{Name, Properties}`, and an
+/// `id[property=value]` string) read the same way. The id gains the
+/// `minecraft:` namespace when it has none, as the registry key codec reads it.
+pub(in crate::game) fn block_state_parts(tag: &Tag) -> Option<(String, Vec<(String, String)>)> {
+    // The registry key codec's reading: `:stone` and `stone` both name
+    // `minecraft:stone` (`Identifier.parse` fills an empty namespace).
+    let normalize = |id: &str| {
+        horizon_client_core::identifier::parse_identifier(id).unwrap_or_else(|| {
+            if id.contains(':') {
+                id.to_owned()
+            } else {
+                format!("minecraft:{id}")
+            }
+        })
+    };
+    let text = |t: &Tag| match t {
+        Tag::String(s) => Some(s.to_string_lossy()),
+        _ => None,
+    };
+    match tag {
+        Tag::String(s) => {
+            let s = s.to_string_lossy();
+            let (id, props) = match s.split_once('[') {
+                Some((id, rest)) => (id.trim(), rest.trim_end_matches(']')),
+                None => (s.trim(), ""),
+            };
+            if id.is_empty() {
+                return None;
+            }
+            let props = props
+                .split(',')
+                .filter_map(|pair| pair.split_once('='))
+                .map(|(k, v)| (k.trim().to_owned(), v.trim().trim_matches('"').to_owned()))
+                .collect();
+            Some((normalize(id), props))
+        }
+        Tag::Compound(map) => {
+            let id = ["id", "Name"]
+                .iter()
+                .find_map(|key| map.get(&(*key).into()).and_then(text))?;
+            // `FULL_CODEC` reads `properties` as a string map: a present
+            // `properties` that is no such map (or carries a non-string
+            // value) refuses the whole state, never a dropped property.
+            let mut props = Vec::new();
+            for key in ["properties", "Properties"] {
+                if let Some(value) = map.get(&key.into()) {
+                    let Tag::Compound(p) = value else {
+                        return None;
+                    };
+                    for (k, v) in p {
+                        props.push((k.to_string_lossy(), text(v)?));
+                    }
+                    break;
+                }
+            }
+            Some((normalize(id.trim()), props))
+        }
+        _ => None,
+    }
+}
+/// `block_state_parts` as the text `BlockStateArgument` reads (`id[k=v,...]`).
+pub(in crate::game) fn block_state_text(tag: &Tag) -> Option<String> {
+    let (id, props) = block_state_parts(tag)?;
+    if props.is_empty() {
+        Some(id)
+    } else {
+        let pairs: Vec<String> = props.iter().map(|(k, v)| format!("{k}={v}")).collect();
+        Some(format!("{id}[{}]", pairs.join(",")))
+    }
+}
 /// The particle a saved `custom_particle` names (`ParticleTypes.CODEC`).
 pub(super) fn custom_particle_options(tag: &Tag) -> Option<ParticleOptions> {
     let Tag::Compound(map) = tag else {
@@ -80,15 +210,23 @@ pub(super) fn custom_particle_options(tag: &Tag) -> Option<ParticleOptions> {
     };
     particle_options(ParticleType::from_name(&name.to_string_lossy())?, map)
 }
-/// `ParticleTypes.CODEC`'s payload for `ty`: the type's own options codec. A
-/// type that carries a block or an item, or one that does not decode, gives
-/// `None`.
+/// `ParticleTypes.CODEC`'s payload for `ty`: the type's own options codec.
+/// The block types give `None` here: their sprite and tint (and the state a
+/// LAN host sends) only the game resolves (`block_state_parts`, then
+/// `Game::particle_sprite`), as `received_particle` does for the wire. An
+/// item gives its unresolved `item_stack`; the game resolves its layers.
+/// One that does not decode gives `None`.
 pub(in crate::game) fn particle_options(
     ty: ParticleType,
     map: &Compound,
 ) -> Option<ParticleOptions> {
     let field = |key: &str| map.get(&key.into());
-    let float = |key: &str, default: f32| field(key).and_then(tag_f32).unwrap_or(default);
+    // An optional float field (`power`): absent takes the default, present
+    // must decode as a number or the whole options refuse.
+    let optional_float = |key: &str, default: f32| match field(key) {
+        Some(value) => tag_f32(value),
+        None => Some(default),
+    };
     // ScalableParticleOptionsBase.SCALE: required, within [0.01, 4].
     let scale = || {
         field("scale")
@@ -100,12 +238,21 @@ pub(in crate::game) fn particle_options(
         | ParticleType::BlockCrumble
         | ParticleType::BlockMarker
         | ParticleType::FallingDust
-        | ParticleType::DustPillar
-        | ParticleType::Item
-        // TrailParticleOption's `target` is a literal point, but a LAN host
-        // sends no trail (`lan_particles::hub_particle`), so drawing it here
-        // would draw it for the host only.
-        | ParticleType::Trail => return None,
+        | ParticleType::DustPillar => return None,
+        // ItemParticleOption: the stack template, unresolved for the wire.
+        ParticleType::Item => ParticleOptions {
+            item_stack: Some(item_particle_stack(field("item")?)?),
+            ..ParticleOptions::simple(ty)
+        },
+        // TrailParticleOption: `target` (Vec3), `color` (RGB) and `duration`
+        // (positive int), all required.
+        ParticleType::Trail => {
+            let target = tag_vec3(field("target"))?;
+            let [r, g, b] = tag_rgb(field("color"))?;
+            let duration = tag_i32(field("duration")?).filter(|d| *d > 0)?;
+            let byte = |c: f32| ((c * 255.0).round() as u32) & 255;
+            ParticleOptions::trail(target, (byte(r) << 16) | (byte(g) << 8) | byte(b), duration)
+        }
         // GeyserParticleOptions / GeyserBaseParticleOptions: `water_blocks` is
         // a positive int, `burst_impulse_base` a float.
         ParticleType::Geyser | ParticleType::GeyserPlume => {
@@ -134,13 +281,13 @@ pub(in crate::game) fn particle_options(
                 None => [1.0; 3],
             };
             ParticleOptions {
-                scale: float("power", 1.0),
+                scale: optional_float("power", 1.0)?,
                 ..ParticleOptions::colored(ty, [r, g, b, 1.0])
             }
         }
         // PowerParticleOption.
         ParticleType::DragonBreath => ParticleOptions {
-            scale: float("power", 1.0),
+            scale: optional_float("power", 1.0)?,
             ..ParticleOptions::simple(ty)
         },
         // SculkChargeParticleOptions.roll and ShriekParticleOption.delay are required.
@@ -296,6 +443,25 @@ mod tests {
         );
         let spell = decode(vec![("type", s("effect"))]).unwrap();
         assert_eq!(spell.color[..3], [1.0, 1.0, 1.0]);
+        // SpellParticleOption: a present `power` (or colour) that does not
+        // decode as its codec reads it refuses the whole options.
+        assert_eq!(
+            decode(vec![("type", s("effect")), ("power", flt(2.0))])
+                .unwrap()
+                .scale,
+            2.0
+        );
+        assert!(decode(vec![("type", s("effect")), ("power", s("fast"))]).is_none());
+        assert!(
+            decode(vec![
+                ("type", s("effect")),
+                ("color", s("red")),
+                ("power", Tag::Int(1))
+            ])
+            .is_none()
+        );
+        assert!(decode(vec![("type", s("instant_effect")), ("power", s("fast"))]).is_none());
+        assert!(decode(vec![("type", s("dragon_breath")), ("power", s("fast"))]).is_none());
         let vibration = decode(vec![
             ("type", s("vibration")),
             (
@@ -308,6 +474,70 @@ mod tests {
         assert_eq!(
             vibration.vibration,
             Some((PositionSource::Block([0, 64, 0]), [0.5, 64.5, 0.5], 20))
+        );
+        // TrailParticleOption: target Vec3, RGB colour, positive duration.
+        let trail = decode(vec![
+            ("type", s("trail")),
+            (
+                "target",
+                Tag::List(vec![Tag::Int(1), Tag::Int(2), Tag::Int(3)]),
+            ),
+            ("color", Tag::Int(0xFF8000)),
+            ("duration", Tag::Int(20)),
+        ])
+        .unwrap();
+        assert_eq!(trail.ty, ParticleType::Trail);
+        assert_eq!(trail.trail, Some(([1.0, 2.0, 3.0], 20)));
+        // A long-array target reads as its three numbers, as the NBT ops do.
+        let array_trail = decode(vec![
+            ("type", s("trail")),
+            ("target", Tag::LongArray(vec![1, 2, 3])),
+            ("color", Tag::Int(0)),
+            ("duration", Tag::Int(5)),
+        ])
+        .unwrap();
+        assert_eq!(array_trail.trail, Some(([1.0, 2.0, 3.0], 5)));
+        assert_eq!(trail.color, [1.0, 128.0 / 255.0, 0.0, 1.0]);
+        assert!(
+            decode(vec![
+                ("type", s("trail")),
+                (
+                    "target",
+                    Tag::List(vec![Tag::Int(1), Tag::Int(2), Tag::Int(3)])
+                ),
+                ("color", Tag::Int(0)),
+                ("duration", Tag::Int(0)),
+            ])
+            .is_none()
+        );
+        // ItemParticleOption: the stack template, count included.
+        let item = decode(vec![
+            ("type", s("item")),
+            (
+                "item",
+                Tag::compound([("id", s("minecraft:apple")), ("count", Tag::Int(5))]),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(item.ty, ParticleType::Item);
+        assert_eq!(item.item_stack, Some(ItemStack::new("minecraft:apple", 5)));
+        let bare = decode(vec![("type", s("item")), ("item", s("apple"))]).unwrap();
+        assert_eq!(bare.item_stack, Some(ItemStack::new("minecraft:apple", 1)));
+        // A Long count converts through `intValue`, as the command codec reads it.
+        let long_count = decode(vec![
+            ("type", s("item")),
+            (
+                "item",
+                Tag::compound([
+                    ("id", s("minecraft:apple")),
+                    ("count", Tag::Long(4_294_967_301)),
+                ]),
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            long_count.item_stack,
+            Some(ItemStack::new("minecraft:apple", 5))
         );
         assert!(decode(vec![("type", s("sculk_charge"))]).is_none());
         assert!(decode(vec![("type", s("shriek"))]).is_none());
@@ -336,5 +566,109 @@ mod tests {
             panic!("not a compound");
         };
         assert_eq!(map.get(&"custom_particle".into()), Some(&particle));
+    }
+
+    /// `BlockParticleOption`'s state as `block_state_parts` reads it: the
+    /// codec's string and `{id, properties}` forms, and the saved-chunk
+    /// `{Name, Properties}` form, all to (id, properties).
+    #[test]
+    fn block_state_parts_read_every_form() {
+        let s = |v: &str| Tag::String(v.into());
+        assert_eq!(
+            block_state_parts(&s("minecraft:oak_log[axis=x]")),
+            Some((
+                "minecraft:oak_log".into(),
+                vec![("axis".into(), "x".into())]
+            ))
+        );
+        assert_eq!(
+            block_state_parts(&Tag::compound([("id", s("minecraft:stone"))])),
+            Some(("minecraft:stone".into(), vec![]))
+        );
+        assert_eq!(
+            block_state_parts(&Tag::compound([
+                ("Name", s("minecraft:oak_stairs")),
+                ("Properties", Tag::compound([("facing", s("east"))])),
+            ])),
+            Some((
+                "minecraft:oak_stairs".into(),
+                vec![("facing".into(), "east".into())]
+            ))
+        );
+        assert_eq!(
+            block_state_text(&Tag::compound([
+                ("id", s("minecraft:oak_log")),
+                ("properties", Tag::compound([("axis", s("y"))])),
+            ])),
+            Some("minecraft:oak_log[axis=y]".into())
+        );
+        assert_eq!(block_state_parts(&Tag::Int(3)), None);
+        // `FULL_CODEC`'s string map: a non-string property value (or a
+        // `properties` that is no map) refuses the whole state.
+        assert_eq!(
+            block_state_parts(&Tag::compound([
+                ("id", s("minecraft:oak_log")),
+                ("properties", Tag::compound([("axis", Tag::Int(1))])),
+            ])),
+            None
+        );
+        assert_eq!(
+            block_state_parts(&Tag::compound([
+                ("id", s("minecraft:oak_log")),
+                ("properties", Tag::Int(1)),
+            ])),
+            None
+        );
+        // An empty namespace reads as `minecraft:`, as `Identifier.parse` does.
+        assert_eq!(
+            block_state_parts(&s(":stone")),
+            Some(("minecraft:stone".into(), vec![]))
+        );
+    }
+
+    /// A cloud whose custom particle carries a block or an item draws that
+    /// payload (resolved against the game), not the potion-coloured puff.
+    #[test]
+    #[ignore = "daily"]
+    fn cloud_block_and_item_payloads_resolve_against_the_game() {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let s = |v: &str| Tag::String(v.into());
+            let cloud = |custom: Tag| {
+                let tag = Tag::compound([
+                    ("Pos", Tag::List(vec![Tag::Double(0f64.to_bits()); 3])),
+                    ("Radius", flt(3.0)),
+                    ("Duration", Tag::Int(200)),
+                    ("custom_particle", custom),
+                ]);
+                crate::game::potions::potion_cloud_from_nbt(&tag)
+                    .unwrap()
+                    .1
+                    .potion
+                    .unwrap()
+            };
+            let block_cloud = cloud(Tag::compound([
+                ("type", s("minecraft:block")),
+                ("block_state", s("minecraft:stone")),
+            ]));
+            let (options, state) = game.resolved_cloud_particle(&block_cloud, [0.5, 64.5, 0.5]);
+            assert_eq!(options.ty, ParticleType::Block);
+            assert_eq!(
+                options.block,
+                Some(("block/stone".into(), 0xFFFFFF)),
+                "the named block's crumbs"
+            );
+            assert!(state.is_some(), "the wire state rides along");
+            let item_cloud = cloud(Tag::compound([
+                ("type", s("item")),
+                ("item", s("minecraft:apple")),
+            ]));
+            let (options, _) = game.resolved_cloud_particle(&item_cloud, [0.5, 64.5, 0.5]);
+            assert_eq!(options.ty, ParticleType::Item);
+            assert_eq!(options.item, Some(vec!["item/apple".into()]));
+            assert_eq!(
+                options.item_stack.as_ref().map(|stack| &*stack.item),
+                Some("minecraft:apple")
+            );
+        });
     }
 }
