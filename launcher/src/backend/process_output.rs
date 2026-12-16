@@ -130,17 +130,17 @@ fn exited(child: &Child) -> io::Result<bool> {
 /// cannot be reused while we may still need to kill its tree).
 #[cfg(windows)]
 fn exited(child: &Child) -> io::Result<bool> {
-    use std::os::windows::io::AsHandle;
+    use std::os::windows::io::AsRawHandle;
     use windows_sys::Win32::Foundation::STILL_ACTIVE;
     use windows_sys::Win32::System::Threading::GetExitCodeProcess;
     let mut code = 0u32;
     // SAFETY: the handle is borrowed from `child` and outlives the call; `code` is
     // valid storage for the duration of the call.
-    let ok = unsafe { GetExitCodeProcess(child.as_handle().as_raw_handle(), &mut code) };
+    let ok = unsafe { GetExitCodeProcess(child.as_raw_handle(), &mut code) };
     if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-    Ok(code != STILL_ACTIVE)
+    Ok(code as i32 != STILL_ACTIVE)
 }
 
 /// Kills `child` and its process tree (process group on Unix, `taskkill /T /F` on Windows)
