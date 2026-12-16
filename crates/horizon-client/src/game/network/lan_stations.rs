@@ -374,7 +374,7 @@ impl Game<'_> {
                 } else {
                     gs.menu.anvil_take(&self.menu_env());
                     let dropped = std::mem::take(&mut gs.menu.dropped);
-                    self.drop_guest_items(gi, dropped);
+                    self.drop_guest_items_thrown(gi, dropped);
                 }
             }
             // GrindstoneEvent.OnTakeItem: the taken result's onTake waits for the mods.

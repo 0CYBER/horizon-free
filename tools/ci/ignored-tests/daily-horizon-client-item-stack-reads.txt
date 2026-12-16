@@ -1,0 +1,7 @@
+# Prepared-resource tests for item stack reads and setters, hopper and dispenser menus, and canceled item tosses.
+# Rows: PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::native_give_stack_tests::item_ids_lists_every_registered_item lib daily resources
+horizon-client game::native_give_stack_tests::item_to_snbt_reads_back_through_item_from_snbt lib daily resources
+horizon-client game::native_hooks::item_toss::item_toss_return_tests::a_canceled_toss_that_asked_gets_its_stack_back_and_no_item lib daily resources
+horizon-client game::native_hooks::item_toss::item_toss_return_tests::a_refund_into_a_full_inventory_does_not_toss_again lib daily resources
+horizon-client game::native_menus::typed_menu_tests::a_hopper_and_a_dispenser_menu_have_their_own_slot_counts lib daily resources

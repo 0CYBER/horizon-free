@@ -346,7 +346,7 @@ impl Game<'_> {
                 }
             });
         }
-        self.drop_guest_items(gi, dropped);
+        self.drop_guest_items_thrown(gi, dropped);
         Some(result)
     }
 

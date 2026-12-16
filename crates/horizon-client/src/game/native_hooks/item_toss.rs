@@ -41,14 +41,30 @@ impl Game<'_> {
             self.native_lifecycle.held_joins.push(id);
             self.native_item_toss(player, item, &mut canceled);
             self.native_lifecycle.held_joins.pop();
+            let asked_back = self.native_lifecycle.return_on_cancel.contains(&id);
+            self.native_lifecycle
+                .return_on_cancel
+                .retain(|&held| held != id);
             if canceled {
-                // A canceled toss never enters the world; what was thrown is gone.
+                // A canceled toss never enters the world; what was thrown is gone, unless the
+                // listener asked for it back (`item_entity_return_on_cancel`).
+                let back = asked_back
+                    .then(|| {
+                        self.dropped
+                            .iter()
+                            .find(|d| d.id == id)
+                            .map(|d| d.stack.clone())
+                    })
+                    .flatten();
                 if let Some(at) = self.dropped.iter().rposition(|d| d.id == id) {
                     self.remove_dropped(at);
                 }
                 self.forget_entity(id);
                 // What the listeners spawned waited behind the toss.
                 self.native_joins_flush(false, 0);
+                if let Some(stack) = back {
+                    self.give_acting_stack_untossed(stack, at, v, thrower);
+                }
                 return None;
             }
         }
@@ -229,6 +245,117 @@ mod item_toss_tests {
                     assert_eq!(*probe.order.lock().unwrap(), ["join", "spawn"]);
                     assert!(game.dropped.iter().any(|d| d.id == spawned));
                 }
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod item_toss_return_tests {
+    use super::*;
+    use mod_api::{Flow, Hooks, ItemTossEvent, ModEntry, ServerHost};
+    use mod_platform::testing::with_mods;
+
+    /// Asks for the tossed stone back, then cancels the toss.
+    struct ReturnOnCancel;
+    #[mod_api::__subscriptions]
+    impl Hooks for ReturnOnCancel {
+        fn item_toss(&self, host: &mut dyn ServerHost, event: &mut ItemTossEvent) -> Flow {
+            assert!(event.item.return_on_cancel(host));
+            Flow::Cancel
+        }
+    }
+
+    /// A canceled toss that asked for its stack back leaves no item in the world; the stack
+    /// goes to the thrower's inventory (the inventory is not read here yet, see the PR).
+    #[test]
+    #[ignore = "daily"]
+    fn a_canceled_toss_that_asked_gets_its_stack_back_and_no_item() {
+        let mods = vec![ModEntry::new("toss_return_probe", Box::new(ReturnOnCancel))];
+        with_mods(mods.into(), || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::ZERO,
+                    )
+                    .unwrap(),
+                );
+                // The refund flashes out of the player's head as a fake item (`makeFakeItem`: no pickup,
+                // delay 32767); only a real item entity counts as joining the world.
+                let real = |game: &Game<'_>| {
+                    game.dropped
+                        .iter()
+                        .filter(|d| d.pickup_delay != 32767)
+                        .count()
+                };
+                let before = real(game);
+                let stone = ItemStack::new("minecraft:stone", 1);
+                assert!(
+                    game.throw_from_eyes(stone, [0.5, 65.0, 0.5], false, true)
+                        .is_none()
+                );
+                assert_eq!(real(game), before, "no item joins the world");
+                // A whole held stack comes back whole, not as the one-item copy of a flash.
+                let slot = game.selected;
+                game.inventory[slot] = Some(ItemStack::new("minecraft:stone", 5));
+                assert!(!game.drop_held(true));
+                assert_eq!(real(game), before, "still no item in the world");
+                let stone_back: i64 = game
+                    .inventory
+                    .iter()
+                    .flatten()
+                    .filter(|stack| &*stack.item == "minecraft:stone")
+                    .map(|stack| stack.count as i64)
+                    .sum();
+                assert_eq!(stone_back, 5, "all five stones are back in the inventory");
+            });
+        });
+    }
+
+    /// Counts tosses; asks for the stack back and cancels each.
+    struct CountingReturn(std::sync::Arc<std::sync::atomic::AtomicU32>);
+    #[mod_api::__subscriptions]
+    impl Hooks for CountingReturn {
+        fn item_toss(&self, host: &mut dyn ServerHost, event: &mut ItemTossEvent) -> Flow {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            assert!(event.item.return_on_cancel(host));
+            Flow::Cancel
+        }
+    }
+
+    /// With a full inventory the refund of a canceled toss is not tossed again: the listener
+    /// hears one toss and the overflow lands in the world as one item.
+    #[test]
+    #[ignore = "daily"]
+    fn a_refund_into_a_full_inventory_does_not_toss_again() {
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let mods = vec![ModEntry::new(
+            "toss_full_probe",
+            Box::new(CountingReturn(heard.clone())),
+        )];
+        with_mods(mods.into(), || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                game.options.dedicated = Some(Vec::new());
+                game.player = Some(
+                    horizon_client::motion::PlayerMotion::new(
+                        game.motion,
+                        horizon_core::geometry::Vec3::ZERO,
+                    )
+                    .unwrap(),
+                );
+                for slot in game.inventory.iter_mut() {
+                    *slot = Some(ItemStack::new("minecraft:diamond", 64));
+                }
+                let before = game.dropped.len();
+                let stone = ItemStack::new("minecraft:stone", 1);
+                assert!(
+                    game.throw_from_eyes(stone, [0.5, 65.0, 0.5], false, true)
+                        .is_none()
+                );
+                assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
+                assert_eq!(game.dropped.len(), before + 1, "the overflow lands once");
             });
         });
     }

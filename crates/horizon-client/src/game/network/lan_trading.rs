@@ -420,7 +420,7 @@ impl Game<'_> {
             });
         }
         gm.merchant.session = session;
-        self.drop_guest_items(gi, dropped);
+        self.drop_guest_items_thrown(gi, dropped);
         if refresh_offers || offers_refreshed {
             self.lan_send_offers(conn, &mut gm, true);
         }

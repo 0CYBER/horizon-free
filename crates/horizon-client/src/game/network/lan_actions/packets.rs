@@ -948,14 +948,14 @@ impl Game<'_> {
                 }
                 if let Some(observed) = observed {
                     let mut spawned = Vec::with_capacity(drops.len());
-                    self.drop_guest_items_reporting(gi, drops, |game, id| {
+                    self.drop_guest_items_reporting(gi, drops, true, |game, id| {
                         spawned.push(id.map(|id| game.provenance_entity_uuid(id)));
                     });
                     if let Some(host) = self.lan.as_mut() {
                         observed.record(&mut host.hub, &p, &spawned);
                     }
                 } else {
-                    self.drop_guest_items(gi, drops);
+                    self.drop_guest_items_reporting(gi, drops, true, |_, _| {});
                 }
             }
             S::ContainerClose(p) => {

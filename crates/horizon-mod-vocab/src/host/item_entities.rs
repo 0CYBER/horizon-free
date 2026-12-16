@@ -90,6 +90,14 @@ pub trait ItemEntitiesBackendMut {
     #[access(WorldOnly)]
     fn item_entity_set_target(&mut self, item: ItemEntityRef, target: Option<u128>) -> bool;
     /// Side: server.
+    /// Asks that the stack of the item `item` whose toss `item_toss` is hearing goes back to the
+    /// thrower's inventory if the listener cancels that toss, instead of being lost: what does
+    /// not fit is thrown for them to pick up. It is only valid during that `item_toss` call; false
+    /// for any other item, a toss not being heard now, or outside a server. A toss that is not
+    /// canceled is unaffected.
+    #[access(WorldOnly)]
+    fn item_entity_return_on_cancel(&mut self, item: ItemEntityRef) -> bool;
+    /// Side: server.
     /// `ItemEntity.playerTouch` now: runs the game's own pickup for `player` and `item`,
     /// with its pickup delay and target checks, `item_picked_up`, `item_picked_up_post`
     /// or `item_picked_up_partial`, `Inventory.add` (what does not fit stays on the ground),

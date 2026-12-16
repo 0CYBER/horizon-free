@@ -724,30 +724,60 @@ impl Game<'_> {
         }
     }
 
+    /// What a guest's menu gives back when it closes (`Player.drop(stack, false)`): each stack is thrown
+    /// as the guest, so a mod's `item_toss` hears it.
     pub(in crate::game) fn drop_guest_items(&mut self, gi: usize, stacks: Vec<ItemStack>) {
-        self.drop_guest_items_reporting(gi, stacks, |_, _| {});
+        self.drop_guest_items_reporting(gi, stacks, false, |_, _| {});
     }
 
+    /// What a click of the guest's menu threw out (a click outside the window, a throw key over a
+    /// slot): `Player.drop(stack, true)`.
+    pub(in crate::game) fn drop_guest_items_thrown(&mut self, gi: usize, stacks: Vec<ItemStack>) {
+        self.drop_guest_items_reporting(gi, stacks, true, |_, _| {});
+    }
+
+    /// Throws each stack as the guest `gi`, the way the host's own drops go: through `Player.drop`, so the
+    /// `item_toss` hook hears it, a cancel with `return_on_cancel` gives the stack back and the item entity
+    /// has the guest as its thrower. `thrown_from_hand` is `Player.drop(stack, true)`, a click outside the
+    /// window and a menu's throw; `false` is what a menu hands back when it closes. `spawned` hears each
+    /// item's id (none for a toss a mod canceled).
     pub(super) fn drop_guest_items_reporting(
         &mut self,
         gi: usize,
         stacks: Vec<ItemStack>,
+        thrown_from_hand: bool,
         mut spawned: impl FnMut(&mut Self, Option<u32>),
     ) {
         let Some(host) = self.lan.as_ref() else {
             return;
         };
         let g = &host.hub.guests[gi];
+        let conn = g.conn;
         let eye = [
             g.position[0],
             g.position[1] + g.eye_height() - f64::from(0.3f32),
             g.position[2],
         ];
         let (yaw, pitch) = (g.yaw, g.pitch);
-        let mut r = horizon_client::random_source::entity(); // the guest's Entity.random
         for stack in stacks {
-            let v = horizon_client::entities::drop_motion(&mut r, yaw, pitch, false);
-            let id = self.spawn_item(stack, eye, v, 40);
+            let kept = stack.clone();
+            let thrown = self.as_guest_here(conn, |game| {
+                if thrown_from_hand {
+                    game.player_drop(stack)
+                } else {
+                    game.drop_stack_from_eyes(stack, false)
+                }
+            });
+            let id = match thrown {
+                Some(id) => id,
+                // The guest could not be put in place (another turn is running): the stack is thrown
+                // from where the guest stands, as before, rather than lost.
+                None => {
+                    let mut r = horizon_client::random_source::entity();
+                    let v = horizon_client::entities::drop_motion(&mut r, yaw, pitch, false);
+                    self.spawn_item(kept, eye, v, 40)
+                }
+            };
             spawned(self, id);
         }
     }

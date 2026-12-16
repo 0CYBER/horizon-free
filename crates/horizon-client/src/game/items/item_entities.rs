@@ -1155,11 +1155,26 @@ impl Game<'_> {
     }
 
     /// A guest's drop key. A drop the held item's Part refused sends the
-    /// inventory back, undoing the removal the client predicted.
+    /// inventory back, undoing the removal the client predicted, and so does a drop that left
+    /// the slot other than a plain drop would (a refund after a canceled toss).
     pub(in crate::game) fn guest_drop_held(&mut self, gi: usize, conn: u32, all: bool) {
-        let kept = self.as_guest(conn, |g| g.drop_held(all)) == Some(true);
+        // The slot a plain drop leaves. A mod can change it (a canceled toss that asked for its
+        // stack back refunds it), and then the guest's prediction is wrong as well.
+        let (kept, diverged) = self
+            .as_guest(conn, |g| {
+                let selected = g.selected;
+                let mut predicted = g.inventory[selected].clone();
+                horizon_client::items::take_held_drop(&mut predicted, all, g.spectator());
+                let kept = g.drop_held(all);
+                // A listener may also have moved the selection, which the guest never predicted.
+                (
+                    kept,
+                    g.selected != selected || g.inventory[selected] != predicted,
+                )
+            })
+            .unwrap_or((false, false));
         if let Some(host) = self.lan.as_mut() {
-            if kept {
+            if kept || diverged {
                 host.hub.send_inventory(gi);
             } else {
                 host.hub.guests.update(gi, |g| g.told_selected());

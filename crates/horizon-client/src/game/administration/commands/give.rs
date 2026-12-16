@@ -153,6 +153,30 @@ impl Game<'_> {
             self.after_commit(crate::game::transactions::After::GivePickup(uuid, flash));
         }
     }
+    /// `give_acting_stack` for a refunded canceled toss: what does not fit is spawned at `at`
+    /// without asking `item_toss` again, so a listener that cancels cannot loop.
+    pub(in crate::game) fn give_acting_stack_untossed(
+        &mut self,
+        stack: ItemStack,
+        at: [f64; 3],
+        v: [f64; 3],
+        owner: Option<[i32; 4]>,
+    ) {
+        let uuid = self.native_acting_id();
+        self.journal_player(uuid);
+        let mut flash = stack.clone();
+        flash.count = 1;
+        match self.add_stack_to_inventory(stack) {
+            Some(rest) => {
+                let spawned = self.spawn_item(rest, at, v, 0);
+                if let Some(item) = spawned.and_then(|id| self.dropped_item_mut(id)) {
+                    item.thrower = None;
+                    item.target = owner;
+                }
+            }
+            None => self.after_commit(crate::game::transactions::After::GivePickup(uuid, flash)),
+        }
+    }
     pub(in crate::game) fn give_pickup(&mut self, stack: ItemStack) {
         let p = self
             .target_position(Target::Player)
