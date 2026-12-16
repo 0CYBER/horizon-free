@@ -1,11 +1,11 @@
 //! Polytone's custom colours (`horizon_polytone::colors`, `colors.json` or `color.properties`)
-//! as the engine's pack colours ([`crate::pack_palette::PackColors`]).
-use crate::resource_source::ResourceSource;
+//! as the engine's pack colours ([`horizon_client_render::pack_palette::PackColors`]).
+use horizon_client_render::resource_source::ResourceSource;
 
 use horizon_polytone::colors::PackColors;
 
-use crate::block_entity_render::DYES;
-use crate::pack_palette::{self, Environment};
+use horizon_client_render::block_entity_render::DYES;
+use horizon_client_render::pack_palette::{self, Environment};
 
 fn fluid(fog: horizon_polytone::colors::FluidFog) -> pack_palette::FluidFog {
     pack_palette::FluidFog {
@@ -60,7 +60,7 @@ pub fn read(root: &ResourceSource) -> pack_palette::PackColors {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pack_palette::{diffuse, redstone, sheep_wool, text};
+    use horizon_client_render::pack_palette::{diffuse, redstone, sheep_wool, text};
 
     #[test]
     fn a_pack_recolours_only_what_it_names() {
@@ -85,7 +85,7 @@ mod tests {
         assert_eq!(water.color, Some(0xabcdef));
         assert_eq!(water.radius, 0.3);
         assert_eq!(colors.fluid_fog.lava, None);
-        crate::pack_palette::set(&colors);
+        horizon_client_render::pack_palette::set(&colors);
         let (cyan, pink, purple) = (9, 6, 10);
         assert_eq!(diffuse(cyan), 0x00ff00);
         assert_eq!(text(cyan), 0x0000ff);
@@ -95,7 +95,7 @@ mod tests {
         assert_eq!(diffuse(purple), 0x8932B8);
         assert_eq!(text(purple), 0xA020F0);
         assert_eq!((redstone(7), redstone(15)), (Some(0x123456), None));
-        crate::pack_palette::set(&Default::default());
+        horizon_client_render::pack_palette::set(&Default::default());
         assert_eq!(redstone(7), None);
         assert_eq!(diffuse(cyan), 0x169C9C);
         assert_eq!(sheep_wool(pink as u8), 0xB6687F);

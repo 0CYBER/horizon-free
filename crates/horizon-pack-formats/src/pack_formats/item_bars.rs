@@ -1,6 +1,6 @@
 //! Polytone's item modifiers' durability bar colours, on the engine's
-//! [`crate::pack_palette::ItemBars`].
-use crate::resource_source::ResourceSource;
+//! [`horizon_client_render::pack_palette::ItemBars`].
+use horizon_client_render::resource_source::ResourceSource;
 #[cfg(test)]
 use std::path::Path;
 use std::sync::Arc;
@@ -15,7 +15,7 @@ struct DamageBar {
 /// The packs' damage bars, the last read first.
 struct Bars(Vec<DamageBar>);
 
-impl crate::pack_palette::ItemBars for Bars {
+impl horizon_client_render::pack_palette::ItemBars for Bars {
     fn color(&self, item: &str, damage: f32) -> Option<u32> {
         let bar = self
             .0
@@ -30,7 +30,9 @@ impl crate::pack_palette::ItemBars for Bars {
 /// Reads the packs' item modifiers' durability bar colours under a pack overlay root: an
 /// `<item>_bar.png` alone, or a json whose `bar_color` is `damage` with its `<name>_bar.png` (or
 /// `<name>.png`) beside it. Colormap ids and inline colormaps aren't read. `None` without any.
-pub fn read(root: &ResourceSource) -> Option<Arc<dyn crate::pack_palette::ItemBars>> {
+pub fn read(
+    root: &ResourceSource,
+) -> Option<Arc<dyn horizon_client_render::pack_palette::ItemBars>> {
     let bars: Vec<_> = root
         .list_under("assets", &["polytone/item_modifiers"])
         .into_iter()
@@ -43,7 +45,7 @@ fn item_bar(root: &ResourceSource, path: &str) -> Option<DamageBar> {
     let (parent, name) = path.rsplit_once('/')?;
     let row = |png: &str| {
         let bytes = root.read(png).ok()?;
-        let (width, _, rgba) = crate::hud::decode_image_bytes(&bytes).ok()?;
+        let (width, _, rgba) = horizon_client_render::hud::decode_image_bytes(&bytes).ok()?;
         let row: Vec<u32> = rgba[..width as usize * 4]
             .as_chunks::<4>()
             .0

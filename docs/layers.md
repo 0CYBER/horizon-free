@@ -105,7 +105,7 @@ public API that mods, desktop-class ports and the Horizon layer build on.
 - **Exposes what vanilla already uses.** FOV changes, potion effects, the player's state, screens, rendering
   hooks and so on become public API with stable types (arismoko/horizon#1608's patterns). Then a mod, a port or a
   Horizon feature builds on them instead of editing or copying engine code.
-- **Examples:** `horizon-shader-api`, `horizon-shaders`, `horizon-optifine` (`cem/`), `horizon-polytone`,
+- **Examples:** `horizon-shader-api`, `horizon-shaders`, `horizon-optifine` (`cem/`), `horizon-polytone`, `horizon-pack-formats`,
   `horizon-hdr`, `horizon-dualsense`, `horizon-mods`, `horizon-anticheat`, `horizon-mcp`,
   `horizon-theme`. Still in engine crates today: `game/mod_api_host.rs`, `game/native_*.rs`, `shader_ui.rs`,
   `hdr_calibration.rs`.
@@ -217,7 +217,7 @@ and Parts registration state; it is not yet a stateless or unsafe-free interface
 | A place mods, ports or Horizon can hook into | engine + platform | an extension point in the engine crate, naming no type from above; its public face in the platform |
 | A mod hook or host interface | engine + platform | `horizon-mod-vocab` owns the engine vocabulary and dispatch; `horizon-mod-api` re-exports it for mods and owns guest transport |
 | A mod package format | engine + platform | shared engine data in `horizon-mod-package`, exposed to products by `horizon-platform` |
-| A shader or resource pack format vanilla doesn't read | platform | `horizon-shaders`, `horizon-optifine`, `horizon-polytone`, or a new platform crate |
+| A shader or resource pack format vanilla doesn't read | platform | `horizon-shaders`, `horizon-optifine`, `horizon-polytone`, `horizon-pack-formats` (the glue on the engine's extension points), or a new platform crate |
 | A dedicated server option (anticheat, the word list behind `text_allowed`) | platform | `horizon-anticheat`, `horizon-chat-filter` |
 | Moderation policy, such as mutes or a chat filter | mod | server mods: `punishments` and `chat_guard` in horizon-mods ([mutes](mutes.md)) |
 | Controller support: a device, bindings, glyphs, pad menus | platform | the pad modules, on the engine's input hooks ([Controllers](#controllers-splitscreen-replays-and-ui-pages)) |

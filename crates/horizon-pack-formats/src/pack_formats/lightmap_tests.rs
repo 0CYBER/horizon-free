@@ -1,7 +1,9 @@
-use super::{Renderer, Sky};
-use crate::pack_formats::Formats;
-use crate::pack_hooks::{Lightmaps, PackFormats};
-use crate::resource_source::{Resource, ResourceSource};
+//! OptiFine lightmap pictures, through the formats' `Lightmaps` as the renderer's table reads them.
+use super::Formats;
+use horizon_client_render::environment::Sky;
+use horizon_client_render::gfx::Renderer;
+use horizon_client_render::pack_hooks::{Lightmaps, PackFormats};
+use horizon_client_render::resource_source::{Resource, ResourceSource};
 use std::sync::Arc;
 
 // Encode independent markers for the weather, sky and torch levels, and columns in each
@@ -52,8 +54,15 @@ fn lightmap_rows_follow_world_weather_flash_and_night_vision() {
         ..Sky::default()
     };
     let texel = |sky: &Sky, flicker, vision| {
-        let table =
-            Renderer::cpu_lightmap_pixels(maps.as_deref(), sky, 0.0, 0.0, vision, flicker, 0.0);
+        let table = Renderer::cpu_lightmap_pixels_for_test(
+            maps.as_deref(),
+            sky,
+            0.0,
+            0.0,
+            vision,
+            flicker,
+            0.0,
+        );
         table.as_chunks::<4>().0[3 * 16 + 7]
     };
     // Sky 3, block 7: day x=3 and neutral torch x=2.
@@ -91,7 +100,7 @@ fn lightmap_thunder_only_replaces_the_storm_fraction() {
             lightmap_weather: weather,
             ..Sky::default()
         };
-        Renderer::cpu_lightmap_pixels(maps.as_deref(), &sky, 0.0, 0.0, vision, 0.0, 0.0)
+        Renderer::cpu_lightmap_pixels_for_test(maps.as_deref(), &sky, 0.0, 0.0, vision, 0.0, 0.0)
     };
     assert_eq!(table((1.0, 0.25), 0.0)[..4], [30, 0, 80, 255]);
     // The unused storm palette lacks vision rows but must not suppress the base ones.
@@ -121,7 +130,7 @@ fn lightmap_without_a_matching_picture_keeps_vanilla() {
         ..Sky::default()
     };
     let table = |sky: &Sky, vision| {
-        Renderer::cpu_lightmap_pixels(maps.as_deref(), sky, 0.0, 0.0, vision, 0.0, 0.0)
+        Renderer::cpu_lightmap_pixels_for_test(maps.as_deref(), sky, 0.0, 0.0, vision, 0.0, 0.0)
     };
     // Invalid thunder falls back to rain; 32-row night vision uses the vanilla ambient floor.
     assert_eq!(table(&sky, 0.0)[..4], [80, 0, 80, 255]);

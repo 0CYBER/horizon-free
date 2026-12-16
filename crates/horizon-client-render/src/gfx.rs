@@ -703,8 +703,8 @@ pub mod external;
 mod flat;
 mod frame_export;
 mod frame_gen;
-#[cfg(test)]
-mod lightmap_tests;
+#[cfg(any(test, feature = "test-support"))]
+mod lightmap_test_support;
 pub use frame_export::{ExportFrame, FRAME_EXPORT_STALL_TIMEOUT};
 pub(crate) mod frame_targets;
 mod frustum;

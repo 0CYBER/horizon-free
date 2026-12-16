@@ -57,6 +57,7 @@
     "horizon-mod-api-gen": "engine",
     "horizon-mod-deps": "platform",
     "horizon-optifine": "platform",
+    "horizon-pack-formats": "platform",
     "horizon-platform": "platform",
     "horizon-polytone": "platform",
     "horizon-port-pack": "platform",

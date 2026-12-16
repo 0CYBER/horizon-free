@@ -1,0 +1,23 @@
+[package]
+name = "horizon-pack-formats"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The resource pack formats vanilla doesn't read (OptiFine's, Polytone's) on the engine's extension points (docs/layers.md)"
+
+[dependencies]
+horizon-client-render = { path = "../horizon-client-render" }
+horizon-optifine = { path = "../horizon-optifine" }
+horizon-polytone = { path = "../horizon-polytone" }
+glam = "0.30"
+log = "0.4"
+serde_json = { version = "1.0.151", features = ["raw_value"] }
+
+[dev-dependencies]
+# The lightmap test builds the renderer's table through its test-support entry point.
+horizon-client-render = { path = "../horizon-client-render", features = ["test-support"] }
+png = "0.18"
+
+[lints]
+workspace = true

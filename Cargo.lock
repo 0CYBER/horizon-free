@@ -2992,6 +2992,7 @@ dependencies = [
  "horizon-mod-points",
  "horizon-mod-render",
  "horizon-mod-wasm",
+ "horizon-pack-formats",
  "libloading",
  "log",
  "serde",
@@ -3207,6 +3208,19 @@ dependencies = [
  "log",
  "regex",
  "zip",
+]
+
+[[package]]
+name = "horizon-pack-formats"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "horizon-client-render",
+ "horizon-optifine",
+ "horizon-polytone",
+ "log",
+ "png",
+ "serde_json",
 ]
 
 [[package]]

@@ -147,6 +147,7 @@ Game workspace (root `Cargo.toml`); `launcher/` and `crates/horizon-telemetry-se
 | `horizon-port-pack-cli` | The `horizon-port-pack` command (import, inventory, fetch, carry, report, check, events, port) with Horizon's download policy |
 | `horizon-optifine` | OptiFine-format pack files below every feature that reads them: `.properties`, the name/range/block matchers, paths and `optifine/` folders, and custom entity models (`cem/`: `.jem`/`.jpm` parsing and baking) |
 | `horizon-polytone` | Polytone-format pack files (`assets/*/polytone/`), read clean-room from the public wiki: targets, biome and dimension modifiers and their environment attribute layers (#11486) |
+| `horizon-pack-formats` | The OptiFine and Polytone glue on the engine's pack-format extension points (`horizon-client-render/src/pack_hooks.rs`): pack colours, emissive suffixes, custom skies, lightmap pictures and item durability bars, installed by `horizon-mod-host` in `main_with` at startup, before any pack loads (platform; [layers.md](layers.md)) |
 | `horizon-shader-api` | Horizon's own WGSL shader packs ([api/shaders.md](api/shaders.md)): `horizon-shaders.toml`, the `.hshader` package; shared by the game, the launcher and the registry |
 | `horizon-shaders` | Shader packs (the `shaders/` folder format), rebuilt clean-room from a written spec of the format; no wgpu |
 | `horizon-theme` | Design tokens and fonts for the launcher, the game's own menus and the website |

@@ -1,14 +1,14 @@
 //! OptiFine custom skies (`horizon_optifine::sky`) on the engine's sky layers
-//! ([`crate::custom_sky`]): a pack's layers with their decoded textures, read once with the pack,
+//! ([`horizon_client_render::custom_sky`]): a pack's layers with their decoded textures, read once with the pack,
 //! and each frame's choice of layers, their brightness and rotation. A pack without
 //! `optifine/sky` has none, and the sky stays vanilla.
 
-use crate::resource_source::ResourceSource;
+use horizon_client_render::resource_source::ResourceSource;
 
 use glam::{Mat4, Vec3};
 use horizon_optifine::sky::{Blend, Conditions, Now, Skies, SkyLayer, Transition};
 
-use crate::custom_sky::{self as engine, Draw, Image, SkyLayers, State};
+use horizon_client_render::custom_sky::{self as engine, Draw, Image, SkyLayers, State};
 
 /// The pack's layers, by world, with one texture per layer (`images[i]` for the `i`th layer
 /// over all worlds, in `worlds` order).
@@ -34,7 +34,7 @@ impl CustomSky {
                 match root
                     .read(&layer.source)
                     .map_err(Into::into)
-                    .and_then(|bytes| crate::hud::decode_image_bytes(&bytes))
+                    .and_then(|bytes| horizon_client_render::hud::decode_image_bytes(&bytes))
                 {
                     Ok((width, height, rgba))
                         if texels + u64::from(width) * u64::from(height) <= TEXEL_BUDGET =>
@@ -163,7 +163,7 @@ impl SkyLayers for CustomSky {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::custom_sky::{Conditions, Weather};
+    use horizon_client_render::custom_sky::{Conditions, Weather};
 
     fn pack(files: &[(&str, &str)]) -> (std::path::PathBuf, CustomSky) {
         let root = std::env::temp_dir().join(format!(
