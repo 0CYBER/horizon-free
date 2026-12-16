@@ -184,31 +184,53 @@ impl Game<'_> {
                 if !horizon_client::options_file::keys().contains(key) {
                     return self.set_graphics_option(key, value).map(Some);
                 }
-                let narrator = self.settings.narrator();
-                let reduced = self.settings.reduced_debug_info;
-                self.settings = self.settings.with_option(key, value)?;
-                if self.settings.reduced_debug_info != reduced {
-                    self.debug_entries.invalidate();
-                }
-                // As the options screen applies a change (OptionInstance.set
-                // runs the narrator's onValueUpdate for a new value only).
-                let mut events = vec![Event::Changed];
-                if self.settings.narrator() != narrator {
-                    events.push(Event::Narrator);
-                }
-                self.handle_option_events(events)?;
-                match *key {
-                    "lang" => self.load_language(&self.settings.language.clone()),
-                    "resourcePacks" | "incompatibleResourcePacks" => self.reload_packs(),
-                    _ => {}
-                }
-                // Labels change (a language, a value): `ui` reads the redrawn screen.
-                self.ui_wait.clicked();
+                self.apply_client_option(key, value)?;
                 let now = self.settings.to_file().describe(key);
                 Ok(Some(json!({ "ok": true, "key": key, "option": now })))
             }
             _ => Ok(None),
         }
+    }
+    /// Applies one `options.txt` value as `options-set` does: validate it, save
+    /// it, and run the Options screen's live side effects for a changed value.
+    pub(in crate::game) fn apply_client_option(&mut self, key: &str, value: &str) -> Result<()> {
+        let next = self.settings.with_option(key, value)?;
+        self.apply_client_settings(key, next)
+    }
+    /// Applies settings already validated for one option and runs the same side
+    /// effects as changing that option in the Options screen.
+    pub(in crate::game) fn apply_client_settings(
+        &mut self,
+        key: &str,
+        next: horizon_client::settings::Settings,
+    ) -> Result<()> {
+        let narrator = self.settings.narrator();
+        let reduced = self.settings.reduced_debug_info;
+        self.settings = next;
+        if self.settings.reduced_debug_info != reduced {
+            self.debug_entries.invalidate();
+        }
+        // As the options screen applies a change (OptionInstance.set runs the
+        // narrator's onValueUpdate for a new value only).
+        let mut events = Vec::new();
+        if key == "highContrast" && self.settings.sync_high_contrast_pack() {
+            self.ui.options.pack_selection = self.settings.resource_packs.clone();
+            self.ui.options.pack_screen = None;
+            events.push(Event::Packs(self.settings.resource_packs.clone()));
+        }
+        events.push(Event::Changed);
+        if self.settings.narrator() != narrator {
+            events.push(Event::Narrator);
+        }
+        self.handle_option_events(events)?;
+        match key {
+            "lang" => self.load_language(&self.settings.language.clone()),
+            "resourcePacks" | "incompatibleResourcePacks" => self.reload_packs(),
+            _ => {}
+        }
+        // Labels change (a language, a value): `ui` reads the redrawn screen.
+        self.ui_wait.clicked();
+        Ok(())
     }
     /// `options-set` for a key options.txt doesn't have: Horizon's own graphics settings
     /// (`horizon-graphics.txt`), routed through the Graphics settings screen's side effects

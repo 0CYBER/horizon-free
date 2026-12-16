@@ -45,6 +45,18 @@ pub trait ClientOptionsClientHost {
     #[access(ClientSetup)]
     fn audio_options(&self) -> ClientAudioOptions;
     /// Side: client.
+    /// Applies one validated vanilla option change, as the Options screen would:
+    /// range and choice checks, the same live side effects (GUI scale, render
+    /// distance, fullscreen, VSync, audio), and the normal `options.txt` save.
+    /// Only the named option changes; every other option keeps its value. A
+    /// refused value leaves the option unchanged and returns [`ClientOptionError`].
+    #[access(ClientSetup)]
+    fn set_client_option(
+        &mut self,
+        option: ClientOption,
+        value: ClientOptionValue,
+    ) -> Result<(), ClientOptionError>;
+    /// Side: client.
     /// The live glyph for a vanilla gameplay mapping id such as `key.jump` or `key.attack`.
     /// Uses the last input method and that device's current binding. Returns `None` for unknown or
     /// unbound actions, including actions without a button binding in controller mode.

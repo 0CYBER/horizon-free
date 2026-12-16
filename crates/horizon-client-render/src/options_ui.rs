@@ -3775,28 +3775,12 @@ impl OptionsUi {
         if opt == Opt::Preset {
             apply_preset(s);
         }
-        if opt == Opt::HighContrast {
-            // Options.highContrast: the built-in pack follows the option.
-            let on = s.resource_packs.iter().any(|id| id == "high_contrast");
-            if on != s.high_contrast {
-                s.resource_packs.retain(|id| id != "high_contrast");
-                if s.high_contrast {
-                    s.resource_packs.push("high_contrast".into());
-                }
-                // PackSelectionScreen reads the repository each time it
-                // opens: the next one starts from this selection.
-                self.pack_selection = s.resource_packs.clone();
-                self.pack_screen = None;
-                // The built-in pack is compatible: it never belongs on the
-                // incompatible list, in either direction of the switch.
-                let mut incompatible = s.file.list("incompatibleResourcePacks");
-                incompatible.retain(|id| id != "high_contrast");
-                s.file.set(
-                    "incompatibleResourcePacks",
-                    crate::options_file::V::List(incompatible),
-                );
-                events.push(Event::Packs(s.resource_packs.clone()));
-            }
+        if opt == Opt::HighContrast && s.sync_high_contrast_pack() {
+            // PackSelectionScreen reads the repository each time it opens: the
+            // next one starts from this selection.
+            self.pack_selection = s.resource_packs.clone();
+            self.pack_screen = None;
+            events.push(Event::Packs(s.resource_packs.clone()));
         }
         events.push(Event::Changed);
         if opt == Opt::Narrator {

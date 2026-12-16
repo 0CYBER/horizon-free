@@ -406,6 +406,26 @@ impl Settings {
         self.resource_packs = ids;
     }
 
+    /// `Options.highContrast`: the built-in pack follows the option, in either
+    /// direction. Returns whether the selection changed.
+    pub fn sync_high_contrast_pack(&mut self) -> bool {
+        let on = self.resource_packs.iter().any(|id| id == "high_contrast");
+        if on == self.high_contrast {
+            return false;
+        }
+        self.resource_packs.retain(|id| id != "high_contrast");
+        if self.high_contrast {
+            self.resource_packs.push("high_contrast".into());
+        }
+        // The built-in pack is compatible: it never belongs on the
+        // incompatible list, in either direction of the switch.
+        let mut incompatible = self.file.list("incompatibleResourcePacks");
+        incompatible.retain(|id| id != "high_contrast");
+        self.file
+            .set("incompatibleResourcePacks", V::List(incompatible));
+        true
+    }
+
     /// `Options.directionalAudio`: saved in the options file by the Sound page.
     pub fn directional_audio(&self) -> bool {
         self.file.bool("directionalAudio")
@@ -812,6 +832,12 @@ impl Settings {
             better_grass: self.better_grass,
             mods: self.mods.clone(),
             video_modes: self.video_modes.clone(),
+            startup_api: self.startup_api,
+            fullbright_held: self.fullbright_held,
+            shader_packs: self.shader_packs.clone(),
+            shader_options: self.shader_options.clone(),
+            running_pack: self.running_pack.clone(),
+            packs_override_leaves: self.packs_override_leaves,
             ..parsed
         };
         // Horizon's own bindings aren't in options.txt.
@@ -1482,6 +1508,35 @@ mod tests {
         assert!(s.high_contrast);
         let saved = Settings::parse(&s.serialize());
         assert!(saved.high_contrast);
+
+        // The option drives the pack, as the Accessibility switch does.
+        let mut s = Settings {
+            high_contrast: true,
+            ..Settings::default()
+        };
+        assert!(s.sync_high_contrast_pack());
+        assert_eq!(s.resource_packs, ["high_contrast"]);
+        s.high_contrast = false;
+        assert!(s.sync_high_contrast_pack());
+        assert!(s.resource_packs.is_empty());
+        assert!(!s.sync_high_contrast_pack());
+    }
+
+    #[test]
+    fn with_option_keeps_runtime_only_state() {
+        let s = Settings {
+            startup_api: crate::graphics::GraphicsApi::Vulkan,
+            fullbright_held: true,
+            running_pack: Some("shiny".into()),
+            packs_override_leaves: Some(true),
+            ..Settings::default()
+        };
+        let next = s.with_option("chatColors", "false").unwrap();
+        assert!(!next.chat_colors);
+        assert_eq!(next.startup_api, crate::graphics::GraphicsApi::Vulkan);
+        assert!(next.fullbright_held);
+        assert_eq!(next.running_pack.as_deref(), Some("shiny"));
+        assert_eq!(next.packs_override_leaves, Some(true));
     }
 
     /// A scaled slider's step survives a save: the typed `f32` (`step / k`) must

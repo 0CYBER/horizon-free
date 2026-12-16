@@ -1,0 +1,2 @@
+# Client option writes through the mod API (PR #24796).
+horizon-client game::native_hooks::client_options::tests::set_client_option_syncs_the_high_contrast_pack lib daily resources
