@@ -1143,6 +1143,144 @@ pub fn install(
     install_from(&l.index, &l.files, project, home, progress)
 }
 
+/// One installable version of a registry mod ([`candidates`]), newest first as the index lists them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub version: String,
+    pub sha256: String,
+    /// Exact pins the version carries in the index (`v.requires`).
+    pub requires: Vec<index::Requirement>,
+}
+
+/// The installable versions of registry mod `id` for this game, newest first: a version counts
+/// when it isn't taken down, asks for no capability this build doesn't know and (for a shader
+/// pack) is for a shader API line the installed game serves, exactly as [`newest`] picks. None
+/// when the registry has no project `id`; an empty list when it has one this installer can't
+/// install as a mod (a modpack, a resource pack, or no version for this game).
+pub fn candidates(id: &str) -> Result<Option<Vec<Candidate>>, String> {
+    let index = index()?;
+    let Some(p) = index.project(id) else {
+        return Ok(None);
+    };
+    if !matches!(p.kind, index::Kind::Mod | index::Kind::NativeMod) {
+        return Ok(Some(Vec::new()));
+    }
+    Ok(Some(
+        p.versions
+            .iter()
+            .filter(|v| {
+                v.game == GAME
+                    && index.revoked(&p.id, &v.file.sha256).is_none()
+                    && v.capabilities.unknown().is_empty()
+                    && !needs_other_shader_api(p, v)
+            })
+            .map(|v| Candidate {
+                version: v.version.clone(),
+                sha256: v.file.sha256.clone(),
+                requires: v.requires.clone(),
+            })
+            .collect(),
+    ))
+}
+
+/// The registry version `version` of `id`, refusing files whose SHA-256 is not the pin `sha256`.
+fn pinned_version<'a>(
+    index: &'a Index,
+    id: &str,
+    version: &str,
+    sha256: &str,
+) -> Result<(&'a index::Project, &'a index::Version), String> {
+    let p = index
+        .project(id)
+        .ok_or_else(|| format!("{id} isn't in Horizon's registry."))?;
+    if !matches!(p.kind, index::Kind::Mod | index::Kind::NativeMod) {
+        return Err(format!(
+            "{} is a {} in Horizon's registry, not a mod: it can't be installed as a required mod.",
+            p.name,
+            p.kind.name()
+        ));
+    }
+    let v = p
+        .versions
+        .iter()
+        .find(|v| v.version == version)
+        .ok_or_else(|| format!("{} {} isn't in Horizon's registry.", p.name, version))?;
+    if v.file.sha256 != sha256 {
+        return Err(format!(
+            "{} {} isn't the pinned file (its SHA-256 is {}).",
+            p.name, version, v.file.sha256
+        ));
+    }
+    Ok((p, v))
+}
+
+/// Downloads the pinned registry version `version` of `id` into `folder` and checks it against
+/// the index (size, SHA-256, signature and its own manifest), exactly as an install does, without
+/// installing it: the caller reads what it declares before anything is committed.
+pub fn fetch_verified(
+    id: &str,
+    version: &str,
+    sha256: &str,
+    folder: &Path,
+    progress: &dyn Fn(&str, f32),
+) -> Result<PathBuf, String> {
+    let l = loaded()?;
+    let (p, v) = pinned_version(&l.index, id, version, sha256)?;
+    if project_of(&l.index, p).is_none() {
+        return Err(format!("{} can't be installed here.", p.name));
+    }
+    let file = &version_of(&l.index, p, v).files[0];
+    let line = format!("{} {}", p.name, v.version);
+    let path = fetch(file, folder, &l.files, &|f| progress(&line, f))?;
+    index::check_file(&l.index, p, v, &path)
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&path);
+        })
+        .map(|_| path)
+}
+
+/// Installs the pinned registry version `version` of `id` into `home`, turned on and marked as
+/// installed because another mod needs it. The version is downloaded and checked against the
+/// index as every registry file is; a file whose SHA-256 is not the pin `sha256` is refused.
+pub fn install_pinned(
+    id: &str,
+    version: &str,
+    sha256: &str,
+    home: &Path,
+    progress: &dyn Fn(&str, f32),
+) -> Result<Vec<installed::Entry>, String> {
+    let l = loaded()?;
+    let (p, v) = pinned_version(&l.index, id, version, sha256)?;
+    // A version already installed is reused only when it is the pinned file: an entry that
+    // appeared since planning, or an earlier install of the same version from other bytes, is
+    // refused instead of being turned on.
+    let guard = |path: &Path| {
+        index::check_file(&l.index, p, v, path).map_err(|e| {
+            format!(
+                "{} {} is already installed but is not the pinned file: {e} Remove it first.",
+                p.name, v.version
+            )
+        })?;
+        Ok(Some(true))
+    };
+    // Installed as a dependency in the same publication that adds the entry: a separate save
+    // could fail after the file and enabled setting were already committed.
+    let entry = install_version_with_jars(
+        Install {
+            index: &l.index,
+            files: &l.files,
+            project: p,
+            version: v,
+        },
+        home,
+        guard,
+        progress,
+        |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+        true,
+    )?;
+    Ok(vec![entry])
+}
+
 /// [`install`] from `index`.
 fn install_from(
     index: &Index,
@@ -1403,9 +1541,19 @@ fn install_version_guarded(
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
     progress: &dyn Fn(&str, f32),
 ) -> Result<installed::Entry, String> {
-    install_version_with_jars((index, files), p, v, home, guard, progress, |home, reqs| {
-        crate::jars::prepare(home, reqs, crate::jars::Permission::Allow)
-    })
+    install_version_with_jars(
+        Install {
+            index,
+            files,
+            project: p,
+            version: v,
+        },
+        home,
+        guard,
+        progress,
+        |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+        false,
+    )
 }
 
 fn ensure_mod_jars(
@@ -1442,10 +1590,16 @@ fn ensure_mod_jars(
     })
 }
 
+/// What [`install_version_with_jars`] installs.
+struct Install<'a> {
+    index: &'a Index,
+    files: &'a Files,
+    project: &'a index::Project,
+    version: &'a index::Version,
+}
+
 fn install_version_with_jars(
-    (index, files): (&Index, &Files),
-    p: &index::Project,
-    v: &index::Version,
+    install: Install<'_>,
     home: &Path,
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
     progress: &dyn Fn(&str, f32),
@@ -1453,7 +1607,14 @@ fn install_version_with_jars(
         &Path,
         &[horizon_platform::mod_package::manifest::JarRequirement],
     ) -> Result<(), crate::jars::PrepareError>,
+    dependency: bool,
 ) -> Result<installed::Entry, String> {
+    let Install {
+        index,
+        files,
+        project: p,
+        version: v,
+    } = install;
     let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
     let project =
         project_of(index, p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;
@@ -1582,7 +1743,7 @@ fn install_version_with_jars(
         file: relative,
         checksum: format!("SHA-256:{}", v.file.sha256),
         page: project.page.clone(),
-        dependency: false,
+        dependency,
         verdict: Some(trust_label(trust).into()),
         skipped: Vec::new(),
         namespaces: Vec::new(),

@@ -400,6 +400,9 @@ pub struct Packed {
     pub version: String,
     pub file: PathBuf,
     pub sha256: String,
+    /// The mods this one's manifest requires (its `[dependencies]`, not optional, for the
+    /// client side), resolved by the installer before anything is committed.
+    pub requirements: Vec<Requirement>,
 }
 
 fn sha256(bytes: &[u8]) -> String {
@@ -417,6 +420,16 @@ fn scratch(name: &str) -> PathBuf {
     native_mods::root().join("github").join(name)
 }
 
+/// A scratch folder no other plan or commit shares: two operations under one launcher folder
+/// must not delete each other's downloads or backups.
+fn unique_scratch(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    scratch(&format!("{name}-{}-{nanos}", std::process::id()))
+}
+
 /// Reads `bytes` as `.hmod`, with the registry's checks, into a file `Packed` names.
 fn checked(bytes: &[u8], dir: &Path) -> Result<Packed, String> {
     let sum = sha256(bytes);
@@ -430,11 +443,21 @@ fn checked(bytes: &[u8], dir: &Path) -> Result<Packed, String> {
     .inspect_err(|_| {
         let _ = fs::remove_file(&file);
     })?;
+    let requirements = horizon_platform::mod_package::index::native::Bundle::read(&file)
+        .map(|b| requirements_of(&b.manifest));
+    let requirements = match requirements {
+        Ok(requirements) => requirements,
+        Err(e) => {
+            let _ = fs::remove_file(&file);
+            return Err(e);
+        }
+    };
     Ok(Packed {
         id: facts.id.expect("native bundle has an id"),
         version: facts.version.expect("native bundle has a version"),
         file,
         sha256: sum,
+        requirements,
     })
 }
 
@@ -566,6 +589,772 @@ fn ids(found: &[Packed]) -> String {
         out.push_str(&p.id);
     }
     out
+}
+
+/// One required mod as a manifest declares it: an id, the versions that satisfy it, and the
+/// exact file's SHA-256 when a registry pin fixes one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Requirement {
+    pub id: String,
+    pub requirement: semver::VersionReq,
+    pub pin_sha256: Option<String>,
+}
+
+impl Requirement {
+    pub fn new(id: &str, text: &str) -> Result<Self, String> {
+        Ok(Self {
+            id: id.to_owned(),
+            requirement: semver::VersionReq::parse(text)
+                .map_err(|e| format!("{id} {text:?}: {e}"))?,
+            pin_sha256: None,
+        })
+    }
+
+    /// The exact version `version` of `id`, pinned to its file's SHA-256 (a registry `v.requires`).
+    pub fn exact(id: &str, version: &str, sha256: &str) -> Result<Self, String> {
+        let version = horizon_platform::mod_package::dependencies::parse_version(version)
+            .map_err(|e| format!("{id} {version:?}: {e}"))?;
+        Self::new(id, &format!("={version}")).map(|mut r| {
+            r.pin_sha256 = Some(sha256.to_owned());
+            r
+        })
+    }
+
+    fn matches(&self, version: &str, sha256: Option<&str>) -> bool {
+        let Ok(version) = horizon_platform::mod_package::dependencies::parse_version(version)
+        else {
+            return false;
+        };
+        if !self.requirement.matches(&version) {
+            return false;
+        }
+        match &self.pin_sha256 {
+            None => true,
+            Some(pin) => sha256.is_some_and(|h| pin.eq_ignore_ascii_case(h)),
+        }
+    }
+}
+
+/// The required mods a manifest declares on the client side: its `[dependencies]`, without the
+/// optional ones (an optional mod may be absent) and without server-only ones (this installer
+/// puts mods into a client instance).
+pub fn requirements_of(manifest: &horizon_platform::mod_package::Manifest) -> Vec<Requirement> {
+    horizon_platform::mod_package::dependencies::from_manifest(
+        &manifest.dependencies,
+        horizon_platform::mod_package::manifest::Side::Client,
+    )
+    .into_iter()
+    .filter(|d| !d.optional)
+    .map(|d| Requirement {
+        id: d.id,
+        requirement: d.requirement,
+        pin_sha256: None,
+    })
+    .collect()
+}
+
+/// A mod whose requirements the installer follows: one being installed, or one already fetched
+/// from the registry and checked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub id: String,
+    pub version: String,
+    pub sha256: Option<String>,
+    pub requirements: Vec<Requirement>,
+}
+
+/// A mod already in a game folder, turned on or off.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledMod {
+    pub id: String,
+    pub version: String,
+    pub enabled: bool,
+    pub sha256: Option<String>,
+    /// What its manifest requires: checked when a requirement is satisfied by it.
+    pub requirements: Vec<Requirement>,
+}
+
+/// A registry mod to install: an exact version, pinned to its file's SHA-256.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedDep {
+    pub id: String,
+    pub version: String,
+    pub sha256: String,
+}
+
+/// An installed mod that is turned off and a requirement turns on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TurnOn {
+    pub id: String,
+    pub version: String,
+}
+
+/// What installing the selected mods also takes, beside the selected mods themselves:
+/// registry mods to install (dependencies first) and installed mods to turn on. An empty plan
+/// is exactly the selected mods, as installs were before requirements were resolved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    pub install: Vec<ResolvedDep>,
+    pub enable: Vec<TurnOn>,
+    /// Installed mods that satisfied a requirement because they were already on: the commit
+    /// checks they are still on, at that version, before installing against them.
+    pub assumed: Vec<TurnOn>,
+}
+
+impl Plan {
+    pub fn needs_approval(&self) -> bool {
+        !self.install.is_empty() || !self.enable.is_empty()
+    }
+}
+
+/// One installable version a catalogue offers, newest first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CatalogueVersion {
+    pub version: String,
+    pub sha256: String,
+    pub requirements: Vec<Requirement>,
+}
+
+/// Where required mods that aren't already in play can come from.
+pub trait Catalogue {
+    /// The installable versions of `id`; None when the catalogue has no such mod.
+    fn versions(&self, id: &str) -> Result<Option<Vec<CatalogueVersion>>, String>;
+}
+
+struct ResolveCtx<'a> {
+    selected: std::collections::HashMap<&'a str, &'a Node>,
+    chosen: std::collections::HashMap<&'a str, &'a Node>,
+    installed: std::collections::HashMap<&'a str, &'a InstalledMod>,
+    catalogue: &'a dyn Catalogue,
+    done: std::collections::HashSet<String>,
+    install: Vec<ResolvedDep>,
+    enable: Vec<TurnOn>,
+    assumed: Vec<TurnOn>,
+}
+
+impl ResolveCtx<'_> {
+    fn visit(&mut self, node: &Node, stack: &mut Vec<String>) -> Result<(), String> {
+        if self.done.contains(&node.id) {
+            return Ok(());
+        }
+        if stack.iter().any(|id| id == &node.id) {
+            return Err(format!(
+                "Mod dependency cycle: {} -> {}",
+                stack.join(" -> "),
+                node.id
+            ));
+        }
+        stack.push(node.id.clone());
+        let mut result = Ok(());
+        for req in &node.requirements {
+            result = self.require(&node.id, req, stack);
+            if result.is_err() {
+                break;
+            }
+        }
+        stack.pop();
+        result?;
+        self.done.insert(node.id.clone());
+        Ok(())
+    }
+
+    fn require(
+        &mut self,
+        owner: &str,
+        req: &Requirement,
+        stack: &mut Vec<String>,
+    ) -> Result<(), String> {
+        if stack.iter().any(|id| id == &req.id) {
+            return Err(format!(
+                "Mod dependency cycle: {} -> {}",
+                stack.join(" -> "),
+                req.id
+            ));
+        }
+        if let Some(dep) = self.install.iter().find(|d| d.id == req.id).cloned() {
+            return if req.matches(&dep.version, Some(&dep.sha256)) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{owner} requires {} {}, but the registry version to install is {}.",
+                    req.id, req.requirement, dep.version
+                ))
+            };
+        }
+        if let Some(node) = self.selected.get(req.id.as_str()).copied() {
+            if !req.matches(&node.version, node.sha256.as_deref()) {
+                return Err(format!(
+                    "{owner} requires {} {}, but the selected {} is {}.",
+                    req.id, req.requirement, req.id, node.version
+                ));
+            }
+            // A selected mod's own requirements still resolve here, so a cycle
+            // among the selected mods is named instead of slipping through.
+            let node = node.clone();
+            return self.visit(&node, stack);
+        }
+        if let Some(node) = self.chosen.get(req.id.as_str()).copied() {
+            if !req.matches(&node.version, node.sha256.as_deref()) {
+                return Err(format!(
+                    "{owner} requires {} {}, but the registry version to install is {}.",
+                    req.id, req.requirement, node.version
+                ));
+            }
+            let node = node.clone();
+            self.visit(&node, stack)?;
+            if !self.install.iter().any(|d| d.id == node.id) {
+                self.install.push(ResolvedDep {
+                    id: node.id.clone(),
+                    version: node.version.clone(),
+                    sha256: node.sha256.clone().unwrap_or_default(),
+                });
+            }
+            return Ok(());
+        }
+        if let Some(m) = self.installed.get(req.id.as_str()).copied() {
+            if req.matches(&m.version, m.sha256.as_deref()) {
+                // The installed mod's own requirements still have to hold: turning it on
+                // with one missing would fail the build's dependency check.
+                let node = Node {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                    sha256: m.sha256.clone(),
+                    requirements: m.requirements.clone(),
+                };
+                self.visit(&node, stack)?;
+                let list = if m.enabled {
+                    &mut self.assumed
+                } else {
+                    &mut self.enable
+                };
+                if !list.iter().any(|e| e.id == m.id) {
+                    list.push(TurnOn {
+                        id: m.id.clone(),
+                        version: m.version.clone(),
+                    });
+                }
+                return Ok(());
+            }
+            return Err(if m.enabled {
+                format!(
+                    "{owner} requires {} {}, but the installed version is {}.",
+                    req.id, req.requirement, m.version
+                )
+            } else {
+                format!(
+                    "{owner} requires {} {}, but {} {} is installed and turned off.",
+                    req.id, req.requirement, m.id, m.version
+                )
+            });
+        }
+        let versions = self.catalogue.versions(&req.id)?.ok_or_else(|| {
+            format!(
+                "{owner} requires {} {}, but {} isn't installed, isn't among the selected mods, and isn't in Horizon's registry.",
+                req.id, req.requirement, req.id
+            )
+        })?;
+        let picked = versions
+            .iter()
+            .find(|v| req.matches(&v.version, Some(&v.sha256)))
+            .ok_or_else(|| {
+                format!(
+                    "{owner} requires {} {}, but Horizon's registry has no matching version of {}.",
+                    req.id, req.requirement, req.id
+                )
+            })?;
+        let node = Node {
+            id: req.id.clone(),
+            version: picked.version.clone(),
+            sha256: Some(picked.sha256.clone()),
+            requirements: picked.requirements.clone(),
+        };
+        self.visit(&node, stack)?;
+        self.install.push(ResolvedDep {
+            id: node.id,
+            version: node.version,
+            sha256: picked.sha256.clone(),
+        });
+        Ok(())
+    }
+}
+
+/// Resolves the requirements of `selected` (the mods being installed) against the selected set
+/// itself, the mods already installed in the game folder and `catalogue`, following chosen
+/// registry mods' own requirements too. `chosen` are registry mods already fetched and checked
+/// (see [`plan_for`]), whose versions are fixed. Nothing is installed: a requirement nothing
+/// satisfies, a version mismatch or a cycle refuses the whole plan.
+pub fn resolve_plan(
+    selected: &[Node],
+    installed: &[InstalledMod],
+    chosen: &[Node],
+    catalogue: &dyn Catalogue,
+) -> Result<Plan, String> {
+    let mut ctx = ResolveCtx {
+        selected: selected.iter().map(|n| (n.id.as_str(), n)).collect(),
+        chosen: chosen.iter().map(|n| (n.id.as_str(), n)).collect(),
+        installed: installed.iter().map(|m| (m.id.as_str(), m)).collect(),
+        catalogue,
+        done: Default::default(),
+        install: Vec::new(),
+        enable: Vec::new(),
+        assumed: Vec::new(),
+    };
+    let mut stack = Vec::new();
+    for node in selected {
+        ctx.visit(node, &mut stack)?;
+    }
+    Ok(Plan {
+        install: ctx.install,
+        enable: ctx.enable,
+        assumed: ctx.assumed,
+    })
+}
+
+/// Every mod the game finds in `home`'s mod folders, turned on or off: what a requirement can
+/// be satisfied by without installing anything.
+pub fn installed_mods(home: &Path) -> Vec<InstalledMod> {
+    use horizon_platform::mod_package::{find, mod_list, Package};
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for dir in [mod_list::DIR, mod_list::NATIVE_DIR] {
+        for path in find(&home.join(dir)) {
+            let Ok(package) = Package::read(&path) else {
+                continue;
+            };
+            let id = package.manifest.id.clone();
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let hash = path
+                .is_file()
+                .then(|| fs::read(&path).ok())
+                .flatten()
+                .filter(|b| (b.len() as u64) <= MAX_ASSET)
+                .map(|b| sha256(&b));
+            out.push(InstalledMod {
+                enabled: java::is_enabled(home, &id),
+                version: package.manifest.version.clone(),
+                sha256: hash,
+                requirements: requirements_of(&package.manifest),
+                id,
+            });
+        }
+    }
+    out
+}
+
+/// Horizon's registry as a [`Catalogue`]: its index's installable versions and exact pins.
+struct RegistryCatalogue;
+
+impl Catalogue for RegistryCatalogue {
+    fn versions(&self, id: &str) -> Result<Option<Vec<CatalogueVersion>>, String> {
+        let Some(candidates) = crate::browser::horizon::candidates(id)? else {
+            return Ok(None);
+        };
+        candidates
+            .into_iter()
+            .map(|c| {
+                c.requires
+                    .iter()
+                    .map(|r| Requirement::exact(&r.id, &r.version, &r.sha256))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|requirements| CatalogueVersion {
+                        version: c.version,
+                        sha256: c.sha256,
+                        requirements,
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Some)
+    }
+}
+
+/// Resolves `selected_nodes` against `installed` and `catalogue`, fetching each planned registry
+/// dependency through `fetch_manifest` so its own manifest requirements are resolved too.
+fn plan_with_fetcher(
+    selected_nodes: &[Node],
+    installed: &[InstalledMod],
+    catalogue: &dyn Catalogue,
+    mut fetch_manifest: impl FnMut(&ResolvedDep) -> Result<Vec<Requirement>, String>,
+) -> Result<Plan, String> {
+    let mut fetched: Vec<Node> = Vec::new();
+    loop {
+        let plan = resolve_plan(selected_nodes, installed, &fetched, catalogue)?;
+        let pending: Vec<ResolvedDep> = plan
+            .install
+            .iter()
+            .filter(|d| !fetched.iter().any(|n| n.id == d.id))
+            .cloned()
+            .collect();
+        if pending.is_empty() {
+            return Ok(plan);
+        }
+        for dep in pending {
+            let requirements = fetch_manifest(&dep)?;
+            fetched.push(Node {
+                id: dep.id.clone(),
+                version: dep.version.clone(),
+                sha256: Some(dep.sha256.clone()),
+                requirements,
+            });
+        }
+    }
+}
+
+/// The plan for installing `selected` into `home`: every required mod resolved and, for a
+/// registry mod that must be installed, downloaded and checked against the registry index so
+/// that what its manifest itself requires is in the plan too. Nothing in `home` changes: the
+/// caller shows the plan, and [`install_planned`] commits it or nothing.
+pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
+    let selected_nodes: Vec<Node> = selected
+        .iter()
+        .map(|p| Node {
+            id: p.id.clone(),
+            version: p.version.clone(),
+            sha256: Some(p.sha256.clone()),
+            requirements: p.requirements.clone(),
+        })
+        .collect();
+    if selected_nodes.iter().all(|n| n.requirements.is_empty()) {
+        return Ok(Plan::default());
+    }
+    let installed = installed_mods(home);
+    let folder = unique_scratch("registry-requirements");
+    fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
+    let plan = plan_with_fetcher(&selected_nodes, &installed, &RegistryCatalogue, |dep| {
+        let dir = folder.join(format!("{}-{}", dep.id, dep.version));
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = crate::browser::horizon::fetch_verified(
+            &dep.id,
+            &dep.version,
+            &dep.sha256,
+            &dir,
+            &|_, _| {},
+        )?;
+        let package = horizon_platform::mod_package::Package::read(&path)
+            .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
+        if package.manifest.id != dep.id || package.manifest.version != dep.version {
+            return Err(format!(
+                "{} {}: the registry file is {} {}, not the mod the index lists.",
+                dep.id, dep.version, package.manifest.id, package.manifest.version
+            ));
+        }
+        Ok(requirements_of(&package.manifest))
+    });
+    let _ = fs::remove_dir_all(&folder);
+    plan
+}
+
+/// What a folder held before [`install_planned`] committed, kept to put it back on failure.
+struct GithubPrior {
+    id: String,
+    file: PathBuf,
+    backup: Option<PathBuf>,
+    origin: Option<String>,
+    enabled: bool,
+}
+
+struct RegistryPrior {
+    id: String,
+    entry: Option<crate::browser::installed::Entry>,
+    backup: Option<PathBuf>,
+    enabled: bool,
+}
+
+/// The backup holding `file`'s prior bytes, or None when there was no file. A read or copy
+/// failure is an error, never absence: rollback would delete the original it couldn't back up.
+fn backup_of(file: &Path, backup: &Path) -> Result<Option<PathBuf>, String> {
+    match fs::metadata(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+        Ok(_) => {
+            fs::copy(file, backup).map_err(|e| format!("{}: {e}", file.display()))?;
+            Ok(Some(backup.to_owned()))
+        }
+    }
+}
+
+/// Removes `path` if it exists; a missing file is already gone, any other error is reported.
+fn remove_if_present(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
+/// Rolls a failed [`install_planned`] back to what each prior snapshot held, best effort: every
+/// failure to restore is reported, so the caller can say nothing was installed only when this
+/// list is empty.
+fn rollback(
+    home: &Path,
+    github: &[GithubPrior],
+    registry: &[RegistryPrior],
+    done_registry: &[crate::browser::installed::Entry],
+    enable: &[TurnOn],
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    for prior in github.iter().rev() {
+        let mut step_problems = Vec::new();
+        match &prior.backup {
+            Some(backup) => {
+                if let Some(parent) = prior.file.parent() {
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        step_problems.push(format!("{}: {e}", parent.display()));
+                    }
+                }
+                if let Err(e) = fs::copy(backup, &prior.file) {
+                    step_problems.push(format!("{}: {e}", prior.file.display()));
+                }
+                match &prior.origin {
+                    Some(text) => {
+                        if let Err(e) = fs::write(origin_path(home, &prior.id), text) {
+                            step_problems.push(e.to_string());
+                        }
+                    }
+                    None => {
+                        if let Err(e) = remove_if_present(&origin_path(home, &prior.id)) {
+                            step_problems.push(e);
+                        }
+                    }
+                }
+            }
+            None => {
+                if let Err(e) = remove_if_present(&prior.file) {
+                    step_problems.push(e);
+                }
+                if let Err(e) = remove_if_present(&origin_path(home, &prior.id)) {
+                    step_problems.push(e);
+                }
+            }
+        }
+        if let Err(e) = java::set_enabled(home, &prior.id, prior.enabled) {
+            step_problems.push(e);
+        }
+        for e in step_problems {
+            problems.push(format!("{}: {e}", prior.id));
+        }
+    }
+    for on in enable.iter().rev() {
+        if let Err(e) = java::set_enabled(home, &on.id, false) {
+            problems.push(format!("{}: {e}", on.id));
+        }
+    }
+    for prior in registry.iter().rev() {
+        let result = (|| -> Result<(), String> {
+            if done_registry
+                .iter()
+                .any(|e| e.source == crate::browser::SourceId::Horizon && e.project == prior.id)
+            {
+                crate::browser::installed::remove_owned(
+                    home,
+                    crate::browser::SourceId::Horizon,
+                    &prior.id,
+                )?;
+            }
+            if let Some(entry) = &prior.entry {
+                if let Some(backup) = &prior.backup {
+                    let file = home.join(&entry.file);
+                    if let Some(parent) = file.parent() {
+                        fs::create_dir_all(parent)
+                            .map_err(|e| format!("{}: {e}", parent.display()))?;
+                    }
+                    fs::copy(backup, &file).map_err(|e| format!("{}: {e}", file.display()))?;
+                }
+                let mut list = crate::browser::installed::Installed::load(home)?;
+                if list.find(entry.source, &entry.project).is_none() {
+                    list.entries.push(entry.clone());
+                    list.save(home)?;
+                }
+                if let Some(id) = crate::browser::horizon::mod_id(entry) {
+                    java::set_enabled(home, id, prior.enabled)?;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(e) = result {
+            problems.push(format!("{}: {e}", prior.id));
+        }
+    }
+    problems
+}
+
+/// Commits `plan` with the selected GitHub mods: the registry mods it installs (each downloaded
+/// and checked against the index again, under its pin), the installed mods it turns on, then the
+/// selected mods, all under home's lock and all or nothing. What was there before is kept aside
+/// and put back when any step fails, so a failed install leaves no half-installed set behind:
+/// an error that says "Nothing was installed" changed nothing in `home`.
+pub fn install_planned(
+    home: &Path,
+    found: &Resolved,
+    selected: &[Packed],
+    plan: &Plan,
+    progress: &dyn Fn(&str, f32),
+) -> Result<Vec<Origin>, String> {
+    install_planned_with(
+        home,
+        found,
+        selected,
+        plan,
+        progress,
+        crate::browser::horizon::install_pinned,
+    )
+}
+
+fn install_planned_with<F>(
+    home: &Path,
+    found: &Resolved,
+    selected: &[Packed],
+    plan: &Plan,
+    progress: &dyn Fn(&str, f32),
+    mut install_registry: F,
+) -> Result<Vec<Origin>, String>
+where
+    F: FnMut(
+        &str,
+        &str,
+        &str,
+        &Path,
+        &dyn Fn(&str, f32),
+    ) -> Result<Vec<crate::browser::installed::Entry>, String>,
+{
+    // Refused before anything moves: a selected mod that would replace a mod that wasn't
+    // installed from GitHub stops the whole install, registry deps included.
+    for p in selected {
+        let target = home.join(INSTALLED).join(format!("{}.hmod", p.id));
+        if target.exists() && origin(home, &p.id).is_none() {
+            return Err(format!(
+                "{} is already installed and not from GitHub: remove it first.",
+                p.id
+            ));
+        }
+    }
+    let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
+    // Checked against the state the plan was approved for, under the lock: a mod it turns
+    // on, or relies on being on, must not have changed while the approval waited.
+    let now = installed_mods(home);
+    let stale = plan.enable.iter().chain(&plan.assumed).any(|want| {
+        match now.iter().find(|m| m.id == want.id) {
+            None => true,
+            Some(m) => m.version != want.version,
+        }
+    }) || plan
+        .assumed
+        .iter()
+        .any(|a| !now.iter().any(|m| m.id == a.id && m.enabled));
+    if stale {
+        return Err("The mods changed since this plan was approved. Check again.".to_owned());
+    }
+    let backup_dir = unique_scratch(&format!("{}-rollback", found.commit));
+    fs::create_dir_all(&backup_dir).map_err(|e| format!("{}: {e}", backup_dir.display()))?;
+    // Every snapshot is taken before anything is written: an unavailable backup aborts the
+    // commit, so a failed update never deletes the mod it couldn't back up.
+    let priors = (|| -> Result<(Vec<GithubPrior>, Vec<RegistryPrior>), String> {
+        let read_origin = |id: &str| match fs::read_to_string(origin_path(home, id)) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", origin_path(home, id).display())),
+        };
+        let github_priors: Vec<GithubPrior> = selected
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let file = home.join(INSTALLED).join(format!("{}.hmod", p.id));
+                Ok(GithubPrior {
+                    enabled: java::is_enabled(home, &p.id),
+                    origin: read_origin(&p.id)?,
+                    backup: backup_of(&file, &backup_dir.join(format!("github-{i}.hmod")))?,
+                    id: p.id.clone(),
+                    file,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let listed = crate::browser::installed::Installed::load(home)?;
+        let registry_priors: Vec<RegistryPrior> = plan
+            .install
+            .iter()
+            .enumerate()
+            .map(|(i, dep)| {
+                let entry = listed
+                    .find(crate::browser::SourceId::Horizon, &dep.id)
+                    .cloned();
+                let (backup, enabled) = match &entry {
+                    Some(entry) => (
+                        backup_of(
+                            &home.join(&entry.file),
+                            &backup_dir.join(format!("registry-{i}")),
+                        )?,
+                        crate::browser::horizon::mod_id(entry)
+                            .is_some_and(|id| java::is_enabled(home, id)),
+                    ),
+                    None => (None, false),
+                };
+                Ok(RegistryPrior {
+                    id: dep.id.clone(),
+                    entry,
+                    backup,
+                    enabled,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok((github_priors, registry_priors))
+    })();
+    let (github_priors, registry_priors) = match priors {
+        Ok(priors) => priors,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&backup_dir);
+            return Err(e);
+        }
+    };
+    let mut done_registry: Vec<crate::browser::installed::Entry> = Vec::new();
+    let mut done_enable: Vec<TurnOn> = Vec::new();
+    let commit = (|| -> Result<Vec<Origin>, String> {
+        for dep in &plan.install {
+            progress(&format!("{} {}", dep.id, dep.version), 0.0);
+            done_registry.extend(install_registry(
+                &dep.id,
+                &dep.version,
+                &dep.sha256,
+                home,
+                progress,
+            )?);
+        }
+        for on in &plan.enable {
+            if !java::is_enabled(home, &on.id) {
+                java::set_enabled(home, &on.id, true)?;
+                done_enable.push(on.clone());
+            }
+        }
+        selected.iter().map(|p| install(home, found, p)).collect()
+    })();
+    match commit {
+        Ok(origins) => {
+            let _ = fs::remove_dir_all(&backup_dir);
+            Ok(origins)
+        }
+        Err(e) => {
+            // Only the changes this commit made are undone: an enable it never reached, or a
+            // switch the player flipped while the plan waited, is left as it is.
+            let problems = rollback(
+                home,
+                &github_priors,
+                &registry_priors,
+                &done_registry,
+                &done_enable,
+            );
+            if problems.is_empty() {
+                let _ = fs::remove_dir_all(&backup_dir);
+                Err(format!("{e} Nothing was installed."))
+            } else {
+                // The backups are the only way to restore by hand: keep them.
+                Err(format!(
+                    "{e} Rolling back also failed (backups kept in {}): {}",
+                    backup_dir.display(),
+                    problems.join("; ")
+                ))
+            }
+        }
+    }
 }
 
 fn origin_path(home: &Path, id: &str) -> PathBuf {

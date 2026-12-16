@@ -556,10 +556,30 @@ pub(super) fn put(
 
 /// Removes what the browser installed for `name` (a project id or slug): its file and its entry.
 pub fn remove(home: &Path, name: &str) -> Result<Entry, String> {
+    remove_matching(home, |e| e.project == name || e.slug == name, name)
+}
+
+/// Removes the entry `source` owns for `project`: never another source's entry that happens
+/// to share its name or slug (a browser resource pack and a Horizon dependency called `lib`).
+pub fn remove_owned(home: &Path, source: SourceId, project: &str) -> Result<Entry, String> {
+    remove_matching(
+        home,
+        move |e| e.source == source && e.project == project,
+        project,
+    )
+}
+
+fn remove_matching(
+    home: &Path,
+    want: impl Fn(&Entry) -> bool,
+    name: &str,
+) -> Result<Entry, String> {
     let _lock = super::lock_home(home).map_err(|e| e.to_string())?;
     let mut installed = Installed::load(home)?;
     let entry = installed
-        .lookup(name)
+        .entries
+        .iter()
+        .find(|e| want(e))
         .cloned()
         .ok_or_else(|| format!("{name} wasn't installed by the browser."))?;
     // A ported mod is a folder in horizon-mods/; everything else listed is a
