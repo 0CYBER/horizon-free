@@ -976,16 +976,18 @@ def main(shards, report=None, without_data=False):
     # must not leave diagnostic state behind for another invocation.
     _active_budget = [FAILURE_TOTAL_BYTES]
     _panic_locations.clear()
+    daily_legs = ignored_shards.daily_rows_legs()
     # With --without-data: every test that needs the vanilla data, as (package, test); none otherwise.
     left_out, left_out_count = set(), 0
     if without_data:
         left_out = ({key for key, mark in known.items() if mark in DATA_MARKS} | set(inputs)
                     | {(row.package, row.test) for row in daily if row.reason in DATA_REASONS})
         # The daily-rows legs' own rows that go with it (a package shard counts its tests below).
-        if set(shards) & set(ignored_shards.DAILY_ROWS_LEGS.values()):
+        if set(shards) & set(daily_legs):
             left_out_count = sum(1 for row in daily if (row.package, row.test) in left_out
                                  and not shard_runs(row.package, row.reference)
-                                 and ignored_shards.daily_rows_leg(row.package) in shards)
+                                 and any(leg in shards for leg in ignored_shards.daily_rows_leg_names(
+                                     ignored_shards.workspace_members()[row.package][1])))
         daily = [row for row in daily if (row.package, row.test) not in left_out]
         known = {key: mark for key, mark in known.items() if key not in left_out}
         inputs = {}
@@ -997,8 +999,9 @@ def main(shards, report=None, without_data=False):
             ("horizon-client-lib#1of2", "horizon-client-lib#2of2")
             if shard == "horizon-client-lib" else
             [f"{shard}:{package}:{target}" for package, target in groups
-             if ignored_shards.daily_rows_leg(package) == shard]
-            if shard in ignored_shards.DAILY_ROWS_LEGS.values() else (shard,)
+             if ignored_shards.daily_rows_leg(package) == daily_legs[shard][0]
+             and in_leg(f"{package}:{target}", daily_legs[shard][1], daily_legs[shard][2])]
+            if shard in daily_legs else (shard,)
         )
     ]
     for shard in selections:
@@ -1007,7 +1010,7 @@ def main(shards, report=None, without_data=False):
         write_report(report, dict(verdict, incomplete=[*verdict["incomplete"], {
             "shard": shard, "in_progress": True, "started_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]))
         _stopped.clear()
-        daily_group = shard.split(":", 1)[0] in ignored_shards.DAILY_ROWS_LEGS.values()
+        daily_group = shard.split(":", 1)[0] in daily_legs
         if daily_group:
             _, package, target = shard.split(":", 2)
             print(f"{package} {target}: {len(groups[package, target])} daily tests", flush=True)

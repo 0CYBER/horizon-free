@@ -50,8 +50,8 @@ DAILY_ROWS = "daily-rows"
 DAILY_ROWS_LEGS = {".": DAILY_ROWS, "launcher": "daily-rows-launcher"}
 # A daily-rows leg split over several jobs (`daily-rows#1of2`, ...), by workspace folder: the
 # longest leg is split first when its time outgrows one job (the partitioning itself is in
-# tools/ci/ignored_tests.py). Empty today: every workspace's daily rows run in one leg.
-DAILY_ROWS_COUNTS = {}
+# tools/ci/ignored_tests.py). The root workspace's leg runs as two jobs; the launcher's in one.
+DAILY_ROWS_COUNTS = {".": 2}
 # What a package's tests need built that `cargo test` does not build itself, by package: the one command, run
 # before its tests by the daily run (tools/ci/ignored_tests.py), so they
 # cannot drift. horizon-mod-package's holder tests start the `holder_actor` example from beside their test executable
@@ -112,6 +112,16 @@ def daily_rows_leg_names(workspace="."):
         return []
     count = DAILY_ROWS_COUNTS.get(workspace, 1)
     return [leg] if count == 1 else [f"{leg}#{number}of{count}" for number in range(1, count + 1)]
+
+
+def daily_rows_legs():
+    """Every daily-rows leg name -> (base leg, number, count): the split a leg name carries."""
+    legs = {}
+    for workspace in WORKSPACES:
+        names = daily_rows_leg_names(workspace)
+        for number, leg in enumerate(names, 1):
+            legs[leg] = (DAILY_ROWS_LEGS[workspace], number, len(names))
+    return legs
 
 
 def workspace_targets():

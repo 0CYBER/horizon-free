@@ -277,12 +277,13 @@ class IgnoredTests(unittest.TestCase):
         results = {("horizon-relay", "test:tunnel"): {"a": True, "b": True}, ("horizon-core", "lib"): {},
                    ("horizon-world", "test:integration"): {"e": False}}
         code, execute, _, report = self.daily_main(
-            ["daily-rows"], rows, lambda package, skip, only: results[package, only[0]])
+            ["daily-rows#1of2", "daily-rows#2of2"], rows, lambda package, skip, only: results[package, only[0]])
         self.assertEqual(code, 1)
-        self.assertEqual([(call.args[0], call.kwargs["only"]) for call in execute.call_args_list], [
-            ("horizon-core", ("lib", ["c"])),
-            ("horizon-relay", ("test:tunnel", ["a", "b"])),
-            ("horizon-world", ("test:integration", ["e"])),
+        # The two legs between them run every group exactly once (crc32 by package:target).
+        self.assertEqual(sorted((call.args[0], call.kwargs["only"][0]) for call in execute.call_args_list), [
+            ("horizon-core", "lib"),
+            ("horizon-relay", "test:tunnel"),
+            ("horizon-world", "test:integration"),
         ])
         self.assertEqual(sorted((problem["package"], problem["test"], problem["kind"]) for problem in report["problems"]),
                          [("horizon-core", "c", "no-longer-runs"), ("horizon-world", "e", "failed")])
@@ -303,10 +304,16 @@ class IgnoredTests(unittest.TestCase):
     def test_each_daily_rows_leg_runs_only_its_workspaces_groups(self):
         rows = [ignored_tests.Row("horizon-relay", "a", "test:tunnel", "daily", "daily-horizon-relay.txt", "slow"),
                 ignored_tests.Row("horizon-launcher", "b", "lib", "daily", "daily-horizon-launcher.txt", "child-process")]
-        for leg, expected in (("daily-rows", [("horizon-relay", ("test:tunnel", ["a"]))]),
-                              ("daily-rows-launcher", [("horizon-launcher", ("lib", ["b"]))])):
+        relay = []
+        for leg in ("daily-rows#1of2", "daily-rows#2of2"):
             _, execute, _, _ = self.daily_main([leg], rows, lambda package, skip, only: {only[1][0]: True})
-            self.assertEqual([(call.args[0], call.kwargs["only"]) for call in execute.call_args_list], expected)
+            relay += [(call.args[0], call.kwargs["only"]) for call in execute.call_args_list]
+        # The split legs between them run the relay group exactly once.
+        self.assertEqual(relay, [("horizon-relay", ("test:tunnel", ["a"]))])
+        _, execute, _, _ = self.daily_main(["daily-rows-launcher"], rows,
+                                           lambda package, skip, only: {only[1][0]: True})
+        self.assertEqual([(call.args[0], call.kwargs["only"]) for call in execute.call_args_list],
+                         [("horizon-launcher", ("lib", ["b"]))])
 
     def test_a_package_that_needs_something_built_gets_it_before_its_daily_tests(self):
         output = target(1, "test holder::tests::slow ... ok\n", summary(passed=1))

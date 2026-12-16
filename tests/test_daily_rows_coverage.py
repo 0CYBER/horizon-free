@@ -14,7 +14,7 @@ spec = importlib.util.spec_from_file_location("check_ignored_test_rows", ROOT / 
 check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
-FULL = [*ignored_shards.expand(ignored_shards.SHARDS), *ignored_shards.DAILY_ROWS_LEGS.values()]
+FULL = [*ignored_shards.expand(ignored_shards.SHARDS), *(leg for workspace in ignored_shards.WORKSPACES for leg in ignored_shards.daily_rows_leg_names(workspace))]
 
 
 def row(package, test, target="lib"):
@@ -34,7 +34,10 @@ class DailyRowsCoverage(unittest.TestCase):
         printed = subprocess.run([sys.executable, str(ROOT / "tools/ci/ignored_shards.py"), "--matrix", "--all"],
                                  capture_output=True, text=True, check=True).stdout
         legs = json.loads(printed.removeprefix("matrix="))["shard"]
-        self.assertIn(ignored_shards.DAILY_ROWS, legs)
+        for leg in ignored_shards.daily_rows_leg_names("."):
+            self.assertIn(leg, legs)
+        if len(ignored_shards.daily_rows_leg_names(".")) > 1:
+            self.assertNotIn(ignored_shards.DAILY_ROWS, legs)
         self.assertIn("daily-rows-launcher", legs)
 
     def test_a_row_no_leg_runs_fails(self):
@@ -44,7 +47,7 @@ class DailyRowsCoverage(unittest.TestCase):
         problems = check.daily_problems(rows, self.TARGETS, ignored_shards.expand(ignored_shards.SHARDS))
         self.assertEqual(len(problems), 1)
         self.assertIn("horizon-relay b: no leg runs it", problems[0])
-        problems = check.daily_problems(rows, self.TARGETS, [ignored_shards.DAILY_ROWS])
+        problems = check.daily_problems(rows, self.TARGETS, ignored_shards.daily_rows_leg_names("."))
         self.assertEqual(len(problems), 1)
         self.assertIn("no leg runs horizon-world's shard", problems[0])
 
