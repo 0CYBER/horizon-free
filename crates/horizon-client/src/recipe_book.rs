@@ -278,6 +278,67 @@ impl Entry {
     }
 }
 
+/// What a rebuilt book keeps of a recipe: its recipe id, and its display id among the entries
+/// that share the id. Its index in the book can move.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecipeKey {
+    pub id: String,
+    pub display: i32,
+}
+
+/// The recipe book as the pad reads it: its entries by stable key, what each makes, and what the
+/// open menu can make of them. A snapshot of one moment, so the pad reads nothing of the game.
+pub struct RecipeBookView<'a> {
+    book: Option<&'a Book>,
+    /// The menu's stock, for `craftable`; none when only the entries are read.
+    stock: Option<crate::menu::place::Stacked>,
+}
+
+impl<'a> RecipeBookView<'a> {
+    pub fn new(book: Option<&'a Book>) -> Self {
+        Self { book, stock: None }
+    }
+
+    /// Counts the menu's stock too, so `craftable` can answer.
+    pub fn with_stock(mut self, stock: crate::menu::place::Stacked) -> Self {
+        self.stock = Some(stock);
+        self
+    }
+
+    /// The entry's key, by what a rebuilt book keeps of it.
+    pub fn key(&self, index: usize) -> Option<RecipeKey> {
+        let entry = self.book?.entries.get(index)?;
+        Some(RecipeKey {
+            id: entry.id.clone(),
+            display: entry.display_id,
+        })
+    }
+
+    /// Where the book holds the recipe now: none once it has it no more.
+    pub fn index_of(&self, key: &RecipeKey) -> Option<usize> {
+        self.book?
+            .entries
+            .iter()
+            .position(|e| e.id == key.id && e.display_id == key.display)
+    }
+
+    /// Whether the entry can be made from the stock, none when no stock was counted.
+    pub fn craftable(&self, index: usize) -> Option<bool> {
+        let stock = self.stock.as_ref()?;
+        let book = self.book?;
+        let entry = book.entries.get(index)?;
+        Some(book.can_craft(entry, stock))
+    }
+
+    /// What the entry makes: none when the book has no such entry.
+    pub fn results(&self, index: usize) -> &'a [ItemStack] {
+        match self.book.and_then(|book| book.entries.get(index)) {
+            Some(entry) => entry.results(),
+            None => &[],
+        }
+    }
+}
+
 /// `PlaceRecipeHelper.placeRecipe`: the grid index each entry goes to; a
 /// recipe smaller than half the grid is centred.
 pub fn place_cells<T: Clone>(

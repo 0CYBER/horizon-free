@@ -18,7 +18,9 @@ use horizon_client::{
     items::ItemStack,
     menu::place::{CraftScratch, PostPlace, Stacked},
     random_source,
-    recipe_book::{Book, BookType, ClientBook, Collection, Entry, GhostTarget, Tab},
+    recipe_book::{
+        Book, BookType, ClientBook, Collection, Entry, GhostTarget, RecipeBookView, Tab,
+    },
     recipe_book_screen::{
         self as screen, ButtonView, Call, Drawn, GhostView, ItemCall, OverlayRecipe, OverlayView,
         Screen as Layout, Search, TabView,
@@ -1174,42 +1176,14 @@ impl Game<'_> {
             inside(self.cursor, x, y, w, h)
         })
     }
-    /// Whether the crafting book's entry can be crafted from what the menu holds now.
-    pub(super) fn recipe_craftable(&mut self, entry_index: usize) -> bool {
-        let available = self.book_available(BookType::Crafting);
-        self.recipe_ui.book.as_ref().is_some_and(|book| {
-            book.entries
-                .get(entry_index)
-                .is_some_and(|entry| book.can_craft(entry, &available))
-        })
+    /// The stock the open menu offers the book's craftable test.
+    pub(super) fn pad_recipe_stock(&mut self) -> Stacked {
+        self.book_available(BookType::Crafting)
     }
-    /// The crafting book's entry by what a rebuilt book keeps of it (`pad_craft::RecipeKey`).
-    pub(super) fn recipe_stable_key(
-        &self,
-        entry_index: usize,
-    ) -> Option<super::pad_craft::RecipeKey> {
-        let entry = self.recipe_ui.book.as_ref()?.entries.get(entry_index)?;
-        Some(super::pad_craft::RecipeKey {
-            id: entry.id.clone(),
-            display: entry.display_id,
-        })
-    }
-    /// Where the crafting book holds the recipe now: none once the book has it no more.
-    pub(super) fn recipe_entry_index(&self, key: &super::pad_craft::RecipeKey) -> Option<usize> {
-        self.recipe_ui
-            .book
-            .as_ref()?
-            .entries
-            .iter()
-            .position(|e| e.id == key.id && e.display_id == key.display)
-    }
-    /// What the crafting book's entry makes: none when the book has no such entry.
-    pub(super) fn recipe_results(&self, entry_index: usize) -> &[ItemStack] {
-        self.recipe_ui
-            .book
-            .as_ref()
-            .and_then(|book| book.entries.get(entry_index))
-            .map_or(&[], Entry::results)
+    /// The recipe book as the pad reads it: its entries by stable key and what each makes; with
+    /// `pad_recipe_stock`, also what the menu can make.
+    pub(super) fn pad_recipe_view(&self) -> RecipeBookView<'_> {
+        RecipeBookView::new(self.recipe_ui.book.as_ref())
     }
     /// Places one set of the crafting book's entry, as a click on its button places it.
     pub(super) fn recipe_place_once(&mut self, entry_index: usize) {

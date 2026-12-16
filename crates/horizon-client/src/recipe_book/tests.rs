@@ -1353,3 +1353,56 @@ fn special_dye_book_display_reads_effective_dye_component() {
         ]
     );
 }
+
+#[test]
+fn the_pad_recipe_view_reads_a_book_by_stable_key() {
+    use crate::menu::place::Stacked;
+    let ingredient = Ingredient::of(vec!["minecraft:stick".to_owned()]);
+    let entry = |display: i32| Entry {
+        id: "minecraft:torch".into(),
+        display_id: display,
+        category: Category::CraftingMisc,
+        group: None,
+        display: Display::Shapeless(vec![ingredient.clone()]),
+        result: ItemStack::new("minecraft:torch", 1),
+        variants: Vec::new(),
+        stacks: Vec::new(),
+    };
+    let mut book = Book {
+        entries: vec![entry(3), entry(4)],
+        ..Book::default()
+    };
+    book.placements.insert(
+        "minecraft:torch".into(),
+        Placement::of(vec![Some(ingredient)], None),
+    );
+    let key = RecipeBookView::new(Some(&book)).key(1).unwrap();
+    assert_eq!(
+        key,
+        RecipeKey {
+            id: "minecraft:torch".into(),
+            display: 4
+        }
+    );
+    assert_eq!(RecipeBookView::new(Some(&book)).index_of(&key), Some(1));
+    // A book rebuilt without the recipe has no place for the key.
+    assert_eq!(RecipeBookView::new(None).index_of(&key), None);
+    // What the entry makes comes from the book; a missing entry makes nothing.
+    let view = RecipeBookView::new(Some(&book));
+    assert_eq!(
+        view.results(1).to_vec(),
+        vec![ItemStack::new("minecraft:torch", 1)]
+    );
+    assert!(view.results(9).is_empty());
+    // Craftable counts the stock; without stock there is no answer.
+    assert_eq!(view.craftable(0), None);
+    let mut stock = Stacked::default();
+    assert_eq!(view.with_stock(stock.clone()).craftable(0), Some(false));
+    stock.account(&std::sync::Arc::from("minecraft:stick"), 1);
+    assert_eq!(
+        RecipeBookView::new(Some(&book))
+            .with_stock(stock)
+            .craftable(0),
+        Some(true)
+    );
+}

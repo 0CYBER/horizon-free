@@ -34,6 +34,7 @@
 //! LT + A on its recipe, which asks for one more, the pad gone, focus lost), it ends one way: no new craft starts, the step in flight finishes, and
 //! what's in the grid goes back ([`DirectCraft::stop`]).
 use super::Game;
+use crate::recipe_book::RecipeKey;
 use horizon_client::{gamepad, items::ItemStack};
 use std::{
     sync::Arc,
@@ -116,14 +117,6 @@ impl Seen<'_> {
             })
             .sum()
     }
-}
-
-/// A crafting book's recipe by what stays the same when the book is rebuilt: its recipe id, and
-/// its display id among the entries that share the id. Its index in the book can move.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct RecipeKey {
-    pub(super) id: String,
-    pub(super) display: i32,
 }
 
 /// A craft under way.
@@ -339,8 +332,9 @@ impl Game<'_> {
             && self.title.is_none()
             && !self.prompt_open()
             && self.pad.menu.craft.as_ref().is_some_and(|craft| {
+                let view = self.pad_recipe_view();
                 self.recipe_under_pointer()
-                    .and_then(|entry| self.recipe_stable_key(entry))
+                    .and_then(|entry| view.key(entry))
                     .is_some_and(|key| key == craft.recipe)
             })
     }
@@ -353,7 +347,7 @@ impl Game<'_> {
         let now = Instant::now();
         let repeat_delay = self.settings.controller.repeat_delay;
         let repeat_at = now + Duration::from_secs_f32(repeat_delay);
-        let Some(recipe) = self.recipe_stable_key(entry) else {
+        let Some(recipe) = self.pad_recipe_view().key(entry) else {
             return false;
         };
         if let Some(craft) = &mut self.pad.menu.craft {
@@ -363,11 +357,11 @@ impl Game<'_> {
             craft.again(repeat_at);
             return true;
         }
-        if self.carried.is_some()
-            || !self.mod_recipe_screen()
-            || !self.direct_craft_allowed()
-            || !self.recipe_craftable(entry)
-        {
+        if self.carried.is_some() || !self.mod_recipe_screen() || !self.direct_craft_allowed() {
+            return false;
+        }
+        let stock = self.pad_recipe_stock();
+        if self.pad_recipe_view().with_stock(stock).craftable(entry) != Some(true) {
             return false;
         }
         let menu = self.remote_menu().0;
@@ -416,28 +410,40 @@ impl Game<'_> {
             craft.let_go();
         }
         // The book was rebuilt without the recipe: what's in the grid still goes back, and a
-        // result can't be told for the recipe's, so it stays.
-        let entry = self.recipe_entry_index(&craft.recipe);
-        if entry.is_none() {
+        // result can't be told for the recipe's, so it stays. Count the stock only while the
+        // recipe is still in the book.
+        let in_book = self.pad_recipe_view().index_of(&craft.recipe);
+        if in_book.is_none() {
             craft.stop();
         }
-        let craftable = entry.is_some_and(|entry| self.recipe_craftable(entry));
+        let stock = in_book.map(|_| self.pad_recipe_stock());
         let result = self.slot_view(200);
         let now = Instant::now();
-        let step = {
+        let (entry, step) = {
+            let view = self.pad_recipe_view();
+            let view = match stock {
+                Some(stock) => view.with_stock(stock),
+                None => view,
+            };
+            let entry = view.index_of(&craft.recipe);
+            if entry.is_none() {
+                craft.stop();
+            }
+            let craftable = entry.is_some_and(|entry| view.craftable(entry) == Some(true));
             // Room counted too high would drop part of a result.
             let max_stack = |s: &ItemStack| self.stack_max_size(s);
-            craft.step(
+            let step = craft.step(
                 &Seen {
                     grid: &self.craft_grid[..cells],
                     result: result.as_ref(),
-                    recipe_results: entry.map_or(&[], |entry| self.recipe_results(entry)),
+                    recipe_results: entry.map_or(&[], |entry| view.results(entry)),
                     inventory: &self.inventory[..36],
                     craftable,
                     max_stack: &max_stack,
                 },
                 now,
-            )
+            );
+            (entry, step)
         };
         match (step, entry) {
             (Step::Wait, _) => {}

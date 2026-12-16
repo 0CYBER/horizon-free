@@ -158,6 +158,52 @@ impl Guide {
     }
 }
 
+/// What the guide shows this frame, as one view: the facts the game resolved (in play or in a
+/// menu) and the rows they make at the player's detail. The game builds it once and the drawing
+/// reads it; it reads nothing back from the game.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InteractionView {
+    /// The play facts, when this is the playing guide rather than a menu's.
+    facts: Option<Facts>,
+    guide: Guide,
+}
+
+impl InteractionView {
+    /// The playing guide: what the buttons do to what's in front of the player.
+    pub fn play(facts: Facts, settings: &PadSettings) -> Self {
+        Self {
+            facts: Some(facts),
+            guide: resolve(&facts, settings).at_detail(settings.guide_detail),
+        }
+    }
+
+    /// An inventory's guide: what the buttons do to its slots and the book.
+    pub fn menu(facts: &MenuFacts, settings: &PadSettings) -> Self {
+        Self {
+            facts: None,
+            guide: resolve_menu(facts).at_detail(settings.guide_detail),
+        }
+    }
+
+    /// The play facts behind it, none for a menu's view.
+    pub fn facts(&self) -> Option<&Facts> {
+        self.facts.as_ref()
+    }
+
+    pub fn guide(&self) -> &Guide {
+        &self.guide
+    }
+
+    /// A column's rows: the left one, or the right.
+    pub fn rows(&self, left: bool) -> &[Row] {
+        if left {
+            &self.guide.left
+        } else {
+            &self.guide.right
+        }
+    }
+}
+
 /// The rows for these facts on these bindings. An unbound action has no row, and neither has one
 /// on Start, which is always pause.
 pub fn resolve(facts: &Facts, settings: &PadSettings) -> Guide {
@@ -519,18 +565,21 @@ fn place(
         .collect()
 }
 
+/// Facts of a player standing on plain ground with a usable main hand, shared by the guide's test modules.
+#[cfg(test)]
+fn walking() -> Facts {
+    Facts {
+        on_ground: true,
+        can_sprint: true,
+        main_hand_item: true,
+        ..Facts::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn walking() -> Facts {
-        Facts {
-            on_ground: true,
-            can_sprint: true,
-            main_hand_item: true,
-            ..Facts::default()
-        }
-    }
     fn on_block(f: Facts, breakable: bool, takes: Option<Verb>) -> Facts {
         Facts {
             target: Target::Block { breakable, takes },
@@ -1061,5 +1110,53 @@ mod slot_tests {
         assert!(rows(true, false, true, true, false) > 0);
         assert!(rows(true, true, true, true, true) > 0);
         assert_eq!(rows(true, false, true, true, true), 0);
+    }
+
+    #[test]
+    fn an_interaction_view_is_the_resolved_guide_at_the_players_detail() {
+        let mut settings = PadSettings::default();
+        let facts = Facts {
+            target: Target::Block {
+                breakable: true,
+                takes: Some(Verb::Open),
+            },
+            ..walking()
+        };
+        let view = InteractionView::play(facts, &settings);
+        assert_eq!(view.facts(), Some(&facts));
+        assert_eq!(
+            view.guide(),
+            &resolve(&facts, &settings).at_detail(settings.guide_detail)
+        );
+        assert_eq!(view.rows(false), view.guide().right.as_slice());
+        assert_eq!(view.rows(true), view.guide().left.as_slice());
+        // Basic keeps the right column whole; only the radial menu stays on the left.
+        settings.guide_detail = GuideDetail::Basic;
+        let basic = InteractionView::play(facts, &settings);
+        assert_eq!(basic.rows(false), view.rows(false));
+        assert!(basic.rows(true).len() <= 1);
+        // Off has no rows at all.
+        settings.guide_detail = GuideDetail::Off;
+        let off = InteractionView::play(facts, &settings);
+        assert!(off.rows(true).is_empty() && off.rows(false).is_empty());
+    }
+
+    #[test]
+    fn a_menu_interaction_view_has_no_play_facts() {
+        let settings = PadSettings::default();
+        let view = InteractionView::menu(
+            &MenuFacts {
+                under: Under::Slot {
+                    item: true,
+                    same: false,
+                    result: false,
+                    accepts: true,
+                },
+                ..MenuFacts::default()
+            },
+            &settings,
+        );
+        assert_eq!(view.facts(), None);
+        assert!(!view.rows(false).is_empty());
     }
 }

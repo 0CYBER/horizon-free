@@ -353,6 +353,13 @@ horizon_client::game::persist::save_index::SaveIndex::carts  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::mounted  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #24543
 horizon_client::game::lan_mobs::Game<'_>::lan_hook_triggers  #24494
+horizon_client::game::pad_craft::RecipeKey  #15395
+horizon_client::game::pad_craft::RecipeKey::display  #15395
+horizon_client::game::pad_craft::RecipeKey::id  #15395
+horizon_client::game::recipe_book::Game<'_>::recipe_craftable  #15395
+horizon_client::game::recipe_book::Game<'_>::recipe_entry_index  #15395
+horizon_client::game::recipe_book::Game<'_>::recipe_results  #15395
+horizon_client::game::recipe_book::Game<'_>::recipe_stable_key  #15395
 horizon_client::game::Game<'_>::candle_offsets  kind=method  #11857
 horizon_client::game::Game<'_>::candle_smoke  kind=method  #11857
 horizon_client::game::Game<'_>::lever_puff  kind=method  #11857
