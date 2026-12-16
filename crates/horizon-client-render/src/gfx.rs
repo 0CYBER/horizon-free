@@ -7832,6 +7832,49 @@ impl Renderer {
             arena::free_later(released);
         }
     }
+    /// The view shrank and has settled (`update_world`'s release, #19332):
+    /// the stores the peak view filled keep its capacity after their entries
+    /// leave (`remove_columns` removes, never shrinks), so shrink each to the
+    /// resident view's size. Output is unchanged: entries, ids and draws stay,
+    /// only spare capacity goes; the next frame refills at the new size. A
+    /// world close runs `clear_sections` instead, which empties these.
+    pub fn release_settled_memory(&mut self) {
+        self.sections.shrink_to_fit();
+        self.lods.shrink_to_fit();
+        self.lod_tracker.shrink_to_fit();
+        self.lod_cutout.shrink_to_fit();
+        self.lod_retiring.shrink_to_fit();
+        self.lod_leaving.shrink_to_fit();
+        self.lod_cull_free.shrink_to_fit();
+        self.detail_columns.shrink_to_fit();
+        self.upload_retries.shrink_to_fit();
+        for blocks in self.block_entities.values_mut() {
+            blocks.shrink_to_fit();
+        }
+        self.block_entities.shrink_to_fit();
+        self.block_entity_section_revisions.shrink_to_fit();
+        self.block_entity_membership_revisions.shrink_to_fit();
+        self.section_uploaded.shrink_to_fit();
+        self.light_blocks.shrink_to_fit();
+        self.occlusion.shrink_to_fit();
+        if let Some(gpu) = &mut self.gpu_culling {
+            gpu.records.shrink_to_fit();
+        }
+        self.solid_runs.shrink_to_fit();
+        self.phase2_runs.shrink_to_fit();
+        self.shadow_runs.shrink_to_fit();
+        self.visible.shrink_to_fit();
+        self.visible_lods.shrink_to_fit();
+        self.shadow_lods.shrink_to_fit();
+        self.shadow_visible.shrink_to_fit();
+        self.translucent_draws.shrink_to_fit();
+        self.origins.shrink_to_fit();
+        self.draws.shrink_to_fit();
+        self.draw_pages.shrink_to_fit();
+        self.phase2_draws.shrink_to_fit();
+        self.phase2_pages.shrink_to_fit();
+        self.water_tops_scratch.shrink_to_fit();
+    }
     /// Horizon's resolution scale (world pixels per window pixel) and FXAA.
     /// Configures `surface` and, while HDR output is on, sends its HDR metadata
     /// again: a new swapchain starts without it. Errs when `surface` was left

@@ -827,9 +827,16 @@ impl Records {
     /// world grew give their room back (#19332).
     pub fn release(&mut self) {
         self.clear();
+        self.shrink_to_fit();
+    }
+    /// Gives back the capacity a larger view grew the tables to but the
+    /// records that left no longer use (`Renderer::release_settled_memory`,
+    /// #19332): live records keep their ids.
+    pub fn shrink_to_fit(&mut self) {
         self.records.shrink_to_fit();
         self.free.shrink_to_fit();
         self.page_sections.shrink_to_fit();
+        self.dirty.shrink_to_fit();
     }
     /// The sections with a record.
     #[cfg(any(test, debug_assertions))]

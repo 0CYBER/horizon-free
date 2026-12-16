@@ -88,6 +88,12 @@ impl UploadRetries {
     pub fn clear(&mut self) {
         self.refused.clear();
     }
+    /// Gives back the capacity a larger view grew the map to but the
+    /// sections that left no longer use (`Renderer::release_settled_memory`,
+    /// #19332).
+    pub fn shrink_to_fit(&mut self) {
+        self.refused.shrink_to_fit();
+    }
     pub fn is_empty(&self) -> bool {
         self.refused.is_empty()
     }
@@ -173,6 +179,28 @@ mod tests {
             MAX,
             "a section refused for good outwaits the cap"
         );
+    }
+
+    /// The settled release (`Renderer::release_settled_memory`, #19332):
+    /// sections that left give the map's room back, one that stayed is still
+    /// asked for again.
+    #[test]
+    fn shrink_gives_back_the_capacity_sections_that_left_grew() {
+        let mut retries = UploadRetries::default();
+        let start = Instant::now();
+        for x in 0..500i32 {
+            retries.refused((x, 0, 0), start, 24);
+        }
+        retries.retain_columns(|x, _| x == 0);
+        let peak = retries.refused.capacity();
+        retries.shrink_to_fit();
+        assert!(
+            retries.refused.capacity() < peak,
+            "unloading sections keeps the map's capacity ({peak}), shrinking gives it back"
+        );
+        let mut dirty = DirtySections::default();
+        assert_eq!(retries.queue_due(&mut dirty, start + FIRST), 1);
+        assert!(dirty.contains(&(0, 0, 0)));
     }
 
     /// A section whose column unloaded is not asked for again: its mesh would have no

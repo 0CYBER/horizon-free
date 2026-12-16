@@ -3949,6 +3949,12 @@ impl Lod {
     pub fn sampling(&self) -> bool {
         !self.pending.is_empty()
     }
+    /// Whether tiles that left the selection are still waiting on replacement
+    /// meshes (`removed_pending`) or ready to be drained (`removed`) before the
+    /// renderer can drop them.
+    pub fn has_pending_removals(&self) -> bool {
+        !self.removed_pending.is_empty() || !self.removed.is_empty()
+    }
     /// Keeps a visited chunk's summary, unless it is unchanged; still restores
     /// cached detail when the column's current fine tile lost it across a replan.
     fn finish_observed(&mut self, key: (i32, i32), columns: ReducedColumns) {
@@ -8591,15 +8597,25 @@ mod tests {
         lod.active.insert(child);
         lod.unmeshed.insert(child);
         lod.removed_pending.insert(parent);
+        assert!(lod.has_pending_removals());
         lod.release_removed();
         assert!(
             lod.removed().is_empty(),
             "removed before the replacement was meshed"
         );
+        assert!(
+            lod.has_pending_removals(),
+            "blocked removal must keep pending-removals gate active"
+        );
         lod.meshed.insert(child);
         lod.unmeshed.remove(&child);
         lod.release_removed();
+        assert!(
+            lod.has_pending_removals(),
+            "undrained removed list still counts as pending until taken"
+        );
         assert_eq!(lod.removed(), [parent]);
+        assert!(!lod.has_pending_removals());
         // Out of range: nothing overlaps it, so it may fade out at once.
         let gone = TileKey {
             x: 100,

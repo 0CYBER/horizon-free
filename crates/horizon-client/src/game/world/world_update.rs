@@ -22,6 +22,20 @@ fn release_settled(pending: bool, last_unload: Option<Instant>, now: Instant) ->
     pending && last_unload.is_some_and(|last| now.saturating_duration_since(last) >= RELEASE_QUIET)
 }
 
+/// Records an unload timestamp when a settled release is armed and an unload
+/// occurred (far terrain turned off in `prepare_lod`, or far tiles / columns
+/// removed, #19332).
+fn record_release_unload(
+    release_when_settled: bool,
+    release_last_unload: &mut Option<Instant>,
+    had_unload: bool,
+    now: Instant,
+) {
+    if release_when_settled && had_unload {
+        *release_last_unload = Some(now);
+    }
+}
+
 /// Meshes a streaming commit hands to the presentation phase.
 type Uploads = Vec<((i32, i32, i32), horizon_client::mesher::SectionMesh)>;
 
@@ -93,6 +107,15 @@ impl Game<'_> {
         let enabled = in_world && self.far_terrain_choice().0 > 0;
         if !enabled {
             if self.lod.is_some() || self.lod_source_attempted {
+                // Turning far terrain off drops its tiles here, not through
+                // `Lod::removed`: that drop is the unload the pending
+                // release waits to go quiet after (#19332).
+                record_release_unload(
+                    self.release_when_settled,
+                    &mut self.release_last_unload,
+                    self.lod.is_some(),
+                    Instant::now(),
+                );
                 self.clear_lod();
             }
             if in_world {
@@ -718,15 +741,29 @@ impl Game<'_> {
             // Meshes in the works are the view's terrain while it is new, then edits'.
             let meshing = self.streaming.busy() || !self.pending_uploads.is_empty();
             let sampling = self.lod.as_ref().is_some_and(|lod| lod.sampling());
+            let lod_removals_pending = self
+                .lod
+                .as_ref()
+                .is_some_and(|lod| lod.has_pending_removals());
             renderer.set_terrain_loading(
                 arriving || (meshing && self.view_arrival.recent(now)) || sampling,
             );
             // The smaller view a render distance drop asked for has settled:
             // give the peak's memory back once more, now the freed sections
             // and meshes have left every thread's heap (#19332).
-            if release_due && !arriving && !meshing && !sampling {
+            // Far-tile removals wait in `Lod::removed_pending` for replacement
+            // meshes, then upload and fade out in `Renderer` (`lod_batch_pending`),
+            // so none of those states are settled yet.
+            if release_due
+                && !arriving
+                && !meshing
+                && !sampling
+                && !lod_removals_pending
+                && !renderer.lod_batch_pending()
+            {
                 self.release_when_settled = false;
                 self.release_last_unload = None;
+                renderer.release_settled_memory();
                 self.streaming.shrink_to_fit();
                 self.world.inhabited.shrink_to_fit();
                 self.pending_uploads.shrink_to_fit();
@@ -766,7 +803,17 @@ impl Game<'_> {
                 let meshes = horizon_client::spans::time("lod_update", || {
                     lod.update(camera, detail, lod_distance, covered, lod_aim)
                 });
-                renderer.queue_lods(meshes, lod.removed(), lod.take_cutout());
+                let removed = lod.removed();
+                // Far tiles leaving are this shrink's unload, as a column
+                // leaving is a render distance shrink's (`release_settled`,
+                // #19332): a LOD-only shrink arms no column unload.
+                record_release_unload(
+                    self.release_when_settled,
+                    &mut self.release_last_unload,
+                    !removed.is_empty(),
+                    now,
+                );
+                renderer.queue_lods(meshes, removed, lod.take_cutout());
                 // A finished job can hold hundreds of tiles: spread them
                 // over frames rather than stall one.
                 horizon_client::spans::time("lod_upload", || {
@@ -869,7 +916,7 @@ pub(in crate::game) fn view_center(own: (i32, i32), cache: (i32, i32)) -> (i32, 
 
 #[cfg(test)]
 mod release_settled_tests {
-    use super::release_settled;
+    use super::{record_release_unload, release_settled};
     use std::time::{Duration, Instant};
 
     /// A render distance shrink is released only after its unloads: a smaller view already
@@ -896,6 +943,30 @@ mod release_settled_tests {
             Some(start),
             start + Duration::from_secs(3)
         ));
+    }
+
+    /// Turning far terrain off or draining `Lod::removed()` records an unload
+    /// timestamp only when a release is armed and an active LOD/removal exists
+    /// (#19332).
+    #[test]
+    fn far_unload_records_timestamp_only_when_armed_and_non_empty() {
+        let t0 = Instant::now();
+        let t1 = t0 + Duration::from_secs(1);
+        let mut last = None;
+
+        // Unarmed: nothing recorded even if LOD was active.
+        record_release_unload(false, &mut last, true, t0);
+        assert_eq!(last, None);
+
+        // Armed, but no LOD / no removals: nothing recorded.
+        record_release_unload(true, &mut last, false, t0);
+        assert_eq!(last, None);
+
+        // Armed and LOD turned off / tiles removed: timestamp recorded and refreshed.
+        record_release_unload(true, &mut last, true, t0);
+        assert_eq!(last, Some(t0));
+        record_release_unload(true, &mut last, true, t1);
+        assert_eq!(last, Some(t1));
     }
 }
 

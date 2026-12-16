@@ -126,6 +126,17 @@ impl<M> Tiles<M> {
             .chain(self.fine.into_values().flat_map(|c| c.tiles.into_values()))
     }
 
+    /// Gives back the capacity a larger far view grew the maps to but the
+    /// tiles that left no longer use (`Renderer::release_settled_memory`,
+    /// #19332): the tiles that stay keep theirs.
+    pub(in crate::gfx) fn shrink_to_fit(&mut self) {
+        self.coarse.shrink_to_fit();
+        self.fine.shrink_to_fit();
+        for cell in self.fine.values_mut() {
+            cell.tiles.shrink_to_fit();
+        }
+    }
+
     pub(in crate::gfx) fn heap_bytes(&self) -> usize {
         let capacity = self.coarse.capacity()
             + self
