@@ -34,7 +34,7 @@ pub fn generate(root: &Path, out_dir: &Path, target: Target) -> Result<(), Strin
     generate_output(root, out_dir, target, false)
 }
 
-/// Generate the API guest and its snapshot-only native hook record provenance.
+/// Generate the API guest and its snapshot-only hook record provenance.
 pub fn generate_api_snapshot(root: &Path, out_dir: &Path) -> Result<(), String> {
     generate_output(root, out_dir, Target::Api, true)
 }

@@ -16,5 +16,9 @@ pub mod client {
         pub struct GuiDraw;
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum HeartKind {}
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum ContextualBar {}
+        pub struct HudStatusFacts;
+        pub struct HudStatusLayout;
     }
 }

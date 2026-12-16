@@ -2,5 +2,6 @@
 # a day in the daily run, where it must pass (README.md). Rows: PACKAGE TEST TARGET daily REASON, sorted.
 horizon-client game::pad::source_tests::a_registered_source_answers_in_the_pads_place lib daily resources
 horizon-client game::pad::source_tests::a_scripted_run_leaves_the_source_unread lib daily resources
+horizon-client game::pad::source_tests::the_hud_facts_read_the_keyboard_jump_a_source_does_not_hold lib daily resources
 horizon-client game::pad::source_tests::the_keyboard_letting_go_keeps_the_sneak_a_source_holds lib daily resources
 horizon-client game::pad::source_tests::the_pad_acts_on_nothing_while_a_source_drives lib daily resources

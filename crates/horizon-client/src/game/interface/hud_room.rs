@@ -65,7 +65,7 @@ impl Game<'_> {
                     (w / 2 - half) as f32,
                     top as f32,
                     (2 * half) as f32,
-                    (h - top) as f32,
+                    h.saturating_sub(top) as f32,
                 ],
             );
         }

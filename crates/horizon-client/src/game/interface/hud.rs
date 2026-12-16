@@ -71,6 +71,43 @@ impl Game<'_> {
         self.hud_layers_into(size, &mut batch);
         batch
     }
+    /// The `hud_status_layout` facts for this frame: the inputs of
+    /// `Hud.nextContextualInfoState` and the status rows, collected once before
+    /// any of the affected HUD layers draw. `jump_key_down` reads the combined
+    /// mapping state, so a keyboard hold counts even when a registered input
+    /// source or the pad does not report the jump mapping (`input_holds` alone
+    /// would miss it).
+    pub(in crate::game) fn hud_status_facts(
+        &self,
+        spectator: bool,
+        jumpable_vehicle: bool,
+        has_experience: bool,
+        experience_recent: bool,
+        has_waypoints: bool,
+        vanilla_contextual_bar: hud_layout::ContextualBar,
+    ) -> hud_layout::HudStatusFacts {
+        hud_layout::HudStatusFacts::new(
+            matches!(
+                self.mode,
+                horizon_client::command::args::GameMode::Survival
+                    | horizon_client::command::args::GameMode::Adventure
+            ),
+            self.riding.is_some(),
+            if spectator {
+                0
+            } else {
+                self.vehicle_health_hearts()
+            },
+            jumpable_vehicle,
+            self.keys.held(horizon_client::actions::Action::Jump),
+            jumpable_vehicle && self.mount_jump_charging(),
+            has_experience,
+            experience_recent,
+            self.experience_bar_pinned(),
+            has_waypoints,
+            vanilla_contextual_bar,
+        )
+    }
     pub(super) fn hud_layers_into(&mut self, size: [u32; 2], batch: &mut HudBatch) {
         self.input_hud_begin();
         if self.title.is_some() {
@@ -349,23 +386,38 @@ impl Game<'_> {
             self.draw_extras(batch);
         }
         if show_hud {
-            // Hud.nextContextualInfoState: the jump bar, the experience bar or
-            // the locator bar above the hotbar.
+            // Hud.nextContextualInfoState and the status-row layout inputs are collected once,
+            // before any of the affected HUD layers draw.
             let has_experience = !self.creative && !spectator;
-            let contextual = horizon_client::locator_bar::ContextualBar::next(
-                self.waypoints.has_waypoints(),
-                !spectator && self.jumpable_mount(),
+            let jumpable_vehicle = !spectator && self.jumpable_mount();
+            let has_waypoints = self.waypoints.has_waypoints();
+            let experience_recent = self.experience_recent();
+            let vanilla_contextual_bar = hud_layout::ContextualBar::next(
+                has_waypoints,
+                jumpable_vehicle,
                 self.mount_jumping(),
                 has_experience,
-                self.experience_recent(),
+                experience_recent,
                 self.experience_bar_pinned(),
             );
-            use horizon_client::locator_bar::ContextualBar;
+            let facts = self.hud_status_facts(
+                spectator,
+                jumpable_vehicle,
+                has_experience,
+                experience_recent,
+                has_waypoints,
+                vanilla_contextual_bar,
+            );
+            let mut status_layout = hud_layout::HudStatusLayout::vanilla(&facts);
+            self.native_hud_status_layout(mod_api::__private::HudStatusLayoutCall {
+                facts: &facts,
+                layout: &mut status_layout,
+            });
             // The mount's hearts.
             let vehicle_hearts = if spectator {
                 0
             } else {
-                self.draw_mount_hud(batch, wi, hi)
+                self.draw_mount_hud(batch, wi, hi, facts.vehicle_health_hearts, &status_layout)
             };
             let (visual_ticks, visual_millis) = (self.visual_ticks(), self.visual_millis());
             let kind = (!self.creative && !spectator)
@@ -411,8 +463,14 @@ impl Game<'_> {
                         let mut blink = self.health_hud.heart_blink(inputs.tick);
                         self.native_heart_blink(&mut blink);
                         draws.clear();
-                        self.health_hud
-                            .layout_into_with_heart_blink(&inputs, wi, hi, blink, &mut draws);
+                        self.health_hud.layout_into_with_heart_blink_and_status(
+                            &inputs,
+                            wi,
+                            hi,
+                            blink,
+                            &status_layout,
+                            &mut draws,
+                        );
                         draws.as_slice()
                     }
                 };
@@ -442,10 +500,10 @@ impl Game<'_> {
             }
             // After the health rows (Hud.extractHotbarAndDecorations): jump, locator or XP bar.
             self.gui_layer("minecraft:contextual_info_bar", batch, |g, batch| {
-                if contextual == ContextualBar::JumpableVehicle {
+                if status_layout.contextual_bar == hud_layout::ContextualBar::JumpableVehicle {
                     g.draw_jump_bar(batch, wi, hi);
                 }
-                if contextual == ContextualBar::Locator {
+                if status_layout.contextual_bar == hud_layout::ContextualBar::Locator {
                     let (sprite, [x, y, w, h]) = horizon_client::locator_bar::background(wi, hi);
                     horizon_client::ui::nine_slice(
                         batch,
@@ -462,19 +520,20 @@ impl Game<'_> {
                     let atlas = &g.gui.atlas;
                     let width = |s: &str| HudBatch::text_width(atlas, s) as i32;
                     draws.clear();
-                    hud_layout::experience_colored_into(
+                    hud_layout::experience_colored_into_with_level(
                         g.pack.polytone_colors.xp_bar,
                         wi,
                         hi,
                         g.experience.progress,
                         g.experience.level,
-                        contextual == ContextualBar::Experience,
+                        status_layout.contextual_bar == hud_layout::ContextualBar::Experience,
+                        status_layout.show_experience_level,
                         &width,
                         &mut draws,
                     );
                     hud_layout::paint_with_scratch(batch, atlas, &draws, &mut glyph_scratch);
                 }
-                if contextual == ContextualBar::Locator {
+                if status_layout.contextual_bar == hud_layout::ContextualBar::Locator {
                     let draws = g.locator_bar_draws(wi, hi);
                     hud_layout::paint_with_scratch(batch, &g.gui.atlas, &draws, &mut glyph_scratch);
                 }

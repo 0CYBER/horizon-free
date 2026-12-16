@@ -1175,16 +1175,39 @@ impl Game<'_> {
     pub(super) fn mount_jumping(&self) -> bool {
         self.mount.jump_scale > 0.0 || self.mount.jump_ticks < 0
     }
+    /// `Player.getJumpRidingScale() > 0`: the mount is actively charging a jump.
+    pub(super) fn mount_jump_charging(&self) -> bool {
+        self.mount.jump_scale > 0.0
+    }
+    /// `Hud.getVehicleMaxHearts` for the ridden living vehicle, or zero when
+    /// the current vehicle has no health row.
+    pub(super) fn vehicle_health_hearts(&self) -> i32 {
+        self.mount_index().map_or(0, |i| {
+            horizon_client::hud_layout::vehicle_max_hearts(self.mobs[i].attrs.max_health)
+        })
+    }
     /// `Hud.extractVehicleHealth` (a native mod's `minecraft:vehicle_health`
     /// layer, only while riding a mount). Returns the mount's heart count
     /// (`getVehicleMaxHearts`).
-    pub(super) fn draw_mount_hud(&mut self, batch: &mut HudBatch, w: i32, h: i32) -> i32 {
+    pub(super) fn draw_mount_hud(
+        &mut self,
+        batch: &mut HudBatch,
+        w: i32,
+        h: i32,
+        hearts: i32,
+        layout: &horizon_client::hud_layout::HudStatusLayout,
+    ) -> i32 {
         let Some(i) = self.mount_index() else {
             return 0;
         };
         let m = &self.mobs[i];
-        let hearts = horizon_client::hud_layout::vehicle_max_hearts(m.attrs.max_health);
-        let draws = horizon_client::hud_layout::vehicle_health(w, h, hearts, m.health);
+        let draws = horizon_client::hud_layout::vehicle_health_with_offset(
+            w,
+            h,
+            hearts,
+            m.health,
+            layout.vehicle_health_offset,
+        );
         self.keep_status_rows(&draws, w, h);
         self.gui_layer("minecraft:vehicle_health", batch, |g, batch| {
             horizon_client::hud_layout::paint(batch, &g.gui.atlas, &draws);

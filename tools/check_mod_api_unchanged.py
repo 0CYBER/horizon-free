@@ -173,7 +173,7 @@ def added_catalog_hooks(base_dir, head_dir):
     return after - before if {**head, "hooks": retained} == base else set()
 
 
-def native_hook_records(path):
+def hook_records(path):
     """Optional generator provenance, keyed by hook name, with half-open record index intervals."""
     if not path.is_file():
         return {}
@@ -193,10 +193,10 @@ def guest_wire_without_hooks(guest, hooks, base, *, added_calls=False, native_re
     numbers they consumed closed, or None where no such removal turns it into `base`.
 
     A record number is the generator's index of a named type in the order it first meets them, method by method, and
-    the dispatch arms follow that order. Snapshot provenance names the exact numbers first allocated by native-only
-    hooks, including Part hooks whose trait methods do not follow global catalog order. Older snapshots only have the
-    full `hook_name` table and use the neighboring global arms there. Extra numbers must be explained by an added
-    hook's actual allocation or recognized dispatch window; the retained text then has to match the base exactly.
+    the dispatch arms follow that order. Snapshot provenance names the exact numbers first allocated by hooks,
+    including Part hooks whose trait methods do not follow global catalog order. Older snapshots only have the full
+    `hook_name` table and use the neighboring global arms there. Extra numbers must be explained by an added hook's
+    actual allocation or recognized dispatch window; the retained text then has to match the base exactly.
 
     Owned types are invisible here: an owned event or answer has no record constructor, and an answer's type is not
     even written in its arm. So an owned type an existing hook gains or loses inside an added hook's window is absorbed
@@ -247,8 +247,8 @@ def guest_wire_without_hooks(guest, hooks, base, *, added_calls=False, native_re
     native_hooks = hooks - added_names
     unrecorded = native_hooks - native_records.keys()
     if catalog and unrecorded:
-        # Native-only hooks have no dispatch position. Apply the same bounds to the retained arm
-        # records in catalog order, skipping other entries that have no guest-side records.
+        # Older snapshots lack provenance for hooks without a guest dispatch arm. Apply the same
+        # bounds to retained arm records in catalog order, skipping other entries with no records.
         catalog_records = [before_dispatch]
         splits = set()
         for name in HOOK_NAME.findall(catalog[1]):
@@ -268,7 +268,7 @@ def guest_wire_without_hooks(guest, hooks, base, *, added_calls=False, native_re
     used = sorted(pairs)
     used_numbers, last_used = set(used), used[-1] if used else 0
     exact_gaps = {
-        n for name in native_hooks & native_records.keys()
+        n for name in hooks & native_records.keys()
         for first, end in native_records[name] for n in range(first, min(end, last_used))
         if n not in used_numbers
     }
@@ -608,9 +608,8 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
         calls.update(held_calls)
         if hooks:
             try:
-                native_records = native_hook_records(head_dir / NATIVE_HOOK_RECORDS)
-            except ValueError as error:
-                print(f"Cannot read native hook record provenance: {error}")
+                native_records = hook_records(head_dir / NATIVE_HOOK_RECORDS)
+            except ValueError:
                 return nothing
             explained = guest_wire_without_hooks(
                 head, hooks, base, added_calls=bool(calls), native_records=native_records)

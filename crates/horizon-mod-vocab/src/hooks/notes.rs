@@ -2946,6 +2946,17 @@ registration path.
   `list(&folder, after, limit)` returns lexicographically ordered names strictly after the cursor, at most `limit` entries; start with `None`, continue with the last name, and stop on an empty page.
   `ConfigPath::root()` lists the mod's own root; `limit` must be 1 through `CONFIG_LIST_MAX` (1024), otherwise `InvalidPage` ([config and bulk storage](../how-to/mod-settings.md)).
 
+- The shared HUD status layout through `hud_status_layout`: once per visible HUD frame, before the
+  vehicle-health, player-health and contextual-info layers, `facts` reports the local game-mode, riding,
+  vehicle-health, jump, experience and waypoint state, and `layout` starts with vanilla's decisions. A
+  listener may move the vehicle rows with `vehicle_health_offset`, keep food visible while a vehicle
+  health row is present, choose the vehicle-heart count used to place air bubbles, choose the contextual
+  bar, and independently gate the numeric experience level. The default leaves vanilla unchanged;
+  `jump_charging` is the active positive jump scale, while `vanilla_contextual_bar` preserves vanilla's
+  charging-or-cooldown priority. The hook does not run while the HUD is hidden. `health_hud` remains a
+  complete replacement for the player's armour, hearts, food and air draw list, so a replacement list
+  is not rewritten by this layout hook.
+
 - The player-health HUD rows through `health_hud`: every frame the HUD draws them, the
   hook hears the layout's inputs (`HealthInputs`) and the screen's GUI size, and a mod that answers with
   draws replaces all the rows — armour, hearts, food, air and the heights above the hotbar — for that

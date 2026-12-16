@@ -740,6 +740,11 @@ impl Catalog {
             .collect::<Vec<_>>();
         // Split declarations retain their original HookId positions in per-item metadata.
         // Unnumbered additions are discovered alphabetically, without a shared registry.
+        #[derive(Clone, Copy)]
+        enum ModuleOrder {
+            Numbered(usize),
+            Append,
+        }
         let mut order = std::collections::HashMap::new();
         for module in &modules {
             let path = dir.join(format!("{module}.rs"));
@@ -748,27 +753,37 @@ impl Catalog {
                 .lines()
                 .find_map(|line| line.strip_prefix("// catalog-order: "))
             {
+                if value == "append" {
+                    order.insert(module.clone(), ModuleOrder::Append);
+                    continue;
+                }
                 let ordinal = value
                     .parse::<usize>()
                     .map_err(|e| CatalogError::Declaration {
                         path: path.display().to_string(),
                         error: format!("invalid catalog-order: {e}"),
                     })?;
-                if order.values().any(|previous| *previous == ordinal) {
+                if order.values().any(|previous| {
+                    matches!(previous, ModuleOrder::Numbered(previous) if *previous == ordinal)
+                }) {
                     return Err(CatalogError::Declaration {
                         path: path.display().to_string(),
                         error: format!("duplicate catalog-order: {ordinal}"),
                     });
                 }
-                order.insert(module.clone(), ordinal);
+                order.insert(module.clone(), ModuleOrder::Numbered(ordinal));
             }
         }
         modules.sort_by(|a, b| {
-            (a != "base", order.get(a).copied().unwrap_or(usize::MAX), a).cmp(&(
-                b != "base",
-                order.get(b).copied().unwrap_or(usize::MAX),
-                b,
-            ))
+            let sort_key = |module: &String| {
+                let (kind, ordinal) = match order.get(module) {
+                    Some(ModuleOrder::Numbered(ordinal)) => (0, *ordinal),
+                    None => (1, 0),
+                    Some(ModuleOrder::Append) => (2, 0),
+                };
+                (module != "base", kind, ordinal)
+            };
+            sort_key(a).cmp(&sort_key(b)).then_with(|| a.cmp(b))
         });
         for module in &modules {
             if syn::parse_str::<syn::Ident>(module).is_err() {
@@ -1235,7 +1250,8 @@ mod tests {
         fs::write(dir.join("z.rs"), "// catalog-order: 1\n").unwrap();
         fs::write(dir.join("a.rs"), "// catalog-order: 2\n").unwrap();
         fs::write(dir.join("b.rs"), "").unwrap();
-        assert_eq!(Catalog::modules(&dir).unwrap(), ["z", "a", "b"]);
+        fs::write(dir.join("c.rs"), "// catalog-order: append\n").unwrap();
+        assert_eq!(Catalog::modules(&dir).unwrap(), ["z", "a", "b", "c"]);
         fs::write(dir.join("b.rs"), "// catalog-order: 2\n").unwrap();
         assert!(
             Catalog::modules(&dir)
@@ -1250,6 +1266,9 @@ mod tests {
                 .to_string()
                 .contains("invalid catalog-order")
         );
+        fs::write(dir.join("b.rs"), "// catalog-order: append\n").unwrap();
+        fs::write(dir.join("c.rs"), "// catalog-order: append\n").unwrap();
+        assert_eq!(Catalog::modules(&dir).unwrap(), ["z", "a", "b", "c"]);
         fs::remove_dir_all(dir).unwrap();
     }
 }

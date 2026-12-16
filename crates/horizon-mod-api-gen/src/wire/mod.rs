@@ -365,7 +365,7 @@ pub(super) fn surface<'a>(
     surface_with_index(root, Index::new(root, included), None, None)
 }
 
-/// Half-open private record ranges first allocated while resolving native-only hooks.
+/// Half-open private record ranges first allocated while resolving exported hook methods.
 pub(super) type NativeHookRecords = std::collections::BTreeMap<String, Vec<(usize, usize)>>;
 
 /// Resolves the bound traits' methods from an existing [`Index`]. With `missing`, a listed
@@ -459,8 +459,7 @@ pub(super) fn surface_with_index<'a>(
             if native_only {
                 excused.push((*owner, name.clone()));
             }
-            let record_hook = native_only
-                && native_records.is_some()
+            let record_hook = native_records.is_some()
                 && exports().contains(owner)
                 && hooks.iter().any(|(_, hook_name)| hook_name == &name);
             let first_record = types.defs.len();

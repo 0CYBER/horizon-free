@@ -209,3 +209,31 @@ fn a_scripted_run_leaves_the_source_unread() {
         assert!(game.input_source.is_some(), "it stays registered");
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn the_hud_facts_read_the_keyboard_jump_a_source_does_not_hold() {
+    playing(|game| {
+        // A registered source holds nothing, and no pad button is down: only
+        // the keyboard holds jump.
+        install(game);
+        game.keys.press(KeyCode::Space, Source::Keyboard);
+        assert!(
+            !game.input_holds("key.jump"),
+            "the source and pad do not hold jump"
+        );
+        let facts = game.hud_status_facts(
+            false,
+            true,
+            true,
+            false,
+            false,
+            horizon_client::hud_layout::ContextualBar::JumpableVehicle,
+        );
+        assert!(facts.jump_key_down, "the keyboard jump reaches the HUD facts");
+        assert!(
+            !facts.jump_charging,
+            "with no jump scale the vehicle is not charging"
+        );
+    });
+}

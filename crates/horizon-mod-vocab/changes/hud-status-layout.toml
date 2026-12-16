@@ -1,0 +1,12 @@
+ids = [
+    "hook:hud_status_layout",
+    "method:Hooks::hud_status_layout",
+    "handle:ContextualBar::next",
+    "handle:HudStatusFacts::new",
+    "handle:HudStatusLayout::vanilla",
+    "type:HudStatusFacts",
+    "type:HudStatusLayout",
+    "type:HudStatusLayoutEvent",
+]
+why = "The client HUD exposes one per-frame hud_status_layout callback for vanilla status-row and contextual-bar decisions. Mods can move vehicle health rows, keep food visible while riding, choose the vehicle heart capacity used to position air bubbles, select the contextual bar, and gate the numeric experience level; HealthInputs.vehicle_hearts remains the real vehicle health capacity and health_hud remains a complete player-row replacement. The new API-owned wire records and hook surface require WebAssembly mods to rebuild."
+migrate = "Rebuild against this SDK. Register hud_status_layout to edit HudStatusLayout from HudStatusFacts; leave fields unchanged to retain vanilla behavior. Existing health_hud replacements continue to provide the complete player status-row draw list."

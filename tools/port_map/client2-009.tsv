@@ -88,7 +88,7 @@ Hud.extractTextureOverlay	port	crates/horizon-client-render/src/hud_overlays.rs:
 Hud.extractSlot	port	crates/horizon-client/src/game/interface/inventory_slots.rs::Game::draw_slot_item
 Hud.setNowPlaying	port	crates/horizon-client-render/src/hud_overlays.rs::Titles::set_overlay	the animate flag gives the rainbow colour
 Hud.onDisconnected	port	crates/horizon-client/src/game/network/remote/wire.rs::Game::hud_disconnected_body	the tab list, boss bars, toasts, debug charts and titles reset; chat is left alone (ChatComponent.storeState)
-Hud.willPrioritizeJumpInfo	port	crates/horizon-client/src/locator_bar.rs::ContextualBar::next	the jumping input comes from Game::mount_jumping
+Hud.willPrioritizeJumpInfo	port	crates/horizon-mod-vocab/src/client/contextual_bar.rs::ContextualBar::next	the jumping input comes from Game::mount_jumping
 Hud.HeartType.getSprite	port	crates/horizon-client-render/src/hud_layout.rs::heart
 Hud.HeartType.forPlayer	inline	crates/horizon-client-render/src/hud_layout.rs::HealthHud::layout	heart kind comes from the health inputs
 AbstractButton.extractDefaultSprite	port	crates/horizon-client-render/src/screen_draw.rs::button	disabled, highlighted and normal sprites

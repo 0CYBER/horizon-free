@@ -208,6 +208,93 @@ pub enum HeartKind {
     Withered,
     Frozen,
 }
+pub use super::contextual_bar::ContextualBar;
+/// Read-only facts about the local player's HUD for one frame.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, horizon_mod_api_macros::Wire)]
+pub struct HudStatusFacts {
+    /// Whether the current game mode lets the player take damage.
+    pub can_hurt_player: bool,
+    /// Whether the local player is riding a vehicle.
+    pub riding: bool,
+    /// Vehicle health capacity in heart containers, or zero when there is no vehicle health row.
+    pub vehicle_health_hearts: i32,
+    /// Whether the ridden vehicle can use the jump bar.
+    pub jumpable_vehicle: bool,
+    /// Whether the jump action is held (combined across keyboard, controller, and any active input source).
+    pub jump_key_down: bool,
+    /// Whether the ridden vehicle is charging a jump (positive jump scale).
+    pub jump_charging: bool,
+    /// Whether the current game mode has experience.
+    pub has_experience: bool,
+    /// Whether experience changed recently enough to prioritize its bar.
+    pub experience_recent: bool,
+    /// Whether an enabled mod's experience-bar pin (`set_experience_bar_pinned`) is in force.
+    pub experience_pinned: bool,
+    /// Whether the player has tracked waypoints.
+    pub has_waypoints: bool,
+    /// The contextual bar vanilla would choose from these facts (including any experience-bar pin).
+    pub vanilla_contextual_bar: ContextualBar,
+}
+impl HudStatusFacts {
+    /// Build the frame facts at the game boundary.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        can_hurt_player: bool,
+        riding: bool,
+        vehicle_health_hearts: i32,
+        jumpable_vehicle: bool,
+        jump_key_down: bool,
+        jump_charging: bool,
+        has_experience: bool,
+        experience_recent: bool,
+        experience_pinned: bool,
+        has_waypoints: bool,
+        vanilla_contextual_bar: ContextualBar,
+    ) -> Self {
+        Self {
+            can_hurt_player,
+            riding,
+            vehicle_health_hearts,
+            jumpable_vehicle,
+            jump_key_down,
+            jump_charging,
+            has_experience,
+            experience_recent,
+            experience_pinned,
+            has_waypoints,
+            vanilla_contextual_bar,
+        }
+    }
+}
+/// Mutable vanilla HUD row and contextual-bar decisions for one frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+// exhaustive: the game builds it with a literal; mods edit its fields
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct HudStatusLayout {
+    /// Pixel offset added to the vehicle health rows; a negative value moves them up.
+    pub vehicle_health_offset: i32,
+    /// Whether to draw food while riding a vehicle that has a health row.
+    pub show_food_while_riding: bool,
+    /// Vehicle heart capacity used to position air bubbles; negative values are treated as zero.
+    pub air_vehicle_health_hearts: i32,
+    /// Which contextual bar to draw above the hotbar.
+    pub contextual_bar: ContextualBar,
+    /// Whether to draw the numeric experience level (the bar itself is controlled separately).
+    pub show_experience_level: bool,
+}
+impl HudStatusLayout {
+    /// The vanilla row and bar decisions for the supplied frame facts.
+    pub fn vanilla(facts: &HudStatusFacts) -> Self {
+        Self {
+            vehicle_health_offset: 0,
+            show_food_while_riding: false,
+            air_vehicle_health_hearts: facts.vehicle_health_hearts,
+            contextual_bar: facts.vanilla_contextual_bar,
+            show_experience_level: true,
+        }
+    }
+}
 // exhaustive: the game builds it with a literal; mods only read it
 #[derive(horizon_mod_api_macros::Wire)]
 pub struct HealthInputs {
