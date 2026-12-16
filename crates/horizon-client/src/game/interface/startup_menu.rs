@@ -18,6 +18,10 @@ pub(super) struct StartupMenu {
     /// The credits from Credits & Attribution, and their last frame.
     win: Option<(horizon_client::win_screen::WinScreen, Instant)>,
     root: PathBuf,
+    /// The merged pack source once the loader publishes it: the language list
+    /// and load read it (as the in-game screen reads its pack), falling back
+    /// to the prepared root alone before it arrives.
+    source: Option<horizon_assets::resource_source::ResourceSource>,
     cursor: (f32, f32),
     pointer: (f64, f64),
     modifiers: ModifiersState,
@@ -105,9 +109,35 @@ impl StartupMenu {
         Ok(menu)
     }
 
+    /// The languages the menu offers: from the merged pack source once it
+    /// arrived, else from the prepared root alone.
+    fn languages(&self) -> Vec<horizon_client::lang::LanguageInfo> {
+        match &self.source {
+            Some(source) => horizon_client::lang::available(&[source]),
+            None => horizon_client::lang::available(&[&
+                horizon_assets::resource_source::ResourceSource::directory(self.root.clone()),
+            ]),
+        }
+    }
+
+    /// `settings.language` loaded the same way: a pack language selected in
+    /// this menu keeps its pack's files.
+    fn load_language(&self, code: &str) -> horizon_client::lang::Language {
+        match &self.source {
+            Some(source) => horizon_client::lang::Language::load(&[source], code),
+            None => horizon_client::lang::Language::load(
+                &[&horizon_assets::resource_source::ResourceSource::directory(
+                    self.root.clone(),
+                )],
+                code,
+            ),
+        }
+    }
+
     pub(super) fn set_root(
         &mut self,
         root: PathBuf,
+        source: horizon_assets::resource_source::ResourceSource,
         settings: &Settings,
         additional_data: Arc<[Arc<horizon_client::datapack::DataPack>]>,
         splashes: &str,
@@ -115,12 +145,8 @@ impl StartupMenu {
         horizon_client::ui::load_metadata(
             &horizon_assets::resource_source::ResourceSource::directory(root.to_path_buf()),
         );
-        horizon_client::lang::set(horizon_client::lang::Language::load(
-            &[&horizon_assets::resource_source::ResourceSource::directory(
-                root.clone(),
-            )],
-            &settings.language,
-        ));
+        self.source = Some(source);
+        horizon_client::lang::set(self.load_language(&settings.language));
         self.root = root;
         if self.title.is_none() {
             let mut title = Title::new(
@@ -464,7 +490,7 @@ pub(super) fn spawn_loader(
                     });
             let result = root
                 .and_then(|root| {
-                    load_resources(
+                    super::resource_load::load_resources_with_source(
                         root,
                         super::pack_finders::data_packs(&mod_sources),
                         world.as_deref(),
@@ -474,8 +500,12 @@ pub(super) fn spawn_loader(
                         true,
                         load_role,
                         &progress,
-                        &mut |gui, root| {
-                            let _ = sender.send(LoaderMsg::Ui(gui, root.to_path_buf()));
+                        &mut |gui, root, source| {
+                            let _ = sender.send(LoaderMsg::Ui(
+                                gui,
+                                root.to_path_buf(),
+                                source.clone(),
+                            ));
                         },
                     )
                 })
@@ -496,7 +526,7 @@ impl Loading {
         if self.loaded.is_none() && !self.delivered {
             loop {
                 match self.receiver.try_recv() {
-                    Ok(LoaderMsg::Ui(gui, root)) => self.set_ui(gui, root),
+                    Ok(LoaderMsg::Ui(gui, root, source)) => self.set_ui(gui, root, source),
                     Ok(LoaderMsg::Done(result)) => {
                         self.loaded = Some(result);
                         self.delivered = true;
@@ -613,9 +643,7 @@ impl Loading {
 
     fn open_menu_options(&mut self, page: Page) {
         self.menu.options.open_at(false, page);
-        self.menu.options.languages = horizon_client::lang::available(&[
-            &horizon_assets::resource_source::ResourceSource::directory(self.menu.root.clone()),
-        ]);
+        self.menu.options.languages = self.menu.languages();
         let additional = self.options.as_ref().map_or_else(Vec::new, |options| {
             super::pack_finders::discover(mod_api::PackType::ClientResources, &options.mods)
         });
@@ -651,12 +679,7 @@ impl Loading {
                     self.save_menu_settings();
                 }
                 Event::Language(code) => {
-                    horizon_client::lang::set(horizon_client::lang::Language::load(
-                        &[&horizon_assets::resource_source::ResourceSource::directory(
-                            self.menu.root.clone(),
-                        )],
-                        &code,
-                    ));
+                    horizon_client::lang::set(self.menu.load_language(&code));
                     self.save_menu_settings();
                 }
                 Event::Packs(_) => {
@@ -1775,6 +1798,71 @@ mod tests {
         }
     }
 
+    /// The loading menu's languages come from the merged pack source once the
+    /// loader published it: a pack-only language is offered (and loadable),
+    /// as on the in-game screen.
+    #[test]
+    fn the_menu_offers_a_pack_only_language_once_the_source_arrives() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-startup-menu-languages-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let vanilla = root.join("vanilla");
+        let pack = root.join("pack");
+        std::fs::create_dir_all(vanilla.join("assets/minecraft/lang")).unwrap();
+        std::fs::write(
+            vanilla.join("assets/minecraft/lang/en_us.json"),
+            "{}",
+        )
+        .unwrap();
+        std::fs::create_dir_all(pack.join("assets/minecraft/lang")).unwrap();
+        std::fs::write(pack.join("assets/minecraft/lang/xx_yy.json"), "{}").unwrap();
+        std::fs::write(
+            pack.join("pack.mcmeta"),
+            r#"{"pack":{"pack_format":1},"language":{"xx_yy":{"name":"Xh","region":"Yland"}}}"#,
+        )
+        .unwrap();
+        let (_sender, receiver) = std::sync::mpsc::channel();
+        let mut loading = loading(receiver);
+        loading.menu.root = vanilla.clone();
+        loading.open_menu_options(Page::Language);
+        let codes = |loading: &Loading| {
+            loading
+                .menu
+                .options
+                .languages
+                .iter()
+                .map(|info| info.code.clone())
+                .collect::<Vec<_>>()
+        };
+        assert!(
+            !codes(&loading).iter().any(|code| code == "xx_yy"),
+            "before the source arrives only the prepared root speaks: {:?}",
+            codes(&loading)
+        );
+        // As the loader composes it: the merged source over the vanilla root,
+        // not the pack folder alone.
+        let pack_obj = horizon_client::packs::Pack::mod_layer(
+            "file/Pack".into(),
+            horizon_client::packs::Source::Dir(pack.clone()),
+        );
+        loading.menu.source = Some(
+            horizon_client::packs::resources(
+                horizon_assets::resource_source::ResourceSource::directory(vanilla.clone()),
+                &[pack_obj],
+            )
+            .unwrap(),
+        );
+        loading.open_menu_options(Page::Language);
+        assert!(
+            codes(&loading).iter().any(|code| code == "xx_yy"),
+            "the pack language is offered: {:?}",
+            codes(&loading)
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     fn loading(receiver: Receiver<LoaderMsg>) -> Loading {
         Loading {
             window: None,
@@ -2056,7 +2144,7 @@ mod tests {
         let worker_root = root.clone();
         let worker = std::thread::spawn(move || {
             sender
-                .send(LoaderMsg::Ui(gui(&worker_root), worker_root))
+                .send(LoaderMsg::Ui(gui(&worker_root), worker_root.clone(), horizon_assets::resource_source::ResourceSource::directory(worker_root)))
                 .unwrap();
             published.send(()).unwrap();
             wait.recv().unwrap();
@@ -2081,7 +2169,7 @@ mod tests {
             options: Default::default(),
         };
         title.type_text("My world");
-        loading.set_ui(gui(&root), root);
+        loading.set_ui(gui(&root), root.clone(), horizon_assets::resource_source::ResourceSource::directory(root));
         let action = loading.menu.title.as_ref().unwrap().create_action();
         loading.menu.queue_entry(action, "Player".into());
         assert!(

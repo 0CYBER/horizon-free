@@ -188,7 +188,7 @@ pub(super) struct Loaded {
 /// What the background loader publishes: the menu bundle as soon as it is
 /// ready, then the core bundle with a handle to the rest worker.
 pub(super) enum LoaderMsg {
-    Ui(UiResources, PathBuf),
+    Ui(UiResources, PathBuf, horizon_assets::resource_source::ResourceSource),
     Done(std::result::Result<Loaded, String>),
 }
 
