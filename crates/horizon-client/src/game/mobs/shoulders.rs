@@ -73,17 +73,33 @@ impl Game<'_> {
         self.mobs[i].removed = true;
     }
 
+    /// Respawn the parrots a motion-tick hurt took off: the hurt recorded
+    /// `shoulder_removal_pending` on the body (`finish_hurt` for motion
+    /// hazards, the starvation hurt in `food_tick`), refused and zeroed
+    /// hits included, and the guest tick drains it twice (after the motion
+    /// hazards and again after the food tick, which runs after this poll).
+    /// The flag is taken first, so a drain never respawns a parrot twice.
+    pub(super) fn remove_pending_shoulder_entities(&mut self) {
+        let pending = self
+            .player
+            .as_mut()
+            .is_some_and(|p| std::mem::take(&mut p.shoulder_removal_pending));
+        if pending {
+            self.remove_entities_on_shoulder();
+        }
+    }
+
     /// `ServerPlayer.handleShoulderEntities`: the parrots leave the shoulder
     /// of a player who falls, swims, flies, sleeps, is hurt, dying, a
     /// spectator or spinning with a riptide. Vanilla's tick checks only
-    /// fall/water/flying/sleeping/powder-snow; hurt removal is synchronous
-    /// in `Player.hurtServer` (offset 48, run by `hurt_player_equipment`).
-    /// The `hurt_time` condition remains as a backstop for hurts applied
-    /// inside the player's own motion tick (environmental and hunger hurts
-    /// on a guest's body), which set `hurt_time` without a Game funnel to
-    /// respawn at; removal clears both compounds, so the two paths cannot
-    /// respawn a parrot twice.
+    /// fall (>0.5)/water/flying/sleeping/powder-snow; hurt removal is
+    /// synchronous in `Player.hurtServer` (offset 48): a Game funnel
+    /// respawns inside the hit, and a hurt inside the player's own motion
+    /// tick records `shoulder_removal_pending` for
+    /// `remove_pending_shoulder_entities` this tick — never `hurt_time`,
+    /// which a refused or zeroed hit leaves at zero.
     pub(super) fn handle_shoulder_entities(&mut self) {
+        self.remove_pending_shoulder_entities();
         for key in KEYS {
             self.play_shoulder_entity_ambient_sound(key);
         }
@@ -102,7 +118,6 @@ impl Game<'_> {
                 || p.spectator
                 || p.in_powder_snow
                 || p.auto_spin_attack_ticks > 0
-                || p.health.hurt.hurt_time > 0
                 || p.health.dead_or_dying()
                 || self.sleeping.is_some())
         {
@@ -167,15 +182,7 @@ impl Game<'_> {
         let (uuid, now) = (self.acting_uuid(), self.world.game_time);
         // Vanilla skips while `timeEntitySatOnShoulder + 20 >= gameTime`;
         // the field defaults to 0 for a parrot loaded with the player.
-        if self
-            .creatures
-            .shoulder_time
-            .get(&uuid)
-            .copied()
-            .unwrap_or(0)
-            + 20
-            >= now
-        {
+        if self.creatures.shoulder_time.get(&uuid).copied().unwrap_or_default() + 20 >= now {
             return;
         }
         let Some(p) = self.player.as_ref().map(|p| p.position) else {
@@ -449,6 +456,108 @@ mod mod_parrot_tests {
             hurt_setup(game, 100);
             assert!(game.hurt_player_from(2.0, None, "minecraft:generic", Some(None), false));
             assert!(parrot_on_shoulder(game), "the parrot stays within the grace");
+            assert!(parrot_mobs(game).is_empty(), "nothing respawned");
+        });
+    }
+
+    /// A hurt inside the player's own tick (`PlayerMotion::hurt`, the funnel
+    /// every motion hazard — lava, fire, freeze, the void — hurting through),
+    /// for tests.
+    fn motion_hurt(game: &mut Game<'_>, amount: f32) -> bool {
+        let rules = game.world.health_rules;
+        let id = game.health_resources.damage.id("minecraft:generic").unwrap();
+        let level = crate::game::entity::damage_level_of!(game);
+        game.player
+            .as_mut()
+            .unwrap()
+            .hurt(level, &game.health_resources, rules, id, amount)
+            .unwrap()
+    }
+
+    /// Starvation hurts in the food tick, after the tick's shoulder poll:
+    /// the hurt records the removal on the body, and the drain the guest
+    /// tick runs after its food tick takes the parrot off the same tick
+    /// it lands in — once, however often it runs.
+    #[test]
+    #[ignore = "daily"]
+    fn starvation_damage_takes_the_shoulder_parrot_off_the_same_tick_it_lands() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let owner = hurt_setup(game, 0);
+            {
+                let player = game.player.as_mut().unwrap();
+                player.health.food.food = 0;
+                player.health.food.saturation = 0.0;
+                player.health.food.exhaustion = 5.0;
+                player.health.food.timer = 79;
+            }
+            let rules = game.world.health_rules;
+            let player = game.player.as_mut().unwrap();
+            player
+                .food_tick(
+                    &game.loop_context,
+                    crate::game::entity::damage_level_of!(game),
+                    &game.health_resources,
+                    rules,
+                )
+                .unwrap();
+            assert_eq!(player.health.health(), 19.0, "the starvation hurt landed");
+            assert!(player.shoulder_removal_pending, "recorded at the hurt");
+            assert!(parrot_on_shoulder(game), "until this tick's drain");
+            game.remove_pending_shoulder_entities();
+            assert!(!parrot_on_shoulder(game), "off the same tick, no lag");
+            let back = parrot_mobs(game);
+            assert_eq!(back.len(), 1, "the parrot is back in the world");
+            assert_eq!(back[0].extra.owner, Some(owner), "still owned by the player");
+            game.remove_pending_shoulder_entities();
+            assert_eq!(parrot_mobs(game).len(), 1, "a second drain respawns nothing");
+        });
+    }
+
+    /// A motion-tick hit zeroed by its amount still reaches offset 48 and
+    /// returns refused after it: with `hurt_time` already run out, the
+    /// recorded removal — not the old `hurt_time` poll — takes the fresh
+    /// parrot off.
+    #[test]
+    #[ignore = "daily"]
+    fn a_motion_tick_hit_zeroed_by_its_amount_still_takes_the_parrot_off() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let owner = hurt_setup(game, 0);
+            assert!(motion_hurt(game, 4.0), "the first motion hurt lands");
+            assert!(game.player.as_ref().unwrap().shoulder_removal_pending);
+            game.remove_pending_shoulder_entities();
+            assert_eq!(parrot_mobs(game).len(), 1);
+            // Let hurtTime run out, so only the recorded removal can act.
+            for _ in 0..10 {
+                game.player.as_mut().unwrap().health.advance_clock();
+            }
+            assert_eq!(game.player.as_ref().unwrap().health.hurt.hurt_time, 0);
+            seat_parrot(game, owner, 0);
+            let health = game.player.as_ref().unwrap().health.health();
+            assert!(!motion_hurt(game, 0.0), "the zeroed hit lands nothing");
+            assert_eq!(game.player.as_ref().unwrap().health.health(), health);
+            assert!(
+                game.player.as_ref().unwrap().shoulder_removal_pending,
+                "recorded though zeroed"
+            );
+            game.remove_pending_shoulder_entities();
+            assert!(!parrot_on_shoulder(game), "the slot is cleared");
+            assert_eq!(parrot_mobs(game).len(), 2, "the fresh parrot is back too");
+            game.remove_pending_shoulder_entities();
+            assert_eq!(parrot_mobs(game).len(), 2, "never respawned twice");
+        });
+    }
+
+    /// Vanilla's shoulder tick never reads `hurtTime`: left over from a hit
+    /// that already took its parrot off, it must not take a parrot that
+    /// landed afterwards.
+    #[test]
+    #[ignore = "daily"]
+    fn hurt_time_alone_leaves_the_shoulder_parrot_on() {
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            hurt_setup(game, 0);
+            game.player.as_mut().unwrap().health.hurt.hurt_time = 5;
+            game.handle_shoulder_entities();
+            assert!(parrot_on_shoulder(game), "the parrot stays");
             assert!(parrot_mobs(game).is_empty(), "nothing respawned");
         });
     }

@@ -1421,6 +1421,11 @@ impl Game<'_> {
         // (offset 48) before any refusal.
         if shoulders_to_remove {
             self.remove_entities_on_shoulder();
+            // Already respawned inside the hit: clear the body's record of
+            // the same step (see `hurt_player_equipment`).
+            if let Some(p) = self.player.as_mut() {
+                p.shoulder_removal_pending = false;
+            }
         }
     }
     /// The local player's effects (`tick_mob_effects`), then the potions

@@ -166,8 +166,18 @@ impl PlayerMotion {
             events: &mut self.events,
             status: &self.status,
             random: &mut self.random,
+            shoulders_to_remove: false,
         };
-        h.food.tick(&mut world)
+        let result = h.food.tick(&mut world);
+        // `FoodData.tick`'s starvation `hurtServer` reached offset 48:
+        // record it on the body for the game's shoulder step this tick
+        // (the food tick runs after that tick's shoulder poll).
+        let shoulders = world.shoulders_to_remove;
+        result?;
+        if shoulders {
+            self.shoulder_removal_pending = true;
+        }
+        Ok(())
     }
 }
 struct TickWorld<'a> {
@@ -204,6 +214,8 @@ struct TickWorld<'a> {
     /// a starvation hurt needs its own copy.
     status: &'a crate::effects::StatusFlags,
     random: &'a mut horizon_core::random::EntityRandom,
+    /// A starvation hurt reached `removeEntitiesOnShoulder` (offset 48).
+    shoulders_to_remove: bool,
 }
 impl FoodWorld for TickWorld<'_> {
     type Error = Box<dyn std::error::Error>;
@@ -309,9 +321,16 @@ impl FoodWorld for TickWorld<'_> {
             dealt: 0.0,
             shoulders_to_remove: false,
         };
-        if ServerPlayerCombat::new(self.attributes, self.data, food, self.ids, &mut environment)?
-            .hurt(self.hurt, amount)?
-        {
+        let hurt =
+            ServerPlayerCombat::new(self.attributes, self.data, food, self.ids, &mut environment)?
+                .hurt(self.hurt, amount)?;
+        // Offset 48 precedes the refusal inside `super.hurtServer`, so the
+        // record stands whether or not this hurt landed.
+        let shoulders = environment.shoulders_to_remove;
+        if shoulders {
+            self.shoulders_to_remove = true;
+        }
+        if hurt {
             environment
                 .events
                 .push(MotionEvent::Health(HealthEvent::StarvationDamage(amount)));

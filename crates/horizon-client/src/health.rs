@@ -1311,6 +1311,15 @@ impl PlayerMotion {
             dealt: hit.dealt,
             shoulders_to_remove: hit.shoulders_to_remove,
         };
+        // A motion-tick hurt has no Game funnel to respawn at: record the
+        // offset-48 step on the body, for the game to drain the same tick.
+        // Refused and peaceful-zeroed hits record it here too, as vanilla
+        // removes the parrots before either outcome. A Game funnel that
+        // already respawned them clears this again (see
+        // `hurt_player_equipment`).
+        if outcome.shoulders_to_remove {
+            self.shoulder_removal_pending = true;
+        }
         if hit.totem_fired {
             h.totem_used = true;
             h.totem_item = hit.totem_item.take();

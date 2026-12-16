@@ -1180,6 +1180,11 @@ impl Game<'_> {
         // (offset 48) before any refusal, peaceful scaling included.
         if outcome.shoulders_to_remove {
             self.remove_entities_on_shoulder();
+            // Already respawned inside the hit: clear the body's record of
+            // the same step (see `hurt_player_equipment`).
+            if let Some(p) = self.player.as_mut() {
+                p.shoulder_removal_pending = false;
+            }
         }
         if !spectator {
             let mut push = [dir[0] * power, dir[1] * power, dir[2] * power];

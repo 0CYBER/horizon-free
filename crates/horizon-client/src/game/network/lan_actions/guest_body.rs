@@ -150,6 +150,9 @@ impl Game<'_> {
                     rules,
                 );
                 let events = std::mem::take(&mut player.events);
+                // The food tick above runs after this tick's shoulder poll:
+                // its starvation hurt recorded the removal for this drain.
+                game.remove_pending_shoulder_entities();
                 game.record_combat(&events);
             });
             return;
@@ -375,6 +378,10 @@ impl Game<'_> {
             // down, so a wind charge spares the moved-wrongly check and the
             // impulse reset for 40 ticks, not for good.
             player.impulse.tick_grace_time();
+            // The food tick and the travel above run after this tick's
+            // shoulder poll: a starvation or wall hurt recorded the removal
+            // on the body for this drain, the same tick it landed in.
+            game.remove_pending_shoulder_entities();
             // LivingEntity.aiStep's pushEntities, after travel: the cramming damage (#20869).
             game.player_cramming();
             // Player.aiStep's entity contacts run with the player's body,

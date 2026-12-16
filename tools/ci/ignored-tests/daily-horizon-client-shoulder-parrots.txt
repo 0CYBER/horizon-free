@@ -3,3 +3,6 @@ horizon-client game::shoulders::mod_parrot_tests::a_hit_refused_by_the_hurt_cool
 horizon-client game::shoulders::mod_parrot_tests::a_hit_within_twenty_ticks_of_landing_keeps_the_shoulder_parrot lib daily resources
 horizon-client game::shoulders::mod_parrot_tests::a_normal_hit_takes_the_shoulder_parrot_off_inside_the_hit lib daily resources
 horizon-client game::shoulders::mod_parrot_tests::a_peaceful_hit_scaled_to_zero_still_takes_the_shoulder_parrot_off lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::a_motion_tick_hit_zeroed_by_its_amount_still_takes_the_parrot_off lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::hurt_time_alone_leaves_the_shoulder_parrot_on lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::starvation_damage_takes_the_shoulder_parrot_off_the_same_tick_it_lands lib daily resources
