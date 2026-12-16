@@ -1028,7 +1028,7 @@ impl FallingVertexCache {
 struct Game<'a> {
     /// What ticking by regions keeps (`regions.rs`).
     regions: regions::RegionState,
-    /// Opt-in `[exploits]` toggles from `server.toml` (all `true` by default for 1:1 vanilla parity).
+    /// Opt-in `[exploits]` toggles from `server.toml` (all `false` by default for 1:1 vanilla parity).
     pub(in crate::game) exploits: horizon_server_files::exploits::Exploits,
     /// Shared with an integrated server; `collision` and `motion` borrow from it.
     res: Arc<Resources>,

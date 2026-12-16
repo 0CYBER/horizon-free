@@ -181,10 +181,10 @@ fn optional_setting_type(section: &str, field: &str) -> Option<toml::Value> {
         ) => Some(toml::Value::Integer(0)),
         (
             "exploits",
-            "allow_rail_duplication"
-            | "allow_carpet_duplication"
-            | "allow_gravity_block_duplication",
-        ) => Some(toml::Value::Boolean(true)),
+            "disable_rail_duplication"
+            | "disable_carpet_duplication"
+            | "disable_gravity_block_duplication",
+        ) => Some(toml::Value::Boolean(false)),
         _ => None,
     }
 }
@@ -828,9 +828,9 @@ mod tests {
         let outcome = apply(
             &dir,
             &[
-                "exploits.allow_rail_duplication=false",
-                "exploits.allow_carpet_duplication=false",
-                "exploits.allow_gravity_block_duplication=false",
+                "exploits.disable_rail_duplication=true",
+                "exploits.disable_carpet_duplication=true",
+                "exploits.disable_gravity_block_duplication=true",
             ],
             None,
         )
@@ -838,17 +838,17 @@ mod tests {
         assert_eq!(
             outcome.saved,
             [
-                "exploits.allow_rail_duplication",
-                "exploits.allow_carpet_duplication",
-                "exploits.allow_gravity_block_duplication",
+                "exploits.disable_rail_duplication",
+                "exploits.disable_carpet_duplication",
+                "exploits.disable_gravity_block_duplication",
             ]
         );
         let cfg = config::Config::load(&dir).unwrap();
-        assert!(!cfg.exploits.allow_rail_duplication);
-        assert!(!cfg.exploits.allow_carpet_duplication);
-        assert!(!cfg.exploits.allow_gravity_block_duplication);
-        assert!(apply(&dir, &["exploits.allow_rail_duplication=maybe"], None).is_err());
-        assert!(apply(&dir, &["exploits.unknown_toggle=false"], None).is_err());
+        assert!(cfg.exploits.disable_rail_duplication);
+        assert!(cfg.exploits.disable_carpet_duplication);
+        assert!(cfg.exploits.disable_gravity_block_duplication);
+        assert!(apply(&dir, &["exploits.disable_rail_duplication=maybe"], None).is_err());
+        assert!(apply(&dir, &["exploits.unknown_toggle=true"], None).is_err());
         assert_eq!(config::Config::load(&dir).unwrap(), cfg);
 
         std::fs::remove_dir_all(&dir).unwrap();

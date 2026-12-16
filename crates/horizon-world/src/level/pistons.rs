@@ -752,8 +752,8 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
             self.game_event_state(*pos, "minecraft:block_destroy", state);
             to_update.push(state);
         }
-        let guard_rails = !self.level.is_client_side() && !self.level.allow_rail_duplication();
-        let guard_carpets = !self.level.is_client_side() && !self.level.allow_carpet_duplication();
+        let guard_rails = !self.level.is_client_side() && self.level.disable_rail_duplication();
+        let guard_carpets = !self.level.is_client_side() && self.level.disable_carpet_duplication();
         let is_guarded = |state: BlockStateId| -> bool {
             (guard_rails && b.instance_of(state, super::classes::Class::BaseRail))
                 || (guard_carpets

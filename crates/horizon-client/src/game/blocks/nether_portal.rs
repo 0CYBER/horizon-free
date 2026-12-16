@@ -3296,12 +3296,12 @@ mod tests {
     }
 
     /// `FallingBlockEntity.forceTickAfterTeleportToDuplicate` gated by `[exploits]
-    /// allow_gravity_block_duplication`: when `false`, falling sand that enters an End portal
+    /// disable_gravity_block_duplication`: when `true`, falling sand that enters an End portal
     /// transfers to the End once and neither drops as an item nor places a block in the source
     /// dimension.
     #[test]
     #[ignore = "daily"]
-    fn end_portal_falling_block_respects_allow_gravity_block_duplication() {
+    fn end_portal_falling_block_respects_disable_gravity_block_duplication() {
         let mut resources = None;
         let mut game = crate::game::game_tests::tests::server_game(&mut resources);
         game.world
@@ -3316,8 +3316,8 @@ mod tests {
         let sand = registry.default_state("minecraft:sand").unwrap();
         let end_portal = registry.default_state("minecraft:end_portal").unwrap();
 
-        for allow_dupe in [true, false] {
-            game.exploits.allow_gravity_block_duplication = allow_dupe;
+        for disable_dupe in [false, true] {
+            game.exploits.disable_gravity_block_duplication = disable_dupe;
 
             // Case 1: sand hits stone directly under an end_portal block (cannot place into
             // end_portal, so vanilla drops a sand item in Overworld AND sends one to the End).
@@ -3354,16 +3354,16 @@ mod tests {
             assert!(game.falling.is_empty());
             assert_eq!(game.portals.arrivals.len(), 1);
             assert_eq!(game.portals.arrivals[0].plan.dim, Dim::End);
-            if allow_dupe {
+            if !disable_dupe {
                 assert_eq!(
                     game.dropped.len(),
                     1,
-                    "vanilla End-portal gravity-block drop duplication stays intact when true"
+                    "vanilla End-portal gravity-block drop duplication stays intact when false"
                 );
             } else {
                 assert!(
                     game.dropped.is_empty(),
-                    "no duplicate item should drop in source dimension when allow_gravity_block_duplication = false"
+                    "no duplicate item should drop in source dimension when disable_gravity_block_duplication = true"
                 );
             }
 
@@ -3402,17 +3402,17 @@ mod tests {
             assert!(game.falling.is_empty());
             assert_eq!(game.portals.arrivals.len(), 1);
             assert_eq!(game.portals.arrivals[0].plan.dim, Dim::End);
-            if allow_dupe {
+            if !disable_dupe {
                 assert_eq!(
                     game.world.block(0, 61, 0),
                     sand,
-                    "vanilla End-portal gravity-block placement duplication stays intact when true"
+                    "vanilla End-portal gravity-block placement duplication stays intact when false"
                 );
             } else {
                 assert_eq!(
                     game.world.block(0, 61, 0),
                     air,
-                    "no duplicate block should place in source dimension when allow_gravity_block_duplication = false"
+                    "no duplicate block should place in source dimension when disable_gravity_block_duplication = true"
                 );
                 assert!(game.dropped.is_empty());
             }

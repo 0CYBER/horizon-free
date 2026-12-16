@@ -967,8 +967,8 @@ fn parse_exploits(
     }
 }
 
-/// `server.toml`'s `[exploits]` (docs/server.md): opt-in toggles for vanilla item-duplication
-/// exploits. All default to `true` (1:1 vanilla 26.3 parity) without the file or section, and
+/// `server.toml`'s `[exploits]` (docs/server.md): opt-in toggles to patch vanilla item-duplication
+/// exploits. All default to `false` (1:1 vanilla 26.3 parity) without the file or section, and
 /// (with an error logged) when the section is invalid.
 fn load_exploits() -> horizon_server_files::exploits::Exploits {
     use horizon_server_files::exploits::Exploits;
@@ -981,10 +981,10 @@ fn load_exploits() -> horizon_server_files::exploits::Exploits {
                 log(
                     "INFO",
                     &format!(
-                        "Exploit toggles active (server.toml [exploits]): allow_rail_duplication={}, allow_carpet_duplication={}, allow_gravity_block_duplication={}",
-                        exploits.allow_rail_duplication,
-                        exploits.allow_carpet_duplication,
-                        exploits.allow_gravity_block_duplication,
+                        "Exploit toggles active (server.toml [exploits]): disable_rail_duplication={}, disable_carpet_duplication={}, disable_gravity_block_duplication={}",
+                        exploits.disable_rail_duplication,
+                        exploits.disable_carpet_duplication,
+                        exploits.disable_gravity_block_duplication,
                     ),
                 );
             }
@@ -4551,26 +4551,26 @@ mod tests {
         use horizon_server_files::exploits::Exploits;
         assert_eq!(parse_exploits(""), Ok(Exploits::default()));
         assert_eq!(
-            parse_exploits("[exploits]\nallow_rail_duplication = false\n"),
+            parse_exploits("[exploits]\ndisable_rail_duplication = true\n"),
             Ok(Exploits {
-                allow_rail_duplication: false,
-                allow_carpet_duplication: true,
-                allow_gravity_block_duplication: true,
+                disable_rail_duplication: true,
+                disable_carpet_duplication: false,
+                disable_gravity_block_duplication: false,
             })
         );
         assert_eq!(
             parse_exploits(
-                "[exploits]\nallow_rail_duplication = false\nallow_carpet_duplication = false\nallow_gravity_block_duplication = false\n"
+                "[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\n"
             ),
             Ok(Exploits {
-                allow_rail_duplication: false,
-                allow_carpet_duplication: false,
-                allow_gravity_block_duplication: false,
+                disable_rail_duplication: true,
+                disable_carpet_duplication: true,
+                disable_gravity_block_duplication: true,
             })
         );
         for bad in [
-            "[exploits]\nallow_rail_duplication = \"no\"\n",
-            "[exploits]\nallow_unknown_duplication = false\n",
+            "[exploits]\ndisable_rail_duplication = \"no\"\n",
+            "[exploits]\ndisable_unknown_duplication = true\n",
         ] {
             assert!(parse_exploits(bad).is_err(), "expected error for:\n{bad}");
         }

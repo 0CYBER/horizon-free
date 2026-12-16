@@ -150,11 +150,11 @@ enabled = true               # false pauses it and keeps the webhook
 # water_ambient = 5
 
 # Vanilla item-duplication exploits stay enabled by default (1:1 26.3 parity; docs/server.md).
-# Set any of these to false to disable item duping while keeping TNT entity dupers working:
+# Set any of these to true to disable item duping while keeping TNT entity dupers working:
 # [exploits]
-# allow_rail_duplication = false
-# allow_carpet_duplication = false
-# allow_gravity_block_duplication = false
+# disable_rail_duplication = true
+# disable_carpet_duplication = true
+# disable_gravity_block_duplication = true
 
 # Players in separate areas of a level are ticked in parallel, each area (a region) on a thread of its own
 # (docs/hosting.md). Not vanilla's serial tick, so off. To turn it on:
@@ -2293,9 +2293,9 @@ words_file = \"../a.txt\"
     fn exploits_toggles_default_to_vanilla_and_round_trip() {
         let def = Config::default().exploits;
         assert!(def.is_default());
-        assert!(def.allow_rail_duplication);
-        assert!(def.allow_carpet_duplication);
-        assert!(def.allow_gravity_block_duplication);
+        assert!(!def.disable_rail_duplication);
+        assert!(!def.disable_carpet_duplication);
+        assert!(!def.disable_gravity_block_duplication);
         assert!(!TEMPLATE.lines().any(|l| l.trim() == "[exploits]"));
         let rendered_default = render(&Config::default());
         assert!(
@@ -2303,22 +2303,22 @@ words_file = \"../a.txt\"
             "{rendered_default}"
         );
         let smp = Config::parse(&format!(
-            "{TEMPLATE}\n[exploits]\nallow_rail_duplication = false\nallow_carpet_duplication = false\nallow_gravity_block_duplication = false\n"
+            "{TEMPLATE}\n[exploits]\ndisable_rail_duplication = true\ndisable_carpet_duplication = true\ndisable_gravity_block_duplication = true\n"
         ))
         .unwrap();
         assert!(!smp.exploits.is_default());
-        assert!(!smp.exploits.allow_rail_duplication);
-        assert!(!smp.exploits.allow_carpet_duplication);
-        assert!(!smp.exploits.allow_gravity_block_duplication);
+        assert!(smp.exploits.disable_rail_duplication);
+        assert!(smp.exploits.disable_carpet_duplication);
+        assert!(smp.exploits.disable_gravity_block_duplication);
         assert_eq!(Config::parse(&render(&smp)).unwrap(), smp);
-        // Partial section keeps omitted toggles at vanilla true.
-        let partial = Config::parse("[exploits]\nallow_rail_duplication = false\n").unwrap();
-        assert!(!partial.exploits.allow_rail_duplication);
-        assert!(partial.exploits.allow_carpet_duplication);
-        assert!(partial.exploits.allow_gravity_block_duplication);
+        // Partial section keeps omitted toggles at vanilla false.
+        let partial = Config::parse("[exploits]\ndisable_rail_duplication = true\n").unwrap();
+        assert!(partial.exploits.disable_rail_duplication);
+        assert!(!partial.exploits.disable_carpet_duplication);
+        assert!(!partial.exploits.disable_gravity_block_duplication);
         // Unknown keys and wrong types are refused.
-        assert!(Config::parse("[exploits]\nallow_rail_duplication = 0\n").is_err());
-        assert!(Config::parse("[exploits]\nallow_tnt_duplication = false\n").is_err());
+        assert!(Config::parse("[exploits]\ndisable_rail_duplication = 0\n").is_err());
+        assert!(Config::parse("[exploits]\ndisable_tnt_duplication = true\n").is_err());
     }
 
     #[test]

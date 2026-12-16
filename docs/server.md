@@ -693,19 +693,19 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
   despawn_range_hard = 80
   despawn_range_soft = 28
   ```
-- **Item-duplication toggles (`[exploits]`).** Opt-in, vanilla when omitted: every key defaults to `true` for 1:1
-  vanilla 26.3 parity, and `init` leaves the section out until you set one. Setting a key to `false` disables only
+- **Item-duplication toggles (`[exploits]`).** Opt-in, vanilla when omitted: every key defaults to `false` for 1:1
+  vanilla 26.3 parity, and `init` leaves the section out until you set one. Setting a key to `true` disables only
   that item-duplication path while keeping TNT entity dupers (used by technical farms and quarries) working:
-  - `allow_rail_duplication = true` — when `false`, if a piston move breaks and drops a rail (`rail`, `powered_rail`,
-    `detector_rail`, `activator_rail`) mid-push, Horizon cancels the duplicate moving-piston copy so total rail count
-    stays conserved.
-  - `allow_carpet_duplication = true` — when `false`, if a piston move breaks and drops a carpet (wool, moss, or
+  - `disable_rail_duplication = false` — when `true`, if a piston move breaks and drops a rail (`rail`,
+    `powered_rail`, `detector_rail`, `activator_rail`) mid-push, Horizon cancels the duplicate moving-piston copy so
+    total rail count stays conserved.
+  - `disable_carpet_duplication = false` — when `true`, if a piston move breaks and drops a carpet (wool, moss, or
     pale moss carpet) mid-push, Horizon cancels the duplicate moving-piston copy so total carpet count stays
     conserved.
-  - `allow_gravity_block_duplication = true` — when `false`, a falling block (sand, gravel, concrete powder, anvil,
-    dragon egg) that teleports through an End portal does not also run the source dimension's final placement/drop
-    branch (`FallingBlockEntity.forceTickAfterTeleportToDuplicate`), so it transfers once without duplicating across
-    dimensions.
+  - `disable_gravity_block_duplication = false` — when `true`, a falling block (sand, gravel, concrete powder,
+    anvil, dragon egg) that teleports through an End portal does not also run the source dimension's final
+    placement/drop branch (`FallingBlockEntity.forceTickAfterTeleportToDuplicate`), so it transfers once without
+    duplicating across dimensions.
 
   (The legacy 1.21 tripwire string duper, MC-59471, was already patched by Mojang in 1.21.2 and does not exist in
   26.3 or Horizon.)
@@ -714,9 +714,9 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
 
   ```toml
   [exploits]
-  allow_rail_duplication = false
-  allow_carpet_duplication = false
-  allow_gravity_block_duplication = false
+  disable_rail_duplication = true
+  disable_carpet_duplication = true
+  disable_gravity_block_duplication = true
   ```
 - **Import.** `horizon-server init` in a folder with a `server.properties`, or `horizon-server import
   server.properties`, reads it with vanilla's own parser (`ServerProperties`). Keys with typed fields go into

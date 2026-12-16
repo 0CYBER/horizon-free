@@ -36,11 +36,11 @@ impl LevelAccess for GameLevel<'_> {
     fn redstone_experiments(&self) -> bool {
         self.redstone_experiments
     }
-    fn allow_rail_duplication(&self) -> bool {
-        self.exploits.allow_rail_duplication
+    fn disable_rail_duplication(&self) -> bool {
+        self.exploits.disable_rail_duplication
     }
-    fn allow_carpet_duplication(&self) -> bool {
-        self.exploits.allow_carpet_duplication
+    fn disable_carpet_duplication(&self) -> bool {
+        self.exploits.disable_carpet_duplication
     }
     fn place_sound_type(
         &self,

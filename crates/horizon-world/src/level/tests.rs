@@ -111,10 +111,10 @@ pub(crate) struct TestLevel {
     /// What `creaking_active` samples at every position; None reads the
     /// built-in day timeline's window.
     pub creaking_active: Option<bool>,
-    /// `server.toml` `[exploits] allow_rail_duplication`.
-    pub allow_rail_duplication: bool,
-    /// `server.toml` `[exploits] allow_carpet_duplication`.
-    pub allow_carpet_duplication: bool,
+    /// `server.toml` `[exploits] disable_rail_duplication`.
+    pub disable_rail_duplication: bool,
+    /// `server.toml` `[exploits] disable_carpet_duplication`.
+    pub disable_carpet_duplication: bool,
 }
 impl TestLevel {
     pub(super) fn new(b: &Behaviours) -> Self {
@@ -172,8 +172,8 @@ impl TestLevel {
             .unwrap(),
             rules: GameRules::default(),
             creaking_active: None,
-            allow_rail_duplication: true,
-            allow_carpet_duplication: true,
+            disable_rail_duplication: false,
+            disable_carpet_duplication: false,
         }
     }
 }
@@ -182,11 +182,11 @@ impl LevelAccess for TestLevel {
     fn game_rules(&self) -> GameRules {
         self.rules
     }
-    fn allow_rail_duplication(&self) -> bool {
-        self.allow_rail_duplication
+    fn disable_rail_duplication(&self) -> bool {
+        self.disable_rail_duplication
     }
-    fn allow_carpet_duplication(&self) -> bool {
-        self.allow_carpet_duplication
+    fn disable_carpet_duplication(&self) -> bool {
+        self.disable_carpet_duplication
     }
     fn cake_can_eat(&self, vanilla: bool) -> bool {
         self.cake_asks.set(self.cake_asks.get() + 1);
@@ -5795,10 +5795,10 @@ fn a_shulker_lid_updates_the_shapes_and_redstone_of_its_neighbours() {
 }
 #[test]
 #[ignore = "daily"]
-fn piston_rail_duper_respects_allow_rail_duplication() {
-    for allow_dupe in [true, false] {
+fn piston_rail_duper_respects_disable_rail_duplication() {
+    for disable_dupe in [false, true] {
         let mut w = world!();
-        w.level.allow_rail_duplication = allow_dupe;
+        w.level.disable_rail_duplication = disable_dupe;
         w.floor(0, 10, "stone");
         let base = BlockPos::new(0, 5, 0);
         let piston = w.id("sticky_piston", &[("facing", "east")]);
@@ -5835,17 +5835,17 @@ fn piston_rail_duper_respects_allow_rail_duplication() {
                 matches!(e, LevelEvent::DropResources { state, .. } if w.b().block(*state) == rail_block)
             })
             .count();
-        if allow_dupe {
+        if !disable_dupe {
             assert_eq!(
                 (placed, dropped),
                 (1, 1),
-                "vanilla rail duplication stays intact when allow_rail_duplication = true"
+                "vanilla rail duplication stays intact when disable_rail_duplication = false"
             );
         } else {
             assert_eq!(
                 placed + dropped,
                 1,
-                "total rails must be conserved when allow_rail_duplication = false (placed={placed}, dropped={dropped})"
+                "total rails must be conserved when disable_rail_duplication = true (placed={placed}, dropped={dropped})"
             );
             assert_eq!(placed, 0);
             assert_eq!(dropped, 1);
@@ -5854,7 +5854,7 @@ fn piston_rail_duper_respects_allow_rail_duplication() {
 
     // Normal rail movement on a slime block (no mid-push breakage) stays unaffected when disabled.
     let mut w = world!();
-    w.level.allow_rail_duplication = false;
+    w.level.disable_rail_duplication = true;
     w.floor(0, 10, "stone");
     let piston = w.id("sticky_piston", &[("facing", "east")]);
     let slime = w.id("slime_block", &[]);
@@ -5882,10 +5882,10 @@ fn piston_rail_duper_respects_allow_rail_duplication() {
 
 #[test]
 #[ignore = "daily"]
-fn piston_carpet_duper_respects_allow_carpet_duplication() {
-    for allow_dupe in [true, false] {
+fn piston_carpet_duper_respects_disable_carpet_duplication() {
+    for disable_dupe in [false, true] {
         let mut w = world!();
-        w.level.allow_carpet_duplication = allow_dupe;
+        w.level.disable_carpet_duplication = disable_dupe;
         w.floor(0, 10, "stone");
         let slime = w.id("slime_block", &[]);
         let air = w.b().air();
@@ -5931,17 +5931,17 @@ fn piston_carpet_duper_respects_allow_carpet_duplication() {
                 matches!(e, LevelEvent::DropResources { state, .. } if w.b().block(*state) == carpet_block)
             })
             .count();
-        if allow_dupe {
+        if !disable_dupe {
             assert_eq!(
                 (placed, dropped),
                 (3, 3),
-                "vanilla carpet duplication stays intact when allow_carpet_duplication = true"
+                "vanilla carpet duplication stays intact when disable_carpet_duplication = false"
             );
         } else {
             assert_eq!(
                 placed + dropped,
                 3,
-                "total carpets must be conserved when allow_carpet_duplication = false (placed={placed}, dropped={dropped})"
+                "total carpets must be conserved when disable_carpet_duplication = true (placed={placed}, dropped={dropped})"
             );
             assert_eq!(placed, 0);
             assert_eq!(dropped, 3);
@@ -5950,7 +5950,7 @@ fn piston_carpet_duper_respects_allow_carpet_duplication() {
 
     // Normal carpet movement on a slime block (no mid-push breakage) stays unaffected when disabled.
     let mut w = world!();
-    w.level.allow_carpet_duplication = false;
+    w.level.disable_carpet_duplication = true;
     w.floor(0, 10, "stone");
     let piston = w.id("sticky_piston", &[("facing", "east")]);
     let slime = w.id("slime_block", &[]);
@@ -5981,8 +5981,8 @@ fn piston_carpet_duper_respects_allow_carpet_duplication() {
 fn tnt_duper_works_with_rail_and_carpet_duplication_disabled() {
     let f = fixture();
     let mut w = World::new(f);
-    w.level.allow_rail_duplication = false;
-    w.level.allow_carpet_duplication = false;
+    w.level.disable_rail_duplication = true;
+    w.level.disable_carpet_duplication = true;
     let base = BlockPos::new(0, 2, 0);
     let piston = w.id("sticky_piston", &[("facing", "east")]);
     let slime = w.id("slime_block", &[]);
