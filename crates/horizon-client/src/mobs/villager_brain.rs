@@ -1871,18 +1871,15 @@ impl B {
             B::PoiCompetitorScan(r) => one(|| scan_job_competitors(m, cx), r),
             B::GoToWantedItem(r) => one(
                 || {
+                    // `GoToWantedItem.create`: `body.canPickUpLoot()` and
+                    // `item.closerThan(body, 4)`.
+                    let Some(at) = wanted_item_target(m) else {
+                        return false;
+                    };
                     let mm = mem(m);
                     if mm.walk_target.present() {
                         return false;
                     }
-                    let Some(at) = mm.nearest_wanted_item.value() else {
-                        return false;
-                    };
-                    // item.closerThan(body, 4); a villager can pick up loot.
-                    if m.position.distance_squared(Vec3::new(at[0], at[1], at[2])) >= 16.0 {
-                        return false;
-                    }
-                    let mm = mem(m);
                     // The item's eye height is 0.2125.
                     mm.look_target.set(Tracker::Point([
                         at[0],
@@ -4530,6 +4527,42 @@ pub fn take_item_scan(m: &mut Mob) -> bool {
 /// `NearestItemSensor.doTick`: the nearest wanted item in sight, or none.
 pub fn set_wanted_item(m: &mut Mob, at: Option<[f64; 3]>) {
     mem(m).nearest_wanted_item.set_opt(at);
+}
+/// `GoToWantedItem.create`: `body.canPickUpLoot()` and
+/// `item.closerThan(body, 4)`. In vanilla the sensor behind this
+/// (`NearestItemSensor` via `Villager.wantsToPickUp`) has no
+/// `canPickUpLoot` check, unlike `Piglin.wantsToPickUp`, so a stale
+/// `NEAREST_VISIBLE_WANTED_ITEM` memory is ignored here, not targeted.
+fn wanted_item_target(m: &Mob) -> Option<[f64; 3]> {
+    if !m.can_pick_up_loot() {
+        return None;
+    }
+    let at = mem_ref(m)?.nearest_wanted_item.value()?;
+    (m.position.distance_squared(Vec3::new(at[0], at[1], at[2])) < 16.0).then_some(at)
+}
+
+#[cfg(test)]
+mod wanted_item_target_tests {
+    use super::*;
+
+    #[test]
+    fn a_villager_that_cannot_pick_up_loot_does_not_target_wanted_items() {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        std::sync::Arc::make_mut(&mut kind).species = Species::Villager;
+        let mut m = Mob::new(1, kind, Vec3::ZERO, 0.0);
+        mem(&mut m).nearest_wanted_item.set([1.0, 0.0, 0.0]);
+        assert_eq!(wanted_item_target(&m), Some([1.0, 0.0, 0.0]));
+        m.extra.pick_up_loot = false;
+        assert_eq!(wanted_item_target(&m), None);
+        // A stale memory is not targeted when loot pickup is off.
+        assert_eq!(
+            mem_ref(&m).and_then(|mm| mm.nearest_wanted_item.value()),
+            Some([1.0, 0.0, 0.0])
+        );
+        // ...and the same memory is targeted again once the flag is back on.
+        m.extra.pick_up_loot = true;
+        assert_eq!(wanted_item_target(&m), Some([1.0, 0.0, 0.0]));
+    }
 }
 /// What other villagers see of this one's brain.
 pub fn potential_job_site(m: &Mob) -> Option<[i32; 3]> {

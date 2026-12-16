@@ -243,7 +243,9 @@ pub fn villager_birth<L: VillagerLevel + ?Sized>(
 
 /// `NearestItemSensor.doTick` for the villagers whose sensor is due: the
 /// nearest dropped item within 32 blocks that `Villager.wantsToPickUp`
-/// accepts and the villager sees, or none.
+/// accepts and the villager sees, or none. The sensor stores the memory
+/// for every villager, as vanilla does; `GoToWantedItem.create` then gates
+/// targeting on `canPickUpLoot()`.
 pub fn villager_item_sense<L: VillagerLevel + ?Sized>(l: &mut L) {
     if l.dropped().is_empty() {
         let p = l.parts();
