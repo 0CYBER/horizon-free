@@ -1,0 +1,2 @@
+# A block part's Freeze effect freezes a mob inside it (#24977).
+horizon-client-lib mobs::ai::inside_walk_tests::a_parts_freeze_effect_freezes_a_mob lib daily resources

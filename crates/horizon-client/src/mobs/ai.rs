@@ -52,6 +52,8 @@ mod inside_walk_tests {
     static KILL_AFTER: AtomicUsize = AtomicUsize::new(usize::MAX);
     static PANIC_AFTER: AtomicUsize = AtomicUsize::new(usize::MAX);
     static ENABLED: AtomicBool = AtomicBool::new(false);
+    /// Also ask for the engine's FREEZE (a chillberry bush) in the fire.
+    static FREEZES: AtomicBool = AtomicBool::new(false);
 
     fn reset(kill: usize, panic: usize, enabled: bool) {
         mod_api::__private::resolve_effects(["minecraft:wither"], |_| Some(0)).unwrap();
@@ -59,6 +61,7 @@ mod inside_walk_tests {
         KILL_AFTER.store(kill, Ordering::SeqCst);
         PANIC_AFTER.store(panic, Ordering::SeqCst);
         ENABLED.store(enabled, Ordering::SeqCst);
+        FREEZES.store(false, Ordering::SeqCst);
     }
 
     /// What the fire's callback does, as a part's would.
@@ -69,6 +72,9 @@ mod inside_walk_tests {
         drop(contacts);
         if seen > PANIC_AFTER.load(Ordering::SeqCst) {
             panic!("an entity_inside part panics");
+        }
+        if FREEZES.load(Ordering::SeqCst) {
+            staged.apply(mod_api::InsideEffect::Freeze);
         }
         if seen > KILL_AFTER.load(Ordering::SeqCst) {
             staged.run_after(
@@ -170,6 +176,52 @@ mod inside_walk_tests {
                     "the wither effect reached the mob's own list"
                 );
                 assert!(crate::block_contact::take_pending().is_empty());
+            },
+        );
+        assert!(ran, "the vanilla test resources must be available");
+    }
+
+    /// A part's `InsideEffect::Freeze` (a chillberry bush) freezes a mob as powder snow does:
+    /// the walk sets `in_powder_snow` and the freezing read after it raises `ticks_frozen`.
+    #[test]
+    #[ignore = "daily"]
+    fn a_parts_freeze_effect_freezes_a_mob() {
+        let _test = TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        reset(usize::MAX, usize::MAX, true);
+        FREEZES.store(true, Ordering::SeqCst);
+        let ran = crate::mobs::world::with_built_test_world(
+            &[],
+            |world, registry| {
+                world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(crate::chunk::Chunk::empty(0, 0)),
+                );
+                let stone = registry.default_state("minecraft:stone").unwrap();
+                for x in [1, 2] {
+                    world.set(x, 64, 1, stone).unwrap();
+                }
+                install_walk_hooks();
+            },
+            |w, types| {
+                let mut mob = mob_at_move(types);
+                let mut level = crate::health::TestLevel::new(0);
+                let mut events = Vec::new();
+                crate::block_contact::in_level(Some("minecraft:overworld"), || {
+                    walk_and_freeze(&mut mob, w, &mut level.level(), &mut events);
+                });
+                assert!(mob.in_powder_snow, "FREEZE set the powder snow flag");
+                assert!(mob.ticks_frozen > 0, "the freezing read raised the frost");
+                // With the part gone the flag clears and the frost thaws.
+                reset(usize::MAX, usize::MAX, false);
+                let frozen = mob.ticks_frozen;
+                mob.previous = mob.position;
+                mob.in_powder_snow = false;
+                crate::block_contact::in_level(Some("minecraft:overworld"), || {
+                    walk_and_freeze(&mut mob, w, &mut level.level(), &mut events);
+                });
+                assert!(mob.ticks_frozen < frozen, "no part, no frost: it thaws");
             },
         );
         assert!(ran, "the vanilla test resources must be available");
@@ -1732,8 +1784,20 @@ pub(crate) fn effects_from_blocks(
         if !m.alive() {
             break;
         }
-        if let mod_api::PlannedInside::Write(write) = planned {
-            apply_entity_write(m, w, level, events, write);
+        match planned {
+            // The engine effects a part asks for apply as powder snow's own do: FREEZE
+            // sets `in_powder_snow` (the freezing read after the walk then raises
+            // `ticks_frozen`), EXTINGUISH puts the fire out.
+            mod_api::PlannedInside::Effect(mod_api::InsideEffect::Freeze) => {
+                m.in_powder_snow = true;
+            }
+            mod_api::PlannedInside::Effect(mod_api::InsideEffect::Extinguish) => {
+                m.extinguish_fire();
+            }
+            mod_api::PlannedInside::Effect(_) => {}
+            mod_api::PlannedInside::Write(write) => {
+                apply_entity_write(m, w, level, events, write);
+            }
         }
     }
 }
