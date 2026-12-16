@@ -9,6 +9,8 @@
 //! server thread's), never on a client's.
 #[path = "native_server/argument_kinds.rs"]
 mod argument_kinds;
+#[path = "native_server/client_commands.rs"]
+mod client_commands;
 #[path = "native_server/command_reply.rs"]
 mod command_reply;
 #[path = "native_server/permission_gate.rs"]

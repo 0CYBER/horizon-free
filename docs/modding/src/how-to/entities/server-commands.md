@@ -238,6 +238,38 @@ against the local player's permission level (singleplayer owner level on a local
 world, server-sent permission elsewhere): usages above that level are withheld from
 both completion and execution.
 
+A client command runs in the `command` hook, on the client. Its arguments are already parsed by
+the chat box's tree, and `host.client_session().client_command_invocation(event.command)` gives
+them back as a `CommandInvocation` with the same named, typed values a server command gets:
+the literal path, the arguments, the player's dimension, position and rotation, and the local
+player. It returns `None` unless the line is an executable client mod command, and for an
+argument the client cannot resolve: an entity selector that does not select the local player,
+a dimension other than the one shown, or a kind no client command uses.
+
+```rust,ignore
+fn command(&self, host: &mut dyn ClientHost, event: &mut CommandEvent<'_>) -> Flow {
+    let Some(invocation) = host.client_session().client_command_invocation(event.command) else {
+        return Flow::Continue;
+    };
+    if invocation.literals.first().map(String::as_str) != Some("marker") {
+        return Flow::Continue;
+    }
+    // The client's own copy of the level: reads only, no chunk is loaded for them.
+    let dimension = host.dimension();
+    if let Some(level) = host.level(dimension) {
+        let _state = level.block_state(host, [0, 64, 0]);
+    }
+    Flow::Cancel
+}
+```
+
+The client does not own the world, so it never writes blocks directly, in single player too:
+the world runs on a server thread. Change it through the server (`host.send_chat("/setblock ...")`,
+or a command your mod registered with `register_commands`) or by acting as the player
+(`host.click_mapping("key.use")` after `host.set_local_rotation` and `host.select_hotbar_slot`,
+`host.set_mapping_down`, or a click on the local menu's handle). The server checks reach,
+permissions and the block rules as it does for the player's own clicks.
+
 ### Completing one token of a greedy text
 
 A `Greedy` argument holds free text, and the tokens in it are yours to split. A completion

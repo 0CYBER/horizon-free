@@ -68,6 +68,41 @@ pub trait ClientSession {
         )
     }
     /// Side: client.
+    /// The level this client shows, as a handle for the block reads (`block_state`, `block`,
+    /// `block_property`, `is_loaded`, `height`, the fluid reads built on `block_state`) of the
+    /// chunks the server sent it. The same handle `level(dimension())` gives, without naming the
+    /// dimension; it loads no chunk and answers no chunk the client does not hold. None outside a
+    /// logged-in client world, while reconfiguring, and on a server.
+    fn client_level(&self) -> Option<LevelRef> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_level",
+            "client_level",
+            crate::world::phase::LoadAccess::WorldOnly,
+        )
+    }
+    /// Side: client.
+    /// `line` (without its slash) parsed against this client's command tree, as the chat box
+    /// reads it, when it is a command a client mod registered with `register_client_commands`:
+    /// the invocation the `command` hook can act on, with the local player as its source.
+    /// `literals` is the command's literal path, `arguments` are the named, typed values in parse
+    /// order, `dimension` and `position` are where the player is, `rotation` is its yaw and
+    /// pitch, and `player` is the local player. Coordinates resolve against the player;
+    /// `player`/`entity` arguments resolve only when they select the local player; a
+    /// `dimension` argument only for the dimension shown. None without a logged-in client
+    /// world, for a vanilla or unknown command, a malformed usage, a usage above the player's
+    /// permission level, and an argument kind the client cannot resolve (no partial list is
+    /// given). The client reads the world with the level handle (`level(dimension)` and its
+    /// block reads) and changes it only through the server or the player's own actions
+    /// (`send_chat`, `click_mapping`, `set_mapping_down`, `select_hotbar_slot`), never by a
+    /// direct block write.
+    fn client_command_invocation(&self, line: &str) -> Option<CommandInvocation> {
+        crate::world::phase::unprovided(
+            "ClientSession::client_command_invocation",
+            "client_command_invocation",
+            crate::world::phase::LoadAccess::WorldOnly,
+        )
+    }
+    /// Side: client.
     /// The applied language code, not a pending options selection. None outside
     /// a logged-in client world. Read is_paused for the applied pause state.
     fn client_language(&self) -> Option<String> {

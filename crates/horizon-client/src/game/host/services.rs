@@ -10,6 +10,17 @@ impl ClientSession for Game<'_> {
         );
         self.native_client_server()
     }
+    fn client_level(&self) -> Option<LevelRef> {
+        mod_api::__private::check_access("client_level", mod_api::__private::LoadAccess::WorldOnly);
+        self.native_client_level()
+    }
+    fn client_command_invocation(&self, line: &str) -> Option<CommandInvocation> {
+        mod_api::__private::check_access(
+            "client_command_invocation",
+            mod_api::__private::LoadAccess::WorldOnly,
+        );
+        self.native_client_command_invocation(line)
+    }
     fn client_language(&self) -> Option<String> {
         mod_api::__private::check_access(
             "client_language",
