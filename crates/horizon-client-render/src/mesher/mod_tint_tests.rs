@@ -268,6 +268,7 @@ fn the_mesher_asks_a_mod_source_once_per_block_with_the_world_around_it() {
         leaf_culling: LeafCullingMode::Off,
         hidden_states: &[],
         part_tables: Default::default(),
+        model_data: &[],
     };
     let mesh = mesher.mesh(&region, 0);
     assert_eq!(source.calls.load(Ordering::Relaxed), 3);
@@ -366,7 +367,7 @@ fn a_mod_resolver_blends_over_the_biomes_as_vanilla_resolvers_do() {
     mixed[1][2] = Some(&east);
     for region in [&uniform, &mixed] {
         for radius in [0, 2, 5] {
-            let new = || Tints::new(region, &biomes, BiomeZoom::new(42), radius, [0, 0, 64]);
+            let new = || Tints::new(region, &biomes, BiomeZoom::new(42), radius, [0, 0, 64], &[]);
             let (mut vanilla, mut modded) = (new(), new());
             for z in 0..16 {
                 for x in 0..16 {
@@ -380,7 +381,7 @@ fn a_mod_resolver_blends_over_the_biomes_as_vanilla_resolvers_do() {
         }
     }
     // Radius 1 averages columns x-1..=x+1 and z-1..=z+1: their mean is the block's own column.
-    let mut tints = Tints::new(&uniform, &biomes, BiomeZoom::new(42), 1, [0, 0, 64]);
+    let mut tints = Tints::new(&uniform, &biomes, BiomeZoom::new(42), 1, [0, 0, 64], &[]);
     for (x, z) in [(1, 1), (7, 3), (14, 12)] {
         let foliage_color = biomes.get(forest).foliage & 0xFF_FFFF;
         assert_eq!(tints.get(foliage, x, 0, z), foliage_color);
@@ -395,7 +396,7 @@ fn unknown_mod_resolver_does_not_allocate_cache_slots() {
     test_resolvers();
     let biomes = Biomes::load(&ResourceRoot::directory(root)).unwrap();
     let region = [[None; 3]; 3];
-    let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(42), 1, [0, 0, 64]);
+    let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(42), 1, [0, 0, 64], &[]);
     // A small invalid index kills the missing-check mutant without exhausting memory.
     for index in [32, u32::MAX] {
         assert_eq!(tints.get(Resolver::Mod(index), 1, 0, 1), 0xFF_FFFF);
@@ -482,6 +483,7 @@ fn a_block_tinted_by_a_mod_resolver_meshes_with_its_colour_and_follows_its_input
             leaf_culling: LeafCullingMode::Off,
             hidden_states: &[],
             part_tables: Default::default(),
+            model_data: &[],
         };
         let mesh = mesher.mesh(&region, 0);
         mesh.solid

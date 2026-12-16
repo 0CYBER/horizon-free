@@ -7,10 +7,11 @@ use crate::mod_chunk_tickets::{ModTicket, ModTickets};
 use crate::section_mask::SectionMask;
 use crate::{
     chunk::Chunk,
+    chunk::block_entity::BlockEntity,
     chunk_map::ChunkMembershipDelta,
     graphics::LeafCullingMode,
     light::{LightChanges, LightTables, light_chunk},
-    mesher::{MeshScratch, MeshTables, Region, SectionMesh, borrow},
+    mesher::{MeshScratch, MeshTables, ModelData, Region, SectionMesh, borrow},
     world::World,
 };
 use horizon_core::biome::BiomeZoom;
@@ -316,7 +317,15 @@ enum Job {
     Decorate(i32, i32, Box<[Proto; 9]>, Vec<(usize, Chunk)>),
     Finish(Proto),
     Light(i32, i32, Box<Region>, u64, bool),
-    Mesh(i32, i32, i32, Arc<Region>, u64, MeshSettings),
+    Mesh(
+        i32,
+        i32,
+        i32,
+        Arc<Region>,
+        Arc<ModelData>,
+        u64,
+        MeshSettings,
+    ),
     /// Proto chunks checked out to be saved (`ChunkGenerator::save_protos`),
     /// off the main thread like vanilla's IOWorker.
     Save(Vec<ProtoSave>),
@@ -1642,7 +1651,7 @@ impl<G: ChunkGenerator> Jobs<G> {
             Job::Light(x, z, region, seq, sky) => {
                 Done::Lit(x, z, light_chunk(&borrow(&region), light, sky), seq)
             }
-            Job::Mesh(x, sy, z, region, seq, settings) => {
+            Job::Mesh(x, sy, z, region, model_data, seq, settings) => {
                 let context = shared.context.read().unwrap().clone();
                 let recycled = shared.meshes.lock().unwrap().take();
                 let mesh = mesh_section(
@@ -1651,6 +1660,7 @@ impl<G: ChunkGenerator> Jobs<G> {
                     faces,
                     mesh_scratch,
                     &region,
+                    &model_data,
                     sy,
                     recycled,
                 );
@@ -4945,6 +4955,34 @@ fn order_column_sections(
     count
 }
 
+/// The mod block entity data of the 3x3 columns around (`x`, `z`), snapshotted for a mesh job
+/// (`BlockAndTintGetter::model_data`); empty when neither a section geometry renderer nor a
+/// custom tint source is registered, so a world without one pays nothing per job. The reserved
+/// saved-compound keys (`id`, `x`, `y`, `z`, `Items`) are left out, as the fields contract
+/// states, even when a server update tag carried them into the stored compound.
+pub(super) fn model_data_snapshot(world: &World, x: i32, z: i32) -> Arc<ModelData> {
+    if (!crate::mesher::has_section_geometry() && !crate::mesher::has_custom_block_tint_sources())
+        || !world.block_entities.has_mods()
+    {
+        return Arc::from([]);
+    }
+    let mut out = Vec::new();
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            for pos in world.block_entities.mods_in((x + dx, z + dz)) {
+                if let Some(BlockEntity::Mod(entity)) = world.block_entities.get(pos) {
+                    let mut nbt = entity.nbt.clone();
+                    for key in ["id", "x", "y", "z", "Items"] {
+                        nbt.remove(&horizon_core::nbt::JavaString::from(key));
+                    }
+                    out.push(([pos.0, pos.1, pos.2], Arc::new(nbt)));
+                }
+            }
+        }
+    }
+    out.into()
+}
+
 /// Makes the mesh jobs of up to `room` dirty sections from the nearest
 /// candidate columns, into `jobs` for the caller to queue: none of it needs the
 /// queue's lock. Enforces the section budget inside each column's section loop
@@ -4999,6 +5037,7 @@ fn submit_mesh_candidates(
         let Some(region) = Streaming::region(world, x, z) else {
             continue;
         };
+        let model_data = model_data_snapshot(world, x, z);
         world.dirty_sections.take_column(x, z);
         let count = order_column_sections(sections, region[1][1].as_deref(), air, &mut order_buf);
         if count == 0 {
@@ -5046,7 +5085,15 @@ fn submit_mesh_candidates(
                 at: Some((x, z)),
                 bias,
                 order: *order,
-                job: Job::Mesh(x, sy, z, region.clone(), *sequence, settings.clone()),
+                job: Job::Mesh(
+                    x,
+                    sy,
+                    z,
+                    region.clone(),
+                    model_data.clone(),
+                    *sequence,
+                    settings.clone(),
+                ),
             });
             submitted += 1;
             remaining -= 1;
@@ -6293,7 +6340,7 @@ mod tests {
             let mut queue = BinaryHeap::from(std::mem::take(jobs));
             let mut out = Vec::new();
             while let Some(item) = queue.pop() {
-                if let Job::Mesh(x, sy, z, _, _, _) = item.job {
+                if let Job::Mesh(x, sy, z, ..) = item.job {
                     out.push((x, sy, z));
                 }
             }

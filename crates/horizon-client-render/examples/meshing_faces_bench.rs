@@ -466,6 +466,7 @@ fn main() {
         leaf_culling: LeafCullingMode::Off,
         hidden_states: &[],
         part_tables: Default::default(),
+        model_data: &[],
     };
 
     let mut rows: Vec<Row> = Vec::new();

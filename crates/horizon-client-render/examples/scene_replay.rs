@@ -708,6 +708,7 @@ fn remesh(
                         leaf_culling,
                         hidden_states: &[],
                         part_tables: Default::default(),
+                        model_data: &[],
                     };
                     let mut scratch = MeshScratch::default();
                     let mut out = Vec::new();

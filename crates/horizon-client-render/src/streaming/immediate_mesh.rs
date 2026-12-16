@@ -5,7 +5,7 @@
 //! or broken block appears on the same frame as its selection outline instead of lagging one
 //! or more frames behind on worker threads. With `prioritizeChunkUpdates == 2` nearby dirty
 //! sections are rebuilt there too, within `NEARBY_MESH_BUDGET`.
-use super::{INLINE_RELIGHT_MAX, Streaming, mesh_section};
+use super::{INLINE_RELIGHT_MAX, Streaming, mesh_section, model_data_snapshot};
 use crate::{
     fast_hash::{FxHashMap, FxHashSet},
     mesher::{Region, SectionMesh},
@@ -92,8 +92,15 @@ fn neighbours_lit(
 /// touches at most `IMMEDIATE_MESH_LIMIT` player sections plus as many nearby
 /// ones, i.e. a handful of columns, so a linear scan beats hashing into a map
 /// allocated (and grown) per frame.
-fn region_for(regions: &[((i32, i32), Arc<Region>)], x: i32, z: i32) -> Option<&Arc<Region>> {
-    regions.iter().find(|&&(c, _)| c == (x, z)).map(|(_, r)| r)
+fn region_for(
+    regions: &[((i32, i32), Arc<Region>, Arc<crate::mesher::ModelData>)],
+    x: i32,
+    z: i32,
+) -> Option<(&Arc<Region>, &Arc<crate::mesher::ModelData>)> {
+    regions
+        .iter()
+        .find(|&&(c, _, _)| c == (x, z))
+        .map(|(_, r, m)| (r, m))
 }
 
 /// Take ready columns from `immediate` within `IMMEDIATE_MESH_LIMIT`, removing accepted sections
@@ -223,7 +230,7 @@ impl Streaming {
                 |x, z| chunks.contains_key(&(x, z)),
             )
         };
-        let mut regions: Vec<((i32, i32), Arc<Region>)> = Vec::new();
+        let mut regions: Vec<((i32, i32), Arc<Region>, Arc<crate::mesher::ModelData>)> = Vec::new();
         let mut player = Vec::with_capacity(
             ready_columns
                 .iter()
@@ -238,7 +245,7 @@ impl Streaming {
                 }
                 continue;
             };
-            regions.push(((x, z), region));
+            regions.push(((x, z), region, model_data_snapshot(world, x, z)));
             player.extend(sections.iter().map(|sy| (x, sy as i32, z)));
         }
         let nearby: Vec<_> = {
@@ -267,7 +274,7 @@ impl Streaming {
                     let Some(region) = Self::region(world, x, z) else {
                         return false;
                     };
-                    regions.push(((x, z), region));
+                    regions.push(((x, z), region, model_data_snapshot(world, x, z)));
                     true
                 })
                 .collect()
@@ -295,7 +302,12 @@ impl Streaming {
                     &settings,
                     &mut self.immediate_faces,
                     &mut self.immediate_scratch,
-                    region_for(&regions, x, z).expect("region built for every meshed column"),
+                    region_for(&regions, x, z)
+                        .expect("region built for every meshed column")
+                        .0,
+                    region_for(&regions, x, z)
+                        .expect("region built for every meshed column")
+                        .1,
                     sy,
                     recycled,
                 );

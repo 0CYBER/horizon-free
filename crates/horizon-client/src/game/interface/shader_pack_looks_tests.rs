@@ -64,6 +64,7 @@ fn mesh(game: &super::Game<'_>, sy: i32) -> SectionMesh {
         cutout_leaves: s.cutout_leaves,
         opaque_ice: false,
         translucent_layers: &[],
+        model_data: &[],
         leaf_culling: s.leaf_culling,
         hidden_states: &context.hidden_states,
         part_tables: &context.part_tables,

@@ -81,6 +81,7 @@ fn one_biome_shortcut_blends_like_the_full_square() {
                             BiomeZoom::new(seed),
                             radius,
                             [cx, cz, base_y],
+                            &[],
                         )
                     };
                     let mut fast = new();
@@ -180,7 +181,7 @@ fn a_polytone_colormap_tints_by_biome_and_keeps_the_biome_colour_where_transpare
             .collect();
         let region: [[Option<&Chunk>; 3]; 3] =
             std::array::from_fn(|rz| std::array::from_fn(|rx| Some(&chunks[rz][rx])));
-        let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(0), 0, [0, 0, 64]);
+        let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(0), 0, [0, 0, 64], &[]);
         tints.colormaps = &colormaps;
         tints.water_colormap = Some(0);
         assert_eq!(tints.water(3, 4, 5), expected, "biome {biome}");
@@ -243,7 +244,7 @@ fn a_biome_colormap_blends_over_a_biome_edge_as_the_vanilla_water_tint_does() {
     let mut edge_differs = false;
     for radius in [1, 3] {
         let tints = || {
-            let mut t = Tints::new(&region, &biomes, BiomeZoom::new(7), radius, [0, 0, 64]);
+            let mut t = Tints::new(&region, &biomes, BiomeZoom::new(7), radius, [0, 0, 64], &[]);
             t.water_colormap = Some(0);
             t
         };
@@ -300,7 +301,7 @@ fn biome_colors_and_a_grass_block_colormap_replace_their_whole_biome_function() 
         .collect();
     let region: [[Option<&Chunk>; 3]; 3] =
         std::array::from_fn(|rz| std::array::from_fn(|rx| Some(&chunks[rz][rx])));
-    let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(0), 0, [0, 0, 64]);
+    let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(0), 0, [0, 0, 64], &[]);
     tints.colormaps = &colormaps;
     tints.water_colormap = Some(1);
     assert_eq!(tints.water(3, 4, 5), 0x00_FF00);
@@ -376,7 +377,7 @@ fn colormap_tint_cost() {
     let start = std::time::Instant::now();
     let mut check = 0u64;
     for _ in 0..rounds {
-        let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(0), RADIUS, [0, 0, 64]);
+        let mut tints = Tints::new(&region, &biomes, BiomeZoom::new(0), RADIUS, [0, 0, 64], &[]);
         tints.colormaps = &colormaps;
         for y in 0..LAYERS {
             for z in 0..16 {

@@ -6,7 +6,9 @@
 //! its own blocks. A mod's source is its own [`BlockTintSource`], held by the game and asked on the
 //! meshing workers: like a structure type on the worldgen workers, it gets no `Host` and keeps no
 //! mutable state, since two workers can mesh neighbouring sections at once.
-use crate::{BiomeColors, BlockMetadata, BlockState, Direction, FluidState, LightLayer};
+use crate::{
+    BiomeColors, BlockMetadata, BlockState, Compound, Direction, FluidState, LightLayer,
+};
 use std::sync::Arc;
 
 /// The colour calculations block tints blend over the biomes around a block (vanilla's
@@ -109,7 +111,8 @@ impl ColorResolverRegistry {
 /// What a tint source reads of the world around the block it colours: vanilla's
 /// `BlockAndTintGetter`, over the region a section is meshed from (`RenderSectionRegion`: the
 /// section's chunk and its eight neighbours). A position outside that region reads as air, no
-/// fluid and the light of an unloaded chunk. Block entities are not part of the region.
+/// fluid and the light of an unloaded chunk. Block entities are snapshotted into the region for
+/// [`BlockAndTintGetter::model_data`].
 pub trait BlockAndTintGetter {
     /// `BlockGetter.getBlockState`: the state at `pos`.
     fn block_state(&self, pos: [i32; 3]) -> BlockState;
@@ -133,6 +136,13 @@ pub trait BlockAndTintGetter {
     fn min_y(&self) -> i32;
     /// `LevelHeightAccessor.getHeight`: the build height.
     fn height(&self) -> i32;
+    /// NeoForge `Level.getModelData(pos)`: the mod block entity data at `pos` as the section
+    /// was meshed, or `None` where there is none. It is a snapshot of the block entity data
+    /// when the section's mesh job was made, not live data.
+    fn model_data(&self, pos: [i32; 3]) -> Option<&Compound> {
+        let _ = pos;
+        None
+    }
 }
 
 /// A mod's block tint source: vanilla's `BlockTintSource`. Colours are ARGB, and a face it colours

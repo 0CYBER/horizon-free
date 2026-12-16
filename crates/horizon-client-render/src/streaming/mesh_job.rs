@@ -1,7 +1,7 @@
 //! One section meshed on a pool worker: the `Job::Mesh` of the player's level and a viewed
 //! level's mesh job (`viewed_meshing`) run the same mesher with the same settings.
 use super::{MeshSettings, Streaming, WorkerContext};
-use crate::mesher::{MeshScratch, MeshTables, Mesher, Region, SectionMesh, borrow};
+use crate::mesher::{MeshScratch, MeshTables, Mesher, ModelData, Region, SectionMesh, borrow};
 use horizon_world::block_render::FaceVisibility;
 use std::sync::Arc;
 
@@ -17,6 +17,7 @@ pub(super) fn mesh_section(
     faces: &mut Faces,
     scratch: &mut MeshScratch,
     region: &Region,
+    model_data: &ModelData,
     sy: i32,
     recycled: SectionMesh,
 ) -> SectionMesh {
@@ -39,6 +40,7 @@ pub(super) fn mesh_section(
         leaf_culling: settings.leaf_culling,
         hidden_states: &context.hidden_states,
         part_tables: &context.part_tables,
+        model_data,
         assets: &context.assets,
         render: &context.render,
         tables: &context.tables,

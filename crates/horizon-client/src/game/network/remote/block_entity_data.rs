@@ -58,16 +58,22 @@ impl Game<'_> {
             return;
         };
         // Only the declared type on one of its valid blocks accepts an update tag.
-        // Nothing is drawn from it yet, so its section stays as it is.
-        if let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&key) {
-            if m.id() == name
-                && horizon_client::block_entity_types::valid(block_name, name) == Some(true)
-            {
-                m.merge_update_tag(fields);
-                if source == BlockEntityDataSource::UpdatePacket || !fields.is_empty() {
-                    self.notify_block_entity_data_received(pos, source, fields);
-                }
+        let mut changed = false;
+        if let Some(BlockEntity::Mod(m)) = self.world.block_entities.get_mut(&key)
+            && m.id() == name
+            && horizon_client::block_entity_types::valid(block_name, name) == Some(true)
+        {
+            let before = m.revision();
+            m.merge_update_tag(fields);
+            changed = m.revision() != before;
+            if source == BlockEntityDataSource::UpdatePacket || !fields.is_empty() {
+                self.notify_block_entity_data_received(pos, source, fields);
             }
+        }
+        if changed {
+            self.world.mark_block_dirty(pos[0], pos[1], pos[2]);
+        }
+        if let Some(BlockEntity::Mod(_)) = self.world.block_entities.get(&key) {
             return;
         }
         let Some(entity) = self.world.block_entities.get(&key) else {

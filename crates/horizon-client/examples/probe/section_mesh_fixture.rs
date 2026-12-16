@@ -146,6 +146,7 @@ fn scene(
         leaf_culling: LeafCullingMode::Off,
         hidden_states: &[],
         part_tables: Default::default(),
+        model_data: &[],
     };
     let section_y = int(&row["section_y"])?;
     let started = Instant::now();

@@ -21,6 +21,10 @@ use std::{
 /// refused (logged once).
 pub(super) type Renderer = SectionRenderer;
 
+/// The mod block entity data a section meshes with: each block position and its data, snapshotted
+/// when the mesh job is made.
+pub type ModelData = [([i32; 3], Arc<mod_api::Compound>)];
+
 /// Sets the native mods' section geometry renderers, once, before the resources first load; each
 /// later [`super::MeshTables::new`] hands them to the meshing workers. False when already set.
 pub fn register_section_geometry(renderers: Vec<Arc<dyn SectionGeometry>>) -> bool {

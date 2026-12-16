@@ -209,6 +209,7 @@ impl Game<'_> {
                         continue;
                     }
                     let facts = self.res.facts();
+                    let builtin = self.remote.as_ref().map(|r| r.builtin.clone());
                     let Some(world) = self.remote.as_mut().and_then(|r| r.viewed.get_mut(level))
                     else {
                         return Ok(());
@@ -218,17 +219,30 @@ impl Game<'_> {
                         C::decode(id, body).map_err(|_| ViewedLevelsError::MalformedPacket(id))?;
                     if let C::BlockEntityData(p) = packet {
                         let [x, y, z] = p.pos;
-                        let entity_block = block_entity_block(facts, world.world.block(x, y, z));
-                        world.block_entity_data(p, entity_block);
+                        let state = world.world.block(x, y, z);
+                        let entity_block = block_entity_block(facts, state);
+                        let block_name = &facts.get(state).name;
+                        let kind_name = builtin
+                            .as_ref()
+                            .and_then(|b| b.get("minecraft:block_entity_type"))
+                            .and_then(|ids| ids.name(p.kind));
+                        world.block_entity_data(p, entity_block, block_name, kind_name);
                         continue;
                     }
                     for (pos, state) in other_blocks(facts, &world.world, &packet) {
                         world.forget_block_entity(pos);
                         if block_entity_block(facts, state) {
-                            world.placed_block_entity(pos);
+                            world.placed_block_entity(pos, &facts.get(state).name);
                         }
                     }
+                    let chunk_column = match &packet {
+                        C::LevelChunkWithLight(p) => Some((p.x, p.z)),
+                        _ => None,
+                    };
                     world.apply(packet)?;
+                    if let (Some(column), Some(builtin)) = (chunk_column, &builtin) {
+                        world.install_chunk_mod_block_entities(column, facts, builtin);
+                    }
                 }
                 Ok(())
             }

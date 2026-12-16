@@ -1,0 +1,3 @@
+ids = ["method:BlockAndTintGetter::model_data"]
+why = "BlockAndTintGetter gains model_data(pos), NeoForge's Level.getModelData(pos): section geometry and tint sources asked on the meshing workers can read the mod block entity data at a position, snapshotted when the section's mesh job was made, so a cable host or wall panel draws from its block entity in the chunk mesh instead of every frame through block_entity_submit. A block entity update tag that changes the data remeshes the block's section and the neighbours across a face."
+migrate = "Additive. Read level.model_data(pos) in a SectionGeometry renderer or tint source; None where no mod block entity data was snapshotted. Custom BlockAndTintGetter implementations keep the default None."

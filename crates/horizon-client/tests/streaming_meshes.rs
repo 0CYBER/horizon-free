@@ -273,6 +273,7 @@ fn relit_columns_keep_every_mesh_current() {
             part_tables: &context.part_tables,
             biomes: &context.biomes,
             visibility: context.tables.visibility.clone(),
+            model_data: &[],
         };
         // The workers sort solid quads by side, as uploads expect.
         let mut fresh = mesher.mesh(&borrow(&region), sy);

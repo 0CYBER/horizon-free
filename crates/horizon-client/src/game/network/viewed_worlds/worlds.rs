@@ -45,8 +45,9 @@ pub(in crate::game) struct ViewedWorld {
     pub(in crate::game) world: World,
     pub(in crate::game) entities: ViewedEntities,
     /// The block entities of each column as its chunk packet carried them, with the data sent
-    /// since: what a travel into the level loads (`switch`). A world that was the player's keeps
-    /// its own in `world.block_entities` besides.
+    /// since: what a travel into the level loads (`switch`). Mod block entities also live in
+    /// `world.block_entities` so viewed meshing snapshots them; the cache remains what travel
+    /// loads. A world that was the player's keeps its own in `world.block_entities` besides.
     pub(in crate::game) block_entities: FxHashMap<(i32, i32), Vec<BlockEntityInfo>>,
     /// The most columns it holds: the cap its `open` said, at most
     /// `viewed_levels::MAX_COLUMNS`, so that a server cannot fill the client's memory through
@@ -205,20 +206,119 @@ impl ViewedWorld {
 
     /// A block with a block entity placed at `pos` (`LevelChunk.setBlockState`): the travel makes
     /// its block entity, with the data sent for it since, if any.
-    pub(super) fn placed_block_entity(&mut self, pos: [i32; 3]) {
+    pub(super) fn placed_block_entity(&mut self, pos: [i32; 3], block_name: &str) {
         let placed = play::BlockEntityData {
             pos,
             kind: -1,
             tag: horizon_core::nbt::Tag::End,
         };
-        self.block_entity_data(placed, true);
+        self.block_entity_data(placed, true, block_name, None);
+    }
+
+    /// The mod block entity at `pos` in `self.world.block_entities`, which viewed meshing
+    /// snapshots: merged with `tag` when the kind resolves to the declared type on a valid block,
+    /// or created empty when `create` is true and none of that type is there.
+    pub(super) fn sync_mod_block_entity(
+        &mut self,
+        pos: [i32; 3],
+        block_name: &str,
+        kind_name: Option<&str>,
+        tag: &horizon_core::nbt::Tag,
+        create: bool,
+    ) {
+        let Some(declared) = horizon_client::block_entity_types::type_for(block_name) else {
+            return;
+        };
+        // A water cauldron's holder exists only once data of its declared type arrives, as in
+        // the player's level; placing the block or listing it in a chunk makes none.
+        if block_name == horizon_client::block_entity_types::WATER_CAULDRON
+            && kind_name != Some(declared)
+        {
+            return;
+        }
+        let merged = match (kind_name, tag) {
+            (Some(kind), horizon_core::nbt::Tag::Compound(fields))
+                if kind == declared
+                    && horizon_client::block_entity_types::valid(block_name, kind) == Some(true) =>
+            {
+                Some(fields)
+            }
+            _ => None,
+        };
+        let key = (pos[0], pos[1], pos[2]);
+        let mut same_type = false;
+        let mut changed = false;
+        if let Some(horizon_client::containers::BlockEntity::Mod(entity)) =
+            self.world.block_entities.get_mut(&key)
+            && entity.id() == declared
+        {
+            same_type = true;
+            if let Some(fields) = merged {
+                let before = entity.revision();
+                entity.merge_update_tag(fields);
+                changed = entity.revision() != before;
+            }
+        }
+        if changed {
+            self.world.mark_block_dirty(pos[0], pos[1], pos[2]);
+        }
+        if same_type || !create {
+            return;
+        }
+        let fields = horizon_client::containers::ModBlockEntityFields {
+            nbt: merged.cloned().unwrap_or_default(),
+            ..Default::default()
+        };
+        self.world.block_entities.insert(
+            key,
+            horizon_client::containers::BlockEntity::Mod(Box::new(
+                horizon_client::containers::ModBlockEntity::new(declared.to_owned(), fields),
+            )),
+        );
+        self.world.mark_block_dirty(pos[0], pos[1], pos[2]);
+    }
+
+    /// Puts a resident column's cached mod block entities into `self.world.block_entities`, as
+    /// the player's level loads them from its chunk packet.
+    pub(super) fn install_chunk_mod_block_entities(
+        &mut self,
+        column: (i32, i32),
+        facts: &horizon_client::blocks::BlockFacts,
+        builtin: &horizon_protocol::registry::Builtin,
+    ) {
+        if !self.world.chunks.contains_key(&column) {
+            return;
+        }
+        let Some(infos) = self.block_entities.get(&column).cloned() else {
+            return;
+        };
+        let (x, z) = column;
+        for info in infos {
+            let pos = [
+                x * 16 + i32::from(info.packed_xz as u8 >> 4),
+                i32::from(info.y),
+                z * 16 + i32::from(info.packed_xz as u8 & 15),
+            ];
+            let state = self.world.block(pos[0], pos[1], pos[2]);
+            let block_name = &facts.get(state).name;
+            let kind_name = builtin
+                .get("minecraft:block_entity_type")
+                .and_then(|ids| ids.name(info.kind));
+            self.sync_mod_block_entity(pos, block_name, kind_name, &info.tag, true);
+        }
     }
 
     /// `handleBlockEntityData`: a block entity's data, kept for the column that holds it, when
     /// the column listed a block entity there or `entity_block`, the block there now has one (a
     /// block entity placed since). Other data is dropped, as by the vanilla client, so what a
     /// world keeps is bounded by its columns' block-entity blocks.
-    pub(super) fn block_entity_data(&mut self, p: play::BlockEntityData, entity_block: bool) {
+    pub(super) fn block_entity_data(
+        &mut self,
+        p: play::BlockEntityData,
+        entity_block: bool,
+        block_name: &str,
+        kind_name: Option<&str>,
+    ) {
         let [x, y, z] = p.pos;
         let Ok(y16) = i16::try_from(y) else {
             return;
@@ -229,17 +329,28 @@ impl ViewedWorld {
         if !self.world.chunks.contains_key(&column) {
             return;
         }
-        let infos = self.block_entities.entry(column).or_default();
-        let info = BlockEntityInfo {
-            packed_xz,
-            y: y16,
-            kind: p.kind,
-            tag: p.tag,
+        let accepted = {
+            let infos = self.block_entities.entry(column).or_default();
+            let info = BlockEntityInfo {
+                packed_xz,
+                y: y16,
+                kind: p.kind,
+                tag: p.tag.clone(),
+            };
+            match infos.iter_mut().find(|i| at(i)) {
+                Some(kept) => {
+                    *kept = info;
+                    true
+                }
+                None if entity_block => {
+                    infos.push(info);
+                    true
+                }
+                None => false,
+            }
         };
-        match infos.iter_mut().find(|i| at(i)) {
-            Some(kept) => *kept = info,
-            None if entity_block => infos.push(info),
-            None => {}
+        if accepted {
+            self.sync_mod_block_entity(p.pos, block_name, kind_name, &p.tag, true);
         }
     }
 }

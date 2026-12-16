@@ -42,6 +42,7 @@ fn mesh_for(
         leaf_culling: LeafCullingMode::Off,
         hidden_states: &[],
         part_tables: Default::default(),
+        model_data: &[],
     };
     let mut mesh = mesher.mesh(&region, 0);
     mesh.sort_solid();
@@ -405,6 +406,7 @@ pub(crate) fn meshed(
         leaf_culling: LeafCullingMode::Off,
         hidden_states: &[],
         part_tables: Default::default(),
+        model_data: &[],
     };
     let mut mesh = mesher.mesh(&region, 0);
     // `sort_solid`'s order, keeping the tints it drops when the renderer doesn't read records.

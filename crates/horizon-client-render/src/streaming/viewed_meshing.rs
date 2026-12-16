@@ -11,11 +11,12 @@
 use super::{
     MeshSettings, Streaming, WorkerContext,
     mesh_job::{Faces, mesh_section},
+    model_data_snapshot,
 };
 use crate::{
     chunk::free_columns,
     fast_hash::FxHashMap,
-    mesher::{MeshScratch, Region, SectionMesh},
+    mesher::{MeshScratch, ModelData, Region, SectionMesh},
     section_mask::SectionMask,
     world::World,
 };
@@ -91,7 +92,13 @@ impl MeshSource {
             Kind::Custom(_) => self.clone(),
         }
     }
-    fn mesh(&self, local: &mut (Faces, MeshScratch), region: &Region, sy: i32) -> SectionMesh {
+    fn mesh(
+        &self,
+        local: &mut (Faces, MeshScratch),
+        region: &Region,
+        model_data: &ModelData,
+        sy: i32,
+    ) -> SectionMesh {
         match &self.kind {
             Kind::Mesher(context, settings) => {
                 let (faces, scratch) = local;
@@ -101,6 +108,7 @@ impl MeshSource {
                     faces,
                     scratch,
                     region,
+                    model_data,
                     sy,
                     SectionMesh::default(),
                 )
@@ -142,6 +150,7 @@ struct Job {
     section: Section,
     sequence: u64,
     region: Arc<Region>,
+    model_data: Arc<ModelData>,
     source: MeshSource,
 }
 
@@ -189,7 +198,8 @@ impl Source for Jobs {
             return false;
         };
         let mesh = self.locals.with(worker, Default::default, |local| {
-            job.source.mesh(local, &job.region, job.section.1)
+            job.source
+                .mesh(local, &job.region, &job.model_data, job.section.1)
         });
         self.done.lock().unwrap().push_back(Meshed {
             level: job.level,
@@ -412,6 +422,7 @@ impl ViewedMeshing {
                 world.dirty_sections.take_column(x, z);
                 continue;
             };
+            let model_data = model_data_snapshot(world, x, z);
             for sy in world.dirty_sections.take_column(x, z).iter() {
                 let section = (x, sy as i32, z);
                 let new = !set.meshes.contains_key(&section) && !set.meshing.contains_key(&section);
@@ -428,6 +439,7 @@ impl ViewedMeshing {
                     section,
                     sequence: self.sequence,
                     region: region.clone(),
+                    model_data: model_data.clone(),
                     source: source.clone(),
                 });
                 room -= 1;

@@ -272,6 +272,7 @@ fn mesher<'a>(context: &'a WorkerContext, seed: i64, leaf_culling: LeafCullingMo
         leaf_culling,
         hidden_states: &[],
         part_tables: Default::default(),
+        model_data: &[],
         assets: &context.assets,
         render: &context.render,
         tables: &context.tables,

@@ -358,6 +358,7 @@ impl BlockAndTintGetter for Region<'_, '_, '_> {
             tints.zoom,
             tints.radius,
             [section[0], section[2], y & !15],
+            tints.model_data,
         )
         .get(resolver, x & 15, y & 15, z & 15);
         0xFF00_0000 | rgb
@@ -367,5 +368,12 @@ impl BlockAndTintGetter for Region<'_, '_, '_> {
     }
     fn height(&self) -> i32 {
         self.tints.borrow().region[1][1].map_or(0, |c| c.layout().height())
+    }
+    fn model_data(&self, pos: [i32; 3]) -> Option<&mod_api::Compound> {
+        let model_data = self.tints.borrow().model_data;
+        model_data
+            .iter()
+            .find(|(at, _)| *at == pos)
+            .map(|(_, data)| &**data)
     }
 }

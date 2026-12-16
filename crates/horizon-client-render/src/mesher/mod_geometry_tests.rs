@@ -263,6 +263,7 @@ impl World {
             leaf_culling: LeafCullingMode::Off,
             hidden_states: &[],
             part_tables: Default::default(),
+            model_data: &[],
         }
     }
 
@@ -360,4 +361,44 @@ fn a_refused_contribution_adds_nothing_and_the_built_in_cube_keeps_six_faces() {
     assert_eq!(quads(&baseline.solid), 6);
     assert!(baseline.translucent.is_empty());
     assert!(world.mesher(&none).mesh(&region, 1).solid.is_empty());
+}
+
+/// Adds a gold quad only where the block entity data at the cube says it has three arms.
+struct Armed;
+impl SectionGeometry for Armed {
+    fn add(&self, origin: [i32; 3], quads: &mut dyn SectionGeometryContext) {
+        let pos = [origin[0] + 2, origin[1] + 4, origin[2] + 2];
+        if quads.level().model_data(pos).and_then(|data| {
+            data.iter()
+                .find(|(k, _)| k.to_string_lossy() == "arms")
+                .map(|(_, v)| v)
+        }) == Some(&mod_api::Tag::Int(3))
+        {
+            assert!(quads.add(GOLD, quad(false)));
+        }
+    }
+}
+
+#[test]
+fn section_geometry_reads_the_block_entity_data_snapshotted_for_the_job() {
+    let Some(world) = World::load() else {
+        return;
+    };
+    let tables = world.tables(vec![Arc::new(Armed)]);
+    let chunk = world.cube();
+    let mut region = [[None; 3]; 3];
+    region[1][1] = Some(&chunk);
+    // No data: the cube's six faces alone.
+    let mut mesher = world.mesher(&tables);
+    assert_eq!(quads(&mesher.mesh(&region, 0).solid), 6);
+    // The snapshot for the job: one quad more.
+    let data = [(
+        [2, MIN_Y + 4, 2],
+        Arc::new(mod_api::Compound::from([(
+            "arms".into(),
+            mod_api::Tag::Int(3),
+        )])),
+    )];
+    mesher.model_data = &data;
+    assert_eq!(quads(&mesher.mesh(&region, 0).solid), 7);
 }
