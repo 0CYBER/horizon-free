@@ -473,6 +473,9 @@ pub(super) struct RegionState {
     /// The ops, bans and whitelist as this game last checked its players against them (region_players.rs).
     pub(super) lists_seen: u64,
     pub(super) reconciling_lists: bool,
+    /// Every open dimension's world border as last synced from the server (for cross-dimension
+    /// lookups on a region worker, whose `levels.parked` is empty).
+    pub(super) dim_borders: FxHashMap<Dim, horizon_client::worldborder::WorldBorder>,
 }
 
 /// Drop a `Send + 'static` value (such as a retired `Streaming` whose `Registration::drop` waits
@@ -583,6 +586,7 @@ impl Spares {
         game.regions.global_seen = None;
         game.regions.level_seen = None;
         game.regions.unacked.clear();
+        game.regions.dim_borders.clear();
         game.player_beds.clear();
         game.regions.crossing = super::region_entities::Crossing::default();
         game.regions.saves = super::region_saves::SaveRounds::default();
@@ -1129,7 +1133,7 @@ impl Game<'_> {
     }
 
     /// The resources as a region game holds them: its own handle, made once and kept for the server's life.
-    fn static_resources(&mut self) -> &'static Arc<Resources> {
+    pub(super) fn static_resources(&mut self) -> &'static Arc<Resources> {
         match self.regions.static_res {
             Some(r) => r,
             None => {
@@ -1242,7 +1246,47 @@ impl Game<'_> {
         if self.border != from.border {
             self.border.clone_from(&from.border);
         }
+        from.copy_dim_borders_into(&mut self.regions.dim_borders);
         self.level.difficulty_locked = from.level.difficulty_locked;
+    }
+
+    /// Whether `borders` already matches this game's active border and every parked level's border.
+    pub(super) fn dim_borders_match(
+        &self,
+        borders: &FxHashMap<Dim, horizon_client::worldborder::WorldBorder>,
+    ) -> bool {
+        borders.len() == 1 + self.levels.parked.len()
+            && borders.get(&self.dim) == Some(&self.border)
+            && self
+                .levels
+                .parked
+                .iter()
+                .all(|(dim, level)| borders.get(dim) == Some(&level.border))
+    }
+
+    /// Copies every open dimension's world border from `self` into `out` (skipping allocation when
+    /// unchanged).
+    pub(super) fn copy_dim_borders_into(
+        &self,
+        out: &mut FxHashMap<Dim, horizon_client::worldborder::WorldBorder>,
+    ) {
+        if self.regions.worker {
+            if *out != self.regions.dim_borders {
+                out.clone_from(&self.regions.dim_borders);
+            }
+            if out.get(&self.dim) != Some(&self.border) {
+                out.insert(self.dim, self.border.clone());
+            }
+            return;
+        }
+        if self.dim_borders_match(out) {
+            return;
+        }
+        out.clear();
+        out.insert(self.dim, self.border.clone());
+        for (&dim, level) in &self.levels.parked {
+            out.insert(dim, level.border.clone());
+        }
     }
 
     /// The next entity ids this region game hands out: a block of its own from `pool` (the one global counter)

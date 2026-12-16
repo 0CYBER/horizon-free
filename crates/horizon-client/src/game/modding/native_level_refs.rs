@@ -500,33 +500,23 @@ impl Game<'_> {
     pub(super) fn level_world_border(&self, level: LevelRef) -> Option<[f64; 4]> {
         self.native_level_world(level)?;
         let dim = super::Dim::from_id(level.dimension_id());
-        if dim == self.dim {
-            Some(self.border.bounds())
-        } else {
-            self.levels.parked_border(dim).map(|b| b.bounds())
-        }
+        Some(self.border_of(dim).bounds())
     }
     /// `getDamagePerBlock` / `getSafeZone`: how strongly the border damages players past
     /// the safe zone, and how far outside they are safe.
     pub(super) fn level_world_border_damage(&self, level: LevelRef) -> Option<(f64, f64)> {
         self.native_level_world(level)?;
         let dim = super::Dim::from_id(level.dimension_id());
-        if dim == self.dim {
-            Some((self.border.damage_per_block, self.border.safe_zone))
-        } else {
-            self.levels.parked_border(dim).map(|b| (b.damage_per_block, b.safe_zone))
-        }
+        let border = self.border_of(dim);
+        Some((border.damage_per_block, border.safe_zone))
     }
     /// `getWarningBlocks` / `getWarningTime`: how near the border, in blocks, and how soon a
     /// shrinking border reaches the player, in ticks, before their screen tints red.
     pub(super) fn level_world_border_warning(&self, level: LevelRef) -> Option<(i32, i32)> {
         self.native_level_world(level)?;
         let dim = super::Dim::from_id(level.dimension_id());
-        if dim == self.dim {
-            Some((self.border.warning_distance, self.border.warning_time))
-        } else {
-            self.levels.parked_border(dim).map(|b| (b.warning_distance, b.warning_time))
-        }
+        let border = self.border_of(dim);
+        Some((border.warning_distance, border.warning_time))
     }
     /// The world a handle names now, or None for a stale or foreign one.
     pub(super) fn native_level_world(&self, level: LevelRef) -> Option<&World> {

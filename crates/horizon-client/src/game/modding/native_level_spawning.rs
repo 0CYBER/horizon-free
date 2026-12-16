@@ -176,11 +176,7 @@ impl Game<'_> {
     ) -> Option<bool> {
         let world = self.native_level_world(level)?;
         let dim = super::Dim::from_id(level.dimension_id());
-        let border = if dim == self.dim {
-            &self.border
-        } else {
-            self.levels.parked_border(dim).unwrap_or(&self.border)
-        };
+        let border = self.border_of(dim);
         Some(natural_spawning::can_spawn_entities_in_chunk(
             world, border, pos[0], pos[1],
         ))

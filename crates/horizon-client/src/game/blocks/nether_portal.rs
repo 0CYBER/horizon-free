@@ -501,12 +501,7 @@ impl Game<'_> {
     /// The extent of `dim`'s own border (`ServerLevel.getWorldBorder`), the level in place or a
     /// parked one.
     fn border_bounds_of(&self, dim: Dim) -> BorderBounds {
-        let border = if dim == self.dim {
-            &self.border
-        } else {
-            self.levels.parked_border(dim).unwrap_or(&self.border)
-        };
-        let [min_x, min_z, max_x, max_z] = border.bounds();
+        let [min_x, min_z, max_x, max_z] = self.border_of(dim).bounds();
         BorderBounds {
             min_x,
             min_z,
@@ -3565,3 +3560,7 @@ impl Game<'_> {
 #[cfg(test)]
 #[path = "tests/nether_portal_stand_tests.rs"]
 mod stand_tests;
+
+#[cfg(test)]
+#[path = "tests/nether_portal_region_border_tests.rs"]
+mod region_border_tests;

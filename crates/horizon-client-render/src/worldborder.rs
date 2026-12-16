@@ -79,6 +79,7 @@ impl PartialEq for WorldBorder {
             && self.safe_zone == other.safe_zone
             && self.warning_distance == other.warning_distance
             && self.warning_time == other.warning_time
+            && self.bounds() == other.bounds()
     }
 }
 impl WorldBorder {

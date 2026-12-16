@@ -170,6 +170,7 @@ pub(super) struct LevelState {
     pub difficulty: u8,
     pub difficulty_locked: bool,
     pub border: Arc<horizon_client::worldborder::WorldBorder>,
+    pub dim_borders: Arc<FxHashMap<Dim, horizon_client::worldborder::WorldBorder>>,
     pub clock: super::chat::WorldClock,
     pub end_clock_state: super::chat::WorldClock,
     pub command_clocks: Arc<std::collections::BTreeMap<String, (i64, super::chat::WorldClock)>>,
@@ -467,6 +468,14 @@ impl LevelState {
             Some(p) if *p.border == g.border => Arc::clone(&p.border),
             _ => Arc::new(g.border.clone()),
         };
+        let dim_borders = match prev {
+            Some(p) if g.dim_borders_match(&p.dim_borders) => Arc::clone(&p.dim_borders),
+            _ => {
+                let mut map = FxHashMap::default();
+                g.copy_dim_borders_into(&mut map);
+                Arc::new(map)
+            }
+        };
         let level = match prev {
             Some(p) if !copy_level => Arc::clone(&p.level),
             _ => Arc::new(g.level.clone()),
@@ -483,6 +492,7 @@ impl LevelState {
             difficulty: g.ui.difficulty,
             difficulty_locked: g.level.difficulty_locked,
             border,
+            dim_borders,
             clock: g.ui.clock,
             end_clock_state: g.ui.end_clock,
             command_clocks: Arc::new(g.ui.command_clocks.clone()),
@@ -631,6 +641,9 @@ impl Game<'_> {
         self.ui.difficulty = s.difficulty;
         if self.border != *s.border {
             self.border.clone_from(&s.border);
+        }
+        if self.regions.dim_borders != *s.dim_borders {
+            self.regions.dim_borders.clone_from(&s.dim_borders);
         }
         self.ui.clock = s.clock;
         self.ui.end_clock = s.end_clock_state;

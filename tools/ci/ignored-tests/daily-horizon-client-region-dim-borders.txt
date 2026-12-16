@@ -1,0 +1,4 @@
+# Cross-dimension world-border lookups on region workers (#24883), using prepared vanilla resources.
+horizon-client game::nether_portal::region_border_tests::nether_region_worker_portal_plan_clamps_to_overworld_border lib daily resources
+horizon-client game::nether_portal::region_border_tests::overworld_region_worker_portal_plan_clamps_to_nether_border lib daily resources
+horizon-client game::nether_portal::region_border_tests::region_worker_border_of_tracks_global_updates_and_spares_clears_it lib daily resources
