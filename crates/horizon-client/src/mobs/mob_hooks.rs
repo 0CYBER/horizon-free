@@ -5,6 +5,13 @@ use horizon_world::registry::BlockStateId;
 
 /// Native mod hooks the mob AI asks while it decides.
 pub trait MobHooks {
+    /// Whether `block_path_type` or `adjacent_block_path_type` may give a
+    /// positional answer for some state. Defaults to true so a custom impl
+    /// that overrides either keeps its answers; a host with none of those
+    /// hooks can allow the world to cache the static walk path type.
+    fn positional_path_type_hooks(&self) -> bool {
+        true
+    }
     /// Positional block classification, before air and all vanilla rules.
     /// None declines to vanilla; the host reads the same owning level.
     fn block_path_type(&self, _state: BlockStateId, _pos: [i32; 3]) -> Option<PathType> {

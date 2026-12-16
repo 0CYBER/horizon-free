@@ -97,6 +97,8 @@ pub fn recorder_order() -> u64 {
 pub struct World {
     // Initialized only for a logical server level, then borrowed by every AI worker.
     path_type_cache: OnceLock<path_type_cache::PathTypeCache>,
+    // Neighbour scans are independent of raw path-type cache eviction.
+    static_path_type_cache: OnceLock<Box<[path_type_cache::StaticEntry]>>,
     /// The dimension type's fire-source tag, resolved at entry and data reload.
     pub infiniburn: Option<Arc<horizon_world::level::data::BlockSet>>,
     /// The `#horizon:golem_heads` block tag, resolved at entry and data reload.
@@ -397,6 +399,7 @@ impl World {
     pub fn new(air: BlockStateId, seed: i64) -> Self {
         Self {
             path_type_cache: OnceLock::new(),
+            static_path_type_cache: OnceLock::new(),
             infiniburn: None,
             golem_heads: None,
             shape: LevelShape::OVERWORLD,
@@ -780,9 +783,9 @@ impl World {
         self.layout().max_y()
     }
     /// Writes the stored state at a resident position and nothing else: no remesh, relight,
-    /// block log, path or watched write, and no block entity change. A transaction's tentative
-    /// write, which `set` makes real at the root commit or which this takes back on an abort,
-    /// so nothing outside sees it. False outside the resident chunks or the world's height.
+    /// block log, path notification or watched write, and no block entity change. The composed
+    /// path cache follows the stored blocks through tentative writes and rollbacks. False
+    /// outside the resident chunks or the world's height.
     pub fn set_stored(&mut self, x: i32, y: i32, z: i32, state: BlockStateId) -> bool {
         let (x, z) = self.stored_column(x, z);
         let Some(previous) = self
@@ -795,6 +798,9 @@ impl World {
         else {
             return false;
         };
+        if previous != state.0 {
+            self.invalidate_static_path_types(horizon_core::position::BlockPos::new(x, y, z));
+        }
         // Players move against the stored blocks, so the anticheat's recorder hears it; the
         // commit's `set` then finds the state already there and adds nothing.
         if previous != state.0
@@ -992,6 +998,8 @@ impl World {
         };
         let (min_y, sections, lit, previous) = write?;
         if previous != state.0 {
+            // The composed walk type reads neighbours even for non-notifying writes.
+            self.invalidate_static_path_types(horizon_core::position::BlockPos::new(x, y, z));
             self.block_entities
                 .state_changed((x, y, z), previous, state.0);
             let watches = |id: u32| self.watched.get(id as usize).copied().unwrap_or(false);

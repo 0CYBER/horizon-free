@@ -1,5 +1,9 @@
 // Included in creatures/mod.rs to preserve its existing scope.
 impl horizon_client::mobs::MobHooks for Game<'_> {
+    fn positional_path_type_hooks(&self) -> bool {
+        mod_api::__private::has_scoped_hook(mod_api::HookId::BlockPathType)
+            || mod_api::__private::has_scoped_hook(mod_api::HookId::AdjacentBlockPathType)
+    }
     fn block_path_type(
         &self,
         state: horizon_world::registry::BlockStateId,
