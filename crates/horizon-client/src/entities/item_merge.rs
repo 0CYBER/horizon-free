@@ -198,17 +198,21 @@ pub fn merge_with_neighbours<I>(
     cells.near(area, &mut near);
     for &j in &near {
         let j = j as usize;
-        if j == i
-            || removed[j]
-            || !items[j].bounds().intersects(area)
-            || !items[j].mergeable(age(items.as_ref(), j), max_stack(&items[j].stack))
-        {
+        if j == i || removed[j] || !items[j].bounds().intersects(area) {
+            continue;
+        }
+        // Resolve j's limit once: the mergable check, the fit check below and
+        // (when j is the merge target) the room all read the same stack, and
+        // nothing in this iteration mutates it before the room is taken, so
+        // one `max_stack` call serves all three.
+        let other_max = max_stack(&items[j].stack);
+        if !items[j].mergeable(age(items.as_ref(), j), other_max) {
             continue;
         }
         // ItemEntity.areMergable: both fit one stack of the same item and components.
         let (this, other) = (&items[i].stack, &items[j].stack);
         if items[i].target != items[j].target
-            || this.count + other.count > max_stack(other)
+            || this.count + other.count > other_max
             || !this.same_item_same_components(other)
         {
             continue;
@@ -221,8 +225,12 @@ pub fn merge_with_neighbours<I>(
         // ItemEntity.merge(toStack, fromStack, 64).
         // A component limit above 64 permits an overstacked target. Vanilla's
         // signed room then moves the excess back into the source stack.
-        let room =
-            i64::from(max_stack(&items[to].stack).min(64)) - i64::from(items[to].stack.count);
+        let to_max = if to == j {
+            other_max
+        } else {
+            max_stack(&items[to].stack)
+        };
+        let room = i64::from(to_max.min(64)) - i64::from(items[to].stack.count);
         let moved = room.min(i64::from(items[from].stack.count));
         items[to].stack.count = (i64::from(items[to].stack.count) + moved) as u32;
         items[from].stack.count = (i64::from(items[from].stack.count) - moved) as u32;

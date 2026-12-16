@@ -321,6 +321,10 @@ name = "chunk_encoding_bench"
 path = "../horizon-client/examples/chunk_encoding_bench.rs"
 
 [[example]]
+name = "entity_tick_bench"
+path = "../horizon-client/examples/entity_tick_bench.rs"
+
+[[example]]
 name = "lan_entity_bench"
 path = "../horizon-client/examples/lan_entity_bench.rs"
 
