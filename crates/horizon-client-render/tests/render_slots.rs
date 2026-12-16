@@ -4,6 +4,7 @@ use horizon_client_render::render_slots::{self, Slots};
 fn render_provider_is_optional_and_installed_once() {
     assert!(!render_slots::world_drawn_hooked());
     assert!(!render_slots::hand_drawn_hooked());
+    assert!(!render_slots::world_clouds_hooked());
     assert!(!render_slots::needs().entity_spans);
     assert!(!render_slots::needs().world_depth);
     render_slots::install(Slots {
@@ -18,9 +19,12 @@ fn render_provider_is_optional_and_installed_once() {
         },
         world_drawn_hooked: || true,
         hand_drawn_hooked: || true,
+        world_clouds: |_| {},
+        world_clouds_hooked: || true,
     });
     assert!(render_slots::world_drawn_hooked());
     assert!(render_slots::hand_drawn_hooked());
+    assert!(render_slots::world_clouds_hooked());
     assert!(render_slots::needs().entity_spans);
     assert!(render_slots::needs().world_depth);
     render_slots::install(Slots {
@@ -32,8 +36,11 @@ fn render_provider_is_optional_and_installed_once() {
         render_needs: |_| panic!("second provider replaced the first"),
         world_drawn_hooked: || false,
         hand_drawn_hooked: || false,
+        world_clouds: |_| panic!("second provider replaced the first"),
+        world_clouds_hooked: || false,
     });
     assert!(render_slots::world_drawn_hooked());
     assert!(render_slots::hand_drawn_hooked());
+    assert!(render_slots::world_clouds_hooked());
     assert!(render_slots::needs().world_depth);
 }

@@ -297,6 +297,7 @@ fn render_records_need_no_game_sources() {
         "CelestialSkyEvent",
         "HandDrawnEvent",
         "RenderNeedsEvent",
+        "WorldCloudsEvent",
         "WorldDrawnEvent",
         "WorldViewDrawnEvent",
         "WorldViewsEvent",

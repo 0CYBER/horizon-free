@@ -51,6 +51,8 @@ fn install_observer() {
         render_needs: observe_needs,
         world_drawn_hooked: || true,
         hand_drawn_hooked: || false,
+        world_clouds: |_| {},
+        world_clouds_hooked: || false,
     });
 }
 

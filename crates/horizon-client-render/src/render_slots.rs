@@ -93,6 +93,38 @@ pub struct HandDrawn<'a> {
     pub atlas: Option<&'a wgpu::Texture>,
     pub quad_indices: &'a wgpu::Buffer,
 }
+/// What a mod draws its clouds with (`world_clouds`): the open world pass it draws into,
+/// at the place the vanilla clouds would draw.
+pub struct WorldClouds<'a, 'p> {
+    pub device: &'a wgpu::Device,
+    pub queue: &'a wgpu::Queue,
+    /// The world's open pass, on the frame's colour target (`color_format`, `size`) and its
+    /// reversed depth (Depth32Float, 0 is the sky), after translucent terrain and before
+    /// weather. Draw into it; the renderer restores its state after the call.
+    pub pass: &'a mut wgpu::RenderPass<'p>,
+    pub color_format: wgpu::TextureFormat,
+    /// Whether the pass colour holds linear light (`[frame] blend = "linear"` on a float
+    /// frame) rather than vanilla's gamma: encode what you write to match.
+    pub linear_light: bool,
+    /// The pass attachments' size in pixels (smaller than the window when the world draws
+    /// at a lower resolution).
+    pub size: [u32; 2],
+    /// Camera-relative world to clip space, without TAA's jitter, and with it (what the
+    /// world is drawn with).
+    pub view_proj: Mat4,
+    pub jittered: Mat4,
+    /// The camera's position in the world.
+    pub camera: DVec3,
+    /// The sky, fog, sun, light and water the frame is drawn under (`WorldLook`).
+    pub look: WorldLook,
+    /// The vanilla cloud layer's height in the world (`visual/cloud_height`).
+    pub height: f32,
+    /// The level's game time, and the interpolation about to be drawn.
+    pub time: i64,
+    pub partial_tick: f64,
+    /// The vanilla cloud colour (sRGB-encoded, as the frame's sky gives it).
+    pub color: [f32; 4],
+}
 #[derive(Default)]
 pub struct RenderNeeds {
     pub entity_spans: bool,
@@ -108,6 +140,8 @@ pub struct Slots {
     pub render_needs: fn(&mut RenderNeeds),
     pub world_drawn_hooked: fn() -> bool,
     pub hand_drawn_hooked: fn() -> bool,
+    pub world_clouds: for<'a, 'p> fn(&mut WorldClouds<'a, 'p>),
+    pub world_clouds_hooked: fn() -> bool,
 }
 static SLOTS: OnceLock<Slots> = OnceLock::new();
 pub fn install(slots: Slots) {
@@ -150,4 +184,14 @@ pub fn world_view_drawn(view: &mut WorldViewDrawn<'_>) {
     if let Some(s) = SLOTS.get() {
         (s.world_view_drawn)(view);
     }
+}
+pub fn world_clouds(clouds: &mut WorldClouds<'_, '_>) {
+    if let Some(s) = SLOTS.get() {
+        (s.world_clouds)(clouds);
+    }
+}
+/// Whether a mixin replaced the cloud draw: while none has, the renderer prepares and
+/// draws the vanilla clouds as always, and never asks.
+pub fn world_clouds_hooked() -> bool {
+    SLOTS.get().is_some_and(|s| (s.world_clouds_hooked)())
 }

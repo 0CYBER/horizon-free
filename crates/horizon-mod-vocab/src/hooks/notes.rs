@@ -1349,6 +1349,13 @@ what a mod draws there shows in that frame. Draw contexts remain the API-typed d
   of view and the view bob, no jitter), the camera, the entity atlas and the quad index buffer. The hand's depth isn't
   kept: draw its quads into a depth of your own. A motion blur can match the hand's quads with last frame's for the
   swing, attack, equip and bob motion, and blur the picture with the hand in it.
+- `world_clouds(clouds)`: a mod's clouds draw here, in the open world pass where the vanilla clouds would
+  (after translucent terrain, before weather), replacing them. `WorldClouds` holds the device and queue, the open
+  pass to draw into (its colour format and size, the world's reversed depth), both camera matrices, the camera,
+  the frame's `WorldLook`, and the vanilla cloud layer's height, colour, game time and partial tick. While a mixin
+  replaces it the vanilla cloud mesh is neither built nor drawn. Not called on the title screen, when a shader
+  pack draws the clouds, under the OIT composite (the vanilla clouds draw there), or when the dimension or the
+  Clouds option has no clouds. The pass's state is restored after the call, as after any mod stage draw.
 - `render_needs(needs)`: set `entity_spans` to have the entity geometry split into runs by entity without a
   shader pack (each run's id is stable from frame to frame: a hash of the entity type's name, a block entity's state),
   and `world_depth` to keep the world pass's depth when nothing else needs it. Set what you need and leave the rest:

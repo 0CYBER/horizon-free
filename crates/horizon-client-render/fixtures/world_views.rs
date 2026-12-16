@@ -143,6 +143,8 @@ fn install_mod() {
         render_needs: |_| {},
         world_drawn_hooked: || false,
         hand_drawn_hooked: || false,
+        world_clouds: |_| {},
+        world_clouds_hooked: || false,
     });
 }
 
