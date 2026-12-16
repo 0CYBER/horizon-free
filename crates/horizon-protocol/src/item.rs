@@ -4,7 +4,7 @@
 use crate::{
     Result,
     adapter::ids,
-    buf::{Codec, Reader, Writer, pack_block_pos, unpack_block_pos},
+    buf::{Codec, Reader, Writer, pack_block_pos, unpack_block_pos, varint_size},
 };
 use horizon_core::nbt::Tag;
 use std::sync::Arc;
@@ -761,9 +761,11 @@ impl Component {
                 kept().for_each(|h| w.varint(h));
             }
             Self::Stacks(stacks) => {
-                let sent: Vec<_> = stacks.iter().filter(|s| sendable_template(s)).collect();
-                w.varint(sent.len() as i32);
-                sent.into_iter().for_each(|s| Template::write(s, w));
+                w.varint(stacks.iter().filter(|s| sendable_template(s)).count() as i32);
+                stacks
+                    .iter()
+                    .filter(|s| sendable_template(s))
+                    .for_each(|s| Template::write(s, w));
             }
             Self::Fireworks { flight, explosions } => {
                 w.varint(*flight);
@@ -1798,22 +1800,41 @@ fn read_stack(r: &mut Reader, delimited: bool) -> Result<Option<Stack>> {
         }
     }
     let removed = read_removed(r, negative)?;
-    let mut patch = Writer::new();
-    patch.varint(added.len() as i32);
-    patch.varint(removed.len() as i32);
-    for ((kind, _), value) in added.iter().zip(&values) {
-        patch.varint(*kind);
-        patch.byte_array(value);
-    }
-    removed.iter().for_each(|kind| patch.varint(*kind));
-    let wire = (!added.is_empty() || !removed.is_empty()).then(|| patch.data.into());
+    // The wire patch is kept only when it is non-empty and no adapter is
+    // renumbering (adapter bytes may still contain older ids; the patch is
+    // rebuilt from normalized values): build it, at its exact size, only then.
+    let wire = if (!added.is_empty() || !removed.is_empty()) && ids::active().is_none() {
+        let capacity = varint_size(added.len() as i32)
+            + varint_size(removed.len() as i32)
+            + added
+                .iter()
+                .zip(&values)
+                .map(|((kind, _), value)| {
+                    varint_size(*kind) + varint_size(value.len() as i32) + value.len()
+                })
+                .sum::<usize>()
+            + removed.iter().map(|kind| varint_size(*kind)).sum::<usize>();
+        let mut patch = Writer {
+            data: Vec::with_capacity(capacity),
+            large_nbt: Vec::new(),
+        };
+        patch.varint(added.len() as i32);
+        patch.varint(removed.len() as i32);
+        for ((kind, _), value) in added.iter().zip(&values) {
+            patch.varint(*kind);
+            patch.byte_array(value);
+        }
+        removed.iter().for_each(|kind| patch.varint(*kind));
+        Some(patch.data.into())
+    } else {
+        None
+    };
     Ok(Some(Stack {
         item,
         count,
         added,
         removed,
-        // Adapter bytes may still contain older ids; rebuild from normalized values.
-        wire: WirePatch(wire.filter(|_| ids::active().is_none())),
+        wire: WirePatch(wire),
     }))
 }
 
