@@ -30,6 +30,21 @@ public final class VanillaMobAttributeNbtOracle {
 
     static String bits(double v) { return Long.toHexString(Double.doubleToRawLongBits(v)); }
 
+    /** An equip value: an item id, or {item, damage} with damage "max" (broken) or a number. */
+    static ItemStack equipStack(net.minecraft.core.Registry<net.minecraft.world.item.Item> items, com.google.gson.JsonElement value) {
+        if (value.isJsonObject()) {
+            var o = value.getAsJsonObject();
+            var stack = new ItemStack(items.get(net.minecraft.resources.Identifier.parse(o.get("item").getAsString())).get());
+            var damage = o.get("damage");
+            if (damage != null) {
+                stack.setDamageValue(damage.isJsonPrimitive() && damage.getAsJsonPrimitive().isString() && damage.getAsString().equals("max")
+                    ? stack.getMaxDamage() : damage.getAsInt());
+            }
+            return stack;
+        }
+        return new ItemStack(items.get(net.minecraft.resources.Identifier.parse(value.getAsString())).get());
+    }
+
     public static void main(String[] args) throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
@@ -81,14 +96,15 @@ public final class VanillaMobAttributeNbtOracle {
                     e.load(net.minecraft.world.level.storage.TagValueInput.create(net.minecraft.util.ProblemReporter.DISCARDING, level.registryAccess(), nbt));
                     var living = (LivingEntity) e;
                     for (var eq : c.getAsJsonObject("equip").entrySet()) {
-                        living.setItemSlot(EquipmentSlot.byName(eq.getKey()), new ItemStack(items.get(net.minecraft.resources.Identifier.parse(eq.getValue().getAsString())).get()));
+                        living.setItemSlot(EquipmentSlot.byName(eq.getKey()), equipStack(items, eq.getValue()));
                     }
                     @SuppressWarnings("unchecked")
                     var last = (java.util.Map<EquipmentSlot, ItemStack>) lastField.get(living);
                     var changed = (java.util.Map<EquipmentSlot, ItemStack>) collect.invoke(living, last);
                     // Remove then re-add on a second pass, as the next tick would after a swap.
                     for (var eq : c.getAsJsonObject("then").entrySet()) {
-                        living.setItemSlot(EquipmentSlot.byName(eq.getKey()), eq.getValue().getAsString().isEmpty() ? ItemStack.EMPTY : new ItemStack(items.get(net.minecraft.resources.Identifier.parse(eq.getValue().getAsString())).get()));
+                        var v = eq.getValue();
+                        living.setItemSlot(EquipmentSlot.byName(eq.getKey()), v.isJsonPrimitive() && v.getAsString().isEmpty() ? ItemStack.EMPTY : equipStack(items, v));
                     }
                     if (changed != null) for (var en : changed.entrySet()) last.put(en.getKey(), en.getValue().copy());
                     if (!c.getAsJsonObject("then").isEmpty()) collect.invoke(living, last);

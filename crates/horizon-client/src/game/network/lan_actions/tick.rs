@@ -357,11 +357,27 @@ impl Game<'_> {
             // strength, and detectEquipmentUpdates gives the guest its modifiers.
             let g = &host.hub.guests[gi];
             let held = crate::game::held_items::held_attack_item(&g.inventory, g.selected);
+            // The last-tick stack's broken-ness, snapshotted with it: a swap
+            // since this tick must not gate the last-tick item's speed (see
+            // `guest_attack_speed`).
+            let held_broken =
+                g.inventory
+                    .get(g.selected)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|stack| {
+                        let fallback = self
+                            .res
+                            .items()
+                            .get(&stack.item)
+                            .map_or(0, |i| i.max_damage);
+                        crate::game::enchant_effects::stack_is_broken(stack, fallback)
+                    });
             let play = host.play.entry(conn).or_default();
             if play.attack_item.as_ref() != held {
                 play.attack_ticks = 0;
                 play.attack_item = held.cloned();
             }
+            play.attack_item_broken = held_broken;
             // ServerPlayer.doTick's updateScoreForCriteria record, taken before the guest's turns:
             // the tail of the tick below may run in the first of them.
             let Some(host) = self.lan.as_mut() else {

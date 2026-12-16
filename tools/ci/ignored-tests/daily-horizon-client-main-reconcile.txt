@@ -37,7 +37,10 @@ horizon-client game::persist::completion_tests::dismount_and_reboard_appends_a_l
 horizon-client game::persist::completion_tests::mixed_riders_keep_load_order_and_offlevel_descendants_through_chunk_reload lib daily resources
 horizon-client game::persist::completion_tests::mixed_transfer_pairs_runtime_state_with_exact_objects_not_uuid_or_mob_vec_order lib daily resources
 horizon-client game::persist::completion_tests::saved_nonmob_slot_takes_destination_admission_without_moving_its_uuid_owner lib daily resources
+horizon-client game::player_equip::tests::a_broken_axe_gives_no_attack_speed_modifier lib daily resources
+horizon-client game::player_equip::tests::a_guests_mended_boots_apply_their_modifiers_on_its_next_turn lib daily resources
 horizon-client game::player_equip::tests::a_swap_and_a_jab_in_one_tick_charge_on_the_last_item lib daily resources
+horizon-client game::player_equip::tests::broken_boots_give_no_armour_modifiers lib daily resources
 horizon-client game::player_equip::tests::what_a_guest_switches_to_applies_by_its_next_tick lib daily resources
 horizon-client game::screens::player_score_tests::experience_points_raise_the_score_that_set_points_and_a_normal_respawn_drop lib daily resources
 horizon-client game::tnt::tests::portal_blast_rays_pass_through_without_resistance lib daily resources

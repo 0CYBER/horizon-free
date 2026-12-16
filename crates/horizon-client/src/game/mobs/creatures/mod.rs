@@ -1886,6 +1886,34 @@ impl Game<'_> {
             // The body may be gone already.
             self.set_bed_occupied(bed, false);
         }
+        // `LivingEntity.die` calls `stopUsingItem` before anything is dropped:
+        // the synced use ends, with its interact-finish vibration.
+        let using_off_hand = self
+            .mobs
+            .iter()
+            .find(|body| body.id == m.id)
+            .filter(|body| horizon_client::mobs::spear_use::is_using_item(body))
+            .map(|body| body.extra.using_off_hand);
+        if let Some(off_hand) = using_off_hand {
+            // The use ends before the finish vibration (vanilla clears the
+            // using flag first): a listener the vibration runs synchronously
+            // must find no active use to release a second time.
+            let stack = self.mob_hand_stack(m.id, off_hand);
+            if let Some(body) = self.mobs.iter_mut().find(|body| body.id == m.id) {
+                horizon_client::mobs::spear_use::stop_using_item(body);
+            }
+            if let Some(stack) = stack {
+                self.mob_use_vibration(m.id, &stack, "minecraft:item_interact_finish");
+            }
+        }
+        // `LivingEntity.die`: a named entity's death reaches the server log.
+        if !m.removed && (m.custom_name.is_some() || m.custom_name_text.is_some()) {
+            let message = self.mob_death_message(m, killer).plain();
+            ::log::info!(
+                "{}",
+                crate::game::combat::named_death_line(m, &self.level.name, &message)
+            );
+        }
         // LivingEntity.die leaves `lastHurtByPlayer` intact while the body
         // stays in the world; it expires with the memory timer or body removal.
         // TamableAnimal.die, before the rest of LivingEntity.die.

@@ -1499,10 +1499,13 @@ impl Game<'_> {
             amount.min(i32::MAX as u32) as i32,
         );
     }
-    /// `EnchantmentHelper.runLocationChangedEffects` for the worn armor of the
-    /// player, run on the server once the player has moved: `LivingEntity.baseTick`
-    /// runs it when the block position changed, `checkFallDamage` when it lands.
-    /// `from` and `was_on_ground` are where and how the tick began.
+    /// `EnchantmentHelper.runLocationChangedEffects` for the player's
+    /// equipment, run on the server once the player has moved:
+    /// `LivingEntity.onChangedBlock` (from `baseTick`) and the landing's
+    /// `checkFallDamage` run it over every slot, and
+    /// `collectEquipmentChanges` runs a newly worn stack's effects at once,
+    /// unless it is broken. `from` and `was_on_ground` are where and how the
+    /// tick began.
     pub(super) fn location_changed_effects(&mut self, from: [f64; 3], was_on_ground: bool) {
         let Some(p) = self.player.as_ref() else {
             return;
@@ -1510,26 +1513,32 @@ impl Game<'_> {
         let at = [p.position.x, p.position.y, p.position.z];
         let on_ground = p.ground.on_ground;
         let cell = |v: [f64; 3]| v.map(|c| c.floor() as i32);
-        // LivingEntity.collectEquipmentChanges: newly worn armor runs its
-        // location_changed effects at once, even when standing still.
-        let changed = armor_changes(&mut self.location_armor, &self.armor);
+        // Every slot in `EquipmentSlot.VALUES` order: the held stacks, the
+        // armor, and the body and saddle as kept.
+        let current: [Option<&ItemStack>; 8] = [
+            self.inventory[self.selected].as_ref(),
+            self.offhand.as_ref(),
+            self.armor[3].as_ref(),
+            self.armor[2].as_ref(),
+            self.armor[1].as_ref(),
+            self.armor[0].as_ref(),
+            self.equipment.get(horizon_items::equipment::BODY),
+            self.equipment.get(horizon_items::equipment::SADDLE),
+        ];
+        let changed = equipment_changes(&mut self.location_equipment, &current);
         let moved = cell(from) != cell(at) || (on_ground && !was_on_ground);
         if !moved && !changed.iter().any(|c| *c) {
             return;
         }
         let riding = self.riding.is_some();
-        let slots = ["head", "chest", "legs", "feet"];
-        let mut disks = Vec::new();
-        for i in 0..4 {
-            if moved || changed[i] {
-                disks.extend(location_disks(
-                    &self.stations().enchantments,
-                    std::iter::once((&self.armor[i], slots[i])),
-                    on_ground,
-                    riding,
-                ));
-            }
-        }
+        let worn = current
+            .iter()
+            .zip(horizon_items::equipment::SLOT_NAMES)
+            .enumerate()
+            .filter(|(i, _)| moved || changed[*i])
+            .filter(|(_, (stack, _))| moved || !stack.is_some_and(|stack| self.stack_broken(stack)))
+            .map(|(_, (stack, slot))| (*stack, slot));
+        let disks = location_disks(&self.stations().enchantments, worn, on_ground, riding);
         for (effect, level) in disks {
             self.replace_disk(&effect, level, at, Who::Player);
         }
@@ -1594,7 +1603,7 @@ impl Game<'_> {
             .filter(|(_, (stack, _))| {
                 moved || landed || !stack.as_ref().is_some_and(|stack| self.stack_broken(stack))
             })
-            .map(|(_, item)| item);
+            .map(|(_, (stack, slot))| (stack.as_ref(), slot));
         let disks = location_disks(
             &self.stations().enchantments,
             equipment,
@@ -1607,22 +1616,14 @@ impl Game<'_> {
     }
     /// `ItemStack.isBroken`: damageable and worn to its last point, which
     /// `collectEquipmentChanges` runs no location effects for.
-    pub(super) fn stack_broken(&self, stack: &ItemStack) -> bool {
-        let data = stack.data();
-        let component = |id| data.and_then(|data| data.other(id));
-        let max_damage = match component("minecraft:max_damage") {
-            Some(horizon_core::nbt::Tag::Int(value)) => *value as u32,
-            _ => self
-                .res
+    pub(in crate::game) fn stack_broken(&self, stack: &ItemStack) -> bool {
+        stack_is_broken(
+            stack,
+            self.res
                 .items()
                 .get(&stack.item)
                 .map_or(0, |i| i.max_damage),
-        };
-        max_damage > 0
-            && component("minecraft:unbreakable").is_none()
-            && component("!minecraft:max_damage").is_none()
-            && component("!minecraft:damage").is_none()
-            && stack.damage >= max_damage
+        )
     }
     /// `ReplaceDisk.apply`: the blocks of the disk around `at` that pass the
     /// predicate become the effect's state, and each placement is a game event.
@@ -1760,6 +1761,10 @@ impl Game<'_> {
             ])
         {
             let Some(stack) = stack else { continue };
+            // `collectEquipmentChanges`: a broken stack's modifiers never apply.
+            if self.stack_broken(stack) {
+                continue;
+            }
             for horizon_items::item_data::ModifierRow {
                 attribute: attr,
                 id,
@@ -1787,11 +1792,29 @@ impl Game<'_> {
     }
 }
 
+/// `ItemStack.isBroken` against a caller-supplied item-default max damage (the
+/// `minecraft:max_damage` component, when present, wins over it): damageable
+/// and worn to its last point. The free form lets a LAN tick snapshot a
+/// guest's last-tick stack while the LAN state is borrowed.
+pub(in crate::game) fn stack_is_broken(stack: &ItemStack, item_max_damage: u32) -> bool {
+    let data = stack.data();
+    let component = |id| data.and_then(|data| data.other(id));
+    let max_damage = match component("minecraft:max_damage") {
+        Some(horizon_core::nbt::Tag::Int(value)) => *value as u32,
+        _ => item_max_damage,
+    };
+    max_damage > 0
+        && component("minecraft:unbreakable").is_none()
+        && component("!minecraft:max_damage").is_none()
+        && component("!minecraft:damage").is_none()
+        && stack.damage >= max_damage
+}
+
 /// `EnchantmentHelper.runLocationChangedEffects`: the replace-disk effects of
 /// active equipment slots, with the wearer's ground/passenger requirements.
 pub(super) fn location_disks<'a>(
     enchantments: &Enchantments,
-    equipment: impl IntoIterator<Item = (&'a Option<ItemStack>, &'static str)>,
+    equipment: impl IntoIterator<Item = (Option<&'a ItemStack>, &'static str)>,
     on_ground: bool,
     riding: bool,
 ) -> Vec<(Value, u32)> {
@@ -1883,17 +1906,21 @@ fn location_requirements(req: &Value, on_ground: bool, riding: bool) -> bool {
     }
 }
 
-/// `LivingEntity.collectEquipmentChanges`: which armor slots differ from the
+/// `LivingEntity.collectEquipmentChanges`: which slots differ from the
 /// `snapshot` taken at the last look, which is then brought up to date.
-fn armor_changes(
-    snapshot: &mut [Option<ItemStack>; 4],
-    armor: &[Option<ItemStack>; 4],
-) -> [bool; 4] {
-    let changed: [bool; 4] = std::array::from_fn(|i| armor[i] != snapshot[i]);
+fn equipment_changes(
+    snapshot: &mut [Option<ItemStack>],
+    current: &[Option<&ItemStack>],
+) -> Vec<bool> {
+    let changed: Vec<bool> = current
+        .iter()
+        .zip(snapshot.iter())
+        .map(|(worn, kept)| *worn != kept.as_ref())
+        .collect();
     // Only a changed slot is copied: the check runs every tick for every player.
-    for ((kept, worn), changed) in snapshot.iter_mut().zip(armor).zip(changed) {
-        if changed {
-            kept.clone_from(worn);
+    for ((kept, worn), changed) in snapshot.iter_mut().zip(current).zip(&changed) {
+        if *changed {
+            *kept = worn.cloned();
         }
     }
     changed
@@ -2068,8 +2095,8 @@ mod tests {
     }
 
     use super::{
-        Enchantments, armor_changes, block_break_speed_factor, pick_mending_slot, repair_from_xp,
-        repaired_and_left, soul_speed_tick,
+        Enchantments, block_break_speed_factor, equipment_changes, pick_mending_slot,
+        repair_from_xp, repaired_and_left, soul_speed_tick,
     };
 
     use horizon_client::items::ItemStack;
@@ -2078,19 +2105,45 @@ mod tests {
 
     /// The snapshot reports a newly worn piece once, then settles.
     #[test]
-    fn armor_changes_settle_after_one_look() {
-        let worn = [
-            None,
-            None,
-            None,
-            Some(ItemStack::new("minecraft:iron_boots", 1)),
-        ];
+    fn equipment_changes_settle_after_one_look() {
+        let boots = ItemStack::new("minecraft:iron_boots", 1);
+        let worn: [Option<&ItemStack>; 4] = [None, None, None, Some(&boots)];
         let mut snapshot: [Option<ItemStack>; 4] = Default::default();
         assert_eq!(
-            armor_changes(&mut snapshot, &worn),
+            equipment_changes(&mut snapshot, &worn),
             [false, false, false, true]
         );
-        assert_eq!(armor_changes(&mut snapshot, &worn), [false; 4]);
+        assert_eq!(equipment_changes(&mut snapshot, &worn), [false; 4]);
+    }
+
+    /// `runLocationChangedEffects` runs over every slot: a datapack
+    /// enchantment for the hand slot gives its disk from a held stack.
+    #[test]
+    fn a_hand_slot_location_changed_enchantment_gives_its_disk() {
+        let definition = serde_json::json!({
+            "description": "Hand Frost", "supported_items": "minecraft:iron_boots",
+            "weight": 1, "max_level": 2,
+            "min_cost": {"base": 1, "per_level_above_first": 0},
+            "max_cost": {"base": 1, "per_level_above_first": 0},
+            "slots": ["hand"],
+            "effects": {"minecraft:location_changed": [{
+                "effect": {"type": "minecraft:replace_disk", "radius": 1, "height": 1}
+            }]}
+        });
+        let enchantments = Enchantments::default()
+            .with_entries([("test:hand_frost", &definition)])
+            .unwrap()
+            .unwrap();
+        let mut held = ItemStack::new("minecraft:iron_boots", 1);
+        held.set_crafting_enchantments(vec![("test:hand_frost".into(), 2)]);
+        let disks = super::location_disks(
+            &enchantments,
+            [(Some(&held), "mainhand"), (None, "offhand")],
+            true,
+            false,
+        );
+        assert_eq!(disks.len(), 1, "the held stack's disk");
+        assert_eq!(disks[0].1, 2);
     }
 
     #[test]

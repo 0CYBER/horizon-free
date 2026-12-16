@@ -146,7 +146,7 @@ impl Game<'_> {
             .zip(SLOT_NAMES)
             .enumerate()
             .filter(|(i, _)| run[*i])
-            .map(|(_, piece)| piece);
+            .map(|(_, (stack, slot))| (stack.as_ref(), slot));
         let disks = location_disks(enchantments, worn, on_ground, riding);
         let level = soul_speed_level(enchantments, wearer, run);
         for (effect, level) in disks {

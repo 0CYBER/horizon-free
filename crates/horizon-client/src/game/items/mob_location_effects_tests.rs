@@ -5,6 +5,9 @@
 use crate::game::Game;
 use crate::game::native_machines::tests::server_game;
 use horizon_client::chunk::Chunk;
+use horizon_client::items::ItemStack;
+use horizon_client::motion::PlayerMotion;
+use horizon_core::geometry::Vec3;
 use horizon_core::position::ChunkPos;
 use std::sync::Arc;
 
@@ -83,4 +86,28 @@ fn soul_speed_boots_speed_a_zombie_on_soul_sand_until_they_come_off() {
         walking,
         "the boots took it with them"
     );
+}
+
+/// `collectEquipmentChanges` runs a newly worn stack's location effects only
+/// when it is not broken: broken Frost Walker boots put on standing still
+/// freeze nothing, intact ones freeze the water underfoot at once.
+#[test]
+#[ignore = "daily"]
+fn broken_frost_walker_boots_newly_worn_freeze_nothing() {
+    let mut resources = None;
+    let mut game = game_over("water", "\"minecraft:frost_walker\":2", &mut resources);
+    let mut player = PlayerMotion::new(game.motion, Vec3::new(8.5, 100.0, 8.5)).unwrap();
+    player.ground.on_ground = true;
+    game.player = Some(player);
+    let max_damage = game.items().get("minecraft:iron_boots").unwrap().max_damage;
+    let mut boots = ItemStack::new("minecraft:iron_boots", 1);
+    boots.enchant("minecraft:frost_walker", 2);
+    boots.damage = max_damage;
+    game.armor[3] = Some(boots);
+    // Newly worn (changed) but standing still: only the change run applies.
+    game.location_changed_effects([8.5, 100.0, 8.5], true);
+    assert!(game.run_command("execute if block 8 99 8 minecraft:water"));
+    game.armor[3].as_mut().unwrap().damage = 0;
+    game.location_changed_effects([8.5, 100.0, 8.5], true);
+    assert!(game.run_command("execute if block 8 99 8 minecraft:frosted_ice"));
 }

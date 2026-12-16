@@ -359,4 +359,48 @@ mod tests {
             });
         });
     }
+
+    /// `LivingEntity.die` calls `stopUsingItem` and logs a named entity's
+    /// death: a sheep killed mid-use dies with its synced using flag cleared,
+    /// and its log line names it in `Entity.toString` form.
+    #[test]
+    #[ignore = "daily"]
+    fn a_mob_killed_mid_use_stops_using_and_its_death_line_names_it() {
+        with_game(|game| {
+            game.load_server_loot();
+            let mut mob = sheep(
+                game,
+                Damage {
+                    kind: DamageKind::Generic,
+                    attacker: None,
+                    from: None,
+                    attacker_species: None,
+                    direct: false,
+                    direct_on_fire: false,
+                },
+            );
+            mob.custom_name = Some("Bessie".into());
+            game.mobs.last_mut().unwrap().custom_name = Some("Bessie".into());
+            game.mobs.last_mut().unwrap().extra.using_item = 3;
+            game.mob_died(&mob);
+            assert_eq!(
+                game.mobs.last().unwrap().extra.using_item,
+                0,
+                "stopUsingItem ends the use"
+            );
+            // Java's `%.2f` rounds half-up on the shortest decimal (1.005 ->
+            // 1.01, 0.125 -> 0.13) and spells infinity `Infinity`; Rust's
+            // `{:.2}` gives 1.00 / 0.12 / inf.
+            mob.position.x = 1.005;
+            mob.position.y = f64::INFINITY;
+            mob.position.z = 0.125;
+            assert_eq!(
+                crate::game::combat::named_death_line(&mob, "world", "Bessie was slain"),
+                format!(
+                    "Named entity Sheep['Bessie'/{}, l='ServerLevel[world]', x=1.01, y=Infinity, z=0.13] died: Bessie was slain",
+                    mob.id
+                )
+            );
+        });
+    }
 }

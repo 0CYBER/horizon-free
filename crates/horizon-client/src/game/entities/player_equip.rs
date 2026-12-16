@@ -116,18 +116,6 @@ impl Game<'_> {
 
     /// Equipment attribute modifiers (LivingEntity.collectEquipmentChanges).
     pub(super) fn apply_equipment(&mut self) {
-        let Some(player) = self.player.as_mut() else {
-            return;
-        };
-        for (attribute, id) in std::mem::take(&mut self.applied_modifiers) {
-            let _ = player.set_modifier_unclamped(&attribute, &id, 0.0, "add_value", false);
-        }
-        if self.remote.is_some() {
-            for (attr, id, _, op) in std::mem::take(&mut self.potions.enchant_modifiers) {
-                let _ = player.set_modifier_unclamped(&attr, &id, 0.0, &op, false);
-            }
-            return;
-        }
         let slots = ["head", "chest", "legs", "feet"];
         let mut equipped: Vec<(Option<&ItemStack>, &str)> = self
             .armor
@@ -137,10 +125,31 @@ impl Game<'_> {
             .collect();
         equipped.push((self.inventory[self.selected].as_ref(), "mainhand"));
         equipped.push((self.offhand.as_ref(), "offhand"));
-        for (stack, slot) in equipped {
+        // `collectEquipmentChanges`: a broken stack's modifiers never apply.
+        let broken: Vec<bool> = equipped
+            .iter()
+            .map(|(stack, _)| stack.is_some_and(|stack| self.stack_broken(stack)))
+            .collect();
+        let Some(player) = self.player.as_mut() else {
+            return;
+        };
+        self.equipment_modifiers_applied = true;
+        for (attribute, id) in std::mem::take(&mut self.applied_modifiers) {
+            let _ = player.set_modifier_unclamped(&attribute, &id, 0.0, "add_value", false);
+        }
+        if self.remote.is_some() {
+            for (attr, id, _, op) in std::mem::take(&mut self.potions.enchant_modifiers) {
+                let _ = player.set_modifier_unclamped(&attr, &id, 0.0, &op, false);
+            }
+            return;
+        }
+        for ((stack, slot), broken) in equipped.into_iter().zip(broken) {
             let Some(stack) = stack else {
                 continue;
             };
+            if broken {
+                continue;
+            }
             for horizon_items::item_data::ModifierRow {
                 attribute,
                 id,
@@ -204,6 +213,131 @@ mod tests {
         game.tick_guests();
         let (speed, _) = charge(&mut game);
         assert!(speed < 4.0, "the spear's attack speed: {speed}");
+    }
+
+    /// `collectEquipmentChanges` applies a stack's modifiers only when it is
+    /// not broken: directly-set broken boots give no armour, intact ones do.
+    #[test]
+    #[ignore = "daily"]
+    fn broken_boots_give_no_armour_modifiers() {
+        let mut resources = None;
+        let (mut game, _rx) = game(&mut resources);
+        let max_damage = game.items().get("minecraft:iron_boots").unwrap().max_damage;
+        let boots = |damage: u32| {
+            let mut stack = ItemStack::new("minecraft:iron_boots", 1);
+            stack.damage = damage;
+            Some(stack)
+        };
+        game.armor[3] = boots(0);
+        game.apply_equipment();
+        assert_eq!(
+            game.player
+                .as_ref()
+                .unwrap()
+                .attribute_value("minecraft:armor"),
+            Some(2.0),
+            "intact iron boots: their vanilla armour"
+        );
+        game.armor[3] = boots(max_damage);
+        game.apply_equipment();
+        assert_eq!(
+            game.player
+                .as_ref()
+                .unwrap()
+                .attribute_value("minecraft:armor"),
+            Some(0.0),
+            "broken iron boots: no modifiers"
+        );
+    }
+    /// A broken axe's attack-speed modifier never applies, on its own or
+    /// beside armour: once equipment has been processed the computed value
+    /// stands, even when no modifier was applied for it.
+    #[test]
+    #[ignore = "daily"]
+    fn a_broken_axe_gives_no_attack_speed_modifier() {
+        let mut resources = None;
+        let (mut game, _rx) = game(&mut resources);
+        let max_damage = game.items().get("minecraft:iron_axe").unwrap().max_damage;
+        let axe = |damage: u32| {
+            let mut stack = ItemStack::new("minecraft:iron_axe", 1);
+            stack.damage = damage;
+            Some(stack)
+        };
+        game.selected = 0;
+        game.attack_item = Some("minecraft:iron_axe".into());
+        game.inventory[0] = axe(max_damage);
+        game.apply_equipment();
+        assert!(
+            (game.main_hand_attack_speed() - 4.0).abs() < 1e-9,
+            "broken axe alone: the base speed, {}",
+            game.main_hand_attack_speed()
+        );
+        game.inventory[0] = axe(0);
+        game.apply_equipment();
+        let intact = 4.0 + f64::from(-3.1f32);
+        assert!(
+            (game.main_hand_attack_speed() - intact).abs() < 1e-9,
+            "intact axe: its speed modifier, {}",
+            game.main_hand_attack_speed()
+        );
+        game.inventory[0] = axe(max_damage);
+        game.armor[1] = Some(ItemStack::new("minecraft:diamond_chestplate", 1));
+        game.apply_equipment();
+        assert!(
+            (game.main_hand_attack_speed() - 4.0).abs() < 1e-9,
+            "broken axe beside armour: still the base speed, {}",
+            game.main_hand_attack_speed()
+        );
+    }
+
+    /// The guest-turn equipment cache compares stacks ignoring wear, apart
+    /// from the broken boundary: boots mended below broken (only their
+    /// damage changed) apply their modifiers on the guest's next turn, and
+    /// worn back to broken lose them.
+    #[test]
+    #[ignore = "daily"]
+    fn a_guests_mended_boots_apply_their_modifiers_on_its_next_turn() {
+        let mut resources = None;
+        let (mut game, _rx) = game(&mut resources);
+        let max_damage = game.items().get("minecraft:iron_boots").unwrap().max_damage;
+        let boots = |damage: u32| {
+            let mut stack = ItemStack::new("minecraft:iron_boots", 1);
+            stack.damage = damage;
+            Some(stack)
+        };
+        let armor = |game: &mut Game<'_>| {
+            game.as_guest(2, |g| {
+                g.player
+                    .as_ref()
+                    .unwrap()
+                    .attribute_value("minecraft:armor")
+            })
+            .unwrap()
+        };
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |guest| guest.armor[3] = boots(max_damage));
+        game.tick_guests();
+        assert_eq!(armor(&mut game), Some(0.0), "broken boots: no armour");
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |guest| guest.armor[3] = boots(max_damage - 1));
+        game.tick_guests();
+        assert_eq!(armor(&mut game), Some(2.0), "mended boots: their armour");
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .update(0, |guest| guest.armor[3] = boots(max_damage));
+        game.tick_guests();
+        assert_eq!(armor(&mut game), Some(0.0), "broken again: no armour");
     }
     /// The other side of #15524: what a guest switches to or puts on applies by its next tick, as
     /// vanilla's `detectEquipmentUpdates` does: a mace's and an iron axe's attack speed (4 plus the

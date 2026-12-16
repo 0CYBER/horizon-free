@@ -40,6 +40,10 @@ pub(in crate::game) struct GuestPlay {
     attack_ticks: i32,
     /// The main hand's item at the guest's last tick (`Game::attack_item`).
     attack_item: Option<std::sync::Arc<str>>,
+    /// Whether that last-tick stack was broken at the tick: between turns the
+    /// selected stack can already be a swapped-in broken one, whose brokenness
+    /// must not gate the last-tick item's attack speed until the next tick.
+    attack_item_broken: bool,
     swing: horizon_client::first_person::SwingState,
     /// The block being dug and the face the client aimed at.
     digging: Option<([i32; 3], [i32; 3])>,
@@ -109,6 +113,9 @@ pub(in crate::game) struct GuestPlay {
     /// is a `ServerPlayer` too, whose worn armour counts
     /// (`LivingEntity.collectEquipmentChanges`).
     modifiers: Vec<(String, String)>,
+    /// Whether `apply_equipment` has run for this guest (see
+    /// `Game::equipment_modifiers_applied`).
+    equipment_applied: bool,
     equipped: Option<Vec<Option<ItemStack>>>,
     craft_grid: Vec<Option<ItemStack>>,
     /// The guest's cast fishing hook (`Player.fishing`).
@@ -197,6 +204,7 @@ pub(super) struct GuestSwap {
     xp_delay: u32,
     attack_ticks: i32,
     attack_item: Option<std::sync::Arc<str>>,
+    attack_item_broken: bool,
     swing: horizon_client::first_person::SwingState,
     left: bool,
     right: bool,
@@ -251,6 +259,8 @@ pub(super) struct GuestSwap {
     projectiles: usize,
     /// The host's equipment modifiers.
     modifiers: Vec<(String, String)>,
+    /// The host's `equipment_modifiers_applied`.
+    equipment_applied: bool,
 }
 
 impl GuestPlay {
@@ -280,6 +290,10 @@ impl GuestPlay {
     /// The main-hand item of the guest's last tick (`Game.attack_item`).
     pub(in crate::game) fn attack_item(&self) -> Option<&str> {
         self.attack_item.as_deref()
+    }
+    /// Whether the last-tick stack named by `attack_item` was broken then.
+    pub(in crate::game) fn attack_item_broken(&self) -> bool {
+        self.attack_item_broken
     }
     /// The item in use: its slot and for how many ticks.
     pub(super) fn using(&self) -> Option<(usize, u32)> {

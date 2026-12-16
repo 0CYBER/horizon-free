@@ -610,7 +610,8 @@ impl LivingAttributes {
     /// holds loses the old item's modifiers; then the changed slots, in the
     /// same order, take the new item's (`ItemStack.forEachModifier`: its
     /// `attribute_modifiers`, then its enchantments' `minecraft:attributes`
-    /// effects from `enchantments`). Nothing is allocated when no slot changed.
+    /// effects from `enchantments`), unless the new stack is broken. Nothing
+    /// is allocated when no slot changed.
     pub fn collect_equipment_changes(
         &mut self,
         catalog: &Arc<Catalog>,
@@ -657,6 +658,12 @@ impl LivingAttributes {
             let Some(new) = &worn[slot] else {
                 continue;
             };
+            // `collectEquipmentChanges` applies a stack's modifiers only
+            // while it is not broken (`ItemStack.isBroken`).
+            let max_damage = items.stack_max_damage(new);
+            if max_damage > 0 && new.damage >= max_damage {
+                continue;
+            }
             if crate::item_attributes::attribute_modifiers(new, items).is_empty()
                 && enchantments.modifier_rows(new).is_empty()
             {

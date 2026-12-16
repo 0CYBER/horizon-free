@@ -58,6 +58,11 @@ CASES = [
         'offhand': 'minecraft:diamond_sword',
     }, read=['minecraft:armor', 'minecraft:armor_toughness', 'minecraft:knockback_resistance', 'minecraft:attack_damage']),
     case('zombie_sword_on_head', ZOMBIE, [], equip={'head': 'minecraft:diamond_sword'}, read=['minecraft:attack_damage']),
+    # Broken stacks (`damage` at the item's max) give no modifiers, and a stack mended
+    # unbroken between passes gives them on the next pass.
+    case('zombie_broken_sword', ZOMBIE, [], equip={'mainhand': {'item': 'minecraft:diamond_sword', 'damage': 'max'}}, read=['minecraft:attack_damage']),
+    case('zombie_broken_chestplate', ZOMBIE, [], equip={'chest': {'item': 'minecraft:diamond_chestplate', 'damage': 'max'}, 'feet': 'minecraft:iron_boots'}, read=['minecraft:armor', 'minecraft:armor_toughness']),
+    case('zombie_broken_boots_then_mended', ZOMBIE, [], equip={'feet': {'item': 'minecraft:iron_boots', 'damage': 'max'}}, then={'feet': 'minecraft:iron_boots'}, read=['minecraft:armor']),
     # A ticked stand has the movement_speed instance LivingEntity.removeFrost makes on its first tick.
     case('stand_ticked', STAND, ['{id:"minecraft:movement_speed",base:0.7d}'], read=['minecraft:max_health', 'minecraft:armor', 'minecraft:attack_damage']),
     case('stand_saved', STAND, [

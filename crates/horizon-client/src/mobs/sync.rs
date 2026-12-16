@@ -24,6 +24,8 @@ use super::{
 // `Pose.id` of the poses mobs take.
 pub const STANDING: u8 = 0;
 pub const SLEEPING: u8 = 2;
+/// `Pose.DYING`: what `LivingEntity.die` ends in.
+pub const DYING: u8 = 7;
 pub const CROUCHING: u8 = 5;
 pub const LONG_JUMPING: u8 = 6;
 pub const CROAKING: u8 = 8;
@@ -40,6 +42,10 @@ pub const INHALING: u8 = 17;
 /// `Entity.DATA_POSE` (index 6) of a mob of a server: the pose its species
 /// keeps in its own fields.
 pub fn pose_id(m: &Mob) -> u8 {
+    // `LivingEntity.die` ends in `setPose(DYING)`, whatever the species keeps.
+    if !m.alive() {
+        return DYING;
+    }
     match m.species() {
         Species::Warden => warden::pose_id(m),
         Species::Breeze => breeze::pose_id(m),

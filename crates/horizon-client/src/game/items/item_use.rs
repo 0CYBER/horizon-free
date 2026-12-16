@@ -380,14 +380,19 @@ impl Game<'_> {
         })
     }
     /// The stack in the hand of mob `id`.
-    fn mob_hand_stack(&self, id: u32, off_hand: bool) -> Option<ItemStack> {
+    pub(in crate::game) fn mob_hand_stack(&self, id: u32, off_hand: bool) -> Option<ItemStack> {
         use horizon_items::equipment::{MAINHAND, OFFHAND};
         let slot = if off_hand { OFFHAND } else { MAINHAND };
         let mob = self.mobs.iter().find(|m| m.id == id)?;
         mob.extra.slot_stack(slot).cloned()
     }
     /// `ItemStack.causeUseVibration` for `stack` used by mob `id`.
-    fn mob_use_vibration(&mut self, id: u32, stack: &ItemStack, event: &'static str) {
+    pub(in crate::game) fn mob_use_vibration(
+        &mut self,
+        id: u32,
+        stack: &ItemStack,
+        event: &'static str,
+    ) {
         if !self.use_vibrates(stack) {
             return;
         }

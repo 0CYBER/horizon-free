@@ -670,6 +670,16 @@ mod tests {
         Mob::new(1, kind, horizon_core::geometry::Vec3::ZERO, 0.0)
     }
 
+    /// `LivingEntity.die` ends in `setPose(DYING)`: a mob at no health syncs
+    /// pose 7, not its species' standing pose.
+    #[test]
+    fn a_dead_mob_syncs_the_dying_pose() {
+        let mut mob = fixture_mob("minecraft:cow");
+        assert_eq!(horizon_client::mobs::sync::pose_id(&mob), 0);
+        mob.health = 0.0;
+        assert_eq!(horizon_client::mobs::sync::pose_id(&mob), 7);
+    }
+
     #[test]
     fn named_villager_outfits_are_tracked_only_for_horizon_clients() {
         use crate::game::villager_client::{receive, server_meta_sync};

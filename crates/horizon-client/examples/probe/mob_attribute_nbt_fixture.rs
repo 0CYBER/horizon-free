@@ -64,10 +64,24 @@ fn saved(tag: &Tag) -> String {
     })
 }
 
-fn stack(item: &Value) -> Option<ItemStack> {
-    item.as_str()
-        .filter(|s| !s.is_empty())
-        .map(|s| ItemStack::new(s, 1))
+fn stack(item: &Value, items: &Items) -> Option<ItemStack> {
+    match item {
+        Value::String(s) if !s.is_empty() => Some(ItemStack::new(s, 1)),
+        Value::Object(o) => {
+            let id = o.get("item")?.as_str()?;
+            let mut stack = ItemStack::new(id, 1);
+            match o.get("damage") {
+                Some(Value::String(s)) if s == "max" => {
+                    stack.damage = items.get(id).map_or(0, |i| i.max_damage);
+                }
+                Some(Value::Number(n)) => stack.damage = u32::try_from(n.as_u64()?).ok()?,
+                Some(_) => return None,
+                None => {}
+            }
+            Some(stack)
+        }
+        _ => None,
+    }
 }
 
 pub fn main() -> horizon_client::Result<()> {
@@ -100,7 +114,7 @@ pub fn main() -> horizon_client::Result<()> {
                    seed: &dyn Fn() -> Vec<Tag>| {
             for pass in passes {
                 for (slot_name, item) in pass.as_object().into_iter().flatten() {
-                    equipment.set(slot(slot_name), stack(item));
+                    equipment.set(slot(slot_name), stack(item, &items));
                 }
                 // The cases' stacks carry no enchantments.
                 live.collect_equipment_changes(
