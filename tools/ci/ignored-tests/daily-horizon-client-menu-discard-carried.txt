@@ -1,0 +1,2 @@
+# The menu_discard_carried host method test hosts a LAN guest on a client Game with prepared resources.
+horizon-client game::native_menu_refs::tests::a_server_discards_a_guests_carried_stack lib daily resources

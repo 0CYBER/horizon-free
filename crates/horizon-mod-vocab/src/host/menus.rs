@@ -284,4 +284,16 @@ pub trait MenusBackendMut {
     /// inventory menu, which is never closed. A client closes its own screen with `close`.
     #[access(WorldOnly)]
     fn menu_close_container(&mut self, menu: MenuRef) -> bool;
+    /// Side: server.
+    /// Destroy the carried (cursor) stack of a player's open menu, as clicking a trash slot
+    /// does: the stack is deleted, not dropped or returned to the inventory, and the
+    /// client is sent the menu and the empty cursor again. Unlike the creative-only
+    /// `destroy_carried` (a client write to the creative screen's own cursor), this is the
+    /// server's authoritative write and works in survival: the player's own inventory menu and
+    /// the container menus the game can address (those `menu_carried` reads). Returns
+    /// `Some(true)` when a non-empty stack was destroyed, `Some(false)` when the cursor was
+    /// already empty, and `None` for a client, a stale menu, or a player whose menu the game
+    /// cannot address. A client mod asks its server half (a payload it sends) to call it.
+    #[access(WorldOnly)]
+    fn menu_discard_carried(&mut self, menu: MenuRef) -> Option<bool>;
 }

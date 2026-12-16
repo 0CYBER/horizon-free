@@ -1,0 +1,3 @@
+ids = ["handle:MenuRef::discard_carried"]
+why = "A server mod can destroy the carried (cursor) stack of a player's open menu in survival as well as creative (a trash slot): the server deletes it and sends the client the menu and the empty cursor again. MenuRef::destroy_carried stays the client's creative-screen write."
+migrate = "Additive. Call MenuRef::discard_carried(host) on the server for a menu reached through the player's container menu; a client mod asks its server half with a payload."

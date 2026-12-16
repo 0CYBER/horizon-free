@@ -734,9 +734,10 @@ impl Hub {
 
     /// `AbstractContainerMenu.sendAllDataToRemote` for the guest's open
     /// block container `window`: every slot and the carried stack again.
-    pub fn resend_menu(&mut self, conn: u32, window: i32, world: &World) {
+    /// True when the menu was read and sent.
+    pub fn resend_menu(&mut self, conn: u32, window: i32, world: &World) -> bool {
         let Some(i) = self.guests.iter().position(|g| g.conn == conn) else {
-            return;
+            return false;
         };
         let g = &self.guests[i];
         let Some(items) = g
@@ -745,9 +746,10 @@ impl Hub {
             .filter(|m| window != 0 && m.window == window)
             .and_then(|m| m.slots.read(world, g))
         else {
-            return;
+            return false;
         };
         self.send_menu_content(i, items);
+        true
     }
 
     fn close_container_at(&mut self, i: usize) {
