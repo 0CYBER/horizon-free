@@ -1,0 +1,2 @@
+# LevelHost::face_sturdy of the level a block part reads.
+horizon-client game::with_level_alone_tests::a_part_s_level_answers_the_face_support_of_its_blocks lib daily resources

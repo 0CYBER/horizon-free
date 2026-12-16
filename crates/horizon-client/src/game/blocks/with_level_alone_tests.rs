@@ -78,3 +78,50 @@ fn the_rain_at_a_block_is_the_same_with_the_level_alone_or_with_its_guests() {
         }
     }
 }
+
+/// `LevelHost::face_sturdy` of the level a block part reads: a full block, a bottom slab, a top
+/// slab, a fence post (centre support only) and air, as `BlockState.isFaceSturdy` answers them.
+#[test]
+#[ignore = "daily"]
+fn a_part_s_level_answers_the_face_support_of_its_blocks() {
+    use mod_api::{BlockFace, LevelHost, SupportType};
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    for command in [
+        "setblock 2 64 2 minecraft:stone_slab[type=bottom]",
+        "setblock 4 64 4 minecraft:stone_slab[type=top]",
+        "setblock 6 64 6 minecraft:oak_fence",
+    ] {
+        assert!(game.run_command(command), "{command}");
+    }
+    game.with_level_alone(|_, level, _| {
+        let sturdy = |pos, support| level.face_sturdy(pos, BlockFace::Up, support);
+        assert_eq!(sturdy([0, 63, 0], SupportType::Full), Some(true), "stone");
+        assert_eq!(
+            sturdy([2, 64, 2], SupportType::Full),
+            Some(false),
+            "bottom slab"
+        );
+        assert_eq!(
+            sturdy([2, 64, 2], SupportType::Center),
+            Some(false),
+            "bottom slab"
+        );
+        assert_eq!(
+            sturdy([4, 64, 4], SupportType::Full),
+            Some(true),
+            "top slab"
+        );
+        assert_eq!(
+            sturdy([6, 64, 6], SupportType::Center),
+            Some(true),
+            "fence post"
+        );
+        assert_eq!(
+            sturdy([6, 64, 6], SupportType::Full),
+            Some(false),
+            "fence post"
+        );
+        assert_eq!(sturdy([0, 70, 0], SupportType::Center), Some(false), "air");
+    });
+}

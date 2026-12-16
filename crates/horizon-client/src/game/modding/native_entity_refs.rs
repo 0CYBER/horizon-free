@@ -1232,35 +1232,16 @@ impl Game<'_> {
         support: mod_api::SupportType,
     ) -> Option<bool> {
         let state = self.level_block_state(level, pos)?;
-        let direction = block_face_direction(face);
-        let b = self.res.behaviours();
-        if !b.has_cached_support(state) {
-            use horizon_client::collisions::SceneCollisions;
-            use horizon_world::{block_support::SupportType, dynamic_support::DynamicSupport};
-            let binding = self.res.collision();
-            let dynamic = DynamicSupport::from_state(binding.registry().state(state)?).ok()??;
-            let world = self.native_level_world(level)?;
-            let mut scene = SceneCollisions {
-                world,
-                binding,
-                subject: None,
-            };
-            let support = match support {
-                mod_api::SupportType::Full => SupportType::Full,
-                mod_api::SupportType::Center => SupportType::Center,
-                mod_api::SupportType::Rigid => SupportType::Rigid,
-                _ => unreachable!("mod_api::SupportType: unhandled variant"),
-            };
-            return dynamic
-                .is_face_sturdy(&mut scene, pos, direction, support)
-                .ok();
-        }
-        Some(match support {
-            mod_api::SupportType::Full => b.is_face_sturdy(state, direction),
-            mod_api::SupportType::Center => b.is_face_sturdy_center(state, direction),
-            mod_api::SupportType::Rigid => b.is_face_sturdy_rigid(state, direction),
-            _ => unreachable!("mod_api::SupportType: unhandled variant"),
-        })
+        let world = self.native_level_world(level)?;
+        face_sturdy_in(
+            world,
+            self.res.behaviours(),
+            self.res.collision(),
+            state,
+            pos,
+            face,
+            support,
+        )
     }
 
     /// The entity's position (`Entity.position`): its feet, the middle of
@@ -6361,3 +6342,45 @@ mod restitution_replay_tests;
 #[cfg(test)]
 #[path = "native_entity_refs/sculk_teleport_tests.rs"]
 mod sculk_teleport_tests;
+
+/// `BlockState.isFaceSturdy(level, pos, face, support)` of `state` at `pos` in `world`: the
+/// exported support cache, or the dynamic shape (with the block entity) where the cache cannot
+/// answer. None for an unsupported state or a shape query error.
+pub(in crate::game) fn face_sturdy_in(
+    world: &horizon_client::world::World,
+    behaviours: &horizon_world::level::Behaviours,
+    collision: &horizon_world::block_collision::BlockCollisionRegistry<'_>,
+    state: BlockStateId,
+    pos: [i32; 3],
+    face: BlockFace,
+    support: mod_api::SupportType,
+) -> Option<bool> {
+    let direction = block_face_direction(face);
+    let b = behaviours;
+    if !b.has_cached_support(state) {
+        use horizon_client::collisions::SceneCollisions;
+        use horizon_world::{block_support::SupportType, dynamic_support::DynamicSupport};
+        let binding = collision;
+        let dynamic = DynamicSupport::from_state(binding.registry().state(state)?).ok()??;
+        let mut scene = SceneCollisions {
+            world,
+            binding,
+            subject: None,
+        };
+        let support = match support {
+            mod_api::SupportType::Full => SupportType::Full,
+            mod_api::SupportType::Center => SupportType::Center,
+            mod_api::SupportType::Rigid => SupportType::Rigid,
+            _ => unreachable!("mod_api::SupportType: unhandled variant"),
+        };
+        return dynamic
+            .is_face_sturdy(&mut scene, pos, direction, support)
+            .ok();
+    }
+    Some(match support {
+        mod_api::SupportType::Full => b.is_face_sturdy(state, direction),
+        mod_api::SupportType::Center => b.is_face_sturdy_center(state, direction),
+        mod_api::SupportType::Rigid => b.is_face_sturdy_rigid(state, direction),
+        _ => unreachable!("mod_api::SupportType: unhandled variant"),
+    })
+}

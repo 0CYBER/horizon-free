@@ -1576,6 +1576,19 @@ impl TriState {
 /// }
 /// ```
 pub trait LevelHost {
+    /// `BlockState.isFaceSturdy(level, pos, face, support)` of the block at `pos`: whether its
+    /// `face` gives `support` (a full face, a centre post as a lantern or torch needs, a rigid
+    /// rim), from its shape in this level (slabs and stairs by state, dynamic shapes with their
+    /// block entity). None when the level cannot answer (unloaded, or a level view without
+    /// shapes): decide as if unsupported, or from the state.
+    fn face_sturdy(
+        &self,
+        _pos: [i32; 3],
+        _face: crate::BlockFace,
+        _support: crate::SupportType,
+    ) -> Option<bool> {
+        None
+    }
     /// Read a block entity's saved data without identity metadata from this level.
     /// Stale generations and handles from another level or world return None.
     fn block_entity_data(&self, _entity: crate::BlockEntityRef) -> Option<crate::Compound> {
