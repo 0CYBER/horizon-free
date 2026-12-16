@@ -1,0 +1,3 @@
+ids = ["hook:explosion_positions", "type:ExplosionPositionsEvent"]
+why = "Adds a server hook at the explosion's block ray walk, receiving the ExplosionStart context (dimension, center, radius, fire, interaction, damage type, source, owner) and an empty blocks list so a listener may supply the positions instead of vanilla calculating them, for Carpet-style optimized explosions."
+migrate = "Additive. Implement explosion_positions, inspect event.explosion, fill event.blocks and return Flow::Cancel to replace the walk; Flow::Continue keeps vanilla's positions."

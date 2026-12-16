@@ -961,6 +961,23 @@ impl Game<'_> {
             use horizon_world::level::LevelAccess;
             (level.min_y(), level.max_y())
         });
+        // A listener may supply the positions instead of the rays below
+        // (Carpet-style optimized explosions). It starts empty and, when the
+        // listener takes over, keeps only positions a ray could have found, once.
+        let mut given = Vec::new();
+        let mut handled = false;
+        self.native_explosion_positions(explosion, &mut given, &mut handled);
+        if handled {
+            let mut seen = HashSet::new();
+            given.retain(|pos| {
+                pos[1] >= min_y
+                    && pos[1] < max_y
+                    && (-30_000_000..30_000_000).contains(&pos[0])
+                    && (-30_000_000..30_000_000).contains(&pos[2])
+                    && seen.insert(*pos)
+            });
+            return given;
+        }
         let rules = self.blast_rules(resists, portal_proof);
         let mut set: JavaHashMap<Key, ()> = JavaHashMap::default();
         for xx in 0..16 {
@@ -3513,6 +3530,77 @@ mod tests {
                 f64::from(m.height())
             );
         }
+    }
+
+    /// A listener supplies the blast's block positions: the ray walk is skipped
+    /// and only the given positions are hit.
+    #[test]
+    #[ignore = "daily"]
+    fn a_listener_supplies_the_explosion_positions() {
+        use crate::game::native_entity_refs::tests::with_game;
+        struct Positions {
+            seen: std::sync::Arc<std::sync::Mutex<Option<(String, [f64; 3], f32)>>>,
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Positions {
+            fn explosion_positions(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::ExplosionPositionsEvent<'_>,
+            ) -> mod_api::Flow {
+                *self.seen.lock().unwrap() = Some((
+                    event.explosion.dimension.to_string(),
+                    event.explosion.center,
+                    event.explosion.radius,
+                ));
+                event.blocks.clear();
+                // [2, 64, 1] is out of reach of the rays: only the listener can hit it.
+                event.blocks.push([2, 64, 1]);
+                mod_api::Flow::Cancel
+            }
+        }
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "positions",
+            Box::new(Positions {
+                seen: std::sync::Arc::clone(&seen),
+            }),
+        )]
+        .into();
+        mod_platform::testing::with_mods(mods, || {
+            with_game(|game| {
+                game.world.chunks.insert(
+                    (0, 0),
+                    std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+                );
+                let stone = game
+                    .pack
+                    .assets
+                    .registry
+                    .default_state("minecraft:stone")
+                    .unwrap();
+                for pos in [[1, 64, 1], [2, 64, 1]] {
+                    game.world.set(pos[0], pos[1], pos[2], stone).unwrap();
+                }
+                game.explode(None, [1.5, 64.5, 1.5], 3.0, ExplosionSource::default())
+                    .unwrap();
+                assert_eq!(
+                    *seen.lock().unwrap(),
+                    Some(("minecraft:overworld".to_string(), [1.5, 64.5, 1.5], 3.0)),
+                    "the listener receives the ExplosionStart context"
+                );
+                assert_eq!(
+                    game.world.block(2, 64, 1),
+                    game.world.air,
+                    "the listener's position is hit"
+                );
+                assert_eq!(
+                    game.world.block(1, 64, 1),
+                    stone,
+                    "only the given position is hit"
+                );
+            });
+        });
     }
 }
 

@@ -105,7 +105,8 @@ TNT block the blast reaches primes, owned by the causing entity.
 
 `fire` lights about a third of the air above solid blocks in reach, whatever the
 interaction, `None` included. The steps run in vanilla's order:
-`explosion_start` (which may cancel it), the blocks the rays reach,
+`explosion_start` (which may cancel it), `explosion_positions` (which may
+supply the block positions instead of the ray walk), the blocks the rays reach,
 `explosion_detonate`, entity damage and knockback, the blocks, the fire, then
 what players hear and see. A blast set off inside another blast's hook keeps
 its own source and cause and leaves the other blast's as they were.
@@ -116,6 +117,13 @@ roughly with its cube, so a big blast costs what it finds (a ray of a radius-48
 blast takes up to about 280 steps). A radius of 0 or below finds no blocks and
 hurts no one, but `explosion_start` still hears it and players still see it;
 `explosion_detonate` only runs from a radius of 0.00001.
+
+A listener at `explosion_positions` receives the same `ExplosionStart` as
+`explosion_start` and may take over the walk: fill the event's
+`blocks` and return `Flow::Cancel`, and the blast uses exactly those positions
+(each once, inside the build height and coordinate range), skipping the rays,
+their resistance reads and their random draws. `Flow::Continue` keeps vanilla's
+positions. This is how a Carpet-style optimized explosion supplies its own.
 
 ### Damage type, calculator and effects
 
