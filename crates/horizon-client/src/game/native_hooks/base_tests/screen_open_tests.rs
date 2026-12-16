@@ -259,6 +259,85 @@ fn with_game_of(mods: Arc<[ModEntry]>, test: impl FnOnce(&mut Game<'_>)) {
     });
 }
 
+/// Opening mod settings requires the calling mod, a non-empty settings table,
+/// the world or Options, and leaves only the mod's page; closing returns to
+/// the world.
+#[test]
+#[ignore = "daily"]
+fn open_mod_settings_opens_only_the_calling_mods_page_and_returns_to_the_world() {
+    use horizon_client::mod_list::{Installed, NativePage, NativeSetting, NativeSettingValue};
+    use horizon_client::options_ui::{Event, Page};
+    use mod_api::content::crash::{ModCall, enter_native_mod};
+
+    with_game_of(Vec::new().into(), |game| {
+        let row = |id: &str, settings: bool| Installed {
+            id: id.into(),
+            title: id.into(),
+            description: String::new(),
+            problem: None,
+            dev: false,
+            native: Some(NativePage {
+                settings: settings
+                    .then(|| NativeSetting {
+                        key: "enabled".into(),
+                        label: "Enabled".into(),
+                        tooltip: None,
+                        value: NativeSettingValue::Toggle(true),
+                        category: None,
+                        show_when: None,
+                    })
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            }),
+        };
+        game.settings.mods.installed.push(row("demo", true));
+        game.settings.mods.installed.push(row("empty", false));
+
+        let other = enter_native_mod(ModCall {
+            id: "other",
+            hook: "client_tick_post",
+            part: None,
+        });
+        assert!(!game.open_mod_settings("demo"));
+        assert_eq!(game.screen, Screen::Playing);
+        drop(other);
+        assert!(!game.open_mod_settings("empty"));
+        assert_eq!(game.screen, Screen::Playing);
+
+        game.set_screen(Screen::Paused);
+        assert!(!game.open_mod_settings("demo"));
+        assert_eq!(game.screen, Screen::Paused);
+        game.set_screen(Screen::Playing);
+
+        let demo = enter_native_mod(ModCall {
+            id: "demo",
+            hook: "client_tick_post",
+            part: None,
+        });
+        assert!(game.open_mod_settings("demo"));
+        assert_eq!(game.screen, Screen::Options);
+        assert_eq!(game.ui.options.page(), Page::NativeMod(0));
+        let events = game.ui.options.back(&mut game.settings);
+        assert!(events.contains(&Event::Close));
+        game.handle_option_events(events).unwrap();
+        assert_eq!(game.screen, Screen::Playing);
+        drop(demo);
+
+        game.set_screen(Screen::Options);
+        game.ui.options.show(Page::Main);
+        game.panel.recipes_settings_return = Some(Screen::Mod);
+        assert!(game.open_mod_settings("demo"));
+        assert_eq!(game.screen, Screen::Options);
+        assert_eq!(game.ui.options.page(), Page::NativeMod(0));
+        assert_eq!(game.panel.recipes_settings_return, Some(Screen::Playing));
+        let events = game.ui.options.back(&mut game.settings);
+        assert!(events.contains(&Event::Close));
+        game.handle_option_events(events).unwrap();
+        assert_eq!(game.screen, Screen::Playing);
+    });
+}
+
 /// Only a mod that listens to `screen_opening` or `screen_closing` makes a screen
 /// change a hook call; a mod with neither leaves it a plain assignment, and a mod
 /// screen's entry still releases the keys.

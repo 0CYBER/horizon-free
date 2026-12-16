@@ -1,0 +1,2 @@
+# Opening a mod's settings page from a mod call and returning to the world.
+horizon-client game::native_hooks::base::screen_open_tests::open_mod_settings_opens_only_the_calling_mods_page_and_returns_to_the_world lib daily resources

@@ -216,6 +216,14 @@ pub trait ScreensClientHost {
     #[access(ClientSetup)]
     fn options_page(&self) -> Option<String>;
     /// Side: client.
+    /// Opens mod `mod_id`'s own settings page (`Options > Mods > <mod> > Config`)
+    /// as the only page of Options over the world; Escape or Done closes it and
+    /// returns to the world. A mod may open only its own page. False, opening
+    /// nothing, when the mod has no registered settings or any screen other
+    /// than the world or Options is up.
+    #[access(WorldOnly)]
+    fn open_mod_settings(&mut self, mod_id: &str) -> bool;
+    /// Side: client.
     /// The open menu's title (the block's name, or the one it was given),
     /// as plain text.
     #[access(ClientSetup)]

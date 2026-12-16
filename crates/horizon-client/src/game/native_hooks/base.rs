@@ -4991,6 +4991,39 @@ impl Game<'_> {
     pub(in crate::game) fn options_page(&self) -> Option<String> {
         options_page_name(self.screen, self.ui.options.page())
     }
+    /// Opens mod `mod_id`'s own settings page (`Options > Mods > <mod> > Config`)
+    /// as the only page of Options over the world. Escape or Done returns to
+    /// the world. False, opening nothing, when another mod is calling, the mod
+    /// has no registered settings, or any screen other than the world or
+    /// Options is up.
+    pub(in crate::game) fn open_mod_settings(&mut self, mod_id: &str) -> bool {
+        if Self::another_mods(mod_id)
+            || self.mod_screen_blocked()
+            || !matches!(self.screen, Screen::Playing | Screen::Options)
+        {
+            return false;
+        }
+        self.list_native_mods();
+        let Some(index) = self.settings.mods.installed.iter().position(|row| {
+            row.id == mod_id && row.native.as_ref().is_some_and(|page| !page.settings.is_empty())
+        }) else {
+            return false;
+        };
+        let recipes_return = self.panel.recipes_settings_return;
+        let to_world_options = self.options_to_world_options;
+        let from_title = self.options_from_title;
+        self.panel.recipes_settings_return = Some(Screen::Playing);
+        self.open_options_at(false, horizon_client::options_ui::Page::NativeMod(index));
+        if self.screen != Screen::Options {
+            self.panel.recipes_settings_return = recipes_return;
+            self.options_to_world_options = to_world_options;
+            self.options_from_title = from_title;
+            return false;
+        }
+        self.options_to_world_options = false;
+        self.capture(false);
+        true
+    }
     pub(in crate::game) fn named_options_page(
         name: &str,
     ) -> Option<horizon_client::options_ui::Page> {

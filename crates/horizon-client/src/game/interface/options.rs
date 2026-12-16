@@ -598,7 +598,7 @@ impl Game<'_> {
                         Screen::Paused
                     };
                     self.set_screen(back);
-                    if to_game {
+                    if (to_game || back == Screen::Playing) && self.screen == Screen::Playing {
                         self.capture(true);
                     }
                     self.dragging = false;

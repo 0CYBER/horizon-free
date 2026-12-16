@@ -1,0 +1,2 @@
+ids = ["method:prelude::ScreensClientHost::open_mod_settings"]
+why = "Additive: ScreensClientHost::open_mod_settings(mod_id) opens the mod's own Options > Mods > Config page as the only page of Options over the world, returning to the world on Escape or Done, and only for the calling mod with registered settings."
