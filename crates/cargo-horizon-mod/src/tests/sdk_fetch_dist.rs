@@ -33,6 +33,22 @@ fn listing(base: &Path, tags: &[&str]) -> Releases {
     }
 }
 
+/// CI publishes an SDK before its Nightly exists, so its `sdk.json` names no Nightly: the Nightly's
+/// tag still finds it by the commit it starts with.
+#[test]
+fn a_nightly_finds_its_listed_sdk_when_the_index_names_no_nightly() {
+    let base = tempfile::tempdir().unwrap();
+    release_in(base.path(), BUILD, None);
+    let tags = ["nightly-2026-12-06-0123456", &format!("sdk-{BUILD}")];
+    let trust = Trust {
+        keys: Vec::new(),
+        kept_keys: Vec::new(),
+        list: Some(listing(base.path(), &tags)),
+    };
+    let source = Base::Folder(base.path().to_owned());
+    assert_eq!(resolve(&source, &trust, "nightly").unwrap(), BUILD);
+}
+
 /// A listed SDK is checked against the releases list's pins, with no signature or key: the list
 /// is the trust. A `sdk.json` other than the pinned one is refused.
 #[test]

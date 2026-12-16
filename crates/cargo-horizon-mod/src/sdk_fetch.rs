@@ -468,7 +468,8 @@ pub(crate) fn resolve(base: &Base, trust: &Trust, text: &str) -> Result<String, 
 
 /// The SDK of the newest Nightly `list` offers named `text` (`nightly`, or `nightly-<date>` for
 /// that day's). A Nightly's tag names its commit by 7 digits only, so its SDK is the listed one
-/// whose build starts with them and whose pinned `sdk.json` says it is that day's Nightly.
+/// whose build starts with them and whose pinned `sdk.json` doesn't name another Nightly (CI
+/// publishes an SDK before its Nightly exists, so the index usually names none).
 fn listed_nightly(hosts: &[Host], list: &Releases, text: &str) -> Result<String, String> {
     let nightly = list
         .tags
@@ -491,7 +492,7 @@ fn listed_nightly(hosts: &[Host], list: &Releases, text: &str) -> Result<String,
                     let pin = t.file(sdk::INDEX).ok_or("no sdk.json pin")?;
                     Index::read(&host.read_pinned(&t.tag, pin)?, build).map_err(|e| e.to_string())
                 })
-                .is_ok_and(|index| index.build.nightly.as_deref() == Some(name))
+                .is_ok_and(|index| index.build.nightly.as_deref().is_none_or(|n| n == name))
         })
         .map(|(_, build)| build)
         .collect();
