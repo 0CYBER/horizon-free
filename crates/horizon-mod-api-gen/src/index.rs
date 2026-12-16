@@ -30,6 +30,7 @@ pub(super) struct ItemId {
 }
 
 /// Where a name leads.
+#[derive(Clone)]
 pub(super) enum Found {
     Item(ItemId),
     /// A path outside the indexed crates (`std::…`, `serde_json::…`), as written.
@@ -47,6 +48,17 @@ pub(super) struct Index<'a> {
     depth: usize,
     /// Every source file read, for the build script to track.
     pub(super) read: std::cell::RefCell<Vec<std::path::PathBuf>>,
+    /// Successful [`Index::resolve`] answers by `(module, name)`. Modules are only
+    /// appended, so an answer cannot go stale unless macro expansion replaces a
+    /// module's items, which clears both caches ([`Index::clear_resolutions`]).
+    resolved: HashMap<(usize, String), Found>,
+    /// Successful top-level [`Index::resolve_path`] answers by `(module, path)`.
+    resolved_paths: HashMap<(usize, Vec<String>), Found>,
+    /// How many times resolution ran out of depth (see [`Index::resolve`]). An answer
+    /// built from the truncated external path that follows is not cached, so callers
+    /// compare this before and after a lookup; `depth` alone cannot tell, because it
+    /// resets to zero when the limit is hit.
+    depth_fallbacks: usize,
     /// Crates added for one consumer beside [`CRATES`] ([`Index::add_crate`]).
     extra: Vec<(&'static str, &'static str)>,
 }
@@ -84,6 +96,9 @@ impl<'a> Index<'a> {
             by_path: HashMap::new(),
             depth: 0,
             read: Default::default(),
+            resolved: HashMap::new(),
+            resolved_paths: HashMap::new(),
+            depth_fallbacks: 0,
             extra: Vec::new(),
         }
     }
@@ -209,9 +224,13 @@ impl<'a> Index<'a> {
     /// What `name` means in `module`: an item defined there, a `use` of it, or a glob import
     /// that provides it.
     pub(super) fn resolve(&mut self, module: usize, name: &str) -> Result<Found, String> {
+        if let Some(found) = self.resolved.get(&(module, name.to_owned())) {
+            return Ok(found.clone());
+        }
         self.depth += 1;
         if self.depth > 64 {
             self.depth = 0;
+            self.depth_fallbacks += 1;
             let m = &self.modules[module];
             return Err(format!(
                 "{name} in {}::{} imports itself",
@@ -219,12 +238,27 @@ impl<'a> Index<'a> {
                 m.path.join("::")
             ));
         }
+        let fallbacks = self.depth_fallbacks;
         let found = self.lookup(module, name, &mut Vec::new());
         self.depth = self.depth.saturating_sub(1);
-        found?.ok_or_else(|| {
+        let found = found?.ok_or_else(|| {
             let m = &self.modules[module];
             format!("{name} not found in {}::{}", m.krate, m.path.join("::"))
-        })
+        })?;
+        // An answer built from a depth-limit fallback must not be cached: a later
+        // lookup would return the truncated path instead of resolving in full.
+        if self.depth_fallbacks == fallbacks {
+            self.resolved
+                .insert((module, name.to_owned()), found.clone());
+        }
+        Ok(found)
+    }
+
+    /// Drops cached resolutions after module items are replaced (macro expansion
+    /// shifts item indices, so a cached `ItemId` may name a different item).
+    pub(super) fn clear_resolutions(&mut self) {
+        self.resolved.clear();
+        self.resolved_paths.clear();
     }
 
     fn lookup(
@@ -272,6 +306,26 @@ impl<'a> Index<'a> {
 
     /// What the path `path`, written in `module`, names.
     pub(super) fn resolve_path(&mut self, module: usize, path: &[String]) -> Result<Found, String> {
+        // Only a top-level answer is cached: nested ones may have taken the
+        // external fallback because resolution ran out of depth, below.
+        if self.depth == 0
+            && let Some(found) = self.resolved_paths.get(&(module, path.to_vec()))
+        {
+            return Ok(found.clone());
+        }
+        let fallbacks = self.depth_fallbacks;
+        let found = self.resolve_path_inner(module, path);
+        if self.depth == 0
+            && self.depth_fallbacks == fallbacks
+            && let Ok(answer) = &found
+        {
+            self.resolved_paths
+                .insert((module, path.to_vec()), answer.clone());
+        }
+        found
+    }
+
+    fn resolve_path_inner(&mut self, module: usize, path: &[String]) -> Result<Found, String> {
         if path.len() == 1 {
             return self.resolve(module, &path[0]);
         }
@@ -376,5 +430,83 @@ pub(super) fn uses(
                 uses(tree, prefix, f);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    /// A `Target` re-exported through seventy modules: resolving it from the
+    /// head runs out of depth, from the tail it does not.
+    fn chain_root(test: &str) -> PathBuf {
+        let root =
+            std::env::temp_dir().join(format!("index-depth-chain-{test}-{}", std::process::id()));
+        let src = root.join("crates/horizon-core/src");
+        std::fs::create_dir_all(&src).unwrap();
+        let mut lib = String::new();
+        for i in 0..70 {
+            lib.push_str(&format!(
+                "pub mod m{i} {{ pub use crate::m{}::Target; }}\n",
+                i + 1
+            ));
+        }
+        lib.push_str("pub mod m70 { pub struct Target; }\n");
+        std::fs::write(src.join("lib.rs"), lib).unwrap();
+        root
+    }
+
+    #[test]
+    fn depth_limited_resolution_is_not_cached_as_a_success() {
+        let root = chain_root("depth");
+        let mut index = Index::new(&root, &[]);
+        let head = index.module("horizon_core", &["m0".to_string()]).unwrap();
+        let tail = index.module("horizon_core", &["m69".to_string()]).unwrap();
+        // Through seventy re-exports the depth limit refuses the lookup...
+        let deep = match index.resolve(head, "Target") {
+            Err(error) => error,
+            Ok(_) => panic!("seventy re-exports should run out of depth"),
+        };
+        assert!(deep.contains("imports itself"), "{deep}");
+        assert!(index.depth_fallbacks > 0);
+        // ...and refusing it again proves no truncated answer was cached.
+        assert!(index.resolve(head, "Target").is_err());
+        // The same name from the shallow end resolves to the struct, twice
+        // (the second time through the caches), to that same item.
+        let shallow = index.resolve(tail, "Target").unwrap();
+        let Found::Item(id) = shallow else {
+            panic!("Target should resolve to its struct");
+        };
+        let Item::Struct(item) = index.item(id) else {
+            panic!("Target should be the struct in m70");
+        };
+        assert_eq!(item.ident, "Target");
+        let api = index.module("horizon_core", &[]).unwrap();
+        let by_path = index
+            .resolve_path(
+                api,
+                &["crate".to_string(), "m69".to_string(), "Target".to_string()],
+            )
+            .unwrap();
+        assert!(matches!(by_path, Found::Item(found) if found == id));
+        assert!(matches!(
+            index.resolve(tail, "Target").unwrap(),
+            Found::Item(found) if found == id
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clear_resolutions_drops_cached_answers() {
+        let root = chain_root("clear");
+        let mut index = Index::new(&root, &[]);
+        let tail = index.module("horizon_core", &["m69".to_string()]).unwrap();
+        index.resolve(tail, "Target").unwrap();
+        assert!(!index.resolved.is_empty());
+        index.clear_resolutions();
+        assert!(index.resolved.is_empty() && index.resolved_paths.is_empty());
+        assert!(index.resolve(tail, "Target").is_ok());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -350,6 +350,8 @@ pub(super) fn expand_modules(index: &mut Index<'_>, modules: &[usize]) -> Vec<St
         expand_items(&rules, &place, items, 0, &mut out, &mut notes);
         index.modules[module].items = out;
     }
+    // Replacing items shifts their indices; cached resolutions may name other items.
+    index.clear_resolutions();
     notes
 }
 
