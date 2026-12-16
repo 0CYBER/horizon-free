@@ -394,7 +394,8 @@ pub enum Mode {
         world: WorldEntry,
         missing: Vec<(String, String)>,
     },
-    /// Saved mods not loaded now, whose blocks opening the world removes (`missing_mods`).
+    /// Saved mods not loaded now, whose blocks opening the world removes, or loaded at other
+    /// versions (`missing_mods`).
     MissingMods {
         world: WorldEntry,
         missing: Vec<crate::save::level_mods::MissingMod>,

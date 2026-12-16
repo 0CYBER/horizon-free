@@ -6,9 +6,9 @@
 //! saved with (`ContentModList`, the same `{ModId, ModVersion}` compounds as
 //! `fml.LoadingModList`), the namespaces of the mod block states registered when it was saved
 //! (`BlockNamespaces`), and the game commit that last saved it (`LastSavedCommit`). Before a world
-//! opens, [`missing`] names each saved mod that is no longer loaded and each saved block namespace
-//! that nothing registers now: opening the world anyway turns those blocks into air, with what
-//! they hold, for good.
+//! opens, [`problems`] names each saved mod that is no longer loaded or is loaded at another
+//! version, and each saved block namespace that nothing registers now: opening the world with a
+//! mod missing turns those blocks into air, with what they hold, for good.
 use super::{Level, Tag, compound_or_empty, put, string, text};
 use std::{
     path::{Path, PathBuf},
@@ -108,6 +108,18 @@ fn write_list(data: &mut Tag, mods: &[ModRecord]) {
     put(data, "fml", fml);
 }
 
+/// Whether `saved` and `current` name different versions: parsed when both parse, else
+/// compared as written.
+fn version_differs(saved: &str, current: &str) -> bool {
+    match (
+        horizon_mod_package::dependencies::parse_version(saved),
+        horizon_mod_package::dependencies::parse_version(current),
+    ) {
+        (Ok(saved), Ok(current)) => saved != current,
+        _ => saved != current,
+    }
+}
+
 /// The saved mods that differ from `loaded`, NeoForge's `ModMismatchEvent`: one saved with another
 /// version (including an unknown saved version) or no longer loaded. A mod loaded now that the
 /// world wasn't saved with is no mismatch.
@@ -122,15 +134,8 @@ pub(super) fn mismatches<'a>(
                 return None;
             }
             let current = loaded.iter().find(|m| m.id == saved.id);
-            let differs = current.is_none_or(|current| {
-                match (
-                    horizon_mod_package::dependencies::parse_version(&saved.version),
-                    horizon_mod_package::dependencies::parse_version(&current.version),
-                ) {
-                    (Ok(saved), Ok(current)) => saved != current,
-                    _ => saved.version != current.version,
-                }
-            });
+            let differs =
+                current.is_none_or(|current| version_differs(&saved.version, &current.version));
             differs.then(|| mod_api::ModMismatch {
                 mod_id: saved.id.clone(),
                 saved_version: saved.version.clone(),
@@ -361,19 +366,30 @@ impl Loaded {
     }
 }
 
-/// A mod the world was saved with whose content opening the world now would lose.
+/// A mod the world was saved with whose content opening the world now would lose, or whose
+/// version changed since.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MissingMod {
     /// The mod's id, or the block namespace when no saved mod has that id.
     pub id: String,
     /// Its version when the world was saved; `""` when it wasn't known.
     pub saved_version: String,
+    /// Its version loaded now, when it is still loaded at another one; `None` when it is missing.
+    pub current_version: Option<String>,
     /// Saved as a code mod (`fml.LoadingModList`) and not loaded now.
     pub code: bool,
     /// Saved as a content mod and not loaded now.
     pub content: bool,
     /// Its namespace had block states when the world was saved, and nothing registers one now.
     pub blocks: bool,
+}
+
+impl MissingMod {
+    /// Whether opening the world loses this mod's content: it is no longer loaded, or its saved
+    /// block namespace has no registered block states now.
+    pub fn loses_content(&self) -> bool {
+        self.current_version.is_none() || self.blocks
+    }
 }
 
 /// Every saved mod that is no longer loaded and every saved block namespace nothing registers
@@ -392,6 +408,7 @@ pub fn missing(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
                 missing.push(MissingMod {
                     id: id.to_owned(),
                     saved_version: version.to_owned(),
+                    current_version: None,
                     code: false,
                     content: false,
                     blocks: false,
@@ -430,6 +447,77 @@ pub fn missing(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
 /// not read). Reads only: nothing in `dir` changes.
 pub fn missing_in(dir: &Path, loaded: &Loaded) -> Vec<MissingMod> {
     super::read_level_dat(dir).map_or_else(Vec::new, |root| missing(&root, loaded))
+}
+
+/// Every saved mod still loaded, but at another version, by id: a `MissingMod` whose
+/// `current_version` is the one loaded now. A mod no longer loaded is [`missing`]'s, not this
+/// list's, and a world saved before these records has none.
+pub fn changed(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
+    let saved_code = saved_code(root).unwrap_or_default();
+    let saved_content = horizon_records(root).content_mods.unwrap_or_default();
+    let mut changed: Vec<MissingMod> = Vec::new();
+    for (record, code) in saved_code
+        .iter()
+        .map(|record| (record, true))
+        .chain(saved_content.iter().map(|record| (record, false)))
+    {
+        if record.id == "minecraft" {
+            continue;
+        }
+        let Some(current) = loaded
+            .code
+            .iter()
+            .chain(&loaded.content)
+            .find(|m| m.id == record.id)
+        else {
+            continue;
+        };
+        if !version_differs(&record.version, &current.version) {
+            continue;
+        }
+        match changed.iter_mut().find(|m| m.id == record.id) {
+            Some(entry) => {
+                entry.code |= code;
+                entry.content |= !code;
+            }
+            None => changed.push(MissingMod {
+                id: record.id.clone(),
+                saved_version: record.version.clone(),
+                current_version: Some(current.version.clone()),
+                code,
+                content: !code,
+                blocks: false,
+            }),
+        }
+    }
+    changed.sort_by(|a, b| a.id.cmp(&b.id));
+    changed
+}
+
+/// Every saved mod worth a word before the world opens: the missing ones ([missing]) and the
+/// ones loaded at another version ([changed]), by id.
+pub fn problems(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
+    let mut problems = missing(root, loaded);
+    for changed in changed(root, loaded) {
+        // A mod can be both loaded at another version and missing a block namespace: one entry
+        // keeps both facts, so the prompt counts it once.
+        match problems.iter_mut().find(|m| m.id == changed.id) {
+            Some(entry) => {
+                entry.current_version = changed.current_version;
+                if entry.saved_version.is_empty() {
+                    entry.saved_version = changed.saved_version;
+                }
+            }
+            None => problems.push(changed),
+        }
+    }
+    problems.sort_by(|a, b| a.id.cmp(&b.id));
+    problems
+}
+
+/// [`problems`] for the world in `dir`. Reads only: nothing in `dir` changes.
+pub fn problems_in(dir: &Path, loaded: &Loaded) -> Vec<MissingMod> {
+    super::read_level_dat(dir).map_or_else(Vec::new, |root| problems(&root, loaded))
 }
 
 /// `mod_mismatch`'s differences for the world in `dir`: its saved code and content mods against
@@ -518,13 +606,32 @@ pub fn unresolved(
         .collect()
 }
 
-/// One line for `m`: its id, its saved version and what opening the world loses.
+/// One line for `m`: its id, its saved version and what opening the world loses, or the version
+/// it has now when it changed.
 pub fn describe(m: &MissingMod) -> String {
     let version = if m.saved_version.is_empty() {
         crate::lang::get("horizon.missing_mods.unknown_version")
     } else {
         m.saved_version.clone()
     };
+    if let Some(current) = &m.current_version {
+        let current = if current.is_empty() {
+            crate::lang::get("horizon.missing_mods.unknown_version")
+        } else {
+            current.clone()
+        };
+        let label = crate::lang::tr(
+            "horizon.missing_mods.changed_entry",
+            &[&m.id, &version, &current],
+        );
+        if !m.blocks {
+            return label;
+        }
+        return crate::lang::tr(
+            "horizon.missing_mods.entry_kinds",
+            &[&label, &affected_kinds(m)],
+        );
+    }
     let kinds = affected_kinds(m);
     crate::lang::tr("horizon.missing_mods.mod", &[&m.id, &version, &kinds])
 }

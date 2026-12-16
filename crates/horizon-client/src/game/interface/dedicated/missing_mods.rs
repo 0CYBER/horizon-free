@@ -62,43 +62,62 @@ pub(super) fn in_english<R>(f: impl FnOnce() -> R) -> R {
     lang::scoped(lang::Language::load(&[], "en_us"), f).0
 }
 
+/// Logs version-only changes as warnings, and refuses startup when any entry loses content
+/// (missing mod or unregistered saved block namespace) unless `allowed` is true.
+fn handle_problems(problems: Vec<level_mods::MissingMod>, allowed: bool) -> Result<()> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let (missing, changed): (Vec<_>, Vec<_>) = problems
+        .into_iter()
+        .partition(level_mods::MissingMod::loses_content);
+    if !changed.is_empty() {
+        let lines = in_english(|| changed.iter().map(level_mods::describe).collect::<Vec<_>>());
+        for line in &lines {
+            log("WARN", line);
+        }
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if allowed {
+        let (lines, allowed) = in_english(|| {
+            let lines: Vec<String> = missing.iter().map(level_mods::describe).collect();
+            let allowed = horizon_client::lang::tr(
+                "horizon.missing_mods.server.allowed",
+                &[&level_mods::ALLOW_FLAG],
+            );
+            (lines, allowed)
+        });
+        for line in &lines {
+            log("WARN", line);
+        }
+        log("WARN", &allowed);
+        return Ok(());
+    }
+    level_mods::forget_answer();
+    let mut lines = in_english(|| level_mods::refusal_lines(&missing));
+    let last = lines.pop().unwrap_or_default();
+    let heading = in_english(|| horizon_client::lang::get("horizon.missing_mods.title"));
+    log("ERROR", &heading);
+    for line in &lines {
+        log("ERROR", line);
+    }
+    for line in last.lines() {
+        log("ERROR", line);
+    }
+    Err(MissingModsRefusal(last).into())
+}
+
 impl Game<'_> {
-    /// Refuses to open the world in `dir` while a mod it was saved with is missing and no
-    /// `mod_mismatch` listener resolved it, unless `flag` (`--allowMissingMods`) or `server.toml`
-    /// allows it; then the same list is a warning and the world opens.
+    /// Refuses to open the world in `dir` while a mod it was saved with is missing (or lost its
+    /// saved block namespace) and no `mod_mismatch` listener resolved it, unless `flag`
+    /// (`--allowMissingMods`) or `server.toml` allows it; then the same list is a warning and the
+    /// world opens. Version-only changes are logged as warnings without blocking startup.
     pub(super) fn check_missing_mods(&mut self, dir: &std::path::Path, flag: bool) -> Result<()> {
         let allowed = flag || allowed_by_server_toml()?;
-        let missing = self.ask_missing_mods(dir);
-        if missing.is_empty() {
-            return Ok(());
-        }
-        if allowed {
-            let (lines, allowed) = in_english(|| {
-                let lines: Vec<String> = missing.iter().map(level_mods::describe).collect();
-                let allowed = horizon_client::lang::tr(
-                    "horizon.missing_mods.server.allowed",
-                    &[&level_mods::ALLOW_FLAG],
-                );
-                (lines, allowed)
-            });
-            for line in &lines {
-                log("WARN", line);
-            }
-            log("WARN", &allowed);
-            return Ok(());
-        }
-        level_mods::forget_answer();
-        let mut lines = in_english(|| level_mods::refusal_lines(&missing));
-        let last = lines.pop().unwrap_or_default();
-        let heading = in_english(|| horizon_client::lang::get("horizon.missing_mods.title"));
-        log("ERROR", &heading);
-        for line in &lines {
-            log("ERROR", line);
-        }
-        for line in last.lines() {
-            log("ERROR", line);
-        }
-        Err(MissingModsRefusal(last).into())
+        let problems = self.ask_missing_mods(dir);
+        handle_problems(problems, allowed)
     }
 }
 
@@ -123,6 +142,45 @@ mod tests {
         );
         assert!(parse("[missing_mods]\nallow = \"yes\"\n").is_err());
         assert!(parse("[missing_mods]\nopen = true\n").is_err());
+    }
+
+    #[test]
+    fn version_only_changes_warn_without_refusing_while_lost_blocks_refuse() {
+        let version_only = level_mods::MissingMod {
+            id: "foo".into(),
+            saved_version: "1.0.0".into(),
+            current_version: Some("2.0.0".into()),
+            code: true,
+            content: false,
+            blocks: false,
+        };
+        let mut outcome = None;
+        let lines = super::super::capture_log(|| {
+            outcome = Some(handle_problems(vec![version_only], false));
+        });
+        assert!(outcome.unwrap().is_ok());
+        assert_eq!(lines, vec!["foo, saved with 1.0.0, now 2.0.0"]);
+
+        let lost_blocks = level_mods::MissingMod {
+            id: "machines".into(),
+            saved_version: "1.0.0".into(),
+            current_version: Some("2.0.0".into()),
+            code: false,
+            content: false,
+            blocks: true,
+        };
+        let mut outcome = None;
+        let lines = super::super::capture_log(|| {
+            outcome = Some(handle_problems(vec![lost_blocks], false));
+        });
+        let err = outcome.unwrap().unwrap_err();
+        assert!(is_missing_mods_refusal(err.as_ref()));
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "machines, saved with 1.0.0, now 2.0.0 (its blocks)"),
+            "{lines:?}"
+        );
     }
 
     /// Without the switch the server refuses, naming the switch, and changes nothing in the
