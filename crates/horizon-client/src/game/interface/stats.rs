@@ -454,11 +454,19 @@ impl Game<'_> {
         let east = -10 + r.next_int_bound(21).unwrap_or(10);
         let south = -10 + r.next_int_bound(21).unwrap_or(10);
         let at = [pos[0] + east, pos[1] + up, pos[2] + south];
-        if !self
-            .res
-            .facts()
-            .is_air(self.world.block(at[0], at[1], at[2]))
-        {
+        // `NaturalSpawner.isValidEmptySpawnBlock(level, spawnPos, blockState,
+        // fluidState, EntityTypes.PHANTOM)`: only a full collision shape, a
+        // signal source, a non-empty fluid, `PREVENT_MOB_SPAWNING_INSIDE` or
+        // a block dangerous to a phantom refuses the cell; a torch, carpet
+        // or plant in it does not.
+        let level = self.mob_world_base(&[]);
+        if !horizon_client::mobs::spawn_rules::is_valid_empty_spawn(
+            horizon_client::mobs::Species::Phantom,
+            &level,
+            at[0],
+            at[1],
+            at[2],
+        ) {
             return;
         }
         let group =

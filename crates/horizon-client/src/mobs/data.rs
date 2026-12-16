@@ -425,7 +425,70 @@ impl MobData {
                 };
                 let mut flags = 0;
                 if !f.full_collision {
-                    flags |= LAND | AIR | VALID_EMPTY_SPAWN;
+                    flags |= LAND | AIR;
+                    // The flag is the zombie's `isValidEmptySpawnBlock`
+                    // answer, so every vanilla conjunct must hold here or
+                    // `is_valid_empty_spawn`'s fast path would admit a cell
+                    // vanilla rejects when the export is missing: a signal
+                    // source, a burning or otherwise dangerous block, a
+                    // `PREVENT_MOB_SPAWNING_INSIDE` rail, or a non-empty
+                    // fluid. A zombie is neither fire-immune nor tagged
+                    // immune to any of these, so burning and the
+                    // other-dangerous blocks all reject.
+                    let burning = vanilla_burning_block(
+                        name,
+                        f.emission > 0,
+                        matches!(name, "minecraft:fire" | "minecraft:soul_fire"),
+                    );
+                    let dangerous = burning
+                        || matches!(
+                            name,
+                            "minecraft:wither_rose"
+                                | "minecraft:sweet_berry_bush"
+                                | "minecraft:cactus"
+                                | "minecraft:powder_snow"
+                        );
+                    // The vanilla classes whose `isSignalSource` answers
+                    // true (superclasses included, so their subclasses
+                    // inherit it).
+                    let signal = [
+                        "BasePressurePlateBlock",
+                        "ButtonBlock",
+                        "DaylightDetectorBlock",
+                        "DetectorRailBlock",
+                        "DiodeBlock",
+                        "JukeboxBlock",
+                        "LecternBlock",
+                        "LeverBlock",
+                        "LightningRodBlock",
+                        "ObserverBlock",
+                        "PoweredBlock",
+                        "RedstoneTorchBlock",
+                        "RedstoneWireBlock",
+                        "SculkSensorBlock",
+                        "TargetBlock",
+                        "TrappedChestBlock",
+                        "TripWireHookBlock",
+                    ]
+                    .iter()
+                    .any(|c| f.has_class(c));
+                    // The vanilla `prevent_mob_spawning_inside` tag is `#rails`.
+                    let prevent = matches!(
+                        name,
+                        "minecraft:rail"
+                            | "minecraft:powered_rail"
+                            | "minecraft:detector_rail"
+                            | "minecraft:activator_rail"
+                    );
+                    if f.fluid == Fluid::None && !dangerous && !signal && !prevent {
+                        flags |= VALID_EMPTY_SPAWN;
+                    }
+                    // The exported signal-source bit (#21848) is what the
+                    // empty-spawn slow path refuses on, so the fallback must
+                    // carry it too, not just withhold `VALID_EMPTY_SPAWN`.
+                    if signal {
+                        flags |= SIGNAL_SOURCE;
+                    }
                 }
                 if f.fluid == Fluid::Water {
                     flags |= WATER;
@@ -592,7 +655,7 @@ mod adjacent_flags_tests {
 
     #[test]
     fn adjacent_flags_match_vanilla_predicates_and_survive_resolve_parts() {
-        let facts = BlockFacts {
+        let mut facts = BlockFacts {
             states: vec![
                 make_fact("minecraft:air", false, 0, Fluid::None),
                 make_fact("minecraft:stone", true, 0, Fluid::None),
@@ -608,6 +671,8 @@ mod adjacent_flags_tests {
                 make_fact("minecraft:soul_fire", false, 10, Fluid::None),
                 make_fact("minecraft:water", false, 0, Fluid::Water),
                 make_fact("mod:custom_fluid", false, 0, Fluid::Modded),
+                make_fact("minecraft:redstone_torch", false, 7, Fluid::None),
+                make_fact("minecraft:rail", false, 0, Fluid::None),
             ],
             air: BlockStateId(0),
             woods: Default::default(),
@@ -629,8 +694,58 @@ mod adjacent_flags_tests {
             ADJ_VANILLA_FIRE,
             ADJ_WATER_FLUID,
             ADJ_WATER_FLUID,
+            0,
+            0,
         ];
+        // The redstone torch fact carries its vanilla class chain, as the
+        // loader's facts do; the fallback reads signal sources from it.
+        facts.states[14].classes = ["RedstoneTorchBlock", "BaseTorchBlock", "Block"]
+            .iter()
+            .map(|c| Arc::from(*c))
+            .collect();
         let data = MobData::fallback(&facts);
+        // The fallback's empty-spawn bit is the zombie's
+        // `isValidEmptySpawnBlock` answer: set only where every conjunct
+        // holds (air 0, unlit soul campfire 9); clear for a full block
+        // (stone 1), every fluid state (lava 3, waterlogged campfire 7,
+        // water 12, modded fluid 13), a burning block (lit campfire 6, lit
+        // soul campfire 8, fire 10, soul fire 11), a dangerous block
+        // (sweet berry bush 2), a signal source (redstone torch 14) and a
+        // `PREVENT_MOB_SPAWNING_INSIDE` rail (15).
+        for (i, want) in [
+            (0, true),
+            (1, false),
+            (2, false),
+            (3, false),
+            (6, false),
+            (7, false),
+            (8, false),
+            (9, true),
+            (10, false),
+            (11, false),
+            (12, false),
+            (13, false),
+            (14, false),
+            (15, false),
+        ] {
+            assert_eq!(
+                data.states[i].flags & VALID_EMPTY_SPAWN != 0,
+                want,
+                "fallback empty-spawn bit for state index {i}"
+            );
+        }
+        // The redstone torch (14) carries the exported signal-source bit the
+        // slow path refuses on; plain air (0) does not.
+        assert_ne!(
+            data.states[14].flags & SIGNAL_SOURCE,
+            0,
+            "fallback signal-source bit for the redstone torch"
+        );
+        assert_eq!(
+            data.states[0].flags & SIGNAL_SOURCE,
+            0,
+            "fallback signal-source bit for air"
+        );
         let table = data.resolved_states(&facts);
         assert_eq!(table.len(), expected_flags.len());
         for (i, &want) in expected_flags.iter().enumerate() {

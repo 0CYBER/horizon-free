@@ -143,6 +143,91 @@ fn phantoms_spawn_under_a_glass_roof() {
     }
 }
 
+/// Fill every cell `PhantomSpawner` can pick for the player at (2, 99, 2)
+/// (`above(20 + nextInt(15)).east(-10 + nextInt(21)).south(...)`) with
+/// `block`, then run spawn attempts until one lands. The box is restored
+/// to air afterwards.
+fn attempt_in_filled_box(game: &mut Game<'_>, block: &str) -> Vec<Vec3> {
+    let state = game.pack.assets.registry.default_state(block).unwrap().0;
+    let air = game
+        .pack
+        .assets
+        .registry
+        .default_state("minecraft:air")
+        .unwrap()
+        .0;
+    let fill_box = |game: &mut Game<'_>, fill: u32| {
+        for x in -8..=12 {
+            for y in 119..=133 {
+                for z in -8..=12 {
+                    game.world
+                        .set(x, y, z, horizon_world::registry::BlockStateId(fill))
+                        .unwrap();
+                }
+            }
+        }
+    };
+    fill_box(game, state);
+    game.mobs.clear();
+    let mut spawned = Vec::new();
+    for _ in 0..64 {
+        game.stats.set_phantom_tick(0);
+        game.spawn_phantoms();
+        spawned = game
+            .mobs
+            .iter()
+            .filter(|m| m.species() == horizon_client::mobs::Species::Phantom)
+            .map(|m| m.position)
+            .collect();
+        if !spawned.is_empty() {
+            break;
+        }
+    }
+    fill_box(game, air);
+    spawned
+}
+
+#[test]
+#[ignore = "daily"]
+fn phantoms_spawn_where_vanilla_empty_spawn_block_allows_the_cell() {
+    let Some(root) = resources() else { return };
+    let mut resources = None;
+    let mut game = game(&root, &mut resources);
+    let tables = LightTables::load(&root, game.pack.assets.registry, game.res.facts()).unwrap();
+    // Lit open-sky chunk (0, 0) so the player sees the sky.
+    let (sky, _) = attempt(&mut game, &tables, None);
+    assert_eq!(sky, 15, "open sky light");
+
+    // `NaturalSpawner.isValidEmptySpawnBlock` rejects only a full collision
+    // shape, a signal source, a non-empty fluid,
+    // `PREVENT_MOB_SPAWNING_INSIDE` and a block dangerous to a phantom.
+    // A torch, carpet or plant occupying the spawn cell still spawns.
+    for block in [
+        "minecraft:torch",
+        "minecraft:white_carpet",
+        "minecraft:short_grass",
+    ] {
+        let phantoms = attempt_in_filled_box(&mut game, block);
+        assert!(
+            !phantoms.is_empty(),
+            "phantoms spawn in a {block} cell vanilla accepts"
+        );
+    }
+    for block in [
+        "minecraft:stone",
+        "minecraft:redstone_torch",
+        "minecraft:water",
+        "minecraft:fire",
+        "minecraft:rail",
+    ] {
+        let phantoms = attempt_in_filled_box(&mut game, block);
+        assert!(
+            phantoms.is_empty(),
+            "no phantom spawns in a {block} cell vanilla rejects"
+        );
+    }
+}
+
 #[test]
 #[ignore = "daily"]
 fn no_phantoms_under_a_roof_the_sky_light_does_not_reach() {
