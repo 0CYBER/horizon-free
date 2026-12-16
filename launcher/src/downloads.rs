@@ -1034,7 +1034,16 @@ impl Downloader {
                     if connection.response.status() != StatusCode::OK {
                         return Err(Failure::permanent("Unexpected partial metadata response"));
                     }
-                    let mut body = Vec::new();
+                    // A known Content-Length reserves the body in one exact allocation instead
+                    // of doubling growth (realloc copies plus a retained capacity overshoot of
+                    // up to a body-length); capped by the limit below so a lying header cannot
+                    // preallocate past it.
+                    let mut body = Vec::with_capacity(
+                        connection
+                            .response
+                            .content_length()
+                            .map_or(0, |n| (n.min(16 << 20)) as usize),
+                    );
                     while let Some(chunk) =
                         cancellable(cancel, connection.response.chunk()).await??
                     {
@@ -1344,6 +1353,13 @@ impl Drop for StopOnDrop {
         self.0.store(true, Relaxed);
     }
 }
+/// Read buffer for hashing a file of `size` bytes: never larger than the file (nor than the
+/// configured buffer). A 1 KiB file gets a 1 KiB buffer instead of the full configured one, and
+/// concurrent validations hold one such buffer per in-flight file, so the saving multiplies
+/// across a batch. A zero-length file reads EOF on the first (empty) read, as before.
+fn hash_buffer_len(buffer: usize, size: u64) -> usize {
+    buffer.min(usize::try_from(size).unwrap_or(usize::MAX))
+}
 /// `valid`'s synchronous twin, for the one-blocking-task preflight in `one` (same outcomes:
 /// missing file is `false`, other open errors propagate, size then SHA-1 must match).
 /// `stop` is checked between reads: once signalled, validation fails as cancelled instead of
@@ -1366,7 +1382,7 @@ fn valid_sync(
         return Ok(false);
     }
     let mut hash = Sha1::new();
-    let mut buffer = vec![0; buffer];
+    let mut buffer = vec![0; hash_buffer_len(buffer, size)];
     loop {
         if stop.load(Relaxed) {
             return Err(Failure::permanent(CANCELLED));
@@ -1390,7 +1406,7 @@ async fn valid(artifact: &Artifact, path: &Path, buffer: usize) -> Result<bool, 
         return Ok(false);
     }
     let mut hash = Sha1::new();
-    let mut buffer = vec![0; buffer];
+    let mut buffer = vec![0; hash_buffer_len(buffer, size)];
     loop {
         let n = file.read(&mut buffer).await?;
         if n == 0 {
