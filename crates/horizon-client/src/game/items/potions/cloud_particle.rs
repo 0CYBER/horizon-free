@@ -204,6 +204,13 @@ mod tests {
         assert_eq!(none.ty, ParticleType::EntityEffect);
         let flame = cloud(Some(Tag::compound([("type", Tag::String("flame".into()))])));
         assert_eq!(flame.particle().ty, ParticleType::Flame);
+        // `ParticleTypes.ELDER_GUARDIAN` is a plain type: the cloud draws the
+        // apparition, not the potion-coloured entity effect.
+        let guardian = cloud(Some(Tag::compound([(
+            "type",
+            Tag::String("minecraft:elder_guardian".into()),
+        )])));
+        assert_eq!(guardian.particle().ty, ParticleType::ElderGuardian);
         let dust = cloud(Some(Tag::compound([
             ("type", Tag::String("minecraft:dust".into())),
             ("color", Tag::List(vec![flt(1.0), flt(0.0), flt(0.0)])),

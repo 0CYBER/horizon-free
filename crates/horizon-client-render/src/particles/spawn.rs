@@ -47,6 +47,7 @@ impl ParticleEngine {
         };
         let options = &*options;
         let seed = self.seeds.next_long();
+        let pending_before = self.pending.len();
         if let Some(mut particle) = self.make(options, p, v, seed) {
             *self.made.entry(options.ty.name()).or_default() += 1;
             // Resource packs' Polytone particle modifiers (#11486), once as it spawns.
@@ -75,6 +76,10 @@ impl ParticleEngine {
                 return;
             }
             self.pending.push(PendingParticle::Ordinary(particle));
+        } else if self.pending.len() > pending_before {
+            // `make` queued a non-quad particle instead of returning one
+            // (the elder guardian apparition): it was still made.
+            *self.made.entry(options.ty.name()).or_default() += 1;
         }
     }
 }

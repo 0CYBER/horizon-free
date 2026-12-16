@@ -1,0 +1,2 @@
+# Prepared-resource daily test: PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::commands::world_cmds::particle_command_tests::elder_guardian_particle_command_spawns_the_apparition lib daily resources

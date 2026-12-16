@@ -121,6 +121,33 @@ fn block_crumble_draws_the_block_it_names() {
     assert_eq!(game.particles.len(), 1, "the crumble is drawn");
 }
 
+/// `/particle minecraft:elder_guardian`: a plain `SimpleParticleType` with
+/// no options; the command succeeds and the apparition is drawn.
+#[test]
+#[ignore = "daily"]
+fn elder_guardian_particle_command_spawns_the_apparition() {
+    let mut resources = None;
+    let mut game = game(&mut resources);
+    game.particles.created_requests = None;
+    game.particles.clear();
+    assert!(game.run_command(
+        "particle minecraft:elder_guardian 0.5 100.5 0.5 0 0 0 0 1"
+    ));
+    let level = ParticleLevel {
+        world: &game.world,
+        facts: game.res.facts(),
+        collision: game.collision,
+        player: None,
+        cached_chunk: std::cell::Cell::new(None),
+    };
+    game.particles.tick(&level);
+    assert_eq!(
+        game.particles.elder_guardians(),
+        [30],
+        "the apparition is drawn"
+    );
+}
+
 /// The owner standing at the origin of a server game with the commands allowed.
 fn with_owner_game(test: impl FnOnce(&mut Game<'_>)) {
     crate::game::native_entity_refs::tests::with_game(|game| {

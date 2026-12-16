@@ -152,6 +152,7 @@ particle_types! {
     PauseMobGrowth = "pause_mob_growth",
     ResetMobGrowth = "reset_mob_growth",
     BlockMarker = "block_marker",
+    ElderGuardian = "elder_guardian",
 }
 impl ParticleType {
     /// `ParticleType.getOverrideLimiter` (`ParticleTypes.register(name, true)`):
@@ -160,6 +161,7 @@ impl ParticleType {
         matches!(
             self,
             Self::BlockMarker
+                | Self::ElderGuardian
                 | Self::Geyser
                 | Self::GeyserBase
                 | Self::GeyserPoof

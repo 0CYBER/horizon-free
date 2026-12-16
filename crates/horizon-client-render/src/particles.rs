@@ -2079,6 +2079,13 @@ impl ParticleEngine {
             }
             return Some(q);
         }
+        // `ElderGuardianParticle$Provider`: a model apparition in the
+        // ELDER_GUARDIANS group, not a sprite quad, so it queues like the
+        // curse game event's apparition instead of an ordinary particle.
+        if ty == T::ElderGuardian {
+            self.pending.push(PendingParticle::ElderGuardian);
+            return None;
+        }
         let set = self.set_of(ty);
         let mut local = LegacyRandom::new(seed);
         let r = &mut local;
@@ -3452,6 +3459,8 @@ impl ParticleEngine {
                 q.size = 0.5;
                 q
             }
+            // Queued as `PendingParticle::ElderGuardian` above.
+            T::ElderGuardian => return None,
             T::Trail => {
                 let (target, duration) = o.trail?;
                 let mut q = Particle::moving(r, ty, p, v);

@@ -191,6 +191,34 @@ fn guardian_lifetime_starts_only_after_particle_admission() {
     });
 }
 
+/// `ElderGuardianParticle$Provider.createParticle`: the particle type itself
+/// (a packet's or `/particle`'s `minecraft:elder_guardian`) queues the same
+/// 30-tick apparition as the curse game event, and its `overrideLimiter`
+/// (`ParticleTypes.register(name, true)`) spawns it from any distance.
+#[test]
+fn an_elder_guardian_particle_spawns_the_apparition_from_any_distance() {
+    with_empty_particle_level(|level| {
+        let mut engine = ParticleEngine::new(
+            &ResourceSource::indexed(Default::default()),
+            &HashMap::new(),
+            &HashSet::new(),
+        );
+        let options = ParticleOptions::simple(ParticleType::ElderGuardian);
+        engine.add(&options, [1000.0; 3], [0.0; 3]);
+        assert_eq!(
+            engine.made().get("elder_guardian"),
+            Some(&1),
+            "the apparition counts as made"
+        );
+        assert_eq!(engine.group_count(), 0, "queued, not yet admitted");
+        engine.tick(level);
+        assert_eq!(engine.elder_guardians(), [30]);
+        assert_eq!(engine.len(), 0, "no sprite quad is made for it");
+        engine.tick(level);
+        assert_eq!(engine.elder_guardians(), [29]);
+    });
+}
+
 #[test]
 fn legacy_spell_providers_use_velocity_rgb_and_their_original_alpha_rules() {
     let mut engine = ParticleEngine::new(

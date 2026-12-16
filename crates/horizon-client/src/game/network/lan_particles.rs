@@ -1442,4 +1442,26 @@ pub(in crate::game) mod tests {
             Some(ParticleData::Trail(target, 16_545_810, 24))
         );
     }
+
+    /// `ParticleTypes.ELDER_GUARDIAN` (pinned id 24, a plain type): the
+    /// packet carries just the id and no data, so a guest resolves the name
+    /// and draws the apparition.
+    #[test]
+    fn elder_guardian_particles_carry_only_their_registry_id() {
+        // Plain types carry no data and are read by their pinned id: 24.
+        let mut names = vec!["minecraft:empty".to_string(); 24];
+        names.push("minecraft:elder_guardian".to_string());
+        let (hub, rx_near, rx_far) = test_hub("ElderGuardianTest", names, None);
+
+        let at = [0.0, 64.0, 0.0];
+        let options =
+            ParticleOptions::simple(ParticleType::from_name("minecraft:elder_guardian").unwrap());
+        send_hub_level_particles(&hub, &options, at, [0.0; 3], 0.0, 1, None);
+
+        assert!(rx_far.try_recv().is_err(), "only players within 32 blocks");
+        let p = level_particles(&rx_near);
+        assert_eq!(p.count, 1, "one apparition");
+        assert_eq!(p.particle.id, 24);
+        assert_eq!(p.particle.data, None);
+    }
 }
