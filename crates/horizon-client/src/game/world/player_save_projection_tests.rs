@@ -64,7 +64,12 @@ fn actual_player_save_tracks_mutable_body_and_keeps_guest_context() {
         game.block_ticks
             .add_empty_chunk(ChunkPos::new(0, 0))
             .unwrap();
-        game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 200.0, 8.5)).unwrap());
+        let mut owner = PlayerMotion::new(game.motion, Vec3::new(8.5, 200.0, 8.5)).unwrap();
+        // As `spawn_player` does: a body with a real entity id (0 is never resident), bound in
+        // the level, so the command paths (`/data get entity @s`) find it.
+        owner.entity_id = 1;
+        game.player = Some(owner);
+        game.bind_local_player_residency();
         game.build_registries();
         game.set_allow_commands(true);
         game.set_mode_id(1);
