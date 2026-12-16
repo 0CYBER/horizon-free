@@ -556,10 +556,8 @@ pub fn scrub_crash_report_for_home(text: &str, game_home: &Path) -> String {
 fn scrub_crash_report_with(text: &str, scrubber: &Scrubber) -> String {
     // Chat goes the way bug-report logs drop it: the tail is recent lines
     // verbatim, other players' chat included, and a clipboard copy is for
-    // sharing.
-    let kept: Vec<&str> = text.lines().filter(|l| !l.contains("[CHAT]")).collect();
-    let text = kept.join("\n");
-    let text = &text;
+    // sharing. The kept lines are masked straight into one output string.
+    //
     // The report's own `Server:` connection field names the address
     // plainly, with no address pattern around it to catch: harvest its
     // host first (the embedded log tail may repeat it long after the
@@ -567,7 +565,7 @@ fn scrub_crash_report_with(text: &str, scrubber: &Scrubber) -> String {
     // tail is then scrubbed as a bug report log is, hosts it names
     // included.
     let mut scrubber = scrubber.clone();
-    for line in text.lines() {
+    for line in text.lines().filter(|l| !l.contains("[CHAT]")) {
         if let Some(value) = line.trim_start().strip_prefix("Server: ") {
             let host = bare_host(value.trim());
             if !host.is_empty() {
@@ -575,21 +573,23 @@ fn scrub_crash_report_with(text: &str, scrubber: &Scrubber) -> String {
             }
         }
     }
-    let masked: Vec<String> = text
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            match trimmed.strip_prefix("Server: ") {
-                Some(_) => {
-                    let indent = line.len() - trimmed.len();
-                    format!("{}Server: {SERVER}", &line[..indent])
-                }
-                None => line.to_owned(),
-            }
-        })
-        .collect();
-    let joined = masked.join("\n");
-    named_hosts_scrubber(&joined, &scrubber).scrub(&hide_server_addresses(&joined))
+    let mut masked = String::with_capacity(text.len());
+    let mut first = true;
+    for line in text.lines().filter(|l| !l.contains("[CHAT]")) {
+        if !first {
+            masked.push('\n');
+        }
+        first = false;
+        let trimmed = line.trim_start();
+        if trimmed.strip_prefix("Server: ").is_some() {
+            masked.push_str(&line[..line.len() - trimmed.len()]);
+            masked.push_str("Server: ");
+            masked.push_str(SERVER);
+        } else {
+            masked.push_str(line);
+        }
+    }
+    named_hosts_scrubber(&masked, &scrubber).scrub(&hide_server_addresses(&masked))
 }
 
 /// A game log as a bug report carries it: without chat, the server addresses and everything
@@ -749,11 +749,40 @@ pub fn submit(item: &Item) -> Result<String, String> {
     })
 }
 
-/// A benchmark report file (`docs/benchmark-report.md`), scrubbed, as an upload.
+/// `value` with every string in it scrubbed: keys and values alike are what leaves;
+/// numbers and structure are not text to scrub.
+fn scrub_json(value: &mut serde_json::Value, scrubber: &Scrubber) {
+    match value {
+        serde_json::Value::String(s) => *s = scrubber.scrub(s),
+        serde_json::Value::Array(items) => {
+            for item in items {
+                scrub_json(item, scrubber);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for (key, mut value) in std::mem::take(map) {
+                scrub_json(&mut value, scrubber);
+                map.insert(scrubber.scrub(&key), value);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A benchmark report file (`docs/benchmark-report.md`), scrubbed, as an upload. The file is
+/// parsed as it is read and only the parsed report is kept: the raw text and a second, scrubbed
+/// copy of it are never held alongside the value built from them, which matters for the
+/// oversized or malformed files this path is handed (a report that passes validation is at
+/// most the kind's 128 KiB).
 pub fn benchmark_report(path: &Path) -> Result<Item, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let report: serde_json::Value = serde_json::from_str(&scrubber().scrub(&text))
+    benchmark_report_with(path, &scrubber())
+}
+
+fn benchmark_report_with(path: &Path, scrubber: &Scrubber) -> Result<Item, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut report: serde_json::Value = serde_json::from_reader(std::io::BufReader::new(file))
         .map_err(|e| format!("{}: not a JSON report ({e})", path.display()))?;
+    scrub_json(&mut report, scrubber);
     let item = Item::new(
         Source::Launcher,
         backend::VERSION,
@@ -1066,6 +1095,42 @@ mod tests {
         ] {
             assert!(kept.contains(line), "{line} missing from {kept}");
         }
+    }
+
+    /// A benchmark report is scrubbed in its strings — keys and values, paths, mail,
+    /// addresses, accounts — while its numbers and plain strings stay as written.
+    #[test]
+    fn a_benchmark_report_is_scrubbed_in_its_strings() {
+        let dir = temp_home("benchmark-report");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("report.json");
+        std::fs::write(
+            &path,
+            r#"{"note":"at /home/someuser999/save, mail ana.b@example.org from 192.168.1.20:25565 uuid 069a79f4-44e9-4726-a5be-fca90e38aaf5","seed":"12345","nested":{"k":[1,"vulkan"]},"/home/someuser999":1}"#,
+        )
+        .unwrap();
+        let item = benchmark_report_with(&path, &Scrubber::bare()).unwrap();
+        let Payload::Benchmark(report) = item.payload else {
+            panic!("a benchmark item");
+        };
+        assert_eq!(
+            report,
+            serde_json::json!({
+                "note": "at /home/<user>/save, mail <email> from <ip> uuid <uuid>",
+                "seed": "12345",
+                "nested": {"k": [1, "vulkan"]},
+                "/home/<user>": 1,
+            })
+        );
+        std::fs::write(&path, "[1, 2]").unwrap();
+        assert!(benchmark_report_with(&path, &Scrubber::bare())
+            .unwrap_err()
+            .contains("a benchmark report is a JSON object"));
+        std::fs::write(&path, "not json").unwrap();
+        assert!(benchmark_report_with(&path, &Scrubber::bare())
+            .unwrap_err()
+            .contains("not a JSON report"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
