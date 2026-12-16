@@ -17,7 +17,10 @@ class NativeItemStackTests(unittest.TestCase):
     def test_stack_and_decorations_are_forwarded_and_scaled(self):
         source = native_hook_sources()
         actual = method(source.replace("pub(super) fn", "fn"), "native_item_stack")
+        # The method calls `super::item_icon_draw`, so the fixture sits one module below a stub of it.
         fixture = r"""
+mod item_icon_draw { pub fn in_icon_hook() -> bool { false } }
+mod hooks {
 struct ItemStack { item: String, count: u32, damage: u32 }
 struct Items;
 impl Items { fn get(&self, id: &str) -> Option<()> { (id == "known").then_some(()) } }
@@ -54,6 +57,7 @@ fn stack_and_unknown_item() {
     assert!(game.native_item_stack(&mut batch, &stack, [2.0, 3.0], 32.0));
     assert_eq!(batch.vertices, vec![0, 1, 2]);
     assert_eq!(batch.scaled, Some((1, 2.0, 3.0, 2.0, 2.0)));
+}
 }
 """.replace("METHOD", actual)
         with tempfile.TemporaryDirectory() as folder:

@@ -76,6 +76,19 @@ item-decoration path, with absolute GUI coordinates. `Game::draw_recipe_book` ro
 open stock book through its own painter, while native screens keep their own book draw
 path. None of these draw stages changes the menu or sends a click.
 
+## Transforming or replacing an item icon
+
+`item_icon_draw` fires before the GUI draws an item's icon: the hotbar, container slots, the carried
+stack on the cursor and the other screens' item icons. Its event carries the `stack`, the icon's top-left
+`at`, the container screen `slot` it is drawn for (`-1` for none) and `carried` (the stack on the
+cursor). Set `cancelled` to skip the stock icon and draw your own with the event's `draw`:
+`draw.item_stack(stack, [at[0] - 2.0, at[1] - 2.0], 20.0)` draws it 25 % larger around its centre. The count, bar,
+cooldown shade and `item_decorations` still follow at the normal place. The hook runs each frame a stack is
+drawn, so keep it cheap; a mod that animates keeps its own state per container `slot` (scoped to the open screen), per `carried`
+stack, and, for the hotbar and other icons that arrive with `slot = -1`, per `at`; it reads
+`draw.game_time_delta_ticks()` for the frame time. `item_stack` called from this hook draws the item model only, so the
+bar and count are not drawn twice. NeoForge has no counterpart.
+
 ## Replace the ping bars in the player list
 
 Use the client hooks `tab_list_latency_width` and `tab_list_latency_draw` together. The first runs

@@ -1,0 +1,2 @@
+# The item_icon_draw hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::item_icon_draw::tests::a_mod_replaces_a_slot_icon lib daily resources

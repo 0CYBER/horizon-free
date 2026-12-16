@@ -9,8 +9,28 @@ impl Game<'_> {
     pub(super) fn draw_item(&self, batch: &mut HudBatch, stack: &ItemStack, x: f32, y: f32) {
         // `GuiGraphicsExtractor.item`: the resolved item model (tints, foil and
         // special renderers included), then the decorations.
-        self.draw_item_model(batch, stack, x, y);
+        self.draw_item_icon(batch, stack, x, y, -1, false);
         self.draw_item_decorations(batch, stack, x, y, None);
+    }
+    /// The icon of `stack` at (x, y): the resolved item model, unless an `item_icon_draw`
+    /// listener cancels it and draws its own. `slot` is the container screen slot the icon
+    /// is drawn for, `-1` for none; `carried` marks the stack on the cursor.
+    pub(in crate::game) fn draw_item_icon(
+        &self,
+        batch: &mut HudBatch,
+        stack: &ItemStack,
+        x: f32,
+        y: f32,
+        slot: i32,
+        carried: bool,
+    ) {
+        let mut canceled = false;
+        if mod_api::__private::listened(mod_api::HookId::ItemIconDraw) {
+            self.native_item_icon_draw(stack, [x, y], slot, carried, batch, &mut canceled);
+        }
+        if !canceled {
+            self.draw_item_model(batch, stack, x, y);
+        }
     }
     /// `extractSlot` of slot `slot` holding `stack` at (x, y): during a quick
     /// craft drag a dragged slot shows what it would hold over a white
@@ -42,7 +62,7 @@ impl Game<'_> {
             None => (stack.as_ref(), false),
         };
         if let Some(stack) = shown {
-            self.draw_item_model(batch, stack, x, y);
+            self.draw_item_icon(batch, stack, x, y, i32::try_from(slot).unwrap_or(-1), false);
             let text = capped.then(|| format!("\u{a7}e{}", stack.count));
             self.draw_item_decorations(batch, stack, x, y, text);
         } else if stack.is_none()
@@ -63,7 +83,9 @@ impl Game<'_> {
             }
             stack.count = left;
         }
-        self.draw_item(batch, &stack, self.cursor.0 - 8.0, self.cursor.1 - 8.0);
+        let (x, y) = (self.cursor.0 - 8.0, self.cursor.1 - 8.0);
+        self.draw_item_icon(batch, &stack, x, y, -1, true);
+        self.draw_item_decorations(batch, &stack, x, y, None);
     }
     /// The quick craft drag in progress, as the menu engine previews it.
     pub(super) fn drag_view(&mut self) -> Option<DragView> {
