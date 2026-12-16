@@ -1797,6 +1797,47 @@ impl<'a> Game<'a> {
         });
         mobs.chain(general).collect()
     }
+    /// The per-category counts `NaturalSpawner.createState` records in
+    /// `lastSpawnState`, without building `GameLevel`, `PotentialCalculator`,
+    /// or `LocalMobCapCalculator`. Used when `spawn_mobs` is off and no spawn
+    /// attempts will read the full `SpawnState`.
+    fn natural_category_counts(&self) -> [i32; 8] {
+        let mut counts = [0i32; 8];
+        for m in &self.mobs {
+            if m.persistent || horizon_client::mobs::ai::requires_custom_persistence(m) {
+                continue;
+            }
+            let category = Category::from_name(&m.kind.category);
+            if category == Category::Misc {
+                continue;
+            }
+            let cx = (m.position.x.floor() as i32) >> 4;
+            let cz = (m.position.z.floor() as i32) >> 4;
+            if self.world.chunks.contains_key(&(cx, cz)) {
+                counts[category as usize] += 1;
+            }
+        }
+        let catalog = crate::game::general::general_type_catalog();
+        for row in &self.resident_entities.general.rows {
+            use mod_api::MobCategory as M;
+            let category = match crate::game::general::mob_category(catalog.category(row.type_slot))
+            {
+                M::Monster => Category::Monster,
+                M::Creature => Category::Creature,
+                M::WaterCreature => Category::WaterCreature,
+                _ => Category::Misc,
+            };
+            if category == Category::Misc {
+                continue;
+            }
+            let cx = (row.position.x.floor() as i32) >> 4;
+            let cz = (row.position.z.floor() as i32) >> 4;
+            if self.world.chunks.contains_key(&(cx, cz)) {
+                counts[category as usize] += 1;
+            }
+        }
+        counts
+    }
     /// `NaturalSpawner.createState` for a pass over the level in place, under
     /// its spawn limits (`SpawnPolicy`).
     pub(super) fn natural_spawn_state(
@@ -1881,12 +1922,6 @@ impl<'a> Game<'a> {
             *self.world.inhabited.entry(key).or_insert(0) += 1;
         }
         laps.lap("sn_inhabited");
-        let mut random = std::mem::replace(
-            &mut self.world.random,
-            horizon_core::random::LevelRandom::for_level(LegacyRandom::new(0)),
-        );
-        let mut pending = Vec::new();
-        let last_state;
         // The candidates are shuffled (and thunder rolled over them)
         // before the spawn level exists, so the strikes can land with
         // the game still mutable: in vanilla the rolls happen inside the
@@ -1899,7 +1934,7 @@ impl<'a> Game<'a> {
         // (vanilla's predates it) (#11375).
         // Util.shuffle, every pass: it draws from the level's random even when no
         // category may spawn.
-        shuffle_spawning_chunks(&mut scratch.candidates, &mut random);
+        shuffle_spawning_chunks(&mut scratch.candidates, &mut self.world.random);
         laps.lap("sn_shuffle");
         if self.thundering_now() {
             let levels = self.tickets.levels();
@@ -1909,19 +1944,33 @@ impl<'a> Game<'a> {
                 .copied()
                 .filter(|&(x, z)| levels.random_ticking(x, z))
                 .collect();
-            // The stream goes back in for the rolls: a strike's target
-            // pick and its trap horse's yaw draw from `world.random`
-            // themselves, and those draws must land in the level stream
-            // (the placeholder taken out for the attempts would lose
-            // them). The attempts retake it right after.
-            self.world.random = random;
             self.thunder_pass(&chunks);
             laps.lap("sn_thunder");
-            random = std::mem::replace(
-                &mut self.world.random,
-                horizon_core::random::LevelRandom::for_level(LegacyRandom::new(0)),
-            );
         }
+        // `ServerChunkCache.tickChunks` still collects/shuffles spawning
+        // chunks, advances inhabited time, ticks thunder, and refreshes
+        // `lastSpawnState` when `spawn_mobs` (`RULE_DOMOBSPAWNING`) is off,
+        // but uses an empty category list. Refresh the lightweight category
+        // counts for the debug overlay and region census, and skip building
+        // `GameLevel`, `Counted`, `SpawnPlayer`, `LocalMobCapCalculator`,
+        // `PotentialCalculator`, and spawn attempts.
+        if !self
+            .ui
+            .rules
+            .bool_at(horizon_client::gamerules::vanilla::SPAWN_MOBS)
+        {
+            let last_state = (spawnable, self.natural_category_counts());
+            self.spawn_counts.insert(self.dim, last_state);
+            self.regions.last_caps = Some(last_state);
+            self.spawn_scratch = scratch;
+            return;
+        }
+        let mut random = std::mem::replace(
+            &mut self.world.random,
+            horizon_core::random::LevelRandom::for_level(LegacyRandom::new(0)),
+        );
+        let mut pending = Vec::new();
+        let last_state;
         let extras = {
             let level = self.natural_level();
             laps.lap("sn_level");
@@ -2335,6 +2384,83 @@ mod tests {
             );
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn spawn_mobs_off_keeps_inhabited_shuffle_thunder_and_counts() {
+        use horizon_client::{chunk::Chunk, gamerules::Value, motion::PlayerMotion};
+        use std::sync::Arc;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            game.options.dedicated = Some(Vec::new());
+            // Two ticking candidate chunks `(0, 0)` and `(1, 0)` surrounded by
+            // their eight loaded neighbors so `ticking_chunk` accepts both and
+            // `Util.shuffle` draws from the level random.
+            for x in -1..=2 {
+                for z in -1..=1 {
+                    let mut chunk = Chunk::empty(x, z);
+                    chunk.lit = (x == 0 || x == 1) && z == 0;
+                    game.world.chunks.insert((x, z), Arc::new(chunk));
+                }
+            }
+            game.tickets.update(None);
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 64.0, 8.5)).unwrap());
+            let mut scratch = SpawnScratch::default();
+            let spawnable = game.spawning_chunks(&game.level_players(), &mut scratch);
+            assert_eq!(scratch.candidates.len(), 2);
+            assert!(scratch.candidates.contains(&(0, 0)));
+            assert!(scratch.candidates.contains(&(1, 0)));
+
+            assert!(game.ui.rules.set("spawn_mobs", Value::Bool(false)));
+            game.world.inhabited.clear();
+            game.spawn_counts.clear();
+            game.regions.last_caps = None;
+            game.world.random.set_seed(12345);
+            let mut expected_rng =
+                horizon_core::random::LevelRandom::for_level(LegacyRandom::new(12345));
+            let mut expected_chunks = vec![(0, 0), (1, 0)];
+            shuffle_spawning_chunks(&mut expected_chunks, &mut expected_rng);
+
+            game.spawn_natural();
+
+            // Inhabited time still increments, shuffle still draws once from
+            // the level random, counts are refreshed, and no spawn attempts run.
+            assert_eq!(game.world.inhabited.get(&(0, 0)), Some(&1));
+            assert_eq!(game.world.inhabited.get(&(1, 0)), Some(&1));
+            assert_eq!(game.world.random.next_long(), expected_rng.next_long());
+            assert_eq!(game.spawn_counts.get(&game.dim), Some(&(spawnable, [0; 8])));
+            assert_eq!(game.regions.last_caps, Some((spawnable, [0; 8])));
+            assert!(game.mobs.is_empty());
+
+            // With thunder active, `thunder_pass` also still rolls per chunk.
+            game.world.weather = horizon_client::world::Weather {
+                clear_time: 0,
+                rain_time: 6000,
+                thunder_time: 6000,
+                raining: true,
+                thundering: true,
+                rain_level: (1.0, 1.0),
+                thunder_level: (1.0, 1.0),
+            };
+            assert!(game.thundering_now());
+            game.world.random.set_seed(12345);
+            let mut expected_thunder_rng =
+                horizon_core::random::LevelRandom::for_level(LegacyRandom::new(12345));
+            let mut expected_thunder_chunks = vec![(0, 0), (1, 0)];
+            shuffle_spawning_chunks(&mut expected_thunder_chunks, &mut expected_thunder_rng);
+            for _ in 0..2 {
+                assert_ne!(expected_thunder_rng.next_int_bound(100_000).unwrap(), 0);
+            }
+            game.spawn_natural();
+            assert_eq!(game.world.inhabited.get(&(0, 0)), Some(&2));
+            assert_eq!(game.world.inhabited.get(&(1, 0)), Some(&2));
+            assert_eq!(
+                game.world.random.next_long(),
+                expected_thunder_rng.next_long()
+            );
+            assert!(game.mobs.is_empty());
+        });
+    }
+
     fn player(x: f64, y: f64, z: f64, spectator: bool) -> LevelPlayer {
         // Each player is someone of its own: the counter tells them apart.
         use std::sync::atomic::{AtomicU64, Ordering};
