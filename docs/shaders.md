@@ -576,7 +576,9 @@ The shadow map is most of what a pack with `[shadow]` costs: each frame the terr
 Options can size it, so players pick their own quality. While `option` is off there is no map and no shadow pass
 (`frame.has_shadow` reads 0); `resolution_option` and `distance_option` name an `int` option, or a `choice` whose values
 are numbers, whose value replaces `resolution` or `distance`, checked against their ranges. Changing one rebuilds the map
-at the new size. These two need no `override` in your WGSL: the frame has the map's size.
+at the new size. These two need no `override` in your WGSL: the frame has the map's size. `entities_option`
+names a `bool` option that lets entities cast into the map while it is on (a "mob shadows" switch): while it is off the
+map holds the terrain alone and entities get vanilla's round shadows back. It needs no `override` either.
 
 ```toml
 [shadow]

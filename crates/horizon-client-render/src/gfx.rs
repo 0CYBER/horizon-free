@@ -6506,6 +6506,11 @@ impl Renderer {
     pub fn native_shadow(&self) -> bool {
         self.executor.is_some_and(|c| c.shadow)
     }
+    /// Whether the running Horizon pack's shadow map takes the entities
+    /// (`[shadow] entities_option`), in place of their round shadows.
+    pub fn native_entity_shadow(&self) -> bool {
+        self.executor.is_some_and(|c| c.entity_shadow)
+    }
     /// What a shader pack's shadow pass draws of the entities this frame: (entities or block
     /// entities other than the player, so those Horizon's culling hides from the camera are
     /// kept for it; the local player, so its model is built in first person too). (false,

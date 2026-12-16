@@ -532,7 +532,7 @@ impl NativePack {
                         normals: &frame.pbr[0],
                     })
                 });
-                NativeShadow::new(
+                let mut shadow = NativeShadow::new(
                     device,
                     terrain,
                     &frame,
@@ -540,7 +540,9 @@ impl NativePack {
                     vertex,
                     constants,
                     grid,
-                )
+                )?;
+                shadow.entities = option_on(constants, s.entities_option.as_ref());
+                Ok::<_, String>(shadow)
             })
             .transpose()?;
         // The mirror is drawn for a material that reads it, while `[reflection] option` is on.
@@ -887,6 +889,7 @@ impl NativePack {
         let engine_resolve = !self.post.chain() && !self.frame.linear;
         Capabilities {
             shadow: self.shadow.is_some(),
+            entity_shadow: self.shadow.as_ref().is_some_and(|s| s.entities),
             reflection: self.frame.reflects,
             // GPU culling doesn't list the sections `[displacement]`'s grid takes quads from.
             displacement: self.displacement.is_some(),
@@ -1812,6 +1815,99 @@ file = \"material.wgsl\"
         }
         let report = check(&Pack::from_files(files).unwrap()).unwrap();
         NativePack::new(device, queue, &terrain, report, &[], Default::default())
+    }
+
+    /// `[shadow] entities_option`: while its option is 0 the pack's shadow map takes the terrain
+    /// alone and entities keep their round shadows (`Capabilities::entity_shadow`); on, or
+    /// without the key, entities cast. The map itself is drawn either way.
+    #[test]
+    fn a_packs_option_turns_the_entities_in_its_shadow_map_off() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some(adapter) = crate::gfx::test_gpu::adapter() else {
+            return;
+        };
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+        .unwrap();
+        let (globals, empty) = terrain_layouts(&device);
+        let pbr = [0, 1].map(|_| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: 4,
+                    height: 4,
+                    depth_or_array_layers: 2,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+        });
+        let entities = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &super::super::entity_binding_entries(),
+        });
+        // The retained block entities' place (the renderer's static entity group 1).
+        let retained = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let shape = TerrainShape {
+            pbr: Some(&pbr),
+            entities: &entities,
+            retained_entities: &retained,
+            ..terrain_shape(&globals, &empty)
+        };
+        let mob_shadows = "[[options]]\nid = \"mob_shadows\"\nname = \"Mob shadows\"\n\
+                           type = \"bool\"\ndefault = true\n";
+        // Without the key the option would be unused, which the check refuses: the pack then
+        // has none.
+        let built = |shadow: &str, constants: &[(String, f64)]| {
+            let options = if shadow.is_empty() { "" } else { mob_shadows };
+            let report = pack(&format!(
+                "[material]\nfile = \"material.wgsl\"\n[shadow]\n{shadow}{options}"
+            ));
+            let (pack, _) = NativePack::new(
+                &device,
+                &queue,
+                &shape,
+                report,
+                constants,
+                Default::default(),
+            )
+            .unwrap();
+            let caps = pack.capabilities();
+            (caps.shadow, caps.entity_shadow)
+        };
+        let keyed = "entities_option = \"mob_shadows\"\n";
+        let off = [("mob_shadows".to_owned(), 0.0)];
+        let on = [("mob_shadows".to_owned(), 1.0)];
+        assert_eq!(
+            built(keyed, &off),
+            (true, false),
+            "option off: terrain only"
+        );
+        assert_eq!(built(keyed, &on), (true, true), "option on: entities cast");
+        assert_eq!(built(keyed, &[]), (true, true), "the option's default, on");
+        assert_eq!(
+            built("", &off),
+            (true, true),
+            "without the key: entities cast"
+        );
     }
 
     /// A pack whose terrain takes the quads' looks (`TerrainShape::looks`): its material,

@@ -117,6 +117,19 @@ fn the_options_sizing_the_shadow_map_need_no_override() {
         &manifest(""),
         "option \"shadow_size\": no stage declares `override shadow_size: u32`",
     );
+    // The engine draws the entities into the map or not: their option needs no override either.
+    let mut files = sample().files;
+    let text = manifest("resolution_option = \"shadow_size\"\nentities_option = \"mob_shadows\"\n");
+    let text = format!(
+        "{text}[[options]]\nid = \"mob_shadows\"\nname = \"Mob shadows\"\ntype = \"bool\"\n\
+         default = true\n"
+    );
+    files.insert(MANIFEST.into(), text.into_bytes());
+    let report = check(&Pack::from_files(files).unwrap()).unwrap();
+    assert_eq!(
+        report.shadow.unwrap().entities_option.as_deref(),
+        Some("mob_shadows")
+    );
 }
 
 #[test]

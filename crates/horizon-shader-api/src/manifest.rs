@@ -288,6 +288,10 @@ pub struct Shadow {
     /// replaces `distance`.
     #[serde(default)]
     pub distance_option: Option<String>,
+    /// A `bool` option entities cast into the map while it is on, if any: while it is off only
+    /// the terrain is drawn, and entities keep vanilla's round shadows as without a map.
+    #[serde(default)]
+    pub entities_option: Option<String>,
 }
 
 impl Default for Shadow {
@@ -300,6 +304,7 @@ impl Default for Shadow {
             option: None,
             resolution_option: None,
             distance_option: None,
+            entities_option: None,
         }
     }
 }
@@ -1442,6 +1447,15 @@ impl Manifest {
                 && !options.iter().any(|o| o.id == *id)
             {
                 return Err(err(format!("shadow.option: `{id}` is no option")));
+            }
+            if let Some(id) = &s.entities_option
+                && !options
+                    .iter()
+                    .any(|o| o.id == *id && matches!(o.kind, OptionKind::Bool { .. }))
+            {
+                return Err(err(format!(
+                    "shadow.entities_option: `{id}` is no bool option"
+                )));
             }
             let resolution = |v: f64| v.fract() == 0.0 && SHADOW_RESOLUTIONS.contains(&(v as u32));
             if let Some(id) = &s.resolution_option

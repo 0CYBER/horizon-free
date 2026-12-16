@@ -47,7 +47,7 @@ mod post {
     impl PackPost { __CASTERS__ }
 }
 #[derive(Clone, Copy)]
-struct Capabilities { shadow: bool }
+struct Capabilities { shadow: bool, entity_shadow: bool }
 struct Renderer { pack_post: Option<(i32, Option<post::PackPost>)>, executor: Option<Capabilities> }
 impl Renderer { __NATIVE__ __GETTER__ }
 #[derive(Clone, Copy, PartialEq)]
@@ -86,7 +86,11 @@ fn scene(kind: &str, dim: Dim, enabled: bool, sprite: bool) -> Game {
         dim,
         renderer: (kind != "no_renderer").then_some(Renderer {
             pack_post,
-            executor: (kind == "native").then_some(Capabilities { shadow: true }),
+            executor: match kind {
+                "native" => Some(Capabilities { shadow: true, entity_shadow: true }),
+                "native_no_entities" => Some(Capabilities { shadow: true, entity_shadow: false }),
+                _ => None,
+            },
         }),
         settings: Settings { entity_shadows: enabled },
         pack: Pack { polytone_colors: Colors { shadows: kind != "pack_hides" } },
@@ -96,8 +100,11 @@ fn scene(kind: &str, dim: Dim, enabled: bool, sprite: bool) -> Game {
     }
 }
 '''
+    native = method(gfx, "native_shadow")
+    if "pub fn native_entity_shadow(" in gfx:
+        native += method(gfx, "native_entity_shadow")
     source = (support.replace("__CASTERS__", method(post, "shadow_casters"))
-              .replace("__NATIVE__", method(gfx, "native_shadow"))
+              .replace("__NATIVE__", native)
               .replace("__GETTER__", getter).replace("__GUARD__", guard))
     # Independent expected outcomes: a full standard entity caster owns the
     # mob shadow in each dimension. Native shadows own it only in the Overworld.
@@ -112,6 +119,8 @@ fn scene(kind: &str, dim: Dim, enabled: bool, sprite: bool) -> Game {
         ("no_pack", [73, 73, 73]),
         ("no_renderer", [73, 73, 73]),
         ("native", [None, 73, 73]),
+        # A Horizon pack whose `[shadow] entities_option` is off draws no entities: the blob stays.
+        ("native_no_entities", [73, 73, 73]),
         ("pack_hides", [None, None, None]),
     ]
     for kind, expected in rows:

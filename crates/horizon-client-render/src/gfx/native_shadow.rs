@@ -433,6 +433,9 @@ pub struct NativeShadow {
     /// The pack's `[vertex]` stage places the terrain's corners, maybe anew each frame (waving
     /// plants): its map is never kept for the Shadow Cache.
     pub moving: bool,
+    /// Entities cast into the map (`[shadow] entities_option` is absent or on); else only the
+    /// terrain is drawn.
+    pub entities: bool,
 }
 
 /// The entity draw's shader. Like the terrain's (`shader_source`), it declares `Frame` without
@@ -819,6 +822,7 @@ impl NativeShadow {
             group,
             displaced,
             moving: vertex.is_some(),
+            entities: true,
         })
     }
 }
@@ -906,7 +910,7 @@ impl super::native_pack::NativePack {
         let map = &mut self.frame.shadow_map;
         map.cached = key;
         let (quads, shadow_only) = (lists.entity_quads, lists.shadow_only_quads);
-        if quads > 0 || shadow_only > 0 {
+        if shadow.entities && (quads > 0 || shadow_only > 0) {
             let mut pass = map.begin_entities(encoder, "Native shader pack entity shadow");
             pass.set_pipeline(&shadow.entity);
             pass.set_bind_group(0, lists.entity_group, &[]);

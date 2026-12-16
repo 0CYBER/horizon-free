@@ -119,8 +119,8 @@ impl EntityOcclusion {
         self.shadow_casters = match (renderer, has_pack) {
             (Some(r), true) => r.pack_shadow_casters(),
             // A native pack's shadow pass has no spans to hide entities with: it only needs
-            // the first-person model.
-            (Some(r), false) => (false, r.native_shadow()),
+            // the first-person model, while entities cast (`[shadow] entities_option`).
+            (Some(r), false) => (false, r.native_entity_shadow()),
             _ => (false, false),
         };
     }
