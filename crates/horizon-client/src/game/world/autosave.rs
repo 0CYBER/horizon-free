@@ -58,8 +58,19 @@ impl Game<'_> {
         self.player_autosaves.writes_finished()
     }
 
-    pub(super) fn save_game_metadata(&mut self) -> Result<()> {
+    /// `wait` makes this save synchronous: `level.dat` is written here, and a pending autosave
+    /// write of it is waited for. The autosave queues the tag its tick built and lets the
+    /// metadata writer put the file in place.
+    pub(super) fn save_game_metadata(&mut self, wait: bool) -> Result<()> {
         self.save.check_storage()?;
+        // An earlier autosave's `level.dat` may still be in flight: it goes before this
+        // tick's, so the tag built below and any synchronous write cannot be overtaken.
+        // An earlier failure is logged rather than blocking this newer save from replacing it.
+        if let Err(error) = self.world_writes.flush() {
+            log::warn!(
+                "Horizon: an earlier autosave's level.dat did not reach the disk: {error}"
+            );
+        }
         self.save_maps();
         self.save_random_sequences();
         self.save_fight();
@@ -94,14 +105,27 @@ impl Game<'_> {
             // Crash teardown: `sync_level` filled the player from whatever is in place, not
             // from the owner's last consistent state.
             self.level.write_keeping_player(&self.world_root)?;
-        } else {
+            self.world_writes.clear_error();
+            self.drop_legacy_pack_selection();
+        } else if wait {
             write_level_for_role(
                 &mut self.level,
                 &self.world_root,
                 self.options.execution_role,
             )?;
+            self.world_writes.clear_error();
+            self.drop_legacy_pack_selection();
+        } else {
+            let mut dat = build_level_for_role(
+                &mut self.level,
+                &self.world_root,
+                self.options.execution_role,
+            )?;
+            if let Some(path) = self.legacy_pack_selection_to_drop() {
+                dat = dat.remove_after_write(path);
+            }
+            self.world_writes.write(dat)?;
         }
-        self.drop_legacy_pack_selection();
         // PlayerEvent.SaveToFile for the owner, once level.dat is written.
         if let Some((uuid, name)) = stored_owner {
             let directory = horizon_client::lan::playerdata::directory(&self.world_root);
@@ -240,7 +264,7 @@ impl Game<'_> {
         } else {
             None
         };
-        self.save_game_metadata()?;
+        self.save_game_metadata(wait)?;
         let players_finished = self.finish_player_autosaves(wait)?;
         if wait
             && let Some(round) = region_round

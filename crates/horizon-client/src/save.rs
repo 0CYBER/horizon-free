@@ -3635,6 +3635,12 @@ pub struct SaveDir {
     /// a successful read, and whole when the level closes
     /// ([`Self::clear_failed_entity_reads`]).
     failed_entity_reads: Mutex<HashSet<(i32, i32)>>,
+    /// Chunks whose entity record this folder knows holds entities. An empty
+    /// save writes no record, and a delete of a record that was never written
+    /// changes nothing, so [`Self::write_entities`] queues a delete only for a
+    /// chunk in this set. A successful entity read refreshes what a chunk
+    /// holds, and a save of entities adds its chunk.
+    entity_records: Arc<Mutex<HashSet<(i32, i32)>>>,
 }
 fn intern_saved_fluids(root: &NamedTag) {
     if let Some(Tag::List(entities)) = root.tag.get("block_entities") {
@@ -3849,6 +3855,7 @@ impl SaveDir {
             section_palettes: section_nbt::new_budget(),
             block_entities: Arc::default(),
             failed_entity_reads: Default::default(),
+            entity_records: Default::default(),
         }
     }
     /// Mark this as a server-owned world save, not a remote cache.
@@ -4420,16 +4427,39 @@ impl SaveDir {
             return Err(format!("failed to read saved entities for chunk ({x}, {z})").into());
         };
         let entities = match root.as_ref().and_then(|root| root.tag.get("Entities")) {
-            Some(Tag::List(list)) => list.clone(),
+            Some(Tag::List(list)) => {
+                self.note_entity_record(x, z, !list.is_empty());
+                list.clone()
+            }
             _ if root.is_some() && self.backend.is_some() => {
                 self.report_read_failure("entities", x, z, &"invalid saved entity list");
                 self.note_entity_read_failure(x, z);
                 return Err(format!("invalid saved entity list for chunk ({x}, {z})").into());
             }
-            _ => Vec::new(),
+            _ => {
+                self.note_entity_record(x, z, false);
+                Vec::new()
+            }
         };
         self.forget_entity_read_failure(x, z);
         Ok(entities)
+    }
+    /// What the chunk's entity record holds, as [`Self::load_entities`] read it: an empty
+    /// record is no record for saving.
+    fn note_entity_record(&self, x: i32, z: i32, present: bool) {
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut records = self
+            .entity_records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if present {
+            records.insert((x, z));
+        } else if !pending.contains_key(&(Folder::Entities, x, z)) {
+            records.remove(&(x, z));
+        }
     }
     fn note_entity_read_failure(&self, x: i32, z: i32) {
         self.failed_entity_reads
@@ -4802,29 +4832,58 @@ impl SaveDir {
         // A chunk whose entity read failed keeps its stored record: writing
         // its list here (empty, since nothing was read) would delete the very
         // record that could not be read. Healthy chunks in the same batch
-        // still save.
+        // still save. A chunk with no entities and no record writes nothing:
+        // most resident chunks carry no entities, and a delete of a record
+        // that was never written changes nothing.
         let records = {
-            let failed = self
-                .failed_entity_reads
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            chunks
+            enum Queued {
+                Write((i32, i32), Vec<Tag>),
+                Erase((i32, i32)),
+            }
+            let mut queued = Vec::with_capacity(chunks.len());
+            {
+                let failed = self
+                    .failed_entity_reads
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let present = self
+                    .entity_records
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                for ((x, z), entities) in chunks {
+                    if failed.contains(&(x, z)) {
+                        continue;
+                    }
+                    if !entities.is_empty() {
+                        queued.push(Queued::Write((x, z), entities));
+                        continue;
+                    }
+                    if present.contains(&(x, z)) {
+                        queued.push(Queued::Erase((x, z)));
+                    }
+                }
+            }
+            // The locks are released above: building the tags must not hold up a chunk loader
+            // reading another chunk's entities.
+            queued
                 .into_iter()
-                .filter(|((x, z), _)| !failed.contains(&(*x, *z)))
-                .map(|((x, z), entities)| {
-                    let tag = (!entities.is_empty()).then(|| NamedTag {
-                        name: "".into(),
-                        tag: Tag::compound([
-                            ("DataVersion", Tag::Int(DATA_VERSION)),
-                            ("Position", Tag::IntArray(vec![x, z])),
-                            ("Entities", Tag::List(entities)),
-                        ]),
-                    });
-                    ((x, z), tag)
+                .map(|queued| match queued {
+                    Queued::Write((x, z), entities) => (
+                        (x, z),
+                        Some(NamedTag {
+                            name: "".into(),
+                            tag: Tag::compound([
+                                ("DataVersion", Tag::Int(DATA_VERSION)),
+                                ("Position", Tag::IntArray(vec![x, z])),
+                                ("Entities", Tag::List(entities)),
+                            ]),
+                        }),
+                    ),
+                    Queued::Erase(key) => (key, None),
                 })
                 .collect()
         };
-        // The lock is released here: `write_records_fenced` waits for the disk when
+        // The locks are released: `write_records_fenced` waits for the disk when
         // `wait`, and chunk loaders reading entities must not stall behind it.
         self.write_records_fenced("entities", records, wait, fence)
     }
@@ -5462,6 +5521,211 @@ pub fn write_dat_checked(
 /// point (`player-confirm`) replies only once its files are.
 pub fn write_dat_durable(path: &Path, tag: Tag) -> Result<()> {
     write_dat_as(path, tag, true)
+}
+
+/// A `level.dat` the tick built ([`Level::build_dat`]), for [`DatWrites`]: the file, the tag,
+/// and how the world replaces it — the native world's durable atomic replacement, or
+/// `write_dat`'s `<name>_new`/`_old` pair.
+pub struct LevelDat {
+    path: PathBuf,
+    tag: Tag,
+    atomic: bool,
+    remove_after_write: Option<PathBuf>,
+}
+
+impl LevelDat {
+    /// Remove `path` only after this metadata file has been written successfully.
+    pub fn remove_after_write(mut self, path: PathBuf) -> Self {
+        self.remove_after_write = Some(path);
+        self
+    }
+
+    fn write(self) -> Result<()> {
+        if self.atomic {
+            write_dat_atomic(&self.path, self.tag)?;
+        } else {
+            write_dat(&self.path, self.tag)?;
+        }
+        if let Some(path) = self.remove_after_write {
+            let _ = fs::remove_file(path);
+        }
+        Ok(())
+    }
+}
+
+struct DatWriter {
+    send: mpsc::Sender<LevelDat>,
+    done: mpsc::Receiver<DatWriteResult>,
+    thread: std::thread::JoinHandle<()>,
+}
+type DatWriteResult = std::result::Result<(), String>;
+
+/// One FIFO writer for the world's metadata files, so the autosave does not compress and
+/// write `level.dat` on the tick thread. Each tag is built on the caller's thread from the
+/// state of that tick; the writer thread gzips it and puts it in place in submission order.
+/// [`Self::flush`] waits for every write queued so far, and the last write of a path wins.
+#[derive(Default)]
+pub struct DatWrites {
+    writer: Option<DatWriter>,
+    pending: usize,
+    error: Option<String>,
+}
+
+impl DatWrites {
+    /// Queue `dat`; without a writer thread (it could not start, or stopped) the file is
+    /// written here instead.
+    pub fn write(&mut self, dat: LevelDat) -> Result<()> {
+        if self.writer.is_none() {
+            let (send, receive) = mpsc::channel::<LevelDat>();
+            let (results, complete) = mpsc::channel();
+            match std::thread::Builder::new()
+                .name("horizon-world-writer".into())
+                .spawn(move || {
+                    for dat in receive {
+                        let _ = results.send(dat.write().map_err(|e| e.to_string()));
+                    }
+                }) {
+                Ok(thread) => {
+                    self.writer = Some(DatWriter {
+                        send,
+                        done: complete,
+                        thread,
+                    })
+                }
+                Err(error) => {
+                    log::warn!(
+                        "Horizon: cannot start the world metadata writer, writing inline: {error}"
+                    )
+                }
+            }
+        }
+        let Some(send) = self.writer.as_ref().map(|writer| writer.send.clone()) else {
+            return match dat.write() {
+                Ok(()) => {
+                    self.error = None;
+                    Ok(())
+                }
+                Err(error) => {
+                    self.error = Some(error.to_string());
+                    Err(error)
+                }
+            };
+        };
+        match send.send(dat) {
+            Ok(()) => {
+                self.pending += 1;
+                Ok(())
+            }
+            Err(mpsc::SendError(dat)) => {
+                // The writer stopped: collect what it reported, drop it, and write here.
+                // Whatever it had queued and did not write is gone, so the save reports that
+                // rather than waiting on a count that can no longer reach zero.
+                self.drain();
+                if let Some(writer) = self.writer.take() {
+                    drop(writer.send);
+                    let _ = writer.thread.join();
+                }
+                self.pending = 0;
+                match dat.write() {
+                    Ok(()) => {
+                        self.error = None;
+                        Ok(())
+                    }
+                    Err(error) => {
+                        self.error = Some(error.to_string());
+                        Err(error)
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether every write queued so far is on the disk. Unlike [`Self::flush`] this does not
+    /// wait: a failure stays latched until a later write succeeds (or [`Self::clear_error`] is
+    /// called after a synchronous replacement write or world close).
+    pub fn writes_finished(&mut self) -> Result<bool> {
+        self.drain();
+        if let Some(error) = &self.error {
+            return Err(error.clone().into());
+        }
+        Ok(self.pending == 0)
+    }
+
+    /// Wait for every write queued so far, reporting any unrecovered failure.
+    pub fn flush(&mut self) -> Result<()> {
+        self.collect();
+        if let Some(error) = &self.error {
+            return Err(error.clone().into());
+        }
+        Ok(())
+    }
+
+    /// Clear a latched write failure after a synchronous replacement write succeeded or the
+    /// world closed.
+    pub fn clear_error(&mut self) {
+        self.error = None;
+    }
+
+    fn collect(&mut self) {
+        let Some(writer) = &self.writer else {
+            return;
+        };
+        let mut pending = std::mem::take(&mut self.pending);
+        while pending > 0 {
+            match writer.done.recv() {
+                Ok(Ok(())) => {
+                    self.error = None;
+                    pending -= 1;
+                }
+                Ok(Err(error)) => {
+                    log::warn!("Horizon: {error}");
+                    self.error = Some(error);
+                    pending -= 1;
+                }
+                Err(_) => {
+                    self.error = Some("the world metadata writer stopped".into());
+                    self.pending = 0;
+                    return;
+                }
+            }
+        }
+        self.pending = 0;
+    }
+
+    /// Collect the results of writes that already finished, without waiting for the rest.
+    fn drain(&mut self) {
+        let Some(writer) = &self.writer else {
+            return;
+        };
+        while self.pending > 0 {
+            match writer.done.try_recv() {
+                Ok(Ok(())) => {
+                    self.error = None;
+                    self.pending -= 1;
+                }
+                Ok(Err(error)) => {
+                    log::warn!("Horizon: {error}");
+                    self.error = Some(error);
+                    self.pending -= 1;
+                }
+                Err(mpsc::TryRecvError::Empty) => return,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some("the world metadata writer stopped".into());
+                    self.pending = 0;
+                    return;
+                }
+            }
+        }
+    }
+}
+
+impl Drop for DatWrites {
+    fn drop(&mut self) {
+        if let Some(writer) = self.writer.take() {
+            drop(writer.send);
+            let _ = writer.thread.join();
+        }
+    }
 }
 
 /// `bytes` written to `path` through `<name>_new` and a rename, synced to the disk as
@@ -6827,7 +7091,8 @@ impl Level {
         if !native_creation_needs_metadata(dir)? {
             write_level_guard(dir)?;
         }
-        self.write_level_files(dir, true, false, false, true)
+        self.build_level_files(dir, true, false, false, true)?
+            .write()
     }
     /// Dedicated servers save connected players separately.
     pub fn write_without_player(&mut self, dir: &Path) -> Result<()> {
@@ -6866,6 +7131,22 @@ impl Level {
         upload: bool,
         keep_legacy_player: bool,
     ) -> Result<()> {
+        self.build_dat(dir, write_player, upload, keep_legacy_player)?
+            .write()
+    }
+
+    /// Everything [`Self::write_internal`] does but the final level file write: the file, the
+    /// tag the tick built and how the world replaces it, for the game's metadata writer. The
+    /// player file and the saved-data files are written here, as [`Self::write_internal`]
+    /// writes them. The caller must not have another write of that file queued: the tag is
+    /// built from what is on the disk now.
+    pub fn build_dat(
+        &mut self,
+        dir: &Path,
+        write_player: bool,
+        upload: bool,
+        keep_legacy_player: bool,
+    ) -> Result<LevelDat> {
         require_no_conversion_journal(dir)?;
         let native = is_native_world(dir);
         if upload {
@@ -6874,17 +7155,17 @@ impl Level {
         if native {
             validate_native_guard(dir)?;
         }
-        self.write_level_files(dir, write_player, upload, keep_legacy_player, native)
+        self.build_level_files(dir, write_player, upload, keep_legacy_player, native)
     }
 
-    fn write_level_files(
+    fn build_level_files(
         &mut self,
         dir: &Path,
         write_player: bool,
         upload: bool,
         keep_legacy_player: bool,
         native: bool,
-    ) -> Result<()> {
+    ) -> Result<LevelDat> {
         fs::create_dir_all(dir)?;
         if !native {
             restore_level_dat(dir);
@@ -7160,11 +7441,12 @@ impl Level {
             self.write_player(dir)?;
         }
         put(&mut root, "Data", data);
-        if native {
-            write_dat_atomic(&path, root)
-        } else {
-            write_dat(&path, root)
-        }
+        Ok(LevelDat {
+            path,
+            tag: root,
+            atomic: native,
+            remove_after_write: None,
+        })
     }
 }
 /// Loads saved chunks before falling back to generation.

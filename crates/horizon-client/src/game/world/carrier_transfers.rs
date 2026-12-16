@@ -245,6 +245,11 @@ impl Game<'_> {
             .unwrap_or(MAX_CARRIERS);
         #[cfg(not(test))]
         let capacity = MAX_CARRIERS;
+        // An autosave's `level.dat` may still be in flight: the store reads its in-use flag
+        // from the file, and `first_use` replaces it, so it must be the last write of it.
+        if let Err(error) = self.world_writes.flush() {
+            log::warn!("Horizon: an autosave's level.dat did not reach the disk: {error}");
+        }
         let mut store = match Store::open_with_capacity(&self.world_root, capacity) {
             Ok(crate::carrier_store::Opened::Live(store)) => store,
             Ok(crate::carrier_store::Opened::NeverUsed) => {

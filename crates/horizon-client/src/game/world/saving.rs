@@ -596,14 +596,16 @@ impl Game<'_> {
                         self.save_raids();
                         self.save.save_attachments(&self.world.attachments)?;
                         self.save_chunk_tickets()?;
-                        self.save_game_metadata()?;
+                        self.save_game_metadata(false)?;
                         save.stage = Stage::Writes;
                     }
                     Ok(false)
                 }
                 Stage::Writes => {
                     let players = self.finish_player_autosaves(false)?;
-                    Ok(self.save.writes_finished()? && players)
+                    let chunks = self.save.writes_finished()?;
+                    let metadata = self.world_writes.writes_finished()?;
+                    Ok(chunks && players && metadata)
                 }
             }
         })();
@@ -613,6 +615,9 @@ impl Game<'_> {
             && error.is::<horizon_client::save::StorageFailed>()
         {
             self.save.flush().ok();
+            if let Err(error) = self.world_writes.flush() {
+                log::warn!("Horizon: an autosave's level.dat did not reach the disk: {error}");
+            }
             result = self.finish_player_autosaves(true);
         }
         match result {

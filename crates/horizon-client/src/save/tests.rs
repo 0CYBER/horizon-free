@@ -6509,6 +6509,211 @@ fn a_failed_upgrade_leaves_the_tag_as_read() {
     assert_eq!(tag, before);
 }
 
+#[test]
+fn an_empty_entity_save_erases_only_records_a_read_or_save_put_there() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let save = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    // Nothing was ever written for (0, 0): the empty batch changes nothing, and no region
+    // file is made for it.
+    save.save_entities(vec![((0, 0), vec![])]).unwrap();
+    save.flush().unwrap();
+    assert!(!save.region_path("entities", 0, 0).exists());
+    // A record saved for (1, 0), read back by another folder, is erased by a later empty
+    // save of the folder that read it.
+    let entity = Tag::compound([("version", Tag::Int(1))]);
+    save.save_entities(vec![((1, 0), vec![entity.clone()])])
+        .unwrap();
+    save.flush().unwrap();
+    let reopened = SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD);
+    assert_eq!(reopened.load_entities(1, 0), vec![entity]);
+    reopened.save_entities(vec![((1, 0), vec![])]).unwrap();
+    reopened.flush().unwrap();
+    assert!(
+        SaveDir::new(dir.path().to_path_buf(), LevelShape::OVERWORLD)
+            .load_entities(1, 0)
+            .is_empty()
+    );
+}
+
+#[test]
+fn queued_world_metadata_writes_land_in_order_and_flush() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("level.dat");
+    let tag = |n| Tag::compound([("n", Tag::Int(n))]);
+    let dat = |n| LevelDat {
+        path: path.clone(),
+        tag: tag(n),
+        atomic: false,
+        remove_after_write: None,
+    };
+    let mut writes = DatWrites::default();
+    writes.write(dat(1)).unwrap();
+    writes.write(dat(2)).unwrap();
+    writes.flush().unwrap();
+    assert_eq!(super::read_dat(&path), Some(tag(2)));
+}
+
+#[test]
+fn failed_world_metadata_write_stays_failed_until_a_later_write_succeeds() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("level.dat");
+    let blocker = dir.path().join("level.dat_new");
+    std::fs::create_dir(&blocker).unwrap();
+    let tag = |n| Tag::compound([("n", Tag::Int(n))]);
+    let dat = |n| LevelDat {
+        path: path.clone(),
+        tag: tag(n),
+        atomic: false,
+        remove_after_write: None,
+    };
+    let mut writes = DatWrites::default();
+    writes.write(dat(1)).unwrap();
+    assert!(writes.flush().is_err());
+    // Polling again must keep reporting the failure rather than succeeding as idle.
+    assert!(writes.writes_finished().is_err());
+    assert!(writes.writes_finished().is_err());
+    assert!(writes.flush().is_err());
+
+    std::fs::remove_dir(&blocker).unwrap();
+    writes.write(dat(2)).unwrap();
+    writes.flush().unwrap();
+    assert!(writes.writes_finished().unwrap());
+    assert_eq!(super::read_dat(&path), Some(tag(2)));
+}
+
+#[test]
+fn level_dat_remove_after_write_keeps_legacy_file_on_failure_and_drops_on_success() {
+    use super::*;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("level.dat");
+    let legacy = dir.path().join("datapacks.json");
+    std::fs::write(&legacy, b"{\"enabled\":[\"vanilla\"]}").unwrap();
+    let blocker = dir.path().join("level.dat_new");
+    std::fs::create_dir(&blocker).unwrap();
+    let dat = |n| {
+        LevelDat {
+            path: path.clone(),
+            tag: Tag::compound([("n", Tag::Int(n))]),
+            atomic: false,
+            remove_after_write: None,
+        }
+        .remove_after_write(legacy.clone())
+    };
+
+    let mut writes = DatWrites::default();
+    writes.write(dat(1)).unwrap();
+    assert!(writes.flush().is_err());
+    assert!(
+        legacy.exists(),
+        "legacy pack selection must stay on disk when the queued level.dat write fails"
+    );
+
+    std::fs::remove_dir(&blocker).unwrap();
+    writes.write(dat(2)).unwrap();
+    writes.flush().unwrap();
+    assert!(
+        !legacy.exists(),
+        "legacy pack selection must be removed once the queued level.dat write succeeds"
+    );
+    assert_eq!(
+        super::read_dat(&path),
+        Some(Tag::compound([("n", Tag::Int(2))]))
+    );
+}
+
+#[test]
+fn failed_entity_erase_stays_eligible_for_retry_until_persisted() {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    struct FailFirstDeleteBackend {
+        fail_delete: AtomicBool,
+        delete_attempts: AtomicUsize,
+        stored: Mutex<HashMap<(i32, i32), NamedTag>>,
+    }
+    impl Backend for FailFirstDeleteBackend {
+        fn load_chunk(
+            &self,
+            _x: i32,
+            _z: i32,
+            _context: &BackendContext<'_>,
+        ) -> Result<Option<BackendChunk>> {
+            Ok(None)
+        }
+        fn read_tag(&self, folder: &str, x: i32, z: i32) -> Result<Option<NamedTag>> {
+            if folder != "entities" {
+                return Ok(None);
+            }
+            Ok(self.stored.lock().unwrap().get(&(x, z)).cloned())
+        }
+        fn write(&self, folder: &str, records: &[((i32, i32), BackendRecord<'_>)]) -> Result<()> {
+            if folder != "entities" {
+                return Ok(());
+            }
+            let has_delete = records
+                .iter()
+                .any(|(_, r)| matches!(r, BackendRecord::Delete));
+            if has_delete {
+                self.delete_attempts.fetch_add(1, Ordering::SeqCst);
+                if self.fail_delete.swap(false, Ordering::SeqCst) {
+                    return Err("injected entity delete failure".into());
+                }
+            }
+            let mut stored = self.stored.lock().unwrap();
+            for (key, record) in records {
+                match record {
+                    BackendRecord::Tag(tag) => {
+                        stored.insert(*key, (*tag).clone());
+                    }
+                    BackendRecord::Delete => {
+                        stored.remove(key);
+                    }
+                    BackendRecord::Chunk(..) => {}
+                }
+            }
+            Ok(())
+        }
+        fn region_chunks(&self, _rx: i32, _rz: i32) -> Result<Vec<(i32, i32)>> {
+            Ok(Vec::new())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let backend = Arc::new(FailFirstDeleteBackend {
+        fail_delete: AtomicBool::new(true),
+        delete_attempts: AtomicUsize::new(0),
+        stored: Mutex::new(HashMap::new()),
+    });
+    let save = SaveDir::with_backend(
+        dir.path().to_path_buf(),
+        LevelShape::OVERWORLD,
+        backend.clone(),
+    );
+    let entity = Tag::compound([("id", Tag::String("minecraft:pig".into()))]);
+    save.save_entities(vec![((1, 0), vec![entity.clone()])])
+        .unwrap();
+    assert!(backend.stored.lock().unwrap().contains_key(&(1, 0)));
+
+    // First empty save fails to erase on disk: the record stays in the backend and the chunk
+    // must remain eligible for a subsequent erase retry.
+    assert!(save.save_entities(vec![((1, 0), vec![])]).is_err());
+    assert_eq!(backend.delete_attempts.load(Ordering::SeqCst), 1);
+    assert!(backend.stored.lock().unwrap().contains_key(&(1, 0)));
+
+    // Second empty save retries the erase (flush still reports the latched earlier error,
+    // which is SaveDir's invariant) and removes the stored record from disk.
+    let _ = save.save_entities(vec![((1, 0), vec![])]);
+    assert_eq!(backend.delete_attempts.load(Ordering::SeqCst), 2);
+    assert!(!backend.stored.lock().unwrap().contains_key(&(1, 0)));
+
+    // Once the delete persisted, a third empty save skips the chunk without issuing another delete.
+    let _ = save.save_entities(vec![((1, 0), vec![])]);
+    assert_eq!(backend.delete_attempts.load(Ordering::SeqCst), 2);
+}
+
 /// `try_load_entities` distinguishes a genuinely absent record (`Ok(vec![])`) from a corrupt or
 /// unreadable stored record (`Err`), keeps the corrupt record protected in `failed_entity_reads`,
 /// and clears the failure mark once a subsequent read succeeds.

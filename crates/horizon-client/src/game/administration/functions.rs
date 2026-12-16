@@ -814,12 +814,18 @@ impl Game<'_> {
         }
         self.level.data_packs = Some((self.selected_packs(), Vec::new()));
     }
+    /// Path of an older Horizon's `datapacks.json` when `level.dat` now carries the active pack
+    /// selection and the legacy file should be dropped once that write succeeds.
+    pub(super) fn legacy_pack_selection_to_drop(&self) -> Option<std::path::PathBuf> {
+        (self.fns.loaded && self.remote.is_none() && self.level.data_packs.is_some())
+            .then(|| self.world_root.join(datapack::LEGACY_SELECTION_FILE))
+    }
     /// Once level.dat holds the selection the server runs with, an older Horizon's
     /// `datapacks.json` goes: it would stand for level.dat's `DataPacks` on the next open, and
     /// vanilla, which never reads it, could change the selection under it.
     pub(super) fn drop_legacy_pack_selection(&self) {
-        if self.fns.loaded && self.remote.is_none() && self.level.data_packs.is_some() {
-            let _ = std::fs::remove_file(self.world_root.join(datapack::LEGACY_SELECTION_FILE));
+        if let Some(path) = self.legacy_pack_selection_to_drop() {
+            let _ = std::fs::remove_file(path);
         }
     }
     pub(super) fn sync_function_registries(&mut self, stack: &PackStack) {

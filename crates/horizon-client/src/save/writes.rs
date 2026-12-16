@@ -155,7 +155,17 @@ impl SaveDir {
                 .then(|| self.finished_columns.lock())
                 .transpose()
                 .map_err(|_| "finished columns poisoned")?;
+            let mut entity_records = (folder == Folder::Entities).then(|| {
+                self.entity_records
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            });
             for (key, record, on_persisted) in records {
+                if let Some(records) = entity_records.as_mut()
+                    && !matches!(record, Record::Delete)
+                {
+                    records.insert(key);
+                }
                 if let Some(columns) = finished.as_mut() {
                     let (x, z) = key;
                     let region = (x >> 5, z >> 5);
@@ -248,6 +258,7 @@ impl SaveDir {
             self.poi_regions.clone(),
         );
         let pending = self.pending.clone();
+        let entity_records = self.entity_records.clone();
         let outstanding = self.outstanding.clone();
         let backend = self.backend.clone();
         // Encoding a record can enter a wasm mod, which needs the guest stack.
@@ -386,12 +397,22 @@ impl SaveDir {
                 }
                 // Keep failed snapshots readable; never report them as durable.
                 if let Ok(mut pending) = pending.lock() {
-                    for (k, _, seq, _) in &batch {
+                    let mut entity_records = (kind == Folder::Entities).then(|| {
+                        entity_records
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    });
+                    for (k, record, seq, _) in &batch {
                         if failed.contains(k) {
                             continue;
                         }
                         if pending.get(&(kind, k.0, k.1)).is_some_and(|p| p.0 == *seq) {
                             pending.remove(&(kind, k.0, k.1));
+                            if matches!(record, Record::Delete)
+                                && let Some(records) = entity_records.as_mut()
+                            {
+                                records.remove(k);
+                            }
                         }
                     }
                 }

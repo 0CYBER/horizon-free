@@ -1405,6 +1405,10 @@ struct Game<'a> {
     level: Level,
     /// Must precede session_lock: dropping the writer drains writes while the world is locked.
     player_autosaves: horizon_client::lan::playerdata::Autosaves,
+    /// The autosave's `level.dat` write: its tag is built on the tick, the file is compressed
+    /// and written on this writer. Must precede session_lock, for the same reason as the
+    /// player autosaves.
+    world_writes: horizon_client::save::DatWrites,
     session_lock: Option<horizon_client::save::SessionLock>,
     /// The prepared world is installed. The session lock is taken earlier so tag
     /// reads see ready tables, and is not this marker: a final save before the
@@ -6493,6 +6497,10 @@ impl Game<'_> {
         self.ui.dispatcher = Default::default();
         self.server_loot.set(None);
         self.set_server_items(None);
+        if let Err(error) = self.world_writes.flush() {
+            log::warn!("Horizon: an autosave's level.dat did not reach the disk: {error}");
+        }
+        self.world_writes.clear_error();
         self.session_lock = None;
         self.clear_world_parts();
         self.world_adopted = false;
@@ -11461,6 +11469,7 @@ impl<'a> Game<'a> {
             pending_provenance_saves: Vec::new(),
             level,
             player_autosaves: Default::default(),
+            world_writes: Default::default(),
             session_lock: None,
             world_adopted: false,
             audio,
@@ -12449,6 +12458,20 @@ fn write_level_for_role(
         level.write(dir)
     } else {
         level.write_without_player(dir)
+    }
+}
+
+/// [`write_level_for_role`] without the final level file write: the build, for the game's
+/// metadata writer.
+fn build_level_for_role(
+    level: &mut Level,
+    dir: &std::path::Path,
+    role: execution_role::ExecutionRole,
+) -> Result<horizon_client::save::LevelDat> {
+    if role.writes_singleplayer_player() {
+        level.build_dat(dir, true, false, false)
+    } else {
+        level.build_dat(dir, false, false, false)
     }
 }
 
