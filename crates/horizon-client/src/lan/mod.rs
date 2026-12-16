@@ -550,6 +550,9 @@ pub struct Shared {
     status_asks: Mutex<std::collections::VecDeque<StatusAsk>>,
     /// The mods' say over a login connection's handshake (`player_handshake`).
     pub handshake: handshake_gate::Gate,
+    /// Terrain view definitions and per-player assignments (anti-xray), shared across the server
+    /// hub and every resident region hub.
+    pub(in crate::lan) terrain: terrain_view::SharedViews,
 }
 
 /// What a status answer says: [`Shared::status_parts`] fills it as vanilla's
@@ -1158,6 +1161,21 @@ impl Shared {
             .map(FarPlayer::of)
             .collect()
     }
+    /// The far-terrain seat of `conn` if they are in the roster for `dimension` (or have no
+    /// recorded place yet), so a terrain-view change on another hub can unsettle it at once.
+    pub fn roster_far_seat(&self, conn: u32, dimension: &str) -> Option<Arc<crate::lod_net::Seat>> {
+        self.roster
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                e.conn == conn
+                    && e.place
+                        .as_ref()
+                        .is_none_or(|p| p.dimension.as_str() == dimension)
+            })
+            .and_then(|e| e.sender.far_seat())
+    }
     /// A player's Tab list entry as the roster has it, with their latency now.
     pub fn roster_info(&self, uuid: u128) -> Option<play::PlayerInfo> {
         self.roster
@@ -1313,6 +1331,7 @@ impl Lan {
             status_hook: AtomicBool::new(false),
             status_asks: Mutex::new(std::collections::VecDeque::new()),
             handshake: handshake_gate::Gate::default(),
+            terrain: terrain_view::SharedViews::default(),
             random: Mutex::new(horizon_java_properties::now_millis() as u64 | 1),
             far,
             config,

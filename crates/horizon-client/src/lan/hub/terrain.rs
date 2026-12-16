@@ -20,6 +20,16 @@ pub(in crate::lan) struct Bodies {
 const BODY_CACHE_BYTES: usize = 8 << 20;
 
 impl Hub {
+    pub(in crate::lan) fn terrain_active(&self) -> bool {
+        self.lan.shared.terrain.is_active()
+    }
+
+    /// Drops this hub's per-hub resident terrain encoder cache and background worker threads
+    /// without touching the shared view definitions or per-player assignments.
+    pub fn clear_terrain_cache(&mut self) {
+        self.terrain_resident = None;
+    }
+
     pub fn define_terrain_view(
         &mut self,
         owner: &'static str,
@@ -27,9 +37,7 @@ impl Hub {
         spec: &TerrainView,
         resolve: impl Fn(BlockState) -> Option<u32>,
     ) -> Result<(), TerrainViewError> {
-        self.terrain
-            .get_or_insert_with(Default::default)
-            .define((owner, id), spec, resolve)
+        self.lan.shared.terrain.define((owner, id), spec, resolve)
     }
 
     pub fn set_terrain_view(
@@ -45,56 +53,70 @@ impl Hub {
         // view and is refused at the next settlement instead of being sent
         // from the seat's stale, unprotected source. The tick's settlement
         // (with no source, while protected) resumes that.
-        if id.is_some()
-            && let Some(guest) = self
+        if id.is_some() {
+            if let Some(guest) = self
                 .guests
                 .iter()
                 .find(|g| g.conn == conn && g.dimension.as_str() == dimension)
-            && let Some(seat) = guest.sender.far_seat()
-        {
-            seat.unsettle();
+            {
+                if let Some(seat) = guest.sender.far_seat() {
+                    seat.unsettle();
+                }
+            } else if let Some(seat) = self.lan.shared.roster_far_seat(conn, dimension) {
+                seat.unsettle();
+            }
         }
-        if let Some(views) = self.terrain.as_mut() {
-            views.select(conn, dimension, owner, id)
-        } else if id.is_some() {
-            Err(TerrainViewError::UnknownView)
-        } else {
-            Ok(())
-        }
+        self.lan.shared.terrain.select(conn, dimension, owner, id)
     }
 
     pub fn terrain_protected(&self, conn: u32, dimension: &str) -> bool {
-        self.terrain
-            .as_ref()
-            .is_some_and(|views| views.view(conn, dimension).is_some())
+        self.lan.shared.terrain.protected(conn, dimension)
     }
 
     pub(in crate::lan) fn terrain_rules(&self, conn: u32) -> Option<Arc<Rules>> {
-        self.terrain
-            .as_ref()?
-            .view(conn, &self.config.dimension)
-            .map(|(_, r)| r.clone())
+        self.lan
+            .shared
+            .terrain
+            .view_rules(conn, &self.config.dimension)
     }
 
     pub(in crate::lan) fn prepare_terrain_pass(&mut self) {
-        let Some(views) = self.terrain.as_mut() else {
+        if !self.terrain_active() {
             return;
-        };
-        views.resident.poll();
+        }
+        if let Some(resident) = self.terrain_resident.as_mut() {
+            resident.poll();
+        }
         let dimension = &self.config.dimension;
+        let needs_update = {
+            let views = self.lan.shared.terrain.read();
+            self.guests.iter().any(|guest| {
+                views
+                    .players
+                    .get(&guest.conn)
+                    .and_then(|levels| levels.get(dimension))
+                    .is_some_and(|view| view.refresh || view.id.is_none())
+            })
+        };
+        if !needs_update {
+            return;
+        }
         let mut refresh = Vec::new();
-        for (i, guest) in self.guests.iter().enumerate() {
-            let Some(levels) = views.players.get_mut(&guest.conn) else {
-                continue;
-            };
-            let Some(view) = levels.get_mut(dimension) else {
-                continue;
-            };
-            if std::mem::take(&mut view.refresh) {
-                refresh.push(i);
-            }
-            if view.id.is_none() {
-                levels.remove(dimension);
+        {
+            let mut views = self.lan.shared.terrain.write();
+            for (i, guest) in self.guests.iter().enumerate() {
+                let Some(levels) = views.players.get_mut(&guest.conn) else {
+                    continue;
+                };
+                let Some(view) = levels.get_mut(dimension) else {
+                    continue;
+                };
+                if std::mem::take(&mut view.refresh) {
+                    refresh.push(i);
+                }
+                if view.id.is_none() {
+                    levels.remove(dimension);
+                }
             }
         }
         for i in refresh {
@@ -110,17 +132,22 @@ impl Hub {
         streaming: &crate::streaming::Streaming,
         columns: impl IntoIterator<Item = (i32, i32)>,
     ) {
-        let Some(terrain) = self.terrain.as_mut() else {
+        if !self.terrain_active() {
             return;
-        };
-        if !terrain.resident.can_warm() {
+        }
+        if self
+            .terrain_resident
+            .as_ref()
+            .is_some_and(|resident| !resident.can_warm())
+        {
             return;
         }
         let dimension = &self.config.dimension;
+        let views = self.lan.shared.terrain.read();
         let has_view = self
             .guests
             .iter()
-            .any(|g| g.watches_level(dimension) && terrain.view(g.conn, dimension).is_some());
+            .any(|g| g.watches_level(dimension) && views.view(g.conn, dimension).is_some());
         if !has_view {
             return;
         }
@@ -132,7 +159,8 @@ impl Hub {
             protos: &protos,
             include_far: self.far.is_some(),
         };
-        terrain.resident.poll();
+        let resident = self.terrain_resident.get_or_insert_with(Default::default);
+        resident.poll();
         for at @ (x, z) in columns.into_iter().take(64) {
             let Some(chunk) = world
                 .chunks
@@ -151,12 +179,9 @@ impl Hub {
                 {
                     continue;
                 }
-                if let Some(rules) = terrain
-                    .view(guest.conn, dimension)
-                    .map(|(_, rules)| rules.clone())
-                {
-                    terrain.resident.get(&ctx, &rules, at);
-                    if !terrain.resident.can_warm() {
+                if let Some((_, rules)) = views.view(guest.conn, dimension) {
+                    resident.get(&ctx, rules, at);
+                    if !resident.can_warm() {
                         return;
                     }
                 }
@@ -182,7 +207,7 @@ impl Hub {
             protos: &protos,
             include_far: self.far.is_some(),
         };
-        let resident = &mut self.terrain.as_mut().unwrap().resident;
+        let resident = self.terrain_resident.get_or_insert_with(Default::default);
         for &at in guest.chunk_queue.iter().take(32) {
             if !resident.can_warm() {
                 break;
@@ -206,17 +231,19 @@ impl Hub {
         protos: &dyn Fn(i32, i32) -> Option<crate::section_mask::SectionMask>,
         at: Column,
     ) -> Option<Ready> {
-        self.terrain.as_mut()?.resident.get(
-            &EncodeContext {
-                dimension: &self.config.dimension,
-                encoder: &self.encoder,
-                world,
-                protos,
-                include_far: self.far.is_some(),
-            },
-            rules,
-            at,
-        )
+        self.terrain_resident
+            .get_or_insert_with(Default::default)
+            .get(
+                &EncodeContext {
+                    dimension: &self.config.dimension,
+                    encoder: &self.encoder,
+                    world,
+                    protos,
+                    include_far: self.far.is_some(),
+                },
+                rules,
+                at,
+            )
     }
 
     pub(in crate::lan) fn protected_body(
@@ -309,13 +336,7 @@ impl Hub {
     }
 
     pub(in crate::lan) fn has_terrain_views(&self) -> bool {
-        self.terrain.as_ref().is_some_and(|v| {
-            v.players.values().any(|levels| {
-                levels
-                    .get(&self.config.dimension)
-                    .is_some_and(|s| s.id.is_some())
-            })
-        })
+        self.lan.shared.terrain.has_views(&self.config.dimension)
     }
 
     pub(super) fn finish_terrain_refresh(&mut self, affected: &FxHashSet<Column>) {
@@ -328,7 +349,7 @@ impl Hub {
     }
 
     fn refresh_protected_columns(&mut self, columns: &FxHashSet<Column>) {
-        if self.terrain.is_none() || columns.is_empty() {
+        if !self.terrain_active() || columns.is_empty() {
             return;
         }
         for i in 0..self.guests.len() {
@@ -357,9 +378,14 @@ impl Hub {
         pos: Pos,
         state: u32,
     ) -> u32 {
-        self.terrain
-            .as_ref()
-            .and_then(|v| v.view(conn, &self.config.dimension))
+        if !self.terrain_active() {
+            return state;
+        }
+        self.lan
+            .shared
+            .terrain
+            .read()
+            .view(conn, &self.config.dimension)
             .map_or(state, |(selection, rule)| {
                 selection.state(world, rule, pos, state)
             })
@@ -428,28 +454,33 @@ impl Hub {
             return;
         }
         let [x, y, z] = at;
-        let selection = self
-            .terrain
-            .as_mut()
-            .unwrap()
-            .players
-            .get_mut(&conn)
-            .unwrap()
-            .get_mut(&self.config.dimension)
-            .unwrap();
         // An entry can be kept while the player stays near its chunk. When full, only already
         // revealed positions stay revealed, until the next tracking or view change frees room.
         let mut revealed = Vec::new();
-        for dx in -radius..=radius {
-            for dy in -radius..=radius {
-                for dz in -radius..=radius {
-                    if dx.abs() + dy.abs() + dz.abs() > radius || selection.reveals.len() == 1024 {
-                        continue;
-                    }
-                    let pos = (x + dx, y + dy, z + dz);
-                    let state = world.block(pos.0, pos.1, pos.2).0;
-                    if rules.in_world(world, pos, state) != state && selection.reveals.insert(pos) {
-                        revealed.push(pos);
+        {
+            let mut views = self.lan.shared.terrain.write();
+            let Some(selection) = views
+                .players
+                .get_mut(&conn)
+                .and_then(|levels| levels.get_mut(&self.config.dimension))
+            else {
+                return;
+            };
+            for dx in -radius..=radius {
+                for dy in -radius..=radius {
+                    for dz in -radius..=radius {
+                        if dx.abs() + dy.abs() + dz.abs() > radius
+                            || selection.reveals.len() == 1024
+                        {
+                            continue;
+                        }
+                        let pos = (x + dx, y + dy, z + dz);
+                        let state = world.block(pos.0, pos.1, pos.2).0;
+                        if rules.in_world(world, pos, state) != state
+                            && selection.reveals.insert(pos)
+                        {
+                            revealed.push(pos);
+                        }
                     }
                 }
             }
@@ -479,11 +510,11 @@ impl Hub {
         world: &World,
         columns: impl Iterator<Item = Column>,
     ) -> Vec<Vec<u8>> {
-        let Some((selection, rules)) = self
-            .terrain
-            .as_ref()
-            .and_then(|v| v.view(conn, &self.config.dimension))
-        else {
+        if !self.terrain_active() {
+            return Vec::new();
+        }
+        let views = self.lan.shared.terrain.read();
+        let Some((selection, rules)) = views.view(conn, &self.config.dimension) else {
             return Vec::new();
         };
         if selection.reveals.is_empty() {

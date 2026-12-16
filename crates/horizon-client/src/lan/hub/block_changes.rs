@@ -105,7 +105,7 @@ impl Hub {
         let has_views = self.has_terrain_views();
         // The states this tick's writes replaced: what a protected view's neighbours showed before.
         // The writes held back for the next pass keep theirs for it.
-        let previous = if self.terrain.is_some() {
+        let previous = if self.terrain_active() {
             let taken = world.block_previous.take().unwrap_or_default();
             world.block_previous = Some(
                 world
@@ -226,7 +226,8 @@ impl Hub {
         // Each changed block can change the exposure of its six neighbours, including across a
         // chunk border. The ordinary view receives only the original log.
         let mut extra = std::collections::BTreeMap::<_, Vec<_>>::new();
-        if let Some(views) = self.terrain.as_ref().filter(|_| has_views) {
+        if has_views {
+            let views = self.lan.shared.terrain.read();
             for &p in &changes {
                 for face in terrain_view::FACES {
                     let pos @ (x, y, z) = terrain_view::offset(p, face);
@@ -278,14 +279,10 @@ impl Hub {
                 candidates.sort_unstable();
                 candidates.dedup();
                 let mut encoded = crate::fast_hash::FxHashMap::default();
+                let views = self.lan.shared.terrain.read();
                 for &(i, level) in &holders {
                     let conn = self.guests[i].conn;
-                    let Some((view, rules)) = self
-                        .terrain
-                        .as_ref()
-                        .unwrap()
-                        .view(conn, &self.config.dimension)
-                    else {
+                    let Some((view, rules)) = views.view(conn, &self.config.dimension) else {
                         continue;
                     };
                     let personal = (!view.reveals.is_empty()).then_some(conn);
@@ -374,8 +371,11 @@ impl Hub {
                         .and_then(|c| crate::lan::chunks::pot_tag(c, pos)),
                 };
                 let Some(tag) = tag.or_else(|| {
-                    let terrain = self.terrain.as_ref().filter(|_| has_views)?;
+                    if !has_views {
+                        return None;
+                    }
                     let tag = self.encoder.chest_snapshot_tag(state, entity?)?;
+                    let terrain = self.lan.shared.terrain.read();
                     // A revealed chest needs the snapshot omitted from its projected chunk.
                     entitled.to_mut().retain(|&(i, _)| {
                         terrain

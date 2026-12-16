@@ -238,7 +238,7 @@ fn terrain_views_filter_shared_batches_deltas_metadata_and_corrections() {
         initial(&packets[0]).unwrap().chunk.buffer,
         initial(&packets[1]).unwrap().chunk.buffer
     );
-    assert_eq!(hub.terrain.as_ref().unwrap().resident.submitted, 1);
+    assert_eq!(hub.terrain_resident.as_ref().unwrap().submitted, 1);
 
     hub.send_block_correction(1, &world, CHEST);
     assert_eq!(
@@ -508,9 +508,10 @@ fn saved_far_view_uses_resident_faces_and_preserves_the_save() {
     // A reveal of the first player is replayed on the column read from the save: the true state
     // (a chest sends no tag); the second player, who revealed nothing, is sent no overlay.
     let at = (12 * 16 + x, y, z);
-    hub.terrain
-        .as_mut()
-        .unwrap()
+    hub.lan
+        .shared
+        .terrain
+        .write()
         .players
         .get_mut(&1)
         .unwrap()
@@ -557,7 +558,7 @@ fn protected_shared_spawn() {
             hub.set_terrain_view(conn, DIM, "test", Some(1)).unwrap();
         }
         let result = super::terrain_send_bench::burst(&mut hub);
-        assert_eq!(hub.terrain.as_ref().unwrap().resident.submitted, 121);
+        assert_eq!(hub.terrain_resident.as_ref().unwrap().submitted, 121);
         drop(rx);
         result
     });
@@ -687,7 +688,7 @@ fn resident_terrain_reuses_body_after_an_interior_edit_and_reads_live_tags() {
             .cloned()
     };
     assert_eq!(machine_tag(first), Some(Tag::Int(7)));
-    assert_eq!(hub.terrain.as_ref().unwrap().resident.submitted, 1);
+    assert_eq!(hub.terrain_resident.as_ref().unwrap().submitted, 1);
 
     // This changes the neighboring allocation but neither a consulted face nor its occupancy.
     Arc::make_mut(world.chunks.get_mut(&(1, 0)).unwrap()).set(4, 64, 4, 1);
@@ -710,11 +711,104 @@ fn resident_terrain_reuses_body_after_an_interior_edit_and_reads_live_tags() {
     let again = initial(&again[0]).unwrap();
     assert_eq!(first.chunk.buffer, again.chunk.buffer);
     assert_eq!(machine_tag(again), Some(Tag::Int(8)));
-    assert_eq!(hub.terrain.as_ref().unwrap().resident.submitted, 1);
+    assert_eq!(hub.terrain_resident.as_ref().unwrap().submitted, 1);
 
     // Now the same send genuinely depends on a changed face.
     Arc::make_mut(world.chunks.get_mut(&(1, 0)).unwrap()).set(0, 64, 1, 0);
     let exposed = resend(&mut hub, &mut world);
     assert_eq!(section_state(initial(&exposed[0]).unwrap(), CHEST), 2);
-    assert_eq!(hub.terrain.as_ref().unwrap().resident.submitted, 2);
+    assert_eq!(hub.terrain_resident.as_ref().unwrap().submitted, 2);
+}
+
+#[test]
+fn region_shell_conceals_chunks_block_updates_and_corrections_and_reveals_on_mine() {
+    let (mut hub, rx, mut world) = setup();
+    let mut region = hub.region_shell();
+    let guests = hub.split_guests(1, |_| Some(0)).pop().unwrap();
+    region.guests.extend(guests);
+
+    // First pass enables `world.block_previous` on the region's world.
+    region.broadcast_block_changes(&mut world);
+    let packets = wait_for_chunks(&mut region, &mut world, &rx.iter().collect::<Vec<_>>());
+    for (i, packets) in packets.iter().enumerate() {
+        let chunk = initial(packets).unwrap();
+        assert_eq!(section_state(chunk, CHEST), if i < 2 { 1 } else { 2 });
+        assert_eq!(chunk.chunk.block_entities.len(), if i < 2 { 0 } else { 2 });
+    }
+
+    // Block corrections and block events on the worker honor the shared terrain view.
+    region.send_block_correction(1, &world, CHEST);
+    region.send_block_correction(3, &world, CHEST);
+    assert_eq!(
+        drain(&rx[0]).iter().find_map(|p| update_state(p, CHEST)),
+        Some(1)
+    );
+    assert_eq!(
+        drain(&rx[2]).iter().find_map(|p| update_state(p, CHEST)),
+        Some(2)
+    );
+
+    region.block_event(&world, CHEST, 1, 1, 2);
+    assert!(
+        !drain(&rx[0])
+            .iter()
+            .any(|p| matches!(p, C::BlockEvent(e) if e.pos == CHEST))
+    );
+    assert!(
+        drain(&rx[2])
+            .iter()
+            .any(|p| matches!(p, C::BlockEvent(e) if e.pos == CHEST))
+    );
+
+    // Mining an adjacent cover block on the worker reveals the concealed chest.
+    world.set(16, 64, 1, BlockStateId(0)).unwrap();
+    region.broadcast_block_changes(&mut world);
+    for receiver in &rx[..2] {
+        assert_chest_reveal(&drain(receiver));
+    }
+    assert!(drain(&rx[2]).iter().all(|p| {
+        update_state(p, CHEST).is_none()
+            && !matches!(p, C::BlockEntityData(tag) if tag.pos == CHEST)
+    }));
+
+    // Calling `set_terrain_view` on the server hub updates a player currently held by the worker.
+    hub.set_terrain_view(3, DIM, "test", Some(1)).unwrap();
+    Arc::make_mut(world.chunks.get_mut(&(1, 0)).unwrap()).set(0, 64, 1, 1);
+    let changed = wait_for_chunks(&mut region, &mut world, &[&rx[2]]);
+    assert!(matches!(changed[0].first(), Some(C::ForgetLevelChunk(_))));
+    assert_eq!(section_state(initial(&changed[0]).unwrap(), CHEST), 1);
+}
+
+#[test]
+fn guest_transferred_across_regions_keeps_terrain_view_and_reset_preserves_shared_rules() {
+    let (mut hub, rx, mut world) = setup();
+    let mut region_a = hub.region_shell();
+    let mut region_b = hub.region_shell();
+    let guests = hub.lend_guest(1);
+    region_a.guests.extend(guests);
+
+    wait_for_chunks(&mut region_a, &mut world, &[&rx[0]]);
+    assert!(region_a.terrain_resident.is_some());
+
+    // A break reveal recorded in region A must survive transfer to region B.
+    region_a.reveal_terrain_after_break(1, &mut world, [10, 64, 1]);
+    assert!(!drain(&rx[0]).is_empty());
+
+    let moved = region_a.hand_guests(&[1]);
+    region_b.guests.extend(moved);
+
+    // Recycling region A (`Spares::give` -> `reset_region_shell`) drops its per-hub cache
+    // without dropping shared view definitions or player assignments.
+    region_a.reset_region_shell();
+    assert!(region_a.terrain_resident.is_none());
+
+    assert!(region_b.terrain_protected(1, DIM));
+    region_b.send_block_correction(1, &world, CHEST);
+    region_b.send_block_correction(1, &world, MACHINE);
+    let packets = drain(&rx[0]);
+    assert_eq!(packets.iter().find_map(|p| update_state(p, CHEST)), Some(1));
+    assert_eq!(
+        packets.iter().find_map(|p| update_state(p, MACHINE)),
+        Some(3)
+    );
 }

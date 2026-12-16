@@ -438,7 +438,9 @@ pub struct Hub {
     /// game replaces it on each reload.
     pub loop_context: Arc<LoopContext>,
     pub encoder: ChunkEncoder,
-    pub(in crate::lan) terrain: Option<Box<super::terrain_view::Views>>,
+    /// Per-hub resident terrain encoder cache and worker pool; definitions and per-player
+    /// assignments live in `self.lan.shared.terrain` so every region hub shares them.
+    pub(in crate::lan) terrain_resident: Option<Box<super::terrain_view::Resident>>,
     pub guests: super::guest_list::GuestList,
     pub(super) sync: Arc<SyncData>,
     /// The active world session rule definitions.
@@ -1089,6 +1091,9 @@ impl Hub {
         // The item ledger is the server's, shared: a region books its clicks and turns in it and
         // mints from its counter, exactly as the server hub does (main's antidupe host).
         self.provenance.clone_from(&from.provenance);
+        // Terrain view definitions and per-player assignments live in `lan.shared.terrain`, which
+        // every region shell already shares via `Lan::detached`; each hub keeps its own
+        // `terrain_resident` encoder cache.
         // The region's players are checked on its thread, with the server's settings, flag log and kicks.
         if self.anticheat.is_some() != from.anticheat.is_some() {
             self.anticheat = from.anticheat.as_ref().map(|a| Box::new(a.for_region()));
@@ -1308,7 +1313,7 @@ impl Hub {
             selector_tokens: Vec::new(),
             native_menu_events: Vec::new(),
             chunk_watches: ChunkWatchLog::default(),
-            terrain: None,
+            terrain_resident: None,
             packet_drain: None,
             deferred_payloads: Default::default(),
             pending_kicks: Vec::new(),
@@ -3941,9 +3946,7 @@ impl Hub {
 
     pub(super) fn remove_guest(&mut self, i: usize, reason: &str) -> Guest {
         let mut g = self.guests.remove(i);
-        if let Some(terrain) = self.terrain.as_mut() {
-            terrain.players.remove(&g.conn);
-        }
+        self.lan.shared.terrain.remove_player(g.conn);
         super::chunk_watch::unwatch_all(&mut self.chunk_watches, &mut g);
         if let Some(m) = g
             .menu
@@ -4368,12 +4371,13 @@ impl Hub {
         }
         let watching = self.chunk_watches.recording();
         let mut batches = Vec::new();
+        let terrain_active = self.terrain_active();
         for i in 0..self.guests.len() {
             if self.watches(&self.guests[i]) {
-                let moved = self.terrain.is_some()
-                    && self.guests[i].center != Some(self.guests[i].view_chunk());
+                let moved =
+                    terrain_active && self.guests[i].center != Some(self.guests[i].view_chunk());
                 self.update_view(i, watching);
-                if moved || self.terrain.is_some() && self.ticks <= self.guests[i].placed_at + 1 {
+                if moved || terrain_active && self.ticks <= self.guests[i].placed_at + 1 {
                     self.warm_first_terrain(i, world, streaming);
                 }
                 if let Some(batch) = self.next_batch(i, world, streaming) {
@@ -4572,15 +4576,12 @@ impl Hub {
         let (cx, cz) = self.guests[i].view_chunk();
         let r = self.guests[i].view_distance;
         let reach = self.reach(&self.guests[i]);
-        if self.guests[i].center != Some((cx, cz))
-            && let Some(reveals) = self
-                .terrain
-                .as_mut()
-                .and_then(|v| v.players.get_mut(&self.guests[i].conn))
-                .and_then(|levels| levels.get_mut(&self.config.dimension))
-                .map(|selection| &mut selection.reveals)
-        {
-            reveals.retain(|&(x, _, z)| tracked(cx, cz, reach, x >> 4, z >> 4));
+        if self.guests[i].center != Some((cx, cz)) {
+            self.lan.shared.terrain.retain_reveals(
+                self.guests[i].conn,
+                &self.config.dimension,
+                |&(x, _, z)| tracked(cx, cz, reach, x >> 4, z >> 4),
+            );
         }
         self.guests.update(i, |g| {
             if g.center == Some((cx, cz)) {
@@ -4691,13 +4692,14 @@ impl Hub {
             protos: &protos,
             include_far: self.far.is_some(),
         };
-        let mut terrain = self.terrain.as_mut();
+        let mut resident = rules
+            .is_some()
+            .then(|| self.terrain_resident.get_or_insert_with(Default::default));
         let mut terrain_ready = |c: &Chunk| {
             rules.as_ref().is_none_or(|rules| {
-                terrain
+                resident
                     .as_deref_mut()
                     .unwrap()
-                    .resident
                     .get(&encode, rules, (c.x, c.z))
                     .is_some()
             })
@@ -5318,9 +5320,12 @@ impl Hub {
         }
     }
 
-    /// Drops the chunk encoder caches and tracked entity state held by a recycled region shell.
+    /// Drops the chunk encoder caches, per-hub terrain encoder cache, and tracked entity state
+    /// held by a recycled region shell without touching shared terrain view definitions or player
+    /// assignments.
     pub fn reset_region_shell(&mut self) {
         self.encoder.forget_cache();
+        self.clear_terrain_cache();
         self.entities.clear();
     }
 

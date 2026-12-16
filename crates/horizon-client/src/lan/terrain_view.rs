@@ -10,7 +10,11 @@ use horizon_core::nbt::Tag;
 use mod_api::{BlockState, TerrainPattern, TerrainView, TerrainViewError};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, Weak, mpsc},
+    sync::{
+        Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 pub(super) type Column = (i32, i32);
@@ -362,14 +366,13 @@ pub(super) struct Selection {
 }
 
 #[derive(Default)]
-pub(super) struct Views {
+pub(super) struct TerrainState {
     rules: FxHashMap<RuleId, Arc<Rules>>,
     generation: u64,
     pub(super) players: FxHashMap<u32, FxHashMap<String, Selection>>,
-    pub(super) resident: Resident,
 }
 
-impl Views {
+impl TerrainState {
     pub(super) fn define(
         &mut self,
         id: RuleId,
@@ -459,6 +462,121 @@ impl Views {
     pub(super) fn view(&self, conn: u32, dimension: &str) -> Option<(&Selection, &Arc<Rules>)> {
         let selection = self.players.get(&conn)?.get(dimension)?;
         Some((selection, self.rules.get(&selection.id?)?))
+    }
+}
+
+/// Terrain view definitions and per-player assignments shared across the server hub and every
+/// resident region hub (`lan::Shared`). Each hub keeps its own [`Resident`] encoder cache.
+#[derive(Default)]
+pub(in crate::lan) struct SharedViews {
+    active: AtomicBool,
+    state: RwLock<TerrainState>,
+}
+
+impl SharedViews {
+    pub(super) fn is_active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub(super) fn read(&self) -> RwLockReadGuard<'_, TerrainState> {
+        self.state.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn write(&self) -> RwLockWriteGuard<'_, TerrainState> {
+        self.state.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn define(
+        &self,
+        id: RuleId,
+        spec: &TerrainView,
+        resolve: impl Fn(BlockState) -> Option<u32>,
+    ) -> Result<(), TerrainViewError> {
+        let mut state = self.write();
+        state.define(id, spec, resolve)?;
+        self.active.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub(super) fn select(
+        &self,
+        conn: u32,
+        dimension: &str,
+        owner: &'static str,
+        id: Option<u32>,
+    ) -> Result<(), TerrainViewError> {
+        if !self.is_active() {
+            return if id.is_some() {
+                Err(TerrainViewError::UnknownView)
+            } else {
+                Ok(())
+            };
+        }
+        self.write().select(conn, dimension, owner, id)
+    }
+
+    pub(super) fn remove_player(&self, conn: u32) {
+        if !self.is_active() {
+            return;
+        }
+        self.write().players.remove(&conn);
+    }
+
+    pub(super) fn has_views(&self, dimension: &str) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        self.read().players.values().any(|levels| {
+            levels
+                .get(dimension)
+                .is_some_and(|selection| selection.id.is_some())
+        })
+    }
+
+    pub(super) fn protected(&self, conn: u32, dimension: &str) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        self.read().view(conn, dimension).is_some()
+    }
+
+    pub(super) fn view_rules(&self, conn: u32, dimension: &str) -> Option<Arc<Rules>> {
+        if !self.is_active() {
+            return None;
+        }
+        self.read()
+            .view(conn, dimension)
+            .map(|(_, rules)| rules.clone())
+    }
+
+    pub(super) fn retain_reveals(
+        &self,
+        conn: u32,
+        dimension: &str,
+        mut keep: impl FnMut(&Pos) -> bool,
+    ) {
+        if !self.is_active() {
+            return;
+        }
+        {
+            let state = self.read();
+            if state
+                .players
+                .get(&conn)
+                .and_then(|levels| levels.get(dimension))
+                .is_none_or(|selection| selection.reveals.is_empty())
+            {
+                return;
+            }
+        }
+        if let Some(selection) = self
+            .write()
+            .players
+            .get_mut(&conn)
+            .and_then(|levels| levels.get_mut(dimension))
+        {
+            selection.reveals.retain(|p| keep(p));
+        }
     }
 }
 
@@ -654,7 +772,7 @@ impl Worker {
 }
 
 #[derive(Default)]
-pub(super) struct Resident {
+pub(in crate::lan) struct Resident {
     #[cfg(test)]
     pub(in crate::lan) submitted: usize,
     worker: Option<Worker>,
