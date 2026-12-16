@@ -70,6 +70,18 @@ The ordinary fake safety rules apply: no screens, sleep, rides, dimension travel
 statistics, advancement credit or network connection. Neither action method can run inside another player turn
 or an open transaction; the action's own ordinary write paths run transactionally.
 
+## Movement
+
+A fake has a body of its own and no client behind it, so a mod drives it. `player.simulate_move(host, input)`
+predicts one movement tick from a `PlayerInput` (forward and strafe -1..1, jump, sneak, sprint, yaw, pitch and
+the velocity the last tick returned) with the game's own movement code, without changing the fake;
+`player.apply_move(host, input)` runs that tick and keeps it: the fake's position, velocity, look, ground and
+sprint become the result, and the next call starts from there. Both answer a `SimulatedMove` (position,
+velocity, on ground, horizontal collision, sprinting), and `None` for a stale handle, a dead, spectator or
+riding player, or invalid input. `apply_move` takes only a fake (a real player's client owns its movement) and
+refuses inside another player's turn. Call them from a server tick hook (`server_tick`) to walk a bot; attacks
+and item uses stay `perform_action`.
+
 ## Secondary use
 
 On either side, `player.entity().is_shift_key_down(host)` reads semantic secondary use rather than a physical

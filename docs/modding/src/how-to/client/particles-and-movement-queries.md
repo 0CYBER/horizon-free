@@ -54,7 +54,7 @@ and world, for non-finite numbers and for more than 256 explosions.
 
 ## Bot movement and block collisions
 
-`PlayerRef::simulate_move` predicts one server player's movement tick from
+`PlayerRef::simulate_move` predicts one server player's or fake player's movement tick from
 `PlayerInput`, using the game's movement implementation without replacing the
 live player's body. It returns `SimulatedMove` with position, velocity, ground,
 horizontal-collision and sprinting results. It refuses stale or inaccessible players,

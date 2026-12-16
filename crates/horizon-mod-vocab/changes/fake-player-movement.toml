@@ -1,0 +1,3 @@
+ids = ["handle:PlayerRef::apply_move"]
+why = "Adds PlayerRef::apply_move(host, input), which runs one tick of a bot's movement input on a fake player and keeps the result (position, velocity, look, ground, sprint, input flags), as a client's own move would leave it; PlayerRef::simulate_move now also predicts for a fake player."
+migrate = "Additive. apply_move returns None for a real player (its client owns its movement), a stale handle, invalid input, and inside a player's turn."
