@@ -14,6 +14,7 @@ pub use generated::{
 pub use horizon_client_render::render_slots::celestial_sky::{
     CelestialDrawError, CelestialSky, CelestialVertex, MAX_CELESTIAL_TRIANGLES,
 };
+pub use horizon_client_render::render_slots::upscale::NativeUpscale;
 pub use horizon_client_render::render_slots::vulkan_device::{
     PickAdapterFn, VulkanDeviceHandles, VulkanDeviceRequest, VulkanGranted, VulkanTextureHandle,
     device_handles as vulkan_device_handles, granted_extensions as vulkan_granted_extensions,
@@ -447,6 +448,20 @@ pub fn celestial_sky(sky: &mut CelestialSky<'_>) {
     let _ = sky;
 }
 
+/// Replace Horizon's temporal upscaler for a frame (see [`NativeUpscale`]).
+///
+/// Runs only when Horizon's TAA pass is active (not on the title screen, under `shaders/` packs,
+/// or under native packs with `engine_resolve = false`). Record GPU commands onto
+/// [`NativeUpscale::encoder`] without calling `queue.submit` mid-frame.
+/// Call [`NativeUpscale::mark_handled`] when the mod wrote [`NativeUpscale::output`] (and
+/// optionally [`NativeUpscale::skip_sharpen`] to suppress Horizon's post-upscale sharpen pass);
+/// leave it unmarked to fall back to Horizon's built-in upscaler for that frame.
+#[inline(never)]
+#[horizon_mod_api_macros::replaceable]
+pub fn native_upscale(frame: &mut NativeUpscale<'_>) {
+    let _ = frame;
+}
+
 /// Whether a mixin replaced [`vulkan_device_request`].
 pub fn vulkan_device_request_hooked() -> bool {
     replaced!(vulkan_device_request)
@@ -467,6 +482,7 @@ pub use horizon_client_render::render_slots::WorldLook;
 pub fn install() {
     use horizon_client_render::render_slots as engine;
     engine::celestial_sky::install(|| replaced!(celestial_sky).then_some(celestial_sky));
+    engine::upscale::install(|| replaced!(native_upscale).then_some(native_upscale));
     engine::vulkan_device::install(|| {
         replaced!(vulkan_device_request).then_some(vulkan_device_request)
     });

@@ -6076,6 +6076,10 @@ impl Renderer {
         self.animated_tick.forget();
         self.last_hud_animated_tick = None;
         self.hud.forget_pictures();
+        // The given-up frame's commands never reached the GPU, so TAA history from it is
+        // stale (including an external-upscaler handoff recorded into its encoder): the
+        // next frame resets instead of sampling it.
+        self.world_post.forget_history();
         if let Some(gpu) = &mut self.gpu_culling {
             gpu.forget();
         }
@@ -15243,6 +15247,7 @@ impl Renderer {
                 .then(|| {
                     (self.world_post).resolve_taa_staged(
                         &self.device,
+                        &self.queue,
                         &mut self.uploads,
                         &mut encoder,
                         self.own_timing.as_mut(),
@@ -15254,6 +15259,8 @@ impl Renderer {
                     .then(|| self.world_post.resolved(&self.device))
                     .flatten()?;
                 self.world_post.finish(
+                    &self.device,
+                    &self.queue,
                     &mut self.uploads,
                     &mut encoder,
                     &fxaa,
@@ -15313,6 +15320,8 @@ impl Renderer {
             fg_made = self.draw_generated(&mut encoder, frame, &camera, &overlay, onto);
         } else if scaled.is_some() {
             self.world_post.finish(
+                &self.device,
+                &self.queue,
                 &mut self.uploads,
                 &mut encoder,
                 &view_target,

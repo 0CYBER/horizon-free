@@ -9,6 +9,7 @@
 //! clamp alone.
 
 use glam::{DMat4, DVec3, Mat4, Vec2};
+use std::cell::Cell;
 
 use super::world_warp::{WarpedMotion, WorldWarp};
 
@@ -19,13 +20,24 @@ const HISTORY_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 struct WorldTarget {
     size: [u32; 2],
+    color_texture: wgpu::Texture,
     color: wgpu::TextureView,
+    depth_texture: wgpu::Texture,
     depth: wgpu::TextureView,
     group: wgpu::BindGroup,
     taa: Option<History>,
     /// The world resolved, at `resolved_size`, made on first use (`resolved`); `Some(None)`
     /// where there was no video memory for it, until the target is made again.
     resolved: Option<Option<wgpu::TextureView>>,
+}
+
+/// Dedicated output target for an external native upscaler (`render_slots::upscale`).
+/// Kept separate from TAA's ping-pong `history[0..2]` so declining a frame never blends
+/// against a mod's previous output.
+struct ExternalOutput {
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    show: wgpu::BindGroup,
 }
 
 /// TAA's two history textures at the output size (the world's, times the upscale), written
@@ -36,6 +48,7 @@ struct History {
     history: [wgpu::TextureView; 2],
     resolve: [wgpu::BindGroup; 2],
     show: [wgpu::BindGroup; 2],
+    external: Option<ExternalOutput>,
 }
 
 /// `world_post.wgsl`'s `Taa`.
@@ -63,6 +76,7 @@ struct TaaResources {
 /// objects that move on their own carry no motion vectors yet.
 // Only TAA reads it so far; a vendor backend reads the rest (#12918).
 #[allow(dead_code)]
+#[derive(Clone, Copy)]
 pub(super) struct UpscaleFrame<'a> {
     /// The world's colour, rendered with this frame's jitter.
     pub color: &'a wgpu::TextureView,
@@ -82,6 +96,65 @@ pub(super) struct UpscaleFrame<'a> {
     pub reset: bool,
     /// Frames jittered so far.
     pub index: u32,
+}
+
+struct ExternalUpscaler<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    color_texture: &'a wgpu::Texture,
+    depth_texture: &'a wgpu::Texture,
+    color_format: wgpu::TextureFormat,
+    listener: crate::render_slots::upscale::Draw,
+    handled: Cell<bool>,
+    skip_sharpen: Cell<bool>,
+}
+
+impl UpscalerBackend for ExternalUpscaler<'_> {
+    type Target = History;
+
+    fn name(&self) -> &'static str {
+        "NativeUpscale"
+    }
+
+    fn resolve<'t>(
+        &self,
+        _uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &UpscaleFrame<'_>,
+        target: &'t History,
+        _timing: Option<&mut super::pack_timing::PassTiming>,
+    ) -> &'t wgpu::BindGroup {
+        let external = target
+            .external
+            .as_ref()
+            .expect("external output allocated when hooked");
+        let mut hook_frame = crate::render_slots::upscale::NativeUpscale::new(
+            self.device,
+            self.queue,
+            encoder,
+            self.color_texture,
+            frame.color,
+            self.depth_texture,
+            frame.depth,
+            &external.texture,
+            &external.view,
+            self.color_format,
+            // Horizon's TAA world target is always 2.2-encoded (docs/hdr-passes.md Rules 3 & 4).
+            false,
+            frame.render_size,
+            frame.output_size,
+            frame.jitter_clip,
+            frame.jitter_pixels,
+            frame.reproject,
+            frame.reset,
+            frame.index,
+            1.0,
+        );
+        (self.listener)(&mut hook_frame);
+        self.handled.set(hook_frame.is_handled());
+        self.skip_sharpen.set(hook_frame.wants_skip_sharpen());
+        &external.show
+    }
 }
 
 /// Something that turns the jittered low-resolution world into the output picture.
@@ -190,6 +263,8 @@ pub struct Post {
     taa_previous: Option<(DMat4, DVec3, Option<WorldWarp>)>,
     taa_this_frame: TaaUniform,
     light_key: Option<LightKey>,
+    /// Whether the previous upscaled frame was handled by an external native mod.
+    external_was_active: Cell<bool>,
 }
 
 /// What the colour TAA's history keeps was drawn under: a change makes the history unusable.
@@ -395,6 +470,7 @@ impl Post {
             taa_previous: None,
             taa_this_frame: bytemuck::Zeroable::zeroed(),
             light_key: None,
+            external_was_active: Cell::new(false),
         }
     }
 
@@ -409,6 +485,7 @@ impl Post {
     /// TAA's next frame starts without history: what it kept was drawn by another pipeline.
     pub(super) fn forget_history(&mut self) {
         self.taa_previous = None;
+        self.external_was_active.set(false);
     }
 
     /// An export starts a new sequence, including its Halton phase and history slot.
@@ -682,16 +759,16 @@ impl Post {
             let sampled = wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC;
-            let color = make_tex("Scaled world", size, self.format, sampled)
-                .create_view(&Default::default());
+            let color_texture = make_tex("Scaled world", size, self.format, sampled);
+            let color = color_texture.create_view(&Default::default());
             // TEXTURE_BINDING: occlusion culling and TAA read it.
-            let depth = make_tex(
+            let depth_texture = make_tex(
                 "Scaled world depth",
                 size,
                 wgpu::TextureFormat::Depth32Float,
                 sampled | wgpu::TextureUsages::COPY_SRC,
-            )
-            .create_view(&Default::default());
+            );
+            let depth = depth_texture.create_view(&Default::default());
             let group = self.bind(device, &color);
             let taa = history_size.and_then(|output| {
                 let res = self.taa_resources.as_ref()?;
@@ -728,16 +805,35 @@ impl Post {
                     })
                 });
                 let show = [0, 1].map(|i| self.bind(device, &history[i]));
+                let external = crate::render_slots::upscale::is_installed().then(|| {
+                    let ext_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING
+                        | wgpu::TextureUsages::STORAGE_BINDING
+                        | wgpu::TextureUsages::COPY_SRC
+                        | wgpu::TextureUsages::COPY_DST;
+                    let texture =
+                        make_tex("External upscale output", output, HISTORY_FORMAT, ext_usage);
+                    let view = texture.create_view(&Default::default());
+                    let show = self.bind(device, &view);
+                    ExternalOutput {
+                        texture,
+                        view,
+                        show,
+                    }
+                });
                 Some(History {
                     size: output,
                     history,
                     resolve,
                     show,
+                    external,
                 })
             });
             WorldTarget {
                 size,
+                color_texture,
                 color,
+                depth_texture,
                 depth,
                 group,
                 taa,
@@ -834,9 +930,87 @@ impl Post {
         })
     }
 
-    /// Draw the scaled world onto `screen`, through TAA when this frame's `jitter` had it on.
+    /// Resolve `frame` through an installed `native_upscale` backend (via [`UpscalerBackend`])
+    /// when not world-warped, falling back to [`TaaResources`] with a history reset on handoff.
+    /// Returns `(show_bind_group, handled_by_external, skip_sharpen)`.
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_upscaler<'t>(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &'t WorldTarget,
+        res: &TaaResources,
+        frame: UpscaleFrame<'_>,
+        taa: &'t History,
+        timing: Option<&mut super::pack_timing::PassTiming>,
+    ) -> (&'t wgpu::BindGroup, bool, bool) {
+        self.resolve_upscaler_with(
+            device,
+            queue,
+            uploads,
+            encoder,
+            target,
+            res,
+            frame,
+            taa,
+            timing,
+            crate::render_slots::upscale::listener(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_upscaler_with<'t>(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        uploads: &mut super::upload::Uploads,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &'t WorldTarget,
+        res: &TaaResources,
+        mut frame: UpscaleFrame<'_>,
+        taa: &'t History,
+        mut timing: Option<&mut super::pack_timing::PassTiming>,
+        listener: Option<crate::render_slots::upscale::Draw>,
+    ) -> (&'t wgpu::BindGroup, bool, bool) {
+        if !frame.motion.is_warped()
+            && taa.external.is_some()
+            && let Some(listener) = listener
+        {
+            let mut ext_frame = frame;
+            if !self.external_was_active.get() {
+                ext_frame.reset = true;
+            }
+            let ext = ExternalUpscaler {
+                device,
+                queue,
+                color_texture: &target.color_texture,
+                depth_texture: &target.depth_texture,
+                color_format: self.format,
+                listener,
+                handled: Cell::new(false),
+                skip_sharpen: Cell::new(false),
+            };
+            let shown = ext.resolve(uploads, encoder, &ext_frame, taa, timing.as_deref_mut());
+            if ext.handled.get() {
+                self.external_was_active.set(true);
+                return (shown, true, ext.skip_sharpen.get());
+            }
+        }
+        if self.external_was_active.replace(false) {
+            frame.reset = true;
+        }
+        let shown = res.resolve(uploads, encoder, &frame, taa, timing);
+        (shown, false, false)
+    }
+
+    /// Draw the scaled world onto `screen`, through an external upscaler or TAA when this frame's
+    /// `jitter` had it on.
     pub fn finish(
         &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
         uploads: &mut super::upload::Uploads,
         encoder: &mut wgpu::CommandEncoder,
         screen: &wgpu::TextureView,
@@ -844,11 +1018,22 @@ impl Post {
     ) {
         let Some(target) = &self.target else { return };
         let Some((res, frame, taa)) = self.taa_frame() else {
+            self.external_was_active.set(false);
             self.finish_with(encoder, screen, &target.group, timing.as_deref_mut());
             return;
         };
-        let shown = res.resolve(uploads, encoder, &frame, taa, timing.as_deref_mut());
-        let pipeline = if self.taa_upscale() > 1.0 {
+        let (shown, _, skip_sharpen) = self.resolve_upscaler(
+            device,
+            queue,
+            uploads,
+            encoder,
+            target,
+            res,
+            frame,
+            taa,
+            timing.as_deref_mut(),
+        );
+        let pipeline = if self.taa_upscale() > 1.0 && !skip_sharpen {
             &self.sharpen
         } else {
             &self.copy
@@ -864,6 +1049,7 @@ impl Post {
     pub(super) fn resolve_taa_staged(
         &mut self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         uploads: &mut super::upload::Uploads,
         encoder: &mut wgpu::CommandEncoder,
         mut timing: Option<&mut super::pack_timing::PassTiming>,
@@ -872,10 +1058,25 @@ impl Post {
         let sharpened = (self.taa_frame().is_some() && self.taa_upscale() > 1.0)
             .then(|| self.resolved(device))
             .flatten();
+        let target = self.target.as_ref()?;
         let (res, frame, taa) = self.taa_frame()?;
-        let shown = res.resolve(uploads, encoder, &frame, taa, timing.as_deref_mut());
-        let Some(sharpened) = sharpened else {
-            return Some(taa.history[(frame.index % 2) as usize].clone());
+        let frame_index = frame.index;
+        let (shown, external_handled, skip_sharpen) = self.resolve_upscaler(
+            device,
+            queue,
+            uploads,
+            encoder,
+            target,
+            res,
+            frame,
+            taa,
+            timing.as_deref_mut(),
+        );
+        let Some(sharpened) = sharpened.filter(|_| !skip_sharpen) else {
+            if external_handled {
+                return taa.external.as_ref().map(|ext| ext.view.clone());
+            }
+            return Some(taa.history[(frame_index % 2) as usize].clone());
         };
         self.draw_onto(encoder, &sharpened, shown, &self.sharpen, timing);
         Some(sharpened)
@@ -885,12 +1086,12 @@ impl Post {
     pub(super) fn resolve_taa(
         &mut self,
         device: &wgpu::Device,
-        _queue: &wgpu::Queue,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         timing: Option<&mut super::pack_timing::PassTiming>,
     ) -> Option<wgpu::TextureView> {
         let mut uploads = super::upload::Uploads::new(device);
-        let view = self.resolve_taa_staged(device, &mut uploads, encoder, timing);
+        let view = self.resolve_taa_staged(device, queue, &mut uploads, encoder, timing);
         uploads.finish(encoder);
         view
     }
@@ -1361,5 +1562,231 @@ mod tests {
         assert!(post.will_replace_target(window, false, false));
         assert!(post.prepare(&device, window, false, false).is_none());
         assert!(!post.will_replace_target(window, false, false));
+    }
+
+    static EXTERNAL_SEEN_LINEAR_LIGHT: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(true);
+    static EXTERNAL_SEEN_RESET: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    static EXTERNAL_SHOULD_HANDLE: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(true);
+    static EXTERNAL_LISTENER_CALLS: std::sync::atomic::AtomicU32 =
+        std::sync::atomic::AtomicU32::new(0);
+
+    fn recording_upscale_listener(frame: &mut crate::render_slots::upscale::NativeUpscale<'_>) {
+        EXTERNAL_SEEN_LINEAR_LIGHT.store(frame.linear_light, std::sync::atomic::Ordering::SeqCst);
+        EXTERNAL_SEEN_RESET.store(frame.reset, std::sync::atomic::Ordering::SeqCst);
+        EXTERNAL_LISTENER_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if EXTERNAL_SHOULD_HANDLE.load(std::sync::atomic::Ordering::SeqCst) {
+            frame.mark_handled();
+            frame.skip_sharpen();
+        }
+    }
+
+    #[test]
+    fn unhooked_external_upscaler_allocates_nothing_and_handoff_resets_history() {
+        let _gpu = crate::gfx::test_gpu::lock();
+        let Some((device, queue)) = test_device() else {
+            return;
+        };
+        let mut post = Post::new(&device, wgpu::TextureFormat::Rgba16Float);
+        if !post.supports_taa() {
+            return;
+        }
+        post.taa = true;
+        post.upscale = 2.0;
+        let window = [64, 36];
+        post.jitter(window, true, false, Mat4::IDENTITY, DVec3::ZERO, None);
+        let _ = post.prepare(&device, window, true, false);
+        assert!(
+            post.target
+                .as_ref()
+                .and_then(|t| t.taa.as_ref())
+                .is_some_and(|h| h.external.is_none()),
+            "no external output texture allocated when no upscaler mod is hooked"
+        );
+
+        // Exercise ExternalUpscaler via UpscalerBackend with a recording listener: the
+        // dispatch must report the TAA target's true gamma encoding, and the listener's
+        // handled/skip_sharpen choices must reach the caller.
+        let external = {
+            let target = post.target.as_ref().unwrap();
+            let taa = target.taa.as_ref().unwrap();
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: taa.size[0],
+                    height: taa.size[1],
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: HISTORY_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC
+                    | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let show = post.bind(&device, &view);
+            ExternalOutput {
+                texture,
+                view,
+                show,
+            }
+        };
+        post.target.as_mut().unwrap().taa.as_mut().unwrap().external = Some(external);
+        EXTERNAL_SEEN_LINEAR_LIGHT.store(true, std::sync::atomic::Ordering::SeqCst);
+        EXTERNAL_SEEN_RESET.store(false, std::sync::atomic::Ordering::SeqCst);
+        EXTERNAL_SHOULD_HANDLE.store(true, std::sync::atomic::Ordering::SeqCst);
+        EXTERNAL_LISTENER_CALLS.store(0, std::sync::atomic::Ordering::SeqCst);
+
+        // 1. First handled frame through `resolve_upscaler_with`: requests reset on handoff,
+        //    reports 2.2-encoded target (`linear_light == false`), and returns external output.
+        {
+            let (taa_res, frame, taa) = post.taa_frame().expect("TAA frame after jitter+prepare");
+            let target = post.target.as_ref().unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut uploads = crate::gfx::upload::Uploads::new(&device);
+            let (shown, handled, skip_sharpen) = post.resolve_upscaler_with(
+                &device,
+                &queue,
+                &mut uploads,
+                &mut encoder,
+                target,
+                taa_res,
+                frame,
+                taa,
+                None,
+                Some(recording_upscale_listener),
+            );
+            let external_show = &taa.external.as_ref().unwrap().show;
+            assert!(
+                std::ptr::eq(shown, external_show),
+                "external output is shown"
+            );
+            assert!(handled, "listener's mark_handled reached resolve_upscaler");
+            assert!(
+                skip_sharpen,
+                "listener's skip_sharpen reached resolve_upscaler"
+            );
+            assert_eq!(
+                EXTERNAL_LISTENER_CALLS.load(std::sync::atomic::Ordering::SeqCst),
+                1
+            );
+            assert!(
+                !EXTERNAL_SEEN_LINEAR_LIGHT.load(std::sync::atomic::Ordering::SeqCst),
+                "dispatch reports the 2.2-encoded TAA target, not linear light"
+            );
+            assert!(
+                EXTERNAL_SEEN_RESET.load(std::sync::atomic::Ordering::SeqCst),
+                "first external handoff sets frame.reset = true"
+            );
+            assert!(post.external_was_active.get());
+        }
+
+        // 2. Second handled frame: external remains active, so reset is false.
+        post.jitter(window, true, false, Mat4::IDENTITY, DVec3::ZERO, None);
+        {
+            let (taa_res, frame, taa) = post.taa_frame().expect("TAA frame");
+            let target = post.target.as_ref().unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut uploads = crate::gfx::upload::Uploads::new(&device);
+            let (_, handled, _) = post.resolve_upscaler_with(
+                &device,
+                &queue,
+                &mut uploads,
+                &mut encoder,
+                target,
+                taa_res,
+                frame,
+                taa,
+                None,
+                Some(recording_upscale_listener),
+            );
+            assert!(handled);
+            assert!(!EXTERNAL_SEEN_RESET.load(std::sync::atomic::Ordering::SeqCst));
+        }
+
+        // 3. Listener declines: falls back to TAA and clears `external_was_active`.
+        EXTERNAL_SHOULD_HANDLE.store(false, std::sync::atomic::Ordering::SeqCst);
+        post.jitter(window, true, false, Mat4::IDENTITY, DVec3::ZERO, None);
+        {
+            let (taa_res, frame, taa) = post.taa_frame().expect("TAA frame");
+            let target = post.target.as_ref().unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut uploads = crate::gfx::upload::Uploads::new(&device);
+            let (shown, handled, skip_sharpen) = post.resolve_upscaler_with(
+                &device,
+                &queue,
+                &mut uploads,
+                &mut encoder,
+                target,
+                taa_res,
+                frame,
+                taa,
+                None,
+                Some(recording_upscale_listener),
+            );
+            assert!(
+                taa.show.iter().any(|s| std::ptr::eq(shown, s)),
+                "declined frame falls back to TAA"
+            );
+            assert!(!handled);
+            assert!(!skip_sharpen);
+            assert!(!post.external_was_active.get());
+        }
+
+        // 4. Re-activate external, then send a world-warped frame: listener is skipped and TAA runs.
+        EXTERNAL_SHOULD_HANDLE.store(true, std::sync::atomic::Ordering::SeqCst);
+        post.external_was_active.set(true);
+        post.jitter(
+            window,
+            true,
+            false,
+            Mat4::IDENTITY,
+            DVec3::new(1000.0, 0.0, 0.0),
+            None,
+        );
+        let calls_before_warp = EXTERNAL_LISTENER_CALLS.load(std::sync::atomic::Ordering::SeqCst);
+        {
+            let (taa_res, mut frame, taa) = post.taa_frame().expect("warped TAA frame");
+            frame.motion.warp[0][0] = 1.0;
+            assert!(frame.motion.is_warped());
+            let target = post.target.as_ref().unwrap();
+            let mut encoder = device.create_command_encoder(&Default::default());
+            let mut uploads = crate::gfx::upload::Uploads::new(&device);
+            let (shown, handled, skip_sharpen) = post.resolve_upscaler_with(
+                &device,
+                &queue,
+                &mut uploads,
+                &mut encoder,
+                target,
+                taa_res,
+                frame,
+                taa,
+                None,
+                Some(recording_upscale_listener),
+            );
+            assert!(
+                taa.show.iter().any(|s| std::ptr::eq(shown, s)),
+                "warped frame falls back to TAA"
+            );
+            assert!(!handled);
+            assert!(!skip_sharpen);
+            assert_eq!(
+                EXTERNAL_LISTENER_CALLS.load(std::sync::atomic::Ordering::SeqCst),
+                calls_before_warp,
+                "listener is not invoked on warped frames"
+            );
+            assert!(!post.external_was_active.get());
+        }
+
+        post.external_was_active.set(true);
+        post.forget_history();
+        assert!(!post.external_was_active.get());
     }
 }

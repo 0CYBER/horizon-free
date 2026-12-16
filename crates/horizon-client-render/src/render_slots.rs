@@ -7,6 +7,8 @@ use glam::{DVec3, Mat4, Vec3};
 use std::sync::OnceLock;
 
 pub mod celestial_sky;
+pub mod upscale;
+pub use upscale::NativeUpscale;
 pub mod vulkan_device;
 pub use vulkan_device::{
     PickAdapterFn, VulkanDeviceHandles, VulkanDeviceRequest, VulkanGranted, VulkanTextureHandle,

@@ -93,6 +93,10 @@ name = "render_slots"
 path = "tests/render_slots.rs"
 
 [[test]]
+name = "upscale_slot"
+path = "tests/upscale_slot.rs"
+
+[[test]]
 name = "vulkan_device_slot"
 path = "tests/vulkan_device_slot.rs"
 
