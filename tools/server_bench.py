@@ -644,7 +644,13 @@ def copy_world(source, target):
     if not (source / 'level.dat').is_file():
         raise RuntimeError(f'{source} is not a world folder (no level.dat)')
     started = time.time()
-    subprocess.run(['cp', '-a', '--reflink=auto', str(source), str(target)], check=True)
+    if os.name == 'nt':
+        shutil.copytree(source, target, symlinks=True)
+    else:
+        try:
+            subprocess.run(['cp', '-a', '--reflink=auto', str(source), str(target)], check=True)
+        except FileNotFoundError:
+            shutil.copytree(source, target, symlinks=True)
     (target / 'session.lock').unlink(missing_ok=True)
     return round(time.time() - started, 1)
 
