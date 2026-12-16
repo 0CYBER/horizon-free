@@ -1,0 +1,2 @@
+# Leashable.angularFriction on a boat touching lava, using prepared vanilla resources.
+horizon-client game::boat_leads::tests::a_boat_touching_lava_decays_leash_spin_like_liquid lib daily resources

@@ -279,7 +279,11 @@ impl Game<'_> {
             let state = self.world.block(x, y, z);
             let own = self.res.facts().get(state).friction;
             self.boat_friction(b, BlockPos::new(x, y, z), state, own) * 0.91
-        } else if b.in_liquid() {
+        } else if b.in_liquid() || self.in_lava(b.bounds()) {
+            // The liquid arm is `Entity.isInLiquid` (in water or in lava);
+            // the boat's water `Status` knows no lava, so lava is read from
+            // the world here. `Boat::in_liquid` keeps the water sense the
+            // sculk swim event reads.
             0.8
         } else {
             0.91
@@ -594,6 +598,23 @@ mod tests {
             game.boats.update(0, |boat| boat.leash_pending = None);
             assert!(read(game).get("leash").is_none());
         });
+    }
+
+    /// `Leashable.angularFriction`: a boat not on the ground spins down at
+    /// 0.91 in the air but at the liquid rate 0.8 when its box reaches lava,
+    /// though lava is no water `Status` for the boat.
+    #[test]
+    #[ignore = "daily"]
+    fn a_boat_touching_lava_decays_leash_spin_like_liquid() {
+        let mut resources = None;
+        let mut game = crate::game::game_tests::tests::server_game(&mut resources);
+        game.build_registries();
+        game.set_allow_commands(true);
+        let b = Boat::new(1, "oak".into(), Vec3::new(6.5, 100.0, 4.5), 0.0);
+        assert_eq!(game.boat_angular_friction(&b), 0.91);
+        assert!(game.run_command("setblock 6 100 4 lava"));
+        assert!(!b.in_liquid(), "lava is not the boat's water status");
+        assert_eq!(game.boat_angular_friction(&b), 0.8);
     }
 
     #[test]

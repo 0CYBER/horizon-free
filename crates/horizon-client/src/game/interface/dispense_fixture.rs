@@ -208,6 +208,10 @@ impl Game<'_> {
         // The oracle level has world seed 0 and fresh random sequences.
         self.level.seed = 0;
         self.rand_sequences = Default::default();
+        // The oracle level is built fresh for every case: no earlier case's
+        // teams or entity UUIDs leak into this one's team lookups.
+        self.score.board = Default::default();
+        self.persist.uuids.retain(|_, _| false);
     }
 
     fn dispense_case(&mut self, case: &Value) -> Result<Vec<String>> {
@@ -325,6 +329,24 @@ impl Game<'_> {
             if let Some(m) = self.mobs.iter_mut().find(|m| m.id == *id) {
                 m.extra.leash = Some(holder);
             }
+        }
+        // A teamed target: registered under its UUID name on the case's team
+        // (`Entity.getScoreboardName`/`getTeam`), as the oracle registers it.
+        for (e, t) in case["entities"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .zip(&targets)
+        {
+            let (Some(team), Target::Mob(id)) = (e["team"].as_str(), t) else {
+                continue;
+            };
+            let uuid = [0, 0, 0, *id as i32];
+            self.persist.uuids.insert(*id, uuid);
+            self.score.board.add_team(team);
+            self.score
+                .board
+                .add_to_team(&horizon_client::save::uuid_text(uuid), team);
         }
         // Creating the targets must not move the stream the dispenser draws from.
         self.world.random.set_seed(seed);
@@ -948,6 +970,11 @@ impl Game<'_> {
         }
         let feet = [player.position.x, player.position.y, player.position.z];
         self.player = Some(player);
+        if let Some(team) = op["team"].as_str() {
+            let name = self.acting_player_name().to_owned();
+            self.score.board.add_team(team);
+            self.score.board.add_to_team(&name, team);
+        }
         self.inventory[self.selected] = stack.clone();
         let used_before = stack
             .as_ref()

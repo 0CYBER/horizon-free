@@ -34,9 +34,10 @@ const KNOCKBACK_RADIUS: f64 = 3.5;
 /// `MaceItem.SMASH_ATTACK_KNOCKBACK_POWER`.
 const KNOCKBACK_POWER: f32 = 0.7;
 
-/// `Entity.isAlliedTo` between the player (`player` its UUID) and a mob
-/// without teams: `TamableAnimal.considersEntityAsAlly` (a pet it tamed) and
-/// `Allay.considersEntityAsAlly` (an allay that likes it).
+/// `Entity.considersEntityAsAlly` between the player (`player` its UUID)
+/// and a mob, without the default's team form: `TamableAnimal`'s (a pet it
+/// tamed) and `Allay`'s (an allay that likes it). The team form of
+/// `Entity.isAlliedTo` is tested at the smash call site.
 pub(super) fn ally_of_player(m: &Mob, player: Option<[i32; 4]>) -> bool {
     tamed_by(m, player) || m.species() == Species::Allay && m.extra.tame
 }
@@ -632,10 +633,10 @@ impl Game<'_> {
     /// target, then every living entity within 3.5 blocks of it but the
     /// player and the target pushed away and up, harder after a fall of more
     /// than five blocks. Spectators, the player's allies (`isAlliedTo`: its
-    /// pets and the allays that like it), marker armor stands and creative
-    /// flyers are spared, and so are the tamed animals the target owns
-    /// (`animal.isOwnedBy(entity)`): only a player target, by `target_uuid`,
-    /// can own one.
+    /// pets, the allays that like it and the mobs on its scoreboard team),
+    /// marker armor stands and creative flyers are spared, and so are the
+    /// tamed animals the target owns (`animal.isOwnedBy(entity)`): only a
+    /// player target, by `target_uuid`, can own one.
     fn smash_knockback(
         &mut self,
         center: Vec3,
@@ -652,11 +653,28 @@ impl Game<'_> {
         self.level_event_at(2013, on_pos, 750);
         let heavy = if fall > HEAVY_THRESHOLD { 2.0 } else { 1.0 };
         let player = Some(self.acting_uuid());
+        // `knockbackPredicate`'s team form of `Entity.isAlliedTo`: the mobs
+        // whose `getTeam` (their own, else their tame owner's) is allied to
+        // the attacker's. Collected before the loop, which borrows the mobs
+        // mutably; a teamless attacker allies with no mob.
+        let team = self.player_team().cloned();
+        let team_allies: Vec<u32> = if team.is_some() {
+            self.mobs
+                .iter()
+                .filter(|m| {
+                    horizon_client::scoreboard::teams_allied(team.as_ref(), self.mob_team_of(m))
+                })
+                .map(|m| m.id)
+                .collect()
+        } else {
+            Vec::new()
+        };
         for m in self.mobs.iter_mut().filter(|m| {
             target != Spared::Mob(m.id)
                 && m.alive()
                 && !m.removed
                 && !ally_of_player(m, player)
+                && !team_allies.contains(&m.id)
                 && !(target_uuid.is_some() && tamed_by(m, target_uuid))
         }) {
             let resistance = m.knockback_resistance();
@@ -676,7 +694,7 @@ impl Game<'_> {
             heavy,
             attacker: self.lan_acting,
             target,
-            team: self.player_team().cloned(),
+            team,
         };
         if self.lan_acting.is_some() {
             self.creatures.smash_pushes.push(push);

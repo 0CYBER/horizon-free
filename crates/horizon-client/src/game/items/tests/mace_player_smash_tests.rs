@@ -83,6 +83,74 @@ fn a_smash_on_a_player_pushes_the_mobs_around_them_but_not_them_or_their_pets() 
     });
 }
 
+/// `knockbackPredicate`'s team form of `isAlliedTo`: a mob on the attacker's
+/// scoreboard team (by its UUID name) is spared a smash's knockback, a mob
+/// on no team is pushed.
+#[test]
+#[ignore = "daily"]
+fn a_smash_spares_mobs_on_the_attackers_team() {
+    with_guests(|game| {
+        let victim_at = Vec3::new(3.0, 64.0, 5.0);
+        for (conn, at) in [(ATTACKER, Vec3::new(2.0, 66.0, 5.0)), (VICTIM, victim_at)] {
+            let mut body = PlayerMotion::new(game.motion, at).unwrap();
+            body.entity_id = conn as i32;
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(conn, |g| {
+                    g.motion = Some(Box::new(body));
+                    g.load_timeout = 0;
+                    g.loaded = true;
+                    if conn == ATTACKER {
+                        g.inventory[g.selected] = Some(ItemStack::new("minecraft:mace", 1));
+                    }
+                })
+                .unwrap();
+        }
+        mob_at(game, "minecraft:zombie", 900, Vec3::new(5.0, 64.0, 5.0));
+        mob_at(game, "minecraft:zombie", 901, Vec3::new(3.0, 64.0, 7.0));
+        // The attacker is `guest12` in `with_guests`; mob 901 joins its team
+        // under its UUID name, as `Entity.getScoreboardName` names a mob.
+        game.score.board.add_team("red");
+        assert!(game.score.board.add_to_team("guest12", "red"));
+        let ally_uuid = [901, 0, 0, 1];
+        game.persist.uuids.insert(901, ally_uuid);
+        assert!(
+            game.score
+                .board
+                .add_to_team(&horizon_client::save::uuid_text(ally_uuid), "red")
+        );
+
+        let target = PlayerTarget {
+            entity_id: VICTIM as i32,
+            uuid: uuid_ints(u128::from(VICTIM)),
+            position: victim_at,
+            on_ground: true,
+        };
+        game.as_guest(ATTACKER, |g| {
+            assert_eq!(g.player_team().map(|t| t.name.as_str()), Some("red"));
+            g.player.as_mut().unwrap().fall_distance = 6.0;
+            g.weapon_hit_player(Some(target));
+        })
+        .unwrap();
+        game.flush_smash_pushes();
+
+        assert_eq!(
+            velocity(game, 901),
+            Vec3::ZERO,
+            "a mob on the attacker's team is spared"
+        );
+        // Two blocks out after a heavy fall, as in the smash above.
+        let pushed = velocity(game, 900);
+        assert!(
+            (pushed.x - 1.5 * f64::from(0.7f32) * 2.0).abs() < 1e-9,
+            "{pushed:?}"
+        );
+        assert!((pushed.y - f64::from(0.7f32)).abs() < 1e-9, "{pushed:?}");
+    });
+}
+
 /// The push of a smash on the other players moves the players it moved when every guest took its turn, and enters
 /// only the guests whose box can be within its reach. A crowd along a line, the push centred in it, a heavy and a
 /// plain fall, the attacker left out; against the loop over every guest.

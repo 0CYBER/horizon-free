@@ -10,6 +10,9 @@ attacker), other mobs and armor stands around it, and a player near the target h
 Density, Breach, Wind Burst and Unbreaking in any mix, or a sword, an axe, a
 stick or nothing. The player has fallen some distance (sometimes gliding or
 flying), moves, and may still have the impact point of an earlier impulse.
+Sometimes the player attacking with a mace has a scoreboard team and one mob
+around the target is on it (`attack.team`, that mob's `team`): a smash spares
+that mob (`knockbackPredicate`'s `isAlliedTo`) and pushes the unteamed ones.
 
 Vanilla runs, over the headless level of the dispenser harness
 (`VanillaDispenserOracle.attack`), the steps of `Player.attack` after the
@@ -184,6 +187,13 @@ def cases(facts, count, seed):
         if rng.random() < 0.3:
             attack['impact'] = [px + rng.uniform(-1, 1), py + rng.choice([-3.0, -0.5, 0.0, 2.0]), pz + rng.uniform(-1, 1)]
         case['attack'] = attack
+        if 'minecraft:mace' in item and fall > 1.5 and not attack['fall_flying'] and rng.random() < 0.25:
+            mates = [e for e in entities[1:] if e['type'] != 'minecraft:armor_stand']
+            if mates:
+                # The player and one mob around the target share a team; the
+                # smash spares the teamed mob and pushes the unteamed ones.
+                attack['team'] = 'red'
+                rng.choice(mates)['team'] = 'red'
         case['items'] = []
         case['mode'] = 'dispense'
         yield case
@@ -199,6 +209,8 @@ def kind(case):
             name += ' with wind burst'
     if case['entities'][0]['type'] == 'minecraft:armor_stand':
         name += ' on an armor stand'
+    if 'team' in case['attack']:
+        name += ' on a team'
     if 'thorns' in json.dumps(case['entities'][0].get('equip')):
         name += ' on thorns'
     return name

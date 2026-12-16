@@ -308,7 +308,9 @@ impl Boat {
     pub fn under_water(&self) -> bool {
         matches!(self.status, Status::UnderWater | Status::UnderFlowingWater)
     }
-    /// `Entity.isInLiquid`, for `Leashable.angularFriction`.
+    /// The boat's water status: `Entity.isInWater` as the boat tick computes
+    /// it from immersion. `Leashable.angularFriction`'s `isInLiquid` also
+    /// counts lava, read from the world at that call site.
     pub fn in_liquid(&self) -> bool {
         matches!(
             self.status,

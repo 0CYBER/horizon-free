@@ -426,6 +426,10 @@ public final class VanillaDispenserOracle {
                 if (e.has("leash") && created.get(i) instanceof Leashable leashable) {
                     leashable.setLeashedTo(created.get(e.get("leash").getAsInt()), true);
                 }
+                if (e.has("team")) {
+                    ensureOps();
+                    joinTeam(w, created.get(i), e.get("team").getAsString());
+                }
             }
         }
         // Creating the targets must not move the stream the dispenser draws from.
@@ -686,6 +690,28 @@ public final class VanillaDispenserOracle {
     }
 
     /**
+     * The stub player list, with the empty player list `ServerScoreboard`
+     * broadcasts a team change to (the allocated instance's constructor never
+     * ran, so its `players` is still null).
+     */
+    static void ensureOps() throws Exception {
+        if (VanillaBlockUpdateOracle.Server.players == null) {
+            VanillaBlockUpdateOracle.Server.players = (Ops) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, Ops.class);
+        }
+        Field list = net.minecraft.server.players.PlayerList.class.getDeclaredField("players");
+        list.setAccessible(true);
+        if (list.get(VanillaBlockUpdateOracle.Server.players) == null) list.set(VanillaBlockUpdateOracle.Server.players, new ArrayList<>());
+    }
+
+    /** `entity` on the case's team `name` on the level's scoreboard, created on first use. */
+    static void joinTeam(VanillaBlockUpdateOracle.World w, Entity entity, String name) {
+        var board = w.getScoreboard();
+        var team = board.getPlayerTeam(name);
+        if (team == null) team = board.addPlayerTeam(name);
+        board.addPlayerToTeam(entity.getScoreboardName(), team);
+    }
+
+    /**
      * A right click on the top of the block at `pos`, or on its `face`, by a
      * player turned to `yaw` (`ServerPlayerGameMode.useItemOn`
      * of the real game mode, survival or creative): the block's `useItemOn` and
@@ -937,9 +963,7 @@ public final class VanillaDispenserOracle {
     }
 
     static Attacker attacker(VanillaBlockUpdateOracle.World w, JsonObject op) throws Exception {
-        if (VanillaBlockUpdateOracle.Server.players == null) {
-            VanillaBlockUpdateOracle.Server.players = (Ops) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, Ops.class);
-        }
+        ensureOps();
         Attacker player = (Attacker) VanillaBlockUpdateOracle.allocate.invoke(VanillaBlockUpdateOracle.unsafe, Attacker.class);
         player.world = w;
         player.creative = op.get("creative").getAsBoolean();
@@ -995,6 +1019,7 @@ public final class VanillaDispenserOracle {
 
     static List<String> attack(VanillaBlockUpdateOracle.World w, JsonObject op, List<Entity> targets) throws Exception {
         Attacker player = attacker(w, op);
+        if (op.has("team")) joinTeam(w, player, op.get("team").getAsString());
         LivingEntity target = (LivingEntity) targets.get(0);
         ItemStack weapon = player.hand;
         var source = weapon.getDamageSource(player);
