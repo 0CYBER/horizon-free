@@ -1056,6 +1056,8 @@
   "horizon.pvp.clear_lava.tooltip": "In lava, see as far as vanilla's Fire Resistance lets you, without the effect.",
   "horizon.pvp.sneak_snap": "Snap camera on sneak",
   "horizon.pvp.sneak_snap.tooltip": "Sneaking moves your view down at once instead of easing, as in 1.8.9.",
+  "horizon.pvp.legacy_crouch_pose": "1.8 crouch pose",
+  "horizon.pvp.legacy_crouch_pose.tooltip": "In third person, a crouching model bends as in 1.8.9: the legs rise and the head drops only a little, instead of the body sinking.",
   "horizon.pvp.header.visual": "Visual tweaks",
   "horizon.pvp.view_time": "Time of day",
   "horizon.pvp.view_time.tooltip": "The time of day you see: the sky and its light only. The world's time goes on and nothing is sent to the server.",

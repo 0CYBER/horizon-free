@@ -128,6 +128,7 @@ so it costs nothing. Resource packs' core shaders and OptiFine CIT glints keep t
 | Clear water | `clearWater` | Water fog as vanilla's after 30 seconds under water (water vision 1), from the first tick. |
 | Clear lava | `clearLava` | Lava fog as vanilla's with Fire Resistance (0 to 5 blocks), without the effect. |
 | Snap camera on sneak | `sneakSnap` | Sneaking moves the eye height down at once instead of easing halfway each tick (`Camera.tick_with_eye_height`), as 1.8.9 did. |
+| 1.8 crouch pose | `legacyCrouchPose` | In third person, a crouching humanoid bends as 1.8.9's `ModelBiped` did: the legs rise 3 and the head drops 1 (`crouch_offsets`), instead of vanilla sinking the body, arms and head. |
 
 Both fog options stop at the clearest view vanilla itself gives, but they give it at once: 96 blocks of water
 on entering instead of 24, and 5 blocks of lava without the effect instead of 1. That is an edge in a fight

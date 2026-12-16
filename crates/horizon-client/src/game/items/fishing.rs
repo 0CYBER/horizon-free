@@ -1619,7 +1619,13 @@ fn rod_hand_offset(invert: f32, body_yaw: f32, crouching: bool, scale: f32) -> g
     let angle = f64::from(body_yaw * (std::f64::consts::PI / 180.0) as f32);
     let (sin, cos) = (f64::from(trig::sin(angle)), f64::from(trig::cos(angle)));
     let right = f64::from(invert) * 0.35 * scale;
-    let crouch = if crouching { -0.1875 } else { 0.0 };
+    // The dip approximates vanilla's arms sinking 3.2 model pixels; 1.8.9's crouch
+    // pose leaves them where they are, so no dip applies.
+    let crouch = if crouching && !horizon_client::mobs::anim::legacy_crouch_pose() {
+        -0.1875
+    } else {
+        0.0
+    };
     glam::DVec3::new(
         -cos * right - sin * (0.8 * scale),
         crouch - 0.45 * scale,

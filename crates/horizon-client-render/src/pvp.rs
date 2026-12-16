@@ -703,6 +703,9 @@ pub struct Tweaks {
     pub clear_lava: bool,
     /// 1.8.9's sneak camera: the eye height jumps instead of easing halfway.
     pub sneak_snap: bool,
+    /// 1.8.9's crouch pose: the legs rise and the head drops only a little
+    /// instead of the body and arms sinking (see `mobs::anim::crouch_offsets`).
+    pub legacy_crouch_pose: bool,
     /// The time of day this player sees, `None` for the world's. Never sent to the server.
     pub time: Option<ViewTime>,
     /// The weather this player sees, `None` for the world's. Never sent to the server.
@@ -719,6 +722,7 @@ impl Default for Tweaks {
             clear_water: false,
             clear_lava: false,
             sneak_snap: false,
+            legacy_crouch_pose: false,
             time: None,
             weather: None,
         }
@@ -892,6 +896,7 @@ impl Pvp {
             "clearWater" => t.clear_water = flag(value, t.clear_water),
             "clearLava" => t.clear_lava = flag(value, t.clear_lava),
             "sneakSnap" => t.sneak_snap = flag(value, t.sneak_snap),
+            "legacyCrouchPose" => t.legacy_crouch_pose = flag(value, t.legacy_crouch_pose),
             "chatTimestamps" => self.chat.timestamps = flag(value, self.chat.timestamps),
             "chatCompact" => self.chat.compact = flag(value, self.chat.compact),
             "chatCopy" => self.chat.copy = flag(value, self.chat.copy),
@@ -1007,7 +1012,7 @@ impl Pvp {
         let t = &self.tweaks;
         let _ = write!(
             out,
-            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nsneakSnap:{}\n",
+            "numericEnchants:{}\nlowFire:{}\nshieldSize:{}\ntotemSize:{}\nglintColour:{}\nclearWater:{}\nclearLava:{}\nsneakSnap:{}\nlegacyCrouchPose:{}\n",
             t.numeric_enchants,
             t.fire_lower,
             t.shield_size,
@@ -1016,6 +1021,7 @@ impl Pvp {
             t.clear_water,
             t.clear_lava,
             t.sneak_snap,
+            t.legacy_crouch_pose,
         );
         let _ = write!(
             out,
@@ -1165,6 +1171,8 @@ opts! {
         "In lava, see as far as vanilla's Fire Resistance lets you, without the effect.";
     SneakSnap, "sneak_snap", "Snap camera on sneak",
         "Sneaking moves your view down at once instead of easing, as in 1.8.9.";
+    LegacyCrouchPose, "legacy_crouch_pose", "1.8 crouch pose",
+        "In third person, a crouching model bends as in 1.8.9: the legs rise and the head drops only a little, instead of the body sinking.";
     ViewTime, "view_time", "Time of day",
         "The time of day you see: the sky and its light only. The world's time goes on and nothing is sent to the server.";
     ViewWeather, "view_weather", "Weather",
@@ -1260,7 +1268,13 @@ pub fn rows() -> Vec<Result<Opt, &'static str>> {
     rows.push(Err("horizon.pvp.header.visual"));
     rows.extend(
         [
-            FireLower, ShieldSize, TotemSize, ClearWater, ClearLava, SneakSnap,
+            FireLower,
+            ShieldSize,
+            TotemSize,
+            ClearWater,
+            ClearLava,
+            SneakSnap,
+            LegacyCrouchPose,
         ]
         .map(Ok),
     );
@@ -1291,7 +1305,7 @@ impl Opt {
             HudReachCorner => Some(HudReach),
             HudSpeedCorner => Some(HudSpeed),
             FireLower | ShieldSize | TotemSize | GlintColour | ClearWater | ClearLava
-            | SneakSnap => None,
+            | SneakSnap | LegacyCrouchPose => None,
             ViewTime | ViewWeather => None,
             ChatTimestamps | ChatCompact | ChatCopy | ChatSearch => None,
             CombatFeel | CombatIndicator | CombatSounds | CombatRules => None,
@@ -1333,6 +1347,7 @@ impl Opt {
             Opt::ClearWater => p.tweaks.clear_water,
             Opt::ClearLava => p.tweaks.clear_lava,
             Opt::SneakSnap => p.tweaks.sneak_snap,
+            Opt::LegacyCrouchPose => p.tweaks.legacy_crouch_pose,
             Opt::ChatTimestamps => p.chat.timestamps,
             Opt::ChatCompact => p.chat.compact,
             Opt::ChatCopy => p.chat.copy,
@@ -1485,6 +1500,7 @@ impl Opt {
             Opt::ClearWater => t.clear_water = !t.clear_water,
             Opt::ClearLava => t.clear_lava = !t.clear_lava,
             Opt::SneakSnap => t.sneak_snap = !t.sneak_snap,
+            Opt::LegacyCrouchPose => t.legacy_crouch_pose = !t.legacy_crouch_pose,
             Opt::ViewTime => {
                 let all: Vec<_> = std::iter::once(None)
                     .chain(ViewTime::ALL.map(Some))
@@ -1646,7 +1662,7 @@ mod tests {
         let t = p.tweaks;
         assert_eq!((t.fire_lower, t.shield_size, t.totem_size), (10, 50, 25));
         assert_eq!(t.glint, Some(Colour::White));
-        assert!(t.clear_water && t.clear_lava && t.sneak_snap);
+        assert!(t.clear_water && t.clear_lava && t.sneak_snap && t.legacy_crouch_pose);
         assert_eq!(
             (t.time, t.weather),
             (Some(ViewTime::Morning), Some(ViewWeather::Clear))
@@ -1691,6 +1707,26 @@ mod tests {
         assert_eq!(read, p);
         Opt::SneakSnap.cycle(&mut read, true);
         assert!(!read.tweaks.sneak_snap);
+    }
+
+    #[test]
+    fn legacy_crouch_pose_cycles_both_ways_and_round_trips() {
+        let mut p = Pvp::default();
+        assert!(!p.tweaks.legacy_crouch_pose);
+        Opt::LegacyCrouchPose.cycle(&mut p, false);
+        assert!(p.tweaks.legacy_crouch_pose);
+        assert_eq!(Opt::LegacyCrouchPose.switch(&p), Some(true));
+        let mut text = String::new();
+        p.serialize(&mut text);
+        assert!(text.lines().any(|l| l == "legacyCrouchPose:true"), "{text}");
+        let mut read = Pvp::default();
+        for line in text.lines() {
+            let (k, v) = line.split_once(':').unwrap();
+            assert!(read.parse_line(k, v), "{k}");
+        }
+        assert_eq!(read, p);
+        Opt::LegacyCrouchPose.cycle(&mut read, true);
+        assert!(!read.tweaks.legacy_crouch_pose);
     }
 
     #[test]

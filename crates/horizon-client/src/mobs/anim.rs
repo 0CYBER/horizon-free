@@ -717,6 +717,9 @@ pub struct Hum {
     pub right: ArmPose,
     pub left: ArmPose,
     pub crouching: bool,
+    /// The 1.8.9 crouch pose instead of vanilla's (off unless the game
+    /// set it from the PvP & HUD option; see [`set_legacy_crouch_pose`]).
+    pub legacy_crouch: bool,
     pub passenger: bool,
     pub fall_flying: bool,
     pub fly_speed_scale: f32,
@@ -749,6 +752,7 @@ impl Hum {
             right,
             left,
             crouching: false,
+            legacy_crouch: false,
             passenger: false,
             fall_flying: false,
             fly_speed_scale: 1.0,
@@ -885,6 +889,46 @@ fn pose_arm(p: &mut Poses, pose: ArmPose, right: bool, h: &Hum) {
         }
     }
 }
+/// Whether crouching humanoids take the 1.8.9 pose instead of vanilla's:
+/// the PvP & HUD option, set by the game each tick (Game::tick_fov), off
+/// by default so a harness or a plain client poses exactly as vanilla.
+/// The flag and the 1.8.9 offsets live in [`super::crouch_pose`]; the PvP
+/// & HUD option only reaches it through `horizon-extras` (the game crate),
+/// so a plain client or a harness never turns it on.
+pub use crate::mobs::crouch_pose::{
+    attachment_y as legacy_crouch_attachment_y, attachment_y_for as legacy_crouch_attachment_y_for,
+    enabled as legacy_crouch_pose, set as set_legacy_crouch_pose,
+};
+/// The crouch branch's part offsets, in model units: the body pitch, the
+/// arms' added pitch, and each part's added y and z. Vanilla 26.3's
+/// HumanoidModel.setupAnim crouch branch, or 1.8.9's ModelBiped
+/// (bipedBody.rotateAngleX = 0.5, arms += 0.4, legs at y 9 / z 4, head
+/// at y 1, against bases y 12 / 0) when legacy holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CrouchOffsets {
+    pub body_xrot: f32,
+    pub arm_xrot: f32,
+    pub leg_y: f32,
+    pub leg_z: f32,
+    pub head_y: f32,
+    pub body_y: f32,
+    pub arm_y: f32,
+}
+/// CrouchOffsets for the vanilla or the 1.8.9 crouch pose.
+pub(super) fn crouch_offsets(legacy: bool) -> CrouchOffsets {
+    if legacy {
+        return crate::mobs::crouch_pose::offsets();
+    }
+    CrouchOffsets {
+        body_xrot: 0.5,
+        arm_xrot: 0.4,
+        leg_y: 0.0,
+        leg_z: 4.0,
+        head_y: 4.2,
+        body_y: 3.2,
+        arm_y: 3.2,
+    }
+}
 /// `HumanoidModel.setupAnim` (and `ZombieModel.setupAttackAnimation`).
 pub(super) fn humanoid(p: &mut Poses, s: &State, h: &Hum) {
     head(p, s);
@@ -986,15 +1030,18 @@ pub(super) fn humanoid(p: &mut Poses, s: &State, h: &Hum) {
         }
     }
     if h.crouching {
-        p.xrot("body", 0.5);
-        p.get("right_arm")[3] += 0.4;
-        p.get("left_arm")[3] += 0.4;
-        p.get("right_leg")[2] += 4.0;
-        p.get("left_leg")[2] += 4.0;
-        p.get("head")[1] += 4.2;
-        p.get("body")[1] += 3.2;
-        p.get("left_arm")[1] += 3.2;
-        p.get("right_arm")[1] += 3.2;
+        let o = crouch_offsets(h.legacy_crouch);
+        p.xrot("body", o.body_xrot);
+        p.get("right_arm")[3] += o.arm_xrot;
+        p.get("left_arm")[3] += o.arm_xrot;
+        p.get("right_leg")[1] += o.leg_y;
+        p.get("left_leg")[1] += o.leg_y;
+        p.get("right_leg")[2] += o.leg_z;
+        p.get("left_leg")[2] += o.leg_z;
+        p.get("head")[1] += o.head_y;
+        p.get("body")[1] += o.body_y;
+        p.get("left_arm")[1] += o.arm_y;
+        p.get("right_arm")[1] += o.arm_y;
     }
     // AnimationUtils.bobModelPart leaves an arm holding a spyglass still.
     if h.right != ArmPose::Spyglass {
@@ -1224,6 +1271,7 @@ fn vanilla_setup(
             h.zombie = Some(m.ai.aggressive);
             h.holding = m.extra.main_hand_id().is_some();
             h.crouching = m.extra.crouching;
+            h.legacy_crouch = legacy_crouch_pose();
             h.passenger = m.extra.passenger;
             humanoid(p, s, &h);
             if m.kind.anim == Anim::Drowned {
@@ -1250,6 +1298,7 @@ fn vanilla_setup(
                     (((v.x * v.x + v.y * v.y + v.z * v.z) as f32 / 0.2).powi(3)).max(1.0);
             }
             h.crouching = m.extra.crouching;
+            h.legacy_crouch = legacy_crouch_pose();
             h.passenger = m.extra.passenger;
             h.swim = m.extra.swim.amount(s.partial);
             h.using_item = m.extra.using_item > 0;
@@ -1667,6 +1716,70 @@ mod flight_pose_tests {
         assert_eq!(throw.get("right_arm")[3], still * 0.5 - PI);
         assert_eq!(throw.get("right_arm")[4], 0.0);
         assert_eq!(throw.get("left_arm")[3], -PI / 1.5);
+    }
+
+    /// HumanoidModel.setupAnim's crouch branch, vanilla and 1.8.9: the body
+    /// pitches and the arms drop the same either way; vanilla sinks the
+    /// body, arms and head, 1.8.9 raises the legs and drops the head a
+    /// little. Standing takes neither, legacy flag or not.
+    #[test]
+    fn the_legacy_crouch_pose_raises_the_legs_instead_of_sinking_the_body() {
+        let state = State {
+            pos: 0.0,
+            speed: 0.0,
+            age: 0.0,
+            y_rot: 0.0,
+            x_rot: 0.0,
+            swing: 0.0,
+            baby: false,
+            partial: 0.0,
+        };
+        let make = || {
+            Poses::from_entries(
+                [
+                    "head",
+                    "body",
+                    "right_arm",
+                    "left_arm",
+                    "right_leg",
+                    "left_leg",
+                ]
+                .into_iter()
+                .map(|n| (n, [0.0; 9])),
+            )
+        };
+        let crouched = |legacy: bool| {
+            let mut p = make();
+            let mut h = Hum::new(ArmPose::Empty, ArmPose::Empty);
+            h.crouching = true;
+            h.legacy_crouch = legacy;
+            humanoid(&mut p, &state, &h);
+            p
+        };
+        let mut vanilla = crouched(false);
+        assert_eq!(vanilla.get("body")[3], 0.5);
+        assert_eq!(vanilla.get("body")[1], 3.2);
+        assert_eq!(vanilla.get("head")[1], 4.2);
+        assert_eq!(vanilla.get("right_arm")[1], 3.2);
+        assert_eq!(vanilla.get("right_arm")[3], 0.4);
+        assert_eq!(vanilla.get("right_leg")[1], 0.0);
+        assert_eq!(vanilla.get("right_leg")[2], 4.0);
+        let mut legacy = crouched(true);
+        assert_eq!(legacy.get("body")[3], 0.5);
+        assert_eq!(legacy.get("body")[1], 0.0);
+        assert_eq!(legacy.get("head")[1], 1.0);
+        assert_eq!(legacy.get("right_arm")[1], 0.0);
+        assert_eq!(legacy.get("right_arm")[3], 0.4);
+        assert_eq!(legacy.get("right_leg")[1], -3.0);
+        assert_eq!(legacy.get("left_leg")[1], -3.0);
+        assert_eq!(legacy.get("right_leg")[2], 4.0);
+        let mut standing = make();
+        let mut h = Hum::new(ArmPose::Empty, ArmPose::Empty);
+        h.legacy_crouch = true;
+        humanoid(&mut standing, &state, &h);
+        assert_eq!(standing.get("body")[1], 0.0);
+        assert_eq!(standing.get("right_leg")[1], 0.0);
+        assert_eq!(standing.get("right_leg")[2], 0.0);
     }
 
     #[test]

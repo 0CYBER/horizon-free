@@ -2408,11 +2408,22 @@ pub fn shoulder_parrot(
         super::body_anim::ParrotPose::OnShoulder,
         0.0,
     );
-    let y = if avatar.extra.crouching { -1.3 } else { -1.5 };
+    let y = shoulder_parrot_y(avatar.extra.crouching, anim::legacy_crouch_attachment_y());
     let x = if left { 0.4 } else { -0.4 };
     let base = base * glam::Mat4::from_translation(glam::Vec3::new(x, y, 0.0));
     // ParrotModel's cutout render type with OverlayTexture.NO_OVERLAY.
     draw(model, base, &poses, uv, 0xFFFF_FFFF, light, 0, out);
+}
+/// `ParrotOnShoulderLayer.submitOnShoulder`'s shoulder height. 1.8.9's crouch
+/// pose leaves the body where it stands, so the parrot follows the body down
+/// 3.2 model pixels (0.2 blocks) from vanilla's -1.3 to -1.5. `attachment_y`
+/// is in model pixels; the translation is in blocks.
+fn shoulder_parrot_y(crouching: bool, attachment_y: f32) -> f32 {
+    if crouching {
+        -1.3 + attachment_y / 16.0
+    } else {
+        -1.5
+    }
 }
 /// `ParrotRenderer.getVariantTexture` for `Parrot.Variant.byId` (an id out
 /// of range is clamped).
@@ -4540,6 +4551,15 @@ mod tests {
         assert_eq!(snap_to_face(0.75), 1.0);
         assert_eq!(snap_to_face(0.5), 0.5);
         assert_eq!(snap_to_face(0.1), 0.5);
+    }
+
+    #[test]
+    fn legacy_crouch_moves_the_shoulder_parrot_to_minus_one_point_five_blocks() {
+        let legacy = anim::legacy_crouch_attachment_y_for(true);
+        assert_eq!(legacy, -3.2);
+        assert_eq!(shoulder_parrot_y(true, legacy), -1.5);
+        assert_eq!(shoulder_parrot_y(true, 0.0), -1.3);
+        assert_eq!(shoulder_parrot_y(false, legacy), -1.5);
     }
 
     #[test]

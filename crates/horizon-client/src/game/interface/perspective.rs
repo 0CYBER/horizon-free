@@ -1409,7 +1409,11 @@ impl Game<'_> {
             let mut p = part.pose;
             if part.name == "left_wing" || part.name == "right_wing" {
                 let invert = if part.name == "left_wing" { 1.0 } else { -1.0 };
-                p[1] = if crouching { 3.0 } else { 0.0 };
+                p[1] = if crouching {
+                    3.0 + horizon_client::mobs::anim::legacy_crouch_attachment_y()
+                } else {
+                    0.0
+                };
                 p[3] = angles[0];
                 p[4] = invert * angles[1];
                 p[5] = invert * angles[2];
