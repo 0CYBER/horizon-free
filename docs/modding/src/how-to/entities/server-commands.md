@@ -61,15 +61,19 @@ as vanilla's parser so `~`, `^` and the dimension list complete as in a vanilla 
 |---|---|---|
 | `vec3` | `minecraft:vec3`, whole `x` and `z` centred on the block | `Vec3([f64; 3])` |
 | `vec3_uncentered` | `minecraft:vec3`, coordinates as written | `Vec3([f64; 3])` |
+| `vec2` | `minecraft:vec2`, absolute `x` and `z` written without a decimal point are centred on the block (`5` becomes `5.5`; `5.0` and `~5` are unchanged) | `Vec2([f64; 2])` |
+| `vec2_uncentered` | `minecraft:vec2`, coordinates as written | `Vec2([f64; 2])` |
 | `column_pos` | `minecraft:column_pos` | `ColumnPos([i32; 2])`, floored |
 | `rotation` | `minecraft:rotation` | `Rotation([f32; 2])`, yaw then pitch |
 | `dimension` | `minecraft:dimension` | `Dimension(LevelRef)` |
 | `nbt` | `minecraft:nbt_compound_tag` | `Nbt(Compound)` |
 | `player_name` | `minecraft:game_profile`, completed from the online players | `String` (the typed name, online or not; a selector is refused) |
 
-`~` and `^` resolve against the command source's position and rotation, as `block_pos` does. A
+`~` resolves against the command source's position for every positional kind; `^` also resolves
+against its rotation for `block_pos`, `vec3` and `vec3_uncentered`, while `vec2`, `vec2_uncentered`
+and `column_pos` accept only `~`. A
 `dimension` the world has not loaded is refused with `argument.dimension.invalid` before a
-listener runs. A `vec3` and a `vec3_uncentered` cannot share a position in one command's
+listener runs. A `vec3` and a `vec3_uncentered` (or `vec2` and `vec2_uncentered`) cannot share a position in one command's
 usages, as they look the same to a client.
 A player's source is their position and rotation. The console has no source
 entity and uses the Overworld spawn's block corner with zero rotation, so `@s`

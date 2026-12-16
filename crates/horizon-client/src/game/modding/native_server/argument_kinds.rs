@@ -13,7 +13,7 @@ use std::{
 
 /// The argument kinds a native usage may name, each with a [`parser`]; `resource:<registry>`,
 /// `resource_or_tag:<registry>` and `mod_id` come on top.
-pub(super) const KINDS: [&str; 20] = [
+pub(super) const KINDS: [&str; 22] = [
     "word",
     "string",
     "text",
@@ -29,6 +29,8 @@ pub(super) const KINDS: [&str; 20] = [
     "block_pos",
     "vec3",
     "vec3_uncentered",
+    "vec2",
+    "vec2_uncentered",
     "column_pos",
     "rotation",
     "dimension",
@@ -36,8 +38,9 @@ pub(super) const KINDS: [&str; 20] = [
     "id",
 ];
 
-/// The tree property marking `vec3_uncentered`: vanilla's `vec3(false)` has the same parser id
-/// and properties as `vec3()`, so the report format cannot tell them apart.
+/// The tree property marking `vec3_uncentered` and `vec2_uncentered`: vanilla's `vec3(false)` and
+/// `vec2(false)` have the same parser id and properties as `vec3()` and `vec2()`, so the report
+/// format cannot tell them apart.
 pub(super) const UNCENTERED: &str = "uncentered";
 
 /// The tree key marking a custom argument of `CommandArgumentKind::Token`: the wire parser is a
@@ -211,6 +214,17 @@ pub(super) fn parser(kind: &str) -> Option<(&'static str, Value, ArgType)> {
             Value::Null,
             ArgType::Vec3 { center: false },
         ),
+        // `Vec2Argument.vec2()` centres whole x and z on their block, `vec2(false)` does not.
+        "vec2" => (
+            "minecraft:vec2",
+            Value::Null,
+            ArgType::Vec2 { center: true },
+        ),
+        "vec2_uncentered" => (
+            "minecraft:vec2",
+            Value::Null,
+            ArgType::Vec2 { center: false },
+        ),
         "column_pos" => ("minecraft:column_pos", Value::Null, ArgType::ColumnPos),
         "rotation" => ("minecraft:rotation", Value::Null, ArgType::Rotation),
         "dimension" => ("minecraft:dimension", Value::Null, ArgType::Dimension),
@@ -246,8 +260,9 @@ pub(super) fn parsed_type(
     })
 }
 
-/// What a `vec3`, `vec3_uncentered`, `column_pos`, `rotation` or `block_pos` argument delivers:
-/// `position` is `coordinates` resolved against the source, `rotation` the source's yaw and pitch.
+/// What a `vec3`, `vec3_uncentered`, `vec2`, `vec2_uncentered`, `column_pos`, `rotation` or
+/// `block_pos` argument delivers: `position` is `coordinates` resolved against the source,
+/// `rotation` the source's yaw and pitch.
 pub(super) fn positional_value(
     ty: Option<&ArgType>,
     coordinates: &Coordinates,
@@ -257,6 +272,7 @@ pub(super) fn positional_value(
     use mod_api::CommandArgumentValue as Value;
     match ty {
         Some(ArgType::Vec3 { .. }) => Value::Vec3(position),
+        Some(ArgType::Vec2 { .. }) => Value::Vec2([position[0], position[2]]),
         Some(ArgType::ColumnPos) => {
             Value::ColumnPos([position[0].floor() as i32, position[2].floor() as i32])
         }
@@ -454,6 +470,9 @@ pub(super) fn argument_type(node: &Value, arguments: &CommandArguments) -> ArgTy
     }
     if node["parser"] == "minecraft:vec3" && node[UNCENTERED] == true {
         return ArgType::Vec3 { center: false };
+    }
+    if node["parser"] == "minecraft:vec2" && node[UNCENTERED] == true {
+        return ArgType::Vec2 { center: false };
     }
     KINDS
         .into_iter()

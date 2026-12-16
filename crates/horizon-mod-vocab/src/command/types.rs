@@ -14,7 +14,9 @@ use crate::permission::PermissionNode;
 /// `eco give <player:player> <amount:integer>`. Kinds: `word`, `text` (the
 /// rest of the line, last), `integer`, `number`, `boolean`, `player`, `players`,
 /// `entity`, `entities`, `item`, `block_pos`, `vec3` (a point, `Vec3Argument.vec3()`; delivered
-/// as `Vec3`), `id` (a free `namespace:path` identifier, delivered as that canonical string),
+/// as `Vec3`), `vec3_uncentered` (`Vec3Argument.vec3(false)`; delivered as `Vec3`), `vec2` (a
+/// two-axis point, `Vec2Argument.vec2()`; delivered as `Vec2`), `vec2_uncentered`
+/// (`Vec2Argument.vec2(false)`; delivered as `Vec2`), `id` (a free `namespace:path` identifier, delivered as that canonical string),
 /// `mod_id` (a loaded package id, delivered as a
 /// string), `resource:<registry>` (an id that registry holds, delivered as `Id`:
 /// `<kind:resource:minecraft:entity_type>`), `resource_or_tag:<registry>` (an id or `#tag` of
