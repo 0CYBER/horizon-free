@@ -70,6 +70,8 @@ NATIVE_MODS_TEMPLATE = "native_mod_entry.rs.template"
 API_MAIN = ROOT / "crates/horizon-client/src/native_main.rs.template"
 # The fixed executable folder in the runtime slice.
 RUNTIME = "bin"
+# Windows' task bar shows the icon inside the executable, whatever icon its window has (#24932).
+ICON = ROOT / "packaging/icons/horizon.ico"
 # The required inputs (`horizon_mod_package::sdk::Inputs`): `members` lists what each slice must hold.
 INPUTS = ROOT / "crates/horizon-mod-package/src/sdk/inputs.json"
 # The crates an API-only mod may name; their closure is the `api` archive. `horizon-mod-points` is empty since the
@@ -375,15 +377,37 @@ def api_route(out: Path, link_args: list[str], official: Path | None = None) -> 
         if len(rlibs) != 1:
             sys.exit(f"expected exactly one horizon-official rlib in {official}: {rlibs}")
         parts = ["--cfg", "horizon_official", "-L", f"dependency={official}", "--extern", f"horizon_official={rlibs[0]}"]
-    run(["rustc", *common, "--crate-type", "bin", "--crate-name", "horizon_native_game",
-         *(flag for arg in origin + link_args for flag in ("-C", f"link-arg={arg}")),
-         *extern_args(deps, "horizon_client"), *extern_args(deps, "mod_api"), *extern_args(deps, "horizon_mod_package"),
-         "--extern", f"{GAME_LIBRARIES[0]}={dylib(deps, GAME_LIBRARIES[0])}", *parts,
- "-o", str(folder / EXECUTABLE), str(API_MAIN)])
+    with tempfile.TemporaryDirectory() as scratch:
+        icon = [str(icon_object(Path(scratch)))] if sys.platform == "win32" else []
+        run(["rustc", *common, "--crate-type", "bin", "--crate-name", "horizon_native_game",
+             *(flag for arg in origin + link_args + icon for flag in ("-C", f"link-arg={arg}")),
+             *extern_args(deps, "horizon_client"), *extern_args(deps, "mod_api"),
+             *extern_args(deps, "horizon_mod_package"),
+             "--extern", f"{GAME_LIBRARIES[0]}={dylib(deps, GAME_LIBRARIES[0])}", *parts,
+             "-o", str(folder / EXECUTABLE), str(API_MAIN)])
+    if sys.platform == "win32" and not icon_count(folder / EXECUTABLE):
+        sys.exit(f"{EXECUTABLE} was linked without Horizon's icon")
     built = sorted(path.relative_to(out).as_posix() for path in folder.iterdir())
     if not {path.name for path in folder.iterdir()} <= api_route_files():
         sys.exit(f"the API route's build left {built}, not only {sorted(api_route_files())}")
     return built
+
+
+def icon_object(scratch: Path) -> Path:
+    """Horizon's icon as icon resource 1, compiled in `scratch` for the Windows SDK's MinGW link: what
+    `packaging/windows/exe.rs` gives the executables Cargo builds, and a plain rustc link has no build script for."""
+    shutil.copyfile(ICON, scratch / "horizon.ico")
+    (scratch / "icon.rc").write_text('1 ICON "horizon.ico"\n')
+    # Names relative to the folder: windres passes its paths on unquoted, so a space in one would split it.
+    run([os.environ.get("WINDRES", "windres"), "icon.rc", "-O", "coff", "-o", "icon.o"], cwd=scratch)
+    return scratch / "icon.o"
+
+
+def icon_count(executable: Path) -> int:
+    """How many icons Windows finds in `executable` (Windows only)."""
+    import ctypes
+
+    return ctypes.windll.shell32.ExtractIconExW(str(executable), -1, None, None, 0)
 
 
 def api_route_files() -> set[str]:

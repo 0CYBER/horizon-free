@@ -681,6 +681,8 @@ class AllocatorSelectionTests(unittest.TestCase):
                 commands = []
                 with patch.object(prebuilt_game, "extern_args", side_effect=lambda _, crate: ["--extern", crate]), \
                      patch.object(prebuilt_game, "dylib", return_value=Path("host.dll")), \
+                     patch.object(prebuilt_game, "icon_object", return_value=Path("icon.o")), \
+                     patch.object(prebuilt_game, "icon_count", return_value=1), \
                      patch.object(prebuilt_game, "run", side_effect=lambda command, **_: commands.append(command)):
                     prebuilt_game.api_route(out, [], link if official else None)
                 [command] = commands
@@ -690,6 +692,45 @@ class AllocatorSelectionTests(unittest.TestCase):
                     self.assertEqual(command[command.index("--cfg") + 1], "horizon_official")
                     self.assertIn(f"horizon_official={link / 'libhorizon_official-0123.rlib'}", command)
                     self.assertIn(f"dependency={link}", command)
+
+
+class ExecutableIconTests(unittest.TestCase):
+    """#24932: Windows' task bar shows the icon in the executable, which no build script gives this one."""
+
+    def link(self, platform: str, icons: int) -> list[str]:
+        out = Path(self.enterContext(tempfile.TemporaryDirectory())) / "out"
+        (out / "deps").mkdir(parents=True)
+        commands = []
+        with patch.object(prebuilt_game.sys, "platform", platform), \
+             patch.object(prebuilt_game, "extern_args", return_value=[]), \
+             patch.object(prebuilt_game, "dylib", return_value=Path("host.dll")), \
+             patch.object(prebuilt_game, "icon_object", return_value=Path("icon.o")), \
+             patch.object(prebuilt_game, "icon_count", return_value=icons), \
+             patch.object(prebuilt_game, "run", side_effect=lambda command, **_: commands.append(command)):
+            prebuilt_game.api_route(out, ["-Wl,--stack,1"])
+        [command] = commands
+        return command
+
+    def test_only_the_windows_executable_links_the_icon(self):
+        command = self.link("win32", icons=1)
+        self.assertIn("link-arg=icon.o", command)
+        self.assertIn("link-arg=-Wl,--stack,1", command)
+        for platform in ("linux", "darwin"):
+            with self.subTest(platform):
+                self.assertNotIn("link-arg=icon.o", self.link(platform, icons=0))
+
+    def test_a_windows_executable_without_the_icon_fails_the_build(self):
+        with self.assertRaisesRegex(SystemExit, "without Horizon's icon"):
+            self.link("win32", icons=0)
+
+    @unittest.skipUnless(sys.platform == "win32" and shutil.which("windres") and shutil.which("gcc"),
+                         "requires Windows and MinGW")
+    def test_the_compiled_icon_is_found_in_an_executable(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="with space ")))
+        (root / "main.c").write_text("int main(void) { return 0; }\n")
+        for name, icon in (("plain.exe", []), ("icon.exe", [str(prebuilt_game.icon_object(root))])):
+            subprocess.run(["gcc", str(root / "main.c"), *icon, "-o", str(root / name)], check=True)
+            self.assertEqual(prebuilt_game.icon_count(root / name), len(icon))
 
 
 class ExecutableLinkPolicyTests(unittest.TestCase):
