@@ -1,0 +1,3 @@
+horizon-client game::armor_stands::stand_stuck_tests::a_burning_stand_melts_powder_snow_outside_the_border lib daily resources
+horizon-client game::armor_stands::stand_stuck_tests::a_stand_moving_through_powder_snow_throws_snowflakes lib daily resources
+horizon-client game::sculk::tests::redstone_ore_passes_only_when_the_held_block_can_be_placed lib daily resources

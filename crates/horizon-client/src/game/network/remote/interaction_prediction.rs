@@ -361,6 +361,29 @@ impl Game<'_> {
             // or a lit candle cake (CandleCakeBlock.useItemOn).
             if !spectator && vanilla_block {
                 self.redstone_ore_particles(hit.pos);
+                // `RedStoneOreBlock.useItemOn` on the server: SUCCESS (this
+                // hand swings) whenever the held block cannot be placed in
+                // this click's context, however the dry template above
+                // answered (Pass). A placeable block still places below and
+                // swings there, so gate on `redstone_ore_can_place` alone and
+                // keep the dust and the placement path unchanged.
+                if held_block
+                    && !result.consumes_action()
+                    && matches!(
+                        &*self.block_name(hit.pos),
+                        "minecraft:redstone_ore" | "minecraft:deepslate_redstone_ore"
+                    )
+                    && !self.redstone_ore_can_place(
+                        hit.pos,
+                        hit.face,
+                        hit.point,
+                        hit.inside,
+                        sneaking,
+                        held.as_ref(),
+                    )
+                {
+                    self.with_hand(hand, Game::swing_arm);
+                }
                 let state = self.world.block(hit.pos[0], hit.pos[1], hit.pos[2]);
                 let name = self.block_name(hit.pos);
                 let lit =

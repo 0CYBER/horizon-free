@@ -229,7 +229,7 @@ impl Game<'_> {
             // explodes before that comparison.
             respawn_point: self
                 .respawn_config
-                .filter(|c| self.anchor_works() && c.dim == self.dim)
+                .filter(|c| self.anchor_works_at(c.pos) && c.dim == self.dim)
                 .map(|c| BlockPos::new(c.pos[0], c.pos[1], c.pos[2])),
         }
     }

@@ -214,6 +214,7 @@ horizon_client_render::gfx::Frame<'_>::pvp  kind=field  #15379
 horizon_client_render::pvp::Frame  kind=struct  #15379
 horizon_client::game::load_conditions::Game<'_>::condition_root_needs_reload  #19801
 horizon_client::game::mods::Game<'_>::stage_enabled_inventory  #19801
+horizon_client::game::respawn_anchor::Game<'_>::anchor_works  kind=method  #21883
 horizon_client_lib::save::SessionLock  #19801
 horizon_client::game::native_feature_types::FLAGS_WARNED  #21607
 horizon_client_render::gfx::Renderer::mesh_visible_scratch  kind=field  #11045

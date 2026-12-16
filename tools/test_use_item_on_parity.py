@@ -5,6 +5,8 @@ berry bushes, for spawn eggs used on a monster spawner, for shears carving
 pumpkins or cropping a growing plant's head (kelp, weeping and twisting vines,
 cave vines) to its top age, for copper golem statues turned to their next pose,
 for blocks placed where mobs and armor stands stand, for respawn anchors, for
+redstone ore clicked with a block item that may or may not be placeable past
+the clicked face, for
 beds in the Nether and the End, and for doors, trapdoors and fence gates, which a
 hand opens unless their material cannot be (`BlockSetType.canOpenByHand`).
 
@@ -975,6 +977,50 @@ def placement_cases(facts, count, seed):
         yield case
 
 
+def ore_cases(facts):
+    """Redstone ore clicked on its top face (`RedStoneOreBlock.useItemOn`):
+    the interact always runs (dust and lit), and it answers PASS only when
+    the held block item can be placed in this click's context
+    (`BlockPlaceContext.canPlace`: the clicked cell or the cell past the
+    face replaceable), SUCCESS otherwise. Above the ore, in turn: air, a
+    solid block, a same-item slab (bottom merges, top does not replace) and
+    snow layers (a snowball adds a layer below eight). Keep both arms even
+    in a small run so neither is substituted for the other.
+    """
+    states = d.States(facts)
+    air = None
+    solid = states.get('stone')
+    slab_bottom = states.get('oak_slab', type='bottom')
+    slab_top = states.get('oak_slab', type='top')
+    snow_one = states.get('snow', layers='1')
+    snow_eight = states.get('snow', layers='8')
+    rows = [
+        # (cell above the ore, held item, count, creative, ore)
+        (air, 'stone', 16, False, 'redstone_ore'),
+        (air, 'stone', 16, False, 'deepslate_redstone_ore'),
+        (air, 'oak_slab', 16, False, 'redstone_ore'),
+        (air, 'stick', 1, False, 'redstone_ore'),
+        (air, '-', 0, False, 'redstone_ore'),
+        (air, 'stone', 16, True, 'redstone_ore'),
+        (solid, 'stone', 16, False, 'redstone_ore'),
+        (solid, 'stick', 1, False, 'redstone_ore'),
+        (slab_bottom, 'oak_slab', 16, False, 'redstone_ore'),
+        (slab_bottom, 'stone', 16, False, 'redstone_ore'),
+        (slab_top, 'oak_slab', 16, False, 'redstone_ore'),
+        (snow_one, 'snowball', 16, False, 'redstone_ore'),
+        (snow_one, 'stone', 16, False, 'redstone_ore'),
+        (snow_eight, 'snowball', 16, False, 'redstone_ore'),
+    ]
+    for index, (above, item, count, creative, ore) in enumerate(rows):
+        cells = [[0, 0, 0, states.get(ore)], [0, -1, 0, states.get('stone')]]
+        if above is not None:
+            cells.append([0, 1, 0, above])
+        yield {**h.environment(random.Random(31000 + index)), 'pos': [0, 0, 0],
+               'cells': cells, 'items': [], 'mode': 'dispense',
+               'use_item': {'item': '-' if item == '-' else d.plain(item, count),
+                            'creative': creative, 'sneaking': False, 'food': 20}}
+
+
 def forced_respawn_cases(facts):
     """Non-bed forced points: Block.isPossibleToRespawnInThis at feet and head.
 
@@ -1066,7 +1112,7 @@ def main():
                  *wake_cases(facts, max(args.count // 10, 1), args.seed),
                  *used_stat_cases(facts, max(args.count // 10, 1), args.seed),
                  *placement_cases(facts, max(args.count // 10, 1), args.seed), *forced_respawn_cases(facts),
-                 *shear_equipment_cases(facts)]
+                 *shear_equipment_cases(facts), *ore_cases(facts)]
     (work / 'cases.jsonl').write_text(''.join(json.dumps(case) + '\n' for case in all_cases))
     classes = work / 'classes'
     classes.mkdir(exist_ok=True)

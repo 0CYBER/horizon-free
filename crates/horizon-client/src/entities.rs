@@ -2229,6 +2229,11 @@ pub struct ArmorStand {
     pub sync_dirty: bool,
     /// `NAME_TAG_DISTANCE` and `BELOW_NAME_DISTANCE` from server attribute updates.
     pub nameplate: crate::entities::nameplate::NameplateDistances,
+    /// `EntityTypeTags.POWDER_SNOW_WALKABLE_MOBS` membership of
+    /// `minecraft:armor_stand`, resolved from the world's entity type tags:
+    /// vanilla asks the tag before leather boots, so a datapack that adds
+    /// the stand lets it walk on powder snow barefoot.
+    pub powder_snow_walkable: bool,
     /// What `entity_size` answered for its standing pose and vanilla size (`EntityEvent.Size`):
     /// `dims`, `box_size` and `bounds` use it while it holds.
     pub size_answer: Option<crate::pose::SizeAnswer>,
@@ -2509,6 +2514,7 @@ impl ArmorStand {
             rest: None,
             sync_dirty: true,
             nameplate: Default::default(),
+            powder_snow_walkable: false,
             size_answer: None,
         }
     }
@@ -2832,7 +2838,8 @@ impl ArmorStand {
             .is_some_and(|s| &*s.item == "minecraft:leather_boots")
     }
     /// What powder snow asks of the stand (`PowderSnowBlock.getCollisionShape`): its fall,
-    /// which over 2.5 blocks lands it on the falling shape, and leather boots, which walk on it.
+    /// which over 2.5 blocks lands it on the falling shape, leather boots, which walk on it,
+    /// and the `powder_snow_walkable_mobs` tag membership a datapack can grant it.
     /// Without boots the stand keeps the position context's class for content shapes declared
     /// per entity class, as it collided before powder snow read its fall.
     fn powder_snow_subject(&self) -> crate::collisions::PowderSnowSubject<'static> {
@@ -2840,6 +2847,7 @@ impl ArmorStand {
         crate::collisions::PowderSnowSubject {
             fall_distance: self.enchantment_fall_distance,
             leather_boots,
+            walkable_type: self.powder_snow_walkable,
             position_class: !leather_boots,
             ..Default::default()
         }
@@ -5514,6 +5522,21 @@ mod armor_stand_motion_tests {
             (booted.position.y - start.y).abs() < 1.0e-6,
             "leather boots must walk on powder snow, y={}",
             booted.position.y
+        );
+
+        // `PowderSnowBlock.canEntityWalkOnPowderSnow` asks the entity type tag
+        // first: a stand a datapack put in `powder_snow_walkable_mobs` walks
+        // on it barefoot.
+        let mut tagged = ArmorStand::new(3, start, 0.0);
+        tagged.on_ground = true;
+        tagged.powder_snow_walkable = true;
+        for _ in 0..8 {
+            tick_stand(&mut tagged, &world, facts, collision);
+        }
+        assert!(
+            (tagged.position.y - start.y).abs() < 1.0e-6,
+            "a stand in the powder snow walkable tag must walk on powder snow, y={}",
+            tagged.position.y
         );
     }
 

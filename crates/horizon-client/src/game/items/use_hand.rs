@@ -157,7 +157,14 @@ impl Game<'_> {
                     self.swing_arm();
                     return Ok(true);
                 }
-                block_answer = self.use_redstone_ore(hit.pos, held.as_ref())?;
+                block_answer = self.use_redstone_ore(
+                    hit.pos,
+                    hit.face,
+                    hit.point,
+                    hit.inside,
+                    self.keys.held(Mapping::Sneak),
+                    held.as_ref(),
+                )?;
                 match self.use_respawn_anchor(hit.pos, held.as_ref())? {
                     respawn_anchor::AnchorUse::Charged => {
                         self.swing_arm();

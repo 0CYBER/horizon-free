@@ -127,9 +127,73 @@ impl Game<'_> {
         self.pack.assets.registry.resolve(&s).ok()
     }
     /// `RespawnAnchorBlock.canSetSpawn`: the `respawn_anchor_works` attribute
-    /// (only the Nether's dimension type sets it).
-    pub(super) fn anchor_works(&self) -> bool {
-        self.dimension_type().respawn_anchor_works
+    /// sampled at the anchor (`Level.environmentAttributes().getValue` at its
+    /// position, so a biome or timeline layer can turn it per place), falling
+    /// back to the dimension type's own flag when no stack answers.
+    pub(super) fn anchor_works_at(&self, pos: [i32; 3]) -> bool {
+        self.anchor_works_environment(pos)
+            .unwrap_or_else(|| self.dimension_type().respawn_anchor_works)
+    }
+    /// The `gameplay/respawn_anchor_works` value at `pos` in this level's
+    /// environment stack (dimension, timeline and biome layers), as
+    /// `EnvironmentAttributeSystem.getValue` reads it with no interpolator.
+    fn anchor_works_environment(&self, pos: [i32; 3]) -> Option<bool> {
+        use horizon_world::environment_attributes::Value;
+        let environment = match self
+            .remote
+            .as_ref()
+            .and_then(|r| r.level_environment.as_ref())
+        {
+            Some(own) => &own.base,
+            None => {
+                // The level's own environment over its dimension type's attributes and
+                // timelines (`Environment::for_level`: the table `set_level_types`
+                // publishes for every level a pack changed, the built-in three
+                // included). Sampling the base table directly would miss a pack
+                // that permits anchors in the Overworld through its type's
+                // `gameplay/respawn_anchor_works`, because the base overworld
+                // environment answers false and the dimension-flag fallback in
+                // `anchor_works_at` never runs for a boolean answer.
+                let base = match self.dim {
+                    Dim::Overworld | Dim::Extra(_) => self.res.environment(),
+                    Dim::Nether => self.res.nether_environment(),
+                    Dim::End => self.res.end_environment(),
+                };
+                horizon_client::environment::Environment::for_level(self.dim.id(), base)
+            }
+        };
+        let weather = if self.world.shape.sky_light
+            && !self.world.shape.has_ceiling
+            && self.dim != Dim::End
+        {
+            self.world.weather.levels(1.0)
+        } else {
+            (0.0, 0.0)
+        };
+        let chunk = self.world.chunks.get(&(pos[0] >> 4, pos[2] >> 4))?;
+        let biomes = world_biomes!(self);
+        let biome_map = |x: i32, y: i32, z: i32| {
+            let info = biomes.get(chunk.biome(x, y, z));
+            environment.biome(&info.name).unwrap_or(&info.attributes)
+        };
+        let full = biome_map(pos[0], pos[1], pos[2]);
+        // The noise biome is the block's quart cell (`getNoiseBiomeAtPosition`).
+        let [qx, qy, qz] = [pos[0] >> 2, pos[1] >> 2, pos[2] >> 2];
+        let min_qy = self.world.shape.min_y >> 2;
+        let max_qy = (self.world.shape.max_y() - 1) >> 2;
+        let noise_y = qy.clamp(min_qy, max_qy) << 2;
+        let noise = biome_map(qx << 2, noise_y, qz << 2);
+        let clock = |name: &str| self.command_clock_time(name);
+        match environment.value_at(
+            "gameplay/respawn_anchor_works",
+            &clock,
+            weather,
+            Some(noise),
+            Some(full),
+        )? {
+            Value::Bool(works) => Some(works),
+            _ => None,
+        }
     }
     /// `RespawnAnchorBlock.charge`: one more charge, the block change and the sound.
     fn charge_anchor(
@@ -234,7 +298,7 @@ impl Game<'_> {
     /// Nether it explodes; inside, it becomes the respawn point.
     pub(super) fn respawn_anchor_used(&mut self, pos: [i32; 3]) -> Result<()> {
         let state = self.world.block(pos[0], pos[1], pos[2]);
-        if !self.anchor_works() {
+        if !self.anchor_works_at(pos) {
             return self.explode_anchor(pos, state);
         }
         let config = RespawnConfig {
@@ -556,7 +620,7 @@ impl Game<'_> {
         let state = self.world.block(c.pos[0], c.pos[1], c.pos[2]);
         if !(self.is_anchor(state)
             && (c.forced || self.anchor_charges(state) > 0)
-            && self.anchor_works())
+            && self.anchor_works_at(c.pos))
         {
             // A bed where its bed rule lets it set the spawn.
             if self.is_bed(state) && self.bed_sets_spawn(state) {
@@ -968,7 +1032,26 @@ mod pitch_preservation_controls {
         game.dim = Dim::Nether;
         let anchor = state(&game, "minecraft:respawn_anchor", &[("charges", "2")]);
         game.world.set(10, 100, 10, anchor).unwrap();
-        assert!(game.anchor_works() && game.is_anchor(anchor));
+        assert!(game.anchor_works_at([10, 100, 10]) && game.is_anchor(anchor));
+        game.dim = Dim::Overworld;
+        assert!(
+            !game.anchor_works_at([10, 100, 10]),
+            "the same place in the overworld: anchors explode there"
+        );
+        // A data pack that permits anchors in the Overworld publishes its
+        // dimension type through the level table (`set_level_types`): sampling
+        // the environment through `for_level` picks its
+        // `gameplay/respawn_anchor_works` over the base overworld false.
+        horizon_client::environment::Environment::set_level_attributes(vec![(
+            "minecraft:overworld".to_owned(),
+            serde_json::json!({"attributes": {"minecraft:gameplay/respawn_anchor_works": true}}),
+        )]);
+        assert!(
+            game.anchor_works_at([10, 100, 10]),
+            "the pack's overworld type permits anchors there"
+        );
+        horizon_client::environment::Environment::set_level_attributes(Vec::new());
+        game.dim = Dim::Nether;
         let c = RespawnConfig {
             dim: Dim::Nether,
             pos: [10, 100, 10],

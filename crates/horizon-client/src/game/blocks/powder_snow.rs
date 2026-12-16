@@ -42,8 +42,20 @@ impl Game<'_> {
     /// player: `Level.destroyBlock(pos, false)`, which needs `mayInteract`.
     /// A client of a remote server leaves it to the server.
     pub(super) fn powder_snow_melt(&mut self, pos: BlockPos) {
+        self.powder_snow_melt_for(pos, true);
+    }
+    /// The same for a burning non-player (a boat, an armor stand): vanilla's
+    /// unconditional `Entity.mayInteract` is true, and `ServerLevel` restricts
+    /// only players, so the world's border and spawn protection don't stop it.
+    pub(super) fn powder_snow_melt_nonplayer(&mut self, pos: BlockPos) {
+        self.powder_snow_melt_for(pos, false);
+    }
+    fn powder_snow_melt_for(&mut self, pos: BlockPos, player: bool) {
         let at = [pos.x, pos.y, pos.z];
-        if self.remote.is_some() || !self.is_powder_snow(at) || !self.may_interact_at(pos) {
+        if self.remote.is_some()
+            || !self.is_powder_snow(at)
+            || (player && !self.may_interact_at(pos))
+        {
             return;
         }
         self.with_level(|b, level, ticks| b.destroy_block(level, ticks, pos, false));
