@@ -3705,8 +3705,12 @@ pub fn throwable_from_nbt(tag: &Tag, player: Option<[i32; 4]>) -> Option<Project
 /// `LlamaSpit` and `ShulkerBullet` as `/summon` or a chunk loads them, with
 /// `ShulkerBullet.readAdditionalSaveData`'s `Dir`, `Steps` and per-axis target
 /// deltas: `Projectile`'s `Owner`, `LeftOwner`, `NoGravity` and the motion.
-/// `target` is the entity the caller resolved from `Target`; a bullet loaded
-/// without one falls (`ShulkerBullet.tick`).
+/// `target` is the entity the caller resolved from `Target` at load; the
+/// bullet also keeps the `Target` UUID itself (`target_uuid`), until its
+/// first tick: the game layer resolves it then, and a lookup that answers
+/// nothing drops it for good (vanilla latches `finalTarget` null), while a
+/// save before that tick writes it back. A bullet with neither falls
+/// (`ShulkerBullet.tick`).
 pub fn spit_or_bullet_from_nbt(
     tag: &Tag,
     player: Option<[i32; 4]>,
@@ -3741,6 +3745,11 @@ pub fn spit_or_bullet_from_nbt(
     p.velocity = motion(tag);
     [p.yaw, p.pitch] = rotation(tag);
     p.owner_uuid = owner;
+    // `EntityReference.read`: the `Target` UUID is kept even while the entity
+    // it names is not in the level; `target` above is only its first answer.
+    if matches!(p.kind, ProjectileKind::ShulkerBullet { .. }) {
+        p.target_uuid = bullet_target(tag);
+    }
     // `Projectile.readAdditionalSaveData`'s can_break.
     p.can_break = tag
         .get("can_break")
@@ -3778,8 +3787,10 @@ pub fn spit_or_bullet_to_nbt(
     put_projectile(&mut tag, p, owner);
     put_projectile_entity_fields(&mut tag, p);
     // `ShulkerBullet.addAdditionalSaveData`: the target it homes on (written
-    // only while it has one), the step it is on (omitted while it has not
-    // chosen one), the steps left and the per-axis target deltas.
+    // while it has one — the retained `Target` UUID even while that entity is
+    // away, which the caller's resolved `target` only stands in for), the step
+    // it is on (omitted while it has not chosen one), the steps left and the
+    // per-axis target deltas.
     if let ProjectileKind::ShulkerBullet {
         dir, steps, delta, ..
     } = &p.kind
@@ -3788,7 +3799,7 @@ pub fn spit_or_bullet_to_nbt(
             map.remove(&"Target".into());
             map.remove(&"Dir".into());
         }
-        if let Some(target) = target {
+        if let Some(target) = p.target_uuid.or(target) {
             put(&mut tag, "Target", uuid_tag(target));
         }
         if let Some(dir) = dir {

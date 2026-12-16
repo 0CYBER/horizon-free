@@ -106,7 +106,9 @@ import net.minecraft.world.phys.Vec3;
  * {@code sounds on|off} records typed sound packets and their complete payloads;
  * {@code events on|off} records each level event: its id, block and data;
  * {@code spawns on|off} records each entity other than a player added to the
- * level, by type and position.
+ * level, by type and position; {@code damage on|off} records each
+ * ClientboundDamageEventPacket's entity id, so a harness can tell a hit
+ * from a miss by its presence in a step.
  */
 public final class LocatorBarClient {
     private static volatile boolean tickSteps;
@@ -128,6 +130,7 @@ public final class LocatorBarClient {
     private static volatile boolean sounds;
     private static volatile boolean events;
     private static volatile boolean spawns;
+    private static volatile boolean damage;
     private static volatile boolean menus;
     private static volatile boolean components;
     private static com.google.gson.JsonArray spans(net.minecraft.network.chat.Component message) {
@@ -282,6 +285,7 @@ public final class LocatorBarClient {
                     case "sounds" -> sounds = w[1].equals("on");
                     case "events" -> events = w[1].equals("on");
                     case "spawns" -> spawns = w[1].equals("on");
+                    case "damage" -> damage = w[1].equals("on");
                     case "end" -> {
                         writeSessions(output, sessions);
                         for (Player p : sessions) p.close();
@@ -921,6 +925,9 @@ if (ownPoses && p instanceof net.minecraft.network.protocol.game.ClientboundSetE
                         && a.getType() != net.minecraft.world.entity.EntityTypes.PLAYER) {
                         record(String.format(java.util.Locale.ROOT, "spawn %s %.4f %.4f %.4f",
                             net.minecraft.world.entity.EntityType.getKey(a.getType()), a.getX(), a.getY(), a.getZ()));
+                    }
+                    if (damage && p instanceof net.minecraft.network.protocol.game.ClientboundDamageEventPacket d) {
+                        record("damage " + d.entityId());
                     }
                     if (p instanceof net.minecraft.network.protocol.game.ClientboundAddEntityPacket a
                         && a.getType() == net.minecraft.world.entity.EntityTypes.PLAYER) {

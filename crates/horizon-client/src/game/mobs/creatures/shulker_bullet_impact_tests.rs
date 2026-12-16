@@ -105,6 +105,243 @@ fn a_bullet_knocked_down_by_a_blow_posts_entity_damage() {
     });
 }
 
+/// `ShulkerBullet.tick` resolves its `EntityReference` at the top of the
+/// tick, and a lookup that answers nothing latches: a bullet loaded while
+/// its target is away keeps the `Target` UUID only until its first tick —
+/// saved before that tick it still writes `Target`, after it the reference
+/// is gone for good (loading the target later does not bring it back) and
+/// the save writes none.
+#[test]
+#[ignore = "daily"]
+fn a_loaded_bullet_whose_target_is_away_loses_it_on_its_first_tick() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let shulker = [9, 8, 7, 6];
+        let mut b = bullet(Vec3::new(0.5, 66.5, 0.5));
+        b.target_uuid = Some(shulker);
+        game.spawn_mob_projectile(b);
+
+        // Saved before its first tick, the bullet still writes its Target.
+        let saved = horizon_client::entity_nbt::spit_or_bullet_to_nbt(
+            &game.creatures.projectiles[0],
+            [1; 4],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            horizon_client::entity_nbt::bullet_target(&saved),
+            Some(shulker),
+            "not yet ticked, the Target survives the save"
+        );
+
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles[0].kind,
+                ProjectileKind::ShulkerBullet { target: None, .. }
+            ),
+            "the target is not in the level"
+        );
+        assert_eq!(
+            game.creatures.projectiles[0].target_uuid, None,
+            "the failed lookup latches the reference away"
+        );
+
+        let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        game.mobs.push(horizon_client::mobs::Mob::new(
+            77,
+            kind,
+            Vec3::new(0.5, 64.0, 2.5),
+            0.0,
+        ));
+        game.persist.uuids.insert(77, shulker);
+
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles[0].kind,
+                ProjectileKind::ShulkerBullet { target: None, .. }
+            ),
+            "the target loads too late: the latch already dropped it"
+        );
+        let saved = horizon_client::entity_nbt::spit_or_bullet_to_nbt(
+            &game.creatures.projectiles[0],
+            [1; 4],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            horizon_client::entity_nbt::bullet_target(&saved),
+            None,
+            "and the save writes no Target"
+        );
+    });
+}
+
+/// The same lookup succeeding at the first tick leaves the reference alone:
+/// a bullet whose target is in the level when it ticks homes on it and
+/// keeps its UUID.
+#[test]
+#[ignore = "daily"]
+fn a_loaded_bullet_whose_target_is_here_keeps_homing_on_it() {
+    crate::game::native_entity_refs::tests::with_game(|game| {
+        game.options.dedicated = Some(Vec::new());
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        let shulker = [9, 8, 7, 6];
+        let kind = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+        game.mobs.push(horizon_client::mobs::Mob::new(
+            77,
+            kind,
+            Vec3::new(0.5, 64.0, 2.5),
+            0.0,
+        ));
+        game.persist.uuids.insert(77, shulker);
+        let mut b = bullet(Vec3::new(0.5, 66.5, 0.5));
+        b.target_uuid = Some(shulker);
+        game.spawn_mob_projectile(b);
+
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles[0].kind,
+                ProjectileKind::ShulkerBullet {
+                    target: Some(Who::Mob(77)),
+                    ..
+                }
+            ),
+            "the target resolves on the first tick"
+        );
+        assert_eq!(
+            game.creatures.projectiles[0].target_uuid,
+            Some(shulker),
+            "and the UUID is kept"
+        );
+    });
+}
+
+/// A guest is no mob, so `who_by_uuid` cannot name it (and an admitted
+/// guest's UUID never enters `persist.uuids`): a bullet whose retained
+/// `Target` UUID is a present guest's resolves to that guest by UUID and
+/// keeps homing and saving its `Target`; once the guest is in another
+/// dimension — or disconnects — the lookup answers nothing (the guest is
+/// not in this level for `EntityReference.getEntity`) and latches like
+/// any other miss.
+#[test]
+#[ignore = "daily"]
+fn a_bullet_targeting_a_guest_keeps_homing_on_them_until_they_leave() {
+    crate::game::native_guest_turn_tests::with_guests(|game| {
+        game.world
+            .chunks
+            .insert((0, 0), Arc::new(Chunk::empty(0, 0)));
+        // Guest 12 (uuid 12, entity 12), placed at (3, 64, 5) by the fixture.
+        let guest_uuid = horizon_client::lan::playerdata::uuid_ints(12);
+        let mut b = bullet(Vec3::new(3.5, 66.5, 5.5));
+        b.target_uuid = Some(guest_uuid);
+        game.spawn_mob_projectile(b);
+
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles[0].kind,
+                ProjectileKind::ShulkerBullet {
+                    target: Some(Who::Mob(12)),
+                    ..
+                }
+            ),
+            "the guest resolves by UUID on the first tick"
+        );
+        assert_eq!(
+            game.creatures.projectiles[0].target_uuid,
+            Some(guest_uuid),
+            "and the UUID is kept"
+        );
+        let saved = horizon_client::entity_nbt::spit_or_bullet_to_nbt(
+            &game.creatures.projectiles[0],
+            [1; 4],
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            horizon_client::entity_nbt::bullet_target(&saved),
+            Some(guest_uuid),
+            "and the save persists the guest Target"
+        );
+
+        // The guest leaves for another dimension: placed elsewhere, it is
+        // not in this level, so the same lookup answers nothing.
+        game.lan.as_mut().unwrap().hub.guests.update_all(|g| {
+            if g.conn == 12 {
+                g.dimension = "minecraft:the_nether".into();
+            }
+        });
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles[0].kind,
+                ProjectileKind::ShulkerBullet { target: None, .. }
+            ),
+            "the guest in another dimension answers nothing"
+        );
+        assert_eq!(
+            game.creatures.projectiles[0].target_uuid, None,
+            "and the reference latches away"
+        );
+
+        // Back in this level a fresh bullet homes again, until the guest
+        // disconnects altogether.
+        game.lan.as_mut().unwrap().hub.guests.update_all(|g| {
+            if g.conn == 12 {
+                g.dimension = "minecraft:overworld".into();
+            }
+        });
+        let mut b = bullet(Vec3::new(3.5, 66.5, 5.5));
+        b.target_uuid = Some(guest_uuid);
+        game.spawn_mob_projectile(b);
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles.last().unwrap().kind,
+                ProjectileKind::ShulkerBullet {
+                    target: Some(Who::Mob(12)),
+                    ..
+                }
+            ),
+            "the guest back in the level resolves again"
+        );
+
+        game.lan
+            .as_mut()
+            .unwrap()
+            .hub
+            .guests
+            .retain(|g| g.conn != 12);
+        game.tick_projectiles_now().unwrap();
+        assert!(
+            matches!(
+                &game.creatures.projectiles.last().unwrap().kind,
+                ProjectileKind::ShulkerBullet { target: None, .. }
+            ),
+            "the disconnected guest answers nothing"
+        );
+        assert_eq!(
+            game.creatures.projectiles.last().unwrap().target_uuid,
+            None,
+            "and the reference latches away"
+        );
+    });
+}
+
 /// A bullet loaded with `Fire:300` burns up on its first tick:
 /// `Entity.baseTick`'s on-fire damage reaches `ShulkerBullet.hurtServer`
 /// (the hurt sound, then `destroy`'s `entity_damage`) before it moves.

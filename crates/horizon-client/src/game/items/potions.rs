@@ -61,7 +61,12 @@ impl CloudSettings {
     }
 }
 
-/// A thrown splash or lingering potion in flight.
+/// A thrown splash or lingering potion in flight. It carries no rotation:
+/// vanilla's `Projectile.updateRotation` turns its tracked `xRot`/`yRot`
+/// toward the motion every tick, but nothing here can show it — the renderer
+/// billboards the item to the camera, the LAN sync carries only position and
+/// motion, and the potion is not saved with its chunk. (The projectiles-list
+/// potions do keep a rotation, in `projectiles.rs`.)
 #[derive(Clone, Debug)]
 pub(super) struct ThrownPotion {
     /// Its entity id once a server's clients track it (0 until then).

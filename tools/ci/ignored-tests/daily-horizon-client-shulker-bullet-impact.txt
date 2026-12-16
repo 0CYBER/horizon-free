@@ -2,4 +2,7 @@
 # PACKAGE TEST TARGET daily REASON, sorted.
 horizon-client game::creatures::shulker_bullet_impact_tests::a_bullet_hitting_a_block_sends_two_explosion_puffs_and_posts_entity_damage lib daily resources
 horizon-client game::creatures::shulker_bullet_impact_tests::a_bullet_knocked_down_by_a_blow_posts_entity_damage lib daily resources
+horizon-client game::creatures::shulker_bullet_impact_tests::a_bullet_targeting_a_guest_keeps_homing_on_them_until_they_leave lib daily resources
+horizon-client game::creatures::shulker_bullet_impact_tests::a_loaded_bullet_whose_target_is_away_loses_it_on_its_first_tick lib daily resources
+horizon-client game::creatures::shulker_bullet_impact_tests::a_loaded_bullet_whose_target_is_here_keeps_homing_on_it lib daily resources
 horizon-client game::creatures::shulker_bullet_impact_tests::a_burning_bullet_burns_up_before_it_moves lib daily resources

@@ -73,7 +73,7 @@ LivingEntity.getDamageAfterArmorAbsorb	inline	crates/horizon-client/src/mobs.rs:
 LivingEntity.getKillCredit	port	crates/horizon-client/src/game/mobs/creatures/mod.rs::Game::mob_died	the last player to hit it, else the last mob
 LivingEntity.getTicksSinceLastKineticHitFeedback	port	crates/horizon-client/src/game/items/spear.rs::Game::kinetic_hit_ticks
 LivingEntity.swapHandItems	inline	crates/horizon-client/src/game/network/remote/apply_packet.rs::Game::apply_packet_body	entity event 55 swaps another player's hands; the arm is in `handle_packet`
-LivingEntity.getAttackRangeWith	inline	crates/horizon-client/src/game.rs::Game::reach	gap: minor: only the spear's range is item specific (spear.rs REACH); other items use the default reach
+LivingEntity.getAttackRangeWith	inline	crates/horizon-client/src/game.rs::Game::reach	gap: minor: the spear's stabs read the held stack's attack_range (spear.rs stab_targets, over hand.rs attack_range_component, spear REACH when unpatched); other items use the default reach
 LivingEntity.SwingState.getAnimation	port	crates/horizon-client/src/first_person.rs::SwingState::animation	partial-tick interpolation wraps a restarted animation forward through one
 LivingEntity.getActiveItem	inline	crates/horizon-client/src/game/items/held_items.rs::Game::held	the selected slot; the item in use is the `using` slot
 LivingEntity.getItemInHand	inline	crates/horizon-client/src/game/items/held_items.rs::Game::held	main hand; the off hand is the `offhand` field

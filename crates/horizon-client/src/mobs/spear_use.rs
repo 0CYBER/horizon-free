@@ -213,10 +213,45 @@ fn motion(m: &Mob, w: &MobWorld, known_speed: Vec3) -> Vec3 {
     known_speed.scale(20.0)
 }
 
+/// `LivingEntity.getAttackRangeWith(mainHand)`'s effective ranges for a
+/// mob: the held stack's `attack_range` patch (times its `mob_factor`)
+/// replaces the builtin spear reach, and one explicitly removed
+/// (`!minecraft:attack_range`) falls back to `AttackRange.defaultFor`
+/// (0 to the entity interaction range, no margin) — the same read the
+/// melee check makes (`goals`' `active_attack_range`), with the margin.
+fn mob_reach(m: &Mob) -> (f32, f32, f32) {
+    let builtin = (
+        REACH.min * REACH.mob_factor,
+        REACH.max * REACH.mob_factor,
+        REACH.hitbox_margin,
+    );
+    let Some(data) = m.extra.main_hand_stack().and_then(|s| s.data()) else {
+        return builtin;
+    };
+    if data.other("!minecraft:attack_range").is_some() {
+        return (0.0, 3.0, 0.0);
+    }
+    let Some(range) = data.other("minecraft:attack_range") else {
+        return builtin;
+    };
+    let float = |key: &str, default: f32| match range.get(key) {
+        Some(horizon_core::nbt::Tag::Float(bits)) => f32::from_bits(*bits),
+        Some(horizon_core::nbt::Tag::Double(bits)) => f64::from_bits(*bits) as f32,
+        Some(horizon_core::nbt::Tag::Int(v)) => *v as f32,
+        _ => default,
+    };
+    let factor = float("mob_factor", 1.0);
+    (
+        float("min_reach", 0.0) * factor,
+        float("max_reach", 3.0) * factor,
+        float("hitbox_margin", 0.3),
+    )
+}
+
 /// `KineticWeapon.damageEntities` for a mob: from `delay_ticks` of the use
 /// on, every entity along the view that the speed allows is stabbed, once in
 /// `contact_cooldown_ticks` each. A mob's conditions are scaled by 0.2 and
-/// its reach by the `mob_factor` of the spear's `AttackRange`.
+/// its reach is its stack's `AttackRange` (see `mob_reach`).
 fn damage_entities(
     m: &mut Mob,
     k: &Kinetic,
@@ -232,12 +267,9 @@ fn damage_entities(
     let look = m.look_angle();
     let look = Vec3::new(look[0], look[1], look[2]);
     let attacker_speed = look.dot(motion(m, w, known_speed));
-    // `AttackRange.effectiveMinRange` and `effectiveMaxRange` of a mob.
-    let reach = (
-        REACH.min * REACH.mob_factor,
-        REACH.max * REACH.mob_factor,
-        REACH.hitbox_margin,
-    );
+    // `AttackRange.effectiveMinRange` and `effectiveMaxRange` of a mob,
+    // from the stack in its main hand.
+    let reach = mob_reach(m);
     let targets = candidates(m, w);
     let boxes: Vec<(usize, Aabb)> = targets
         .iter()
@@ -1090,8 +1122,8 @@ impl<G: Goal + Clone + 'static> Goal for NoMeleeWithSpear<G> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Mob, Who, candidates, charge_speed_modifier, count_use_tick, is_using_item, motion,
-        seconds_to_disable_blocking, stab_attack, start_using_item,
+        Mob, REACH, Who, candidates, charge_speed_modifier, count_use_tick, is_using_item,
+        mob_reach, motion, seconds_to_disable_blocking, stab_attack, start_using_item,
     };
     use crate::mobs::MobEvent;
     use crate::mobs::Species;
@@ -1482,6 +1514,53 @@ mod tests {
         assert!(crate::mobs::world::with_test_world(&others, |w, _types| {
             assert_eq!(charge_speed_modifier(&unmounted, w), 1.0);
         }));
+    }
+
+    /// `KineticWeapon.damageEntities` reaches with the held stack's
+    /// `attack_range` (`LivingEntity.getAttackRangeWith`): a patch replaces
+    /// the builtin spear reach (scaled by its `mob_factor`), and removing
+    /// the component falls back to `AttackRange.defaultFor`.
+    #[test]
+    fn a_mobs_stab_reach_follows_its_stacks_attack_range() {
+        let spear = |components: &str| {
+            let mut stack = crate::items::ItemStack::new("minecraft:iron_spear", 1);
+            let decoded = crate::item_data::command_components(components).unwrap();
+            (stack.damage, stack.extra) = crate::item_data::decode_components(Some(&decoded));
+            stack
+        };
+        let reach = |stack: Option<crate::items::ItemStack>| {
+            let mut m = spear_zombie();
+            m.extra.set_main_hand_stack(stack);
+            mob_reach(&m)
+        };
+        assert_eq!(
+            reach(None),
+            (
+                REACH.min * REACH.mob_factor,
+                REACH.max * REACH.mob_factor,
+                REACH.hitbox_margin
+            ),
+            "no stack read: the builtin spear reach times mob_factor"
+        );
+        assert_eq!(
+            reach(Some(spear(
+                "[attack_range={min_reach:0.0,max_reach:6.5,hitbox_margin:0.125}]"
+            ))),
+            (0.0, 6.5, 0.125),
+            "a patch to max_reach 6.5 (mob_factor defaults to 1)"
+        );
+        assert_eq!(
+            reach(Some(spear(
+                "[attack_range={min_reach:1.0,max_reach:6.5,hitbox_margin:0.25,mob_factor:0.5}]"
+            ))),
+            (0.5, 3.25, 0.25),
+            "a patch scaled by its mob_factor"
+        );
+        assert_eq!(
+            reach(Some(spear("[!minecraft:attack_range]"))),
+            (0.0, 3.0, 0.0),
+            "removed: AttackRange.defaultFor"
+        );
     }
 
     /// `LivingEntity.stabAttack` on a passenger target: a type in

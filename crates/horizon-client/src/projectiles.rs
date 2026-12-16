@@ -355,6 +355,13 @@ pub struct Projectile {
     /// `Projectile.owner`'s UUID, kept while the owner is away (a guest who
     /// left, a mob not loaded): what its save writes as `Owner`.
     pub owner_uuid: Option<[i32; 4]>,
+    /// `ShulkerBullet`'s `Target` UUID (its `EntityReference`), kept until
+    /// the bullet ticks: the game layer resolves it at the top of a ticking
+    /// bullet's tick, and a lookup that answers nothing drops it for good
+    /// (vanilla latches `finalTarget` null), while a save before that first
+    /// tick still writes it as `Target` even with the target away. `None` on
+    /// every other kind.
+    pub target_uuid: Option<[i32; 4]>,
     /// On a server, the guest (by connection) who shot it: `Who::Player`
     /// then means them, not the host.
     pub guest: Option<u32>,
@@ -888,6 +895,7 @@ impl Projectile {
             owner,
             owner_vehicle: None,
             owner_uuid: None,
+            target_uuid: None,
             guest: None,
             position,
             previous: position,
