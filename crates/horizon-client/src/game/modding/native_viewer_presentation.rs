@@ -39,7 +39,7 @@ impl Game<'_> {
         player: PlayerRef,
         entity: Option<EntityRef>,
     ) -> Result<(), View> {
-        self.player_connection(player).map_err(view)?;
+        let conn = self.player_connection(player).map_err(view)?;
         let camera_id = match entity {
             Some(entity) => {
                 if self.native_lifecycle.epoch() != Some(entity.epoch())
@@ -52,6 +52,11 @@ impl Game<'_> {
             None => i32::try_from(player.entity().id()).map_err(|_| View::Stale)?,
         };
         if self.native_send(player.uuid(), C::SetCamera(play::SetCamera { camera_id })) {
+            // Kept so a client that loses the entity (it is shown as another type) gets the camera back.
+            let target = entity.and_then(|entity| self.entity_uuid(entity));
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.update_guest(conn, |g| g.camera_target = target);
+            }
             Ok(())
         } else {
             Err(View::NoConnection)
@@ -109,13 +114,31 @@ impl Game<'_> {
                 }
                 Some(play::NumberFormat::Fixed(tag))
             }
-            None => None,
+            // No text: the format the board keeps for this score comes back (none sent would
+            // clear it for this client).
+            None => horizon_client::lan::scoreboard::wire_number_format(
+                self.score
+                    .board
+                    .scores
+                    .get(target)
+                    .and_then(|scores| scores.get(&objective))
+                    .and_then(|s| s.number_format.as_ref()),
+            ),
         };
+        // The score keeps the display name it has: the packet would clear it otherwise.
+        let display = self
+            .score
+            .board
+            .scores
+            .get(target)
+            .and_then(|scores| scores.get(&objective))
+            .and_then(|s| s.display.as_ref())
+            .map(horizon_client::scoreboard::component_tag);
         let packet = C::SetScore(play::SetScore {
             owner: target.to_owned(),
             objective,
             score,
-            display: None,
+            display,
             number_format,
         });
         if !fits_frame(&packet) {

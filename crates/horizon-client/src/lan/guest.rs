@@ -318,6 +318,10 @@ pub struct Guest {
     /// The name other clients' player list gives the player (`player_set_profile_name`), in place
     /// of `name`; nothing else reads it.
     pub profile_name: Option<String>,
+    /// The entity the player's camera was last set to (`player_set_camera_entity`), by UUID: None for their own.
+    /// The camera is only ever sent as a packet, so a client that lost the entity (it was shown again as another
+    /// type) is sent the camera again once it has the entity back.
+    pub camera_target: Option<u128>,
     pub entity_id: i32,
     pub sender: PlayerSender,
     pub latency: Arc<AtomicI32>,
@@ -971,6 +975,7 @@ impl Guest {
             properties: j.properties,
             profile_overrides: Vec::new(),
             profile_name: None,
+            camera_target: None,
             entity_id,
             sender: j.sender,
             latency: j.latency,

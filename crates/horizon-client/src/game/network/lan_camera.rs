@@ -200,7 +200,12 @@ impl Game<'_> {
         };
         {
             let value = camera.is_some();
-            host.hub.guests.update(gi, |guest| guest.watching = value);
+            // The camera a mod set is replaced or ended here, so a disguise change later does not
+            // put the view back on it (`camera_target` is what the hub's repair restores).
+            host.hub.guests.update(gi, |guest| {
+                guest.watching = value;
+                guest.camera_target = None;
+            });
         }
         // teleportTo(level, camera.x, y, z): same look.
         host.hub.teleport(gi, at);

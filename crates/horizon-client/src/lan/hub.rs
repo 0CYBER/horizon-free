@@ -44,9 +44,9 @@ mod activity;
 pub mod advancements;
 mod block_changes;
 pub mod chat;
+mod disguise;
 pub mod word_list;
 pub use word_list::SharedChatGuard;
-mod disguise;
 mod fake_kicks;
 pub(super) mod ghost_blocks;
 mod heard_packet;
@@ -428,7 +428,7 @@ pub struct Hub {
     /// The type every client is shown an entity as (`entity_set_disguise`), by the entity's UUID.
     disguises: crate::fast_hash::FxHashMap<u128, Arc<str>>,
     /// Entities whose disguise changed: their clients are sent them again.
-    disguise_dirty: Vec<u128>,
+    disguise_dirty: Vec<(u128, u64)>,
     /// Scratch buffers reused by `sync_hidden` to avoid O(N² * |tab_hidden|) scans and per-call allocations.
     tab_hidden_scratch: crate::fast_hash::FxHashSet<u128>,
     hidden_candidates_scratch: Vec<usize>,
@@ -5391,21 +5391,19 @@ impl Hub {
         }
         self.entity_placed_scratch = placed;
         // `entity_set_disguise`: the clients are told the entities as the type a mod chose.
-        let base_entities: Vec<&EntityState> =
-            states[..state_len].iter().chain(ctx.entities).collect();
-        let disguised = self.disguised_states(base_entities.iter().copied());
+        let disguised = self.disguised_states(states[..state_len].iter().chain(ctx.entities));
         let mut entities: Vec<&EntityState> = if disguised.is_empty() {
-            base_entities
+            states[..state_len].iter().chain(ctx.entities).collect()
         } else {
             let by_id: crate::fast_hash::FxHashMap<i32, &EntityState> =
                 disguised.iter().map(|d| (d.id, d)).collect();
-            base_entities
+            states[..state_len]
                 .iter()
+                .chain(ctx.entities)
                 .map(|e| by_id.get(&e.id).copied().unwrap_or(e))
                 .collect()
         };
-        // Only this dimension's repairs are taken; another dimension's stay pending.
-        let disguise_dirty = self.take_disguise_dirty_for(&entities);
+        let disguise_dirty = std::mem::take(&mut self.disguise_dirty);
         // ChunkMap.tick: the level's entities, once for all its players.
         let mut level = self
             .entities
@@ -5431,6 +5429,13 @@ impl Hub {
         let recording = self.recording();
         let mut gone = std::mem::take(&mut self.entity_gone);
         gone.resize_with(outs.len(), Vec::new);
+        // Who has their camera on which entity: the viewers' ends of a repair are matched against it.
+        let camera_watch: Vec<(i32, u128)> = self
+            .guests
+            .iter()
+            .filter(|g| here(g))
+            .filter_map(|g| Some((g.entity_id, g.camera_target?)))
+            .collect();
         let mut viewers = self.guests.tracking_viewers_and_views(
             here,
             outs.iter_mut()
@@ -5440,13 +5445,32 @@ impl Hub {
             (dimension, &mut views),
         );
         level.range_percent = Some(self.entity_range_percent);
+        let mut lost_cameras = Vec::new();
         if !disguise_dirty.is_empty() {
-            level.repair(&disguise_dirty, &mut viewers);
+            let uuids: Vec<u128> = disguise_dirty.iter().map(|d| d.0).collect();
+            lost_cameras = level.repair(&uuids, &mut viewers);
+            lost_cameras.retain(|lost| camera_watch.contains(lost));
+            // An entity of another dimension keeps its mark until that dimension's pass.
+            self.disguise_dirty
+                .extend(disguise::not_in(&disguise_dirty, &entities, self.ticks));
         }
         let (types, sync) = (&mut self.entity_types, &self.sync);
         level.tick(&entities, &self.riding, &mut viewers, |kind| {
             entity_type(types, sync, kind)
         });
+        // A client that lost the entity its camera was on (it was shown as another type) is put back on it once
+        // it has the entity again.
+        for (viewer, uuid) in lost_cameras {
+            if let Some(v) = viewers.iter_mut().find(|v| v.entity_id == viewer)
+                && let Some(camera_id) = v.tracker.id_of(uuid)
+            {
+                v.out.push(
+                    play::Clientbound::SetCamera(play::SetCamera { camera_id })
+                        .encode()
+                        .into(),
+                );
+            }
+        }
         drop(viewers);
         for (g, out) in self.guests.iter().filter(|g| here(g)).zip(outs.iter_mut()) {
             self.hold_sound_removals(g.conn, out);

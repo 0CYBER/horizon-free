@@ -32,6 +32,11 @@ pub struct View {
     teams: BTreeMap<String, (TeamParameters, Vec<String>)>,
 }
 
+/// A number format as the wire carries it (a mod's score update restores the one the board keeps).
+pub fn wire_number_format(f: Option<&NumberFormat>) -> Option<play::NumberFormat> {
+    format(f)
+}
+
 fn format(f: Option<&NumberFormat>) -> Format {
     f.map(|f| match f {
         NumberFormat::Blank => play::NumberFormat::Blank,

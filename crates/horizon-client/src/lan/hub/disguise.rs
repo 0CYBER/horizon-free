@@ -27,6 +27,27 @@ pub(super) fn as_kind(e: &EntityState, kind: &str) -> EntityState {
     d
 }
 
+/// The marked uuids of `dirty` that none of `entities` has: entities of another dimension, which
+/// keep their mark until that dimension's pass.
+/// A mark is dropped after [`MARK_TICKS`], so one whose entity is gone from every dimension does
+/// not stay queued for good.
+pub(super) fn not_in(
+    dirty: &[(u128, u64)],
+    entities: &[&EntityState],
+    now: u64,
+) -> Vec<(u128, u64)> {
+    dirty
+        .iter()
+        .copied()
+        .filter(|&(u, at)| {
+            now.saturating_sub(at) < MARK_TICKS && !entities.iter().any(|e| e.uuid == u)
+        })
+        .collect()
+}
+
+/// How long a mark waits for the dimension its entity is in (ticks).
+const MARK_TICKS: u64 = 100;
+
 impl Hub {
     /// Shows the entity `uuid` as the type `kind` (its registry id), or as itself with `None`;
     /// whether that changed. The clients that track it are sent it again on the next pass.
@@ -41,35 +62,15 @@ impl Hub {
             }
             None => self.disguises.remove(&uuid).is_some(),
         };
-        if changed && !self.disguise_dirty.contains(&uuid) {
-            self.disguise_dirty.push(uuid);
+        if changed && !self.disguise_dirty.iter().any(|d| d.0 == uuid) {
+            self.disguise_dirty.push((uuid, self.ticks));
         }
         changed
     }
 
     /// Whether the entity `uuid`'s disguise changed and its clients have not been sent it again.
     pub fn disguise_repair_pending(&self, uuid: u128) -> bool {
-        self.disguise_dirty.contains(&uuid)
-    }
-
-    /// Takes the pending disguise repairs for entities present in this pass, keeping the rest
-    /// pending: this pass is one dimension's, so a change queued for another dimension waits
-    /// until that dimension's pass processes it instead of being drained here.
-    pub(super) fn take_disguise_dirty_for(&mut self, entities: &[&EntityState]) -> Vec<u128> {
-        if self.disguise_dirty.is_empty() {
-            return Vec::new();
-        }
-        let present: crate::fast_hash::FxHashSet<u128> = entities.iter().map(|e| e.uuid).collect();
-        let mut due = Vec::new();
-        self.disguise_dirty.retain(|uuid| {
-            if present.contains(uuid) {
-                due.push(*uuid);
-                false
-            } else {
-                true
-            }
-        });
-        due
+        self.disguise_dirty.iter().any(|d| d.0 == uuid)
     }
 
     /// The type a mod shows the entity `uuid` as.

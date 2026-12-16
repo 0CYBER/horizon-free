@@ -842,8 +842,10 @@ pub trait EntitiesBackendMut {
     /// entries every type shares (flags, air, custom name and its visibility, silent, no gravity,
     /// pose, frozen ticks); the type's own entries, the attributes and the equipment are not
     /// sent. The server's entity is untouched: its type, hitbox, AI, saved data and every
-    /// `entity_*` read stay the real ones. A client that tracks the entity is sent it again at
-    /// once (removed, then added as `kind`), so mods hear its tracking stop and start. A
+    /// `entity_*` read stay the real ones. A client that tracks the entity is sent it again on
+    /// the next tracking pass (removed, then added as `kind`), so mods hear its tracking stop and start; a camera a
+    /// mod pointed at the entity with `player_set_camera_entity` is pointed at it again once it is shown as `kind`
+    /// (a spectator's own click on an entity is not remembered, so that view goes back to its player). A
     /// disguised entity is shown the same way to every client, including ones that start
     /// tracking it later, until a mod clears the disguise, so a mod that removes the entity
     /// clears it first. A `kind` that needs entries of its own (an item

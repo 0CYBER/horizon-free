@@ -1061,6 +1061,14 @@ impl Tracker {
             tracked,
         }));
     }
+    /// The network id of the tracked entity `uuid`, when this client has it.
+    pub fn id_of(&self, uuid: u128) -> Option<i32> {
+        self.seen
+            .iter()
+            .find(|(_, t)| t.uuid == uuid)
+            .map(|(id, _)| *id)
+    }
+
     /// Stop tracking `id` without a packet: the caller removes it from the
     /// client, and the next tick pairs it again if it is still in range.
     pub fn forget(&mut self, id: i32) -> bool {
@@ -1365,18 +1373,24 @@ impl Entities {
     /// Sends the entities `uuids` to the clients that track them again, because what they are
     /// shown as changed (`entity_set_disguise`): each such client loses them, with their
     /// tracking stopping, and the next pass pairs them as they are now.
-    pub fn repair(&mut self, uuids: &[u128], viewers: &mut [Viewer]) {
+    ///
+    /// Returns which viewer (its entity id) lost which entity (its UUID), for what the client keeps of the
+    /// entity that the removal ends (a camera on it).
+    pub fn repair(&mut self, uuids: &[u128], viewers: &mut [Viewer]) -> Vec<(i32, u128)> {
+        let mut lost = Vec::new();
         for v in viewers {
-            let ids: Vec<i32> = v
+            let found: Vec<(i32, u128)> = v
                 .tracker
                 .seen
                 .iter()
                 .filter(|(_, t)| uuids.contains(&t.uuid))
-                .map(|(id, _)| *id)
+                .map(|(id, t)| (*id, t.uuid))
                 .collect();
-            if ids.is_empty() {
+            if found.is_empty() {
                 continue;
             }
+            lost.extend(found.iter().map(|&(_, uuid)| (v.entity_id, uuid)));
+            let ids: Vec<i32> = found.into_iter().map(|(id, _)| id).collect();
             for &id in &ids {
                 v.tracker.forget(id);
             }
@@ -1387,6 +1401,7 @@ impl Entities {
             );
         }
         self.states.retain(|s| !uuids.contains(&s.tracked.uuid));
+        lost
     }
 
     /// `ChunkMap.addEntity` after this tick's tracking pass: pair now without
