@@ -119,12 +119,20 @@ fn alpha_float(p: [u8; 4]) -> f32 {
 /// subsampled 4x4 per texel) whose scaled alpha passes `alpha_ref`.
 fn alpha_test_coverage(image: &Image, alpha_ref: f32, alpha_scale: f32) -> f32 {
     let (width, height) = (image.width as i32, image.height as i32);
+    // Each texel's scaled alpha, computed once: the bilinear taps below read
+    // every interior texel four times.
+    let alphas: Vec<f32> = image
+        .pixels
+        .iter()
+        .map(|p| (alpha_float(*p) * alpha_scale).clamp(0.0, 1.0))
+        .collect();
+    let row = |y: i32| &alphas[y as usize * image.width as usize..];
     let mut coverage = 0.0f32;
-    let a =
-        |x: i32, y: i32| (alpha_float(image.get(x as u32, y as u32)) * alpha_scale).clamp(0.0, 1.0);
     for y in 0..height - 1 {
+        let (top, bottom) = (row(y), row(y + 1));
         for x in 0..width - 1 {
-            let (a00, a10, a01, a11) = (a(x, y), a(x + 1, y), a(x, y + 1), a(x + 1, y + 1));
+            let xu = x as usize;
+            let (a00, a10, a01, a11) = (top[xu], top[xu + 1], bottom[xu], bottom[xu + 1]);
             let mut texel = 0.0f32;
             for sy in 0..4 {
                 let fy = (sy as f32 + 0.5) / 4.0;

@@ -532,16 +532,47 @@ pub fn generate(
                 return None;
             };
             out.resize(bytes, 0u8);
-            for row in 0..height {
-                for col in 0..width {
-                    // The offset is the pack's too: saturate, and the bounds check skips it.
-                    let (sx, sy) = (x.saturating_add(col), y.saturating_add(row));
-                    if sx < 0 || sy < 0 || sx >= i64::from(w) || sy >= i64::from(h) {
-                        continue;
-                    }
-                    let s = ((sy * i64::from(w) + sx) * 4) as usize;
-                    let d = ((row * width + col) * 4) as usize;
-                    out[d..d + 4].copy_from_slice(&pixels[s..s + 4]);
+            // Copy whole rows: a row's texels inside the texture are one contiguous run in
+            // both images, and the texels outside it stay zero, as the per-texel bounds
+            // check left them. The region's offsets are the pack's too, so the run is found
+            // in i128, where no offset can overflow.
+            let src_x0 = i128::from(x).clamp(0, i128::from(w));
+            let src_x1 = (i128::from(x) + i128::from(width)).clamp(0, i128::from(w));
+            let src_y0 = i128::from(y).clamp(0, i128::from(h));
+            let src_y1 = (i128::from(y) + i128::from(height)).clamp(0, i128::from(h));
+            let row_bytes = usize::try_from((src_x1 - src_x0) as u64 * 4).unwrap_or(usize::MAX);
+            // A region wholly past an edge has no run to copy (and no non-negative dst offset):
+            // its offset difference is negative, or huge for an extreme negative one, so the
+            // destination offsets are only computed for a nonempty intersection, where they
+            // lie within the region. Otherwise the zero-filled output stands.
+            let nonempty = src_x1 > src_x0 && src_y1 > src_y0;
+            let dst_x = if nonempty {
+                (src_x0 - i128::from(x)) as u64 * 4
+            } else {
+                0
+            };
+            let dst_y = if nonempty {
+                (src_y0 - i128::from(y)) as u64
+            } else {
+                0
+            };
+            let stride = u64::from(w) * 4;
+            let dst_stride = width as u64 * 4;
+            let rows = if src_x1 > src_x0 { src_y1 - src_y0 } else { 0 };
+            for row in 0..rows {
+                let Some(s) = ((src_y0 + row) as u64)
+                    .checked_mul(stride)
+                    .and_then(|b| b.checked_add(src_x0 as u64 * 4))
+                else {
+                    continue;
+                };
+                let d = ((dst_y + row as u64) * dst_stride + dst_x) as usize;
+                if let Some(src) = usize::try_from(s).ok().and_then(|start| {
+                    start
+                        .checked_add(row_bytes)
+                        .and_then(|end| pixels.get(start..end))
+                }) {
+                    out[d..d + row_bytes].copy_from_slice(src);
                 }
             }
             Some((width as u32, height as u32, out))
@@ -749,6 +780,20 @@ mod tests {
         let (w, h, out) = region_of(i64::MAX as f64, -(i64::MAX as f64), 2.0, 2.0).unwrap();
         assert_eq!((w, h), (2, 2));
         assert!(out.iter().all(|&byte| byte == 0));
+        // Wholly past any edge, or at an extreme negative offset: transparent, and no
+        // destination offset is computed from the negative or huge difference.
+        for (x, y) in [
+            (5.0, 0.0),
+            (0.0, 5.0),
+            (-5.0, 0.0),
+            (0.0, -5.0),
+            (-(i64::MAX as f64), 0.0),
+            (0.0, -(i64::MAX as f64)),
+        ] {
+            let (w, h, out) = region_of(x, y, 2.0, 2.0).unwrap();
+            assert_eq!((w, h), (2, 2), "{x},{y}");
+            assert!(out.iter().all(|&byte| byte == 0), "{x},{y}");
+        }
     }
 
     /// On a 32-bit target the largest side's 4 GiB doesn't fit a `usize`: the sprite is skipped
