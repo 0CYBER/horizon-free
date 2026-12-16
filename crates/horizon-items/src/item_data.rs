@@ -14,7 +14,9 @@ pub mod default_names;
 #[path = "item_data/ingredient_components.rs"]
 pub mod ingredient_components;
 use crate::items::{ItemInfo, ItemStack};
+use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_core::nbt::{JavaString, Tag};
+use std::collections::BTreeSet;
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -28,6 +30,11 @@ pub struct ModifierRow {
     pub operation: String,
     /// The `EquipmentSlotGroup` it applies in: `mainhand`, `armor`, `any`...
     pub slot: String,
+    /// Coverage of a mod's named slot group, carried in memory from the
+    /// mod API so evaluators apply the modifier only in covered slots.
+    /// `None` is unrestricted. Not part of the stored component: a row
+    /// read back from a stack has `None`.
+    pub coverage: Option<BTreeSet<EquipmentSlot>>,
 }
 impl ModifierRow {
     pub fn new(attribute: &str, id: &str, amount: f64, operation: &str, slot: &str) -> Self {
@@ -37,7 +44,13 @@ impl ModifierRow {
             amount,
             operation: operation.to_owned(),
             slot: slot.to_owned(),
+            coverage: None,
         }
+    }
+    /// This row with named-group `coverage`.
+    pub fn with_coverage(mut self, coverage: Option<BTreeSet<EquipmentSlot>>) -> Self {
+        self.coverage = coverage;
+        self
     }
 }
 
@@ -58,6 +71,7 @@ pub fn modifier_rows(tag: &Tag) -> Vec<ModifierRow> {
                 amount: float(e.get("amount"))?,
                 operation: text(e.get("operation"))?,
                 slot: text(e.get("slot")).unwrap_or_else(|| "any".to_owned()),
+                coverage: None,
             })
         })
         .collect()

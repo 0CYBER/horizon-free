@@ -218,18 +218,26 @@ pub fn attributes(items: &Items, m: &Mob, stack: &ItemStack, slot: Slot) -> (f64
     let modifiers = horizon_client::item_attributes::attribute_modifiers(stack, items);
     let modifiers = &*modifiers;
     (
-        equip::attribute_with(modifiers, "minecraft:armor", f64::from(m.kind.armor), slot),
+        equip::attribute_with(
+            modifiers,
+            "minecraft:armor",
+            f64::from(m.kind.armor),
+            slot,
+            None,
+        ),
         equip::attribute_with(
             modifiers,
             "minecraft:armor_toughness",
             f64::from(m.kind.armor_toughness),
             slot,
+            None,
         ),
         equip::attribute_with(
             modifiers,
             "minecraft:attack_damage",
             f64::from(m.attrs.attack_damage),
             slot,
+            None,
         ),
     )
 }

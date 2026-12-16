@@ -82,7 +82,7 @@ fn entry(row: &ModifierRow) -> Option<ItemAttributeModifier> {
     // exactly so it survives the round-trip; equipment evaluators do not apply
     // named groups yet (they only match vanilla names), so this stores the
     // modifier rather than making it take effect.
-    NamedSlotGroup::new(row.slot.clone())
+    NamedSlotGroup::new(row.slot.clone(), row.coverage.clone())
         .ok()
         .map(|group| ItemAttributeModifier::named(attribute, modifier, group))
 }
@@ -109,6 +109,12 @@ fn row(entry: &ItemAttributeModifier) -> ModifierRow {
         operation,
         slot,
     )
+    .with_coverage(
+        entry
+            .named_slot
+            .as_ref()
+            .and_then(|group| group.slots.clone()),
+    )
 }
 
 #[cfg(test)]
@@ -134,6 +140,23 @@ mod tests {
             assert_eq!(decoded.named_slot.as_ref().unwrap().as_str(), slot);
             assert_eq!(row(&decoded), source);
         }
+        // Named-group coverage survives entry to row and back, so
+        // evaluators see the covered slots, not an unrestricted group.
+        let covered = ModifierRow::new(
+            "minecraft:attack_damage",
+            "test:ring",
+            5.0,
+            "add_value",
+            "curios:ring",
+        )
+        .with_coverage(Some(
+            [horizon_core::equipment_slot::EquipmentSlot::OffHand]
+                .into_iter()
+                .collect(),
+        ));
+        let decoded = entry(&covered).unwrap();
+        assert_eq!(decoded.named_slot.as_ref().unwrap().slots, covered.coverage);
+        assert_eq!(row(&decoded), covered);
         // A malformed name is not a slot group the API can carry.
         let bad = ModifierRow::new(
             "minecraft:luck",

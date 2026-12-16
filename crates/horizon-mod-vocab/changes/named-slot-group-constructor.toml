@@ -1,0 +1,9 @@
+ids = [
+  "handle:NamedSlotGroup::new",
+  "method:Hooks::item_attribute_modifier",
+  "type:ItemAttributeModifier",
+  "type:ItemAttributeModifiers",
+  "type:NamedSlotGroup",
+]
+why = "NamedSlotGroup now carries its name plus optional covered slots: NamedSlotGroup::new takes the optional slot coverage, a covered named modifier applies only in its covered slots (None coverage applies in every slot), and the wire layouts of NamedSlotGroup, ItemAttributeModifier and ItemAttributeModifiers change, which changes the compiled layout of Hooks::item_attribute_modifier for wasm mods."
+migrate = "Rebuild wasm mods against this SDK for the changed NamedSlotGroup, ItemAttributeModifier and ItemAttributeModifiers wire layouts; older builds are refused at load. Mods that add modifiers with vanilla groups are unchanged and keep applying as before. Named groups now apply their modifiers in the slots they cover, or in every slot when coverage is None."

@@ -11,6 +11,7 @@ use crate::items::ItemStack;
 pub use decision::{EquipAnswer, EquipDecision, EquipEntityStamp, EquipStamp};
 use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_core::nbt::Tag;
+use mod_api::NamedSlotGroup;
 pub use source::{EquipInput, source_stamp, source_stamp_at};
 use std::collections::{HashMap, HashSet};
 
@@ -212,29 +213,55 @@ pub fn slot_for(equip_slot: Option<&str>) -> Option<Slot> {
 }
 
 /// `EquipmentSlotGroup.test`: whether a modifier the item records for `group`
-/// counts in `slot`.
-pub(super) fn group_matches(group: &str, slot: EquipmentSlot) -> bool {
-    match group {
-        "any" => true,
-        "hand" => matches!(slot, EquipmentSlot::MainHand | EquipmentSlot::OffHand),
-        // `EquipmentSlot.isArmor`: the humanoid armour and a body's animal armour.
-        "armor" => matches!(
-            slot,
-            EquipmentSlot::Feet
-                | EquipmentSlot::Legs
-                | EquipmentSlot::Chest
-                | EquipmentSlot::Head
-                | EquipmentSlot::Body
-        ),
-        "mainhand" => slot == EquipmentSlot::MainHand,
-        "offhand" => slot == EquipmentSlot::OffHand,
-        "head" => slot == EquipmentSlot::Head,
-        "chest" => slot == EquipmentSlot::Chest,
-        "legs" => slot == EquipmentSlot::Legs,
-        "feet" => slot == EquipmentSlot::Feet,
-        "body" => slot == EquipmentSlot::Body,
-        "saddle" => slot == EquipmentSlot::Saddle,
-        _ => false,
+/// counts in `slot`. Vanilla names match vanilla only; non-vanilla name matches
+/// iff named coverage contains slot, or coverage None means all slots.
+pub(super) fn group_matches(
+    group: &str,
+    slot: EquipmentSlot,
+    named: Option<&NamedSlotGroup>,
+) -> bool {
+    let is_vanilla = matches!(
+        group,
+        "any"
+            | "hand"
+            | "armor"
+            | "mainhand"
+            | "offhand"
+            | "head"
+            | "chest"
+            | "legs"
+            | "feet"
+            | "body"
+            | "saddle"
+    );
+
+    if is_vanilla {
+        // Vanilla group: match using vanilla slot logic only.
+        match group {
+            "any" => true,
+            "hand" => matches!(slot, EquipmentSlot::MainHand | EquipmentSlot::OffHand),
+            "armor" => matches!(
+                slot,
+                EquipmentSlot::Feet
+                    | EquipmentSlot::Legs
+                    | EquipmentSlot::Chest
+                    | EquipmentSlot::Head
+                    | EquipmentSlot::Body
+            ),
+            "mainhand" => slot == EquipmentSlot::MainHand,
+            "offhand" => slot == EquipmentSlot::OffHand,
+            "head" => slot == EquipmentSlot::Head,
+            "chest" => slot == EquipmentSlot::Chest,
+            "legs" => slot == EquipmentSlot::Legs,
+            "feet" => slot == EquipmentSlot::Feet,
+            "body" => slot == EquipmentSlot::Body,
+            "saddle" => slot == EquipmentSlot::Saddle,
+            _ => false,
+        }
+    } else {
+        // Non-vanilla name: match based on named coverage.
+        // coverage None means all slots; coverage Some(slots) means check containment.
+        named.is_some_and(|g| g.slots.as_ref().is_none_or(|s| s.contains(&slot)))
     }
 }
 
@@ -246,6 +273,7 @@ pub fn attribute_with(
     attribute: &str,
     base: f64,
     slot: Slot,
+    named: Option<&NamedSlotGroup>,
 ) -> f64 {
     let mut value = base;
     for horizon_items::item_data::ModifierRow {
@@ -253,10 +281,23 @@ pub fn attribute_with(
         amount,
         operation,
         slot: group,
+        coverage,
         ..
     } in modifiers
     {
-        if kind != attribute || !group_matches(group, slot.equipment()) {
+        // Coverage carried on the row narrows a named group to its
+        // covered slots; without it a named row counts in every slot,
+        // as in finalize. An explicit coverage for the same name also
+        // narrows it.
+        let row_named;
+        let effective = match named {
+            Some(g) if g.as_str() == group && coverage.is_none() => Some(g),
+            _ => {
+                row_named = NamedSlotGroup::new(group.clone(), coverage.clone()).ok();
+                row_named.as_ref()
+            }
+        };
+        if kind != attribute || !group_matches(group, slot.equipment(), effective) {
             continue;
         }
         value += match operation.as_str() {
@@ -579,17 +620,76 @@ mod tests {
         ];
         // A chestplate's armour does not count in the feet slot.
         assert_eq!(
-            attribute_with(&modifiers, "minecraft:armor", 0.0, Slot::Chest),
+            attribute_with(&modifiers, "minecraft:armor", 0.0, Slot::Chest, None),
             8.0
         );
         assert_eq!(
-            attribute_with(&modifiers, "minecraft:armor", 0.0, Slot::Feet),
+            attribute_with(&modifiers, "minecraft:armor", 0.0, Slot::Feet, None),
             0.0
         );
         // The mob's own base damage is the start, and `any` applies.
-        let damage = |slot| attribute_with(&modifiers, "minecraft:attack_damage", 1.0, slot);
+        let damage = |slot| attribute_with(&modifiers, "minecraft:attack_damage", 1.0, slot, None);
         assert_eq!(damage(Slot::MainHand), 1.0 + 7.0 + 1.0);
         assert_eq!(damage(Slot::OffHand), 2.0);
+        // A named group applies only in its covered slots.
+        let named_mods = [entry("minecraft:armor", 5.0, "add_value", "curios:ring")];
+        let ring = NamedSlotGroup::new(
+            "curios:ring",
+            Some([EquipmentSlot::OffHand].into_iter().collect()),
+        )
+        .unwrap();
+        assert_eq!(
+            attribute_with(
+                &named_mods,
+                "minecraft:armor",
+                0.0,
+                Slot::OffHand,
+                Some(&ring)
+            ),
+            5.0
+        );
+        assert_eq!(
+            attribute_with(
+                &named_mods,
+                "minecraft:armor",
+                0.0,
+                Slot::Chest,
+                Some(&ring)
+            ),
+            0.0
+        );
+        // Coverage carried on the row itself narrows it with no explicit
+        // named group passed, as gear and looting evaluate it.
+        let covered = [
+            entry("minecraft:attack_damage", 5.0, "add_value", "curios:ring")
+                .with_coverage(Some([EquipmentSlot::OffHand].into_iter().collect())),
+        ];
+        assert_eq!(
+            attribute_with(
+                &covered,
+                "minecraft:attack_damage",
+                1.0,
+                Slot::MainHand,
+                None
+            ),
+            1.0
+        );
+        assert_eq!(
+            attribute_with(
+                &covered,
+                "minecraft:attack_damage",
+                1.0,
+                Slot::OffHand,
+                None
+            ),
+            6.0
+        );
+        // Without explicit coverage a named row counts in every slot, the
+        // same applicability ranking and melee damage read.
+        assert_eq!(
+            attribute_with(&named_mods, "minecraft:armor", 0.0, Slot::OffHand, None),
+            5.0
+        );
     }
 
     #[test]

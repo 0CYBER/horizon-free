@@ -1,5 +1,7 @@
 // Types that lived in the API root before the domain split.
 use crate::*;
+use std::collections::BTreeSet;
+use horizon_core::equipment_slot::EquipmentSlot;
 
 /// A baked standalone model resolved through [`RenderAssets::model`].
 /// Retain it between frames; reacquire it after a successful resource reload.
@@ -393,25 +395,53 @@ pub enum EquipmentSlotGroup {
     Saddle,
 }
 
-/// A mod-defined equipment slot group's name, for example `curios:ring`.
+/// A mod-defined equipment slot group's name, for example `curios:ring`, and
+/// the equipment slots it covers.
 ///
 /// Use this to record a modifier for a slot Horizon does not name in
-/// [`EquipmentSlotGroup`]. The name travels as text and is kept unchanged, so
-/// the stack's component stores and round-trips it. Equipment evaluators only
-/// match vanilla group names today, so a named group does **not** yet make its
-/// modifier apply; this is storage, not custom-slot behaviour. The vanilla enum
-/// and its wire layout are not extended.
+/// [`EquipmentSlotGroup`]. The name and its optional slot coverage travel
+/// together and are kept unchanged, so the stack's component stores and
+/// round-trips both. Equipment evaluators match vanilla group names as usual,
+/// but a named group applies only in its covered slots: when `slots` is
+/// `Some`, only the listed equipment slots are covered by this named group.
+/// When `slots` is `None`, the named group covers all slots (backward-compatible
+/// default).
+///
+/// Mods can declare which equipment slots a named group covers by setting
+/// `slots` when constructing a `NamedSlotGroup`, or by using the
+/// [`ItemAttributeModifiers::add_named`/`replace_named`] methods which
+/// accept a `NamedSlotGroup` with the desired coverage.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
-#[wire(via = String)]
+#[wire(via = NamedSlotGroupWire)]
 #[non_exhaustive]
-pub struct NamedSlotGroup(String);
+pub struct NamedSlotGroup {
+    /// The group's name, exactly as it was given (for example `curios:ring`).
+    pub name: String,
+    /// Which equipment slots are covered by this named group.
+    /// When `None`, the named group covers all slots (backward compatible).
+    /// When `Some`, only the listed slots are covered.
+    pub slots: Option<BTreeSet<EquipmentSlot>>,
+}
+
+/// [`NamedSlotGroup`] as it crosses the wire: its name plus covered slots.
+/// Decoding validates the name.
+#[derive(horizon_mod_api_macros::Wire)]
+struct NamedSlotGroupWire {
+    name: String,
+    slots: Option<BTreeSet<EquipmentSlot>>,
+}
 
 impl NamedSlotGroup {
     /// A named group from `name`, either a bare path (`pocket`) or a
     /// `namespace:path` pair (`curios:ring`) with one colon and both parts
     /// nonempty. A name is at most 256 characters and uses lowercase letters,
     /// digits and `_ . / - :` only. The text is kept as it arrived.
-    pub fn new(name: impl Into<String>) -> Result<Self, &'static str> {
+    /// If `slots` is `Some`, only those equipment slots are covered by this
+    /// named group. If `None`, the named group covers all slots.
+    pub fn new(
+        name: impl Into<String>,
+        slots: Option<BTreeSet<EquipmentSlot>>,
+    ) -> Result<Self, &'static str> {
         let name = name.into();
         let parts = name.split(':').collect::<Vec<_>>();
         let structure = match parts.as_slice() {
@@ -429,31 +459,34 @@ impl NamedSlotGroup {
                 "a slot group name must be a path or namespace:path of 1..=256 lowercase resource-location characters",
             );
         }
-        Ok(Self(name))
+        Ok(Self { name, slots })
     }
     /// The group's name, exactly as it was given.
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.name
     }
 }
 
 impl std::fmt::Display for NamedSlotGroup {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.name)
     }
 }
 
-impl From<&NamedSlotGroup> for String {
+impl From<&NamedSlotGroup> for NamedSlotGroupWire {
     fn from(group: &NamedSlotGroup) -> Self {
-        group.0.clone()
+        Self {
+            name: group.name.clone(),
+            slots: group.slots.clone(),
+        }
     }
 }
 
-impl TryFrom<String> for NamedSlotGroup {
+impl TryFrom<NamedSlotGroupWire> for NamedSlotGroup {
     type Error = &'static str;
 
-    fn try_from(name: String) -> Result<Self, Self::Error> {
-        Self::new(name)
+    fn try_from(wire: NamedSlotGroupWire) -> Result<Self, Self::Error> {
+        NamedSlotGroup::new(wire.name, wire.slots)
     }
 }
 
@@ -970,7 +1003,7 @@ mod tests {
     #[test]
     fn named_group_keeps_its_exact_name() {
         for name in ["pocket", "curios:ring", "mod:accessory/slot"] {
-            assert_eq!(NamedSlotGroup::new(name).unwrap().as_str(), name);
+            assert_eq!(NamedSlotGroup::new(name, None).unwrap().as_str(), name);
         }
         for bad in [
             "",
@@ -982,14 +1015,18 @@ mod tests {
             ":b",
             &"x".repeat(257),
         ] {
-            assert!(NamedSlotGroup::new(bad).is_err(), "{bad:?}");
+            assert!(NamedSlotGroup::new(bad, None).is_err(), "{bad:?}");
         }
     }
 
     #[test]
     fn named_group_wire_roundtrips_and_refuses_invalid_text() {
         use crate::wire::{Reader, Writer};
-        let group = NamedSlotGroup::new("curios:ring").unwrap();
+        let group = NamedSlotGroup::new(
+            "curios:ring",
+            Some(BTreeSet::from([EquipmentSlot::OffHand])),
+        )
+        .unwrap();
         let mut out = Writer::new();
         out.put(&group);
         assert_eq!(
@@ -999,7 +1036,10 @@ mod tests {
 
         for bad in ["a:b:c", "a:", ":b", "Upper"] {
             let mut out = Writer::new();
-            out.put_str(bad);
+            out.put(&NamedSlotGroupWire {
+                name: bad.to_owned(),
+                slots: None,
+            });
             assert!(
                 Reader::decode::<NamedSlotGroup>(out.bytes()).is_err(),
                 "{bad:?}"
@@ -1011,7 +1051,7 @@ mod tests {
     fn add_named_keeps_duplicates_out_and_replace_named_updates_in_place() {
         let mut list = ItemAttributeModifiers::default();
         let attribute = Identifier::parse("minecraft:luck").unwrap();
-        let ring = NamedSlotGroup::new("curios:ring").unwrap();
+        let ring = NamedSlotGroup::new("curios:ring", None).unwrap();
         assert!(list.add_named(attribute.clone(), modifier("example:charm"), ring.clone()));
         assert!(!list.add_named(attribute.clone(), modifier("example:charm"), ring.clone()));
         assert_eq!(list.len(), 1);
@@ -1022,7 +1062,7 @@ mod tests {
         list.replace_named(
             attribute.clone(),
             modifier("example:charm"),
-            NamedSlotGroup::new("curios:necklace").unwrap(),
+            NamedSlotGroup::new("curios:necklace", None).unwrap(),
         );
         assert_eq!(list.len(), 1);
         assert_eq!(

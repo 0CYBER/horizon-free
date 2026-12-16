@@ -2,6 +2,7 @@
 use super::*;
 use crate::*;
 use horizon_core::nbt::{Compound, JavaString};
+use std::collections::BTreeSet;
 
 pub(super) fn install_layout_resources() {
     let _ = crate::wire::install_resource_access(crate::wire::ResourceAccess {
@@ -623,7 +624,11 @@ fn registration_and_attribute_records_have_declared_field_bytes() {
     let named = ItemAttributeModifier::named(
         id("minecraft:luck"),
         AttributeModifier::new(id("example:ring"), 1.0, AttributeOperation::AddValue),
-        NamedSlotGroup::new("curios:ring").unwrap(),
+        NamedSlotGroup::new(
+            "curios:ring",
+            Some(BTreeSet::from([EquipmentSlot::OffHand])),
+        )
+        .unwrap(),
     );
     fields(
         named.clone(),
@@ -631,7 +636,13 @@ fn registration_and_attribute_records_have_declared_field_bytes() {
             id("minecraft:luck"),
             AttributeModifier::new(id("example:ring"), 1.0, AttributeOperation::AddValue),
             EquipmentSlotGroup::Any,
-            Some(NamedSlotGroup::new("curios:ring").unwrap()),
+            Some(
+                NamedSlotGroup::new(
+                    "curios:ring",
+                    Some(BTreeSet::from([EquipmentSlot::OffHand])),
+                )
+                .unwrap(),
+            ),
         ),
     );
     fields(

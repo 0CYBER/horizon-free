@@ -59,6 +59,41 @@ pub fn modifier_applies(group: &str, slot: &str) -> bool {
         || (group == "armor" && matches!(slot, "feet" | "legs" | "chest" | "head"))
 }
 
+/// [`modifier_applies`] with a named group's coverage: vanilla group names
+/// follow vanilla rules, while a named group applies in every slot when its
+/// coverage is `None` and only in the covered slots when it is `Some`.
+pub fn modifier_applies_covered(
+    group: &str,
+    coverage: Option<&std::collections::BTreeSet<horizon_core::equipment_slot::EquipmentSlot>>,
+    slot: &str,
+) -> bool {
+    if matches!(
+        group,
+        "any"
+            | "hand"
+            | "armor"
+            | "mainhand"
+            | "offhand"
+            | "head"
+            | "chest"
+            | "legs"
+            | "feet"
+            | "body"
+            | "saddle"
+    ) {
+        return modifier_applies(group, slot);
+    }
+    match coverage {
+        None => true,
+        Some(slots) => horizon_items::equipment::SLOT_NAMES
+            .iter()
+            .position(|name| *name == slot)
+            .is_some_and(|index| {
+                slots.contains(&horizon_core::equipment_slot::EquipmentSlot::ALL[index])
+            }),
+    }
+}
+
 fn operation_named(name: &str) -> Operation {
     match name {
         "add_multiplied_base" => Operation::AddMultipliedBase,
@@ -366,7 +401,9 @@ impl LivingAttributes {
             };
             let slot_name = horizon_items::equipment::SLOT_NAMES[slot];
             for row in crate::item_attributes::attribute_modifiers(stack, items).iter() {
-                if row.attribute == attribute && modifier_applies(&row.slot, slot_name) {
+                if row.attribute == attribute
+                    && modifier_applies_covered(&row.slot, row.coverage.as_ref(), slot_name)
+                {
                     ids.push(row.id.clone());
                 }
             }
@@ -721,9 +758,10 @@ fn apply_item(
         amount,
         operation,
         slot: group,
+        coverage,
     } in crate::item_attributes::attribute_modifiers(stack, items).iter()
     {
-        if modifier_applies(group, slot_name) {
+        if modifier_applies_covered(group, coverage.as_ref(), slot_name) {
             set_modifier(map, attribute, id, *amount, operation, present)?;
         }
     }
@@ -939,5 +977,45 @@ mod tests {
         assert!(modifier_applies("saddle", "saddle"));
         assert!(!modifier_applies("armor", "body"));
         assert!(modifier_applies("any", "saddle"));
+
+        let offhand = std::collections::BTreeSet::from([
+            horizon_core::equipment_slot::EquipmentSlot::OffHand,
+        ]);
+        assert!(modifier_applies_covered(
+            "curios:ring",
+            Some(&offhand),
+            "offhand"
+        ));
+        assert!(!modifier_applies_covered(
+            "curios:ring",
+            Some(&offhand),
+            "mainhand"
+        ));
+        assert!(modifier_applies_covered("curios:ring", None, "mainhand"));
+        assert!(modifier_applies_covered("curios:ring", None, "offhand"));
+
+        // Vanilla groups keep vanilla rules even with explicit coverage.
+        assert!(modifier_applies_covered(
+            "mainhand",
+            Some(&offhand),
+            "mainhand"
+        ));
+        assert!(!modifier_applies_covered(
+            "mainhand",
+            Some(&offhand),
+            "offhand"
+        ));
+
+        let empty = std::collections::BTreeSet::new();
+        assert!(!modifier_applies_covered(
+            "curios:ring",
+            Some(&empty),
+            "mainhand"
+        ));
+        assert!(!modifier_applies_covered(
+            "curios:ring",
+            Some(&empty),
+            "offhand"
+        ));
     }
 }

@@ -279,6 +279,7 @@ pub fn attribute_lines_filtered(
             amount,
             operation,
             slot,
+            ..
         } in modifiers
         {
             if slot != group || filter.skips(modifier, slot) || *amount == 0.0 {

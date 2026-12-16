@@ -191,6 +191,7 @@ pub fn attack_damage(m: &Mob, items: Option<&crate::items::Items>) -> f32 {
         "minecraft:attack_damage",
         base,
         super::equip::Slot::MainHand,
+        None,
     ) as f32
 }
 /// The extra damage of the mob's held weapon against a target species.
