@@ -1,0 +1,2 @@
+# Client chunk reads of the level a client shows and one it views: the test game boots a client with prepared resources.
+horizon-client game::native_viewed_levels::tests::a_client_reads_the_chunks_of_the_level_it_shows_and_one_it_views lib daily resources

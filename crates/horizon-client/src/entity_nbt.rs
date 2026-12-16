@@ -680,21 +680,6 @@ pub fn state_to_nbt(registry: &BlockRegistry, state: BlockStateId) -> Tag {
         None => string("minecraft:air"),
     }
 }
-/// The string-valued entries of a compound tag field, lossily decoded: a
-/// missing or non-compound field reads as no entries, and a non-string
-/// value is skipped (an invalid value for its property).
-fn string_properties(tag: &Tag, key: &str) -> Vec<(String, String)> {
-    match tag.get(key) {
-        Some(Tag::Compound(map)) => map
-            .iter()
-            .filter_map(|(k, v)| match v {
-                Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
 /// A modern saved entry read tolerantly: a bare block name, or
 /// `{id, properties}` with its string-valued properties. `None` when the
 /// entry carries no readable block name.
@@ -705,7 +690,10 @@ fn modern_name_properties(tag: &Tag) -> Option<(String, Vec<(String, String)>)> 
             let Tag::String(name) = tag.get("id")? else {
                 return None;
             };
-            Some((name.to_string_lossy(), string_properties(tag, "properties")))
+            Some((
+                name.to_string_lossy(),
+                horizon_world::registry::string_properties(tag, "properties"),
+            ))
         }
     }
 }
@@ -716,7 +704,10 @@ fn modern_name_properties(tag: &Tag) -> Option<(String, Vec<(String, String)>)> 
 /// own property's default. A name the registry does not know is `None`.
 pub fn state_from_nbt(registry: &BlockRegistry, tag: &Tag) -> Option<BlockStateId> {
     let (name, properties) = match tag.get("Name") {
-        Some(Tag::String(name)) => (name.to_string_lossy(), string_properties(tag, "Properties")),
+        Some(Tag::String(name)) => (
+            name.to_string_lossy(),
+            horizon_world::registry::string_properties(tag, "Properties"),
+        ),
         _ => modern_name_properties(tag)?,
     };
     let properties: Vec<(&str, &str)> = properties

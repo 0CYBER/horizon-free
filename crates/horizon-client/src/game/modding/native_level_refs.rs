@@ -560,18 +560,20 @@ impl Game<'_> {
             && level.dimension() == self.native_level_key())
         .then_some(&self.world)
     }
-    /// Find a loaded chunk in an open server level.
+    /// Find a loaded chunk in an open level: a server level in place or parked, or on a client
+    /// the level it shows or one it views.
     pub(super) fn chunk(&self, level: LevelRef, pos: [i32; 2]) -> Option<ChunkRef> {
-        self.native_level_world(level)?
+        self.native_level_view_world(level)?
             .chunks
             .contains_key(&(pos[0], pos[1]))
             .then_some(mod_api::__private::game::chunk_ref(level, pos))
     }
-    /// Every loaded chunk of an open server level as handles, ordered by chunk x then z. None
-    /// for a stale handle or on a client. Loads nothing.
+    /// Every loaded chunk of an open level as handles, ordered by chunk x then z: a server
+    /// level in place or parked, or on a client the level it shows or one it views. None for a
+    /// stale handle. Loads nothing.
     pub(super) fn level_loaded_chunks(&self, level: LevelRef) -> Option<Vec<ChunkRef>> {
         let mut positions: Vec<(i32, i32)> = self
-            .native_level_world(level)?
+            .native_level_view_world(level)?
             .chunks
             .keys()
             .copied()
@@ -618,7 +620,7 @@ impl Game<'_> {
             cursor, full, changes,
         ))
     }
-    /// Whether this chunk is loaded; false on a client or for a stale handle.
+    /// Whether this chunk is loaded (on a server or a client); false for a stale handle.
     pub(super) fn chunk_loaded(&self, chunk: ChunkRef) -> bool {
         self.chunk(chunk.level(), chunk.pos()).is_some()
     }
@@ -696,7 +698,7 @@ impl Game<'_> {
         chunk: ChunkRef,
         block: mod_api::BlockKey,
     ) -> Option<Vec<i32>> {
-        let world = self.native_level_world(chunk.level())?;
+        let world = self.native_level_view_world(chunk.level())?;
         let [cx, cz] = chunk.pos();
         let loaded = world.chunks.get(&(cx, cz))?;
         let name = block.id(self);

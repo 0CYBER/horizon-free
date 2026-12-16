@@ -73,7 +73,7 @@ impl Game<'_> {
         min: [i32; 3],
         max: [i32; 3],
     ) -> Option<Vec<mod_api::BlockEntityAt>> {
-        let world = self.native_level_world(level)?;
+        let world = self.native_level_read_world(level)?;
         if (0..3).any(|axis| min[axis] >= max[axis]) {
             return None;
         }

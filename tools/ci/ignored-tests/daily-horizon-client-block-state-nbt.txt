@@ -1,0 +1,2 @@
+# Block state NBT round-trip: the test game reads the prepared 26.3 block registry.
+horizon-client game::native_block_states::tests::block_states_round_trip_through_nbt lib daily resources

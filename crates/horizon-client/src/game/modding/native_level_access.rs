@@ -51,7 +51,7 @@ thread_local! {
 impl Game<'_> {
     /// `chunk_heightmap`: the 256 column heights of a loaded chunk, `x + z * 16`.
     pub(super) fn chunk_heightmap(&self, chunk: ChunkRef, kind: Heightmap) -> Option<Vec<i16>> {
-        let world = self.native_level_world(chunk.level())?;
+        let world = self.native_level_view_world(chunk.level())?;
         let [cx, cz] = chunk.pos();
         if !world.chunks.contains_key(&(cx, cz)) {
             return None;

@@ -87,15 +87,9 @@ fn cacheable_saved_state(tag: &Tag) -> bool {
 /// The string-valued entries of a compound tag field, lossily decoded: a
 /// missing or non-compound field reads as no entries, and a non-string
 /// value is skipped (an invalid value for its property).
-fn string_properties(tag: &Tag, key: &str) -> Vec<(String, String)> {
-    match tag.get(key) {
-        Some(Tag::Compound(map)) => map
-            .iter()
-            .filter_map(|(k, v)| match v {
-                Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
-                _ => None,
-            })
-            .collect(),
+pub fn string_properties(tag: &Tag, key: &str) -> Vec<(String, String)> {
+    match tag {
+        Tag::Compound(map) => horizon_core::nbt::string_properties(map, key),
         _ => Vec::new(),
     }
 }

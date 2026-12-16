@@ -4,7 +4,9 @@
 //! `block_state`, `clip`, `collision_boxes` and `has_collisions` read its world (`viewed_worlds`),
 //! as do the reads built on `level_block_state`: `block`, `block_property` and the both-sided
 //! fluid reads (`fluid_shape`, `fluid_height`, `fluid_height_for_camera`,
-//! `fluid_can_be_replaced_with`). A read never writes and never loads a column: a column the
+//! `fluid_can_be_replaced_with`), and the chunk reads (`chunk`, `level_loaded_chunks`,
+//! `chunk_sections`, `chunk_heightmap`, `chunk_sections_with_block`). A read never writes and
+//! never loads a column: a column the
 //! world does not hold is None. The handle answers None from the server's close of the level,
 //! and from a Login, a Respawn or a new configuration phase, which drop every viewed world. A
 //! `LevelRef` names a level and the client level's epoch, not one open of the view: a close and
@@ -196,6 +198,66 @@ mod tests {
         assert_eq!(state(&game, viewed, [3, 80, 5]), Some(0));
         // A level the server did not open has no handle.
         assert_eq!(game.level("minecraft:the_end"), None);
+    }
+
+    /// The chunk reads see the level a client shows and one it views: the handles and sections
+    /// a server mod reads answer from each world's own chunks, and a column neither holds is
+    /// None.
+    #[test]
+    #[ignore = "daily"]
+    fn a_client_reads_the_chunks_of_the_level_it_shows_and_one_it_views() {
+        let mut resources = None;
+        let mut game = client(&mut resources);
+        let (own, viewed) = viewing(&mut game);
+        let own_chunk = game.chunk(own, [0, 0]).unwrap();
+        let viewed_chunk = game.chunk(viewed, [0, 0]).unwrap();
+        assert_eq!(game.chunk(own, [1, 0]), None);
+        assert_eq!(game.chunk(viewed, [1, 0]), None);
+        assert_eq!(
+            game.level_loaded_chunks(viewed).unwrap(),
+            vec![viewed_chunk]
+        );
+        let block = |sections: &[mod_api::SectionData], pos: [i32; 3]| -> String {
+            let section = sections.iter().find(|s| s.y == pos[1] >> 4).unwrap();
+            let index = (((pos[1] & 15) << 8) | ((pos[2] & 15) << 4) | (pos[0] & 15)) as usize;
+            section.block_palette[usize::from(section.blocks[index])].clone()
+        };
+        let own_sections = own_chunk.sections(&game).unwrap();
+        let viewed_sections = viewed_chunk.sections(&game).unwrap();
+        // The pocket: the player's own level has stone there, the viewed one air; just above it,
+        // the other way round.
+        assert_eq!(block(&own_sections, POCKET), "minecraft:stone");
+        assert_eq!(block(&viewed_sections, POCKET), "minecraft:air");
+        let above = [POCKET[0], POCKET[1] + 1, POCKET[2]];
+        assert_eq!(block(&own_sections, above), "minecraft:air");
+        assert_eq!(block(&viewed_sections, above), "minecraft:stone");
+        // The viewed column (0, 0) is stone up to 79, so its motion-blocking height is 80; the
+        // player's own column there is all air and reads the build floor.
+        assert_eq!(
+            game.chunk_heightmap(viewed_chunk, mod_api::Heightmap::MotionBlocking)
+                .unwrap()[0],
+            80
+        );
+        assert_eq!(
+            game.chunk_heightmap(own_chunk, mod_api::Heightmap::MotionBlocking)
+                .unwrap()[0],
+            -64
+        );
+        // Nine stone sections in the viewed column, y -4 to 4; one pocket in the player's own.
+        let stone = game
+            .block_state_id("minecraft:stone")
+            .unwrap()
+            .try_into_api()
+            .unwrap()
+            .block();
+        assert_eq!(
+            game.chunk_sections_with_block(viewed_chunk, stone).unwrap(),
+            (-4..=4).collect::<Vec<i32>>()
+        );
+        assert_eq!(
+            game.chunk_sections_with_block(own_chunk, stone).unwrap(),
+            vec![4]
+        );
     }
 
     /// A ray down onto the viewed level's stone hits its top, while the same ray in the

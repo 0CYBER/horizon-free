@@ -29,7 +29,9 @@ Data a mod reads from an older source (a schematic, a structure file, an old wor
 `host.upgrade_entity_nbt(data_version, nbt)` run the game's own datafixes on one such value, the ones the chunk
 loader runs on a block entity of a chunk of that version and the entity chunk loader on an entity (its passengers
 included), up to the game's `DataVersion`. Both are server-side and pure: they read nothing from the level and change
-nothing in it.
+nothing in it. A block state's saved entry is `host.block_state_nbt(state)`, and back `host.block_state_from_nbt(&nbt)`:
+the `{Name, Properties}` compound `upgrade_block_state_nbt` upgrades, and the `{id, properties}` one a chunk palette
+holds.
 
 - Data at exactly the game's version comes back unchanged, and so does a block entity whose `id` its version
   doesn't know (as a chunk keeps one) and data the fixes can't read. Version 0 is a valid source.

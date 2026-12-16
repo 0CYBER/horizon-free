@@ -4,7 +4,7 @@
 use super::Game;
 use horizon_client::blocks::BlockFacts;
 use horizon_client::fast_hash::FxHashMap;
-use horizon_client::{chunk::Chunk, save::SaveDir};
+use horizon_client::{chunk::Chunk, save::SaveDir, world::World};
 use horizon_world::registry::{BlockRegistry, BlockStateId};
 use mod_api::{ChunkRef, LevelRef, SavedChunkState, SectionData};
 use std::collections::HashMap;
@@ -198,7 +198,7 @@ fn reads() -> &'static Reads {
 }
 
 impl Game<'_> {
-    fn section_tables(&self) -> Option<SectionTables<'_>> {
+    fn section_tables(&self, world: &World) -> Option<SectionTables<'_>> {
         let registry = &self.pack.assets.registry;
         Some(SectionTables {
             registry,
@@ -209,21 +209,17 @@ impl Game<'_> {
                 registry.default_state("minecraft:cave_air")?,
                 registry.default_state("minecraft:void_air")?,
             ],
-            sky_light: self.world.shape.sky_light,
+            sky_light: world.shape.sky_light,
         })
     }
 
-    /// `chunk_sections`: the sections of a loaded chunk of the level in place.
+    /// `chunk_sections`: the sections of a loaded chunk of the level in place, or on a client
+    /// of the level it shows or one it views.
     pub(super) fn chunk_sections(&self, chunk: ChunkRef) -> Option<Vec<SectionData>> {
-        if !self.is_logical_server()
-            || !self.level_handle_current(chunk.level())
-            || self.dim.key() != chunk.level().dimension()
-        {
-            return None;
-        }
+        let world = self.native_level_view_world(chunk.level())?;
         let [x, z] = chunk.pos();
-        let loaded = self.world.chunks.get(&(x, z))?;
-        Some(sections_of(loaded, &self.section_tables()?))
+        let loaded = world.chunks.get(&(x, z))?;
+        Some(sections_of(loaded, &self.section_tables(world)?))
     }
 
     /// Whether a mod may read or erase saved chunks of `level`: the level in place of a server.
@@ -311,7 +307,7 @@ impl Game<'_> {
         let Slot::Done(Some(chunk)) = entry.slot else {
             return None;
         };
-        let tables = self.section_tables()?;
+        let tables = self.section_tables(&self.world)?;
         let chunk: &Chunk = &chunk;
         Some(sections_of(chunk, &tables))
     }

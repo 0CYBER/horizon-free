@@ -128,6 +128,26 @@ impl Tag {
     }
 }
 
+/// The field `key` of a compound, without the temporary key a `BTreeMap` lookup would make.
+pub fn compound_field<'a>(compound: &'a Compound, key: &str) -> Option<&'a Tag> {
+    with_key(key, |key| compound.get(key))
+}
+
+/// The string-valued entries of a compound field, lossily decoded: a
+/// missing or non-compound field reads as no entries, and a non-string
+/// value is skipped (an invalid value for its property).
+pub fn string_properties(compound: &Compound, key: &str) -> Vec<(String, String)> {
+    let Some(Tag::Compound(map)) = compound_field(compound, key) else {
+        return Vec::new();
+    };
+    map.iter()
+        .filter_map(|(k, v)| match v {
+            Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Clone opaque NBT with an explicit work list, without recursive cloning.
 /// The returned tree retains ordinary Tag ownership and drop behavior.
 pub fn clone_tag(root: &Tag) -> Tag {

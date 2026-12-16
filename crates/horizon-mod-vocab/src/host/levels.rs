@@ -12,7 +12,9 @@ pub trait LevelsHost {
     #[static_call]
     fn is_loaded(&self, id: &str) -> bool;
     /// Side: both.
-    /// Find a loaded chunk in an open server level.
+    /// Find a loaded chunk in an open level: a server level in place or parked, or on a
+    /// client the level it shows or one it views (`host.level`). None for a stale handle
+    /// and a chunk the level does not hold.
     #[access(WorldOnly)]
     fn chunk(&self, level: LevelRef, pos: [i32; 2]) -> Option<ChunkRef>;
 }
@@ -94,14 +96,15 @@ pub trait LevelsBackend {
     /// holds).
     #[access(WorldOnly)]
     fn level_structures_at(&self, level: LevelRef, pos: [i32; 3]) -> Option<Vec<StructureAt>>;
-    /// Side: server.
+    /// Side: both.
     /// The block entities in the box from `min` to `max`, maxima exclusive, in the chunks of it
     /// that are loaded (`LevelChunk.getBlockEntities` over those chunks; Paper's
     /// `Chunk.getTileEntities`): each one's position and type id, sorted by position (x, then y,
-    /// then z). Reads the level in place or parked and loads nothing; a block entity out for its
-    /// own tick is not listed during that tick. None on a client, for a stale or unavailable
-    /// level, for an empty box (a minimum not below its maximum), for one wholly outside the
-    /// level's height and for one over more than 64 chunks.
+    /// then z). Reads the level in place or parked, or on a client the level it shows (as
+    /// `block_entity` does), and loads nothing; a block entity out for its own tick is not
+    /// listed during that tick. None for a stale or unavailable level, for an empty box (a
+    /// minimum not below its maximum), for one wholly outside the level's height and for one
+    /// over more than 64 chunks.
     #[access(WorldOnly)]
     fn level_block_entities(
         &self,
@@ -277,11 +280,11 @@ pub trait LevelsBackend {
         level: LevelRef,
         controller: TicketController,
     ) -> Option<Vec<(TicketOwner, [i32; 2], bool)>>;
-    /// Side: server.
-    /// Whether this chunk is loaded; false on a client or for a stale handle.
+    /// Side: both.
+    /// Whether this chunk is loaded; false for a stale handle and an unloaded chunk.
     #[access(WorldOnly)]
     fn chunk_loaded(&self, chunk: ChunkRef) -> bool;
-    /// Side: server.
+    /// Side: both.
     /// The status of a loaded chunk. Proto chunks are not exposed here.
     #[access(WorldOnly)]
     fn chunk_status(&self, chunk: ChunkRef) -> Option<ChunkStatus>;
@@ -298,22 +301,23 @@ pub trait LevelsBackend {
     /// chunks. None on a client, for a stale or unavailable level, or for an unloaded chunk.
     #[access(WorldOnly)]
     fn chunk_tickets(&self, chunk: ChunkRef) -> Option<Vec<ChunkTicket>>;
-    /// Side: server.
+    /// Side: both.
     /// Every section of a loaded chunk, bottom to top, each as `SectionData` says: blocks and
     /// biomes as palettes of canonical text, the counts of non-air and fluid blocks, and the stored
     /// block and sky light. A read of memory, about the cost of reading the chunk's blocks one by
-    /// one; it loads nothing. For a chunk that is not loaded read the save with
-    /// `read_saved_chunk`. None for a stale handle, a chunk that is not loaded, a chunk of a
-    /// level other than the one in place, and on a client.
+    /// one; it loads nothing. On a server, for a chunk that is not loaded read the save with
+    /// `read_saved_chunk`; on a client it reads the level it shows or one it views, from what the
+    /// server sent. None for a stale handle, a chunk that is not loaded, and a chunk of a level
+    /// this host does not have open.
     #[access(WorldOnly)]
     fn chunk_sections(&self, chunk: ChunkRef) -> Option<Vec<SectionData>>;
-    /// Side: server.
+    /// Side: both.
     /// The 256 column heights of a loaded chunk by `kind`, in vanilla's heightmap order
     /// (`x + z * 16`, each 0 to 15 inside the chunk): for each column the y one above its highest
     /// block that counts for `kind`, as `surface_heights` gives it, or the level's bottom for a
     /// column with none. A read of memory; it loads nothing, and it reads a chunk of a parked
-    /// level as well as one in place. None for a stale handle, a chunk that is not loaded and on a
-    /// client.
+    /// server level as well as one in place, or on a client the level it shows or one it views.
+    /// None for a stale handle and a chunk that is not loaded.
     #[access(WorldOnly)]
     fn chunk_heightmap(&self, chunk: ChunkRef, kind: Heightmap) -> Option<Vec<i16>>;
     /// Side: server.
@@ -356,13 +360,13 @@ pub trait LevelsBackend {
     /// watches gives an empty list. None on a client and for a stale handle.
     #[access(WorldOnly)]
     fn chunk_watchers(&self, chunk: ChunkRef) -> Option<Vec<PlayerRef>>;
-    /// Side: server.
+    /// Side: both.
     /// The section Y coordinates (bottom up, `min_y / 16` upward) of this loaded chunk
     /// whose palette may contain any state of `block` (`PalettedContainer.maybeHas`).
     /// Lets mods skip sections that cannot hold `block` without reading every block.
     /// A section whose palette is global or retains an unused entry for `block` may be
-    /// included even if no block in it currently has that state. Returns `None` on a
-    /// client, for a stale handle, or when the chunk is not loaded.
+    /// included even if no block in it currently has that state. Returns `None` for a
+    /// stale handle, or when the chunk is not loaded.
     #[access(WorldOnly)]
     fn chunk_sections_with_block(&self, chunk: ChunkRef, block: BlockKey) -> Option<Vec<i32>>;
     /// Side: server.
@@ -856,8 +860,9 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_fluid_state(&self, level: LevelRef, pos: [i32; 3]) -> Option<FluidState>;
     /// Side: both.
-    /// Every loaded chunk of an open server level as handles, ordered by chunk x then z. None for
-    /// a stale handle or on a client. Loads nothing.
+    /// Every loaded chunk of an open level as handles, ordered by chunk x then z: a server
+    /// level in place or parked, or on a client the level it shows or one it views. None for a
+    /// stale handle. Loads nothing.
     #[access(WorldOnly)]
     fn level_loaded_chunks(&self, level: LevelRef) -> Option<Vec<ChunkRef>>;
     /// Side: both.

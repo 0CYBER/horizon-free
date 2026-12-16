@@ -32,6 +32,24 @@ pub trait BlockStatesHost {
     #[access(Metadata)]
     fn block_state_string(&self, state: BlockState) -> Option<String>;
     /// Side: both.
+    /// The NBT a block state is saved as (`NbtUtils.writeBlockState`): `Name`, the
+    /// block's id, and `Properties`, each property's serialized value, for a state with
+    /// properties (air has none). This is the shape a structure or schematic file stores
+    /// and the one `upgrade_block_state_nbt` takes. None for an unknown key or local
+    /// ordinal.
+    #[access(Metadata)]
+    fn block_state_nbt(&self, state: BlockState) -> Option<Compound>;
+    /// Side: both.
+    /// The state saved block state NBT names (`NbtUtils.readBlockState`): `Name` with
+    /// `Properties`, as `block_state_nbt` writes them, or the modern `id` with
+    /// `properties` a chunk's palette holds. Read tolerantly, as vanilla's reader is: a
+    /// missing property keeps its default, an unknown property is ignored, and a value the
+    /// block does not accept keeps that property's default. None without a block name, or
+    /// for a block this build does not know. A bare block name (a string palette entry) is
+    /// [`block_state_id`](Self::block_state_id)'s.
+    #[access(Metadata)]
+    fn block_state_from_nbt(&self, nbt: &Compound) -> Option<BlockState>;
+    /// Side: both.
     /// The default state of the resolved `block` key:
     /// `Block.defaultBlockState`, the one a block takes when nothing else
     /// says. None for an unknown block.

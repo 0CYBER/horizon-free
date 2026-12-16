@@ -155,6 +155,11 @@ pick its ground by tag as vanilla's plants do.
 
 ## Level hosts
 
+`Host` itself has the registry lookups that need no level: `block_state_id(name)`, `block_state_string(state)`,
+`block_state_default(block)`, and `block_state_nbt(state)` with `block_state_from_nbt(&nbt)`, which write and read a
+state's saved NBT (`Name` and `Properties`, or a chunk palette's `id`/`properties`, read tolerantly as vanilla's
+reader is: missing properties default and unknown ones are ignored).
+
 Level hooks use access-specific hosts rather than `Host`. `LevelHost` provides
 `block_state` through `LevelAccess::block_state`, client-side detection and
 `state_with_property`. `state_string(state)` serializes the full name and properties, or returns `None`
