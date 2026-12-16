@@ -182,17 +182,37 @@ message that names it):
 | `RELAY_MAX_CONNECTIONS` | 4096 | connections open at once, of every kind (more are closed unanswered) |
 | `RELAY_SESSION_KBPS` | 1024 | KiB/s each way per relayed stream |
 | `RELAY_TOTAL_MBPS` | 100 | Mbit/s for everything relayed |
-| `RELAY_GLOBAL_UNKNOWN_PER_MIN` | 120 | unknown short codes a minute, all clients together; each IPv4 /24 or IPv6 /48 also has its own budget, 24 a minute (burst 6), checked first |
-| `RELAY_NAMEPLATE_UNKNOWN_PER_MIN` | 5 | unknown short codes a minute for one short code, from every client together (burst 10, `RELAY_NAMEPLATE_UNKNOWN_BURST`), checked before the lookup so one address set cannot spend the global budget on a single short code. Only joins whose short code is unknown count; a wrong secret for a code that exists is the host's limit, five and then it retires the code |
+| `RELAY_GLOBAL_UNKNOWN_PER_MIN` | 120 | unknown short codes a minute, all clients together; the site budget below is checked first |
+| `RELAY_NAMEPLATE_UNKNOWN_PER_MIN` | 5 | unknown short codes a minute for one short code, from every client together, checked before the lookup so one address set cannot spend the global budget on a single short code. Only joins whose short code is unknown count; a wrong secret for a code that exists is the host's limit, five and then it retires the code |
+| `RELAY_NAMEPLATE_UNKNOWN_BURST` | 10 | burst allowed for one unknown short code across all clients |
 | `RELAY_PER_ADDRESS_LIMITS` | 1 | per-address rate limits (see below) |
 | `RELAY_PROXY_PROTOCOL` | 0 | read the client address from a PROXY protocol v1 line |
 | `RELAY_PROXY_FROM` | none | with `RELAY_PROXY_PROTOCOL=1`, required: the load balancers' addresses or CIDR ranges (`10.0.0.0/8,fd00::/8`). Connections from anywhere else are closed unanswered; the relay refuses to start with the protocol on and this empty |
 
-Fixed limits: per client address (IPv6 by /64), 6 host registrations a minute (burst 3), 12 joins a
-minute (burst 6), 5 unknown short codes in 10 minutes block joins for 10 minutes, and 5 unknown short
-codes a minute for one short code from every client together (burst 10); a relayed stream idle
-for 120 s is closed (the game's keep-alive sends every 15 s); the first line must be complete within 10 s;
-hosts answer pings within 60 s; five wrong secrets on a short code and the host retires it for a new one,
+#### Fixed limits
+
+With `RELAY_PER_ADDRESS_LIMITS` enabled, an address is one IPv4 address or an IPv6 /64.
+A site is an IPv4 /24 or an IPv6 /48. The site budget is shared across its addresses.
+
+| Rate limit | Per minute | Burst |
+| --- | ---: | ---: |
+| Host registrations per address | 6 | 3 |
+| Host registrations per site | 30 | 10 |
+| Joins per address | 12 | 6 |
+| Unknown short codes per site | 24 | 6 |
+
+| Limit | Value | What happens |
+| --- | --- | --- |
+| Unknown short codes per address | 5 | Reaching this count within the window blocks joins from that address when per-address limits are enabled. |
+| Unknown code window | 10 min | Only attempts in this window count. |
+| Join block | 10 min | Joins from the blocked address are refused for this long. |
+| Stream idle timeout | 120 s | The relay closes the stream. The game's keep-alive runs every 15 s. |
+| First line timeout | 10 s | The first line must be complete by this deadline. |
+| Ping interval | 20 s | The relay pings each host. |
+| Host timeout | 60 s | The relay disconnects a silent host. |
+| Ended code retention | 15 min | The relay remembers the code after its host leaves. |
+
+Five wrong secrets on a short code and the host retires it for a new one,
 waiting 1 s before registering again, then twice as long for each code it retires (at most 5 minutes);
 after 50 wrong secrets in one sharing session it leaves the relay (the full code still works directly).
 A relayed key exchange that ends without the guest's confirmation counts as a wrong secret, and only as
@@ -200,7 +220,7 @@ many run at once as wrong secrets are left, so a relay gets at most 50 guesses a
 
 ### The relay protocol
 
-One TCP port. The first line of each connection is a JSON object (at most 4 KiB, within 10 seconds); a
+One TCP port. The first line of each connection is a JSON object (at most 4 KiB, within the [first line timeout](#fixed-limits)); a
 connection starting with `GET ` gets an HTTP answer instead.
 
 | From | Line | Meaning |
@@ -209,9 +229,9 @@ connection starting with `GET ` gets an HTTP answer instead.
 | guest | `{"op":"join","v":1,"nameplate":"K7QM","protocol":P,"game":"26.3"}` | resolve; the relay announces the session to the host and waits for its attach, then answers `{"op":"bridged","session":S,"observed":…}` or `{"op":"error","code":…}` |
 | relay → host | `{"op":"join","session":S}` | open a new connection and attach |
 | host | `{"op":"attach","v":1,"session":S,"token":T}` | paired with the guest; both get `bridged`, then raw bytes |
-| relay ↔ host | `{"op":"ping"}` / `{"op":"pong"}` | every 20 s |
+| relay ↔ host | `{"op":"ping"}` / `{"op":"pong"}` | see [ping interval and host timeout](#fixed-limits) |
 
-Errors: `unknown_code`, `ended` (kept 15 minutes after a host leaves), `version_mismatch` (with the
+Errors: `unknown_code`, `ended` (see [ended code retention](#fixed-limits)), `version_mismatch` (with the
 host's version), `host_unreachable`, `full`, `rate_limited`, `bad_request`.
 
 ## Troubleshooting

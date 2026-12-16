@@ -1091,22 +1091,37 @@ mod tests {
 
     #[test]
     fn documented_relay_defaults_match_config() {
-        fn check(name: &str, expected: impl std::fmt::Display) {
+        // Check the value cells, not the explanations that follow them.
+        fn row(name: &str) -> impl Iterator<Item = &'static str> {
             let guide = include_str!("../../../docs/play-with-friends.md");
             let mut rows = guide.lines().filter_map(|line| {
-                let mut cells = line.trim().strip_prefix('|')?.split('|');
-                let variable = cells.next()?.trim().trim_matches('`');
-                (variable == name).then_some(cells.next()?.trim())
+                let mut cells = line.trim().strip_prefix('|')?.split('|').map(str::trim);
+                (cells.next()?.trim_matches('`') == name).then_some(cells)
             });
-            let value = rows
+            let cells = rows
                 .next()
-                .unwrap_or_else(|| panic!("missing setting in guide: {name}"));
+                .unwrap_or_else(|| panic!("missing row in guide: {name}"));
+            assert!(rows.next().is_none(), "duplicate row in guide: {name}");
+            cells
+        }
+
+        fn check(name: &str, expected: impl std::fmt::Display) {
+            let value = row(name).next().expect("missing value");
             assert_eq!(
                 value,
                 expected.to_string(),
-                "{name} default in play-with-friends.md"
+                "{name} in play-with-friends.md"
             );
-            assert!(rows.next().is_none(), "duplicate setting in guide: {name}");
+        }
+
+        fn rate(name: &str, per_minute: f64, burst: f64) {
+            let mut cells = row(name);
+            assert_eq!(
+                cells.next().unwrap(),
+                per_minute.to_string(),
+                "{name} per minute"
+            );
+            assert_eq!(cells.next().unwrap(), burst.to_string(), "{name} burst");
         }
 
         let config = Config::default();
@@ -1128,8 +1143,41 @@ mod tests {
             "RELAY_NAMEPLATE_UNKNOWN_PER_MIN",
             rates.nameplate_unknown_per_min,
         );
+        check(
+            "RELAY_NAMEPLATE_UNKNOWN_BURST",
+            rates.nameplate_unknown_burst,
+        );
         check("RELAY_PER_ADDRESS_LIMITS", u8::from(config.per_address));
         check("RELAY_PROXY_PROTOCOL", u8::from(config.proxy_protocol));
+
+        rate(
+            "Host registrations per address",
+            rates.register_per_min,
+            rates.register_burst,
+        );
+        rate(
+            "Host registrations per site",
+            rates.site_register_per_min,
+            rates.site_register_burst,
+        );
+        rate("Joins per address", rates.join_per_min, rates.join_burst);
+        rate(
+            "Unknown short codes per site",
+            rates.site_unknown_per_min,
+            rates.site_unknown_burst,
+        );
+        check("Unknown short codes per address", rates.unknown_limit);
+
+        // Do not round a changed timeout down to the documented minute.
+        let minutes = |d: Duration| format!("{} min", d.as_secs_f64() / 60.0);
+        let seconds = |d: Duration| format!("{} s", d.as_secs_f64());
+        check("Unknown code window", minutes(rates.unknown_window));
+        check("Join block", minutes(rates.block));
+        check("Stream idle timeout", seconds(config.idle));
+        check("First line timeout", seconds(config.first_line));
+        check("Ping interval", seconds(config.ping_every));
+        check("Host timeout", seconds(config.host_timeout));
+        check("Ended code retention", minutes(config.ended_kept));
     }
 
     /// A `RELAY_*` value that does not parse is an error naming the variable, not a default kept without a
