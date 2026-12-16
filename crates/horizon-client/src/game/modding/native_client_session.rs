@@ -75,14 +75,15 @@ impl Game<'_> {
         self.native_session()?;
         Some(waypoints(&self.waypoints))
     }
-    /// The local player's fishing hook: its position and whether a fish is biting. None
-    /// when no hook is out or outside a logged-in client world.
+    /// The local player's fishing hook: its position, whether a fish is biting, and whether
+    /// it floats in open water. None when no hook is out or outside a logged-in client world.
     pub(super) fn native_client_fishing_hook(&self) -> Option<mod_api::ClientFishingHook> {
         self.native_session()?;
-        let (position, biting) = self.local_fishing_hook()?;
+        let (position, biting, open_water) = self.local_fishing_hook()?;
         Some(mod_api::ClientFishingHook::new(
             mod_api::Vec3::new(position.x, position.y, position.z),
             biting,
+            open_water,
         ))
     }
 
@@ -1008,6 +1009,7 @@ pub(super) mod tests {
             let hook = game.client_session().client_fishing_hook().unwrap();
             assert_eq!(hook.position, mod_api::Vec3::new(4.0, 5.0, 6.0));
             assert!(!hook.biting, "no bite yet");
+            assert!(!hook.open_water, "no water around the bobber yet");
 
             // DATA_BITING from the server.
             game.handle_packet(C::SetEntityData(play::SetEntityData {
@@ -1027,6 +1029,36 @@ pub(super) mod tests {
             assert!(
                 !game.client_session().client_fishing_hook().unwrap().biting,
                 "the bite ends"
+            );
+
+            // Open water around the bobber's block (4, 5, 6): a water layer under it
+            // and air above, across calculateOpenWater's whole 5x4x5 area. The read
+            // answers live, with no bite and no bobbing tick in between.
+            let (water, stone) = {
+                let registry = &game.pack.assets.registry;
+                (
+                    registry.default_state("minecraft:water").unwrap(),
+                    registry.default_state("minecraft:stone").unwrap(),
+                )
+            };
+            game.world.chunks.insert(
+                (0, 0),
+                std::sync::Arc::new(horizon_client::chunk::Chunk::empty(0, 0)),
+            );
+            for x in 2..=6 {
+                for z in 4..=8 {
+                    game.world.set(x, 4, z, water).unwrap();
+                }
+            }
+            assert!(
+                game.client_session().client_fishing_hook().unwrap().open_water,
+                "open water under the bobber reads open during the lure wait"
+            );
+            // One solid block in the area encloses it.
+            game.world.set(4, 6, 6, stone).unwrap();
+            assert!(
+                !game.client_session().client_fishing_hook().unwrap().open_water,
+                "enclosed water reads not open"
             );
 
             // Another player's bobber does not move the read.

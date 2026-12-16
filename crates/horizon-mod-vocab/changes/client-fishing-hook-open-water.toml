@@ -1,0 +1,3 @@
+ids = ["type:ClientFishingHook", "handle:ClientFishingHook::new", "method:ClientSession::client_fishing_hook"]
+why = "Adds open_water to the client fishing hook read, so a mod can warn when the bobber lands in non-open water without guessing from the surroundings."
+migrate = "ClientFishingHook gains an open_water bool; position and biting keep their meaning. The returned layout changes, so a mod group importing client_fishing_hook must be rebuilt for the new game, and a head-built group is refused after rollback to the base game until rebuilt there too."

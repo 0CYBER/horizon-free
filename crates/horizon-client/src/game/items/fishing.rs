@@ -1652,12 +1652,24 @@ impl Game<'_> {
             })
             .collect()
     }
-    /// The local player's fishing hook: its position and whether a fish is biting
+    /// The local player's fishing hook: its position, whether a fish is biting
     /// (`nibble > 0` -- the server's DATA_BITING on a server, the local bite timer in a
-    /// single-player world). None when no hook is out.
-    pub(in crate::game) fn local_fishing_hook(&self) -> Option<(Vec3, bool)> {
+    /// single-player world), and whether its block is in open water right now
+    /// (`FishingHook.calculateOpenWater`, live at read time, not the loot-time tracked
+    /// flag the bobbing tick forces back to true during the lure wait). None when no
+    /// hook is out.
+    pub(in crate::game) fn local_fishing_hook(&self) -> Option<(Vec3, bool, bool)> {
         let hook = self.hook.as_ref()?;
-        Some((hook.position, hook.nibble > 0))
+        let block = [
+            hook.position.x.floor() as i32,
+            hook.position.y.floor() as i32,
+            hook.position.z.floor() as i32,
+        ];
+        Some((
+            hook.position,
+            hook.nibble > 0,
+            self.calculate_open_water(block),
+        ))
     }
     /// The cast hooks of the level in place and who cast each: the player in
     /// place, then the guests here. A guest displaced by a nested swap holds
