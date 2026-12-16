@@ -26,11 +26,37 @@ def read(path: Path) -> str | None:
         return None
 
 
+def machine_cpus() -> int:
+    """The host's own CPUs: its affinity mask where there is one (the Linux runners), else the count."""
+    affinity = getattr(os, "sched_getaffinity", None)
+    return len(affinity(0)) if affinity is not None else os.cpu_count() or 1
+
+
+def machine_memory() -> int:
+    """The host's physical memory in bytes; 0 where the host cannot say, so a cgroup
+    memory file (or the jobs floor) is all that binds there."""
+    sysconf = getattr(os, "sysconf", None)
+    if sysconf is not None:
+        return sysconf("SC_PHYS_PAGES") * sysconf("SC_PAGE_SIZE")
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):  # MEMORYSTATUSEX, as tools/perf_bench.py reads it
+            _fields_ = [("dwLength", ctypes.c_uint32), ("dwMemoryLoad", ctypes.c_uint32)] + [
+                (name, ctypes.c_uint64) for name in ("ullTotalPhys", "ullAvailPhys", "ullTotalPageFile",
+                                                     "ullAvailPageFile", "ullTotalVirtual", "ullAvailVirtual",
+                                                     "ullAvailExtendedVirtual")]
+
+        status = Status(dwLength=ctypes.sizeof(Status))
+        return status.ullTotalPhys if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else 0
+    return 0
+
+
 def limits(cgroup: Path) -> tuple[int, int]:
     """The runner's CPUs and memory bytes, from its cgroup (v2, else v1); a host with no limit, or no
     cgroup file at all (a GitHub-hosted job runs in the root cgroup, which has no cpu.max), falls back to
     the machine's own CPUs and memory."""
-    cpus = len(os.sched_getaffinity(0))
+    cpus = machine_cpus()
     v2 = read(cgroup / "cpu.max")
     if v2 is not None:
         quota, period = v2.split()
@@ -40,11 +66,12 @@ def limits(cgroup: Path) -> tuple[int, int]:
         quota, period = read(cgroup / "cpu/cpu.cfs_quota_us"), read(cgroup / "cpu/cpu.cfs_period_us")
         if quota is not None and period is not None and int(quota) > 0:
             cpus = max(1, int(quota) // int(period))
-    total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    total = machine_memory()
     memory = read(cgroup / "memory.max") or read(cgroup / "memory/memory.limit_in_bytes")
     # cgroup v1 writes "no limit" as a huge number; neither layout can grant more than the machine has.
+    # A total of 0 means the host could not say (machine_memory), so the cgroup limit stands alone.
     if memory is not None and memory != "max":
-        total = min(total, int(memory))
+        total = int(memory) if total == 0 else min(total, int(memory))
     return cpus, total
 
 
