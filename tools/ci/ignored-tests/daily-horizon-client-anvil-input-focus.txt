@@ -1,0 +1,2 @@
+# AnvilScreen.slotChanged calls setFocused(name): a changed anvil input takes focus from the recipe book's search box to the rename box, on a booted game.
+horizon-client game::stations::tests::a_changed_anvil_input_takes_focus_from_the_recipe_search lib daily resources

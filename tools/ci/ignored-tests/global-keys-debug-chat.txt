@@ -1,5 +1,6 @@
-# Debug chat lines are client system messages (`Minecraft.showDebugChat`), shown at every Chat visibility; mouse-bound global keys fire from `MouseHandler.onButton` (`Minecraft.handleGlobalKeyPress`). Both need a booted game.
+# Debug chat lines are client system messages (`Minecraft.showDebugChat`), shown at every Chat visibility, as are LAN publish lines (`WorldOptionsScreen.sendPublishMessage`); mouse-bound global keys fire from `MouseHandler.onButton` (`Minecraft.handleGlobalKeyPress`). All need a booted game.
 horizon-client game::debug_keys::tests::debug_chat_shows_at_every_chat_visibility lib daily resources
+horizon-client game::lan_screen::tests::publish_messages_show_at_every_chat_visibility lib daily resources
 horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_fullscreen_press_toggles_and_takes_the_press lib daily game-boot
 horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_screenshot_press_is_taken_unless_the_debug_modifier_is_down lib daily game-boot
 horizon-client game::play_keys::global_mouse_tests::a_mouse_bound_global_press_fires_while_a_world_entry_is_pending lib daily game-boot

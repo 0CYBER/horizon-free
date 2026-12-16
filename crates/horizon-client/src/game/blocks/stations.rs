@@ -1236,6 +1236,11 @@ impl Game<'_> {
                 s.anvil_last = input;
                 anvil::input_changed(s, name);
             }
+            if let Some(search) = self.recipe_ui.search.as_mut() {
+                // `setFocused(name)`: the Screen gives the focus to the rename
+                // box alone, taking it from the recipe book's search box.
+                search.focused = false;
+            }
         }
         self.station_changed();
     }
@@ -2712,6 +2717,27 @@ mod tests {
                 assert_eq!(calls.load(Ordering::Relaxed), 2);
                 assert!(mod_api::__private::listened(HookId::AnvilUpdate));
             });
+        });
+    }
+
+    /// `AnvilScreen.slotChanged` calls `setFocused(name)`: when the input
+    /// slot changes, the rename box takes the focus and the recipe book's
+    /// search box loses it, so typed keys go to the rename box.
+    #[test]
+    #[ignore = "daily"]
+    fn a_changed_anvil_input_takes_focus_from_the_recipe_search() {
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let mut station = super::Station::new(super::Kind::Anvil, [0; 3]);
+            station.rename.focused = false;
+            station.inputs[0] = Some(super::ItemStack::new("minecraft:diamond_sword", 1));
+            game.station = Some(station);
+            let mut search = horizon_client::ui::EditBox::new(0.0, 0.0, 81.0, 14.0);
+            search.focused = true;
+            game.recipe_ui.search = Some(search);
+            game.station_after_input();
+            let station = game.station.as_ref().unwrap();
+            assert!(station.rename.focused);
+            assert!(!game.recipe_ui.search.as_ref().unwrap().focused);
         });
     }
 

@@ -24,12 +24,15 @@ pub(super) fn rename_box() -> horizon_client::ui::EditBox {
 
 /// `AnvilScreen.slotChanged`: the box shows the input's name, and only an
 /// input item makes it editable (`name.setEditable(!itemStack.isEmpty())`).
-/// A read-only box still keeps the focus, the caret keys and copy.
+/// A read-only box still keeps the focus, the caret keys and copy. The
+/// screen also takes the focus for the box (`setFocused(name)`), so typed
+/// keys stop going to the recipe book's search box.
 pub(super) fn input_changed(station: &mut Station, name: String) {
     station.name = name;
     let value = station.name.clone();
     station.rename.set_value(&value);
     station.rename.editable = station.inputs[0].is_some();
+    station.rename.focused = true;
 }
 
 #[cfg(test)]
@@ -45,17 +48,22 @@ mod tests {
         assert!(!station_box.invert_highlighted_text_color);
 
         // slotChanged with an item: editable, and it shows the item's name.
+        // `setFocused(name)` takes the focus for the box even from unfocused.
         let mut station = Station::new_kind(Kind::Anvil, [0; 3]);
+        station.rename.focused = false;
         station.inputs[0] = Some(crate::items::ItemStack::new("minecraft:diamond_sword", 1));
         input_changed(&mut station, "Diamond Sword".into());
         assert!(station.rename.editable);
+        assert!(station.rename.focused);
         assert_eq!(station.rename.value, "Diamond Sword");
 
         // The input is taken out again: read-only, and slotChanged's
         // `setValue("")` empties it (the caller passes the empty name).
+        station.rename.focused = false;
         station.inputs[0] = None;
         input_changed(&mut station, String::new());
         assert!(!station.rename.editable);
+        assert!(station.rename.focused);
         assert_eq!(station.rename.value, "");
         station.rename.set_value("Diamond Sword");
 
