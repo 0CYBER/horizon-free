@@ -334,7 +334,7 @@ impl CuboidModel {
         let parent = if parent.is_empty() {
             None
         } else {
-            Some(identifier(&parent)?)
+            Some(identifier_owned(parent)?)
         };
         let loader = obj
             .get("loader")
@@ -347,7 +347,7 @@ impl CuboidModel {
             .transpose()?;
         let gui_light = obj
             .get("gui_light")
-            .map(|raw| match primitive_string(raw)?.as_str() {
+            .map(|raw| match primitive_cow(raw)?.as_ref() {
                 "front" => Ok(GuiLight::Front),
                 "side" => Ok(GuiLight::Side),
                 _ => Err(error("invalid gui light")),
@@ -377,7 +377,10 @@ impl CuboidModel {
             .filter(|raw| raw.get().starts_with('"'))
             .map(|raw| string(raw))
             .transpose()?
-            .map(|name| name.strip_prefix("minecraft:").unwrap_or(&name).to_owned());
+            .map(|name| match name.strip_prefix("minecraft:") {
+                Some(stripped) => stripped.to_owned(),
+                None => name,
+            });
         Ok(Self {
             parent,
             loader,
@@ -440,7 +443,9 @@ impl Loader {
                         .transpose()
                 };
                 Ok(Self::Obj {
-                    model: identifier(&optional("model")?.ok_or_else(|| error("missing model"))?)?,
+                    model: identifier_owned(
+                        optional("model")?.ok_or_else(|| error("missing model"))?,
+                    )?,
                     flip_v: obj
                         .get("flip_v")
                         .map(|r| boolean(r))
@@ -448,7 +453,7 @@ impl Loader {
                         .unwrap_or(false),
                     shade_quads: obj.get("shade_quads").map(|r| boolean(r)).transpose()?,
                     mtl_override: optional("mtl_override")?
-                        .map(|name| identifier(&name))
+                        .map(identifier_owned)
                         .transpose()?,
                 })
             }
@@ -485,12 +490,12 @@ fn texture(raw: &RawValue) -> Result<TextureSlot> {
             return Ok(TextureSlot::Reference(target.to_owned()));
         }
         return Ok(TextureSlot::Material(Material {
-            sprite: identifier(&name)?,
+            sprite: identifier_owned(name)?,
             force_translucent: false,
         }));
     }
     let obj = object(raw)?;
-    let sprite = identifier(&string(required(&obj, "sprite")?)?)?;
+    let sprite = identifier_owned(string(required(&obj, "sprite")?)?)?;
     let force_translucent = match obj.get("force_translucent") {
         None => false,
         Some(raw) if raw.get() == "null" => false,
@@ -527,7 +532,7 @@ impl Element {
         let shade_direction_override = obj
             .get("shade_direction_override")
             .map(|raw| {
-                Direction::by_name(&primitive_string(raw)?)
+                Direction::by_name(&primitive_cow(raw)?)
                     .ok_or_else(|| error("invalid shade direction"))
             })
             .transpose()?;
@@ -558,7 +563,7 @@ impl Face {
         let obj = object(raw)?;
         let cull = obj
             .get("cullface")
-            .map(|r| primitive_string(r))
+            .map(|r| primitive_cow(r))
             .transpose()?
             .and_then(|s| Direction::by_name(&s));
         let texture = primitive_string(required(&obj, "texture")?)?;
@@ -600,14 +605,17 @@ impl ElementRotation {
         let obj = object(raw)?;
         let origin = vector::<3>(required(&obj, "origin")?)?.map(|v| v * 0.0625);
         let value = if obj.contains_key("axis") || obj.contains_key("angle") {
-            let axis = match primitive_string(required(&obj, "axis")?)?
-                .to_lowercase()
-                .as_str()
-            {
-                "x" => Axis::X,
-                "y" => Axis::Y,
-                "z" => Axis::Z,
-                _ => return Err(error("invalid rotation axis")),
+            let axis = {
+                let name = primitive_cow(required(&obj, "axis")?)?;
+                if name.eq_ignore_ascii_case("x") {
+                    Axis::X
+                } else if name.eq_ignore_ascii_case("y") {
+                    Axis::Y
+                } else if name.eq_ignore_ascii_case("z") {
+                    Axis::Z
+                } else {
+                    return Err(error("invalid rotation axis"));
+                }
             };
             RotationValue::SingleAxis {
                 axis,
