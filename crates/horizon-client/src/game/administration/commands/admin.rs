@@ -45,6 +45,7 @@ pub(super) const QUIET: &[&str] = &[
     "commands.locate.biome.success",
     "commands.locate.poi.success",
     "commands.locate.structure.success",
+    "commands.perf.reportSaved",
     "commands.perf.started",
     "commands.perf.stopped",
     "commands.posteffect.list.empty",

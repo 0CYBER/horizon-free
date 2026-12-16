@@ -22,8 +22,8 @@ const RESERVED: [&str; 24] = [
 pub(super) fn result_folder(name: &str, new_world: &str, taken: impl Fn(&str) -> bool) -> String {
     let name = name.trim_matches(|c: char| c <= ' ');
     let name = if name.is_empty() { new_world } else { name };
-    available_name(name, &taken)
-        .or_else(|| available_name("World", &taken))
+    available_name(name, "", &taken)
+        .or_else(|| available_name("World", "", &taken))
         .unwrap_or_else(|| "World".to_owned())
 }
 
@@ -61,8 +61,8 @@ fn java_prefix(s: &str, n: usize) -> String {
 }
 
 /// `FileUtil.findAvailableName(folder, name, "")`: None where Java's `Integer.parseInt` of the
-/// count throws.
-fn available_name(name: &str, taken: &impl Fn(&str) -> bool) -> Option<String> {
+/// count throws. `taken` is asked about the whole file name (`candidate + extension`).
+fn available_name(name: &str, extension: &str, taken: &impl Fn(&str) -> bool) -> Option<String> {
     let mut name = sanitize_name(name);
     if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(&name)) {
         name = format!("_{name}_");
@@ -72,8 +72,9 @@ fn available_name(name: &str, taken: &impl Fn(&str) -> bool) -> Option<String> {
         count = digits.parse().ok()?;
         name = base.to_owned();
     }
-    if java_len(&name) > MAX_FILE_NAME {
-        name = java_prefix(&name, MAX_FILE_NAME);
+    let room = MAX_FILE_NAME - java_len(extension);
+    if java_len(&name) > room {
+        name = java_prefix(&name, room);
     }
     loop {
         let mut candidate = name.clone();
@@ -85,11 +86,23 @@ fn available_name(name: &str, taken: &impl Fn(&str) -> bool) -> Option<String> {
             }
             candidate.push_str(&counter);
         }
-        if !taken(&candidate) {
-            return Some(candidate);
+        let file = format!("{candidate}{extension}");
+        if !taken(&file) {
+            return Some(file);
         }
         count = count.wrapping_add(1);
     }
+}
+
+/// `FileUtil.findAvailableName(dir, name, extension)` for a file in `dir`: the free
+/// `name + extension` (through [`available_name`]), `taken` asked about file names in `dir`.
+/// None where Java's count parse throws (the `IOException`'s runtime sibling in vanilla).
+pub fn available_file_name(
+    name: &str,
+    extension: &str,
+    taken: impl Fn(&str) -> bool,
+) -> Option<String> {
+    available_name(name, extension, &taken)
 }
 
 #[cfg(test)]

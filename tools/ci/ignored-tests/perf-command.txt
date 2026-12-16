@@ -1,0 +1,13 @@
+horizon-client game::commands::extra::perf_command_tests::a_console_starts_tick_end_lines_reach_the_console_log_on_stop lib daily resources
+horizon-client game::commands::extra::perf_command_tests::a_guests_tick_end_lines_arrive_on_their_connection lib daily resources
+horizon-client game::commands::extra::perf_command_tests::an_execute_as_guests_tick_end_lines_arrive_on_the_forked_guest lib daily resources
+horizon-client game::commands::extra::perf_command_tests::a_console_starts_tick_end_lines_reach_the_console_log_on_timeout lib daily resources
+horizon-client game::commands::extra::perf_command_tests::a_player_starts_tick_end_lines_reach_the_player lib daily resources
+horizon-client game::commands::extra::perf_command_tests::a_second_start_while_recording_fails lib daily resources
+horizon-client game::commands::extra::perf_command_tests::an_rcon_starts_tick_end_lines_are_lost_as_vanillas_are lib daily resources
+horizon-client game::commands::extra::perf_command_tests::below_owners_perf_is_not_there lib daily resources
+horizon-client game::commands::extra::perf_command_tests::same_tick_stop_then_start_fails_and_double_stop_answers_zero lib daily resources
+horizon-client game::commands::extra::perf_command_tests::start_then_stop_reports_the_run_and_saves_the_zip lib daily resources
+horizon-client game::commands::extra::perf_command_tests::stop_without_a_recording_fails lib daily resources
+horizon-client game::commands::extra::perf_command_tests::the_recording_ends_itself_after_ten_seconds lib daily resources
+horizon-client game::commands::extra::perf_command_tests::the_report_name_takes_vanillas_counter_suffix lib daily resources

@@ -1209,7 +1209,7 @@ fn idles_out(idle_ticks: u64, minutes: i32, won_game: bool) -> bool {
 }
 
 /// Log4j's console pattern: `[HH:mm:ss] [thread/LEVEL]: message`.
-pub(super) fn log(level: &str, message: &str) {
+pub(in crate::game) fn log(level: &str, message: &str) {
     log_from("Server thread", level, message);
 }
 

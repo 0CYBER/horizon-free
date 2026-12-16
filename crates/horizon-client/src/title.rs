@@ -36,7 +36,7 @@ mod splash;
 mod tests;
 #[cfg(test)]
 mod title_request_tests;
-mod world_folder;
+pub mod world_folder;
 pub mod world_management;
 #[cfg(test)]
 mod world_request_tests;

@@ -1204,7 +1204,7 @@ fn restart_is_only_on_a_supervised_dedicated_server_and_asks_for_stop_permission
 fn only_a_dedicated_server_has_the_dedicated_commands() {
     // Commands.CommandSelection: an integrated server (single player, a LAN
     // world) registers no /op, /ban, /ban-ip, /banlist, /pardon, /pardon-ip,
-    // /deop, /setidletimeout, /transfer, /whitelist, /save-all, /save-off, /save-on or /stop,
+    // /perf, /deop, /setidletimeout, /transfer, /whitelist, /save-all, /save-off, /save-on or /stop,
     // so /help and Tab don't offer them.
     let dedicated = [
         "ban",
@@ -1214,6 +1214,7 @@ fn only_a_dedicated_server_has_the_dedicated_commands() {
         "op",
         "pardon",
         "pardon-ip",
+        "perf",
         "save-all",
         "save-off",
         "save-on",
@@ -1301,6 +1302,34 @@ fn a_dedicated_servers_admins_send_players_to_another_server() {
         .executable()
         .unwrap_err();
     assert_eq!(e.message.plain(), "argument.integer.big");
+}
+#[test]
+fn perf_is_dedicated_only_and_needs_owners() {
+    // PerfCommand.register: LEVEL_OWNERS on the literal, `start` and
+    // `stop` argument-free, both registered only for a dedicated server.
+    let server = vanilla::game_tree(false, false, true);
+    let at = |level: u8| Registries {
+        permission: level,
+        ..reg()
+    };
+    for (line, id) in [("perf start", "perf.start"), ("perf stop", "perf.stop")] {
+        assert_eq!(
+            server.parse(line, &at(4)).executable().unwrap().1,
+            id,
+            "{line}"
+        );
+        // Below LEVEL_OWNERS the node is not there at all.
+        for level in [0, 2, 3] {
+            let e = server.parse(line, &at(level)).executable().unwrap_err();
+            assert_eq!(
+                e.message.plain(),
+                "command.unknown.command",
+                "{line} at level {level}"
+            );
+        }
+    }
+    assert!(server.parse("perf", &at(4)).executable().is_err());
+    assert!(server.parse("perf start now", &at(4)).executable().is_err());
 }
 /// The root literals a player at `level` is offered (the chat's, client tree).
 fn root_commands(d: &Dispatcher, level: u8) -> Vec<String> {
