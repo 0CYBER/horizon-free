@@ -1,0 +1,3 @@
+ids = ["call:CapabilityProviders::block_fluids", "call:Registrar::block_fluids", "type:ModFluidTanks"]
+why = "ModFluidTanks gains filters, a per-tank list of accepted fluid ids and tags. The added field changes ModFluidTanks's wire layout, so the compiled layouts of the Registrar::block_fluids and CapabilityProviders::block_fluids calls change and wasm mods built before this SDK are refused at load until rebuilt."
+migrate = "Rebuild wasm mods against this SDK. Set filters to accept chosen fluid ids or tags such as #minecraft:water. A missing entry or an empty list still takes any fluid the tank takes."

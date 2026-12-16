@@ -3321,6 +3321,13 @@ impl Game<'_> {
                 self.native_block_entity_fluids(&state.name, &mut fluids);
                 fluids.map(|mut f| {
                     f.tanks.truncate(16);
+                    super::machines::native_fluids::check_filters(
+                        &mut f,
+                        self.native_tag_items(),
+                        |problem| {
+                            log::warn!("mod block {} fluid filters: {problem}", state.name);
+                        },
+                    );
                     // Clamped, not dropped: the face and fill lists name
                     // tanks by number, which must not shift.
                     for c in &mut f.tanks {

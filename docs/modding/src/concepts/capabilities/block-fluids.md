@@ -12,9 +12,23 @@ Use `resource.to_stack(amount)` to create a `FluidStack`, and
 `FluidResource::of(&stack)` to obtain its resource identity. A tank accepts fluid
 when empty or when its contents match both the fluid and components.
 
+`ModFluidTanks::filters` follows the physical order of `tanks`, even when a
+face exposes them in a different order. Each tank can accept a mix of fluid
+ids and fluid tags. For example, `vec!["example:steam".into(), "#minecraft:water".into()]`
+accepts steam and any member of the world's water tag. Bare names use the
+`minecraft` namespace. Both capacity and insertion consult current tag
+membership, so a data pack reload can change what the tank accepts.
+
+A missing or empty list leaves the tank unrestricted. With a non-empty list,
+fluids that match no entry have zero capacity and cannot be inserted.
+Unavailable tags match nothing. Existing contents stay drainable. When the
+game builds the block tables, it warns about unknown fluid ids and tags
+missing from the loaded tables. It keeps those entries so a typo cannot open
+a tank to every fluid. It warns about and ignores lists past the tank count.
+
 | Game provider | Rules |
 | --- | --- |
-| Mod block tanks (`r.block_fluids(&block, tanks)` with `ModFluidTanks`) | Access depends on side. Saved tanks reject fluids with components. |
+| Mod block tanks (`r.block_fluids(&block, tanks)` with `ModFluidTanks`) | Access depends on side. Saved tanks reject fluids with components. A non-empty filter accepts fluids matching any listed id or tag. |
 | Water cauldron | One bucket in three levels; insertion and extraction use whole levels. |
 | Lava cauldron | One bucket, inserted or extracted whole. |
 | Registered cauldron content | Uses the whole levels specified through `register_cauldron_fluid_content`. |

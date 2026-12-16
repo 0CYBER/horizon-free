@@ -36,7 +36,8 @@ pub trait DefaultCapabilitiesRegistrar {
     /// because the saved block-entity item format is byte-indexed; a provider with 0..=256 slots
     /// is registered and the normal game table builder validates slot indices and faces.
     fn block_container(&mut self, block: &crate::BlockKey, container: crate::ModContainer);
-    /// Declare this block's fluid tanks, validated by the normal game table builder.
+    /// Declare this block's fluid tanks and each tank's fluid filter, validated by the normal
+    /// game table builder.
     fn block_fluids(&mut self, block: &crate::BlockKey, fluids: crate::ModFluidTanks);
     /// Declare this block's energy buffer, validated by the normal game table builder.
     fn block_energy(&mut self, block: &crate::BlockKey, energy: crate::ModEnergyBuffer);
