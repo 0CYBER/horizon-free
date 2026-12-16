@@ -27,6 +27,8 @@ A `BlockState` is an API-owned value pairing a `BlockKey` with a block-local can
 | `states_of(block) -> Option<BlockStateRange>` | `StateDefinition.getPossibleStates`, as owned values in canonical local-ordinal order |
 | `definition(block)` | Property names and legal serialized values |
 | `matches(state, block, constraints)` | Partial property match with typed invalid-property and invalid-value errors |
+| `rotated(state, pos, rotation) -> Option<BlockState>` | `BlockState.rotate`, as a structure template turns a state it places at `pos`: facings, axes, stair and rail shapes, a sign's 16-step `rotation`, fence and wall sides; a mod block's `rotate` parts are asked, and a mod block without them turns as the vanilla block it was declared from |
+| `mirrored(state, pos, mirror) -> Option<BlockState>` | `BlockState.mirror`, as a structure template mirrors a state it places at `pos`; a mod block's `mirror` parts are asked, and a mod block without them mirrors as the vanilla block it was declared from |
 
 Use `StateConstraint` for each partial constraint; `StateMatchError` identifies an invalid property or value by index. `StateProperty` describes a property's legal values. These types are shared by state-definition services.
 

@@ -200,6 +200,35 @@ pub trait BlockStatesBackend {
     #[access(Metadata)]
     fn block_state_definition(&self, block: BlockKey) -> Option<Vec<StateProperty>>;
     /// Side: both.
+    /// `state` turned by `rotation` about the vertical axis, as a structure template turns each
+    /// state it places at `pos` (`BlockState.rotate`; NeoForge's `IBlockExtension.rotate` with
+    /// the position): each block answers for its own properties, so facings and axes turn, stair
+    /// and rail shapes and a sign's or banner's 16-step `rotation` remap, and fences and walls
+    /// swap their sides. A mod block whose parts answer the `rotate` hook is asked, with `pos`;
+    /// any other mod block turns as the vanilla block it was declared from does (its states copy
+    /// that template's rows), and keeps its state only where that row leaves it unchanged. None
+    /// for an unknown state or a rotation this game doesn't know.
+    #[access(Metadata)]
+    fn block_state_rotated(
+        &self,
+        state: BlockState,
+        pos: [i32; 3],
+        rotation: StructureRotation,
+    ) -> Option<BlockState>;
+    /// Side: both.
+    /// `state` mirrored by `mirror`, as a structure template mirrors each state it places
+    /// at `pos` (`BlockState.mirror`): the game's own blocks swap their facings, shapes and
+    /// sides; a mod block's `mirror` parts are asked, and a mod block without them mirrors as the
+    /// vanilla block it was declared from does (its states copy that template's rows). None for
+    /// an unknown state or a mirror this game doesn't know.
+    #[access(Metadata)]
+    fn block_state_mirrored(
+        &self,
+        state: BlockState,
+        pos: [i32; 3],
+        mirror: StructureMirror,
+    ) -> Option<BlockState>;
+    /// Side: both.
     /// Match against the existing command registry definitions without allocating on the call.
     #[access(Metadata)]
     fn block_state_matches(

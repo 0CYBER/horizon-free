@@ -1,0 +1,2 @@
+horizon-client game::native_structures::tests::a_mod_turns_and_mirrors_states_as_a_template_does lib daily resources
+horizon-client game::native_structures::tests::a_rotate_part_decides_what_a_mod_reads_as_the_turned_state lib daily resources

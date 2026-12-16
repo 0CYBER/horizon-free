@@ -47,19 +47,8 @@ impl Game<'_> {
         if !self.native_authoritative() {
             return None;
         }
-        let rotation = match rotation {
-            StructureRotation::None => Rotation::None,
-            StructureRotation::Clockwise90 => Rotation::Clockwise90,
-            StructureRotation::Clockwise180 => Rotation::Clockwise180,
-            StructureRotation::Counterclockwise90 => Rotation::Counterclockwise90,
-            _ => return None,
-        };
-        let mirror = match mirror {
-            StructureMirror::None => Mirror::None,
-            StructureMirror::LeftRight => Mirror::LeftRight,
-            StructureMirror::FrontBack => Mirror::FrontBack,
-            _ => return None,
-        };
+        let rotation = engine_rotation(rotation)?;
+        let mirror = engine_mirror(mirror)?;
         let id = template_id(id)?;
         let entry = self.template_entry(&id)?;
         let transforms = self.state_transforms()?;
@@ -69,6 +58,55 @@ impl Game<'_> {
             .try_into_api()
             .ok()
     }
+}
+
+// Native mods use these; nothing in Horizon does.
+impl Game<'_> {
+    /// `state` turned by `rotation` as a template turns each state it places at `pos`: the
+    /// game's table, or the state a mod block's parts answer through the `rotate` hook. None
+    /// for an unknown state, a rotation this game doesn't know, or no state tables.
+    pub(super) fn block_state_rotated(
+        &self,
+        state: BlockStateId,
+        pos: [i32; 3],
+        rotation: StructureRotation,
+    ) -> Option<BlockStateId> {
+        self.pack.assets.registry.state(state)?;
+        let rotation = engine_rotation(rotation)?;
+        Some(self.state_transforms()?.rotate_at(state, pos, rotation))
+    }
+    /// `state` mirrored by `mirror` as a template mirrors each state it places at `pos`: the
+    /// game's table, or the state a mod block's parts answer through the `mirror` hook. None for
+    /// an unknown state, a mirror this game doesn't know, or no state tables.
+    pub(super) fn block_state_mirrored(
+        &self,
+        state: BlockStateId,
+        pos: [i32; 3],
+        mirror: StructureMirror,
+    ) -> Option<BlockStateId> {
+        self.pack.assets.registry.state(state)?;
+        let mirror = engine_mirror(mirror)?;
+        Some(self.state_transforms()?.mirror_at(state, pos, mirror))
+    }
+}
+
+fn engine_rotation(rotation: StructureRotation) -> Option<Rotation> {
+    Some(match rotation {
+        StructureRotation::None => Rotation::None,
+        StructureRotation::Clockwise90 => Rotation::Clockwise90,
+        StructureRotation::Clockwise180 => Rotation::Clockwise180,
+        StructureRotation::Counterclockwise90 => Rotation::Counterclockwise90,
+        _ => return None,
+    })
+}
+
+fn engine_mirror(mirror: StructureMirror) -> Option<Mirror> {
+    Some(match mirror {
+        StructureMirror::None => Mirror::None,
+        StructureMirror::LeftRight => Mirror::LeftRight,
+        StructureMirror::FrontBack => Mirror::FrontBack,
+        _ => return None,
+    })
 }
 
 /// `Identifier.tryParse`, less the paths the world's `generated` folder
@@ -291,5 +329,165 @@ mod tests {
         );
         assert_eq!(template_id("mymod:../saves/hut"), None);
         assert_eq!(template_id("mymod:houses/./hut"), None);
+    }
+
+    /// `BlockState.rotate` and `BlockState.mirror` for mods, each block answering for its own
+    /// properties as vanilla's do (expected values from vanilla's `Rotation` and `Mirror`).
+    #[test]
+    #[ignore = "daily"]
+    fn a_mod_turns_and_mirrors_states_as_a_template_does() {
+        use mod_api::HostBlockStates as _;
+        use mod_api::prelude::BlockStatesHost as Host;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let state = |name: &str| Host::block_state_id(&*game, name).unwrap();
+            let name = |s| Host::block_state_string(&*game, s).unwrap();
+            let turn = |from: &str, rotation| {
+                name(game.block_states().rotated(state(from), [0, 64, 0], rotation).unwrap())
+            };
+            let flip = |from: &str, mirror| {
+                name(game.block_states().mirrored(state(from), [0, 64, 0], mirror).unwrap())
+            };
+            let stair = "minecraft:oak_stairs[facing=north,half=bottom,shape=straight]";
+            assert_eq!(
+                turn(stair, StructureRotation::Clockwise90),
+                "minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]"
+            );
+            assert_eq!(
+                turn("minecraft:rail[shape=north_south]", StructureRotation::Clockwise90),
+                "minecraft:rail[shape=east_west,waterlogged=false]"
+            );
+            assert_eq!(
+                turn("minecraft:oak_sign[rotation=0]", StructureRotation::Clockwise90),
+                "minecraft:oak_sign[rotation=4,waterlogged=false]"
+            );
+            assert_eq!(
+                turn("minecraft:oak_sign[rotation=0]", StructureRotation::Counterclockwise90),
+                "minecraft:oak_sign[rotation=12,waterlogged=false]"
+            );
+            assert_eq!(
+                turn("minecraft:oak_log[axis=x]", StructureRotation::Clockwise90),
+                "minecraft:oak_log[axis=z]"
+            );
+            assert_eq!(
+                flip(stair, StructureMirror::LeftRight),
+                "minecraft:oak_stairs[facing=south,half=bottom,shape=straight,waterlogged=false]"
+            );
+            assert_eq!(
+                flip("minecraft:furnace[facing=east]", StructureMirror::FrontBack),
+                "minecraft:furnace[facing=west,lit=false]"
+            );
+            assert_eq!(turn("minecraft:stone", StructureRotation::Clockwise180), "minecraft:stone");
+            assert_eq!(flip("minecraft:stone", StructureMirror::LeftRight), "minecraft:stone");
+        });
+    }
+
+    /// A mod block's `rotate` and `mirror` parts decide what `rotated` and `mirrored` answer, as
+    /// they decide what a template places: a furnace whose parts always answer `facing=north`
+    /// when turned and `facing=east` when mirrored reads so, where the game's table alone would
+    /// give west and north.
+    #[test]
+    #[ignore = "daily"]
+    fn a_rotate_part_decides_what_a_mod_reads_as_the_turned_state() {
+        use horizon_world::native_load_context::{DataLoadOrigin, LoadContext, LoadInputs};
+        use mod_api::HostBlockStates as _;
+        use mod_api::prelude::BlockStatesHost as Host;
+        use mod_api::{BlockPart, Hooks, MirrorEvent, ModEntry, Mods, RotateEvent, WorldgenHost};
+        use std::collections::BTreeMap;
+        use std::sync::{Arc, PoisonError};
+
+        struct North;
+        #[mod_api::horizon_part]
+        impl BlockPart for North {
+            fn rotate(&self, context: &dyn WorldgenHost, event: &mut RotateEvent<'_>) {
+                *event.rotated = context
+                    .state_with_property(event.state, "facing", "north")
+                    .unwrap();
+            }
+            fn mirror(&self, context: &dyn WorldgenHost, event: &mut MirrorEvent<'_>) {
+                *event.mirrored = context
+                    .state_with_property(event.state, "facing", "east")
+                    .unwrap();
+            }
+        }
+        struct Turns;
+        #[mod_api::__subscriptions]
+        impl Hooks for Turns {
+            fn register(&self, r: &mut dyn mod_api::Registrar, _: &mod_api::RegistrationContext) {
+                let furnace = r.block_key("minecraft:furnace");
+                r.block_part(furnace, North);
+            }
+        }
+
+        let _publishing = super::super::native_worldgen_parts::PUBLISHING
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mods: Mods = vec![ModEntry::new("turns", Box::new(Turns))].into();
+        crate::game::api_values::install_parts(&mods).unwrap();
+        mod_platform::testing::with_mods(mods, || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                // A server resolves its parts and publishes them, with the engine's callbacks.
+                game.options.dedicated = Some(Vec::new());
+                game.resolve_parts().unwrap();
+                let load = LoadContext::new(
+                    DataLoadOrigin::ServerDataLoad,
+                    Arc::new(LoadInputs::new(
+                        BTreeMap::new(),
+                        game.options.resources.clone(),
+                    )),
+                    [],
+                );
+                horizon_world::native_worldgen_hooks::publish_context(Arc::new(
+                    load.worldgen_context([]),
+                ));
+                let _ = horizon_world::native_worldgen_hooks::install(
+                    horizon_world::native_worldgen_hooks::NativeWorldgenHooks {
+                        alter_ground: crate::game::api_values::alter_ground,
+                        on_tree_grow: crate::game::native_tree_grow::on_tree_grow,
+                        mirror: crate::game::native_mirror::mirror,
+                        rotate: crate::game::native_rotate::rotate,
+                        can_survive: crate::game::native_survival::can_survive_v2,
+                        may_place_on: crate::game::native_survival::may_place_on_v2,
+                        can_sustain_plant: crate::game::native_survival::can_sustain_plant_v2,
+                        feature: super::super::native_worldgen_parts::feature,
+                    },
+                );
+                let state = |name: &str| Host::block_state_id(&*game, name).unwrap();
+                let name = |s| Host::block_state_string(&*game, s).unwrap();
+                let turn = |from: &str| {
+                    name(
+                        game.block_states()
+                            .rotated(state(from), [0, 64, 0], StructureRotation::Clockwise90)
+                            .unwrap(),
+                    )
+                };
+                assert_eq!(
+                    turn("minecraft:furnace[facing=south]"),
+                    "minecraft:furnace[facing=north,lit=false]",
+                    "the part's answer"
+                );
+                assert_eq!(
+                    turn("minecraft:blast_furnace[facing=south]"),
+                    "minecraft:blast_furnace[facing=west,lit=false]",
+                    "no part: the game's table"
+                );
+                let flip = |from: &str| {
+                    name(
+                        game.block_states()
+                            .mirrored(state(from), [0, 64, 0], StructureMirror::LeftRight)
+                            .unwrap(),
+                    )
+                };
+                assert_eq!(
+                    flip("minecraft:furnace[facing=south]"),
+                    "minecraft:furnace[facing=east,lit=false]",
+                    "the mirror part's answer"
+                );
+                assert_eq!(
+                    flip("minecraft:blast_furnace[facing=south]"),
+                    "minecraft:blast_furnace[facing=north,lit=false]",
+                    "no part: the game's table"
+                );
+            });
+        });
     }
 }
