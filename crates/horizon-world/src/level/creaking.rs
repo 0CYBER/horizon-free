@@ -16,11 +16,14 @@ fn axis_directions(axis: &str) -> [Direction; 2] {
 }
 
 impl<L: LevelAccess + ?Sized> Sim<'_, L> {
-    /// `EnvironmentAttributes.CREAKING_ACTIVE`: the overworld day timeline
-    /// turns it on from 12600 to 23400.
-    pub(crate) fn creaking_active(&self) -> bool {
-        self.level.dimension_type().has_timeline("minecraft:day")
-            && (12600..23401).contains(&self.level.day_time().rem_euclid(24000))
+    /// `EnvironmentAttributes.CREAKING_ACTIVE` at `pos`: the level's sampled
+    /// environment attribute where it samples one, else the built-in day
+    /// timeline's window (on from 12600 to 23400).
+    pub(crate) fn creaking_active(&self, pos: BlockPos) -> bool {
+        self.level.creaking_active(pos).unwrap_or_else(|| {
+            self.level.dimension_type().has_timeline("minecraft:day")
+                && (12600..23401).contains(&self.level.day_time().rem_euclid(24000))
+        })
     }
     /// `CreakingHeartBlock.hasRequiredLogs`: pale oak logs along the axis.
     pub(crate) fn heart_has_required_logs(&self, state: BlockStateId, pos: BlockPos) -> bool {
@@ -38,7 +41,7 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
         let b = self.b;
         let uprooted = b.table.text(state, b.props.creaking_heart_state) == "uprooted";
         if uprooted && self.heart_has_required_logs(state, pos) {
-            let next = if self.creaking_active() {
+            let next = if self.creaking_active(pos) {
                 "awake"
             } else {
                 "dormant"
@@ -62,13 +65,14 @@ impl<L: LevelAccess + ?Sized> Sim<'_, L> {
 }
 
 impl Behaviours {
-    /// `EnvironmentAttributes.CREAKING_ACTIVE` at the level's time.
+    /// `EnvironmentAttributes.CREAKING_ACTIVE` at `pos`.
     pub fn creaking_active<L: LevelAccess + ?Sized>(
         &self,
         level: &mut L,
         ticks: &mut Ticks,
+        pos: BlockPos,
     ) -> bool {
-        self.sim(level, ticks).creaking_active()
+        self.sim(level, ticks).creaking_active(pos)
     }
     /// `CreakingHeartBlock.hasRequiredLogs`.
     pub fn creaking_heart_has_logs<L: LevelAccess + ?Sized>(

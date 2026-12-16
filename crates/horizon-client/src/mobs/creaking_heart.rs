@@ -115,8 +115,10 @@ impl Blocks<'_, '_> {
     }
 }
 
-/// `EnvironmentAttributes.CREAKING_ACTIVE`: the overworld's night, from
-/// 12600 to 23400.
+/// `EnvironmentAttributes.CREAKING_ACTIVE` as the built-in day timeline
+/// samples it (the overworld's night, from 12600 to 23400): for callers with
+/// no sampled environment of their own. The game samples the attribute at
+/// the heart and passes it to [`server_tick_update`].
 pub fn creaking_active(w: &MobWorld) -> bool {
     w.dimension_type.has_timeline("minecraft:day")
         && (12600..23401).contains(&w.day_time.rem_euclid(24000))
@@ -559,9 +561,10 @@ pub fn server_tick(
     lr: &mut LevelRandom,
     host: &mut impl HeartHost,
     out: &mut Vec<HeartEvent>,
+    active: bool,
 ) {
     if server_tick_start(heart, pos, lr, host, out) {
-        server_tick_update(heart, pos, w, lr, host, out);
+        server_tick_update(heart, pos, w, lr, host, out, active);
     }
 }
 
@@ -628,6 +631,7 @@ pub fn server_tick_update(
     lr: &mut LevelRandom,
     host: &mut impl HeartHost,
     out: &mut Vec<HeartEvent>,
+    active: bool,
 ) {
     heart.ticker = lr.next_int_bound(5).unwrap_or(0) + 20;
     let mut b = Blocks {
@@ -635,8 +639,7 @@ pub fn server_tick_update(
         changed: Vec::new(),
     };
     let state = b.get(pos);
-    // updateCreakingState
-    let active = creaking_active(w);
+    // updateCreakingState (`active`: `CREAKING_ACTIVE` sampled at `pos`)
     let wanted = if !has_required_logs(&b, state, pos) && heart.creaking.is_none() {
         "uprooted"
     } else if active {
@@ -868,7 +871,7 @@ mod tests {
                 };
                 let mut out = Vec::new();
                 let mut lr = crate::mobs::world::level_random(15127);
-                server_tick(&mut heart, HEART, w, &mut lr, &mut host, &mut out);
+                server_tick(&mut heart, HEART, w, &mut lr, &mut host, &mut out, true);
                 (heart.creaking, host.mobs, out)
             };
             let near = Vec3::new(10.0, 65.0, 0.0);

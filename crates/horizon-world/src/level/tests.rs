@@ -104,6 +104,9 @@ pub(crate) struct TestLevel {
     pub border: horizon_core::geometry::border::BorderGeometry,
     /// `Level.getGameRules`.
     pub rules: GameRules,
+    /// What `creaking_active` samples at every position; None reads the
+    /// built-in day timeline's window.
+    pub creaking_active: Option<bool>,
     /// `server.toml` `[exploits] allow_rail_duplication`.
     pub allow_rail_duplication: bool,
     /// `server.toml` `[exploits] allow_carpet_duplication`.
@@ -162,6 +165,7 @@ impl TestLevel {
             )
             .unwrap(),
             rules: GameRules::default(),
+            creaking_active: None,
             allow_rail_duplication: true,
             allow_carpet_duplication: true,
         }
@@ -304,6 +308,9 @@ impl LevelAccess for TestLevel {
     }
     fn day_time(&self) -> i64 {
         self.day_time
+    }
+    fn creaking_active(&self, _pos: BlockPos) -> Option<bool> {
+        self.creaking_active
     }
     fn block_light(&self, pos: BlockPos) -> i32 {
         self.block_light.get(&pos).copied().unwrap_or(0)
@@ -3801,6 +3808,41 @@ fn creaking_heart_follows_its_logs_and_the_night() {
         w.tick();
     }
     assert_eq!(w.prop(heart_at, "creaking_heart_state"), "uprooted");
+}
+
+#[test]
+#[ignore = "daily"]
+fn creaking_heart_wakes_on_the_sampled_attribute_not_the_day_window() {
+    let mut w = world!();
+    let heart_at = BlockPos::new(0, 10, 0);
+    let uprooted = w.id(
+        "creaking_heart",
+        &[("axis", "y"), ("creaking_heart_state", "uprooted")],
+    );
+    let log = w.id("pale_oak_log", &[("axis", "y")]);
+    let (below, above) = (BlockPos::new(0, 9, 0), BlockPos::new(0, 11, 0));
+    w.put(below, log);
+    // Daytime, outside the built-in night window (dormant there): the sampled
+    // attribute is on, so the heart wakes.
+    w.level.day_time = 1000;
+    w.level.creaking_active = Some(true);
+    w.put(heart_at, uprooted);
+    w.set(above, log);
+    for _ in 0..3 {
+        w.tick();
+    }
+    assert_eq!(w.prop(heart_at, "creaking_heart_state"), "awake");
+    // Night, inside the built-in window (awake there): the sampled attribute
+    // is off, so a fresh heart goes dormant.
+    w.level.day_time = 14000;
+    w.level.creaking_active = Some(false);
+    w.put(heart_at, uprooted);
+    w.put(above, w.b().air());
+    w.set(above, log);
+    for _ in 0..3 {
+        w.tick();
+    }
+    assert_eq!(w.prop(heart_at, "creaking_heart_state"), "dormant");
 }
 
 #[test]

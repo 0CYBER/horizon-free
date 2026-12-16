@@ -71,6 +71,7 @@ horizon-world level::tests::composter_extract_posts_the_emptied_state lib daily 
 horizon-world level::tests::composter_fill_event_has_no_excluded_player lib daily resources
 horizon-world level::tests::connections_follow_connects_to_both_ways lib daily resources
 horizon-world level::tests::creaking_heart_follows_its_logs_and_the_night lib daily resources
+horizon-world level::tests::creaking_heart_wakes_on_the_sampled_attribute_not_the_day_window lib daily resources
 horizon-world level::tests::creative_breaking_piston_head_does_not_drop_piston lib daily resources
 horizon-world level::tests::crops_grow_and_leaves_decay lib daily resources
 horizon-world level::tests::diodes_on_downward_pistons_survive_retraction lib daily resources

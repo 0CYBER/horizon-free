@@ -654,6 +654,32 @@ impl Game<'_> {
         self.res.environment_of(&self.dimension_type().id)
     }
 
+    /// `EnvironmentAttributes.CREAKING_ACTIVE` at `pos`
+    /// (`CreakingHeartBlock`'s `getValue(CREAKING_ACTIVE, pos)`): the gameplay
+    /// environment sampled through its dimension, biome and timeline layers,
+    /// each timeline on the clock it names. A dimension whose data sets no
+    /// sampled value (no timeline track) keeps the default false.
+    pub(super) fn creaking_active_at(&self, pos: BlockPos) -> bool {
+        let (environment, weather, _) = self.level_environment_in(&self.world, self.dim);
+        let biomes = world_biomes!(self);
+        let noise = self
+            .world
+            .chunks
+            .get(&(pos.x >> 4, pos.z >> 4))
+            .map(|c| &biomes.get(c.biome(pos.x, pos.y, pos.z)).attributes);
+        let clock = |name: &str| self.named_clock_time(name);
+        match environment.value_at(
+            "gameplay/creaking_active",
+            &clock,
+            weather,
+            noise,
+            None,
+        ) {
+            Some(horizon_world::environment_attributes::Value::Bool(active)) => active,
+            _ => false,
+        }
+    }
+
     /// SkyRenderer.renderEndFlash, drawn after the renderer's resident sky mesh.
     pub(super) fn end_flash_geometry(&self) -> Vec<Vertex> {
         let mut out = Vec::new();

@@ -924,6 +924,36 @@ impl LevelAccess for GameLevel<'_> {
     fn increased_fire_burnout(&self, pos: BlockPos) -> bool {
         self.biome_burns_out_fire(pos)
     }
+    /// `CREAKING_ACTIVE` at `pos` through the level dimension's gameplay
+    /// environment (dimension, biome and timeline layers), each timeline on
+    /// the clock it names, from the level's own clock totals.
+    fn creaking_active(&self, pos: BlockPos) -> Option<bool> {
+        let noise = self
+            .world
+            .chunks
+            .get(&(pos.x >> 4, pos.z >> 4))
+            .map(|c| &self.biomes.get(c.biome(pos.x, pos.y, pos.z)).attributes);
+        let clock = |name: &str| {
+            self.clock_times
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|&(_, total)| total)
+                .unwrap_or(0)
+        };
+        match self.environment.value_at(
+            "gameplay/creaking_active",
+            &clock,
+            (
+                if self.raining { 1.0 } else { 0.0 },
+                if self.thundering { 1.0 } else { 0.0 },
+            ),
+            noise,
+            None,
+        ) {
+            Some(horizon_world::environment_attributes::Value::Bool(active)) => Some(active),
+            _ => None,
+        }
+    }
     fn block_state(&self, pos: BlockPos) -> BlockStateId {
         self.world.block(pos.x, pos.y, pos.z)
     }

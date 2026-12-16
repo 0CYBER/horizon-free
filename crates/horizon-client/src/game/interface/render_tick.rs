@@ -749,9 +749,15 @@ impl Game<'_> {
         // The day timeline: firefly bush sounds from 12600 to 23400.
         let firefly_bush_sounds = self.dimension_type().has_timeline("minecraft:day")
             && (12600..23401).contains(&self.world.day_time.rem_euclid(24000));
-        // EnvironmentAttributes.CREAKING_ACTIVE: the same overworld night.
-        let creaking_active = self.dimension_type().has_timeline("minecraft:day")
-            && (12600..23401).contains(&self.world.day_time.rem_euclid(24000));
+        // EnvironmentAttributes.CREAKING_ACTIVE sampled at the eye (the
+        // animate ticks run around it); no eye, no animate ticks.
+        let creaking_active = eye.is_some_and(|e| {
+            self.creaking_active_at(BlockPos::new(
+                e[0].floor() as i32,
+                e[1].floor() as i32,
+                e[2].floor() as i32,
+            ))
+        });
         let tables = &self.pack.context.tables;
         let model_offset = |state, x, z| tables.offset(state, x, z);
         let gateway_particles = |state, p| {

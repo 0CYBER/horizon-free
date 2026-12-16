@@ -1090,6 +1090,14 @@ pub trait LevelAccess: BlockEntityNeighbors {
     fn increased_fire_burnout(&self, _pos: BlockPos) -> bool {
         false
     }
+    /// The `CREAKING_ACTIVE` environment attribute at `pos`
+    /// (`Level.environmentAttributes().getValue(CREAKING_ACTIVE, pos)`), sampled
+    /// through the dimension, biome and timeline layers. None when the level
+    /// samples no environment attributes: the caller then reads the built-in
+    /// day timeline's window.
+    fn creaking_active(&self, _pos: BlockPos) -> Option<bool> {
+        None
+    }
     /// `Level.isUnobstructed(state, pos, context)`: whether the state's
     /// collision shape at `pos` would intersect an entity.
     fn is_unobstructed(&self, _pos: BlockPos, _state: BlockStateId) -> bool {

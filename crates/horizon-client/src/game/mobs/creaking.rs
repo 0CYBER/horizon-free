@@ -396,12 +396,13 @@ impl Game<'_> {
         // getTicker: none once uprooted.
         if self.heart_state_name(state) != "uprooted" {
             let pos = [key.0, key.1, key.2];
+            let active = self.creaking_active_at(BlockPos::new(pos[0], pos[1], pos[2]));
             let others = creaking_heart::tick_updates(&heart);
             self.with_heart(key, &mut heart, others, |h, w, lr, host, out| {
                 if creaking_heart::server_tick_start(h, pos, lr, host, out) {
                     debug_assert!(w.is_some(), "tick_updates said no update");
                     if let Some(w) = w {
-                        creaking_heart::server_tick_update(h, pos, w, lr, host, out);
+                        creaking_heart::server_tick_update(h, pos, w, lr, host, out, active);
                     }
                 }
             })?;
