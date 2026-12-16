@@ -353,7 +353,7 @@ impl Launcher {
             .children(
                 self.native_step
                     .as_ref()
-                    .map(|step| quiet_note(step.clone(), &t).relative()),
+                    .map(|step| ui::tabular(quiet_note(step.clone(), &t)).relative()),
             )
             .child(body.flex_1().min_h_0().min_w_0().relative());
         Some(

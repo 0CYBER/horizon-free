@@ -525,26 +525,9 @@ impl Launcher {
     pub(super) fn steps(&self, version: &str, left: Option<Duration>) -> Div {
         let t = self.theme;
         let n = t.night;
-        let now = backend::prepare_step();
-        let download = download_progress();
-        let doing = match (download, now) {
-            (Some((done, total)), backend::PrepareStep::Files) => trf(
-                "Downloading Minecraft {version} from Mojang · {done} of {total} files",
-                &[
-                    ("version", version),
-                    ("done", &thousands(done as u64)),
-                    ("total", &thousands(total as u64)),
-                ],
-            ),
-            (Some((done, total)), _) => trf(
-                "Downloading from Mojang · {done} of {total} files",
-                &[
-                    ("done", &thousands(done as u64)),
-                    ("total", &thousands(total as u64)),
-                ],
-            ),
-            (None, _) => self.prepare_log.back().cloned().unwrap_or_default(),
-        };
+        let preparation = Preparation::current();
+        let now = preparation.step;
+        let doing = preparation.label(version, self.prepare_log.back());
         let left = left.map(|d| match d.as_secs().div_ceil(60) {
             0 | 1 => tr("about a minute left").to_string(),
             m => trf("about {n} min left", &[("n", &m.to_string())]),
@@ -586,13 +569,11 @@ impl Launcher {
             .flex_col()
             .gap(px(10.))
             .max_w(px(620.))
-            .child(div().flex().child(progress_bar(
-                download.map(|(done, total)| {
-                    let f = done as f32 / total as f32;
-                    (f, f)
-                }),
-                &t,
-            )))
+            .child(
+                div()
+                    .flex()
+                    .child(progress_bar(preparation.fraction().map(|f| (f, f)), &t)),
+            )
             .child(
                 div()
                     .flex()
@@ -631,9 +612,11 @@ impl Launcher {
 /// continuously for before/after motion captures.
 pub(super) fn getting_ready_preview() -> bool {
     static PREVIEW: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *PREVIEW
-        .get_or_init(|| std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() == Ok("getting-ready"))
-        || getting_ready_live()
+    *PREVIEW.get_or_init(|| {
+        let page = std::env::var("HORIZON_LAUNCHER_PAGE");
+        page.as_deref() == Ok("getting-ready")
+            || (cfg!(debug_assertions) && page.as_deref() == Ok("mod-step-prepare"))
+    }) || getting_ready_live()
 }
 
 /// `HORIZON_LAUNCHER_PAGE=getting-ready-live` (debug builds only) animates the preview progress.
@@ -643,6 +626,48 @@ pub(super) fn getting_ready_live() -> bool {
         && *LIVE.get_or_init(|| {
             std::env::var("HORIZON_LAUNCHER_PAGE").as_deref() == Ok("getting-ready-live")
         })
+}
+
+/// One sample for both the label and the bar on Home and the native build card.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Preparation {
+    pub step: backend::PrepareStep,
+    pub download: Option<(usize, usize)>,
+}
+
+impl Preparation {
+    pub fn current() -> Self {
+        Self {
+            step: backend::prepare_step(),
+            download: download_progress(),
+        }
+    }
+
+    pub fn label(self, version: &str, last: Option<&String>) -> String {
+        match (self.download, self.step) {
+            (Some((done, total)), backend::PrepareStep::Files) => trf(
+                "Downloading Minecraft {version} from Mojang · {done} of {total} files",
+                &[
+                    ("version", version),
+                    ("done", &thousands(done as u64)),
+                    ("total", &thousands(total as u64)),
+                ],
+            ),
+            (Some((done, total)), _) => trf(
+                "Downloading from Mojang · {done} of {total} files",
+                &[
+                    ("done", &thousands(done as u64)),
+                    ("total", &thousands(total as u64)),
+                ],
+            ),
+            (None, _) => last.cloned().unwrap_or_default(),
+        }
+    }
+
+    pub fn fraction(self) -> Option<f32> {
+        self.download
+            .map(|(done, total)| done as f32 / total as f32)
+    }
 }
 
 /// The download under way, files done of how many.

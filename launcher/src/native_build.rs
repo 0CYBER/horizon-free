@@ -1,6 +1,19 @@
 use super::*;
 use horizon_launcher::native_mods::prepare_first::{self, Next, Snapshot, Waiting};
 
+pub(super) struct Pending {
+    waiting: Waiting,
+    // Resolved once when we start waiting, never from disk on the redraw path.
+    version: Option<String>,
+    shown: Option<(home::Preparation, u64)>,
+}
+
+impl Pending {
+    pub fn step(&self) -> Option<backend::PrepareStep> {
+        self.shown.map(|(sample, _)| sample.step)
+    }
+}
+
 impl Launcher {
     /// Records why a build failed. A mod's own compile failure reads as plain words with a way
     /// on; the compiler's text stays in the build log. `enabled` are the mods that were built.
@@ -92,8 +105,9 @@ impl Launcher {
     /// A build waiting for a preparation looks again: one just ended (the version it prepared
     /// and its error as the window shows it), or an install did.
     pub(super) fn native_look_again(&mut self, ended: Option<&str>, error: Option<&str>) {
-        if let Some(waiting) = self.native_prepare_first.take() {
-            self.native_go(waiting, ended, error);
+        if let Some(pending) = self.native_prepare_first.take() {
+            self.native_progress = None;
+            self.native_go(pending.waiting, ended, error);
         }
     }
 
@@ -159,11 +173,44 @@ impl Launcher {
         Snapshot::of(instance, plays, base, back_up, consent)
     }
 
-    /// The build card shows Prepare's first words while the build waits for it.
-    fn wait_for_prepare(&mut self, waiting: Waiting) {
-        self.native_prepare_first = Some(waiting);
-        self.native_step = Some(tr("Getting ready…").into());
-        self.native_progress = None;
+    /// An install or a different preparation can also hold up this build. Only follow the
+    /// preparation of its own base. Every install/prepare exit re-evaluates this wait.
+    pub(super) fn wait_for_prepare(&mut self, waiting: Waiting) {
+        let version = self
+            .prepare_tag
+            .as_deref()
+            .filter(|tag| self.preparing && backend::prepared_in(tag) == waiting.needs)
+            .map(|_| backend::game_version(&waiting.needs));
+        self.native_prepare_first = Some(Pending {
+            waiting,
+            version,
+            shown: None,
+        });
+        if !self.refresh_native_prepare() {
+            self.native_step = Some(tr("Getting ready…").into());
+            self.native_progress = None;
+        }
+    }
+
+    /// Download counts change independently of log messages. Sample them on the window's
+    /// normal message tick and only rebuild the text when something moved.
+    pub(super) fn refresh_native_prepare(&mut self) -> bool {
+        let Some(pending) = &mut self.native_prepare_first else {
+            return false;
+        };
+        let Some(version) = &pending.version else {
+            return false;
+        };
+        let sample = home::Preparation::current();
+        let key = (sample, self.log_revision);
+        if pending.shown == Some(key) {
+            return false;
+        }
+        pending.shown = Some(key);
+        let (label, progress) = waiting_status(sample, version, self.prepare_log.back());
+        self.native_step = Some(label);
+        self.native_progress = Some(progress);
+        true
     }
 
     /// Starts building `instance`'s native mods on `base`, on a thread; `Msg::Native` ends it.
@@ -235,8 +282,9 @@ impl Launcher {
     pub(super) fn stop_native_build(&mut self) {
         self.play_after_build = None;
         match self.native_prepare_first.take() {
-            Some(waiting) => {
-                if waiting.started {
+            Some(pending) => {
+                self.native_progress = None;
+                if pending.waiting.started {
                     horizon_launcher::mojang::CANCEL.store(true, Ordering::Relaxed);
                 }
                 self.native_step = None;
@@ -251,6 +299,23 @@ impl Launcher {
             }
             None => native_mods::cancel(),
         }
+    }
+}
+
+fn waiting_status(
+    preparation: home::Preparation,
+    version: &str,
+    last: Option<&String>,
+) -> (String, native_mods::Progress) {
+    let label = preparation.label(version, last.filter(|line| !line.trim().is_empty()));
+    let progress = native_mods::Progress {
+        stage: native_mods::Stage::Prepare,
+        fraction: preparation.fraction(),
+    };
+    if label.is_empty() {
+        (tr("Getting ready…").into(), progress)
+    } else {
+        (label, progress)
     }
 }
 
@@ -277,6 +342,40 @@ fn failure_message(error: String, built: &[String]) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn waiting_build_follows_files_then_returns_to_the_preparation_log() {
+        use backend::PrepareStep;
+        let mut sample = home::Preparation {
+            step: PrepareStep::Files,
+            download: None,
+        };
+        assert_eq!(waiting_status(sample, "26.3", None).0, tr("Getting ready…"));
+        let checking = "Checking Minecraft".to_string();
+        assert_eq!(waiting_status(sample, "26.3", Some(&checking)).0, checking);
+
+        sample.download = Some((250, 1000));
+        let (label, progress) = waiting_status(sample, "26.3", Some(&checking));
+        assert_eq!(
+            label,
+            "Downloading Minecraft 26.3 from Mojang · 250 of 1,000 files"
+        );
+        assert_eq!(progress.stage, native_mods::Stage::Prepare);
+        assert_eq!(progress.fraction, Some(0.25));
+
+        sample.step = PrepareStep::Java;
+        sample.download = Some((4, 5));
+        let (label, progress) = waiting_status(sample, "26.3", Some(&checking));
+        assert_eq!(label, "Downloading from Mojang · 4 of 5 files");
+        assert_eq!(build_mode::percent(Some(progress)), 12);
+
+        sample.step = PrepareStep::Sounds;
+        sample.download = None;
+        let sounds = "Copying sounds".to_string();
+        let (label, progress) = waiting_status(sample, "26.3", Some(&sounds));
+        assert_eq!(label, sounds);
+        assert_eq!(progress.fraction, None);
+    }
 
     #[test]
     fn a_failure_after_switching_instances_is_read_against_the_mods_built() {
