@@ -1,6 +1,6 @@
 //! The ordered relationship shared by saved entity trees and live non-mob riders.
 //! Creation, boarding, joining the level and saving are separate decisions.
-use super::{Game, PassengerSlot, Tag, entity_nbt};
+use super::{Game, PassengerSlot, Tag, entity_nbt, write_attachments};
 use crate::game::{commands::Target, native_entities::target_id};
 
 impl Game<'_> {
@@ -471,7 +471,9 @@ impl Game<'_> {
         {
             return None;
         }
-        self.command_target_nbt(target)
+        let mut tag = self.command_target_nbt(target)?;
+        write_attachments(&mut tag, id, &self.entity_attachments);
+        Some(tag)
     }
 
     pub(super) fn saved_entity_is_root(&self, tag: &Tag) -> bool {

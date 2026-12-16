@@ -415,6 +415,62 @@ fn a_saved_vehicle_already_in_the_world_without_its_attach_is_retried_not_discar
     });
 }
 
+/// A non-mob, non-boat, non-cart root vehicle (such as an armor stand) and any
+/// such passenger in a ridden vehicle tree keep their saved `horizon:attachments`
+/// across `RootVehicle` save and restore.
+#[test]
+#[ignore = "daily"]
+fn a_ridden_armor_stand_and_passenger_keep_their_attachments() {
+    use horizon_mod_runtime::attachments::{
+        ATTACHMENTS_KEY, AttachmentCodec, AttachmentError, AttachmentType, Attachments, Holder,
+    };
+    static MARK: AttachmentType<i32> = AttachmentType {
+        namespace: "test",
+        name: "mark",
+        default: || 0,
+        codec: Some(AttachmentCodec {
+            encode: |n: &i32| Ok([("n".into(), Tag::Int(*n))].into()),
+            decode: |c| match c.get(&"n".into()) {
+                Some(Tag::Int(n)) => Ok(*n),
+                _ => Err(AttachmentError::Decode),
+            },
+        }),
+        copy_on_death: false,
+        sync: false,
+    };
+    with_game(|g| {
+        assert!(g.run_command(r#"summon armor_stand 4.5 200 4.5 {UUID:[I;161,26,3,720],NoGravity:1b,Passengers:[{id:"minecraft:armor_stand",UUID:[I;161,26,3,721],NoGravity:1b}]}"#));
+        let stand = id(g, 720).unwrap();
+        let rider = id(g, 721).unwrap();
+        let mut stand_data = Attachments::default();
+        MARK.set(&mut stand_data, Holder::Level, 42).unwrap();
+        g.entity_attachments.insert(stand, stand_data);
+        let mut rider_data = Attachments::default();
+        MARK.set(&mut rider_data, Holder::Level, 99).unwrap();
+        g.entity_attachments.insert(rider, rider_data);
+
+        let (wrapper, root, attach) = g.parent_vehicle_tag(Some(stand), &[]).unwrap();
+        assert_eq!(root, stand);
+        assert_eq!(attach, [161, 26, 3, 720]);
+        let entity_tag = wrapper.get("Entity").unwrap();
+        assert!(entity_tag.get(ATTACHMENTS_KEY).is_some());
+
+        g.remove_vehicle_tree(root);
+        assert!(id(g, 720).is_none() && id(g, 721).is_none());
+
+        let saved_player = Tag::compound([("RootVehicle", wrapper)]);
+        let restored_stand = match g.restore_saved_vehicle(attach, Some(&saved_player)) {
+            crate::game::persist::SavedVehicle::Restored(id) => id,
+            other => panic!("the saved armor stand vehicle restores: {other:?}"),
+        };
+        let restored_rider = id(g, 721).unwrap();
+        let stand_map = g.entity_attachments.get_mut(&restored_stand).unwrap();
+        assert_eq!(MARK.get(stand_map, Holder::Level), Ok(42));
+        let rider_map = g.entity_attachments.get_mut(&restored_rider).unwrap();
+        assert_eq!(MARK.get(rider_map, Holder::Level), Ok(99));
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn cold_registry_nonmob_uuid_collision_refuses_the_entire_tree() {
