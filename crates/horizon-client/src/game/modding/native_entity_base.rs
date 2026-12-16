@@ -41,6 +41,27 @@ impl EntityBaseRead {
     }
 }
 
+/// `Entity.remainingFireTicks` of a projectile. An arrow keeps its fire in its
+/// own state (`Arrow::fire_ticks`, plus the shared fire flag `synced_fire`, which
+/// `Entity.isOnFire` also honours), so a burning arrow reads as burning.
+pub(super) fn projectile_fire_ticks(p: &crate::projectiles::Projectile) -> i32 {
+    match p.arrow.as_deref() {
+        Some(a) if a.fire_ticks <= 0 && a.synced_fire => 1,
+        Some(a) => a.fire_ticks,
+        None => p.fire_ticks,
+    }
+}
+
+/// A write to an arrow's fire: only a changed value reaches its own state, so an update of
+/// another field (no gravity, say) never turns the read value (1 for a flag-only arrow) into
+/// the arrow's real countdown. Both of its fire fields follow the write.
+fn write_arrow_fire(arrow: &mut crate::arrows::ArrowState, before: i32, after: i32) {
+    if after != before {
+        arrow.fire_ticks = after;
+        arrow.synced_fire = after > 0;
+    }
+}
+
 /// Fire behavior of built-in non-mob, non-item entity types (`EntityTypes`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BuiltinFireKind {
@@ -262,7 +283,7 @@ impl Game<'_> {
                 let fire_kind = BuiltinFireKind::from_projectile(&proj.kind);
                 Some(EntityBaseRead {
                     state: EntityBaseState {
-                        fire_ticks: proj.fire_ticks,
+                        fire_ticks: projectile_fire_ticks(proj),
                         no_gravity: proj.no_gravity,
                         ..raw
                     },
@@ -541,7 +562,7 @@ impl Game<'_> {
                 };
                 let raw = self.read_raw_base(id);
                 let before = EntityBaseState {
-                    fire_ticks: self.creatures.projectiles[index].fire_ticks,
+                    fire_ticks: projectile_fire_ticks(&self.creatures.projectiles[index]),
                     no_gravity: self.creatures.projectiles[index].no_gravity,
                     ..raw
                 };
@@ -549,6 +570,9 @@ impl Game<'_> {
                 update(&mut after);
                 self.creatures.projectiles.update(index, |p| {
                     p.fire_ticks = after.fire_ticks;
+                    if let Some(arrow) = p.arrow.as_mut() {
+                        write_arrow_fire(arrow, before.fire_ticks, after.fire_ticks);
+                    }
                     p.no_gravity = after.no_gravity;
                 });
                 self.write_raw_base_diff(
@@ -854,6 +878,39 @@ impl Game<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arrow_fire_is_read_from_the_arrow_state() {
+        use crate::projectiles::Projectile;
+        let mut p = Projectile::new(ProjectileKind::Snowball, Default::default(), None);
+        p.fire_ticks = 0;
+        assert_eq!(projectile_fire_ticks(&p), 0);
+        let mut arrow = crate::arrows::ArrowState::new();
+        arrow.fire_ticks = 400;
+        p.arrow = Some(Box::new(arrow));
+        assert_eq!(projectile_fire_ticks(&p), 400);
+        let a = p.arrow.as_mut().unwrap();
+        a.fire_ticks = 0;
+        a.synced_fire = true;
+        assert_eq!(projectile_fire_ticks(&p), 1);
+        let a = p.arrow.as_mut().unwrap();
+        a.synced_fire = false;
+        assert_eq!(projectile_fire_ticks(&p), 0);
+    }
+
+    #[test]
+    fn an_update_that_leaves_the_fire_alone_leaves_the_arrow_alone() {
+        let mut arrow = crate::arrows::ArrowState::new();
+        arrow.fire_ticks = 0;
+        arrow.synced_fire = true;
+        // The read value of a flag-only arrow is 1; writing it back unchanged keeps the arrow.
+        write_arrow_fire(&mut arrow, 1, 1);
+        assert_eq!((arrow.fire_ticks, arrow.synced_fire), (0, true));
+        write_arrow_fire(&mut arrow, 1, 80);
+        assert_eq!((arrow.fire_ticks, arrow.synced_fire), (80, true));
+        write_arrow_fire(&mut arrow, 80, 0);
+        assert_eq!((arrow.fire_ticks, arrow.synced_fire), (0, false));
+    }
 
     #[test]
     fn builtin_fire_kind_and_is_on_fire_follow_vanilla_rules() {
