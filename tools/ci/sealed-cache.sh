@@ -15,14 +15,17 @@
 # unseal takes the KEY from ARCHIVE.mac only when it starts with PREFIX (the key this run computes, up to where it
 # restores by prefix), and checks the tag before it decrypts anything: an entry someone without the passphrase wrote,
 # one sealed under another LABEL, or one sealed for another key (an older dataset's under a newer key) is never
-# decrypted. It then lists the archive, and unpacks it into STAGE (a new, empty folder under RUNNER_TEMP, laid out as
-# from /, which the workflow moves into place) only if every member is a folder, a regular file, or a hard link to a
-# regular file listed before it by its exact name (Cargo links each binary in deps/ to the profile folder), each
-# inside the two folders below and named once. Anything else is refused: an absolute or `..` name, a symbolic link of
-# any kind, a device, pipe or other special file. No entry needs a symbolic link: sealing leaves them out, and what
-# makes them (tools/ci/vanilla-data.sh, tools/parity.py's shim links) makes them again each run. So the stage never
-# holds a symbolic link, and tar has nothing to follow. Whatever fails (no tag, a wrong tag or key, a broken archive,
-# a refused member) is a warning: STAGE is removed and the run goes on cold, never fails for it. Nothing in an
+# decrypted. It then makes a single decrypt, decompress, validate-and-unpack pass into the private folder: a member
+# is written only once it passes the checks below, and anything refused discards the whole private stage before it is
+# moved to STAGE (a new, empty folder under RUNNER_TEMP, laid out as from /, which the workflow moves into place).
+# Every member must be a folder, a regular file, or a hard link to a regular file listed before it by its exact name
+# (Cargo links each binary in deps/ to the profile folder), each inside the two folders below and named once. Anything
+# else is refused: an absolute or `..` name, a symbolic link of any kind, a device, pipe or other special file. No
+# entry needs a symbolic link: sealing leaves them out, and what makes them (tools/ci/vanilla-data.sh,
+# tools/parity.py's shim links) makes them again each run. So the stage never holds a symbolic link, and nothing in
+# it can be followed out of the stage. After the pass the stage tree's names and sizes are re-checked against what the
+# stream held before it is moved into place. Whatever fails (no tag, a wrong tag or key, a broken archive, a refused
+# member) is a warning: the private stage is removed and the run goes on cold, never fails for it. Nothing in an
 # archive is ever run.
 #
 # FOLDERs are absolute paths under the checkout or RUNNER_TEMP. An excluded PATH (a file or folder in them, such as
@@ -92,35 +95,137 @@ EOF
   )
 }
 
-# listed: read a tar on stdin; exit 0 only when every member may be unpacked (see above), 10 when one may not, 11
-# when it is not a tar. Names stay inside: nothing is printed. The program is an argument: stdin is the tar.
-read -r -d '' listing <<'EOF' || true
-import posixpath, sys, tarfile
-roots = sys.argv[1:]
+# unpacking: read a tar on stdin, validating each member (see above) before writing it under the stage named by the
+# first argument; exit 0 only when the whole stream unpacked and the stage tree matches it, 10 when a member may not
+# be unpacked, 11 when it is not a complete tar. Files are created with O_EXCL|O_NOFOLLOW in a stage that starts empty
+# and never gains a symbolic link, parents are lstat-checked as directories before use, and hard links are made only
+# to a regular file already extracted under its exact archived name, so nothing can be written or linked outside the
+# stage. The stage sits in the private folder: a refusal or breakage mid-stream leaves only that folder to discard,
+# never anything in a real path. Folder modes and times are applied last (a folder's time would move as its contents
+# arrive, and a read-only folder must still be fillable), deepest first. PAX mtimes are applied as written, to the
+# nanosecond. Names stay inside: nothing is printed. The program is an argument: stdin is the tar.
+read -r -d '' unpacking <<'EOF' || true
+import os, posixpath, stat, sys, tarfile
+stage, roots = sys.argv[1], sys.argv[2:]
 def inside(name):
     return name == posixpath.normpath(name) and any(name == root or name.startswith(root + "/") for root in roots)
-names, files, refused = set(), set(), 0
+class Refused(Exception):
+    pass
+class Broken(Exception):
+    pass
+def mtime_ns(member):
+    raw = (member.pax_headers or {}).get("mtime")
+    if raw is not None:
+        try:
+            neg = raw.startswith("-")
+            sec, dot, frac = raw.lstrip("+-").partition(".")
+            ns = int(sec or "0") * 1000000000 + (int((frac + "000000000")[:9]) if dot else 0)
+            return -ns if neg else ns
+        except ValueError:
+            pass
+    return int(round(member.mtime * 1000000000))
+umask = os.umask(0)
+os.umask(umask)
+def dest(name):
+    return os.path.join(stage, *name.split("/")) if name else stage
+def mode_of(member):
+    return member.mode & 0o777 & ~umask
+names, files, sizes = set(), {}, {}
+dirs, implicit = [], set()
+def ensure_parent(name):
+    cur, rel = stage, ""
+    for part in name.split("/")[:-1]:
+        rel = part if not rel else rel + "/" + part
+        cur = os.path.join(cur, part)
+        if os.path.lexists(cur):
+            if not stat.S_ISDIR(os.lstat(cur).st_mode):
+                raise Refused
+        else:
+            os.mkdir(cur, 0o700)
+            implicit.add(rel)
 try:
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|", bufsize=1 << 20) as archive:
         for member in archive:
             name = member.name.rstrip("/") if member.isdir() else member.name
-            ok = inside(name) and name not in names
+            if not name or not inside(name) or name in names:
+                raise Refused
             names.add(name)
-            if member.islnk():
-                ok = ok and member.linkname in files
+            if member.isdir():
+                ensure_parent(name)
+                path = dest(name)
+                if os.path.lexists(path):
+                    if name not in implicit or not stat.S_ISDIR(os.lstat(path).st_mode):
+                        raise Refused
+                    implicit.discard(name)
+                else:
+                    os.mkdir(path, 0o700)
+                dirs.append((name, mode_of(member), mtime_ns(member)))
+            elif member.islnk():
+                if member.linkname not in files:
+                    raise Refused
+                ensure_parent(name)
+                source = dest(member.linkname)
+                if not stat.S_ISREG(os.lstat(source).st_mode):
+                    raise Refused
+                os.link(source, dest(name))
+                sizes[name] = files[member.linkname]
             elif member.isreg() and not member.issparse():
-                files.add(name)
-            elif not member.isdir():
-                ok = False
-            refused += not ok
+                ensure_parent(name)
+                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+                fd = os.open(dest(name), flags, 0o600)
+                source = archive.extractfile(member)
+                if source is None:
+                    os.close(fd)
+                    raise Broken
+                total = 0
+                with os.fdopen(fd, "wb") as out:
+                    for block in iter(lambda: source.read(1 << 20), b""):
+                        total += len(block)
+                        out.write(block)
+                if total != member.size:
+                    raise Broken
+                files[name] = member.size
+                sizes[name] = member.size
+                os.chmod(dest(name), mode_of(member))
+                ns = mtime_ns(member)
+                os.utime(dest(name), ns=(ns, ns))
+            else:
+                raise Refused
         # Read to the end: the padding after the end marker, left unread, would stop zstd with SIGPIPE.
         for _ in iter(lambda: sys.stdin.buffer.read(1 << 20), b""):
             pass
-except (tarfile.TarError, EOFError, OSError):
+except Refused:
+    sys.exit(10)
+except (Broken, tarfile.TarError, EOFError, OSError, ValueError):
     sys.exit(11)
-sys.exit(10 if refused else 0)
+# Re-check the stage tree against the stream: the same file names and sizes, no other files, and only the folders the
+# stream named or needed as their parents.
+allowed_dirs = set(implicit)
+for name in names:
+    parts = name.split("/")
+    allowed_dirs.update("/".join(parts[:i]) for i in range(1, len(parts)))
+allowed_dirs.update(name for name, _, _ in dirs)
+seen_files, seen_dirs = {}, set()
+for root, dirnames, filenames in os.walk(stage):
+    for entry in dirnames:
+        path = os.path.join(root, entry)
+        seen_dirs.add(os.path.relpath(path, stage).replace(os.sep, "/"))
+        if os.path.islink(path):
+            sys.exit(11)
+    for entry in filenames:
+        path = os.path.join(root, entry)
+        info = os.lstat(path)
+        if not stat.S_ISREG(info.st_mode):
+            sys.exit(11)
+        seen_files[os.path.relpath(path, stage).replace(os.sep, "/")] = info.st_size
+if seen_files != sizes or seen_dirs != allowed_dirs:
+    sys.exit(11)
+# Deepest first, by name depth rather than header order: a restrictive ancestor mode must not lock out a child.
+for name, mode, ns in sorted(dirs, key=lambda item: item[0].count("/"), reverse=True):
+    os.chmod(dest(name), mode)
+    os.utime(dest(name), ns=(ns, ns))
 EOF
-listed() { (cd "$work" && /usr/bin/python3 -I -c "$listing" "${workspace#/}" "${temp#/}"); }
+unpack() { (cd "$work" && /usr/bin/python3 -I -c "$unpacking" "$work/stage" "${workspace#/}" "${temp#/}"); }
 
 case "$mode" in
   seal)
@@ -173,24 +278,26 @@ case "$mode" in
     mac unseal "$archive" "$archive.mac" || status=$?
     [ "$status" -ne 3 ] || discard "it was sealed for another key"
     [ "$status" -eq 0 ] || discard "its authentication tag does not match"
-    # Decrypted once into a private file: the archive listed is the archive unpacked.
-    openssl enc -d "${cipher[@]}" < "$archive" > "$work/inner.tar.zst" 2> /dev/null || discard "it did not decrypt"
-    status=0
-    zstd -dcq < "$work/inner.tar.zst" 2> /dev/null | listed || status=$?
-    [ "$status" -ne 10 ] || discard "it holds a member that may not be unpacked"
-    [ "$status" -eq 0 ] || discard "it did not unpack"
-    # Into a new, empty folder: nothing in it that tar could follow or write through. --keep-old-files: a name
-    # already there (none can be, as each is named once) fails the unpacking instead of being replaced. Without
-    # --absolute-names, tar takes no absolute or `..` name either. tar stops at the end marker; the rest (padding) is
-    # read away so zstd does not end with SIGPIPE. Never --ignore-zeros: it would unpack members after the marker,
-    # which the listing did not see.
+    # One decrypt, one decompress: the validator unpacks into a new, empty private folder as it checks each member
+    # (see unpacking), and the unpacking stops at the end marker with the rest (padding) read away, so zstd does not
+    # end with SIGPIPE; nothing after the marker is unpacked. pipefail names the refusal: its 10 is the rightmost
+    # failure, ahead of any SIGPIPE upstream, and any other failure is a decrypt, decompress or unpacking breakage.
     unpacked=$work/stage
     mkdir "$unpacked"
-    zstd -dcq < "$work/inner.tar.zst" 2> /dev/null |
-      { tar -C "$unpacked" -x --no-same-owner --keep-old-files 2> /dev/null && cat > /dev/null; } ||
-      discard "it did not unpack"
+    status=0
+    if openssl enc -d "${cipher[@]}" < "$archive" 2> /dev/null | zstd -dcq 2> /dev/null | unpack; then
+      status=0
+    else
+      status=$?
+    fi
+    [ "$status" -ne 10 ] || discard "it holds a member that may not be unpacked"
+    [ "$status" -eq 0 ] || discard "it did not unpack"
     for path in "${excluded[@]}"; do
       if [ -e "$unpacked$path" ] || [ -L "$unpacked$path" ]; then
+        # Its archived mode may by now deny the write access removing it needs.
+        if [ -d "${unpacked}$path" ] && [ ! -L "${unpacked}$path" ]; then
+          chmod -R u+rwX "${unpacked:?}$path" || true
+        fi
         rm -rf "${unpacked:?}$path"
         echo "::warning::the $label cache entry held an excluded path: removed before it is placed"
       fi

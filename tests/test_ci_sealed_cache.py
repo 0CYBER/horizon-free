@@ -255,15 +255,55 @@ class SealedCacheTests(unittest.TestCase):
                 self.assertFalse((stage / str(real).lstrip("/")).exists())
                 self.assertFalse((stage / str(linked).lstrip("/")).exists())
 
+    def test_a_child_folder_listed_before_its_parent_keeps_both_modes_and_dates(self):
+        # Deferred folder modes and times apply deepest first, not in header order: a parent without traversal
+        # (no execute bit) must not lock out a child the archive listed before it. Modes are masked by the
+        # script's umask 077, so the owner bits are what distinguish applied from the 0o700 folders are made with.
+        local = self.inside(".local")
+        parent, _ = self.member(local + "/parent", tarfile.DIRTYPE)
+        parent.mode, parent.pax_headers = 0o600, {"mtime": "1700000000.25"}
+        child, _ = self.member(local + "/parent/child", tarfile.DIRTYPE)
+        child.mode, child.pax_headers = 0o500, {"mtime": "1700000001.5"}
+        self.forge([(child, None), (parent, None), self.member(local + "/parent/child/x", data=b"inside\n")])
+        stage, _ = self.unseal()
+        parent_copy, child_copy = stage / local / "parent", stage / local / "parent/child"
+        parent_mode = parent_copy.stat().st_mode & 0o7777
+        parent_copy.chmod(0o700)  # let this test (and its cleanup) back in
+        child_mode, child_ns = child_copy.stat().st_mode & 0o7777, child_copy.stat().st_mtime_ns
+        parent_ns, inside = parent_copy.stat().st_mtime_ns, (child_copy / "x").read_bytes()
+        child_copy.chmod(0o700)
+        self.assertEqual(parent_mode, 0o600)
+        self.assertEqual(child_mode, 0o500)
+        self.assertEqual(child_ns, 1_700_000_001_500_000_000)
+        self.assertEqual(parent_ns, 1_700_000_000_250_000_000)
+        self.assertEqual(inside, b"inside\n")
+
+    def test_an_excluded_read_only_folder_is_removed_on_unsealing(self):
+        # A folder's archived mode is applied before the excluded path goes: without write access on it the
+        # removal would fail the whole unseal instead of placing the rest of the entry.
+        local = self.inside(".local")
+        memo, _ = self.member(local + "/runtime-memo", tarfile.DIRTYPE)
+        memo.mode = 0o555
+        self.forge([(memo, None), self.member(local + "/runtime-memo/x.json", data=b"{}"),
+                    self.member(local + "/keep", data=b"keep\n")])
+        stage = self.temp / "stage"
+        result = self.run_script("unseal", "oracle", PREFIX, self.archive, "--exclude",
+                                 self.workspace / ".local/runtime-memo", stage)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((stage / local / "keep").read_bytes(), b"keep\n")
+        self.assertFalse((stage / local / "runtime-memo").exists())
+        self.assertEqual([p.name for p in self.temp.iterdir() if p.name.startswith("sealed-cache.")], [])
+
     def test_an_unpacking_that_fails_leaves_no_stage_even_with_read_only_folders(self):
-        # A file under a file fails tar halfway, after a folder without write access was made: nothing reaches the
-        # stage, and the private folder goes too.
+        # A file under a file is refused halfway (its parent is not a folder). Archived folder modes are deferred
+        # until the whole stream unpacks, so the private stage never holds the archive's read-only folder:
+        # nothing reaches the stage, and the private folder goes too.
         local = self.inside(".local")
         locked, _ = self.member(local + "/locked", tarfile.DIRTYPE)
         locked.mode = 0o555
         self.forge([(locked, None), self.member(local + "/locked/y"), self.member(local + "/a"),
                     self.member(local + "/a/x")])
-        self.assert_discarded("it did not unpack")
+        self.assert_discarded("it holds a member that may not be unpacked")
         self.assertEqual([path.name for path in self.temp.iterdir() if path.name.startswith("sealed-cache.")], [])
 
     def test_padding_after_the_end_of_the_archive_is_read_and_ignored(self):
