@@ -85,10 +85,13 @@ class GateTests(unittest.TestCase):
 class ReportTests(unittest.TestCase):
     """report() against a stub horizon-stage whose behaviour each test sets."""
 
-    def run_report(self, base_export=0, diff_exit=0, gate_on=False, head_export=0, diff_err="", layouts=None):
+    def run_report(self, base_export=0, diff_exit=0, gate_on=False, head_export=0, diff_err="", layouts=None,
+                   subdir=""):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            stub = work / "horizon-stage"
+            stub_dir = work / subdir if subdir else work
+            stub_dir.mkdir(parents=True, exist_ok=True)
+            stub = stub_dir / "horizon-stage"
             # LF endings and a forward-slash path: bash reads a CR as part of each line, and a backslash as an escape.
             stub.write_text(f"""#!/bin/bash
 echo "$@" >> {shlex.quote(work.as_posix() + "/calls")}
@@ -102,15 +105,18 @@ echo "Surface: report"; [ -z "{diff_err}" ] && [ {diff_exit} != 0 ] && echo "bre
 exit {diff_exit}
 """, newline="\n")
             stub.chmod(0o755)
-            tool = stub
-            if os.name == "nt":
-                # Windows starts programs and batch files, not a script with a shebang: a batch file hands the stub
-                # to the bash on PATH, as the real horizon-stage would be started.
-                tool = work / "horizon-stage.bat"
-                tool.write_text(f'@"{BASH}" "{stub}" %*\n')
+            # On Windows, pass Git Bash + stub path directly as argv rather than wrapping in a .bat file
+            # so cmd.exe never splits temp paths containing '&'.
+            tool: str | list[str] = [BASH, stub.as_posix()] if os.name == "nt" else str(stub)
             (work / "base").mkdir()
-            code, text = surface_report.report(str(tool), work / "base", work / "head", work, gate_on, layouts)
+            code, text = surface_report.report(tool, work / "base", work / "head", work, gate_on, layouts)
             return code, text, (work / "calls").read_text()
+
+    def test_a_stub_path_with_shell_metacharacters_runs_without_cmd_splitting(self):
+        code, text, calls = self.run_report(subdir="a&b")
+        self.assertEqual(code, 0)
+        self.assertIn("Surface: report", text)
+        self.assertIn("surface-diff", calls)
 
     def test_a_base_the_head_tool_cannot_read_passes_with_one_line_and_fails_the_gate(self):
         code, text, calls = self.run_report(base_export=1)

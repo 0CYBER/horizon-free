@@ -30,6 +30,7 @@ import tempfile
 import time
 import tomllib
 import urllib.request
+from collections.abc import Sequence
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -106,7 +107,14 @@ def previous_sdk(base: str, run_git=git) -> str | None:
     return min(candidates)[1] if candidates else None
 
 
-def historical_surface(tool: str, sha: str, work: Path) -> tuple[Path, Path]:
+def _tool_argv(tool: str | os.PathLike[str] | Sequence[str]) -> list[str]:
+    """Normalize a tool executable path or pre-split command vector to argv."""
+    if isinstance(tool, (str, os.PathLike)):
+        return [os.fspath(tool)]
+    return [str(part) for part in tool]
+
+
+def historical_surface(tool: str | os.PathLike[str] | Sequence[str], sha: str, work: Path) -> tuple[Path, Path]:
     """Export the surface and calls boundary of a published SDK for PR note validation."""
     git("fetch", "-q", "--no-tags", "--depth", "1", "origin", sha)
     archive = work / "historical-source.tar"
@@ -119,7 +127,7 @@ def historical_surface(tool: str, sha: str, work: Path) -> tuple[Path, Path]:
                    stderr=subprocess.DEVNULL, check=True)
     surface = work / "historical-surface.json"
     calls = work / "historical-calls.json"
-    subprocess.run([tool, "surface", str(source), str(surface), "--calls", str(calls)], cwd=ROOT,
+    subprocess.run([*_tool_argv(tool), "surface", str(source), str(surface), "--calls", str(calls)], cwd=ROOT,
                    capture_output=True, text=True, check=True)
     return surface, calls
 
@@ -263,11 +271,12 @@ def last_line(text: str) -> str:
     return lines[-1] if lines else "no message"
 
 
-def report(tool: str, base: Path, head: Path, work: Path, gate_on: bool, layouts=None,
-           historical: tuple[Path, Path] | None = None) -> tuple[int, str]:
+def report(tool: str | os.PathLike[str] | Sequence[str], base: Path, head: Path, work: Path, gate_on: bool,
+           layouts=None, historical: tuple[Path, Path] | None = None) -> tuple[int, str]:
     """Exports both trees at once, diffs them; (exit code, report text). `layouts()` writes both builds' compiled
     layouts to work (`compiled_layouts`)."""
-    exports = {name: subprocess.Popen([tool, "surface", str(tree), str(work / f"{name}.json"),
+    tool_argv = _tool_argv(tool)
+    exports = {name: subprocess.Popen([*tool_argv, "surface", str(tree), str(work / f"{name}.json"),
                                        "--calls", str(work / f"{name}-calls.json")],
                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
                for name, tree in (("base", base), ("head", head))}
@@ -286,7 +295,7 @@ def report(tool: str, base: Path, head: Path, work: Path, gate_on: bool, layouts
             if gate_on:
                 return unchecked(gate_on, f"the compiled layouts could not be built ({error})")
             said = f"No compiled layouts ({error}).\n"
-    command = [tool, "surface-diff", str(work / "base.json"), str(work / "head.json"),
+    command = [*tool_argv, "surface-diff", str(work / "base.json"), str(work / "head.json"),
                "--calls", str(work / "base-calls.json"), str(work / "head-calls.json"),
                *(["--layouts", str(work / "base-layouts.json"), str(work / "head-layouts.json")] if compiled else []),
                *(["--historical", str(historical[0]), "--historical-calls", str(historical[1])] if historical else []),
