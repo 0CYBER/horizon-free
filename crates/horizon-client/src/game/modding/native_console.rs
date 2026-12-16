@@ -62,6 +62,25 @@ impl Game<'_> {
         let lines = capped_lines(&lines);
         CommandResult::new(ran, lines)
     }
+
+    /// `Commands::run_console_command`: `native_run_command_with_output`, and first the
+    /// dedicated console's own commands (the ones the game's dispatcher does not have:
+    /// `restart`, `horizon-report`, `horizon-trace`, `say` with its console wording...) as the
+    /// console answers them. Their `success` is that the console took the line: they have no result
+    /// but their feedback.
+    pub(super) fn native_run_console_command(&mut self, line: &str) -> CommandResult {
+        let trimmed = line.trim();
+        let trimmed = trimmed.strip_prefix('/').unwrap_or(trimmed);
+        if let Some(lines) = self.console_builtin_for_mod(trimmed.trim()) {
+            let lines: Vec<String> = lines
+                .iter()
+                .take(MAX_FEEDBACK_LINES)
+                .map(|line| cut_line(line))
+                .collect();
+            return CommandResult::new(true, lines);
+        }
+        self.native_run_command_with_output(line)
+    }
 }
 
 /// The most bytes of a mod's console line `Messages::console_log` keeps.
@@ -105,14 +124,15 @@ pub(super) fn capped_lines(lines: &[horizon_client::text::Text]) -> Vec<String> 
     lines
         .iter()
         .take(MAX_FEEDBACK_LINES)
-        .map(|text| {
-            let mut plain = text.plain();
-            let mut end = plain.len().min(MAX_FEEDBACK_LINE_BYTES);
-            while !plain.is_char_boundary(end) {
-                end -= 1;
-            }
-            plain.truncate(end);
-            plain
-        })
+        .map(|text| cut_line(&text.plain()))
         .collect()
+}
+
+/// `line` cut to at most `MAX_FEEDBACK_LINE_BYTES` bytes at a character boundary.
+fn cut_line(line: &str) -> String {
+    let mut end = line.len().min(MAX_FEEDBACK_LINE_BYTES);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    line[..end].to_owned()
 }

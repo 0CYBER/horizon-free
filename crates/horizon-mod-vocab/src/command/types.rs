@@ -43,6 +43,12 @@ pub struct Command {
     /// The plain text a player below the whole command's level is answered with, instead of
     /// vanilla's unknown command. `None` keeps vanilla's answer.
     pub denied: Option<String>,
+    /// Other root words that run this usage's command (`Command::alias`): each is registered as
+    /// a usage of its own, the same words after the root.
+    pub aliases: Vec<String>,
+    /// Whether the line is secret (`Command::secret_input`): the server never echoes it into its
+    /// log.
+    pub secret: bool,
 }
 
 impl Command {
@@ -52,6 +58,8 @@ impl Command {
             usage: usage.to_owned(),
             level: 0,
             denied: None,
+            aliases: Vec::new(),
+            secret: false,
         }
     }
     /// The same, for operators of `level` and above.
@@ -60,6 +68,8 @@ impl Command {
             usage: usage.to_owned(),
             level: level.min(4),
             denied: None,
+            aliases: Vec::new(),
+            secret: false,
         }
     }
     /// The same usage, answering a player below the command's lowest usage level with `text` (plain,
@@ -68,6 +78,26 @@ impl Command {
     /// usage of a command that sets a text answers for it.
     pub fn denied_message(mut self, text: &str) -> Self {
         self.denied = Some(text.to_owned());
+        self
+    }
+    /// The same usage also under the root word `name` (Bukkit's `plugin.yml` `aliases`): the
+    /// server registers it as a usage of its own with the same words after the root, so it runs,
+    /// completes and is listed as any root is, and `Commands::command_info` names it among the
+    /// command's aliases. The same literal rules as a root word apply. An alias that vanilla,
+    /// another mod's command or a usage of this command already uses is left out, and a
+    /// warning is logged. Aliases of one usage of a root count for the whole root.
+    pub fn alias(mut self, name: &str) -> Self {
+        self.aliases.push(name.to_owned());
+        self
+    }
+    /// Marks the arguments of this usage as secret input (an API key, a password): the server
+    /// never writes the typed line into its log. A console, remote console or control line
+    /// of a root that has such a usage that fails does not echo its text (vanilla prints the
+    /// line up to the error); the failure is logged without it. What a mod's own
+    /// reply or log call writes is the mod's to keep clean. A player's command and chat reach the
+    /// mods (`player_command`, `server_chat`) before anything logs them.
+    pub fn secret_input(mut self) -> Self {
+        self.secret = true;
         self
     }
     /// This usage asking a Boolean permission node instead of its level when a custom permission

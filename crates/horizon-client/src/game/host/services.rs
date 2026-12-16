@@ -121,6 +121,13 @@ impl Commands for Game<'_> {
         );
         self.native_run_command_with_output(line)
     }
+    fn run_console_command(&mut self, line: &str) -> mod_api::CommandResult {
+        mod_api::__private::check_access(
+            "run_console_command",
+            mod_api::__private::LoadAccess::WorldOnly,
+        );
+        self.native_run_console_command(line)
+    }
     fn command_info(&mut self, label: &str) -> Option<mod_api::CommandInfo> {
         mod_api::__private::check_access("command_info", mod_api::__private::LoadAccess::WorldOnly);
         self.native_command_info(label)

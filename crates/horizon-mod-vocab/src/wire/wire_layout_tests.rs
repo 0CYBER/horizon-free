@@ -1383,6 +1383,9 @@ fn a_node_command_is_its_command_bytes_then_its_node() {
             out.put(&"pay <amount:integer>".to_owned());
             out.put(&3u8);
             out.put(&None::<String>);
+            // Then the alias list (empty) and the secret flag (off).
+            out.put(&Vec::<String>::new());
+            out.put(&false);
         })
     );
     let node = PermissionNode {

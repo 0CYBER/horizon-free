@@ -7,3 +7,6 @@ horizon-client game::native_console_tests::the_dedicated_consoles_own_commands_a
 horizon-client game::native_server_max_players_tests::a_mod_reads_and_sets_the_player_limit lib daily resources
 horizon-client game::native_server_max_players_tests::each_player_limit_refusal_has_its_own_name_and_changes_nothing lib daily resources
 horizon-client game::native_console_tests::console_log_writes_one_prefixed_line_at_its_level lib daily resources
+horizon-client game::native_console_tests::the_console_command_reaches_the_dedicated_consoles_own_commands lib daily resources
+horizon-client game::native_server::tests::a_registered_alias_is_looked_up_and_runs_the_command lib daily resources
+horizon-client game::native_console_tests::a_failed_secret_line_is_logged_without_its_text lib daily resources

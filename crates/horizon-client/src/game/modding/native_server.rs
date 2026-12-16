@@ -2824,17 +2824,31 @@ impl Game<'_> {
         if host.hub.guest(conn).is_none() {
             return false;
         }
+        let secret = self.native_commands.secret(line);
         let previous = std::mem::replace(&mut self.ui.registries.permission, permission);
         // A gated path the node refuses goes to the run, which answers it as an unknown command.
+        let mut ran = true;
         if self.native_line_refused(line, permission)
             || !self.run_registered_player_command(line, permission)
         {
-            self.run_command(line);
+            ran = self.run_command(line);
         }
         self.ui.registries.permission = previous;
+        // The control path captures the feedback: a failed secret line must not echo its text.
+        if !ran
+            && secret
+            && let Some(captured) = self.chat_capture.as_mut()
+        {
+            captured.clear();
+            captured.push(Text::literal(SECRET_INPUT_FAILED));
+        }
         true
     }
 }
+
+/// What the console logs for a failed line of a secret root, in place of the parser's text.
+pub(in crate::game) const SECRET_INPUT_FAILED: &str =
+    "The command failed; its text is not logged (secret input)";
 
 impl Game<'_> {
     /// A console line for the mods: true when a mod registered its command
@@ -2848,6 +2862,7 @@ impl Game<'_> {
         {
             return false;
         }
+        let secret = self.native_commands.secret(line);
         self.as_console_in_overworld(|game| {
             let previous = game
                 .command_source
@@ -2855,8 +2870,17 @@ impl Game<'_> {
                     silent: false,
                     ..game.server_source()
                 });
-            game.run_command(line);
+            let ran = game.run_command(line);
             game.command_source = previous;
+            // A failed line of a secret root (`Command::secret_input`) is answered with the
+            // parser's context, which holds what was typed: the caller logs this text instead.
+            if !ran
+                && secret
+                && let Some(captured) = game.chat_capture.as_mut()
+            {
+                captured.clear();
+                captured.push(Text::literal(SECRET_INPUT_FAILED));
+            }
         });
         true
     }
@@ -4856,6 +4880,95 @@ mod tests {
                 .parse("toggle maybe", &registries)
                 .executable()
                 .is_err()
+        );
+    }
+
+    /// A usage's alias is registered, parsed, listed and run as a root of its own: the dispatcher
+    /// takes `t 7`, `command_info` answers `t` as `tool`, and the mod hears the word typed.
+    #[test]
+    #[ignore = "daily"]
+    fn a_registered_alias_is_looked_up_and_runs_the_command() {
+        struct Aliased(Arc<Mutex<Vec<(String, i32)>>>);
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for Aliased {
+            fn register_commands(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::RegisterCommandsEvent<'_>,
+            ) {
+                event
+                    .commands
+                    .push(mod_api::Command::new("tool <n:integer>").alias("t"));
+                // Vanilla's `time` is taken: this alias is left out, the command stays.
+                event
+                    .commands
+                    .push(mod_api::Command::new("clock").alias("time"));
+            }
+
+            fn run_mod_command(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::RunModCommandEvent<'_>,
+            ) -> mod_api::Flow {
+                let Some(mod_api::CommandArgumentValue::Integer(n)) = event.command.argument("n")
+                else {
+                    return mod_api::Flow::Continue;
+                };
+                self.0
+                    .lock()
+                    .unwrap()
+                    .push((event.command.literals[0].clone(), *n));
+                mod_api::Flow::Cancel
+            }
+        }
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        mod_platform::testing::with_mods(
+            vec![mod_api::ModEntry::new(
+                "aliased",
+                Box::new(Aliased(heard.clone())),
+            )]
+            .into(),
+            || {
+                super::super::native_guest_turn_tests::with_guests(|game| {
+                    game.build_registries();
+                    game.register_native_commands();
+                    let registered = game.native_commands.registered.as_ref().unwrap();
+                    assert!(registered.levels.contains_key("tool"));
+                    assert!(registered.levels.contains_key("t"));
+                    assert_eq!(
+                        registered.aliases,
+                        HashMap::from([("t".to_owned(), "tool".to_owned())]),
+                        "vanilla's `time` is not an alias of `clock`"
+                    );
+                    let dispatcher = &game.ui.dispatcher.0;
+                    for line in ["tool 7", "t 7"] {
+                        assert!(
+                            dispatcher
+                                .parse(line, &game.ui.registries)
+                                .executable()
+                                .is_ok(),
+                            "{line}"
+                        );
+                    }
+                    assert!(
+                        dispatcher
+                            .parse("t nope", &game.ui.registries)
+                            .executable()
+                            .is_err()
+                    );
+                    let info = game.native_command_info("t").unwrap();
+                    assert_eq!(info.name, "tool");
+                    assert_eq!(info.aliases, ["t"]);
+                    assert_eq!(info.usages, ["tool <n:integer>"]);
+                    assert!(game.native_command_names().contains(&"t".to_owned()));
+                    assert!(game.perform_native_console_command("t 7"));
+                    assert!(game.perform_native_console_command("tool 8"));
+                });
+            },
+        );
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [("t".to_owned(), 7), ("tool".to_owned(), 8)]
         );
     }
 

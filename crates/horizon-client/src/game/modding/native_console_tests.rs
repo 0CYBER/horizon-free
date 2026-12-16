@@ -319,6 +319,11 @@ fn console_log_text_prefixes_the_mod_and_refuses_bad_ids() {
 #[ignore = "daily"]
 fn console_log_writes_one_prefixed_line_at_its_level() {
     with_guests(|game| {
+        // The `log` macros reach the tap only through the installed logger; a test process has none until
+        // something starts it (idempotent: a second call keeps the first logger).
+        let home =
+            std::env::temp_dir().join(format!("horizon-console-log-test-{}", std::process::id()));
+        logging::init(&home, "main");
         logging::set_tap(true);
         assert_eq!(
             game.native_console_log("coregen", ConsoleLevel::Warn, "undo done"),
@@ -332,5 +337,158 @@ fn console_log_writes_one_prefixed_line_at_its_level() {
             .map(|line| line.level)
             .collect();
         assert_eq!(found, [log::Level::Warn]);
+    });
+}
+
+/// `run_console_command` reaches the dedicated console's own commands (the ones the game's
+/// dispatcher does not have) with their feedback, and hands any other line to the dispatcher as
+/// `run_command_with_output` does.
+#[test]
+#[ignore = "daily"]
+fn the_console_command_reaches_the_dedicated_consoles_own_commands() {
+    with_guests(|game| {
+        let dir = std::env::temp_dir().join(format!("console-builtin-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let lists = console_lists(&dir);
+        game.server_lists = Some(lists.clone());
+        // A line that is not the console's own goes to the dispatcher.
+        let result = game.native_run_console_command("time query gametime");
+        assert!(result.success, "{result:?}");
+        assert!(
+            result.feedback[0].starts_with("The game time is"),
+            "{result:?}"
+        );
+        assert!(
+            !game
+                .native_run_console_command("gamerule nosuchrule")
+                .success
+        );
+        // The report commands need the tick loop and are not run from a mod.
+        let result = game.native_run_console_command("horizon-report");
+        assert!(result.success && !result.feedback.is_empty(), "{result:?}");
+        assert!(!lists.lock().unwrap().stop);
+        // A dedicated-server-less game has no console of its own: the line is the dispatcher's,
+        // which knows no `horizon-report`.
+        game.server_lists = None;
+        assert!(!game.native_run_console_command("horizon-report").success);
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
+/// The lists a dedicated console holds, kept in `dir`.
+fn console_lists(dir: &std::path::Path) -> Arc<Mutex<crate::game::dedicated::Lists>> {
+    use horizon_client::server::user_lists::{BanList, IpBanList, OpList, WhiteList};
+    Arc::new(Mutex::new(crate::game::dedicated::Lists {
+        ops: OpList::new(dir.join("ops.json")),
+        white: WhiteList::new(dir.join("whitelist.json")),
+        bans: BanList::new(dir.join("banned-players.json")),
+        ip_bans: IpBanList::new(dir.join("banned-ips.json")),
+        use_whitelist: false,
+        enforce_whitelist: false,
+        op_level: 4,
+        player_idle_timeout: 0,
+        stop: false,
+        autosave: true,
+        whitelist_bypass: Vec::new(),
+    }))
+}
+
+/// What the dedicated console logs for `line`.
+fn logged(
+    game: &mut crate::game::Game<'_>,
+    lists: &Arc<Mutex<crate::game::dedicated::Lists>>,
+    line: &str,
+) -> Vec<String> {
+    crate::game::dedicated::capture_log(|| {
+        game.console_builtin(None, lists, line, true);
+    })
+}
+
+/// A command with a secret usage reaches the console as `run`, and a failed line is never
+/// written into the log: not for a usage a mod parsed, not for an alias, and not for a line the
+/// dispatcher refuses before the mods (a tab where it wants a space). Another usage of the same
+/// root answers to the alias too.
+#[test]
+#[ignore = "daily"]
+fn a_failed_secret_line_is_logged_without_its_text() {
+    struct Keys(Arc<Mutex<Vec<String>>>);
+    #[mod_api::__subscriptions]
+    impl Hooks for Keys {
+        fn register_commands(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut mod_api::RegisterCommandsEvent<'_>,
+        ) {
+            event.commands.push(
+                mod_api::Command::op("key set <k:word>", 4)
+                    .secret_input()
+                    .alias("k"),
+            );
+            event.commands.push(mod_api::Command::op("key show", 4));
+            event.commands.push(mod_api::Command::op("plain", 4));
+        }
+
+        fn run_mod_command(
+            &self,
+            _: &mut dyn ServerHost,
+            event: &mut mod_api::RunModCommandEvent<'_>,
+        ) -> mod_api::Flow {
+            let text = match event.command.argument("k") {
+                Some(mod_api::CommandArgumentValue::String(k)) => k.clone(),
+                _ => event.command.literals.join(" "),
+            };
+            self.0.lock().unwrap().push(text);
+            mod_api::Flow::Cancel
+        }
+    }
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![mod_api::ModEntry::new(
+        "keys",
+        Box::new(Keys(heard.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_guests(|game| {
+            game.build_registries();
+            game.register_native_commands();
+            let dir = std::env::temp_dir().join(format!("console-secret-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let lists = console_lists(&dir);
+            // Lines that run: the mod hears the secret, the log does not.
+            for line in ["key set hunter2", "k set hunter3", "k show", "key show"] {
+                let lines = logged(game, &lists, line);
+                assert!(
+                    lines.iter().all(|l| !l.contains("hunter")),
+                    "{line}: {lines:?}"
+                );
+            }
+            assert_eq!(
+                *heard.lock().unwrap(),
+                ["hunter2", "hunter3", "k show", "key show"]
+            );
+            // Lines that fail: the log holds the notice and nothing typed.
+            for line in [
+                "key set",
+                "key set hunter2 extra",
+                "k set hunter4 extra",
+                "  key set hunter5 extra",
+                "key\tset hunter6",
+                "k\tset hunter7 extra",
+            ] {
+                let lines = logged(game, &lists, line);
+                assert_eq!(
+                    lines,
+                    [format!(
+                        "System chat: {}",
+                        crate::game::native_server::SECRET_INPUT_FAILED
+                    )],
+                    "{line:?}"
+                );
+            }
+            // A root with no secret usage still shows the parser's text.
+            let lines = logged(game, &lists, "plain extra");
+            assert!(lines.iter().any(|l| l.contains("plain")), "{lines:?}");
+            let _ = std::fs::remove_dir_all(dir);
+        });
     });
 }

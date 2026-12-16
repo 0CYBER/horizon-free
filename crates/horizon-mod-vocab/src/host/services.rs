@@ -242,8 +242,8 @@ pub trait Commands {
     /// dropped, runs nothing and is `success: false` with no feedback, exactly as
     /// `run_command` answers `false` for it; no refusal type tells those
     /// apart from a failed command, as `run_command` has none either. The
-    /// dedicated console's own commands (`stop`, `op`, `whitelist`, `ban`...)
-    /// are not reached: they answer as an unknown command.
+    /// dedicated console's own commands (`restart`, `horizon-report`, `say`...)
+    /// are not reached: they answer as an unknown command (`run_console_command` reaches them).
     fn run_command_with_output(&mut self, line: &str) -> CommandResult {
         crate::world::phase::unprovided(
             "Commands::run_command_with_output",
@@ -252,6 +252,26 @@ pub trait Commands {
         )
     }
     /// Side: server.
+    /// `run_command_with_output` for the commands only the dedicated server's console has
+    /// (`restart`, `say`, `ban-ip`, `pardon-ip`, a single-name `kick`; `stop`, `op`,
+    /// `whitelist`, `ban`, `save-all` and the rest are the game's own
+    /// and `run_command_with_output` runs them): the line (one leading
+    /// slash dropped) is run as the console runs it, with what it answered as `feedback`
+    /// (Paper's `Bukkit.dispatchCommand(Bukkit.getConsoleSender(), line)`). Any other line is
+    /// `run_command_with_output`'s, the game's own commands and a mod's. `success` of a
+    /// console-only command says the console took the line; a refusal (`op` of an unknown
+    /// player) is in its feedback, as it is on the console. These commands are not reached
+    /// by `run_command`, so a mod that may run them is a deliberate grant: `stop` ends the server
+    /// after the tick. On a server that is not a dedicated one these lines run as
+    /// `run_command_with_output` runs them (an unknown command). `horizon-report` and
+    /// `horizon-trace` are not run from here.
+    fn run_console_command(&mut self, line: &str) -> CommandResult {
+        crate::world::phase::unprovided(
+            "Commands::run_console_command",
+            "run_console_command",
+            crate::world::phase::LoadAccess::WorldOnly,
+        )
+    }
     /// Side: server.
     /// Keeps the source of the mod command whose `run_mod_command` listener is running, so the
     /// mod can answer it after the command has returned (`reply_later`): a long job's result, an

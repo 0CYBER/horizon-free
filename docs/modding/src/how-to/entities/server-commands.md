@@ -295,6 +295,20 @@ answers for the whole root; each usage's own level still decides who may run it,
 some usage but not the one typed gets vanilla's answer. The text is
 not styled and is not translated. Paper's `messages.no-permission` is the nearest equivalent.
 
+`Command::alias("t")` registers the usage's words under a further root word too, the way
+`plugin.yml` lists `aliases`. The alias runs, completes and is listed as any root is, and
+`host.commands().command_info("t")` answers as the command, with `aliases` naming `t`. An alias a
+vanilla command, another mod's root or an earlier alias already uses is left out with a warning.
+
+`Command::secret_input()` marks a usage whose arguments are secret (an API key). A console,
+remote console or control line of that root that fails is answered with a fixed line instead
+of the parser's context, which would echo what was typed. Chat and player commands reach the mods
+(`server_chat`, `player_command`) before the server logs, relays or records them, so a mod that
+cancels the event keeps the text out of the log; what the mod itself logs or replies is its own.
+
+`host.commands().run_console_command(line)` runs a line as the dedicated console does, including its own
+commands (`restart`, `say`, `ban-ip`...), and returns the feedback as `run_command_with_output` does.
+
 ## Custom selector tokens
 
 Side: server. Register a token such as `@allies` once from `Hooks::register` with
