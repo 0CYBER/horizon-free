@@ -752,7 +752,11 @@ impl Game<'_> {
             }
         }
     }
-    pub(super) fn remote_world_options_difficulty(&mut self, difficulty: u8, locked: bool) {
+    pub(in crate::game) fn remote_world_options_difficulty(
+        &mut self,
+        difficulty: u8,
+        locked: bool,
+    ) {
         if let Some(o) = self.world_options.as_mut() {
             o.server_difficulty(difficulty, locked);
         }

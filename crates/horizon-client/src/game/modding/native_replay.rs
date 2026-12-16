@@ -82,11 +82,11 @@ pub(super) struct QueuedOpen {
 /// The one thread reading a mod's recording. `origin` is none once a later open superseded it:
 /// its work is cancelled and whatever it answers is dropped.
 pub(super) struct ReplayOpening {
-    origin: Option<ReplayOrigin>,
-    scope: ReplayScope,
-    cancel: Arc<AtomicBool>,
-    prepared: Receiver<io::Result<ReplayDriver>>,
-    thread: Option<JoinHandle<()>>,
+    pub(super) origin: Option<ReplayOrigin>,
+    pub(super) scope: ReplayScope,
+    pub(super) cancel: Arc<AtomicBool>,
+    pub(super) prepared: Receiver<io::Result<ReplayDriver>>,
+    pub(super) thread: Option<JoinHandle<()>>,
 }
 
 impl Drop for ReplayOpening {
@@ -414,8 +414,25 @@ impl Game<'_> {
         Ok(request)
     }
 
+    fn replay_open_refused(&self, scope: ReplayScope) -> Option<ReplayError> {
+        if !self.replay_available() {
+            Some(ReplayError::Unavailable)
+        } else if self.replay_world_busy() || self.replay_scope() != scope {
+            Some(ReplayError::WorldBusy)
+        } else {
+            None
+        }
+    }
+
     /// Hands the waiting request to a reading thread, once no other one runs.
     fn start_queued_open(&mut self) {
+        if let Some(queued) = self.replay.queued.as_ref()
+            && let Some(error) = self.replay_open_refused(queued.scope)
+        {
+            let queued = self.replay.queued.take().expect("checked above");
+            self.replay.open_failures.push((queued.origin, error));
+            return;
+        }
         if self.replay.opening.is_some() {
             return;
         }
@@ -555,19 +572,39 @@ impl Game<'_> {
     /// here, else told as failed. A superseded thread's answer, whatever it is, is dropped once
     /// the thread has ended; the next request starts reading only then.
     fn poll_replay_opening(&mut self) {
-        let Some(opening) = &mut self.replay.opening else {
+        let Some(opening) = self.replay.opening.as_ref() else {
             return;
         };
         if opening.origin.is_none() {
+            if opening.thread.as_ref().is_none_or(JoinHandle::is_finished) {
+                let mut opening = self.replay.opening.take().expect("checked above");
+                if let Some(thread) = opening.thread.take() {
+                    let _ = thread.join();
+                }
+            }
+            return;
+        }
+        let opening_scope = opening.scope;
+        if let Some(error) = self.replay_open_refused(opening_scope) {
+            let opening = self.replay.opening.as_mut().expect("checked above");
+            opening.cancel.store(true, Ordering::Relaxed);
+            let origin = opening.origin.take().expect("checked above");
             if opening.thread.as_ref().is_none_or(JoinHandle::is_finished) {
                 if let Some(thread) = opening.thread.take() {
                     let _ = thread.join();
                 }
                 self.replay.opening = None;
             }
-            return;
+            return self.replay_open_failed(&origin, error);
         }
-        let prepared = match opening.prepared.try_recv() {
+        let prepared = match self
+            .replay
+            .opening
+            .as_mut()
+            .expect("checked above")
+            .prepared
+            .try_recv()
+        {
             Ok(prepared) => prepared,
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err(io::Error::other("the reading thread ended")),
@@ -578,16 +615,6 @@ impl Game<'_> {
             let _ = thread.join();
         }
         let origin = opening.origin.take().expect("checked above");
-        let refused = if !self.replay_available() {
-            Some(ReplayError::Unavailable)
-        } else if self.replay_world_busy() || self.replay_scope() != opening.scope {
-            Some(ReplayError::WorldBusy)
-        } else {
-            None
-        };
-        if let Some(error) = refused {
-            return self.replay_open_failed(&origin, error);
-        }
         match prepared {
             Ok(driver) => self.open_prepared_replay(driver, origin),
             Err(error) => {

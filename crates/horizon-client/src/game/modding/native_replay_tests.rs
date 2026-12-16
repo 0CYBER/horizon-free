@@ -2216,3 +2216,358 @@ fn a_close_that_cannot_save_the_camera_path_keeps_it_in_a_draft() {
         );
     });
 }
+
+/// A session change while a recording is still being read fails the request on that frame
+/// without waiting for the reading thread to finish, and signals cancellation.
+#[test]
+#[ignore = "daily"]
+fn a_session_change_while_reading_fails_immediately_before_read_finishes() {
+    use super::native_replay::{ReplayOpening, ReplayOrigin};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let worker = std::thread::spawn(move || {
+        let _ = release_rx.recv();
+    });
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let mods: mod_api::Mods =
+        vec![ModEntry::new("editor", Box::new(Heard(Arc::clone(&heard))))].into();
+    let request_id = 42;
+    with_mods(mods, || {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let scope = game.replay_scope();
+            game.replay.opening = Some(ReplayOpening {
+                origin: Some(ReplayOrigin {
+                    recording: "slow".into(),
+                    request: request_id,
+                    archive: None,
+                    replacing: None,
+                }),
+                scope,
+                cancel: cancel.clone(),
+                prepared: rx,
+                thread: Some(worker),
+            });
+            // A new connection happened while the recording was still being read.
+            game.replay.connections += 1;
+            game.native_replay_requests();
+            assert!(
+                cancel.load(Ordering::Relaxed),
+                "in-flight read should be cancelled immediately on session change"
+            );
+            assert_eq!(
+                heard.lock().unwrap().as_slice(),
+                [format!("failed slow WorldBusy #{request_id}")],
+                "failure should be reported immediately before the reading thread finishes"
+            );
+            let opening = game
+                .replay
+                .opening
+                .as_ref()
+                .expect("unfinished worker should keep the opening slot occupied until exit");
+            assert!(opening.origin.is_none());
+
+            // Release the worker and wait for it to finish, then poll again to clean up.
+            drop(release_tx);
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while game
+                .replay
+                .opening
+                .as_ref()
+                .and_then(|o| o.thread.as_ref())
+                .is_some_and(|t| !t.is_finished())
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for cancelled replay reader worker to exit"
+                );
+                std::thread::yield_now();
+            }
+            game.native_replay_requests();
+            assert!(game.replay.opening.is_none());
+        });
+    });
+    assert_eq!(
+        heard.lock().unwrap().as_slice(),
+        [format!("failed slow WorldBusy #{request_id}")]
+    );
+}
+
+/// Dropping the game while a recording is still being read cancels the in-flight read cleanly.
+#[test]
+#[ignore = "daily"]
+fn dropping_game_with_a_read_in_flight_cancels_the_reading_thread() {
+    use super::native_replay::{ReplayOpening, ReplayOrigin};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let cancel = Arc::new(AtomicBool::new(false));
+    let (_tx, rx) = std::sync::mpsc::channel();
+    with_heard(|game| {
+        let scope = game.replay_scope();
+        game.replay.opening = Some(ReplayOpening {
+            origin: Some(ReplayOrigin {
+                recording: "inflight".into(),
+                request: 7,
+                archive: None,
+                replacing: None,
+            }),
+            scope,
+            cancel: cancel.clone(),
+            prepared: rx,
+            thread: None,
+        });
+    });
+    assert!(
+        cancel.load(Ordering::Relaxed),
+        "dropping Game must cancel an in-flight ReplayOpening"
+    );
+}
+
+/// Split-screen players make `replay_open` unavailable.
+#[test]
+#[ignore = "daily"]
+fn replay_open_fails_when_split_players_are_active() {
+    let root = tempfile::tempdir().unwrap();
+    write_recording(&root.path().join("split.mcpr"), 1_000, &[]);
+    with_heard(|game| {
+        game.replay.recordings_dir = Some(root.path().to_path_buf());
+        game.settings.render_distance = 2;
+        game.settings.simulation_distance = 2;
+        let options = horizon_client::title::WorldOptions {
+            world_type: horizon_client::save::WorldPreset::Flat,
+            ..Default::default()
+        };
+        game.open_integrated(
+            "replay_split",
+            Some("Replay split"),
+            Some(1),
+            true,
+            Some(&options),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !game
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.logged_in && r.joined)
+        {
+            game.poll_remote().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let _split = game
+            .integrated
+            .as_ref()
+            .unwrap()
+            .join_split("split_guest")
+            .unwrap();
+        assert_eq!(game.replay_open("split"), Err(ReplayError::WorldBusy));
+        game.integrated.as_ref().unwrap().leave_split("split_guest");
+        game.close_world().unwrap();
+        while game.pending_save.is_some() || game.integrated.is_some() || game.remote.is_some() {
+            game.poll_closing_save().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    });
+}
+
+/// Opening a replay from a running single-player world queues `PreparedReplay` while the world
+/// saves, and a failed or displaced world entry fails the pending request cleanly.
+#[test]
+#[ignore = "daily"]
+fn opening_from_a_single_player_world_queues_prepared_replay_and_failed_entry_reports_failure() {
+    use super::native_replay::ReplayOrigin;
+    let root = tempfile::tempdir().unwrap();
+    write_recording(&root.path().join("from_sp.mcpr"), 1_000, &[]);
+    let mut ids = Vec::new();
+    let heard = with_heard(|game| {
+        game.replay.recordings_dir = Some(root.path().to_path_buf());
+        game.settings.render_distance = 2;
+        game.settings.simulation_distance = 2;
+        let options = horizon_client::title::WorldOptions {
+            world_type: horizon_client::save::WorldPreset::Flat,
+            ..Default::default()
+        };
+        game.open_integrated(
+            "replay_sp_open",
+            Some("Replay SP open"),
+            Some(1),
+            true,
+            Some(&options),
+        )
+        .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        while !game
+            .remote
+            .as_ref()
+            .is_some_and(|r| r.logged_in && r.joined)
+        {
+            game.poll_remote().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+
+        let req = game.replay_open("from_sp").unwrap();
+        ids.push(req);
+        while game.replay.opening.is_some() && game.pending_entry.is_none() {
+            game.native_replay_requests();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(
+            matches!(
+                game.pending_entry,
+                Some(crate::game::PendingWorldEntry::PreparedReplay { .. })
+            ),
+            "single-player world must close before entering PreparedReplay"
+        );
+        // Simulate a failed world-entry transition via `drop_world_entry`.
+        let entry = game.pending_entry.take().unwrap();
+        game.drop_world_entry(entry);
+
+        while game.pending_save.is_some() || game.integrated.is_some() || game.remote.is_some() {
+            game.poll_closing_save().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+
+        // Also verify `displace_pending_replay` reports its given error.
+        let driver = ReplayDriver::open(&root.path().join("from_sp.mcpr")).unwrap();
+        game.pending_entry = Some(crate::game::PendingWorldEntry::PreparedReplay {
+            driver: Box::new(driver),
+            origin: ReplayOrigin {
+                recording: "displaced".into(),
+                request: 99,
+                archive: None,
+                replacing: None,
+            },
+        });
+        game.displace_pending_replay(ReplayError::WorldBusy);
+    });
+    let [req] = ids[..] else {
+        panic!("expected one request id");
+    };
+    assert_eq!(
+        heard,
+        [
+            format!("failed from_sp Unavailable #{req}"),
+            "failed displaced WorldBusy #99".to_owned(),
+        ]
+    );
+}
+
+/// Mods still hear `input_key` and `mouse_button_pre` while a replay plays.
+#[test]
+#[ignore = "daily"]
+fn mods_hear_input_key_and_mouse_button_pre_during_a_replay() {
+    struct InputRecorder {
+        keys: Arc<Mutex<Vec<String>>>,
+        mouse_pre: Arc<Mutex<Vec<(i32, bool)>>>,
+    }
+    #[mod_api::__subscriptions]
+    impl Hooks for InputRecorder {
+        fn input_key(&self, _: &mut dyn ClientHost, event: &mut mod_api::InputKeyEvent<'_>) {
+            self.keys.lock().unwrap().push(event.key.to_owned());
+        }
+        fn mouse_button_pre(
+            &self,
+            _: &mut dyn ClientHost,
+            event: &mut mod_api::MouseButtonPreEvent,
+        ) -> mod_api::Flow {
+            self.mouse_pre
+                .lock()
+                .unwrap()
+                .push((event.button, event.pressed));
+            mod_api::Flow::Continue
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    write_recording(&root.path().join("input_hooks.mcpr"), 1_000, &[]);
+    let keys = Arc::new(Mutex::new(Vec::new()));
+    let mouse_pre = Arc::new(Mutex::new(Vec::new()));
+    let mods: mod_api::Mods = vec![ModEntry::new(
+        "input_rec",
+        Box::new(InputRecorder {
+            keys: Arc::clone(&keys),
+            mouse_pre: Arc::clone(&mouse_pre),
+        }),
+    )]
+    .into();
+    with_mods(mods, || {
+        crate::game::native_entity_refs::tests::with_client_game(|game| {
+            let answer = game
+                .open_studio_replay(&root.path().join("input_hooks.mcpr").display().to_string())
+                .unwrap();
+            assert_eq!(answer["ok"], true);
+            game.key_input(
+                Some("key.keyboard.g"),
+                Some("key.keyboard.g"),
+                0,
+                mod_api::KeyAction::Press,
+                0,
+            );
+            let mut canceled = false;
+            game.native_mouse_button_pre(0, true, 0, &mut canceled);
+            assert!(!canceled);
+            game.replay_close().unwrap();
+            game.native_replay_requests();
+        });
+    });
+    assert_eq!(*keys.lock().unwrap(), ["key.keyboard.g"]);
+    assert_eq!(*mouse_pre.lock().unwrap(), [(0, true)]);
+}
+
+/// A backward seek in a standalone replay resets difficulty and packet-opened screen backing state.
+#[test]
+#[ignore = "daily"]
+fn a_backward_seek_resets_difficulty_and_packet_opened_screen_backing_state() {
+    use horizon_core::nbt::Tag;
+    use horizon_protocol::packets::play;
+    const CRAFTING: i32 = 12;
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("extras_reset.mcpr");
+    write_packets(
+        &path,
+        1_000,
+        vec![
+            (0, login_packet()),
+            (
+                400,
+                play::Clientbound::ChangeDifficulty(play::ChangeDifficulty {
+                    difficulty: 3,
+                    locked: true,
+                }),
+            ),
+            (
+                500,
+                play::Clientbound::OpenScreen(play::OpenScreen {
+                    container: 1,
+                    menu: CRAFTING,
+                    title: Tag::String("Crafting".into()),
+                }),
+            ),
+        ],
+    );
+    with_heard(|game| {
+        let answer = game
+            .open_studio_replay(&path.display().to_string())
+            .unwrap();
+        assert_eq!(answer["ok"], true);
+        game.seek_studio_replay(700).unwrap();
+        assert_eq!(game.ui.difficulty, 3);
+        assert!(game.level.difficulty_locked);
+        assert!(game.remote.as_ref().unwrap().menu.as_ref().is_some());
+
+        game.seek_studio_replay(200).unwrap();
+        assert_eq!(game.replay_state().unwrap().position_ms, 200);
+        assert_eq!(game.ui.difficulty, 0);
+        assert!(!game.level.difficulty_locked);
+        assert!(game.remote.as_ref().unwrap().menu.as_ref().is_none());
+        assert_eq!(game.screen, crate::game::Screen::Playing);
+
+        game.replay_close().unwrap();
+        game.native_replay_requests();
+    });
+}

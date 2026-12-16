@@ -296,7 +296,7 @@ impl Game<'_> {
     }
 
     /// Every dialog screen goes (a disconnect, or the level loading screen).
-    pub(super) fn close_dialogs(&mut self) {
+    pub(in crate::game) fn close_dialogs(&mut self) {
         self.dialogs = DialogState::default();
     }
 

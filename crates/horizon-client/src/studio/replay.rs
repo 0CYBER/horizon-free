@@ -262,7 +262,7 @@ impl PacketSource for ReplayDriver {
         // The end is the clock reaching `end_ms`; every packet is at or before it, so all of
         // them have been handed out by then.
         if target_ms >= self.end_ms {
-            if self.looping {
+            if self.looping && self.end_ms > 0 {
                 self.seek(0)?;
             } else {
                 self.finished = true;
@@ -648,6 +648,37 @@ mod tests {
             2,
             "the Login and the packet at 200"
         );
+
+        let _ = fs::remove_file(mcpr_path);
+        let _ = fs::remove_dir(temp_dir);
+    }
+
+    #[test]
+    fn a_zero_length_looping_recording_does_not_requeue_every_advance() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "replay_driver_zero_loop_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&temp_dir);
+        let mcpr_path = temp_dir.join("zero_loop_test.mcpr");
+        let meta = Metadata {
+            duration: 0,
+            ..Default::default()
+        };
+        let mut writer = McprWriter::new(mcpr_path.clone(), meta).unwrap();
+        let (login_id, login_payload) = play_login_packet();
+        writer.write_packet(0, login_id, &login_payload).unwrap();
+        writer.finish(0).unwrap();
+
+        let mut driver = ReplayDriver::open(&mcpr_path).unwrap();
+        driver.set_looping(true);
+        assert_eq!(driver.duration_ms(), 0);
+        let first = driver.advance(Duration::from_millis(16)).unwrap();
+        assert_eq!(first.len(), 1);
+        assert!(driver.is_finished());
+        let second = driver.advance(Duration::from_millis(16)).unwrap();
+        assert!(second.is_empty());
+        assert!(driver.is_finished());
 
         let _ = fs::remove_file(mcpr_path);
         let _ = fs::remove_dir(temp_dir);

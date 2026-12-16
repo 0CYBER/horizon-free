@@ -538,6 +538,19 @@ impl Game<'_> {
         self.cooldowns = Default::default();
         self.sleeping = None;
         self.sleep_timer = 0;
+        self.ui.difficulty = 0;
+        self.level.difficulty_locked = false;
+        self.remote_world_options_difficulty(self.ui.difficulty, self.level.difficulty_locked);
+        self.remote_close_local();
+        self.close_dialogs();
+        self.link_prompt = None;
+        self.command_prompt = None;
+        self.server_packs.prompt = None;
+        self.book = None;
+        self.sign_edit = None;
+        self.ui.death_time = 0;
+        self.ui.death_confirm = None;
+        self.ui.death_cause = None;
     }
 
     fn dispatch_studio_replay_packets(
