@@ -1,0 +1,9 @@
+# Hurt advancement triggers at every player-caused hurt and environmental player hurt, using prepared vanilla resources.
+horizon-client game::combat::criterion_trigger_tests::player_hurt_entity_fires_for_melee_smash_spear_and_thorns_hurts lib daily resources
+horizon-client game::combat::criterion_trigger_tests::a_sweep_secondary_hurt_fires_player_hurt_entity lib daily resources
+horizon-client game::combat::criterion_trigger_tests::thorns_reflect_fires_player_hurt_entity lib daily resources
+horizon-client game::combat::criterion_trigger_tests::entity_hurt_player_fires_for_mob_and_environmental_hurts lib daily resources
+horizon-client game::combat::criterion_trigger_tests::an_immune_sulfur_cube_spear_hit_fires_no_player_hurt_entity lib daily resources
+horizon-client game::combat::criterion_trigger_tests::entity_hurt_player_reads_effects_at_the_hurt_not_the_drain lib daily resources
+horizon-client game::combat::criterion_trigger_tests::entity_hurt_player_takes_the_stashed_view_after_difficulty_scaling lib daily resources
+horizon-client game::combat::criterion_trigger_tests::entity_hurt_player_fallback_view_is_indirect_for_indirect_magic lib daily resources

@@ -909,6 +909,25 @@ impl Game<'_> {
             recipes: asked.recipes.then(|| g.recipe_book.recipes.clone()),
         }
     }
+    /// The player's active effects as `EntityPredicate` sees them, at this
+    /// moment. A hurt stashes these with its view so a predicate requiring
+    /// an effect the hit applies only afterwards (a shulker bullet's
+    /// levitation) does not grant on that hit: the trigger belongs inside
+    /// `hurtServer`, before the post-hit effects.
+    pub(in crate::game) fn player_effect_views(&self) -> Vec<adv::EffectView> {
+        self.potions
+            .effects
+            .list
+            .iter()
+            .map(|e| adv::EffectView {
+                id: horizon_client::brewing::namespaced(e.id).to_owned(),
+                amplifier: e.amplifier,
+                duration: e.duration,
+                ambient: e.ambient,
+                visible: e.visible,
+            })
+            .collect()
+    }
     /// [`Self::player_entity`] for `trigger`'s criteria: what the player
     /// looks at, and its level, statistics, advancements and recipes, only
     /// when one of them may ask (a ray against every entity and copies of
@@ -1009,19 +1028,7 @@ impl Game<'_> {
             equipment: eq,
             slots: slots.unwrap_or_default(),
             vehicle,
-            effects: self
-                .potions
-                .effects
-                .list
-                .iter()
-                .map(|e| adv::EffectView {
-                    id: horizon_client::brewing::namespaced(e.id).to_owned(),
-                    amplifier: e.amplifier,
-                    duration: e.duration,
-                    ambient: e.ambient,
-                    visible: e.visible,
-                })
-                .collect(),
+            effects: self.player_effect_views(),
             gamemode: Some(self.mode.name().to_owned()),
             team: self.player_team().map(|t| t.name.clone()),
             entity_tags: Some(
@@ -2437,8 +2444,18 @@ impl Game<'_> {
         );
     }
     /// `EntityHurtPlayerTrigger`: the player and the damage it took.
-    pub(super) fn trigger_entity_hurt_player(&mut self, damage: &adv::DamageView) {
-        let me = self.player_entity_for("minecraft:entity_hurt_player");
+    /// `effects` is the player's effects at the hurt, stashed with a known
+    /// view: a hit that applies an effect afterwards must not satisfy a
+    /// predicate requiring it.
+    pub(super) fn trigger_entity_hurt_player(
+        &mut self,
+        damage: &adv::DamageView,
+        effects: Option<&[adv::EffectView]>,
+    ) {
+        let mut me = self.player_entity_for("minecraft:entity_hurt_player");
+        if let Some(effects) = effects {
+            me.effects = effects.to_vec();
+        }
         let damage = damage.clone();
         self.trigger("minecraft:entity_hurt_player", move |c, w| {
             let pctx = adv::Entities {

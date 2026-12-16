@@ -104,6 +104,16 @@ pub(super) struct CombatTracker {
     pending: Vec<PendingAttacker>,
     /// `pending` for a direct entity with no causing entity: only its name.
     pending_direct: Vec<(String, Text)>,
+    /// `ENTITY_HURT_PLAYER` views stashed by the hurts that know their
+    /// causing and direct entities (`hurt_player_from`, a falling block),
+    /// each with the player's effects at that hurt: fired by `record_combat`
+    /// when the hurt's `Criterion` event drains, so environmental hurts
+    /// reach the same trigger from the same place and no hurt fires it
+    /// twice.
+    pub(super) criterion_views: Vec<(
+        horizon_client::advancements::DamageView,
+        Vec<horizon_client::advancements::EffectView>,
+    )>,
     /// The lengths of `pending` and `pending_direct` before the first
     /// attacker noted for the hurt being dealt now (`forget_noted`).
     noted_since: Option<(usize, usize)>,
@@ -621,16 +631,22 @@ impl Game<'_> {
             let (name, amount) = match e {
                 // LivingEntity.hurtServer reached resolvePlayerResponsibleForDamage:
                 // every hit that got past the cooldown, absorbed or blocked too.
-                MotionEvent::Health(HealthEvent::Criterion { source, .. }) => {
+                MotionEvent::Health(HealthEvent::Criterion {
+                    source,
+                    original,
+                    amount: dealt,
+                    blocked,
+                }) => {
                     if let Some(d) = self.health_resources.damage.definition(*source) {
+                        let name = d.name.clone();
                         let attacker = match recorded.take() {
-                            Some((t, id)) if t == d.name => Some(id),
+                            Some((t, id)) if t == name => Some(id),
                             _ => {
                                 if let Some(pending) = self
                                     .combat
                                     .pending
                                     .iter()
-                                    .find(|pending| pending.damage_type == d.name)
+                                    .find(|pending| pending.damage_type == name)
                                 {
                                     let attacker_uuid = self.persist.uuid_of(pending.attacker.0);
                                     self.combat.last_hurt_by =
@@ -644,6 +660,90 @@ impl Game<'_> {
                         };
                         if let Some(id) = attacker {
                             self.resolve_player_responsible_for_player(id);
+                        }
+                        // `LivingEntity.hurtServer`'s tail: ENTITY_HURT_PLAYER
+                        // for every hurt that reached it (this event is its
+                        // emission), environmental ones included. A hurt that
+                        // knew its entities stashed its view; the rest carry
+                        // the attacker the combat record resolved, if any.
+                        if self.player.is_some() {
+                            // A stashed view belongs to its own hurt: the
+                            // `Criterion` event carries that hurt's dealt
+                            // and blocked amounts, so match on kind, dealt
+                            // and blocked, not the damage type alone (a
+                            // dragon's breath must not take an evoker
+                            // fang's view, both `indirect_magic` in one
+                            // turn). Deliberately not `original`: the
+                            // stash holds the amount `hurt_player_from`
+                            // was called with, before Easy/Hard difficulty
+                            // scaling, while the event's `original` is
+                            // after it. Stashes are in hurt order, so the
+                            // first match is this hurt; its `original` is
+                            // overwritten with the event's below, which is
+                            // what vanilla's `dealt` predicate reads.
+                            let (mut view, effects) = self
+                                .combat
+                                .criterion_views
+                                .iter()
+                                .position(|(v, _)| {
+                                    v.kind == name && v.actual == *dealt && v.blocked == *blocked
+                                })
+                                .map(|i| self.combat.criterion_views.remove(i))
+                                .map(|(view, effects)| (view, Some(effects)))
+                                .unwrap_or_else(|| {
+                                    let source_view = attacker
+                                        .and_then(|id| {
+                                            self.mobs
+                                                .iter()
+                                                .find(|m| m.id == id)
+                                                .map(|m| self.mob_entity(m))
+                                        })
+                                        .or_else(|| {
+                                            attacker.and_then(|id| {
+                                                let target = Target::Dragon(id);
+                                                self.target_position(target)
+                                                    .map(|_| self.entity_view_of(target))
+                                            })
+                                        });
+                                    // The attacker resolved above is only
+                                    // the causing entity. For a hurt whose
+                                    // type names its projectile (`arrow`,
+                                    // `indirect_magic`'s cloud/potion, ...)
+                                    // or that noted a direct entity with no
+                                    // causing one, the direct entity is not
+                                    // the attacker: leave it unset (we hold
+                                    // no view of it here) and report the
+                                    // hurt indirect, rather than crediting
+                                    // the attacker as direct. Otherwise
+                                    // direct == causing (both the attacker's
+                                    // view, or both absent sourceless), so
+                                    // the hurt is direct.
+                                    let indirect =
+                                        horizon_client::health::names_its_projectile(&name)
+                                            || self
+                                                .combat
+                                                .pending_direct
+                                                .iter()
+                                                .any(|(t, _)| t == &name);
+                                    (
+                                        horizon_client::advancements::DamageView {
+                                            kind: name.clone(),
+                                            direct: if indirect {
+                                                None
+                                            } else {
+                                                source_view.clone()
+                                            },
+                                            is_direct: !indirect,
+                                            source: source_view,
+                                            original: *original,
+                                            actual: *dealt,
+                                            blocked: *blocked,
+                                        },
+                                        None,
+                                    )
+                                });
+                            view.original = *original;
+                            self.trigger_entity_hurt_player(&view, effects.as_deref());
                         }
                     }
                     continue;
@@ -740,6 +840,7 @@ impl Game<'_> {
         }
         self.combat.pending.clear();
         self.combat.pending_direct.clear();
+        self.combat.criterion_views.clear();
         self.combat.noted_since = None;
         self.combat.projectile_direct = None;
         self.combat.projectile_attacker = None;
@@ -1682,6 +1783,10 @@ mod bee_sting_tests;
 #[cfg(test)]
 #[path = "combat/death_message_tests.rs"]
 mod death_message_tests;
+
+#[cfg(test)]
+#[path = "combat/criterion_trigger_tests.rs"]
+mod criterion_trigger_tests;
 #[cfg(test)]
 #[path = "combat/mob_weapon_hit_tests.rs"]
 mod mob_weapon_hit_tests;

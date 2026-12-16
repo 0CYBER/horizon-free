@@ -300,13 +300,8 @@ impl Game<'_> {
             // Player.attack: setLastHurtMob only inside `if (wasHurt)` — a
             // refused hit must not summon a tamed wolf onto the target.
             self.combat.last_hurt_mob = Some((self.mobs[index].id, self.world.game_time));
-            let victim = self.mob_entity(&self.mobs[index]);
-            self.player_hit(
-                &victim,
-                creatures::damage_type(source.kind, true),
-                None,
-                amount,
-            );
+            // PLAYER_HURT_ENTITY fired inside `hurt_by_player`, where every
+            // player-caused mob hurt passes.
         }
         if let Some(p) = self.player.as_mut() {
             if p.attack_log.len() >= 64 {

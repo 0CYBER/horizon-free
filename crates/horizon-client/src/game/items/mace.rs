@@ -371,6 +371,8 @@ impl Game<'_> {
             source,
             Some(&mut breach),
         );
+        // Captured now: the outbox handed back below can hurt this mob again.
+        let tail_ran = self.mobs[index].hurt_tail_ran;
         self.mobs[index].attacker_aim = None;
         self.mobs[index].creative_attacker = false;
         self.settle_creaking_hurt(id);
@@ -397,6 +399,19 @@ impl Game<'_> {
         self.award_dealt_stats(resisted, absorbed);
         if hurt && self.mobs[index].health != old_health {
             self.mob_damage_event(self.mobs[index].id);
+        }
+        if hurt && tail_ran {
+            // `LivingEntity.hurtServer`: PLAYER_HURT_ENTITY whenever the
+            // causing entity is a ServerPlayer, here at the tail of the one
+            // entry every player-caused mob hurt comes through (melee, mace
+            // smash and sweep, spear, thorns), so none of them can miss it
+            // and none can fire it twice. A hit the mob shrugged off before
+            // the tail (a sulfur cube with a block, `damage_with` still true)
+            // never reached it and must not fire: the tail ran or it did
+            // not, whatever the health did.
+            let victim = self.mob_entity(&self.mobs[index]);
+            let kind = horizon_client::health::damage_type(source.kind, true);
+            self.player_hit(&victim, kind, None, amount);
         }
         hurt
     }

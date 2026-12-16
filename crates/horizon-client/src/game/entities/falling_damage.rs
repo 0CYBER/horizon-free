@@ -461,21 +461,25 @@ impl Game<'_> {
         if outcome.hurt {
             // LivingEntity.hurtServer: ENTITY_HURT_PLAYER, the falling block
             // (`DamageSources.fallingBlock(this)` and the like) being both the
-            // causing and the direct entity.
+            // causing and the direct entity. Stashed for `record_combat` to
+            // fire with the hurt's Criterion event, as in `hurt_player_from`.
             let block = horizon_client::advancements::EntityView {
                 kind: "minecraft:falling_block".into(),
                 position: [position.x, position.y, position.z],
                 ..Default::default()
             };
-            self.trigger_entity_hurt_player(&horizon_client::advancements::DamageView {
-                kind: kind.to_owned(),
-                direct: Some(block.clone()),
-                is_direct: true,
-                source: Some(block),
-                original: amount,
-                actual: outcome.dealt,
-                blocked: false,
-            });
+            self.combat.criterion_views.push((
+                horizon_client::advancements::DamageView {
+                    kind: kind.to_owned(),
+                    direct: Some(block.clone()),
+                    is_direct: true,
+                    source: Some(block),
+                    original: amount,
+                    actual: outcome.dealt,
+                    blocked: false,
+                },
+                self.player_effect_views(),
+            ));
         }
     }
 }
