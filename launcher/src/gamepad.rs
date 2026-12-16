@@ -38,6 +38,17 @@ const REPEAT_EVERY: Duration = Duration::from_millis(110);
 const STICK_MOVES: f32 = 0.55;
 /// The right stick's dead zone.
 const STICK_SCROLLS: f32 = 0.2;
+/// How far a pushed stick falls back before it lets go. Between this and the thresholds above
+/// a stick keeps the direction (or scroll) it already had, so jitter at a threshold does not
+/// press again and again: each crossing used to read as a fresh push, bypassing the repeat
+/// timing below, and a flickering Activate toggled the focused control (the account chip)
+/// open and shut without pause.
+const STICK_RELEASES: f32 = 0.35;
+const SCROLL_RELEASES: f32 = 0.12;
+/// How long a button must be seen held before it presses. A pad whose reported state flickers
+/// press/release (a virtual pad behind a real one, say) otherwise activates the focused
+/// control at the flicker's rate; a real press is held far longer than this.
+const BUTTON_SETTLE: Duration = Duration::from_millis(30);
 
 /// How far the right stick pushed all the way scrolls in a [`TICK`].
 const SCROLL_SPEED: f32 = 20.;
@@ -101,32 +112,85 @@ impl Launcher {
     }
 }
 
-/// What every pad together holds at one moment.
+/// What every pad together holds at one moment, sticks raw: the thresholds (with hysteresis)
+/// are the Reader's, which alone knows what was held last.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Held {
-    dir: Option<Dir>,
+    dpad: Option<Dir>,
+    /// The left stick, pushed furthest of the pads: (right, up).
+    left: (f32, f32),
     a: bool,
     b: bool,
     lb: bool,
     rb: bool,
-    /// The right stick, past its dead zone: (right, up).
-    scroll: (f32, f32),
+    /// The right stick, pushed furthest of the pads: (right, up).
+    right: (f32, f32),
 }
 
-/// Turns what the pads hold, moment by moment, into presses: a button counts when it goes down,
-/// a direction when it is pushed and then on repeat.
+/// One button's hold: when it was first seen down, and whether it has pressed for this hold.
+#[derive(Clone, Copy, Default)]
+struct ButtonHold {
+    since: Option<Instant>,
+    emitted: bool,
+}
+
+impl ButtonHold {
+    /// Whether this hold presses now: held for BUTTON_SETTLE, once per hold. A flicker that
+    /// lets go first never presses.
+    fn press(&mut self, held: bool, at: Instant) -> bool {
+        if !held {
+            *self = Self::default();
+            return false;
+        }
+        if self.emitted {
+            return false;
+        }
+        let since = *self.since.get_or_insert(at);
+        if at.duration_since(since) >= BUTTON_SETTLE {
+            self.emitted = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Seen down but not yet pressed: the reader keeps ticking so the settle is measured even
+    /// when the pad goes quiet.
+    fn pending(&self) -> bool {
+        self.since.is_some() && !self.emitted
+    }
+}
+
+/// Turns what the pads hold, moment by moment, into presses: a button counts once it has been
+/// held a settle span, a direction when it is pushed and then on repeat.
 #[derive(Default)]
 struct Reader {
-    last: Held,
-    /// The direction held, when it moved last and whether it has begun repeating.
+    /// The direction the stick already had, kept through the hysteresis band.
+    stick: Option<Dir>,
+    /// Whether the right stick is already scrolling, kept through its band likewise.
+    scrolling: bool,
+    /// A, B, LB, RB, in that order.
+    buttons: [ButtonHold; 4],
+    /// The direction held last read, when it moved last and whether it has begun repeating.
     moving: Option<(Dir, Instant, bool)>,
+    /// What the last read held, for busy(): its direction and scroll.
+    last_dir: Option<Dir>,
+    last_scroll: (f32, f32),
 }
 
 impl Reader {
     fn read(&mut self, now: Held, at: Instant) -> Vec<Press> {
         let mut presses = Vec::new();
-        let last = std::mem::replace(&mut self.last, now);
-        match (now.dir, self.moving) {
+        // The D-pad is digital; the stick keeps its direction until it falls back past
+        // STICK_RELEASES, so jitter at STICK_MOVES is one push, not many.
+        let stick = stick_dir(now.left.0, now.left.1, STICK_MOVES).or_else(|| {
+            self.stick
+                .filter(|&dir| stick_toward(now.left, dir) >= STICK_RELEASES)
+        });
+        self.stick = stick;
+        let dir = now.dpad.or(stick);
+        self.last_dir = dir;
+        match (dir, self.moving) {
             (None, _) => self.moving = None,
             (Some(dir), Some((held, since, repeating))) if held == dir => {
                 let wait = if repeating {
@@ -144,32 +208,53 @@ impl Reader {
                 self.moving = Some((dir, at, false));
             }
         }
-        if now.a && !last.a {
+        if self.buttons[0].press(now.a, at) {
             presses.push(Press::Activate);
         }
-        if now.b && !last.b {
+        if self.buttons[1].press(now.b, at) {
             presses.push(Press::Back);
         }
-        if now.lb && !last.lb {
+        if self.buttons[2].press(now.lb, at) {
             presses.push(Press::Page(-1));
         }
-        if now.rb && !last.rb {
+        if self.buttons[3].press(now.rb, at) {
             presses.push(Press::Page(1));
         }
-        if now.scroll != (0., 0.) {
-            presses.push(Press::Scroll(now.scroll.0, now.scroll.1));
+        let reach = now.right.0.hypot(now.right.1);
+        if self.scrolling && reach < SCROLL_RELEASES {
+            self.scrolling = false;
+        }
+        if !self.scrolling && reach >= STICK_SCROLLS {
+            self.scrolling = true;
+        }
+        let scroll = if self.scrolling { now.right } else { (0., 0.) };
+        self.last_scroll = scroll;
+        if scroll != (0., 0.) {
+            presses.push(Press::Scroll(scroll.0, scroll.1));
         }
         presses
     }
 
     /// Whether something is held that acts again without the pad changing: a direction's repeat,
-    /// the right stick's scroll.
+    /// the right stick's scroll, a button still settling.
     fn busy(&self) -> bool {
-        self.last.dir.is_some() || self.last.scroll != (0., 0.)
+        self.last_dir.is_some()
+            || self.last_scroll != (0., 0.)
+            || self.buttons.iter().any(ButtonHold::pending)
     }
 }
 
-/// The direction of a stick at (`x`, `y`), up positive, once it is pushed past `past`: its
+/// How far (x, y) points toward dir, up positive.
+fn stick_toward((x, y): (f32, f32), dir: Dir) -> f32 {
+    match dir {
+        Dir::Right => x,
+        Dir::Left => -x,
+        Dir::Up => y,
+        Dir::Down => -y,
+    }
+}
+
+/// The direction of a stick at (x, y), up positive, once it is pushed past past: its
 /// larger axis.
 fn stick_dir(x: f32, y: f32, past: f32) -> Option<Dir> {
     if x.abs().max(y.abs()) < past {
@@ -200,8 +285,17 @@ pub(crate) fn start() -> Option<async_channel::Receiver<Press>> {
             loop {
                 // Asleep until a pad changes, unless what is held acts again by itself.
                 let timeout = reader.busy().then_some(TICK);
+                let waited = Instant::now();
                 if gilrs.next_event_blocking(timeout).is_some() {
                     while gilrs.next_event().is_some() {}
+                } else {
+                    let rest = TICK.saturating_sub(waited.elapsed());
+                    if !rest.is_zero() {
+                        // Blocking returned empty early: gilrs' event thread is gone (on macOS its
+                        // HID manager would not open or exited), so sleep the rest of the tick
+                        // instead of spinning and flooding Scroll while busy().
+                        std::thread::sleep(rest);
+                    }
                 }
                 for press in reader.read(held(&gilrs), Instant::now()) {
                     if tx.send_blocking(press).is_err() {
@@ -219,7 +313,6 @@ fn held(gilrs: &gilrs::Gilrs) -> Held {
     use gilrs::{Axis, Button};
     let mut held = Held::default();
     let (mut left, mut right) = ((0f32, 0f32), (0f32, 0f32));
-    let mut pad_dir = None;
     for (_, pad) in gilrs.gamepads() {
         held.a |= pad.is_pressed(Button::South);
         held.b |= pad.is_pressed(Button::East);
@@ -232,7 +325,7 @@ fn held(gilrs: &gilrs::Gilrs) -> Held {
             (Button::DPadRight, Dir::Right),
         ];
         if let Some(&(_, dir)) = dpad.iter().find(|(b, _)| pad.is_pressed(*b)) {
-            pad_dir.get_or_insert(dir);
+            held.dpad.get_or_insert(dir);
         }
         // Of several pads, the stick pushed furthest.
         let further = |a: (f32, f32), b: (f32, f32)| {
@@ -251,10 +344,8 @@ fn held(gilrs: &gilrs::Gilrs) -> Held {
             (pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)),
         );
     }
-    held.dir = pad_dir.or_else(|| stick_dir(left.0, left.1, STICK_MOVES));
-    if right.0.hypot(right.1) >= STICK_SCROLLS {
-        held.scroll = right;
-    }
+    held.left = left;
+    held.right = right;
     held
 }
 
@@ -267,7 +358,7 @@ mod tests {
         let t0 = Instant::now();
         let ms = |n| t0 + Duration::from_millis(n);
         let down = Held {
-            dir: Some(Dir::Down),
+            dpad: Some(Dir::Down),
             ..Held::default()
         };
         let mut r = Reader::default();
@@ -277,21 +368,81 @@ mod tests {
         assert_eq!(r.read(down, ms(400)), vec![Press::Move(Dir::Down)]);
         assert_eq!(r.read(down, ms(480)), vec![]);
         assert_eq!(r.read(down, ms(510)), vec![Press::Move(Dir::Down)]);
-        // Let go, and A held over several reads presses once.
+        // Let go, and A held over several reads presses once, once it has settled.
         let a = Held {
             a: true,
             ..Held::default()
         };
         assert_eq!(r.read(Held::default(), ms(520)), vec![]);
-        assert_eq!(r.read(a, ms(530)), vec![Press::Activate]);
+        assert_eq!(r.read(a, ms(530)), vec![]);
+        assert_eq!(r.read(a, ms(565)), vec![Press::Activate]);
         assert_eq!(r.read(a, ms(600)), vec![]);
         // Another direction moves at once, without waiting for a repeat.
         let left = Held {
-            dir: Some(Dir::Left),
+            dpad: Some(Dir::Left),
             ..Held::default()
         };
         assert_eq!(r.read(down, ms(610)), vec![Press::Move(Dir::Down)]);
         assert_eq!(r.read(left, ms(620)), vec![Press::Move(Dir::Left)]);
+    }
+
+    #[test]
+    fn a_button_that_flickers_never_presses_and_a_held_one_presses_once() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let held = |a: bool| Held {
+            a,
+            ..Held::default()
+        };
+        let mut r = Reader::default();
+        // Press and let go faster than the settle, again and again: no press, so nothing
+        // toggles the focused control at the flicker's rate.
+        assert_eq!(r.read(held(true), ms(0)), vec![]);
+        assert_eq!(r.read(held(false), ms(10)), vec![]);
+        assert_eq!(r.read(held(true), ms(20)), vec![]);
+        assert_eq!(r.read(held(false), ms(25)), vec![]);
+        assert_eq!(r.read(held(true), ms(30)), vec![]);
+        assert_eq!(r.read(held(false), ms(40)), vec![]);
+        // Held steadily it presses once the settle passes, and not again while held.
+        assert_eq!(r.read(held(true), ms(50)), vec![]);
+        assert_eq!(r.read(held(true), ms(85)), vec![Press::Activate]);
+        assert_eq!(r.read(held(true), ms(200)), vec![]);
+    }
+
+    #[test]
+    fn a_stick_jittering_at_its_threshold_is_one_push_not_many() {
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let push = |x: f32| Held {
+            left: (x, 0.),
+            ..Held::default()
+        };
+        let mut r = Reader::default();
+        assert_eq!(r.read(push(0.8), ms(0)), vec![Press::Move(Dir::Right)]);
+        // Dip under the push threshold but not under the release one: still the same push,
+        // so no fresh move and no repeat before its time.
+        assert_eq!(r.read(push(0.5), ms(50)), vec![]);
+        assert_eq!(r.read(push(0.56), ms(100)), vec![]);
+        assert_eq!(r.read(push(0.5), ms(200)), vec![]);
+        // Fall back past the release and push again: a fresh push moves at once.
+        assert_eq!(r.read(push(0.2), ms(250)), vec![]);
+        assert_eq!(r.read(push(0.56), ms(300)), vec![Press::Move(Dir::Right)]);
+    }
+
+    #[test]
+    fn the_right_stick_scrolls_through_its_hysteresis_band() {
+        let t0 = Instant::now();
+        let right = |x: f32| Held {
+            right: (x, 0.),
+            ..Held::default()
+        };
+        let mut r = Reader::default();
+        assert_eq!(r.read(right(0.25), t0), vec![Press::Scroll(0.25, 0.)]);
+        // Under the dead zone but not under the release: still scrolling.
+        assert_eq!(r.read(right(0.15), t0), vec![Press::Scroll(0.15, 0.)]);
+        assert_eq!(r.read(right(0.05), t0), vec![]);
+        // Back in the band without passing the dead zone again: not scrolling.
+        assert_eq!(r.read(right(0.15), t0), vec![]);
     }
 
     #[test]
