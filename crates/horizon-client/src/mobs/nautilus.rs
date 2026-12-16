@@ -473,18 +473,14 @@ fn find_target(
     // NEAREST_VISIBLE_LIVING_ENTITIES.findClosest(isHostileTarget): the
     // nearest #nautilus_hostiles in water that the nautilus can see
     // (`Sensor.isEntityTargetable`: line of sight).
-    let mut near: Vec<(f64, u32)> = w
-        .nearby(m.position, 16.0, |s| {
-            s.species == Species::Pufferfish && in_water_at(w, s.position)
-        })
-        .map(|s| (s.position.distance_squared(m.position), s.id))
-        // TargetingConditions.range(16): feet to feet.
-        .filter(|&(d, _)| d <= 16.0 * 16.0)
-        .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
-    near.into_iter()
-        .map(|(_, id)| Who::Mob(id))
-        .find(|&who| m.sees(w, who))
+    w.nearest(m.position, 16.0, |s| {
+        s.species == Species::Pufferfish
+            && in_water_at(w, s.position)
+            // TargetingConditions.range(16): feet to feet.
+            && s.position.distance_squared(m.position) <= 16.0 * 16.0
+            && m.sees(w, Who::Mob(s.id))
+    })
+    .map(|s| Who::Mob(s.id))
 }
 /// `hurtServer`: `NautilusAi.setAngerTarget` for 400 ticks.
 pub fn after_hurt(m: &mut Mob, source: &super::Damage) {

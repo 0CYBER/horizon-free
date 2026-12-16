@@ -2301,27 +2301,19 @@ impl Goal for HuntHoglin {
         let range = m.attrs.follow_range;
         let pos = Vec3::new(m.position.x, m.eye_y(), m.position.z);
         let id = m.id;
-        if cx
-            .w
-            .nearby(pos, range, |s| {
-                s.id != id && s.species == Species::Piglin && !s.baby && s.hunted_recently
-            })
-            .next()
-            .is_some()
-        {
+        if cx.w.any_nearby(pos, range, |s| {
+            s.id != id && s.species == Species::Piglin && !s.baby && s.hunted_recently
+        }) {
             return false;
         }
-        let hoglins: Vec<(u32, Vec3)> =
-            // PiglinSpecificSensor: only a hoglin that `canBeHunted`.
-            cx.w.nearby(pos, range, |s| s.huntable)
-                .map(|s| (s.id, s.position))
-                .collect();
-        self.found = hoglins
-            .into_iter()
-            .find(|&(hoglin, at)| {
-                m.distance_sqr(at) <= range * range && m.sees(cx.w, Who::Mob(hoglin))
+        // PiglinSpecificSensor: only a hoglin that `canBeHunted`.
+        self.found =
+            cx.w.nearest(pos, range, |s| {
+                s.huntable
+                    && m.distance_sqr(s.position) <= range * range
+                    && m.sees(cx.w, Who::Mob(s.id))
             })
-            .map(|(hoglin, _)| hoglin);
+            .map(|s| s.id);
         self.found.is_some()
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {

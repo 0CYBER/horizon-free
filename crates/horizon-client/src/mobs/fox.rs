@@ -872,29 +872,26 @@ fn has_shelter(m: &Mob, w: &MobWorld) -> bool {
 /// keep watch over (`FoxAlertableEntitiesSelector`).
 fn alertable(m: &Mob, w: &MobWorld) -> bool {
     let (from, id, y) = (m.position, m.id, m.position.y);
-    let mob = w
-        .nearby(from, 12.0, |s: &Seen| {
-            s.id != id
-                && (s.position.y - y).abs() <= 6.0
-                && {
-                    // `TargetingConditions.testInvisible`: the range shrinks
-                    // with visibility, floor 2.
-                    let range = if s.has_effect("invisibility") {
-                        2.0
-                    } else {
-                        12.0
-                    };
-                    m.distance_sqr(s.position) <= range * range
-                }
-                && match s.species {
-                    Species::Fox => false,
-                    Species::Chicken | Species::Rabbit => true,
-                    Species::Wolf | Species::Cat | Species::Parrot | Species::Nautilus => !s.tame,
-                    _ => true,
-                }
-        })
-        .next()
-        .is_some();
+    let mob = w.any_nearby(from, 12.0, |s: &Seen| {
+        s.id != id
+            && (s.position.y - y).abs() <= 6.0
+            && {
+                // `TargetingConditions.testInvisible`: the range shrinks
+                // with visibility, floor 2.
+                let range = if s.has_effect("invisibility") {
+                    2.0
+                } else {
+                    12.0
+                };
+                m.distance_sqr(s.position) <= range * range
+            }
+            && match s.species {
+                Species::Fox => false,
+                Species::Chicken | Species::Rabbit => true,
+                Species::Wolf | Species::Cat | Species::Parrot | Species::Nautilus => !s.tame,
+                _ => true,
+            }
+    });
     mob || w.selected_player().is_some_and(|p| {
         p.alive
             && !p.creative
