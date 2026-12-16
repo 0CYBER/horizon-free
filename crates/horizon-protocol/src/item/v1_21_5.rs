@@ -4,6 +4,13 @@ use super::*;
 use crate::Error;
 
 pub(super) fn read(kind: i32, r: &mut Reader) -> Result<Option<Vec<u8>>> {
+    if matches!(kind, component::CONSUMABLE | component::DEATH_PROTECTION)
+        && matches!(ids::active(), Some((_, ids::Way::Up)))
+    {
+        // An older client writes the sounds and mob effects of its own registries and a teleport_randomly
+        // effect without the directional_particles flag that 26.3 added.
+        return consume_rewrite(kind, r, true).map(Some);
+    }
     if matches!(
         kind,
         component::ENTITY_DATA
@@ -503,11 +510,16 @@ fn consume_effect_rewrite(r: &mut Reader, up: bool) -> Result<Vec<u8>> {
         2 => {
             w.varint(2);
         }
-        // teleport_randomly: diameter, directionalParticles.
+        // teleport_randomly: diameter, and directionalParticles from 26.3 on. Every older version lacks the
+        // flag: it is left out when written for one, and comes back as true (the default) when read from one.
         3 => {
             w.varint(3);
             w.f32(r.f32()?);
-            w.bool(r.bool()?);
+            if up {
+                w.bool(true);
+            } else {
+                r.bool()?;
+            }
         }
         // play_sound.
         4 => {
