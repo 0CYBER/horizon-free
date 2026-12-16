@@ -120,6 +120,65 @@ class CompileLockTests(unittest.TestCase):
         self.assertTrue(self.turn("build").acquire())
         self.assertEqual(self.clock.slept, 0)
 
+    def test_slots_come_from_the_env_and_default_to_one(self):
+        for value, slots in ((None, 1), ("1", 1), ("3", 3), ("0", 1), ("-2", 1), ("99", 16), ("x", 1), ("2.5", 1)):
+            environ = dict(MAC)
+            if value is not None:
+                environ["HORIZON_COMPILE_LOCK_SLOTS"] = value
+            turn = Turn("pr", folder=self.folder, environ=environ, platform="darwin", clock=self.clock,
+                        sleep=self.clock.sleep, say=self.lines.append)
+            self.assertEqual(turn.slots, slots, value)
+
+    @needs_flock
+    def test_two_slots_run_two_compiles_side_by_side(self):
+        environ = dict(MAC, HORIZON_COMPILE_LOCK_SLOTS="2")
+        first, second = self.turn("pr", environ=environ), self.turn("pr", job="second", environ=environ)
+        self.assertTrue(first.acquire())
+        self.assertTrue(second.acquire(), "the second slot is free while the first is held")
+        self.assertNotEqual(first.slot, second.slot)
+        third = self.turn("pr", job="third", environ=environ)
+        third.open()
+        self.assertFalse(third.try_turn(), "both slots held")
+        first.release()
+        self.assertTrue(third.try_turn(), "the freed slot can be taken")
+        self.assertEqual(sorted(os.listdir(self.folder)),
+                         ["holder", "priority", "turn", "turn1", "waiting"],
+                         "the first slot keeps the plain `turn` an older checkout locks")
+        second.release()
+        third.release()
+
+    @needs_flock
+    def test_slots_keep_the_priority_order(self):
+        environ = dict(MAC, HORIZON_COMPILE_LOCK_SLOTS="2")
+        main = self.turn("main", job="parity-main", environ=environ)
+        main.open()
+        self.assertTrue(main.arrive())  # here, but has taken no slot yet
+        pr = self.turn("pr", environ=environ)
+        pr.open()
+        self.assertFalse(pr.try_turn(), "a pull request waits while a priority job is here, slots or not")
+        self.assertTrue(pr.ahead)
+        self.assertTrue(main.try_turn())
+        main.release()
+
+    @needs_flock
+    def test_a_pull_request_gives_back_only_its_own_slot(self):
+        environ = dict(MAC, HORIZON_COMPILE_LOCK_SLOTS="2")
+        main, giver, other = (self.turn("main", job="parity-main", environ=environ),
+                              self.turn("pr", environ=environ), self.turn("pr", job="other", environ=environ))
+        self.assertTrue(other.acquire())
+        self.assertTrue(giver.acquire())
+        self.assertEqual((other.slot, giver.slot), (0, 1), "the giver yields from a nonzero slot")
+        self.waits(main)
+        self.assertFalse(main.try_turn(), "both slots held")
+        giver.sleep = self.scripted((0.05, lambda: self.takes(main)), (10, main.release))
+        self.assertTrue(giver.yield_if_ahead())
+        self.assertTrue(giver.held, "it took a slot again once parity-main let go")
+        self.assertTrue(other.held, "the other slot's holder was never disturbed")
+        self.assertFalse(main.held)
+        self.assertIn("gave the turn back", " ".join(self.lines))
+        giver.release()
+        other.release()
+
     @needs_flock
     def test_a_bounded_wait_goes_ahead_and_names_the_holder(self):
         self.holder_process("main", dict(MAC, GITHUB_WORKFLOW="parity-main", GITHUB_JOB="parity-main"))

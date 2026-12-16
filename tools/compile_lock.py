@@ -42,6 +42,21 @@ and be read-only to the job: they are opened as they are, and made only where mi
 The `holder` file is display only: who holds the turn and since when, for the waiters' log lines. Nothing is
 decided from it. Its reader caps it at INFO_MAX bytes and passes it through an allow-list of characters.
 
+Slots (env HORIZON_COMPILE_LOCK_SLOTS, default 1): with more than one slot the turn files are `turn`, `turn1`..
+`turnN-1`, and a job takes whichever slot is free, so N compiles run side by side on one machine. The first slot
+stays plain `turn` at every slot count, so a job from an older checkout (which locks only `turn`) always shares a
+file with a multi-slot job: the compiles running at once never exceed the largest configured slot count.
+`priority` and `waiting` stay shared, so the admission order above is unchanged: a pull request job is admitted
+only while no priority job is here, and gives a slot back when a priority job waits. The bound is per role as
+before, and every wait still fails open. Measured 2026-12-15 on a 16-core Linux box (standing in for the Mac's
+CPUs), 8 concurrent `cargo check -p horizon-core` workers in separate target dirs through this lock: wall
+31.6 s at 1 slot, 22.6 s at 2 and 16.7 s at 3 (every interleaved pair faster, beyond the within-config spread),
+at peak summed cargo+rustc RSS 1.9 / 3.9 / 5.5 GB respectively, roughly 1.9 GB per concurrent compile of that
+crate. The default stays 1: a large crate's single compile already fills the cores (cargo's own -j, and
+-Zthreads=8 in `.cargo/config.toml`), and several such compiles at once multiply peak memory. Setting the env
+to 2 or 3 is for a machine with the RAM and the small compiles to spare; the Mac's setting is the runner's to
+make, deliberately, not this file's to assume.
+
 If a lock file is replaced while held, two compiles can overlap, as before this change.
 
 Active only where RUNNER_ENVIRONMENT is self-hosted on macOS (the runner sets it for every job), or where
@@ -172,6 +187,13 @@ class Turn:
                         f"run {environ.get('GITHUB_RUN_ID') or '?'} runner {environ.get('RUNNER_NAME') or '?'} pid "
                         f"{os.getpid()}", 200)
         self.fcntl = self.folder = self.turn = self.priority = self.waiting = None
+        self.turns = []  # one descriptor per slot; `turn` is the first, kept for readers of the old shape
+        self.slot = None  # which slot this job took, while it holds one
+        try:
+            slot_count = int(environ.get("HORIZON_COMPILE_LOCK_SLOTS") or 1)
+        except ValueError:
+            slot_count = 1
+        self.slots = max(1, min(16, slot_count))
         self.held = self.arrived = self.ahead = self.waiting_held = False
         self.complained = False
         self.taken_at = None
@@ -236,7 +258,10 @@ class Turn:
         import fcntl  # here: Windows has none, and importing tools/parity.py there must keep working
         self.fcntl = fcntl
         self.folder = open_folder(self.path)
-        self.turn = open_entry(self.folder, "turn")
+        names = ["turn", *(f"turn{i}" for i in range(1, self.slots))]
+        for name in names:  # appended as opened, so close() tidies a folder that fails part-way
+            self.turns.append(open_entry(self.folder, name))
+        self.turn = self.turns[0]
         self.priority = open_entry(self.folder, "priority")
         try:
             self.waiting = open_entry(self.folder, "waiting")
@@ -249,19 +274,26 @@ class Turn:
         self.arrived = self.lock(self.priority, self.fcntl.LOCK_SH)
         return self.arrived
 
+    def try_slots(self):
+        """One attempt at any slot's turn file: True, with `slot` set, when one was free."""
+        for slot, descriptor in enumerate(self.turns):
+            if self.lock(descriptor, self.fcntl.LOCK_EX):
+                self.slot = slot
+                self.taken_at = self.clock()
+                return True
+        return False
+
     def try_turn(self):
         """One attempt at `turn`. A pull request's job only while no priority job is here (see the module's text)."""
         self.ahead = False
         if self.role in PRIORITY:
-            self.held = self.lock(self.turn, self.fcntl.LOCK_EX)
-            self.taken_at = self.clock()
+            self.held = self.try_slots()
             return self.held
         if not self.lock(self.priority, self.fcntl.LOCK_EX):
             self.ahead = True
             return False
         try:
-            self.held = self.lock(self.turn, self.fcntl.LOCK_EX)
-            self.taken_at = self.clock()
+            self.held = self.try_slots()
         finally:
             self.fcntl.flock(self.priority, self.fcntl.LOCK_UN)
         return self.held
@@ -309,8 +341,8 @@ class Turn:
                 return False
             held_for = self.clock() - self.taken_at
             self.clear_holder()
-            self.fcntl.flock(self.turn, self.fcntl.LOCK_UN)
-            self.held = False
+            self.fcntl.flock(self.turns[self.slot], self.fcntl.LOCK_UN)
+            self.held, self.slot = False, None
             self.say(f"gave the turn back after {held_for / 60:.1f} min: a job ahead of pull requests is waiting")
             started = self.clock()
             try:
@@ -399,7 +431,15 @@ class Turn:
 
     def close(self):
         self.waiting_held = False
-        for name in ("turn", "priority", "waiting", "folder"):
+        for descriptor in self.turns:
+            try:
+                os.close(descriptor)  # closing also unlocks
+            except OSError:
+                pass
+        self.turns = []
+        self.slot = None
+        self.turn = None
+        for name in ("priority", "waiting", "folder"):
             descriptor = getattr(self, name)
             setattr(self, name, None)
             if descriptor is not None:
