@@ -7,7 +7,7 @@
 //! (`Settings::language`). Translations are Horizon's own, written for this launcher.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
@@ -683,7 +683,99 @@ impl Hasher for FxHasher {
     }
 }
 
-type Table = HashMap<String, &'static str, BuildHasherDefault<FxHasher>>;
+/// A loaded language table, packed for retention: every key and its value
+/// sit back to back in one buffer (`buf`), `entries` indexes them at
+/// 12 bytes a row, and `slots` is that index's hash table — one `u32`
+/// entry number per slot. A `HashMap<String, &'static str>` instead keeps
+/// a heap `String` per key, a separately leaked allocation per value, and
+/// 40-byte hash buckets, all of it retained for the session.
+struct Table {
+    buf: &'static [u8],
+    entries: &'static [Entry],
+    /// Open-addressing index: `entry index + 1` per slot, 0 = empty.
+    /// Length is a power of two, at most half full.
+    slots: &'static [u32],
+}
+
+#[derive(Clone, Copy)]
+struct Entry {
+    /// Where the key starts in `buf`; the value follows the key at once.
+    key_off: u32,
+    key_len: u32,
+    val_len: u32,
+}
+
+fn hash_of(key: &str) -> u64 {
+    let mut hasher = FxHasher::default();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+impl Table {
+    fn pack(parsed: HashMap<String, String, BuildHasherDefault<FxHasher>>) -> Table {
+        let mut rows: Vec<(String, String)> = parsed.into_iter().collect();
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        let text: usize = rows.iter().map(|(en, said)| en.len() + said.len()).sum();
+        let mut buf = Vec::with_capacity(text);
+        let mut entries = Vec::with_capacity(rows.len());
+        for (en, said) in &rows {
+            let fit = |n: usize| u32::try_from(n).expect("i18n catalog fits u32 offsets");
+            entries.push(Entry {
+                key_off: fit(buf.len()),
+                key_len: fit(en.len()),
+                val_len: fit(said.len()),
+            });
+            buf.extend_from_slice(en.as_bytes());
+            buf.extend_from_slice(said.as_bytes());
+        }
+        let mut slots = if rows.is_empty() {
+            Vec::new()
+        } else {
+            vec![0u32; (rows.len() * 2).next_power_of_two()]
+        };
+        if !slots.is_empty() {
+            let mask = slots.len() - 1;
+            for (i, (en, _)) in rows.iter().enumerate() {
+                let mut slot = hash_of(en) as usize & mask;
+                while slots[slot] != 0 {
+                    slot = (slot + 1) & mask;
+                }
+                slots[slot] = i as u32 + 1;
+            }
+        }
+        Table {
+            buf: Box::leak(buf.into_boxed_slice()),
+            entries: Box::leak(entries.into_boxed_slice()),
+            slots: Box::leak(slots.into_boxed_slice()),
+        }
+    }
+
+    fn text(&self, off: u32, len: u32) -> &str {
+        let range = off as usize..off as usize + len as usize;
+        // Keys and values went into `buf` as `&str`s, so this never fails.
+        std::str::from_utf8(&self.buf[range]).unwrap_or_default()
+    }
+
+    fn get(&self, en: &str) -> Option<&str> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut slot = hash_of(en) as usize & mask;
+        loop {
+            let at = self.slots[slot];
+            if at == 0 {
+                return None;
+            }
+            let e = self.entries[(at - 1) as usize];
+            let range = e.key_off as usize..e.key_off as usize + e.key_len as usize;
+            if &self.buf[range] == en.as_bytes() {
+                return Some(self.text(e.key_off + e.key_len, e.val_len));
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+}
 
 fn table(language: Language) -> &'static Table {
     // Each language's table loads on first use of that language only: the
@@ -698,19 +790,18 @@ fn table(language: Language) -> &'static Table {
     });
     debug_assert_eq!(Language::ALL[language as usize], language);
     tables[language as usize].get_or_init(|| {
-        serde_json::from_str::<HashMap<String, String, BuildHasherDefault<FxHasher>>>(
-            language.source(),
+        Table::pack(
+            serde_json::from_str::<HashMap<String, String, BuildHasherDefault<FxHasher>>>(
+                language.source(),
+            )
+            .unwrap_or_default(),
         )
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(en, said)| (en, &*Box::leak(said.into_boxed_str())))
-        .collect()
     })
 }
 
 /// `en` in `language`, or `en` itself where the table lacks it.
 pub fn tr_in(language: Language, en: &str) -> &str {
-    table(language).get(en).copied().unwrap_or(en)
+    table(language).get(en).unwrap_or(en)
 }
 
 /// `en` in the launcher's language.
