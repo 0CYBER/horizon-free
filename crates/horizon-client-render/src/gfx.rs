@@ -2419,6 +2419,8 @@ pub struct Renderer {
     /// panics when such a surface is acquired from (it never had one that
     /// worked), so frames configure it again first and skip until it takes.
     surface_unconfigured: bool,
+    /// The last `configure_surface` failed, so a resize to the same size configures it again.
+    configure_failed: bool,
     /// The last frame's statistics, all of one frame (`show_stats`): its sections drawn
     /// (F3's `C:`, the world icon's check), section draws (face ranges and translucent
     /// sections) and the draw calls the backend issued for them. A CPU frame's are its own;
@@ -5750,6 +5752,7 @@ impl Renderer {
             refusal: None,
             acquire_validation_failures: 0,
             surface_unconfigured: false,
+            configure_failed: false,
             drawn_sections: 0,
             section_draws: 0,
             section_draw_calls: 0,
@@ -6221,6 +6224,15 @@ impl Renderer {
         let max = self.device.limits().max_texture_dimension_2d;
         self.suspended = !drawable_size(width, height, max);
         if self.suspended {
+            return;
+        }
+        if !resize_needs_reconfigure(
+            [self.config.width, self.config.height],
+            [width, height],
+            self.surface_unconfigured || self.configure_failed,
+            // A depth target that failed to allocate is retried too (frame export relies on it).
+            (self.surface.is_some() || self.offscreen.is_some()) && self.depth.is_some(),
+        ) {
             return;
         }
         self.config.width = width;
@@ -7813,16 +7825,19 @@ impl Renderer {
         self.frame_gen.stop_to_configure();
         // The submit thread may still present to the old swapchain.
         self.queue.wait();
-        if let Some(surface) = &self.surface
-            && let Err(e) = Self::configure(
-                &self.device,
-                surface,
-                &self.surface_config(),
-                self.hdr.as_ref(),
-                window_on_wayland(&self.window),
-                &self.device_lost,
-            )
-        {
+        let Some(surface) = &self.surface else {
+            return;
+        };
+        let configured = Self::configure(
+            &self.device,
+            surface,
+            &self.surface_config(),
+            self.hdr.as_ref(),
+            window_on_wayland(&self.window),
+            &self.device_lost,
+        );
+        self.configure_failed = configured.is_err();
+        if let Err(e) = configured {
             log::warn!("Horizon renderer: the window surface did not configure ({e})");
             self.frame_gen.refused = true;
             self.surface_refused();
@@ -16140,6 +16155,18 @@ fn want_packed_layout(
     has_flat && (!has_pack || pack_terrain_flat) && packed_on
 }
 
+/// Whether [`Renderer::resize`] has to reconfigure the surface (or rebuild the offscreen
+/// target) and its depth/shader buffers. Same-size resizes on an already-configured target
+/// (e.g. restoring from minimize) return early; acquire still handles `Outdated`/`Lost`.
+fn resize_needs_reconfigure(
+    current: [u32; 2],
+    next: [u32; 2],
+    surface_unconfigured: bool,
+    has_target: bool,
+) -> bool {
+    current != next || surface_unconfigured || !has_target
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -16658,6 +16685,42 @@ mod tests {
         // The crash: a window `SetWindowPos` made 65535 pixels tall, on an RTX 5080 (32768).
         assert!(!drawable_size(984, 65496, 32768));
         assert!(!drawable_size(984, u32::MAX, 32768));
+    }
+
+    #[test]
+    fn same_size_resize_skips_reconfigure_when_configured() {
+        use super::resize_needs_reconfigure;
+        assert!(!resize_needs_reconfigure(
+            [1920, 1080],
+            [1920, 1080],
+            false,
+            true
+        ));
+        assert!(resize_needs_reconfigure(
+            [1920, 1080],
+            [1280, 1080],
+            false,
+            true
+        ));
+        assert!(resize_needs_reconfigure(
+            [1920, 1080],
+            [1920, 720],
+            false,
+            true
+        ));
+        // Retry if the last configure failed, or if an offscreen target hasn't been made yet.
+        assert!(resize_needs_reconfigure(
+            [1920, 1080],
+            [1920, 1080],
+            true,
+            true
+        ));
+        assert!(resize_needs_reconfigure(
+            [1920, 1080],
+            [1920, 1080],
+            false,
+            false
+        ));
     }
 
     #[test]
