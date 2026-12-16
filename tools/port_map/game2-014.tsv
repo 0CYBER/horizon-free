@@ -47,7 +47,7 @@ LecternBlock.getAnalogOutputSignal	port	crates/horizon-client/src/game/interface
 LecternBlock.useWithoutItem	port	crates/horizon-client/src/game/interface/books.rs::Game::open_lectern	opens the book view when a book is on the lectern
 LecternBlock.getMenuProvider	port	crates/horizon-client/src/game/interface/books.rs::Game::lectern_menu	the lectern menu over the block entity's book and page
 LeverBlock.makeShapes	skip:data	-	collision and outline shapes are precomputed from the data
-LeverBlock.useWithoutItem	port	crates/horizon-world/src/level/redstone.rs::Sim::lever_pull	the toggle, its click, game event and neighbour updates; the clicking client's red dust puff is crates/horizon-client/src/game.rs::Game::lever_puff (LeverBlock.makeParticle)
+LeverBlock.useWithoutItem	port	crates/horizon-world/src/level/redstone.rs::Sim::lever_pull	the toggle, its click, game event and neighbour updates; the clicking client's red dust puff is crates/horizon-client/src/game/runtime/candle_particles.rs::Game::lever_puff (LeverBlock.makeParticle)
 LeverBlock.onExplosionHit	port	crates/horizon-client/src/game/interface/wind.rs::Game::wind_trigger_block	the same path toggles a lever, powered or not
 LeverBlock.playSound	inline	crates/horizon-world/src/level/redstone.rs::Sim::lever_pull	click sound at volume 0.3 and pitch 0.6 on or 0.5 off
 LeverBlock.affectNeighborsAfterRemoval	port	crates/horizon-world/src/level/hooks.rs::Sim::affect_neighbors_after_removal	powered lever updates neighbours on removal unless moved by a piston
