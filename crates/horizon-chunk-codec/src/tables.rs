@@ -126,13 +126,15 @@ pub(crate) fn blocks(registry: &BlockRegistry) -> (usize, u64) {
     let mut index = HashMap::new();
     let mut string_count = 0;
     let mut intern = |text: &str| {
-        *index.entry(text.to_owned()).or_insert_with(|| {
-            let id = string_count;
-            string_count += 1;
-            put_varint(&mut strings, text.len() as u32);
-            strings.extend_from_slice(text.as_bytes());
-            id
-        })
+        if let Some(&id) = index.get(text) {
+            return id;
+        }
+        let id = string_count;
+        string_count += 1;
+        put_varint(&mut strings, text.len() as u32);
+        strings.extend_from_slice(text.as_bytes());
+        index.insert(text.to_owned(), id);
+        id
     };
     let mut rows = Vec::new();
     let mut previous = None;
@@ -145,15 +147,36 @@ pub(crate) fn blocks(registry: &BlockRegistry) -> (usize, u64) {
             block_count += 1;
         }
         put_varint(&mut rows, intern(name));
-        let mut props: Vec<_> = state.properties.iter().collect();
+        // Property lists are a handful of pairs; keep the common case on the
+        // stack and spill to a Vec only beyond it. Sorting `&str` pairs orders
+        // exactly as the `&String` pairs did.
+        let mut packed = [("", ""); 8];
+        let mut count = 0usize;
+        let mut spilled: Vec<(&str, &str)> = Vec::new();
+        for (key, value) in &state.properties {
+            if spilled.is_empty() && count < packed.len() {
+                packed[count] = (key, value);
+                count += 1;
+                continue;
+            }
+            if spilled.is_empty() {
+                spilled.extend_from_slice(&packed[..count]);
+            }
+            spilled.push((key, value));
+        }
+        let props: &mut [(&str, &str)] = if spilled.is_empty() {
+            &mut packed[..count]
+        } else {
+            &mut spilled
+        };
         props.sort_unstable();
         put_varint(&mut rows, props.len() as u32);
-        for (key, value) in props {
+        for (key, value) in props.iter().copied() {
             put_varint(&mut rows, intern(key));
             put_varint(&mut rows, intern(value));
         }
     }
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(10 + strings.len() + rows.len());
     put_varint(&mut body, registry.len() as u32);
     put_varint(&mut body, string_count);
     body.extend(strings);
