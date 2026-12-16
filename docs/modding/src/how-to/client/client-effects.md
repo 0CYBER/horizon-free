@@ -183,7 +183,9 @@ that ticks the world. NeoForge has no counterpart; Java mods change `ClientLevel
 
 ## Replacing the weather effects
 
-`tick_weather_effects` fires once per client tick before vanilla's per-tick weather effects (`ClientLevel.tickWeatherEffects`): rain splash particles around the camera, smoke where rain hits lava, magma blocks and lit campfires, and the ambient rain sound. It supplies the active `dimension`, `game_time`, `camera` position and `rain` level, and runs even when `rain` is `0.0` or Horizon's Weather option is off so a mod can drive its own weather. Return `Flow::Cancel` to skip vanilla's splash scan, particles and ambient rain sound for that tick (leaving the rain sound timer unchanged), and spawn replacement particles with `ClientHost::add_particle` or sounds with `ClientHost::play_local_sound`. Frame rain and snow columns are drawn separately and are not affected.
+`tick_weather_effects` fires once per client tick before vanilla's per-tick weather effects (`ClientLevel.tickWeatherEffects`): rain splash particles around the camera, smoke where rain hits lava, magma blocks and lit campfires, and the ambient rain sound. It supplies the active `dimension`, `game_time`, `camera` position and `rain` level, and runs even when `rain` is `0.0` or Horizon's Weather option is off so a mod can drive its own weather. Return `Flow::Cancel` to skip vanilla's splash scan, particles and ambient rain sound for that tick (leaving the rain sound timer unchanged), and spawn replacement particles with `ClientHost::add_particle` or sounds with `ClientHost::play_local_sound`. The rain and snow columns drawn each frame are not affected; cancel `render_weather` for those.
+
+`render_weather` fires once a frame before vanilla's rain and snow columns are built (`WeatherEffectRenderer.render`) in a level that can have weather. It supplies the active `dimension`, `camera` position, frame `partial` tick and `rain` level, and also runs when dry or with Horizon's Weather option off. Return `Flow::Cancel` to skip the columns for that frame and draw your own precipitation, for example with `submit_custom_geometry`.
 
 ## Replacing footstep sounds
 

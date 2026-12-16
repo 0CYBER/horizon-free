@@ -10,8 +10,8 @@ pub trait Hooks {
     /// (`rain` is `0.0` when dry) and even when the Horizon Weather option is
     /// off, so a mod can drive its own weather effects. Cancel to skip the
     /// vanilla splash scan, particles and ambient rain sound for this tick
-    /// (leaving the rain sound timer unchanged). Frame rain and snow columns
-    /// are drawn separately and are not affected. Client-side only.
+    /// (leaving the rain sound timer unchanged). The rain and snow columns
+    /// drawn each frame are `render_weather`'s. Client-side only.
     #[hook(
         side = "client",
         contract = "cancel",

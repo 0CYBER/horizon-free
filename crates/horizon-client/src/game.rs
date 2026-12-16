@@ -9191,10 +9191,10 @@ impl Game<'_> {
         }
         self.outline_fill(&outline, camera, &mut entities);
         pr.lap("pr_screen_end");
-        let weather = if !title && self.can_have_weather() && self.settings.horizon.weather {
-            horizon_client::spans::time("weather", || self.weather_geometry(camera, alpha))
-        } else {
+        let weather = if title {
             Vec::new()
+        } else {
+            self.frame_weather(camera, alpha)
         };
         let border = (!title)
             .then(|| self.border_draw(camera.to_array(), alpha as f32))

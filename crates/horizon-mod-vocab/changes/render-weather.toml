@@ -1,0 +1,3 @@
+ids = ["hook:render_weather", "type:RenderWeatherEvent"]
+why = "Adds a cancellable client hook asked once a frame before vanilla's rain and snow columns are built (WeatherEffectRenderer.render, NeoForge's CustomWeatherEffectRenderer.renderSnowAndRain), with the dimension, camera position, partial tick and rain level, so a client weather mod can hide the columns while it draws its own precipitation."
+migrate = "Additive. Listen on the client to observe or replace the rain and snow columns; return Flow::Cancel to skip them for that frame."

@@ -1,0 +1,2 @@
+# The render_weather hook test boots a client Game with prepared resources.
+horizon-client game::native_hooks::render_weather::tests::a_mod_replaces_the_rain_and_snow_columns lib daily resources

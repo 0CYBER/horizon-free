@@ -522,6 +522,36 @@ impl Game<'_> {
         }
         (out, runs)
     }
+    /// The frame's rain and snow columns: none where the level can't have weather; otherwise
+    /// `render_weather` is asked first (even with Horizon's Weather option off), and a cancel or the
+    /// option skips them.
+    pub(in crate::game) fn frame_weather(
+        &mut self,
+        camera: glam::DVec3,
+        alpha: f64,
+    ) -> Vec<horizon_client::weather::Vertex> {
+        if !self.can_have_weather() {
+            return Vec::new();
+        }
+        let mut canceled = false;
+        if mod_api::__private::listened(mod_api::HookId::RenderWeather) {
+            let (rain, _) = self.view_weather(alpha as f32);
+            let dimension = self.remote.as_ref().and_then(|r| r.heard_level.clone());
+            let dimension = dimension.as_deref().unwrap_or_else(|| self.dim.id());
+            let dimension = dimension.to_owned();
+            self.native_render_weather(
+                &dimension,
+                camera.to_array(),
+                alpha as f32,
+                rain,
+                &mut canceled,
+            );
+        }
+        if canceled || !self.settings.horizon.weather {
+            return Vec::new();
+        }
+        horizon_client::spans::time("weather", || self.weather_geometry(camera, alpha))
+    }
     /// WeatherEffectRenderer: rain and snow columns within the weather radius.
     pub(super) fn weather_geometry(
         &mut self,
