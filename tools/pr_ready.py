@@ -204,7 +204,7 @@ def suggested_label(paths, exporter_paths=frozenset()):
 # CI's parity-scope (.github/workflows/ci.yml): a pull request runs its harnesses itself only when it changes a
 # harness, an oracle, a probe or the runner. parity-main runs the others on main, a batch of merges at a time.
 PARITY_SCOPE = re.compile(
-    r"^(tools/test_[a-z0-9_]+_parity\.py|tools/(parity[a-z_]*|lab)\.py|tools/parity_hosts\.json|mods/horizon/src/test/"
+    r"^(tools/test_[a-z0-9_]+_parity\.py|tools/(parity[a-z_]*|lab)\.py|tools/parity_hosts\.json|tools/differences/|mods/horizon/src/test/"
     r"|crates/[^/]+/examples/|crates/horizon-client/src/game/[a-z_]*(fixture|harness)\.rs"
     r"|\.github/workflows/parity[a-z-]*\.yml)")
 

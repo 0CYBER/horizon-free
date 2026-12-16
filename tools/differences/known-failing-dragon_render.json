@@ -1,0 +1,8 @@
+{
+ "id": "known-failing-dragon_render",
+ "kind": "known-failing",
+ "name": "dragon_render",
+ "harness": "dragon_render",
+ "reason": "#18133: dragon tests exit 101; Rust log not in the artifact",
+ "contributing": null
+}

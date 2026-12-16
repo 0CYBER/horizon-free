@@ -1,0 +1,8 @@
+{
+ "id": "known-failing-seed_sync",
+ "kind": "known-failing",
+ "name": "seed_sync",
+ "harness": "seed_sync",
+ "reason": "#18133: summoned armor stand gets a different UUID",
+ "contributing": null
+}

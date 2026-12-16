@@ -11,7 +11,7 @@ so a run tests every merge since the last green one (`tools/parity.py --changed 
 the previous run went on. `verdict` reads the harnesses that failed (.local/parity-runner/last-run.json, only this
 run's when PARITY_RUN_ID is set) and runs them again at HEAD: it exits 0 when they all pass there (a flake, counted as a
 pass), else 1, and writes verdict-<PARITY_RUN_ID>.json (each failed harness's tries, and the repeat flakers: those
-not on known_flaky that needed that rerun to pass in 3 of the last 10 runs). The gate runs it; `bisect` does the same and, where some
+not on a known-flaky registry entry that needed that rerun to pass in 3 of the last 10 runs). The gate runs it; `bisect` does the same and, where some
 fail again, checks out the first-parent merges between BASE and HEAD by halves and runs only those harnesses, then
 names, for each of them that fails again at HEAD and passes at BASE, the first merge it fails on (written to $GITHUB_STEP_SUMMARY and, with --comment, on its pull request). HEAD is checked out again at the end.
 
@@ -31,6 +31,11 @@ import re
 import subprocess
 import sys
 import time
+
+try:
+    from . import parity_differences
+except ImportError:
+    import parity_differences
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = os.environ.get("GITHUB_REPOSITORY", "horizon-rust/horizon")
@@ -124,11 +129,15 @@ def report(line):
             summary.write(f"### {line}\n")
 
 
+REGISTRY_KINDS = {"known_failing": "known-failing", "known_flaky": "known-flaky"}
+
+
 def hosts_entries(key):
-    """tools/parity_hosts.json's known_failing or known_flaky ({harness: reason}), or none where it can't be read."""
+    """The differences registry's known-failing or known-flaky entries ({harness: reason}, at
+    ROOT/tools/differences), or none where the registry can't be read."""
     try:
-        return json.loads((ROOT / "tools" / "parity_hosts.json").read_text(encoding="utf-8")).get(key, {})
-    except (OSError, ValueError):
+        return parity_differences.harness_reasons(REGISTRY_KINDS[key], ROOT / "tools" / "differences")
+    except (OSError, ValueError, KeyError):
         return {}
 
 
@@ -153,7 +162,7 @@ def judge_at_head(since, timeout):
                "tools/parity.py stopped before recording its failed harnesses, so the run fails.")
         return 1, [], [], None, [], None
     failed = recorded.get("failed") or []
-    # tools/parity.py doesn't fail a run for a known failing harness (tools/parity_hosts.json), so a probe running one
+    # tools/parity.py doesn't fail a run for a known failing harness (the differences registry), so a probe running one
     # would pass where it fails, and a merge that broke another harness could be blamed for it too.
     known = hosts_entries("known_failing")
     failed = [name for name in failed if name not in known and name.split("#")[0] not in known]
@@ -222,7 +231,7 @@ def flake_history(entry):
 
 def repeat_flakers(runs):
     """[(harness, how many of runs it passed in only when run again)] for those that did in REPEATS or more and are
-    not on known_flaky (tools/parity.py retries those itself, and their entry already says why)."""
+    not on a known-flaky registry entry (tools/parity.py retries those itself, and their entry already says why)."""
     flaky = hosts_entries("known_flaky")
     counts = Counter(name for run in runs if isinstance(run.get("rerun_passed"), list)
                      for name in set(run["rerun_passed"]) if isinstance(name, str))
@@ -267,7 +276,7 @@ def verdict(since, timeout):
                                                 "rerun_passed": passed_again}))
         for name, count in flakers:
             report(f"parity-main: {name} passed only when run again in {count} of the last {HISTORY_RUNS} runs and "
-                   "is not on known_flaky (tools/parity_hosts.json): a repeat flaker. It doesn't fail the run.")
+                   "is not on a known-flaky entry (the differences registry): a repeat flaker. It doesn't fail the run.")
     except Exception as error:  # noqa: BLE001
         print(f"note: no flake history ({error!r})", file=sys.stderr)
     try:

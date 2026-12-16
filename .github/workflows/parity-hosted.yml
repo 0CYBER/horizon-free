@@ -984,8 +984,8 @@ jobs:
               print(f"- failed: {listed(blocking)}")
               print(f"- passed only on retry: {listed(retried)}")
               print(f"- known failing, failed again: {listed(again)}")
-              print(f"- known failing, passed in every shard (can come off known_failing in tools/parity_hosts.json "
-                    f"once parity-main agrees): {listed(off)}")
+              print(f"- known failing, passed in every shard (can come off the differences registry in "
+                    f"tools/differences/ once parity-main agrees): {listed(off)}")
               print(f"- known failing, passed where run, not all shards: {listed(partly)}")
               print(f"- did not finish: {listed(unfinished)}")
           elif data == "true" and plan == "success":

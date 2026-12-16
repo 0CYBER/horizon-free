@@ -207,8 +207,8 @@ def plan(names, groups, count, seconds=None):
 def hosted_left_out(names, config, known_failing=False):
     """{name: reason} for the selected harnesses hosted runners don't run: those the "hosted" entry of
     tools/parity_hosts.json excludes (data their runners lack), left out as playhorizon's excludes are there, the
-    local-only and named-only ones, and the known failing ones unless known_failing (main's full runs take them, so a
-    pass says which can come off the list)."""
+    local-only and named-only ones, and the differences registry's known-failing ones unless known_failing (main's
+    full runs take them, so a pass says which can come off the registry)."""
     reasons = {**{name: f"named only: {why}" for name, why in parity.named_only(config).items()},
                **({} if known_failing else
                   {name: f"known failing: {why}" for name, why in parity.known_failing(config).items()}),
@@ -274,7 +274,7 @@ def main(argv=None):
     parser.add_argument("--hosted", action="store_true",
                         help="leave out what hosted runners don't run (hosted_left_out), and list it")
     parser.add_argument("--known-failing", action="store_true",
-                        help="with --hosted: keep tools/parity_hosts.json's known_failing harnesses in")
+                        help="with --hosted: keep the differences registry's known-failing harnesses in")
     args = parser.parse_args(ours)
     records = parity.load_state()["harnesses"]
     if args.export_dependencies:

@@ -1,0 +1,8 @@
+{
+ "id": "known-failing-block_removal",
+ "kind": "known-failing",
+ "name": "block_removal",
+ "harness": "block_removal",
+ "reason": "#18133: keeps banner_patterns:[] on dropped banners; no `set` record when a block-entity block is replaced",
+ "contributing": null
+}

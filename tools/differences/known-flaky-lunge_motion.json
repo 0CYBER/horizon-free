@@ -1,0 +1,8 @@
+{
+ "id": "known-flaky-lunge_motion",
+ "kind": "known-flaky",
+ "name": "lunge_motion",
+ "harness": "lunge_motion",
+ "reason": "a loaded Mac mini runner: the server catches up with two ticks for one of the jump's moves (Alice falls a tick of gravity more, -0.3015 vs -0.2277; the harness now names it), and vanilla's own run once sent an extra motion while sprinting; the same trees pass alone (#5656, 11-01)",
+ "contributing": null
+}

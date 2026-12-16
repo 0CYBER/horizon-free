@@ -31,16 +31,18 @@ fresh rerun passes, the harness stops reusing oracle results next time, but
 the failure still stands. --all and --fresh never reuse them. The summary says
 what the shim did with each Java call: replayed, or run and why.
 
-A harness listed in parity_hosts.json's "known_flaky" (each with its reason)
-that fails is recorded as failed at once and runs once more from scratch as a
-diagnostic. Every diagnostic rerun is printed as a RETRIED line in the summary
-and in the CI job's summary, while the recorded result remains failed. Fix the
-cause, then take the harness off the list: nothing else gets this retry.
+A harness with a "known-flaky" entry in the differences registry
+(tools/differences/, each with its reason) that fails is recorded as failed
+at once and runs once more from scratch as a diagnostic. Every diagnostic
+rerun is printed as a RETRIED line in the summary and in the CI job's
+summary, while the recorded result remains failed. Fix the cause, then take
+the entry off: nothing else gets this retry. One that passes here without
+its retry is reported as stale.
 
-A harness or shard (datafix#2) listed in parity_hosts.json's "known_failing"
-("#issue: what differs") runs and reports as usual, but its failure, of any kind,
-doesn't fail the run: parity-main and the Nightly stop only for new failures
-(docs/parity-workflow.md).
+A harness or shard (datafix#2) with a "known-failing" registry entry
+("#issue: what differs") runs and reports as usual, but its failure, of any
+kind, doesn't fail the run: parity-main and the Nightly stop only for new
+failures (docs/parity-workflow.md). One that passes here is reported stale.
 
 Harness probes build into .local/parity-target with release optimisations but
 without LTO and with 16 codegen units (`PROFILE` below), which builds in
@@ -74,12 +76,14 @@ import threading
 import time
 
 try:
+    from . import parity_differences
     from . import parity_reach
     from . import compile_lock
     from . import fast_bins
     from . import file_lock
     from . import process_tree
 except ImportError:
+    import parity_differences
     import parity_reach
     import compile_lock
     import fast_bins
@@ -1766,9 +1770,9 @@ def keep_first_log(label):
 def run(selected, state, hasher, environment_digest, executors, reuse_oracles, rounds=None, known_flaky=None):
     """Run the selected harnesses on the executors. rounds: how many times each must run (default once); its runs
     must agree, and a harness that both passes and fails is reported as flaky and recorded as failing.
-    known_flaky ({name: reason}, tools/parity_hosts.json): a harness listed there that fails its single round is
-    recorded as failed at once and runs once more from scratch as a diagnostic; its record keeps `retried` and
-    `retry_status` (the first run's log is kept beside its own)."""
+    known_flaky ({name: reason}, the differences registry's known-flaky entries): such a harness that fails its
+    single round is recorded as failed at once and runs once more, from scratch, as a diagnostic; its record keeps
+    `retried` and `retry_status` (the first run's log is kept beside its own)."""
     records = state["harnesses"]
     rounds = rounds or {}
     known_flaky = known_flaky or {}
@@ -2268,18 +2272,25 @@ def platform_skips(config, host=None):
     return skips
 
 
-def known_flaky(config):
-    """Harnesses tools/parity_hosts.json lists as failing now and then for a cause not fixed yet: one that fails
-    stays failed and runs once more as a diagnostic, reported as RETRIED. {name: reason}"""
-    return dict(config.get("known_flaky", {}))
+def known_flaky(config=None):
+    """Harnesses with a known-flaky entry in the differences registry (tools/differences/) -- failing now and then
+    for a cause not fixed yet: one that fails stays failed and runs once more as a diagnostic, reported as RETRIED.
+    {name: reason}. A config still carrying the old "known_flaky" list (a caller's own, in tests) wins."""
+    if config is not None and "known_flaky" in config:
+        return dict(config["known_flaky"])
+    return parity_differences.harness_reasons("known-flaky")
 
 
-def known_failing(config):
-    """Harnesses tools/parity_hosts.json lists as failing on main until their issue is fixed ({name: "#issue: why"}):
-    they still run and report, but their failure doesn't fail the run, so main's parity-main and the Nightly it gates
-    stay held only by new failures. Without this, one regression on main kept every later parity-main red, each run
-    rechecked every merge since the last green one, and no Nightly shipped for days (2026-11-15 to 11-17)."""
-    return dict(config.get("known_failing", {}))
+def known_failing(config=None):
+    """Harnesses with a known-failing entry in the differences registry (tools/differences/) -- failing on main
+    until their issue is fixed ({name: "#issue: why"}): they still run and report, but their failure doesn't fail
+    the run, so main's parity-main and the Nightly it gates stay held only by new failures. Without this, one
+    regression on main kept every later parity-main red, each run rechecked every merge since the last green one,
+    and no Nightly shipped for days (2026-11-15 to 11-17). A config still carrying the old "known_failing" list
+    (a caller's own, in tests) wins."""
+    if config is not None and "known_failing" in config:
+        return dict(config["known_failing"])
+    return parity_differences.harness_reasons("known-failing")
 
 
 def known_entry(name, known):
@@ -2304,14 +2315,35 @@ def report_known_failing(again, passed, known):
     """Say which known failing harnesses failed again, and which passed here, here and in the CI job's summary."""
     lines = [f"KNOWN FAILING {name}: failed again, not counted ({known[known_entry(name, known)]})" for name in again]
     # A run of some shards only can pass an entry whose other shards still fail: parity-main's full run decides.
-    lines += [f"KNOWN FAILING {name} passed here: once parity-main passes it too, take it off "
-              f"tools/parity_hosts.json's known_failing ({known[name]})" for name in passed]
+    lines += [f"KNOWN FAILING {name} passed here: stale once parity-main passes it too, take its entry off "
+              f"the differences registry in tools/differences/ ({known[name]})" for name in passed]
     for line in lines:
         print(line, flush=True)
     if lines and os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-            summary.write("### Known failing harnesses (tools/parity_hosts.json)\n" +
+            summary.write("### Known failing harnesses (the differences registry)\n" +
                           "".join(f"- {line}\n" for line in lines))
+
+
+def report_flaky_passed(results, flaky):
+    """Say which known-flaky harnesses passed here without needing their retry: stale candidates, here and in
+    the CI job's summary. A flaky harness passes without a retry now and then, so one pass here is not proof:
+    the line says to take the entry off only if it keeps passing (the scorer's stale rule for the kind)."""
+    passed = sorted({base_name(name) for name, record in results.items()
+                     if record["status"] == "pass" and not record.get("retried")
+                     and base_name(name) in flaky}
+                    - {base_name(name) for name, record in results.items()
+                       if (record["status"] != "pass" or record.get("retried"))
+                       and base_name(name) in flaky})
+    lines = [f"KNOWN FLAKY {name} passed here without a retry: stale if it keeps passing, take its entry off "
+             f"the differences registry in tools/differences/ ({flaky[name]})" for name in passed]
+    for line in lines:
+        print(line, flush=True)
+    if lines and os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+            summary.write("### Known flaky harnesses that passed here (the differences registry)\n" +
+                          "".join(f"- {line}\n" for line in lines))
+    return passed
 
 
 def solo_harnesses(config):
@@ -2637,6 +2669,7 @@ def main():
     finished_run(failed)
     print(f"\n{len(results) - len(failed)} passed, {len(failed)} failed in {elapsed / 60:.1f} min.")
     report_retries(results, known_flaky(config))
+    report_flaky_passed(results, known_flaky(config))
     report_decisions(local.decisions if local else None)
     known = known_failing(config)
     blocking, again, passed = split_known_failing(results, known)

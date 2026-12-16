@@ -1,0 +1,8 @@
+{
+ "id": "known-failing-crafter",
+ "kind": "known-failing",
+ "name": "crafter",
+ "harness": "crafter",
+ "reason": "#18133: hopper minecart slot0 record missing",
+ "contributing": null
+}

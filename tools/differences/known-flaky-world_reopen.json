@@ -1,0 +1,8 @@
+{
+ "id": "known-flaky-world_reopen",
+ "kind": "known-flaky",
+ "name": "world_reopen",
+ "harness": "world_reopen",
+ "reason": "counted 4 minecarts instead of 3 once on a loaded Mac mini runner, then passed at the same head (10-26)",
+ "contributing": null
+}

@@ -75,7 +75,7 @@ jobs:
           # lan_integration (the whole lan_e2e suite) takes ~2,400 s under load, past the usual 1,800.
           python3 tools/parity.py --all --timeout 3000 2>&1 | tee "$RUNNER_TEMP/audit.log"
           echo "exit=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
-          # A known failing harness (tools/parity_hosts.json) fails without failing the run: its log is kept too.
+          # A known failing harness (a known-failing entry in tools/differences/) fails without failing the run: its log is kept too.
           grep -q '^KNOWN FAILING .*: failed again' "$RUNNER_TEMP/audit.log" && echo "known=failed" >> "$GITHUB_OUTPUT"
           { echo '```'; tail -40 "$RUNNER_TEMP/audit.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Issues for the harnesses that regressed

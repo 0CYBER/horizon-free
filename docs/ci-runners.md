@@ -196,7 +196,7 @@ plan had nothing to run.
 - **The verdict.** `hosted parity (advisory)` ends with the tested commit, the harnesses planned, passed and failed
   (by name), those that passed only on retry, did not finish, or were left out (with why, as one escaped line), and
   the known failing ones that failed again, passed in every harness or shard they cover (those can come off
-  `known_failing` once parity-main agrees, shards left out of the plan included), or passed where run but not in all
+  the differences registry once parity-main agrees, shards left out of the plan included), or passed where run but not in all
   of them. When shards ran, it passes only with every shard's results downloaded and a result for every planned
   harness; otherwise it fails as incomplete, naming what is missing. The same is in the `parity-hosted-verdict`
   artifact (`verdict.json`, kept 30 days) and on one `parity-hosted-verdict {...}` line of the job's log. Main's
@@ -282,7 +282,7 @@ gh workflow run parity-hosted.yml --ref <branch> -f full=true                   
 - **Not run on hosted runners.** These are listed with their reason, never counted as passed:
   - the harnesses the `hosted` entry of `tools/parity_hosts.json` excludes: sounds, other languages, sources, older
     servers' worlds, the network;
-  - `named_only` and `local_only` ones, and `known_failing` ones except in a full run.
+  - `named_only` and `local_only` ones, and known-failing registry ones except in a full run.
 - **A full run (main's pushes), 2026-11-23.** 659 harnesses (17 of them known failing; 42 left out), in 14 shards
   of about 50, then about 20-30 min a shard (a 50-harness shard took 29 min on 2026-11-22): about 280-420 minutes
   of 16-vCPU runner time and 30-35 min of wall time per run. With the spacing, about 8 a day: about 2,200-3,400

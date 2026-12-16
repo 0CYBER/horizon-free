@@ -1,0 +1,8 @@
+{
+ "id": "known-flaky-server_wool_vibration",
+ "kind": "known-flaky",
+ "name": "server_wool_vibration",
+ "harness": "server_wool_vibration",
+ "reason": "real-time dedicated servers: walk-stone missed Horizon's active sensor in 29 of 35 parity-main tries from 11-19 (#18133). Suspected cause: the phase was read 1 to 3 ticks before the sensor's 30 active ticks ended (hosted, 11-20: active 10-39 on vanilla and 12-41 on Horizon, read at 38-39). The hosted reads landed inside both windows, so the failure did not reproduce there. The walks are stepped a tick at a time since, compared tick by tick (the same on both servers); the other cases still run in real time. Off the list once parity-main passes it with no retry",
+ "contributing": null
+}

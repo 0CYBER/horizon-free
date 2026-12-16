@@ -794,6 +794,7 @@ class PrReadyTests(unittest.TestCase):
         code = {"crates/horizon-world/src/food.rs"}
         self.assertFalse(pr_ready.runs_parity(code))
         for path in ("tools/test_food_parity.py", "tools/parity.py", "tools/lab.py", "tools/parity_hosts.json",
+                     "tools/parity_differences.py", "tools/differences/known-failing-crafter.json",
                      "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaFoodOracle.java",
                      "crates/horizon-world/examples/food_probe.rs", "crates/horizon-client/src/game/sculk_fixture.rs",
                      ".github/workflows/parity-main.yml"):

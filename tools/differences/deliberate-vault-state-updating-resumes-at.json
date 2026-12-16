@@ -1,0 +1,9 @@
+{
+ "id": "deliberate-vault-state-updating-resumes-at",
+ "kind": "deliberate",
+ "field": "server_data\\.state_updating_resumes_at",
+ "predicate": "set_alike",
+ "reason": "absolute game time (VaultServerData.pauseStateUpdatingUntil)",
+ "contributing": "Performance work (a multithreaded server tick, rendering, chunk loading, memory) doesn't have to keep vanilla's internal order or its exact random calls.",
+ "contributing_status": "closest-fit (pending the user's decision)"
+}

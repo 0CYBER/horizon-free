@@ -1,0 +1,8 @@
+{
+ "id": "known-failing-datafix",
+ "kind": "known-failing",
+ "name": "datafix",
+ "harness": "datafix(#\\d+)?",
+ "reason": "#18133: runner's .local resolves into shared-local, so every shard refuses its default root",
+ "contributing": null
+}

@@ -23,9 +23,10 @@ import sys
 from pathlib import Path
 
 try:
-    from . import lab, test_command_exec_parity as harness
+    from . import lab, parity_differences, test_command_exec_parity as harness
 except ImportError:
     import lab
+    import parity_differences
     import test_command_exec_parity as harness
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,20 +42,12 @@ RELOAD_TICKS = 60  # enough for both engines to save and drop a chunk whose forc
 GUARDS = {'chunk': [[True, 1]], 'entity': [[False, 0]]}
 
 
-def set_alike(vanilla, horizon):
-    """Absolute game times differ by the engines' clocks: only whether each is set (not 0 or -1) is compared."""
-    unset = lambda v: v is None or str(v).rstrip('L') in ('0', '-1')  # noqa: E731
-    return vanilla is not None and horizon is not None and unset(vanilla) == unset(horizon)
-
-
-# Differences that are not parity bugs: (regular expression on the normalised path, reason, test on the two values).
-# The two engines' worlds start the script at different game times (they settle in a different number of ticks).
-ALLOWED = [
-    (r'next_weather_age', 'absolute game time (CopperGolem.nextWeatheringTick)', set_alike),
-    (r'server_data\.state_updating_resumes_at', 'absolute game time (VaultServerData.pauseStateUpdatingUntil)',
-     set_alike),
-    (r'LastGossipDecay', 'absolute game time (Villager.maybeDecayGossip)', set_alike),
-]
+# The differences that are not parity bugs live in the differences registry (tools/differences/, kind
+# "deliberate", judged by parity_differences): the two engines' worlds start the script at different game
+# times (they settle in a different number of ticks), so absolute saved game times are compared only for
+# whether each is set. set_alike is that judgement, kept here as the name the registry entries used to carry.
+set_alike = parity_differences.set_alike
+DELIBERATE = [entry for entry in parity_differences.load() if entry["kind"] == "deliberate" and "field" in entry]
 
 # Differences already filed, by signature (family|subject|live/reloaded|first field). A pattern matches
 # the whole signature; the report lists a match under its issue, and only the rest as new. An entry that
@@ -156,19 +149,31 @@ def normalise(path):
 
 
 def allowed(path, vanilla, horizon):
-    return any(re.fullmatch(pattern, normalise(path)) and test(vanilla, horizon) for pattern, _, test in ALLOWED)
+    return parity_differences.field_entry(DELIBERATE, path, vanilla, horizon) is not None
 
 
-def compare(vanilla, rust):
-    """The differences between two records of one read, as [(field, vanilla, horizon)], allowlisted ones left out."""
+def compare(vanilla, rust, stale=None, excused=None):
+    """The differences between two records of one read, as [(field, vanilla, horizon)], allowlisted ones left out.
+    `stale`, when given, collects the ids of deliberate registry entries whose field is present and equal in
+    both records; `excused` collects those that excused a difference here. An entry in `stale` but never in
+    `excused` over a run is stale: the difference it excuses did not occur."""
     if vanilla['cmd'].startswith('/data get '):
         left, right = read_data(vanilla), read_data(rust)
         if left is None or right is None:
             if (left is None) != (right is None) or harness.compare(vanilla, rust):
                 return [('<result>', harness.render(vanilla)[:300], harness.render(rust)[:300])]
             return []
+        if stale is not None and isinstance(left[1], dict) and isinstance(right[1], dict):
+            stale.update(parity_differences.stale_field_ids(DELIBERATE, left[1], right[1]))
         found = ([('<name>', left[0], right[0])] if left[0] != right[0] else []) + diff(left[1], right[1])
-        return [d for d in found if not allowed(*d)]
+        kept = []
+        for difference in found:
+            entry = parity_differences.field_entry(DELIBERATE, *difference)
+            if entry is None:
+                kept.append(difference)
+            elif excused is not None:
+                excused.add(entry["id"])
+        return kept
     kind = harness.compare(vanilla, rust)
     return [(f'<{kind}>', harness.render(vanilla)[:300], harness.render(rust)[:300])] if kind else []
 
@@ -400,7 +405,7 @@ class Runner:
             shutil.rmtree(batch / 'run' / world, ignore_errors=True)
         out, position = [], 0
         for scenario, ops in zip(scenarios, rendered):
-            entry = {'failures': [], 'invalid': None, 'refused': None, 'reads': []}
+            entry = {'failures': [], 'invalid': None, 'refused': None, 'reads': [], 'stale': set(), 'excused': set()}
             for op in ops:
                 if op['op'] != 'cmd' or op.get('record') is False:
                     continue
@@ -419,7 +424,7 @@ class Runner:
                     continue
                 if op.get('read'):
                     entry['reads'].append((op['cmd'], vanilla, rust))
-                differences = compare(vanilla, rust)
+                differences = compare(vanilla, rust, entry['stale'], entry['excused'])
                 if differences:
                     what = subject(scenario, step) if op.get('read') else step.get('subject') or op['cmd'].split()[0]
                     reloaded = any(s['k'] == 'reload' for s in scenario['steps'][:op['step']])
@@ -436,6 +441,15 @@ def signatures(result):
     if 'crash' in result:
         return ['crash']
     return [] if result['invalid'] else list(dict.fromkeys(failure[0] for failure in result['failures']))
+
+
+def stale_differences(results):
+    """Ids of deliberate registry entries seen equal and never excusing a difference, over valid scenarios
+    only: an invalid scenario (signatures() discards it too) neither makes an entry look stale nor hides a
+    stale one through its excused set, and a crash carries no observations at all."""
+    valid = [result for result in results if not result.get('invalid')]
+    return sorted({entry_id for result in valid for entry_id in result.get('stale', ())}
+                  - {entry_id for result in valid for entry_id in result.get('excused', ())})
 
 def classify(groups):
     """(known, new, not_observed): signatures by known issue, the groups no entry names, and entries whose
@@ -784,7 +798,9 @@ def main(argv=None, runner_factory=Runner):
     smallest = {sig: min(members, key=lambda m: len(json.dumps(m[0])))
                 for sig, members in new_groups.items()}
     shrunk = shrink(runner, smallest, args.shrink_rounds)
+    stale = stale_differences(results)
     report = {'scenarios': len(scenarios), 'invalid': invalid, 'refused': refused, 'diverging': len(failing),
+              'stale_differences': stale,
               'known': [{'issue': issue, 'signatures': signatures} for issue, signatures in sorted(known.items())],
               'not_observed': [{'issue': issue, 'pattern': pattern} for issue, pattern in not_observed],
               # Each diverging seed's signatures, to compare runs of the same seeds before and after a change.
@@ -805,6 +821,9 @@ def main(argv=None, runner_factory=Runner):
         print(f'  not observed this round (not evidence of a fix): #{entry["issue"]} ({entry["pattern"]})')
     for group in report['groups']:
         print(f'  {len(group["seeds"]):3d}  {group["signature"]}')
+    for entry_id in stale:
+        print(f'  stale deliberate difference {entry_id}: its field was equal here and excused nothing; '
+              f'take its entry off the differences registry (tools/differences/{entry_id}.json)')
     print(f'report: {work / "report.json"}')
 
 
