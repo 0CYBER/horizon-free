@@ -160,6 +160,16 @@ pub trait PlayersServerHost {
     #[access(WorldOnly)]
     fn profile_by_uuid(&self, uuid: u128) -> Option<GameProfile>;
     /// Side: server.
+    /// The permission level, 0 to 4, a player with this UUID has or will get when they log in
+    /// (`PlayerList.getProfilePermissions`: the operators' level, the single-player owner's 4
+    /// when commands are allowed), for a mod that decides about a login in `player_login`,
+    /// before `player_permission_level` has a `PlayerRef` to ask. The record of a player who is
+    /// connected and not placed yet answers with the level it holds; for any other UUID it is the
+    /// level the server would give them now. None when no server is open to players, and on a
+    /// client.
+    #[access(WorldOnly)]
+    fn pre_login_permission_level(&self, uuid: u128) -> Option<u8>;
+    /// Side: server.
     /// The whole saved player file of the player with this UUID (`players/data/<uuid>.dat`), as the
     /// vanilla player compound `PlayerDataStorage` loads, so a mod can copy or restore a player who
     /// is not online. None for no file, a file that does not read, a client, or a remote world. An
@@ -1885,6 +1895,16 @@ pub trait PlayersBackendMut {
         volume: f32,
         pitch: f32,
     ) -> bool;
+    /// Side: server.
+    /// Applies the profile properties a mod set (`player_set_profile_property`) the way
+    /// SkinsRestorer's `applySkin` does: the other players get the player again as
+    /// `player_refresh` sends it, and the player's own client is sent their own entry in the player
+    /// list again, removed and added with the profile as it is now, so their own view of their
+    /// skin changes without a rejoin. A skin's cape and model parts are read from the same
+    /// entry. False for a stale or unavailable player, a fake player, and a player not placed in
+    /// a level yet (a login still under way).
+    #[access(WorldOnly)]
+    fn player_apply_skin(&mut self, player: PlayerRef) -> bool;
     /// Side: server.
     /// The calling mod's chunk areas for this player, in place of the ones it asked before; an
     /// empty slice withdraws them, and other mods' areas stay. The engine keeps each area's

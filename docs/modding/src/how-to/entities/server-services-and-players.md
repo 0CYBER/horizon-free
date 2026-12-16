@@ -130,7 +130,11 @@ on it.
 To change a skin, `player.set_profile_property(host, "textures", value, signature)` sets the
 `textures` property (Mojang's base64 value and its signature). Other players see it once
 `player.refresh(host)` sends the player to them again; the player's own client keeps its current
-skin until they change level or join again. A property set this way is published and returned by
+skin until they change level or join again, unless the mod calls `player.apply_skin(host)` instead:
+it sends the player to the others again (as `player.refresh`) and sends the player's own client its
+own player-list entry again, so their own view shows the new skin without a rejoin. It returns
+`false` for a stale or unavailable player, a fake player, or a player not yet placed in a level (a
+login still under way). A property set this way is published and returned by
 `profile_by_uuid` and `profile_by_name`; `player.profile(host)` keeps returning the properties the
 player logged in with. The `player_login_profile` hook below does this before the login success
 instead, so the player's own client gets the skin at once and no refresh is needed.
@@ -648,6 +652,12 @@ reads. `host.set_offline_player_data(uuid, data)` replaces that file whole, the 
 `OfflinePlayerDataRefusal::Online` while the player is connected: change a connected player through the player writes
 (their inventory, ender chest and hands), since their file is written again when they leave. A client or a remote world
 gets `NoServer`, and a file that cannot be written gets `Write`; nothing is changed by a refusal.
+
+`level.world_uid(host)` is a stable UUID (`u128`) of a level, made when first asked and kept in `uid.dat` in the level's
+folder, so a mod can key its data by it across restarts. `host.pre_login_permission_level(uuid)` gives the permission level
+(0 to 4) a UUID holds or will get, for a `player_login` handler that has no `PlayerRef` yet; it returns `None` on a
+client and where no server is open to players.
+
 `host.create_offline_player_data(uuid, name)` writes a fresh file for a UUID that never joined, so the writes above have
 something to edit: empty inventory and ender chest, full health and food, the world's default game mode, the Overworld at
 the world spawn and `bukkit.lastKnownName` set to `name`. It refuses with `OfflinePlayerDataRefusal::Exists` when a file

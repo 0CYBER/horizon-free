@@ -81,6 +81,59 @@ impl Game<'_> {
         self.lan.as_ref()?.hub.guests.connection_index(conn)
     }
 
+    /// SkinsRestorer's `applySkin`: the other players get the player again (`player_refresh`) and the
+    /// player's own client is sent their own list entry again and then a respawn into the same level
+    /// (position, abilities, inventory, health again), so their own view changes at once.
+    pub(super) fn player_apply_skin(&mut self, player: PlayerRef) -> bool {
+        if !self.player_refresh(player) {
+            return false;
+        }
+        let active_sea_level = self.end.locator().map_or(63, |terrain| terrain.sea_level());
+        let Some(host) = self.lan.as_mut() else {
+            return false;
+        };
+        // The player's own level may not be the active one: its sea level is the level's own
+        // (`ServerLevel.getSeaLevel`: the Nether's 32, the End's 0, a mod level's registered one), the active
+        // terrain's only for the active level.
+        let sea_level = match host.hub.guest_level(player.uuid()) {
+            Some(level) if level != self.dim.id() => crate::game::Dim::sea_level_of_id(&level),
+            _ => active_sea_level,
+        };
+        let sent = host.hub.resend_own_profile(player.uuid())
+            && host.hub.resend_own_respawn(player.uuid(), sea_level);
+        // PlayerList.respawn ends with sendPlayerPermissionLevel: the operator level (`resend_own_respawn` sends
+        // it) and the command tree again, asked of the permission nodes with the player as they are now. A nicked player
+        // reported `/core` and its sub commands missing in their client (typed blind it ran), so the tree is sent
+        // with the respawn as vanilla does.
+        if sent && let Some(conn) = self.online_player_record(player).map(|record| record.conn) {
+            self.send_tree_with_fresh_nodes(conn);
+        }
+        if !sent {
+            return false;
+        }
+        // The respawn made the client's new player with no item cooldowns, while the player's own keep
+        // running here (their tick sends only the expiry to them): send the time still left again, as a join
+        // sends it, without ending any of them.
+        let cooldowns = self.player_item_cooldowns(player).unwrap_or_default();
+        if !cooldowns.is_empty()
+            && let Some(conn) = self.online_player_record(player).map(|record| record.conn)
+            && let Some(host) = self.lan.as_ref()
+        {
+            for cooldown in cooldowns {
+                host.hub.send_to(
+                    conn,
+                    &horizon_protocol::packets::play::Clientbound::Cooldown(
+                        horizon_protocol::packets::play::Cooldown {
+                            group: cooldown.group,
+                            duration: cooldown.ticks_left,
+                        },
+                    ),
+                );
+            }
+        }
+        true
+    }
+
     /// Sends the player to every other player again (`Hub::refresh_player`).
     pub(super) fn player_refresh(&mut self, player: PlayerRef) -> bool {
         let Some(i) = self.connected_guest_index(player) else {

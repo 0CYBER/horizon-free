@@ -4092,6 +4092,75 @@ fn a_moves_turn_still_counts_while_a_teleport_awaits() {
     assert!(hub.guests[0].awaiting_teleport.is_some());
     assert!(hub.guests[0].left_reason.is_empty());
 }
+/// A skin applied to the player's own view: their own list entry goes out removed and added again,
+/// and only for a placed player.
+#[test]
+fn a_player_is_sent_their_own_list_entry_again_to_see_a_new_skin() {
+    use horizon_protocol::ids::play::clientbound as id;
+    let (mut hub, rx) = hub_with_a_guest();
+    let _ = rx.try_iter().count();
+    assert!(hub.resend_own_profile(1));
+    let sent: Vec<i32> = rx
+        .try_iter()
+        .filter_map(|out| match out {
+            crate::lan::Out::Packet(body) => horizon_protocol::buf::Reader::new(&body)
+                .varint()
+                .ok()
+                .filter(|&p| p == id::PLAYER_INFO_REMOVE || p == id::PLAYER_INFO_UPDATE),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, [id::PLAYER_INFO_REMOVE, id::PLAYER_INFO_UPDATE]);
+    assert!(!hub.resend_own_profile(2), "no such player");
+    hub.guests.update(0, |g| g.placed = false);
+    assert!(!hub.resend_own_profile(1), "not placed yet");
+    assert_eq!(rx.try_iter().count(), 0);
+}
+
+#[test]
+fn the_own_respawn_for_a_skin_names_the_level_the_player_is_in() {
+    use horizon_protocol::ids::play::clientbound as id;
+    let (mut hub, rx) = hub_with_a_guest();
+    hub.guests.update(0, |g| {
+        g.load_timeout = 0;
+        g.dimension = "minecraft:the_nether".into();
+    });
+    assert_ne!(
+        hub.config.dimension, "minecraft:the_nether",
+        "the hub follows another level"
+    );
+    assert_eq!(hub.guest_level(1).as_deref(), Some("minecraft:the_nether"));
+    let _ = rx.try_iter().count();
+    assert!(hub.resend_own_respawn(1, 32));
+    let mut named = None;
+    for out in rx.try_iter() {
+        let crate::lan::Out::Packet(body) = out else {
+            continue;
+        };
+        let mut r = horizon_protocol::buf::Reader::new(&body);
+        if r.varint().ok() == Some(id::RESPAWN) {
+            let _dimension_type = r.varint().unwrap();
+            named = Some(r.string(64).unwrap());
+        }
+    }
+    assert_eq!(named.as_deref(), Some("minecraft:the_nether"));
+}
+
+/// The permission level before a player has a handle: a connected guest's record, else the ops list.
+#[test]
+fn the_permission_level_is_known_before_the_player_is_placed() {
+    let (mut hub, _rx) = hub_with_a_guest();
+    assert_eq!(hub.permission_of(1), 0);
+    hub.guests.update(0, |g| {
+        g.permission = 3;
+        g.placed = false;
+    });
+    assert_eq!(hub.permission_of(1), 3, "the record of a login under way");
+    hub.ops.insert(77, 4);
+    assert_eq!(hub.permission_of(77), 4, "an operator who is not connected");
+    assert_eq!(hub.permission_of(78), 0);
+}
+
 /// A profile name is what other clients' player list gives the player, and the real name again
 /// once it is taken away.
 #[test]

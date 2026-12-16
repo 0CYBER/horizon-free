@@ -90,3 +90,21 @@ fn a_new_skin_is_set_and_the_player_sent_again() {
         assert_eq!(hub.hidden.get(&13), Some(&u8::MAX));
     });
 }
+
+/// `player_apply_skin` sends the player to the others (as `player_refresh`) and their own entry to them;
+/// `pre_login_permission_level` answers for a UUID with no handle.
+#[test]
+#[ignore = "daily"]
+fn a_skin_is_applied_and_the_level_is_known_before_login() {
+    with_guests(|game| {
+        let a = game.player(12).unwrap();
+        assert!(game.player_set_profile_property(a, "textures", "new", Some("signed")));
+        assert!(game.player_apply_skin(a));
+        let hub = &game.lan.as_ref().unwrap().hub;
+        assert!(!hub.sees(4, 12), "sent to the others again");
+        assert_eq!(game.pre_login_permission_level(12), Some(0));
+        assert_eq!(game.pre_login_permission_level(0xdead), Some(0));
+        game.lan.as_mut().unwrap().hub.ops.insert(0xdead, 3);
+        assert_eq!(game.pre_login_permission_level(0xdead), Some(3));
+    });
+}

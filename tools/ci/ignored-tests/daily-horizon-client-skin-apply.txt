@@ -1,0 +1,2 @@
+# These tests read the prepared 26.3 data.
+horizon-client game::native_profile_skin_tests::a_skin_is_applied_and_the_level_is_known_before_login lib daily resources

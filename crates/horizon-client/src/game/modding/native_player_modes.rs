@@ -72,6 +72,15 @@ impl Game<'_> {
         };
         Some(self.permission_for_read(&read))
     }
+    /// The permission level of the player `uuid` before they have a handle: what a connected
+    /// player's record holds (a login the server accepted too), else what the server gives them now.
+    /// None when no server is open to players.
+    pub(super) fn pre_login_permission_level(&self, uuid: u128) -> Option<u8> {
+        if !self.is_logical_server() {
+            return None;
+        }
+        Some(self.lan.as_ref()?.hub.permission_of(uuid))
+    }
     /// `Player.hasInfiniteMaterials`: the `abilities.instabuild` ability.
     pub(super) fn player_has_infinite_materials(&self, player: PlayerRef) -> Option<bool> {
         Some(self.player_handle_read(player)?.instabuild())
