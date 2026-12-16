@@ -356,6 +356,7 @@ mod tests {
             color: 0xFFFF_FFFF,
             depth: 0.0,
             glint_uv: [0.0, 0.0],
+            cit_tint: u32::MAX,
             text: 1,
         };
         let verts = [

@@ -314,6 +314,22 @@ pub trait DrawContext {
     fn gui_draw_item_with(&mut self, stack: &ItemStack, at: [f32; 2], text: Option<&str>) {
         unimplemented!("DrawContext::gui_draw_item_with")
     }
+    /// Draw an item stack with custom count/decoration text (or None) at `at` in GUI units,
+    /// multiplying every emitted vertex colour (item, enchantment glint, and decorations) by the
+    /// straight-alpha ARGB `argb`. `0xFFFFFFFF` matches
+    /// [`gui_draw_item_with`](Self::gui_draw_item_with); a zero alpha (`argb >> 24 == 0`) draws
+    /// nothing. Uses the same nonresident stack encoding as `item_stack`, not write validation.
+    fn gui_draw_item_tinted(
+        &mut self,
+        stack: &ItemStack,
+        at: [f32; 2],
+        text: Option<&str>,
+        argb: u32,
+    ) {
+        if argb >> 24 != 0 {
+            self.gui_draw_item_with(stack, at, text);
+        }
+    }
     /// A button as the game's screens draw one (`AbstractButton`): `label` centred on the
     /// `widget/button` sprite (`button_highlighted` when `highlighted`, `button_disabled` and
     /// grey when not `active`), scrolling when it doesn't fit, and recorded for the narrator and

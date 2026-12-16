@@ -31,6 +31,8 @@ mod model_reducing;
 mod pack_text;
 pub mod pictures;
 pub(crate) mod sprite_modifiers;
+mod tint;
+pub use tint::{multiply_abgr, rgba};
 
 /// A sprite's atlas region, and its size in GUI pixels: the size of the
 /// default resources' texture of that name, whatever the resolution of the
@@ -2144,6 +2146,11 @@ pub struct HudVertex {
     /// The `GLINT_TEXTURING` UV into the repeating glint texture, unused
     /// unless `uv.x >= 2`.
     pub glint_uv: [f32; 2],
+    /// Packed ABGR tint for CIT glint vertices (`hud/tint.rs`): the layer's
+    /// texture slot stays in `color`'s red channel and its intensity in alpha,
+    /// so the RGB tint `fs_cit_glint` multiplies by rides here instead.
+    /// `u32::MAX` (opaque white) leaves the layer's colour unchanged.
+    pub cit_tint: u32,
     /// Zero for ordinary vertices, one for native HUD text, two and up for pack font pages.
     /// Pack pages use `glint_uv` for their UV and keep `uv` for native drawing.
     pub text: u32,
@@ -2443,9 +2450,6 @@ fn intersects_scissor(q: &[HudVertex; 6], [x0, y0, x1, y1]: [f32; 4]) -> bool {
     }
     lo[0].max(x0) < hi[0].min(x1) && lo[1].max(y0) < hi[1].min(y1)
 }
-pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
-    (a as u32) << 24 | (b as u32) << 16 | (g as u32) << 8 | r as u32
-}
 /// What [`HudBatch::clip_since`] keeps of quad `q` inside `x0, y0, x1, y1`, appended to `out`.
 fn clip_quad(q: [HudVertex; 6], [x0, y0, x1, y1]: [f32; 4], out: &mut Vec<HudVertex>) {
     // A quad wholly inside keeps all of itself. One wholly outside keeps nothing. Only a quad
@@ -2688,6 +2692,7 @@ impl HudBatch {
                 color: color[i],
                 depth: 0.0,
                 glint_uv: [0.0, 0.0],
+                cit_tint: u32::MAX,
                 text: 0,
             });
         }
@@ -2707,6 +2712,7 @@ impl HudBatch {
                 color,
                 depth: 0.0,
                 glint_uv: [0.0, 0.0],
+                cit_tint: u32::MAX,
                 text: 0,
             });
         }
@@ -2727,6 +2733,7 @@ impl HudBatch {
                 color,
                 depth: 0.0,
                 glint_uv: glint_uv[i],
+                cit_tint: u32::MAX,
                 text: 0,
             });
         }
@@ -2739,6 +2746,7 @@ impl HudBatch {
                 color,
                 depth: p[i][2],
                 glint_uv: [0.0, 0.0],
+                cit_tint: u32::MAX,
                 text: 0,
             });
         }
@@ -2783,6 +2791,7 @@ impl HudBatch {
                 color: u32::MAX,
                 depth: p[i][2],
                 glint_uv: glint_uv[i],
+                cit_tint: u32::MAX,
                 text: 0,
             });
         }
@@ -3174,6 +3183,7 @@ impl HudBatch {
                 color: c[i],
                 depth: 0.0,
                 glint_uv: [0.0, 0.0],
+                cit_tint: u32::MAX,
                 text: 0,
             });
         }
@@ -4167,8 +4177,7 @@ impl HudRenderer {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let attributes =
-            wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4,3=>Float32,4=>Float32x2];
+        let attributes = wgpu::vertex_attr_array![0=>Float32x2,1=>Float32x2,2=>Unorm8x4,3=>Float32,4=>Float32x2,5=>Uint32];
         // `depth`: which comparison to use, and whether the run writes depth.
         let create = |label, blend, fragment_entry, depth: Option<_>| {
             let desc = wgpu::RenderPipelineDescriptor {
@@ -5240,6 +5249,7 @@ mod tests {
             color,
             depth: 0.0,
             glint_uv: [0.0, 0.0],
+            cit_tint: u32::MAX,
             text: 0,
         };
         for case in 0..80 {
@@ -5330,6 +5340,7 @@ mod tests {
             color: 1,
             depth: 0.0,
             glint_uv: [0.0, 0.0],
+            cit_tint: u32::MAX,
             text: 0,
         };
         let fill = || {

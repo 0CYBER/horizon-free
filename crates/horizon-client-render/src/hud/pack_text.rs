@@ -673,6 +673,7 @@ mod tests {
             color: 0,
             depth: 0.0,
             glint_uv: [0.0; 2],
+            cit_tint: u32::MAX,
             text,
         };
         let vertices: Vec<HudVertex> = [0, 0, 2, 2, 3, 0].into_iter().map(vertex).collect();

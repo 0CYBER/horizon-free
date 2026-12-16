@@ -1,0 +1,4 @@
+ids = [
+    "method:DrawContext::gui_draw_item_tinted",
+]
+why = "Mods drawing GUI items in their own screens can multiply every emitted item, enchantment glint, and decoration vertex colour by a straight-alpha ARGB tint, with opaque white neutral and zero alpha drawing nothing (#22847)."

@@ -293,6 +293,23 @@ impl DrawContext for GameDrawContext<'_, '_> {
         self.game
             .native_gui_draw_item_with(&mut *self.surface, &stack, at, text)
     }
+    fn gui_draw_item_tinted(
+        &mut self,
+        stack: &ItemStack,
+        at: [f32; 2],
+        text: Option<&str>,
+        argb: u32,
+    ) {
+        if argb >> 24 == 0 {
+            return;
+        }
+        let Ok(stack) = crate::game::api_values::stack_value(stack) else {
+            return;
+        };
+        let at = self.translated_at(at);
+        self.game
+            .native_gui_draw_item_tinted(&mut *self.surface, &stack, at, text, argb)
+    }
     fn widget_button(
         &mut self,
         rect: [f32; 4],
