@@ -235,6 +235,20 @@ fn towards_poi(m: &mut Mob, cx: &mut Cx) -> Option<[f64; 3]> {
         ],
     )
 }
+/// `DefendVillageTargetGoal.attackTargeting` for the tick's player in `b`:
+/// in play, within 64 blocks scaled by their visibility, and in sight.
+fn defended_from(m: &mut Mob, w: &MobWorld, b: horizon_core::geometry::Aabb) -> bool {
+    let Some(p) = w.selected_player() else {
+        return false;
+    };
+    if !p.alive || p.creative || p.spectator || p.hidden {
+        return false;
+    }
+    let range = (64.0 * p.visibility_percent(m.species())).max(2.0);
+    b.intersects(p.bounds)
+        && m.position.distance_squared(p.position) <= range * range
+        && m.sees(w, Who::Player)
+}
 /// `DefendVillageTargetGoal`: a player that a villager nearby has no
 /// good word for (reputation of -100 or worse) is attacked on sight.
 #[derive(Clone, Debug)]
@@ -245,36 +259,65 @@ impl Goal for DefendVillage {
         super::goals::TARGET
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        let Some(p) = cx.w.selected_player() else {
-            return false;
-        };
-        if !p.alive || p.creative || p.spectator || p.hidden || m.spares_players(cx.w) {
+        if m.spares_players(cx.w) {
             return false;
         }
         // The box around the golem: 10 across, 8 up and down.
         let b = m.bounds().inflate(Vec3::new(10.0, 8.0, 10.0));
-        let range = (64.0 * p.visibility_percent(m.species())).max(2.0);
-        if !b.intersects(p.bounds) || m.position.distance_squared(p.position) > range * range {
+        // `getNearbyPlayers(attackTargeting, golem, box)`: every player of the
+        // level in the box that the golem could attack (`forCombat().range(64)`).
+        let free = cx.w.player_free(m);
+        let keys: Vec<super::PlayerKey> =
+            cx.w.level_players()
+                .filter(|&(key, _)| free || cx.w.selected_key() == Some(key))
+                .map(|(key, _)| key)
+                .collect();
+        let mut players = Vec::new();
+        for key in keys {
+            if cx.w.as_player(m, key, |m, w| defended_from(m, w, b))
+                && let Some(p) = cx.w.player_view(key)
+            {
+                players.push((key, p.uuid));
+            }
+        }
+        if players.is_empty() {
             return false;
         }
         // A position inside `b` puts the box's bottom face there (one block
         // wider, as the box test is strict).
         let near = b.inflate(Vec3::new(1.0, 1.0, 1.0));
-        // Villager.getPlayerReputation of the player this golem sees: the
-        // villager's gossips about that player's own UUID. The villagers come
-        // through the same `attackTargeting` (`forCombat().range(64)`), so the
-        // golem must see them too.
-        let bad = cx.w.others_near(near).any(|s| {
-            s.species == Species::Villager
-                && s.alive
-                && s.villager
-                    .as_ref()
-                    .is_some_and(|v| v.gossips.reputation(p.uuid) <= -100)
-                && b.contains(s.position)
-                && s.position.distance_squared(m.position) <= 64.0 * 64.0
-                && m.sees(cx.w, Who::Mob(s.id))
-        });
-        bad && m.sees(cx.w, Who::Player)
+        // The villagers come through the same `attackTargeting`
+        // (`forCombat().range(64)`), so the golem must see them too.
+        let villagers: Vec<&super::Seen> =
+            cx.w.others_near(near)
+                .filter(|s| {
+                    s.species == Species::Villager
+                        && s.alive
+                        && s.villager.is_some()
+                        && b.contains(s.position)
+                        && s.position.distance_squared(m.position) <= 64.0 * 64.0
+                        && m.sees(cx.w, Who::Mob(s.id))
+                })
+                .collect();
+        // For each villager, each player whose reputation with it
+        // (`Villager.getPlayerReputation`, the gossips about their UUID) is -100
+        // or worse becomes the potential target: the last such pair wins.
+        let mut potential = None;
+        for s in villagers {
+            let Some(v) = s.villager.as_ref() else {
+                continue;
+            };
+            for &(key, uuid) in &players {
+                if v.gossips.reputation(uuid) <= -100 {
+                    potential = Some(key);
+                }
+            }
+        }
+        let Some(key) = potential else {
+            return false;
+        };
+        cx.w.see_player(m, key, 0, cx.events);
+        true
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         let spares = m.spares_players(cx.w);

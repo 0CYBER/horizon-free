@@ -125,7 +125,7 @@ pub fn can_move(m: &Mob) -> bool {
 }
 /// `EntityReference.getEntity`: the entity a trusted UUID names, in the level.
 fn trusted_who(w: &MobWorld, uuid: [i32; 4]) -> Option<Who> {
-    if w.player.as_ref().is_some_and(|p| p.uuid == uuid) {
+    if w.selected_player().is_some_and(|p| p.uuid == uuid) {
         Some(Who::Player)
     } else {
         w.who_by_uuid(uuid)
@@ -136,9 +136,9 @@ fn trusted_who(w: &MobWorld, uuid: [i32; 4]) -> Option<Who> {
 fn hurt_by(w: &MobWorld, who: Who) -> (Option<Who>, i64) {
     match who {
         // `PlayerView.hurt_by` keeps the 100 ticks `LivingEntity.tick` keeps it.
+        // The player `trusted_who` and `can_defend` read.
         Who::Player => w
-            .player
-            .as_ref()
+            .selected_player()
             .and_then(|p| p.hurt_by)
             .map_or((None, 0), |(by, at)| (Some(by.who()), at)),
         Who::Mob(id) => w
@@ -155,7 +155,7 @@ fn can_defend(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
         return false;
     };
     let range = m.attrs.follow_range;
-    let trusted = who == Who::Player && w.player.as_ref().is_some_and(|p| trusts(m, p.uuid));
+    let trusted = who == Who::Player && w.selected_player().is_some_and(|p| trusts(m, p.uuid));
     // `TargetingConditions.test` for combat: never an ally of the fox
     // (`isAlliedTo`, the teams), and the range is scaled by the target's
     // visibility (`testInvisible`), floored at 2 blocks.

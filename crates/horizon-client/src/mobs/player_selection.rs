@@ -2,8 +2,10 @@
 //!
 //! The views are immutable for the lifetime of a tick. Changing the selected
 //! index therefore never invalidates a reference already returned to a goal.
-//! Construct this only when a target-change listener needs player redirection;
-//! the ordinary one-player view and tick fast path need no allocation.
+//! The mob ticks build one for a pass whenever the level holds two players or
+//! more (vanilla's goals scan `Level.players()`, `mobs/level_players.rs`), or a
+//! target-change listener needs player redirection; with one player the
+//! ordinary one-player view and tick fast path need no allocation.
 
 use std::cell::Cell;
 
@@ -27,9 +29,15 @@ pub struct TickPlayer {
 #[derive(Debug)]
 pub struct PlayerSelection {
     players: Vec<TickPlayer>,
-    initial: Option<usize>,
+    initial: Cell<Option<usize>>,
     selected: Cell<Option<usize>>,
     switched: Cell<bool>,
+    /// The tick's player was chosen by a rule that binds the mob to them (an
+    /// owner, a lead's holder, an attacker): goals don't switch it.
+    pinned: Cell<bool>,
+    /// `lastHurtByPlayer` of the mobs that have one: the victim's id and the
+    /// entity id of the player who hurt it, among `players`.
+    credits: Vec<(u32, u32)>,
 }
 
 impl PlayerSelection {
@@ -49,10 +57,60 @@ impl PlayerSelection {
         };
         Some(Self {
             players,
-            initial: selected,
+            initial: Cell::new(selected),
             selected: Cell::new(selected),
             switched: Cell::new(false),
+            pinned: Cell::new(false),
+            credits: Vec::new(),
         })
+    }
+
+    /// Start the next mob's tick with `initial` selected: false (and nothing
+    /// selected) when that player is not among the views.
+    pub fn reset(&self, initial: u32, pinned: bool) -> bool {
+        let index = self.players.iter().position(|p| p.entity_id == initial);
+        self.initial.set(index);
+        self.selected.set(index);
+        self.switched.set(false);
+        self.pinned.set(pinned);
+        index.is_some()
+    }
+
+    /// Keep the players who hurt each mob (`LivingEntity.lastHurtByPlayer`),
+    /// by the victim's id and the player's entity id.
+    pub fn with_credits(mut self, credits: Vec<(u32, u32)>) -> Self {
+        self.credits = credits;
+        self
+    }
+
+    /// Every player of the level, in the order the selection was built.
+    pub fn players(&self) -> &[TickPlayer] {
+        &self.players
+    }
+
+    /// Whether the tick's player binds the mob (see [`Self::reset`]).
+    pub fn pinned(&self) -> bool {
+        self.pinned.get()
+    }
+
+    /// The entity id of the player who last hurt mob `victim`, if they are here.
+    pub fn credit(&self, victim: u32) -> Option<u32> {
+        self.credits
+            .iter()
+            .find(|(v, _)| *v == victim)
+            .map(|(_, player)| *player)
+    }
+
+    /// Select `id` for a test without switching: the token restores the
+    /// previous selection ([`Self::end_trial`]). None for an unknown id.
+    pub fn trial(&self, id: u32) -> Option<Option<usize>> {
+        let index = self.players.iter().position(|p| p.entity_id == id)?;
+        Some(self.selected.replace(Some(index)))
+    }
+
+    /// Undo a [`Self::trial`].
+    pub fn end_trial(&self, previous: Option<usize>) {
+        self.selected.set(previous);
     }
 
     /// The selected player, or none when the tick sees no player.
@@ -62,17 +120,12 @@ impl PlayerSelection {
 
     /// The player selected at the start of the tick.
     pub fn initial(&self) -> Option<&TickPlayer> {
-        self.initial.map(|index| &self.players[index])
+        self.initial.get().map(|index| &self.players[index])
     }
 
     /// Find a real player in this tick's level by entity ID.
     pub fn get(&self, id: u32) -> Option<&TickPlayer> {
         self.players.iter().find(|player| player.entity_id == id)
-    }
-
-    /// Every player in this tick's level, in level order.
-    pub fn players(&self) -> impl Iterator<Item = &TickPlayer> {
-        self.players.iter()
     }
 
     /// Find a real player in this tick's level by UUID, selected or not.
@@ -153,7 +206,7 @@ mod tests {
         assert_eq!(players.selected().unwrap().entity_id, 1);
         assert_eq!(players.by_uuid([7, 0, 0, 0]).unwrap().entity_id, 2);
         assert!(players.by_uuid([9, 0, 0, 0]).is_none());
-        assert_eq!(players.players().count(), 2);
+        assert_eq!(players.players().len(), 2);
     }
 
     #[test]

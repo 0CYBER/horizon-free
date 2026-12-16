@@ -58,20 +58,23 @@ pub fn before_damage(m: &mut Mob, damage: f32, source: &super::Damage) {
 pub fn is_playing_dead(m: &Mob) -> bool {
     m.species() == Species::Axolotl && m.extra.axolotl.playing_dead
 }
-/// Axolotl.onStopAttacking: help the player whose last damage killed the target.
+/// Axolotl.onStopAttacking: help the player whose last damage killed the
+/// target (`lastDamageSource.getEntity()`, the player who last hurt it), when
+/// they are among the players within 20 blocks of its box.
 pub fn on_stop_attacking(m: &Mob, w: &MobWorld, target: Who, events: &mut Vec<MobEvent>) {
     if let Who::Mob(id) = target
         && let Some(s) = w.seen(id)
         && !s.alive
         && s.last_damage
             .is_some_and(|d| d.attacker == Some(Who::Player))
-        && w.selected_player().is_some_and(|p| {
+        && let Some(killer) = w.hurt_by_player(id)
+        && w.player_view(killer).is_some_and(|p| {
             m.bounds()
                 .inflate(horizon_core::geometry::Vec3::new(20.0, 20.0, 20.0))
                 .intersects(p.bounds)
         })
     {
-        events.push(w.route_player_event(MobEvent::AxolotlSupportPlayer { mob: m.id }));
+        events.push(w.route_to_player(killer, MobEvent::AxolotlSupportPlayer { mob: m.id }));
     }
 }
 /// BinaryAnimator(10, IN_OUT_SINE), plus the seven exclusive baby animation states.

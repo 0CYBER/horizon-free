@@ -573,7 +573,7 @@ impl BehaviorCxBackend for GoalCx<'_, '_> {
         let epoch = host.epoch()?;
         let id = match who {
             Who::Mob(id) => id,
-            Who::Player => self.w.player_identity?.1,
+            Who::Player => self.w.selected_player_identity()?.1,
         };
         let entity = EntityRef::new(epoch, id);
         match self.resolve(entity)? {

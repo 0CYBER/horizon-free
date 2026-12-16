@@ -129,10 +129,15 @@ impl Goal for SwimToTreasure {
 #[derive(Clone, Debug)]
 pub struct SwimWithPlayer {
     speed: f64,
+    /// The player it swims with, among the level's.
+    player: Option<super::PlayerKey>,
 }
 impl SwimWithPlayer {
     pub fn new(speed: f64) -> Self {
-        Self { speed }
+        Self {
+            speed,
+            player: None,
+        }
     }
 }
 impl Goal for SwimWithPlayer {
@@ -141,23 +146,37 @@ impl Goal for SwimWithPlayer {
         MOVE | LOOK
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        // getNearestPlayer(forNonCombat().range(10).ignoreLineOfSight()).
-        m.can_see_player_through_walls(cx.w, 10.0)
-            && cx.w.selected_player().is_some_and(|p| p.swimming)
-            && m.ai.target != Some(Who::Player)
+        // getNearestPlayer(SWIM_WITH_PLAYER_TARGETING = forNonCombat().range(10)
+        // .ignoreLineOfSight(), dolphin): the nearest of every player of the
+        // level, swimming and not its target.
+        let at = m.position;
+        self.player =
+            cx.w.nearest_player(m, at, |m, w| m.can_see_player_through_walls(w, 10.0));
+        let Some(key) = self.player else {
+            return false;
+        };
+        let targeted = m.ai.target == Some(Who::Player) && cx.w.selected_key() == Some(key);
+        cx.w.player_view(key).is_some_and(|p| p.swimming) && !targeted
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        cx.w.selected_player()
+        self.player
+            .and_then(|key| cx.w.player_view(key))
             .is_some_and(|p| p.swimming && m.distance_sqr(p.position) < 256.0)
     }
     fn start(&mut self, _: &mut Mob, cx: &mut Cx) {
-        cx.events.push(cx.w.route_player_event(grace()));
+        if let Some(key) = self.player {
+            cx.events.push(cx.w.route_to_player(key, grace()));
+        }
     }
     fn stop(&mut self, m: &mut Mob, _: &mut Cx) {
+        self.player = None;
         m.nav_stop();
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let Some(p) = cx.w.selected_player().cloned() else {
+        let Some(key) = self.player else {
+            return;
+        };
+        let Some(p) = cx.w.player_view(key).cloned() else {
             return;
         };
         let (y, x) = (m.kind.max_head_y_rot + 20.0, m.kind.max_head_x_rot);
@@ -173,7 +192,7 @@ impl Goal for SwimWithPlayer {
             );
         }
         if p.swimming && m.random.next_int_bound(6).unwrap_or(1) == 0 {
-            cx.events.push(cx.w.route_player_event(grace()));
+            cx.events.push(cx.w.route_to_player(key, grace()));
         }
     }
 }

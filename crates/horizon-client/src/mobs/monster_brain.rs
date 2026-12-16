@@ -210,7 +210,7 @@ pub fn tick(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut
         init(m, seed);
     }
     mem(m).tick();
-    tick_sensors(m, w);
+    tick_sensors(m, w, events);
     let mut list = std::mem::take(&mut brain_mut(m).list);
     let mut cx = Bx {
         w,
@@ -288,7 +288,7 @@ fn hurt_by_entity(m: &Mob, w: &MobWorld) -> Option<Who> {
 
 // ---- Sensors ------------------------------------------------------------
 
-fn tick_sensors(m: &mut Mob, w: &MobWorld) {
+fn tick_sensors(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     for i in 0..brain_mut(m).sensors.len() {
         let (kind, fire) = {
             let s = &mut brain_mut(m).sensors[i];
@@ -306,7 +306,7 @@ fn tick_sensors(m: &mut Mob, w: &MobWorld) {
         match kind {
             Sensor::NearestLiving => sense_living(m, w),
             Sensor::HurtBy => sense_hurt(m, w),
-            Sensor::NearestPlayers => sense_players(m, w),
+            Sensor::NearestPlayers => sense_players(m, w, events),
             Sensor::BreezeAttack => {
                 sense_living(m, w);
                 sense_breeze_attack(m, w);
@@ -445,30 +445,26 @@ fn visible_contains(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
         .is_some_and(|v| v.list.contains(&who));
     listed && visible_test(m, w, who)
 }
-/// `PlayerSensor`.
-fn sense_players(m: &mut Mob, w: &MobWorld) {
+/// `PlayerSensor`, over every player of the level (`MobWorld::sense_players`).
+fn sense_players(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     let range = m.attrs.follow_range;
-    let near = w
-        .selected_player()
-        .is_some_and(|p| !p.spectator && !p.hidden && m.distance_sqr(p.position) < range * range);
-    let players: Vec<Who> = if near { vec![Who::Player] } else { vec![] };
-    let visible: Vec<Who> = players
-        .iter()
-        .copied()
-        .filter(|&p| targetable(m, w, p))
-        .collect();
-    let attackable: Vec<Who> = visible
-        .iter()
-        .copied()
-        .filter(|&p| attackable(m, w, p))
-        .collect();
+    let found = w.sense_players(
+        m,
+        range,
+        true,
+        events,
+        |m, w| targetable(m, w, Who::Player),
+        |m, w| attackable(m, w, Who::Player),
+    );
+    let player = |on: bool| on.then_some(Who::Player);
     let mm = mem(m);
-    mm.nearest_players.set_list(players);
-    mm.nearest_visible_player.set_opt(visible.first().copied());
+    mm.nearest_players
+        .set_list(player(found.near).into_iter().collect());
+    mm.nearest_visible_player.set_opt(player(found.visible));
     mm.nearest_visible_targetable_players
-        .set_list(attackable.clone());
+        .set_list(player(found.attackable).into_iter().collect());
     mm.nearest_visible_targetable_player
-        .set_opt(attackable.first().copied());
+        .set_opt(player(found.attackable));
 }
 /// `BreezeAttackEntitySensor`: the nearest living entity (not a creative or
 /// spectator player) it may attack.

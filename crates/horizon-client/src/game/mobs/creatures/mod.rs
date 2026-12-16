@@ -2697,6 +2697,8 @@ impl Game<'_> {
             let actor = frame.actor;
             let broke = &mut frame.broke;
             match e {
+                // The mob ticks' routing takes it out; one left over does nothing.
+                MobEvent::SeePlayer { .. } => {}
                 MobEvent::ForPlayer { conn, event } => {
                     let mut event = *event;
                     // An alert carries its player itself rather than running as a guest.
@@ -12552,9 +12554,7 @@ mod loaded_mob_arrow_permission_tests {
                 let x = 7;
                 let z = 1 + 4 * ((n - 11) % 3);
                 assert!(game.run_command(&format!("setblock {x} 199 {z} end_stone")));
-                assert!(game.run_command(&format!(
-                    "setblock {x} 200 {z} chorus_flower[age=0]"
-                )));
+                assert!(game.run_command(&format!("setblock {x} 200 {z} chorus_flower[age=0]")));
                 let field = predicate.map_or(String::new(), |p| {
                     format!(",can_break:{{blocks:\"minecraft:{p}\"}}")
                 });

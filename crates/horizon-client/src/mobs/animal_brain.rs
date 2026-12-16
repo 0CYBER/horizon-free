@@ -543,7 +543,7 @@ pub fn tick(m: &mut Mob, w: &MobWorld, level: &mut DamageLevel<'_>, events: &mut
     }
     // forgetOutdatedMemories
     mem(m).tick();
-    tick_sensors(m, w);
+    tick_sensors(m, w, events);
     let mut list = std::mem::take(&mut brain_mut(m).list);
     let mut cx = Bx {
         w,
@@ -639,7 +639,7 @@ const EXPLORED_MAX: usize = 20;
 
 // ---- Sensors ------------------------------------------------------------
 
-fn tick_sensors(m: &mut Mob, w: &MobWorld) {
+fn tick_sensors(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     let n = brain_mut(m).sensors.len();
     for i in 0..n {
         let (sensor, fire) = {
@@ -668,8 +668,8 @@ fn tick_sensors(m: &mut Mob, w: &MobWorld) {
                 mem(m).nearest_visible_adult.set_opt(found);
             }
             Sensor::HurtBy => sense_hurt(m, w),
-            Sensor::Players => sense_players(m, w),
-            Sensor::Tempting => sense_tempting(m, w),
+            Sensor::Players => sense_players(m, w, events),
+            Sensor::Tempting => sense_tempting(m, w, events),
             Sensor::AdultAnyType => sense_adult(m, w),
         }
     }
@@ -750,30 +750,26 @@ fn visible_contains(m: &mut Mob, w: &MobWorld, who: Who) -> bool {
         .is_some_and(|v| v.list.contains(&who));
     listed && visible_test(m, w, who)
 }
-/// `PlayerSensor`.
-fn sense_players(m: &mut Mob, w: &MobWorld) {
+/// `PlayerSensor`, over every player of the level (`MobWorld::sense_players`).
+fn sense_players(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
     let range = m.attrs.follow_range;
-    let near = w
-        .selected_player()
-        .is_some_and(|p| !p.spectator && m.distance_sqr(p.position) < range * range);
-    let players: Vec<Who> = if near { vec![Who::Player] } else { vec![] };
-    let visible: Vec<Who> = players
-        .iter()
-        .copied()
-        .filter(|&p| targetable(m, w, p))
-        .collect();
-    let attackable: Vec<Who> = visible
-        .iter()
-        .copied()
-        .filter(|_| m.can_target_player(w, range, true))
-        .collect();
+    let found = w.sense_players(
+        m,
+        range,
+        false,
+        events,
+        |m, w| targetable(m, w, Who::Player),
+        |m, w| m.can_target_player(w, range, true),
+    );
+    let player = |on: bool| on.then_some(Who::Player);
     let mm = mem(m);
-    mm.nearest_players.set_list(players);
-    mm.nearest_visible_player.set_opt(visible.first().copied());
+    mm.nearest_players
+        .set_list(player(found.near).into_iter().collect());
+    mm.nearest_visible_player.set_opt(player(found.visible));
     mm.nearest_visible_targetable_players
-        .set_list(attackable.clone());
+        .set_list(player(found.attackable).into_iter().collect());
     mm.nearest_visible_targetable_player
-        .set_opt(attackable.first().copied());
+        .set_opt(player(found.attackable));
 }
 /// `HurtBySensor`: the last damage (forgotten 40 ticks after) and who did it.
 fn sense_hurt(m: &mut Mob, w: &MobWorld) {
@@ -798,9 +794,20 @@ fn sense_hurt(m: &mut Mob, w: &MobWorld) {
         mm.hurt_by_entity.clear();
     }
 }
-/// `TemptingSensor.forAnimal`: the nearest player within the tempt range
-/// holding the animal's food (and not riding it).
-fn sense_tempting(m: &mut Mob, w: &MobWorld) {
+/// `TemptingSensor.forAnimal`: of every player of the level (`level.players()`),
+/// the nearest within the tempt range holding the animal's food and not
+/// riding it; the tick's player becomes that one.
+fn sense_tempting(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
+    let at = m.position;
+    let found = w.nearest_player_to_select(m, at, |m, w| tempts(m, w));
+    if let Some(key) = found {
+        w.see_player(m, key, super::level_players::SENSOR_HOLD, events);
+    }
+    mem(m).tempting_player.set_opt(found.map(|_| Who::Player));
+}
+/// `TemptingSensor.doTick`'s filters for the tick's player: not spectating,
+/// within the tempt range, holding the food, not riding the animal.
+pub(super) fn tempts(m: &Mob, w: &MobWorld) -> bool {
     // Attributes.TEMPT_RANGE: 10 for animals, 16 for the happy ghast.
     let range = if m.species() == Species::HappyGhast {
         16.0
@@ -812,16 +819,15 @@ fn sense_tempting(m: &mut Mob, w: &MobWorld) {
         item.as_deref()
             .is_some_and(|i| food.iter().any(|f| f.as_str() == i))
     };
-    let tempting = w.selected_player().is_some_and(|p| {
+    w.selected_player().is_some_and(|p| {
         p.alive
             && !p.spectator
             && m.distance_sqr(p.position) <= range * range
             && (holds(&p.main_hand) || holds(&p.off_hand))
-            && m.rider.is_none()
-    });
-    mem(m)
-        .tempting_player
-        .set_opt(tempting.then_some(Who::Player));
+            // `!body.hasPassenger(player)`: this player, not any rider.
+            && p.riding_vehicle != Some(m.id)
+            && m.extra.rider.is_none_or(|rider| w.selected_key().and_then(|k| k.0) != Some(rider))
+    })
 }
 /// `AdultSensorAnyType`: the nearest visible adult of a followable friendly
 /// type.

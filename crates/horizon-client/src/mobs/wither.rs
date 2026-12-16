@@ -3,7 +3,7 @@
 //! skulls, breaking blocks around it when hurt, immune to arrows (tridents
 //! too) and a player's wind charges below half health.
 use super::{
-    Mob, MobEvent, MobWorld, Species, Who,
+    Mob, MobEvent, MobWorld, PlayerKey, PlayerView, Species, Who,
     anim::{Poses, State},
     control::MoveKind,
     goals::{
@@ -158,19 +158,36 @@ pub fn steer(m: &mut Mob) {
             - 90.0;
     }
 }
+/// A side head's target: a mob's or a player's entity id (-1 the only player
+/// of a view that keeps no identity, 0 none).
 fn target_pos(w: &MobWorld, id: i32) -> Option<([f64; 3], f64, bool)> {
+    let player = |p: &PlayerView| {
+        (p.alive && !p.creative && !p.spectator && !p.hidden)
+            .then(|| ([p.position.x, p.position.y, p.position.z], p.eye[1], true))
+    };
     match id {
-        -1 => w
-            .selected_player()
-            .filter(|p| p.alive && !p.creative && !p.spectator && !p.hidden)
-            .map(|p| ([p.position.x, p.position.y, p.position.z], p.eye[1], true)),
+        -1 => w.selected_player().and_then(player),
         0 => None,
-        id => w
-            .others
-            .iter()
-            .find(|s| s.id == id as u32 && s.alive)
-            .map(|s| ([s.position.x, s.position.y, s.position.z], s.eye_y, false)),
+        id => match w.player_view(PlayerKey(Some(id as u32))) {
+            Some(p) => player(p),
+            None => w
+                .others
+                .iter()
+                .find(|s| s.id == id as u32 && s.alive)
+                .map(|s| ([s.position.x, s.position.y, s.position.z], s.eye_y, false)),
+        },
     }
+}
+/// `hasLineOfSight` to a side head's target (see [`target_pos`]).
+fn head_sees(m: &mut Mob, w: &MobWorld, id: i32) -> bool {
+    if id == -1 {
+        return m.sees(w, Who::Player);
+    }
+    let key = PlayerKey(Some(id as u32));
+    if w.player_view(key).is_some() {
+        return w.as_player(m, key, |m, w| m.sees(w, Who::Player));
+    }
+    m.sees(w, Who::Mob(id as u32))
 }
 /// `WitherBoss.aiStep` on a client of a server: the smoke about each head,
 /// a gaussian times `0.3 * getScale()` away from it on each axis.
@@ -377,14 +394,7 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                         + (p[1] - m.position.y).powi(2)
                         + (p[2] - m.position.z).powi(2)
                         <= 900.0
-                        && m.sees(
-                            w,
-                            if id == -1 {
-                                Who::Player
-                            } else {
-                                Who::Mob(id as u32)
-                            },
-                        ) =>
+                        && head_sees(m, w, id) =>
                 {
                     let at = [p[0], p[1] + (eye - p[1]) * 0.5, p[2]];
                     shoot(m, i + 1, at, false, events);
@@ -421,20 +431,27 @@ pub fn custom_server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEven
                 })
                 .map(|s| s.id as i32)
                 .collect();
-            if let Some(pl) = w.selected_player()
-                && !friend(w.items, PLAYER)
-                && pl.alive
-                && !pl.creative
-                && !pl.spectator
-                && !pl.hidden
-                && near(pl.position, {
-                    let visibility =
-                        w.player_visibility(pl, m.id, pl.visibility_percent(Species::Wither));
-                    (20.0 * visibility).max(2.0).powi(2)
-                })
-                && m.sees(w, Who::Player)
-            {
-                found.push(-1);
+            // Every player of the level too (`getNearbyEntities(LivingEntity.class)`),
+            // by entity id: a head keeps its player whoever the tick's is.
+            let players: Vec<PlayerKey> = w.level_players().map(|(key, _)| key).collect();
+            for key in players {
+                let Some(pl) = w.player_view(key) else {
+                    continue;
+                };
+                if !friend(w.items, PLAYER)
+                    && pl.alive
+                    && !pl.creative
+                    && !pl.spectator
+                    && !pl.hidden
+                    && near(pl.position, {
+                        let visibility =
+                            w.player_visibility(pl, m.id, pl.visibility_percent(Species::Wither));
+                        (20.0 * visibility).max(2.0).powi(2)
+                    })
+                    && w.as_player(m, key, |m, w| m.sees(w, Who::Player))
+                {
+                    found.push(key.0.map_or(-1, |id| id as i32));
+                }
             }
             if !found.is_empty() {
                 let pick = m.random.next_int_bound(found.len() as i32).unwrap_or(0) as usize;

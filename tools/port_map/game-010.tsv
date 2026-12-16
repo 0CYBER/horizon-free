@@ -51,12 +51,12 @@ PiglinBruteSpecificSensor.doTick	inline	crates/horizon-client/src/mobs/piglin.rs
 PiglinSpecificSensor.requires	skip:java		declares which memories the sensor fills
 PiglinSpecificSensor.doTick	inline	crates/horizon-client/src/mobs/piglin.rs::piglin_sense	tick_sensors updates the repellent and calls piglin_sense on the species sensor's countdown
 PiglinSpecificSensor.isValidRepellent	port	crates/horizon-client/src/mobs/piglin.rs::find_piglin_repellent	#piglin_repellents, a soul campfire only while lit
-PlayerSensor.doTick	port	crates/horizon-client/src/mobs/villager_brain.rs::sense_players	gap: minor: one player only, no other players of a shared level
+PlayerSensor.doTick	port	crates/horizon-client/src/mobs/villager_brain.rs::sense_players	gap: minor: every level player is sensed, but the nearest visible attackable player is reported only when it is also the chosen player (one Who::Player slot)
 SecondaryPoiSensor.doTick	port	crates/horizon-client/src/mobs/villager_secondary.rs::sense_secondary	farmer: farmland within 4 by 2 blocks; no other vanilla profession has secondary blocks (moved from villager_brain.rs)
 Sensor.updateTargetingConditionRanges	inline	crates/horizon-client/src/mobs/monster_brain.rs::targetable	each test reads the mob's follow range at call time, so no shared range needs updating
 Sensor.isEntityAttackableIgnoringLineOfSight	inline	crates/horizon-client/src/mobs/goals.rs::Mob::can_target_player	check_sight false for the player; mob targets are tested per goal
 Sensor.rememberPositives	inline	crates/horizon-client/src/mobs/monster_brain.rs::B::try_start	positives_left counter of the breeze's StopAttackingIfTargetInvalid (100 ticks after the last attackable moment)
-TemptingSensor.doTick	port	crates/horizon-client/src/mobs/animal_brain.rs::sense_tempting	gap: minor: range test ignores the visibility scaling (sneaking), a rider of any kind blocks the tempt
+TemptingSensor.doTick	port	crates/horizon-client/src/mobs/animal_brain.rs::sense_tempting	gap: minor: range test ignores the visibility scaling (sneaking)
 TemptingSensor.playerHoldingTemptation	inline	crates/horizon-client/src/mobs/animal_brain.rs::sense_tempting	main or off hand holds food of the animal
 VillagerBabiesSensor.isVillagerBaby	inline	crates/horizon-client/src/mobs/villager_brain.rs::sense_babies	visible baby villagers
 VillagerHostilesSensor.isMatchingEntity	port	crates/horizon-client/src/mobs/villager_brain/hostile_sensor.rs::sense_hostiles	the find_closest predicate: the entity's type is in the acceptable-distance map and it is within that distance, so the closest visible hostile wins (moved from villager_brain.rs)

@@ -341,22 +341,37 @@ pub fn still_tick(m: &mut Mob, w: &MobWorld) {
         m.extra.counter = 10;
     }
 }
-/// `scanPlayerAboveGhast`: a player (not one riding a happy ghast) within
-/// a block around the top, up to half the ghast's height above it.
+/// `scanPlayerAboveGhast`: of every player of the level (`level().players()`),
+/// one not spectating whose root vehicle (they themselves when they ride
+/// nothing) is no happy ghast and stands within a block around the top, up to
+/// half the ghast's height above it.
 pub fn player_above(m: &Mob, w: &MobWorld) -> bool {
-    let Some(p) = w.selected_player().filter(|p| !p.spectator) else {
-        return false;
-    };
-    if m.rider.is_some() {
-        return false;
-    }
     let b = m.bounds();
     let (lo, hi) = (b.min_position(), b.max_position());
     let area = Aabb::new(
         Vec3::new(lo.x - 1.0, hi.y - f64::from(1.0e-5_f32), lo.z - 1.0),
         Vec3::new(hi.x + 1.0, hi.y + (hi.y - lo.y) / 2.0, hi.z + 1.0),
     );
-    area.contains(p.position)
+    w.level_players().any(|(_, p)| {
+        if p.spectator {
+            return false;
+        }
+        // `getRootVehicle`: up the chain of vehicles the mobs see.
+        let mut root = (p.position, false);
+        let mut up = p.riding_vehicle;
+        while let Some(id) = up {
+            if id == m.id {
+                root = (m.position, true);
+                break;
+            }
+            let Some(s) = w.seen(id) else {
+                break;
+            };
+            root = (s.position, s.species == super::Species::HappyGhast);
+            up = s.vehicle;
+        }
+        !root.1 && area.contains(root.0)
+    })
 }
 /// `HappyGhastFloatGoal`: a `FloatGoal` off a still timeout.
 #[derive(Clone, Debug)]
@@ -389,12 +404,31 @@ impl Goal for HappyGhastFloat {
 #[derive(Clone, Debug, Default)]
 struct GhastTempt {
     calm_down: i32,
+    /// `TemptGoal.player`.
+    player: Option<super::PlayerKey>,
 }
 impl GhastTempt {
     fn wants(m: &Mob, item: &Option<std::sync::Arc<str>>) -> bool {
         let Some(i) = item else { return false };
         let harness = !wearing_harness(m) && !m.is_baby() && i.ends_with("_harness");
         harness || m.kind.food.iter().any(|f| f.as_str() == &**i)
+    }
+    /// The tempt conditions for the tick's player.
+    fn tempted_by(m: &Mob, w: &MobWorld) -> bool {
+        let Some(p) = w.selected_player() else {
+            return false;
+        };
+        // getNearestPlayer(TargetingConditions.forNonCombat()
+        // .ignoreLineOfSight().range(TEMPT_RANGE 16)): creative players too.
+        // The selector (the held items) comes before the range in
+        // `TargetingConditions.test`, and the range asks the visibility.
+        if !p.alive || p.spectator || !(Self::wants(m, &p.main_hand) || Self::wants(m, &p.off_hand))
+        {
+            return false;
+        }
+        let visibility = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+        let range = (16.0_f64 * visibility).max(2.0);
+        m.distance_sqr(p.position) <= range * range
     }
 }
 impl Goal for GhastTempt {
@@ -410,29 +444,19 @@ impl Goal for GhastTempt {
             self.calm_down -= 1;
             return false;
         }
-        let Some(p) = cx.w.selected_player() else {
-            return false;
-        };
-        // getNearestPlayer(TargetingConditions.forNonCombat()
-        // .ignoreLineOfSight().range(TEMPT_RANGE 16)): creative players too.
-        // The selector (the held items) comes before the range in
-        // `TargetingConditions.test`, and the range asks the visibility.
-        if !p.alive || p.spectator || !(Self::wants(m, &p.main_hand) || Self::wants(m, &p.off_hand))
-        {
-            return false;
-        }
-        let visibility =
-            cx.w.player_visibility(p, m.id, p.visibility_percent(m.species()));
-        let range = (16.0_f64 * visibility).max(2.0);
-        m.distance_sqr(p.position) <= range * range
+        // The nearest of every player of the level that tempts it.
+        let at = m.position;
+        self.player = cx.w.nearest_player(m, at, |m, w| Self::tempted_by(m, w));
+        self.player.is_some()
     }
     fn stop(&mut self, m: &mut Mob, _: &mut Cx) {
         // stopNavigation: setWait; calmDown = reducedTickDelay(100).
         m.ai.mov.operation = Operation::Wait;
         self.calm_down = super::goals::reduced(100);
+        self.player = None;
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let Some(p) = cx.w.selected_player().cloned() else {
+        let Some(p) = self.player.and_then(|key| cx.w.player_view(key)).cloned() else {
             return;
         };
         m.look_at(p.eye);

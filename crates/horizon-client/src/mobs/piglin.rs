@@ -2,7 +2,7 @@
 //! left alone, gold is admired and bartered, piglins and hoglins zombify
 //! outside the Nether, hoglins headbutt their targets into the air.
 use super::{
-    Mob, MobEvent, MobWorld, Seen, Species, Who,
+    Mob, MobEvent, MobWorld, PlayerKey, Seen, Species, Who,
     anim::{Poses, State},
     brain::{Ttl, living_near, melee_attack_by_age},
     goals::{
@@ -370,20 +370,37 @@ fn piglin_sense(m: &mut Mob, w: &MobWorld) {
     for who in living_near(m, w) {
         match who {
             Who::Player => {
-                if visible(m, w, who) {
-                    if !loved
-                        && w.selected_player()
-                            .is_some_and(|p| !p.spectator && holds_loved(w, p))
-                    {
-                        loved = true;
+                // `PiglinSpecificSensor.doTick` loops every visible living
+                // entity, players included, nearest first: any of them
+                // holding a loved item counts, and the gold-less memory is
+                // the first visible player wearing no safe armour that the
+                // piglin may attack — not necessarily the tick's player.
+                // Each candidate is tested as the tick's player, so
+                // `visible` and `can_target_player` read them.
+                let mut candidates: Vec<(PlayerKey, [i32; 4], f64)> = w
+                    .level_players()
+                    .map(|(key, p)| (key, p.uuid, m.distance_sqr(p.position)))
+                    .collect();
+                candidates.sort_by(|a, b| a.2.total_cmp(&b.2));
+                for (key, uuid, _) in candidates {
+                    let (holds, gold_less) = w.as_player(m, key, |m, w| {
+                        if !visible(m, w, Who::Player) {
+                            return (false, false);
+                        }
+                        let Some(p) = w.selected_player() else {
+                            return (false, false);
+                        };
+                        (
+                            !p.spectator && holds_loved(w, p),
+                            !p.gold_armor && m.can_target_player(w, m.attrs.follow_range, false),
+                        )
+                    });
+                    loved |= holds;
+                    if gold_less_player.is_none() && gold_less {
+                        gold_less_player = Some(uuid);
                     }
-                    // `PiglinSpecificSensor.doTick`: the first visible player
-                    // wearing no safe armour that the piglin may attack.
-                    if gold_less_player.is_none()
-                        && w.selected_player().is_some_and(|p| !p.gold_armor)
-                        && m.can_target_player(w, m.attrs.follow_range, false)
-                    {
-                        gold_less_player = w.selected_player().map(|p| p.uuid);
+                    if loved && gold_less_player.is_some() {
+                        break;
                     }
                 }
             }
@@ -4492,6 +4509,62 @@ mod target_priority_tests {
             assert!(
                 !piglin_gold_less_player(&piglin, &w),
                 "a different, gold-wearing player is not the sensed one"
+            );
+        });
+        assert!(ran, "vanilla data is missing");
+    }
+
+    /// `PiglinSpecificSensor` over every player: the tick's player wearing
+    /// gold does not hide a farther player wearing none — the gold-less
+    /// memory is that player, and the gate passes for them (tested as the
+    /// tick's player), not for the gold wearer.
+    #[test]
+    #[ignore = "daily"]
+    fn the_sensor_remembers_the_goldless_player_past_a_gold_wearer() {
+        use crate::mobs::player_selection::{PlayerSelection, TickPlayer};
+        let ran = with_test_world(&[], |w, _| {
+            let mut w = w.clone();
+            let mut wearer = test_player(Vec3::new(2.0, 64.0, 0.0));
+            wearer.uuid = [0, 0, 0, 1];
+            wearer.gold_armor = true;
+            let mut goldless = test_player(Vec3::new(5.0, 64.0, 0.0));
+            goldless.uuid = [0, 0, 0, 2];
+            let selection = PlayerSelection::new(
+                vec![
+                    TickPlayer {
+                        entity_id: 100,
+                        connection: None,
+                        view: wearer.clone(),
+                    },
+                    TickPlayer {
+                        entity_id: 200,
+                        connection: Some(7),
+                        view: goldless,
+                    },
+                ],
+                Some(100),
+            )
+            .unwrap();
+            w.player = Some(wearer);
+            w.player_identity = Some(([0, 0, 0, 1], 100));
+            w.player_selection = Some(&selection);
+            let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+            register_piglin(&mut piglin);
+            piglin_sense(&mut piglin, &w);
+            assert_eq!(
+                piglin.extra.piglin.gold_less_player,
+                Some([0, 0, 0, 2]),
+                "the farther gold-less player is remembered"
+            );
+            assert!(
+                !piglin_gold_less_player(&piglin, &w),
+                "the gold wearer is not the sensed player"
+            );
+            assert!(
+                w.as_player(&mut piglin, PlayerKey(Some(200)), |m, w| {
+                    piglin_gold_less_player(m, w)
+                }),
+                "tested as the gold-less player, the gate passes"
             );
         });
         assert!(ran, "vanilla data is missing");

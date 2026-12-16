@@ -83,16 +83,28 @@ impl Goal for AttackPlayerTarget {
             return false;
         }
         self.next_scan = reduced(60);
-        let Some(p) = cx.w.selected_player() else {
-            return false;
+        // `getNearbyPlayers(attackTargeting, phantom, box.inflate(16, 64, 16))`:
+        // every player of the level in the box, highest first
+        // (`sort(comparing(getY).reversed())`, stable), and the first one it
+        // `canAttack` is its target.
+        let (at, reach) = (m.position, 16.0 + f64::from(m.width()));
+        let near = |d: Vec3| {
+            (d.x - at.x).abs() <= reach && (d.y - at.y).abs() <= 64.0 && (d.z - at.z).abs() <= reach
         };
-        let d = p.position;
-        let near = (d.x - m.position.x).abs() <= 16.0 + f64::from(m.width())
-            && (d.y - m.position.y).abs() <= 64.0
-            && (d.z - m.position.z).abs() <= 16.0 + f64::from(m.width());
-        if near && can_attack_seen(m, cx.w) {
-            m.set_ai_target(cx.w, Some(Who::Player));
-            return true;
+        let free = cx.w.player_free(m);
+        let mut list: Vec<(super::PlayerKey, f64)> =
+            cx.w.level_players()
+                .filter(|&(key, _)| free || cx.w.selected_key() == Some(key))
+                .filter(|(_, p)| near(p.position))
+                .map(|(key, p)| (key, p.position.y))
+                .collect();
+        list.sort_by(|a, b| b.1.total_cmp(&a.1));
+        for (key, _) in list {
+            if cx.w.as_player(m, key, can_attack_seen) {
+                cx.w.see_player(m, key, 0, cx.events);
+                m.set_ai_target(cx.w, Some(Who::Player));
+                return true;
+            }
         }
         false
     }

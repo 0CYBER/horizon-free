@@ -259,7 +259,7 @@ pub fn seat(attachment: [f64; 3], rider_offset: f64, at: Vec3, yaw: f32) -> Vec3
 /// `EntitySelector.notRiding(mob)`: whether the player the mobs see is the
 /// mob's rider, through any chain of vehicles (`isPassenger`).
 pub fn player_rides(m: &Mob, w: &MobWorld) -> bool {
-    let mut up = w.player.as_ref().and_then(|p| p.riding_vehicle);
+    let mut up = w.selected_player().and_then(|p| p.riding_vehicle);
     while let Some(id) = up {
         if id == m.id {
             return true;

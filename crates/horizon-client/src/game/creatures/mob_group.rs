@@ -271,7 +271,8 @@ impl<M: MobSlot> Group<M> {
         }
         let m = self.mobs[i].mob();
         let bound = self.bindings.get(&m.id).copied();
-        let conn = super::super::lan_mobs::player_for(m, self.player.as_ref(), &self.guests, bound);
+        let (conn, _) =
+            super::super::lan_mobs::player_for(m, self.player.as_ref(), &self.guests, bound);
         match conn {
             Some(conn) => self.bindings.insert(m.id, conn),
             None => self.bindings.remove(&m.id),

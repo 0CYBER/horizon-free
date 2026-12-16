@@ -57,8 +57,9 @@ pub fn server_ai_step(m: &mut Mob, w: &MobWorld, events: &mut Vec<MobEvent>) {
             if m.random.next_int_bound(200).unwrap_or(1) == 0 {
                 m.head_yaw = m.random.next_int_bound(360).unwrap_or(0) as f32;
             }
-            // getNearestPlayer(forNonCombat().range(4.0)).
-            if m.can_see_player(w, 4.0) {
+            // getNearestPlayer(BAT_RESTING_TARGETING = forNonCombat().range(4.0)):
+            // any player of the level, creative ones too.
+            if w.any_player(m, |m, w| m.can_see_player(w, 4.0)) {
                 set_resting(m, false);
                 take_off(m, pos, events);
             }

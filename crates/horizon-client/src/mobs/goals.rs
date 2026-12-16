@@ -1203,6 +1203,8 @@ pub struct LookAtPlayer {
     /// InteractGoal: LOOK and MOVE.
     pub interact: bool,
     look_at: Option<Who>,
+    /// The player `look_at`'s `Who::Player` is, among the level's.
+    look_player: Option<super::PlayerKey>,
     look_time: i32,
 }
 impl LookAtPlayer {
@@ -1215,6 +1217,7 @@ impl LookAtPlayer {
             only: &[],
             interact: false,
             look_at: None,
+            look_player: None,
             look_time: 0,
         }
     }
@@ -1246,8 +1249,9 @@ impl LookAtPlayer {
     /// The goal's look target, alive, with its position and eye height.
     fn look_target(&self, w: &MobWorld) -> Option<(Vec3, f64)> {
         match self.look_at? {
-            Who::Player => w
-                .selected_player()
+            Who::Player => self
+                .look_player
+                .and_then(|key| w.player_view(key))
                 .filter(|p| p.alive)
                 .map(|p| (p.position, p.eye[1])),
             Who::Mob(id) => w
@@ -1276,8 +1280,14 @@ impl Goal for LookAtPlayer {
         self.look_at = None;
         let range = f64::from(self.range);
         if !self.mobs {
-            // `EntitySelector.notRiding(mob)`: never the player riding it.
-            if !super::riders::player_rides(m, cx.w) && m.can_see_player(cx.w, range) {
+            // `getNearestPlayer(lookAtContext, mob, x, eyeY, z)`: of every player
+            // of the level, the nearest one it sees (`forNonCombat`, creative
+            // players too), never one riding it (`EntitySelector.notRiding`).
+            let from = Vec3::new(m.position.x, m.eye_y(), m.position.z);
+            self.look_player = cx.w.nearest_player(m, from, |m, w| {
+                !super::riders::player_rides(m, w) && m.can_see_player(w, range)
+            });
+            if self.look_player.is_some() {
                 self.look_at = Some(Who::Player);
             }
             return self.look_at.is_some();
@@ -1322,6 +1332,7 @@ impl Goal for LookAtPlayer {
     }
     fn stop(&mut self, _: &mut Mob, _: &mut Cx) {
         self.look_at = None;
+        self.look_player = None;
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         if let Some((pos, eye)) = self.look_target(cx.w) {
@@ -1805,7 +1816,10 @@ impl Goal for NearestTarget {
         if self.interval > 0 && m.random.next_int_bound(self.interval).unwrap_or(1) != 0 {
             return false;
         }
+        // A player's selector is part of the targeting conditions, tested on
+        // each player below.
         if let Some(f) = self.when
+            && !matches!(self.prey, Prey::Player)
             && !f(m, cx.w)
         {
             return false;
@@ -1817,7 +1831,14 @@ impl Goal for NearestTarget {
         // to TargetGoal.canContinueToUse and canAttack.
         match &self.prey {
             Prey::Player => {
-                if m.can_target_player(cx.w, range, true) {
+                // `getNearestPlayer(targetConditions, mob, x, eyeY, z)`: every
+                // player of the level, each tested with the goal's selector.
+                let from = Vec3::new(m.position.x, m.eye_y(), m.position.z);
+                let when = self.when;
+                if let Some(key) = cx.w.nearest_player_to_select(m, from, |m, w| {
+                    m.can_target_player(w, range, true) && when.is_none_or(|f| f(m, w))
+                }) {
+                    cx.w.see_player(m, key, 0, cx.events);
                     self.found = Some(Who::Player);
                 }
             }
@@ -2253,6 +2274,8 @@ pub struct Tempt {
     pub items: Arc<[String]>,
     pub can_scare: bool,
     pub stop_distance: f64,
+    /// `TemptGoal.player`: the player it follows.
+    player: Option<super::PlayerKey>,
     p: [f64; 3],
     rot: [f64; 2],
     calm_down: i32,
@@ -2264,14 +2287,44 @@ impl Tempt {
             items,
             can_scare,
             stop_distance: 2.5,
+            player: None,
             p: [0.0; 3],
             rot: [0.0; 2],
             calm_down: 0,
         }
     }
+    /// `TemptGoal.player`: the player it follows, for a wrapper goal that
+    /// tracks them by identity (`CatTemptGoal.selectedPlayer`).
+    pub fn tempting_player(&self) -> Option<super::PlayerKey> {
+        self.player
+    }
     fn wants(&self, item: &Option<Arc<str>>) -> bool {
         item.as_ref()
             .is_some_and(|i| self.items.iter().any(|t| t.as_str() == &**i))
+    }
+    /// `TEMPT_TARGETING.range(TEMPT_RANGE).selector(shouldFollow)` for the
+    /// tick's player: in play, holding the item, within the range scaled by
+    /// their visibility.
+    fn tempted_by(&self, m: &Mob, w: &MobWorld) -> bool {
+        let Some(p) = w.selected_player() else {
+            return false;
+        };
+        let wants =
+            p.alive && !p.spectator && (self.wants(&p.main_hand) || self.wants(&p.off_hand));
+        // With no visibility hook to answer, a player who is not tempting or
+        // past the widest possible range (visibility clamps to 10, so the
+        // reach is at most 100 blocks) cannot start the goal whatever the
+        // visibility would be: skip computing it. A hook is still asked every
+        // call, exactly as before.
+        if w.mob_hooks.is_none() && !wants {
+            return false;
+        }
+        let dist = m.distance_sqr(p.position);
+        if w.mob_hooks.is_none() && dist > 10_000.0 {
+            return false;
+        }
+        let range = w.player_visibility(p, m.id, p.visibility_percent(m.species()));
+        wants && dist <= (10.0 * range).max(2.0).powi(2)
     }
 }
 impl Goal for Tempt {
@@ -2284,30 +2337,15 @@ impl Goal for Tempt {
             self.calm_down -= 1;
             return false;
         }
-        let Some(p) = cx.w.selected_player() else {
-            return false;
-        };
-        let wants =
-            p.alive && !p.spectator && (self.wants(&p.main_hand) || self.wants(&p.off_hand));
-        // With no visibility hook to answer, a player who is not tempting or
-        // past the widest possible range (visibility clamps to 10, so the
-        // reach is at most 100 blocks) cannot start the goal whatever the
-        // visibility would be: skip computing it. A hook is still asked every
-        // call, exactly as before.
-        if cx.w.mob_hooks.is_none() && !wants {
-            return false;
-        }
-        let dist = m.distance_sqr(p.position);
-        if cx.w.mob_hooks.is_none() && dist > 10_000.0 {
-            return false;
-        }
-        let range =
-            cx.w.player_visibility(p, m.id, p.visibility_percent(m.species()));
-        wants && dist <= (10.0 * range).max(2.0).powi(2)
+        // `getNearestPlayer(targetingConditions, mob)`: of every player of the
+        // level, the nearest one holding the item.
+        let at = m.position;
+        self.player = cx.w.nearest_player(m, at, |m, w| self.tempted_by(m, w));
+        self.player.is_some()
     }
     fn can_continue(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
         if self.can_scare
-            && let Some(p) = cx.w.selected_player()
+            && let Some(p) = self.player.and_then(|key| cx.w.player_view(key))
         {
             if m.distance_sqr(p.position) < 36.0 {
                 let moved = (p.position.x - self.p[0]).powi(2)
@@ -2329,16 +2367,17 @@ impl Goal for Tempt {
         self.can_use(m, cx)
     }
     fn start(&mut self, _: &mut Mob, cx: &mut Cx) {
-        if let Some(p) = cx.w.selected_player() {
+        if let Some(p) = self.player.and_then(|key| cx.w.player_view(key)) {
             self.p = [p.position.x, p.position.y, p.position.z];
         }
     }
     fn stop(&mut self, m: &mut Mob, _: &mut Cx) {
+        self.player = None;
         m.nav_stop();
         self.calm_down = reduced(100);
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
-        let Some(p) = cx.w.selected_player().cloned() else {
+        let Some(p) = self.player.and_then(|key| cx.w.player_view(key)).cloned() else {
             return;
         };
         let (y, x) = (m.kind.max_head_y_rot + 20.0, m.max_head_x_rot());
