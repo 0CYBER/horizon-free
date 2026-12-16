@@ -1185,7 +1185,9 @@ impl super::Game<'_> {
         entity: &mut crate::containers::ModBlockEntity,
         carried: &mut Option<EngineStack>,
     ) {
-        if !mod_api::__private::has_part_hook(mod_api::HookId::MenuButton) {
+        if !mod_api::__private::has_part_hook(mod_api::HookId::MenuButton)
+            && !mod_api::__private::has_part_hook(mod_api::HookId::MenuButtonValid)
+        {
             return;
         }
         let (Ok(mut api), Ok(mut cursor)) = (entity.try_into_api(), carried.try_into_api()) else {
@@ -1193,6 +1195,11 @@ impl super::Game<'_> {
         };
         let revision = api.revision();
         let original = cursor.clone();
+        let mut cancel = false;
+        self.native_menu_button_valid(context, &mut api, &mut cancel);
+        if cancel {
+            return;
+        }
         self.native_menu_button(context, &mut api, &mut cursor);
         let cursor = if cursor == original {
             Ok(None)

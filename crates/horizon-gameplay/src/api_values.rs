@@ -239,6 +239,20 @@ impl<C: ?Sized> TryIntoEngine<C> for (mod_api::Text, mod_api::Text) {
         ))
     }
 }
+impl TryIntoEngine for (i32, ApiStack) {
+    type Engine = (i32, EngineStack);
+    type Error = StackWriteError;
+    fn try_into_engine(&self, items: &Items) -> Result<Self::Engine, Self::Error> {
+        Ok((self.0, self.1.try_into_engine(items)?))
+    }
+}
+impl TryIntoEngine for (i32, Option<ApiStack>) {
+    type Engine = (i32, Option<EngineStack>);
+    type Error = StackWriteError;
+    fn try_into_engine(&self, items: &Items) -> Result<Self::Engine, Self::Error> {
+        Ok((self.0, self.1.try_into_engine(items)?))
+    }
+}
 
 impl TryIntoEngine for mod_api::ItemDisplayContext {
     type Engine = horizon_assets::item_model::DisplayContext;
