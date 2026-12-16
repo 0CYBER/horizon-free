@@ -1,0 +1,6 @@
+# A bed rule's error message on destroy-on-use and on a refused sleep: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::stats::player_stat_award_tests::a_bed_rule_naming_no_error_message_reports_nothing lib daily resources
+horizon-client game::stats::player_stat_award_tests::a_bed_that_cannot_be_slept_in_now_shows_its_error_message lib daily resources
+horizon-client game::stats::player_stat_award_tests::a_destroy_on_use_bed_shows_its_error_message_before_exploding lib daily resources
+horizon-client game::stats::player_stat_award_tests::a_straw_bed_reads_the_straw_rule_not_the_bed_rule lib daily resources

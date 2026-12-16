@@ -37,10 +37,11 @@ fn main() -> horizon_items::Result<()> {
         let stack = item_from_nbt(&tag).ok_or("decoded item")?;
         writeln!(
             out,
-            "{label}\t{}\t{}\t{}",
+            "{label}\t{}\t{}\t{}\t{}",
             stack.damage,
             describe(&enchantments, stack.enchantments()),
             describe(&enchantments, stack.stored_enchantments()),
+            enchantments.has_tag(&stack, "minecraft:prevents_bee_spawns_when_mining"),
         )?;
     }
     Ok(())

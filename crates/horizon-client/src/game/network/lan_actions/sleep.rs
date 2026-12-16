@@ -124,7 +124,7 @@ impl Game<'_> {
             let mut wake_immediately = gone;
             // Player.tick's bed-rule check precedes living-entity continuation.
             if keep_sleeping && bed_exists {
-                let problem = self.sleep_problem(true, true);
+                let problem = self.sleep_problem(head, true);
                 let mut may_continue = None;
                 if let Some(name) = name.as_deref() {
                     self.native_can_continue_sleeping(
@@ -139,7 +139,7 @@ impl Game<'_> {
                 keep_sleeping = may_continue.unwrap_or(problem.is_none());
             }
             if keep_sleeping {
-                let problem = self.sleep_problem(bed_exists, false);
+                let problem = self.sleep_problem(head, false);
                 let mut may_continue = None;
                 if let Some(name) = name.as_deref() {
                     self.native_can_continue_sleeping(

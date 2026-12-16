@@ -1060,11 +1060,15 @@ impl Game<'_> {
         };
         if name.ends_with("candle") || name.ends_with("candle_cake") {
             // AbstractCandleBlock.onExplosionHit: extinguish(null, ...), the
-            // candle's own sound and a block-change game event (the smoke is a
-            // client-level particle, which a server level never draws).
-            self.with_level(|b, level, ticks| {
+            // candle's own sound and a block-change game event; on this
+            // client's own turn the wick smoke is drawn too, as the candle
+            // click path draws it.
+            let extinguished = self.with_level(|b, level, ticks| {
                 b.extinguish_candle(level, ticks, BlockPos::new(pos[0], pos[1], pos[2]))
             });
+            if extinguished && self.lan_acting.is_none() {
+                self.candle_smoke(pos, state);
+            }
             self.process_level_events()?;
             return Ok(());
         }

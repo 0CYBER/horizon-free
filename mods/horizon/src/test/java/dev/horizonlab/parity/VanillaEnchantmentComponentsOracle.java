@@ -7,10 +7,14 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.TagParser;
+import net.minecraft.resources.Identifier;
+import net.minecraft.tags.TagKey;
 import net.minecraft.util.ProblemReporter;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.item.enchantment.ItemEnchantments;
 import net.minecraft.world.level.storage.TagValueInput;
 
@@ -41,7 +45,9 @@ public final class VanillaEnchantmentComponentsOracle {
                     .read(ItemStack.MAP_CODEC).orElseThrow();
                 out.println(fields[0] + "\t" + stack.getDamageValue() + "\t"
                     + describe(stack.getOrDefault(DataComponents.ENCHANTMENTS, ItemEnchantments.EMPTY)) + "\t"
-                    + describe(stack.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY)));
+                    + describe(stack.getOrDefault(DataComponents.STORED_ENCHANTMENTS, ItemEnchantments.EMPTY)) + "\t"
+                    + EnchantmentHelper.hasTag(stack, TagKey.create(Registries.ENCHANTMENT,
+                        Identifier.parse("minecraft:prevents_bee_spawns_when_mining"))));
             }
         }
     }

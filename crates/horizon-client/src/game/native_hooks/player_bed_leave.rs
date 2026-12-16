@@ -201,7 +201,7 @@ mod player_bed_leave_tests {
                     .default_state("minecraft:red_bed")
                     .unwrap();
                 game.world.day_time = 13000;
-                assert!(game.bed_can_sleep_now());
+                assert!(game.bed_can_sleep_now([5, 64, 5]));
                 game.world.set(5, 64, 5, air).unwrap();
                 in_bed(game, 12);
                 game.guest_sleep_tick(game.guest_index(12).unwrap());
@@ -231,7 +231,7 @@ mod player_bed_leave_tests {
                 assert_eq!(game.command_guest(12).unwrap().sleep_timer, 0);
 
                 game.world.day_time = 6000;
-                assert!(!game.bed_can_sleep_now());
+                assert!(!game.bed_can_sleep_now([5, 64, 5]));
                 in_bed(game, 12);
                 game.guest_sleep_tick(game.guest_index(12).unwrap());
                 assert_eq!(

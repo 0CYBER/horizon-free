@@ -48,7 +48,7 @@ impl Game<'_> {
         // BaseFireBlock.fireIgnite: a cart that is not fire immune is lit for
         // 8 seconds, whatever its invulnerability (a cart has no baseTick, so
         // the fire never counts down; its save writes the ticks back).
-        self.ignite_cart(id, 160);
+        self.ignite_cart(id, i, 160);
         for damage in damages {
             let Some(i) = cart_at(&self.carts, id, i) else {
                 return;
@@ -66,8 +66,13 @@ impl Game<'_> {
             }
         }
     }
-    /// `Entity.igniteForTicks` for a cart: the saved `Fire` rises to `ticks`.
-    pub(super) fn ignite_cart(&mut self, id: u32, ticks: i16) {
+    /// `Entity.igniteForTicks` for a cart: the saved `Fire` rises to
+    /// `ticks`, and `clearFreeze` resets the ticks frozen powder snow
+    /// built up.
+    pub(super) fn ignite_cart(&mut self, id: u32, slot: usize, ticks: i16) {
+        if let Some(i) = cart_at(&self.carts, id, slot) {
+            self.carts.update(i, |c| c.ticks_frozen = 0);
+        }
         let raw = self
             .persist
             .raw

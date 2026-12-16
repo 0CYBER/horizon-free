@@ -1,0 +1,3 @@
+# A doused candle's wick smoke: prepared resources.
+# PACKAGE TEST TARGET daily REASON, sorted.
+horizon-client game::splash_water::tests::a_doused_candle_goes_out_with_its_wick_smoke lib daily resources

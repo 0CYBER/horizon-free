@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare persistent enchantment levels and display names with vanilla 26.3."""
+"""Compare persistent enchantment levels, display names and `EnchantmentHelper.hasTag` with vanilla 26.3."""
 import json
 import os
 from pathlib import Path
@@ -108,7 +108,9 @@ def main():
                                 'references': references, 'sources_sha256': tested,
                                 'scope': 'ItemStack.CODEC partial decoding of enchantments and stored_enchantments; '
                                          'numeric NBT conversions, invalid entries, unrelated components, '
-                                         'and Enchantment.getFullname including untranslated high levels.'})
+                                         'Enchantment.getFullname including untranslated high levels, and '
+                                          'EnchantmentHelper.hasTag for #prevents_bee_spawns_when_mining '
+                                          '(the enchantments component only, never stored_enchantments).'})
     print(f'Enchantment component parity passed: {report_path}')
 
 

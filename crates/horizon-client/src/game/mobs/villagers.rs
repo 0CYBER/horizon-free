@@ -286,9 +286,7 @@ impl Game<'_> {
         };
         let (id, kind) = (m.id, m.kind.id.clone());
         let uuid = horizon_client::lan::playerdata::ints_uuid(self.uuid_for(id));
-        let bed = self.world.block(pos[0], pos[1], pos[2]);
-        let bed_exists = self.res.facts().get(bed).name.ends_with("_bed");
-        let problem = self.sleep_problem(bed_exists, false);
+        let problem = self.sleep_problem(pos, false);
         let mut may_continue = None;
         self.native_can_continue_sleeping(uuid, "", &kind, pos, problem, &mut may_continue);
         villager::ext_mut(&mut self.mobs[index]).may_continue_sleeping =
