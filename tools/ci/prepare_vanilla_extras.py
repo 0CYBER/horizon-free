@@ -10,17 +10,90 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
+import threading
+import urllib.parse
 import urllib.request
 
 
 RESOURCES_URL = "https://resources.download.minecraft.net"
 HASH = re.compile(r"^[0-9a-fA-F]{40}$")
+# The asset index selects ~5100 mostly small objects; a fresh connection per
+# object (TCP+TLS handshake each) dominates the download, so each worker keeps
+# one connection per host and reuses it. 32 workers measured ~9s for the full
+# set on a testbox against the real CDN, against ~132s for 8 fresh-connection
+# workers (2026-12-15).
+DOWNLOAD_WORKERS = 32
+_connections = threading.local()
+
+
+@contextmanager
+def _body(url: str):
+    """Yield the response body stream for one download.
+
+    Direct downloads reuse a per-thread persistent connection (stored on
+    success, dropped on any failure; a connection the server closed while
+    idle is retried once). Anything else keeps the previous behaviour:
+    proxied environments (urllib honours the *_proxy variables, http.client
+    does not) and non-200 answers go through urllib.request.urlopen, which
+    also follows redirects. The caller must read the stream to EOF for the
+    connection to be reusable.
+    """
+    if urllib.request.getproxies():
+        with urllib.request.urlopen(url, timeout=120) as response:
+            yield response
+        return
+    parsed = urllib.parse.urlparse(url)
+    key = (parsed.scheme, parsed.hostname, parsed.port)
+    pooled = getattr(_connections, "pooled", None)
+    if pooled is None:
+        pooled = _connections.pooled = {}
+    connection = pooled.get(key)
+    reused = connection is not None
+    response = None
+    for attempt in range(2):
+        try:
+            if connection is None:
+                if parsed.scheme == "https":
+                    connection = http.client.HTTPSConnection(parsed.hostname, parsed.port or 443, timeout=120)
+                else:
+                    connection = http.client.HTTPConnection(parsed.hostname, parsed.port or 80, timeout=120)
+            path = parsed.path or "/"
+            if parsed.query:
+                path = f"{path}?{parsed.query}"
+            connection.request("GET", path, headers={"User-Agent": "horizon-prepare"})
+            candidate = connection.getresponse()
+            if candidate.status == 200:
+                response = candidate
+                break
+            candidate.close()
+            connection.close()
+            connection = None
+            break
+        except (http.client.HTTPException, OSError):
+            if connection is not None:
+                connection.close()
+            connection = None
+            if not reused or attempt == 1:
+                break
+    if response is None:
+        with urllib.request.urlopen(url, timeout=120) as fallback:
+            yield fallback
+        return
+    try:
+        yield response
+    except BaseException:
+        connection.close()
+        pooled.pop(key, None)
+        raise
+    pooled[key] = connection
 
 
 def sha1(path: Path) -> str:
@@ -41,7 +114,7 @@ def download(url: str, destination: Path, expected: str) -> None:
     temporary_path = Path(temporary)
     try:
         digest = hashlib.sha1()
-        with urllib.request.urlopen(url, timeout=120) as response, temporary_path.open("wb") as stream:
+        with _body(url) as response, temporary_path.open("wb") as stream:
             for chunk in iter(lambda: response.read(1 << 20), b""):
                 digest.update(chunk)
                 stream.write(chunk)
@@ -106,7 +179,7 @@ def prepare(version_json: Path, assets: Path) -> int:
         destination = assets / "objects" / checksum[:2] / checksum
         download(f"{RESOURCES_URL}/{checksum[:2]}/{checksum}", destination, checksum)
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as pool:
         list(pool.map(fetch, checksums))
     return len(selected)
 

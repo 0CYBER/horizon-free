@@ -1,4 +1,6 @@
+from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import tempfile
@@ -61,10 +63,11 @@ class VanillaExtrasTest(unittest.TestCase):
             assets = root / "assets"
             version.write_text(json.dumps(manifest))
 
-            def open_url(url, timeout):
-                return Response(responses[url])
+            @contextmanager
+            def open_body(url):
+                yield Response(responses[url])
 
-            with mock.patch.object(prepare_vanilla_extras.urllib.request, "urlopen", open_url):
+            with mock.patch.object(prepare_vanilla_extras, "_body", open_body):
                 self.assertEqual(prepare_vanilla_extras.prepare(version, assets), 4)
                 self.assertEqual(prepare_vanilla_extras.prepare(version, assets), 4)
 
@@ -97,11 +100,61 @@ class VanillaExtrasTest(unittest.TestCase):
                     value, self.remaining = self.remaining, b""
                     return value
 
-            with mock.patch.object(prepare_vanilla_extras.urllib.request, "urlopen", return_value=Response()):
+            @contextmanager
+            def open_body(url):
+                yield Response()
+
+            with mock.patch.object(prepare_vanilla_extras, "_body", open_body):
                 with self.assertRaises(RuntimeError):
                     prepare_vanilla_extras.prepare(version, assets)
 
             self.assertFalse((assets / "objects" / ("0" * 2) / ("0" * 40)).exists())
+
+    def test_a_pooled_connection_closed_while_idle_is_retried_once(self):
+        """A connection the server closed between downloads must not fail the next one."""
+        class FakeResponse:
+            status = 200
+
+            def __init__(self, body):
+                self.body = body
+
+            def read(self, size=-1):
+                body, self.body = self.body, b""
+                return body
+
+            def close(self):
+                pass
+
+        class FakeConnection:
+            def __init__(self, body=b"payload", fail=False):
+                self.body, self.fail, self.closed = body, fail, False
+
+            def request(self, method, path, headers=None):
+                pass
+
+            def getresponse(self):
+                if self.fail:
+                    raise http.client.RemoteDisconnected("closed while idle")
+                return FakeResponse(self.body)
+
+            def close(self):
+                self.closed = True
+
+        stale = FakeConnection(fail=True)
+        fresh = FakeConnection()
+
+        def connect(host, port, timeout=None):
+            return fresh
+
+        key = ("https", "resources.download.minecraft.net", None)
+        prepare_vanilla_extras._connections.pooled = {key: stale}
+        try:
+            with mock.patch.object(prepare_vanilla_extras.urllib.request, "getproxies", return_value={}), \
+                    mock.patch.object(prepare_vanilla_extras.http.client, "HTTPSConnection", connect):
+                with prepare_vanilla_extras._body("https://resources.download.minecraft.net/ab/cd") as response:
+                    self.assertEqual(response.read(), b"payload")
+        finally:
+            prepare_vanilla_extras._connections.pooled = {}
 
 
 if __name__ == "__main__":
