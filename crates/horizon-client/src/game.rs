@@ -797,6 +797,10 @@ struct WorldTables {
     /// over the game's own, by registry (`TagLoader.loadTagsForExistingRegistries`):
     /// what the predicates' `#tag`s of those registries read.
     pack_tags: HashMap<&'static str, HashMap<String, HashSet<String>>>,
+    /// The mob variant registries with the packs' entries over the game's own
+    /// (`RegistryDataLoader.WORLDGEN_REGISTRIES`): read when the world opens and
+    /// kept through `/reload`, as vanilla freezes them with the server.
+    spawn_registries: Arc<horizon_client::mobs::finalize::SpawnRegistries>,
 }
 
 struct PreparedParts {

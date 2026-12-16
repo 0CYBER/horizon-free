@@ -478,7 +478,7 @@ fn apply_registry_data(
         if let Value::Id(id) = value
             && let Some(name) = registries.name(registry, *id)
         {
-            m.extra.variant = finalize::variant_index(species, name);
+            m.extra.variant = finalize::add_variant(species, name);
         }
     }
 }

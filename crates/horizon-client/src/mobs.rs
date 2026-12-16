@@ -76,6 +76,7 @@ mod hit_attempt;
 mod knockback;
 pub mod nav;
 pub mod nether;
+pub mod pack_variants;
 pub mod panda;
 pub mod parrot;
 pub mod part_goals;

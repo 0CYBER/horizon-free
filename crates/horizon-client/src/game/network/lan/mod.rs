@@ -392,7 +392,12 @@ fn mob_variant_meta(
     defaults: &mut Vec<(u8, i32, Value)>,
 ) {
     let (kind, e) = (m.kind.id.as_str(), &m.extra);
-    let id = |registry: &str, name: &str| sync.id(registry, &format!("minecraft:{name}"));
+    let id = |registry: &str, name: &str| {
+        sync.id(
+            registry,
+            &horizon_client::mobs::pack_variants::qualified(name),
+        )
+    };
     match kind {
         // Axolotl.DATA_VARIANT (after AgeableMob's two).
         "minecraft:axolotl" => {
@@ -423,7 +428,6 @@ fn mob_variant_meta(
             // Each registry's default (`define(DATA_VARIANT_ID, ... TEMPERATE)`)
             // stays out of the pairing data, as other default values do.
             let name = horizon_client::mobs::finalize::variant_name(m.species(), e.variant);
-            let name = name.trim_start_matches("minecraft:");
             if let Some(v) = id(registry, name)
                 && name != "temperate"
             {
@@ -658,7 +662,12 @@ pub(super) fn mob_meta_sync(
         }
     }
     let e = &m.extra;
-    let id = |registry: &str, name: &str| sync.id(registry, &format!("minecraft:{name}"));
+    let id = |registry: &str, name: &str| {
+        sync.id(
+            registry,
+            &horizon_client::mobs::pack_variants::qualified(name),
+        )
+    };
     // Pig.DATA_BOOST_TIME and Strider.DATA_BOOST_TIME (18, the first entry
     // after AgeableMob's two). The total `boost()` stored in `counter2`.
     // The default 0 is not registered: vanilla never writes it back, and the
@@ -770,13 +779,12 @@ pub(super) fn mob_meta_sync(
                 meta.push((18, serializer::BYTE, Value::Byte(flags)));
             }
             defaults.push((18, serializer::BYTE, Value::Byte(0)));
-            let (index, registry, name) = if kind == "minecraft:cat" {
-                let v = horizon_client::mobs::tame::CAT_VARIANTS[(e.variant as usize).min(10)];
-                (20, "minecraft:cat_variant", v)
+            let (index, registry) = if kind == "minecraft:cat" {
+                (20, "minecraft:cat_variant")
             } else {
-                let v = horizon_client::mobs::tame::WOLF_VARIANTS[(e.variant as usize).min(8)].0;
-                (23, "minecraft:wolf_variant", v)
+                (23, "minecraft:wolf_variant")
             };
+            let name = horizon_client::mobs::finalize::variant_name(m.species(), e.variant);
             let serializer = if index == 20 {
                 serializer::CAT_VARIANT
             } else {

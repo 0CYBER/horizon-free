@@ -686,7 +686,9 @@ pub fn anim(m: &Mob, s: &State, p: &mut Poses, animations: &HashMap<String, Anim
     }
 }
 /// `TamableAnimal.addAdditionalSaveData`: owner and ordered Sitting, plus
-/// the saddle, the zombie's variant and the brain's attack cooldown.
+/// the saddle and the brain's attack cooldown. The zombie's variant is not
+/// written here: `VariantUtils.writeVariant` in `entity_nbt` owns it, so a
+/// pack's `zombie_nautilus_variant` entry keeps its full id.
 pub fn to_nbt(m: &Mob, map: &mut horizon_core::nbt::Compound) {
     use horizon_core::nbt::Tag;
     if let Some(owner) = m.extra.owner {
@@ -695,13 +697,6 @@ pub fn to_nbt(m: &Mob, map: &mut horizon_core::nbt::Compound) {
         map.remove(&"Owner".into());
     }
     map.insert("Sitting".into(), Tag::Byte(i8::from(m.extra.sitting)));
-    if zombie(m) {
-        let v = VARIANTS[usize::from(m.extra.variant).min(1)];
-        map.insert(
-            "variant".into(),
-            Tag::String(format!("minecraft:{v}").as_str().into()),
-        );
-    }
     let memory = m.extra.nautilus_attack_cooldown_ttl.map(|ttl| {
         let mut fields = vec![("value", Tag::Int(m.extra.counter))];
         if ttl != i64::MAX {
@@ -720,10 +715,9 @@ pub fn from_nbt(m: &mut Mob, tag: &horizon_core::nbt::Tag) {
     m.extra.owner = crate::save::owner_uuid_from_tag(tag.get("Owner"));
     m.extra.tame = m.extra.owner.is_some();
     crate::mobs::tame::restore_sitting(m, crate::entity_nbt::flag(tag, "Sitting"));
-    if let Some(Tag::String(v)) = tag.get("variant") {
-        let v = v.to_string().unwrap_or_default();
-        m.extra.variant = u8::from(v.trim_start_matches("minecraft:") == "warm");
-    }
+    // The zombie's variant is read by `VariantUtils.readVariant` in
+    // `entity_nbt`, against the open world's `zombie_nautilus_variant`
+    // registry (a pack entry included), not here.
     let memory = tag
         .get("Brain")
         .and_then(|b| b.get("memories"))
@@ -782,6 +776,40 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A pack's `zombie_nautilus_variant` entry saves and loads by its full
+    /// id: the generic `VariantUtils` handling in `entity_nbt` owns the
+    /// `variant` tag, and this module's save/load must not overwrite it with
+    /// a built-in name.
+    #[test]
+    fn a_pack_zombie_nautilus_variant_survives_a_save_round_trip() {
+        use horizon_core::nbt::Tag;
+        use std::collections::{HashMap, HashSet};
+        let mut kind = (*crate::mobs::sensor_scan_tests::kind()).clone();
+        kind.id = "minecraft:zombie_nautilus".into();
+        kind.species = Species::ZombieNautilus;
+        let types = HashMap::from([(kind.id.clone(), Arc::new(kind.clone()))]);
+        let mut m = Mob::new(1, Arc::new(kind), Vec3::ZERO, 0.0);
+        let index = crate::mobs::finalize::add_variant(Species::ZombieNautilus, "mypack:coral");
+        crate::mobs::pack_variants::install_world_names(
+            "zombie_nautilus_variant",
+            HashSet::from([
+                "temperate".to_owned(),
+                "warm".to_owned(),
+                "mypack:coral".to_owned(),
+            ]),
+        );
+        m.extra.variant = index;
+        let saved = crate::entity_nbt::mob_to_nbt(&m, [5, 6, 7, 8], None, None, |_| None);
+        assert_eq!(
+            saved.get("variant"),
+            Some(&Tag::String("mypack:coral".into())),
+            "{saved:?}"
+        );
+        let loaded =
+            crate::entity_nbt::mob_from_nbt(&saved, &types, 7, None).expect("actual class decode");
+        assert_eq!(loaded.extra.variant, index);
     }
 
     /// `NautilusAi` and `ZombieNautilusAi` have no `LookAtPlayerGoal`: the

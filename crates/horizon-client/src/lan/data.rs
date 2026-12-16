@@ -103,8 +103,10 @@ pub fn client_biomes(
 pub const CORE_PACK: (&str, &str, &str) = ("minecraft", "core", horizon_protocol::GAME_VERSION);
 
 /// Synchronized registries a world's data packs add entries to (or replace
-/// them in). Item stacks carry banner patterns, enchantments, and trim holders
-/// by the ids in these registries.
+/// them in). The others stay the game's own: Horizon's gameplay reads them
+/// from the prepared resources only.
+/// Item stacks carry banner patterns, enchantments, and trim holders
+/// by the ids in these registries, and mobs their variants (`pack_variants`).
 const PACK_REGISTRIES: &[&str] = &[
     "minecraft:banner_pattern",
     "minecraft:dialog",
@@ -114,6 +116,18 @@ const PACK_REGISTRIES: &[&str] = &[
     "minecraft:painting_variant",
     "minecraft:trim_material",
     "minecraft:trim_pattern",
+    "minecraft:pig_variant",
+    "minecraft:cow_variant",
+    "minecraft:chicken_variant",
+    "minecraft:cat_variant",
+    "minecraft:wolf_variant",
+    "minecraft:frog_variant",
+    "minecraft:zombie_nautilus_variant",
+    "minecraft:pig_sound_variant",
+    "minecraft:cow_sound_variant",
+    "minecraft:chicken_sound_variant",
+    "minecraft:cat_sound_variant",
+    "minecraft:wolf_sound_variant",
 ];
 
 /// A registry's entries from the resource root's namespaces other than
@@ -725,7 +739,11 @@ impl SyncData {
                 .into_iter()
                 .map(|(p, v)| (("minecraft".to_owned(), p), v, false))
                 .collect();
-            if *key == "minecraft:enchantment" {
+            // Content mods' own entries: the enchantments, and the mob variants their
+            // mobs spawn with (`SpawnRegistries::load_with` reads every namespace).
+            if *key == "minecraft:enchantment"
+                || crate::mobs::pack_variants::REGISTRIES.contains(&path)
+            {
                 mod_entries(resources, path, &mut entries);
             }
             let mut damage_entries = None;
@@ -2009,6 +2027,48 @@ mod tests {
     /// RegistryDataLoader.SYNCHRONIZED_REGISTRIES holds `minecraft:enchantment`:
     /// a world pack's enchantment reaches the client with its data, and a stack
     /// carrying it keeps it.
+    /// #20849: `RegistryDataLoader.SYNCHRONIZED_REGISTRIES` sends a world pack's
+    /// wolf variant with its data, so a client draws the mobs that spawn with it.
+    #[test]
+    fn a_world_packs_wolf_variant_is_synchronized_with_its_data() {
+        use horizon_world::loot::PackOverlay;
+        let root = std::env::temp_dir().join(format!("horizon-pack-wolf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("data/minecraft/wolf_variant")).unwrap();
+        std::fs::write(
+            root.join("registries.json"),
+            r#"{"minecraft:item":{"entries":{"minecraft:stick":{"protocol_id":0}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(root.join("items.json"), "{}").unwrap();
+        let pale = r#"{"assets":{"wild":"minecraft:entity/wolf/wolf","tame":"minecraft:entity/wolf/wolf_tame","angry":"minecraft:entity/wolf/wolf_angry"},"spawn_conditions":[{"priority":0}]}"#;
+        std::fs::write(root.join("data/minecraft/wolf_variant/pale.json"), pale).unwrap();
+        let ghost = r#"{"assets":{"wild":"mypack:entity/wolf/ghost","tame":"mypack:entity/wolf/ghost_tame","angry":"mypack:entity/wolf/ghost_angry"},"spawn_conditions":[{"priority":100}]}"#;
+        let files = vec![(
+            "wolf_variant/mypack:ghost".to_owned(),
+            vec![ghost.as_bytes().to_vec()],
+        )];
+        let loaded = SyncData::load(
+            &root,
+            &PackOverlay::new(&files),
+            &horizon_world::item_defaults::read(&root).unwrap(),
+            &crate::crafting::ResolvedSources::default(),
+        );
+        let _ = std::fs::remove_dir_all(&root);
+        let sync = loaded.unwrap();
+        // By path: `ghost`, then `pale`.
+        let ghost = sync.id("minecraft:wolf_variant", "mypack:ghost");
+        let pale = sync.id("minecraft:wolf_variant", "minecraft:pale");
+        assert_eq!((ghost, pale), (Some(0), Some(1)));
+        let packets = sync.registry_packets(true, &LevelShapes::VANILLA);
+        let sent = packets
+            .iter()
+            .find(|p| p.registry == "minecraft:wolf_variant")
+            .expect("the wolf variants are sent");
+        assert!(sent.entries[1].data.is_none(), "the game's own by name");
+        assert!(sent.entries[0].data.is_some(), "the pack's with its data");
+    }
+
     #[test]
     fn a_world_packs_enchantment_is_synchronized_and_kept_on_a_stack() {
         use horizon_world::loot::PackOverlay;

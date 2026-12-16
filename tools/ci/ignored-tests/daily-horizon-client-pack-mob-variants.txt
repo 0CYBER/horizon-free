@@ -1,0 +1,2 @@
+# A world data pack's mob variants spawn and replace the game's (#20849), with prepared vanilla resources.
+horizon-client game::cat_spawner::pack_variant_tests::a_world_packs_variants_spawn_and_replace_the_games lib daily resources

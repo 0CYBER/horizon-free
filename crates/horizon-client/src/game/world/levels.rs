@@ -754,10 +754,14 @@ impl Levels {
     pub(super) fn install_mob_map_snapshots(
         &self,
         snapshot: &Arc<horizon_client::neoforge_mob_maps::NeoForgeMobMaps>,
+        registries: Option<&Arc<horizon_client::mobs::finalize::SpawnRegistries>>,
     ) {
         for level in self.parked.values() {
             if let Some(terrain) = &level.locator {
                 terrain.set_mob_maps(snapshot);
+                if let Some(registries) = registries {
+                    terrain.set_spawn_registries(registries);
+                }
             }
         }
     }
@@ -960,6 +964,9 @@ impl Game<'_> {
         self.share_emergency(&streaming);
         if let Some(terrain) = &locator {
             terrain.set_mob_maps(self.mob_map_snapshot());
+            if let Some(registries) = self.spawn_registry_snapshot() {
+                terrain.set_spawn_registries(registries);
+            }
         }
         let mut world = Game::world_for_mods(self.res.facts().air, seed);
         world.attachments = save.load_attachments();

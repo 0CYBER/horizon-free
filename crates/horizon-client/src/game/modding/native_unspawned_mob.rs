@@ -14,7 +14,7 @@ use super::Game;
 use super::api_values::TryIntoEngine;
 use super::living_attributes::{AttributeWrite, collect_equipment, write_unspawned_attribute};
 use horizon_client::mobs::finalize::{Ageable, Group};
-use horizon_client::mobs::{Mob, equine, llama, render, tame};
+use horizon_client::mobs::{Mob, Species, equine, llama, render};
 use horizon_client::text::Text;
 use horizon_world::attribute_map::ValueKind;
 use horizon_world::attributes::Operation;
@@ -337,7 +337,10 @@ pub(in crate::game) fn native_spawn_group(group: &Group, epoch: WorldEpoch) -> O
         },
         Group::Wolf(a, v) => SpawnGroup::Wolf {
             ageable: native_ageable(a),
-            variant: Identifier::parse(tame::WOLF_VARIANTS.get(usize::from(*v))?.0).ok()?,
+            variant: Identifier::parse(&horizon_client::mobs::pack_variants::qualified(
+                horizon_client::mobs::finalize::variant_name(Species::Wolf, *v),
+            ))
+            .ok()?,
         },
         Group::School(leader, look) => SpawnGroup::School {
             leader: EntityRef::new(epoch, *leader),
@@ -408,12 +411,9 @@ pub(in crate::game) fn spawn_group(group: &SpawnGroup) -> Option<Group> {
             ageable: a,
             variant,
         } => {
-            if variant.namespace() != "minecraft" {
-                return None;
-            }
-            let name = variant.path();
-            let i = tame::WOLF_VARIANTS.iter().position(|(n, _)| *n == name)?;
-            Group::Wolf(ageable(a), i as u8)
+            let name = format!("{}:{}", variant.namespace(), variant.path());
+            let i = horizon_client::mobs::finalize::find_variant_index(Species::Wolf, &name)?;
+            Group::Wolf(ageable(a), i)
         }
         SpawnGroup::School { leader, tropical } => Group::School(
             leader.id(),

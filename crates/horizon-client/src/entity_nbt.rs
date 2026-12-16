@@ -1080,13 +1080,15 @@ pub fn mob_to_nbt(
     if species == crate::mobs::Species::Chicken {
         map.insert("EggLayTime".into(), Tag::Int(m.extra.egg_time));
     }
-    let sounds = crate::mobs::finalize::sound_variants(species);
-    if !sounds.is_empty() {
-        let sound = m.extra.sound_variant.and_then(|i| sounds.get(i as usize));
-        let sound = sound.copied().unwrap_or("classic");
+    if !crate::mobs::finalize::sound_variants(species).is_empty() {
+        let sound = m
+            .extra
+            .sound_variant
+            .and_then(|i| crate::mobs::finalize::sound_name(species, i));
+        let sound = sound.unwrap_or("classic");
         map.insert(
             "sound_variant".into(),
-            string(&format!("minecraft:{sound}")),
+            string(&crate::mobs::pack_variants::qualified(sound)),
         );
     }
     match id {
@@ -2563,20 +2565,25 @@ fn mob_from_nbt_at(
             };
         }
     }
+    // `VariantUtils.readVariant(...).ifPresent(setVariant)`: a name the world's
+    // registry lacks leaves the variant as it was.
     if crate::mobs::finalize::saves_variant_name(m.species())
         && let Some(v) = text(tag.get("variant"))
+        && let Some(i) = crate::mobs::finalize::world_variant_index(m.species(), &v)
     {
-        m.extra.variant = crate::mobs::finalize::variant_index(m.species(), &v);
+        m.extra.variant = i;
     }
     if m.species() == crate::mobs::Species::Chicken
         && let Some(t) = number(tag.get("EggLayTime"))
     {
         m.extra.egg_time = t as i32;
     }
-    if let Some(v) = text(tag.get("sound_variant")) {
-        let v = v.trim_start_matches("minecraft:");
-        let sounds = crate::mobs::finalize::sound_variants(m.species());
-        m.extra.sound_variant = sounds.iter().position(|n| *n == v).map(|i| i as u8);
+    // As the variant above: a name the world's registry lacks leaves the
+    // sound variant as it was, instead of clearing it.
+    if let Some(v) = text(tag.get("sound_variant"))
+        && let Some(i) = crate::mobs::finalize::world_sound_index(m.species(), &v)
+    {
+        m.extra.sound_variant = Some(i);
     }
     match m.species() {
         crate::mobs::Species::Fox => {
@@ -5070,7 +5077,10 @@ pub fn apply_item_components(m: &mut Mob, stack: &crate::items::ItemStack) {
         _ => (None, None),
     };
     if let Some(name) = variant.and_then(|id| text(components.other(id))) {
-        m.extra.variant = crate::mobs::finalize::variant_index(species, &name);
+        // As the network path (`remote_mob_data`): an entry this process has
+        // not added yet (a server's pack variant on a spawn egg's component)
+        // takes its index instead of falling back to the default.
+        m.extra.variant = crate::mobs::finalize::add_variant(species, &name);
     }
     // Cat and Wolf.applyImplicitComponent also read the collar colour.
     if matches!(
@@ -5084,11 +5094,9 @@ pub fn apply_item_components(m: &mut Mob, stack: &crate::items::ItemStack) {
         m.extra.color = id as u8;
     }
     if let Some(name) = sound.and_then(|id| text(components.other(id)))
-        && let Some(i) = crate::mobs::finalize::sound_variants(species)
-            .iter()
-            .position(|v| *v == name.trim_start_matches("minecraft:"))
+        && let Some(i) = crate::mobs::finalize::add_sound_index(species, &name)
     {
-        m.extra.sound_variant = Some(i as u8);
+        m.extra.sound_variant = Some(i);
     }
     // MushroomCow.applyImplicitComponents: `Variant.DEFAULT` is red, as the
     // save's `Type` reads it.

@@ -188,6 +188,12 @@ impl Game<'_> {
             NeoForgeMobMaps::vanilla()
         }
     }
+    /// The world's variant registries, when its tables are loaded.
+    pub(in crate::game) fn spawn_registry_snapshot(
+        &self,
+    ) -> Option<&Arc<horizon_client::mobs::finalize::SpawnRegistries>> {
+        self.world_tables.as_ref().map(|t| &t.spawn_registries)
+    }
     /// Generation workers pin one world-owned snapshot per finalization, not
     /// a process-global last-loaded world. In-flight work retains its snapshot.
     pub(in crate::game) fn share_mob_maps(&self) {
@@ -195,10 +201,14 @@ impl Game<'_> {
             return;
         }
         let snapshot = self.mob_map_snapshot();
+        let registries = self.spawn_registry_snapshot();
         if let Some(terrain) = self.end.locator() {
             terrain.set_mob_maps(snapshot);
+            if let Some(registries) = registries {
+                terrain.set_spawn_registries(registries);
+            }
         }
-        self.levels.install_mob_map_snapshots(snapshot);
+        self.levels.install_mob_map_snapshots(snapshot, registries);
     }
 }
 
