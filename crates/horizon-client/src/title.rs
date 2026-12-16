@@ -3908,6 +3908,10 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
     pub fn release_field(&mut self) {
         self.caret.get_mut().release();
     }
+    /// The world list search box's text.
+    pub fn search_text(&self) -> &str {
+        &self.search
+    }
     /// Clipboard replacements also invalidate a selection in the filtered list.
     pub fn search_changed(&mut self) {
         if self.search_focused

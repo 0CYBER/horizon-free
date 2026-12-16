@@ -307,14 +307,19 @@ impl Game<'_> {
         let PhysicalKey::Code(key) = event.physical_key else {
             return;
         };
+        self.social_key_code(key, event.text.as_deref());
+    }
+    /// `social_key`'s press on `key` (`text`: what it types).
+    fn social_key_code(&mut self, key: KeyCode, text: Option<&str>) {
         match key {
             KeyCode::Escape => self.close_social(),
             _ => {
-                // `EditBox.keyPressed`: Backspace, Delete, the arrows, Home and End.
-                let (ctrl, shift) = (self.has_control_down(), self.has_shift_down());
+                // `EditBox.keyPressed`: Backspace, Delete, the arrows, Home and End;
+                // the word modifier is `hasControlDownWithQuirk`.
+                let (ctrl, shift) = (self.has_control_down_with_quirk(), self.has_shift_down());
                 if !self.social.search.key(key, ctrl, shift)
                     && self.types_text()
-                    && let Some(text) = event.text.as_deref()
+                    && let Some(text) = text
                 {
                     self.social_type(text);
                 }
@@ -331,5 +336,38 @@ impl Game<'_> {
         let text: String = text.chars().filter(|c| !c.is_control()).collect();
         self.social.search.insert_text(&text);
         self.social.scroll = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod quirk_tests {
+    use super::Game;
+    use std::sync::Arc;
+    use winit::keyboard::KeyCode;
+
+    fn test_game(resources: &mut Option<Arc<crate::game::Resources>>) -> Option<Game<'_>> {
+        std::env::var_os("HORIZON_TEST_RESOURCES")?;
+        Some(crate::game::game_tests::tests::server_game(resources))
+    }
+
+    /// `EditBox.keyPressed` word-steps on `hasControlDownWithQuirk`, so a
+    /// physically held edit modifier (no modifiers word bit) deletes the
+    /// word from the social search box, where plain Ctrl would delete one
+    /// character.
+    #[test]
+    fn a_word_modifier_backspace_deletes_the_word_on_the_social_search() {
+        let mut resources = None;
+        let Some(mut game) = test_game(&mut resources) else {
+            return;
+        };
+        game.social.search.set_value("hello world");
+        game.modifiers = winit::keyboard::ModifiersState::empty();
+        if cfg!(target_os = "macos") {
+            game.physical_keys.insert(KeyCode::SuperLeft);
+        } else {
+            game.physical_keys.insert(KeyCode::ControlLeft);
+        }
+        game.social_key_code(KeyCode::Backspace, None);
+        assert_eq!(game.social.search.value, "hello ");
     }
 }

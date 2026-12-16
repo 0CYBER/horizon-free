@@ -304,9 +304,39 @@ impl StartupMenu {
         )
     }
 
+    /// `InputWithModifiers.hasControlDownWithQuirk`, as in `Game`'s: the
+    /// edit shortcuts' modifier held on the keyboard, read from the
+    /// physical keys as well as the live modifiers word.
+    fn has_control_down_with_quirk(&self) -> bool {
+        let held = |keys: [KeyCode; 2]| keys.iter().any(|k| self.physical_keys.contains(k));
+        if cfg!(target_os = "macos") {
+            self.modifiers.super_key() || held([KeyCode::SuperLeft, KeyCode::SuperRight])
+        } else {
+            self.modifiers.control_key() || held([KeyCode::ControlLeft, KeyCode::ControlRight])
+        }
+    }
+
     /// `Screen.keyPressed` on the title screens: the action a key starts (Enter confirms, see `confirm_key` in title.rs).
     fn title_key(&mut self, event: &KeyEvent, viewport: (f32, f32)) -> Action {
         let shortcut = self.shortcut(event);
+        self.title_key_code(
+            event.physical_key,
+            event.text.as_deref(),
+            shortcut,
+            viewport,
+        )
+    }
+
+    /// `title_key`'s press on `physical_key` (`text`: what it types;
+    /// `shortcut`: the press as an edit shortcut).
+    fn title_key_code(
+        &mut self,
+        physical_key: PhysicalKey,
+        text: Option<&str>,
+        shortcut: Option<clipboard::EditShortcut>,
+        viewport: (f32, f32),
+    ) -> Action {
+        let edit_ctrl = self.has_control_down_with_quirk();
         let Some(title) = &mut self.title else {
             return Action::None;
         };
@@ -332,14 +362,14 @@ impl StartupMenu {
         } else {
             self.modifiers.control_key()
         };
-        if let PhysicalKey::Code(key) = event.physical_key
+        if let PhysicalKey::Code(key) = physical_key
             && title
                 .tab_bar_key(key, ctrl, self.modifiers.shift_key())
                 .is_some()
         {
             return Action::None;
         }
-        match event.physical_key {
+        match physical_key {
             PhysicalKey::Code(KeyCode::Escape) => title.escape(),
             PhysicalKey::Code(KeyCode::F5) => title.refresh_servers(),
             PhysicalKey::Code(key) if title.page_missing_mods(key, viewport) => {}
@@ -363,11 +393,9 @@ impl StartupMenu {
                 | KeyCode::Home
                 | KeyCode::End),
             ) if title.has_caret_field() => {
-                title.field_key(
-                    key,
-                    self.modifiers.control_key(),
-                    self.modifiers.shift_key(),
-                );
+                // `EditBox.keyPressed` on the title screens' fields: the
+                // word modifier is `hasControlDownWithQuirk`.
+                title.field_key(key, edit_ctrl, self.modifiers.shift_key());
             }
             PhysicalKey::Code(
                 key @ (KeyCode::ArrowLeft
@@ -385,11 +413,11 @@ impl StartupMenu {
                 if cleared {
                     title.search_changed();
                 }
-                if event.physical_key == PhysicalKey::Code(KeyCode::Backspace) {
+                if physical_key == PhysicalKey::Code(KeyCode::Backspace) {
                     if !cleared {
                         title.backspace();
                     }
-                } else if let Some(text) = &event.text {
+                } else if let Some(text) = text {
                     title.type_text(text);
                 }
             }
@@ -2142,5 +2170,74 @@ mod tests {
             loading.poll_menu_resources().unwrap_err().to_string(),
             "resource loader stopped before finishing: no loader thread was running"
         );
+    }
+}
+
+#[cfg(test)]
+mod quirk_tests {
+    use super::*;
+    use horizon_core::nbt::Tag;
+
+    /// `EditBox.keyPressed` on the title screens' fields word-steps on
+    /// `hasControlDownWithQuirk`, so a physically held edit modifier (no
+    /// modifiers word bit) deletes the word from the world search box,
+    /// where plain Ctrl would delete one character.
+    #[test]
+    fn a_word_modifier_backspace_deletes_the_word_on_the_title_search() {
+        let root = std::env::temp_dir().join(format!(
+            "horizon-editbox-quirk-{}",
+            std::process::id()
+        ));
+        let saves = root.join("saves");
+        std::fs::create_dir_all(saves.join("World")).unwrap();
+        crate::save::write_dat(
+            &saves.join("World").join("level.dat"),
+            Tag::compound([(
+                "Data",
+                Tag::compound([
+                    ("LevelName", Tag::String("World".into())),
+                    ("DataVersion", Tag::Int(horizon_world::DATA_VERSION)),
+                    ("GameType", Tag::Int(1)),
+                    ("allowCommands", Tag::Byte(1)),
+                    (
+                        "WorldGenSettings",
+                        Tag::compound([("seed", Tag::Long(123456))]),
+                    ),
+                    (
+                        "Version",
+                        Tag::compound([("Name", Tag::String("26.3".into()))]),
+                    ),
+                    ("UnmodeledData", Tag::Long(987654321)),
+                ]),
+            )]),
+        )
+        .unwrap();
+        let mut title = Title::new(saves, &root, "");
+        title.enter_singleplayer();
+        title.click(240.0, 30.0, (480.0, 262.0));
+        title.type_text("hello world");
+        let mut menu = StartupMenu {
+            title: Some(title),
+            ..Default::default()
+        };
+        // Only the platform edit modifier (Cmd on macOS, Control
+        // elsewhere), so an inverted platform choice fails this test.
+        if cfg!(target_os = "macos") {
+            menu.physical_keys.insert(KeyCode::SuperLeft);
+        } else {
+            menu.physical_keys.insert(KeyCode::ControlLeft);
+        }
+        menu.title_key_code(
+            winit::keyboard::PhysicalKey::Code(KeyCode::Backspace),
+            None,
+            None,
+            (480.0, 262.0),
+        );
+        assert_eq!(
+            menu.title.as_ref().unwrap().search_text(),
+            "hello ",
+            "the word modifier deleted one character, not the word"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -143,6 +143,18 @@ impl Game<'_> {
             self.creative_screen.scroll = 0.0;
         }
     }
+    /// `EditBox.keyPressed` on the creative search box: the arrows, Home,
+    /// End, Delete and Backspace, word-stepping on
+    /// `hasControlDownWithQuirk`. True when the key handled.
+    pub(super) fn creative_search_key(&mut self, key: KeyCode) -> bool {
+        let before = self.creative_screen.search.value.clone();
+        let (ctrl, shift) = (self.has_control_down_with_quirk(), self.has_shift_down());
+        let handled = self.creative_screen.search.key(key, ctrl, shift);
+        if handled && self.creative_screen.search.value != before {
+            self.creative_screen.scroll = 0.0;
+        }
+        handled
+    }
     /// A backspace in the creative search box: with Ctrl, the whole word
     /// before the caret (`EditBox.deleteWords(-1)`), otherwise one character.
     /// A selection is what it deletes, as in `EditBox.keyPressed`.

@@ -738,8 +738,10 @@ impl Game<'_> {
                 Some(KeyCode::ArrowUp) => self.book_move_line(-1),
                 Some(KeyCode::ArrowDown) => self.book_move_line(1),
                 // MultilineTextField.keyPressed: Home and End seek the caret's
-                // line; with Ctrl they go to the page's start and end.
-                Some(edge @ (KeyCode::Home | KeyCode::End)) if !self.has_control_down() => {
+                // line; with the quirk modifier they go to the page's start and end.
+                Some(edge @ (KeyCode::Home | KeyCode::End))
+                    if !self.has_control_down_with_quirk() =>
+                {
                     self.book_line_edge(edge == KeyCode::End)
                 }
                 Some(KeyCode::Enter | KeyCode::NumpadEnter) if typing_allowed => self.page_insert("\n"),
@@ -777,7 +779,8 @@ impl Game<'_> {
     }
     /// `BookSignScreen.keyPressed` on the title box.
     fn book_title_key(&mut self, key: KeyCode) -> bool {
-        let (ctrl, shift) = (self.has_control_down(), self.has_shift_down());
+        // `EditBox.keyPressed`: the word modifier is `hasControlDownWithQuirk`.
+        let (ctrl, shift) = (self.has_control_down_with_quirk(), self.has_shift_down());
         let Some(BookScreen::Edit {
             title, title_edit, ..
         }) = self.book.as_mut()
@@ -802,7 +805,9 @@ impl Game<'_> {
     }
     /// `BookEditScreen.keyPressed` on the page, apart from the line moves.
     fn book_page_key(&mut self, key: KeyCode) -> bool {
-        let (ctrl, shift) = (self.has_control_down(), self.has_shift_down());
+        // `MultilineTextField.keyPressed`: the word modifier is
+        // `hasControlDownWithQuirk`.
+        let (ctrl, shift) = (self.has_control_down_with_quirk(), self.has_shift_down());
         let before = match self.book.as_ref() {
             Some(BookScreen::Edit { page_edit, .. }) => Some((
                 page_edit.value.clone(),
@@ -2764,5 +2769,80 @@ mod lectern_page_resolution_tests {
             ["", "Player", "7"],
             "the pages resolve from the lectern (2.2 blocks from the player), not from the reader"
         );
+    }
+}
+
+#[cfg(test)]
+mod quirk_tests {
+    use super::{BookScreen, Game, book_page_box, book_title_box};
+    use std::sync::Arc;
+    use winit::keyboard::KeyCode;
+
+    fn test_game(resources: &mut Option<Arc<crate::game::Resources>>) -> Option<Game<'_>> {
+        std::env::var_os("HORIZON_TEST_RESOURCES")?;
+        Some(crate::game::game_tests::tests::server_game(resources))
+    }
+
+    /// The edit modifier held as a physical key only, with no modifiers word
+    /// bit: Cmd (Super) on macOS, Control elsewhere — only that one, so the
+    /// test fails if the platform choice is inverted.
+    fn hold_edit_modifier(game: &mut Game<'_>) {
+        game.modifiers = winit::keyboard::ModifiersState::empty();
+        if cfg!(target_os = "macos") {
+            game.physical_keys.insert(KeyCode::SuperLeft);
+        } else {
+            game.physical_keys.insert(KeyCode::ControlLeft);
+        }
+    }
+
+    fn edit_book(signing: bool) -> BookScreen {
+        let mut title_edit = book_title_box();
+        title_edit.set_value("hello world");
+        let mut page_edit = book_page_box();
+        page_edit.set_value("hello world");
+        BookScreen::Edit {
+            slot: 0,
+            pages: vec!["hello world".to_owned()],
+            page: 0,
+            signing,
+            title: "hello world".to_owned(),
+            title_edit,
+            page_edit,
+        }
+    }
+
+    /// `MultilineTextField.keyPressed` word-steps on
+    /// `hasControlDownWithQuirk`, so a physically held edit modifier (no
+    /// modifiers word bit) deletes the word, where plain Ctrl would delete
+    /// one character.
+    #[test]
+    fn a_word_modifier_backspace_deletes_the_word_on_a_book_page() {
+        let mut resources = None;
+        let Some(mut game) = test_game(&mut resources) else {
+            return;
+        };
+        game.book = Some(edit_book(false));
+        hold_edit_modifier(&mut game);
+        game.book_input(Some(KeyCode::Backspace), None);
+        let Some(BookScreen::Edit { page_edit, .. }) = &game.book else {
+            panic!("the book closed");
+        };
+        assert_eq!(page_edit.value, "hello ");
+    }
+
+    /// `EditBox.keyPressed` on the sign screen's title box, likewise.
+    #[test]
+    fn a_word_modifier_backspace_deletes_the_word_on_a_book_title() {
+        let mut resources = None;
+        let Some(mut game) = test_game(&mut resources) else {
+            return;
+        };
+        game.book = Some(edit_book(true));
+        hold_edit_modifier(&mut game);
+        game.book_input(Some(KeyCode::Backspace), None);
+        let Some(BookScreen::Edit { title_edit, .. }) = &game.book else {
+            panic!("the book closed");
+        };
+        assert_eq!(title_edit.value, "hello ");
     }
 }

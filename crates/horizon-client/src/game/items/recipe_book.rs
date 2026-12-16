@@ -346,25 +346,32 @@ impl Game<'_> {
     }
     /// A key press while the search box has focus.
     pub(super) fn recipe_key(&mut self, event: &winit::event::KeyEvent) {
-        use winit::keyboard::PhysicalKey;
         if let Some(shortcut) = self.edit_shortcut(event) {
             self.recipe_shortcut(shortcut);
             return;
         }
-        let ctrl = self.has_control_down();
+        self.recipe_key_code(event.physical_key, event.text.as_deref());
+    }
+    /// `recipe_key`'s press on `physical_key` (`text`: what it types).
+    fn recipe_key_code(
+        &mut self,
+        physical_key: winit::keyboard::PhysicalKey,
+        text: Option<&str>,
+    ) {
+        use winit::keyboard::PhysicalKey;
+        // `EditBox.keyPressed` (the recipe book's search box): the word
+        // modifier is `hasControlDownWithQuirk`.
+        let ctrl = self.has_control_down_with_quirk();
         let shift = self.has_shift_down();
         let types_text = self.types_text();
         let Some(search) = self.recipe_ui.search.as_mut() else {
             return;
         };
-        let handled = match event.physical_key {
+        let handled = match physical_key {
             PhysicalKey::Code(code) => search.key(code, ctrl, shift),
             _ => false,
         };
-        if !handled
-            && types_text
-            && let Some(text) = &event.text
-        {
+        if !handled && types_text && let Some(text) = text {
             let text: String = text.chars().filter(|c| !c.is_control()).collect();
             search.insert_text(&text);
         }
@@ -2589,5 +2596,43 @@ mod screen_room_tests {
                 assert_eq!(game.inventory_origin(&batch), (194.0, 37.0));
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod quirk_tests {
+    use super::Game;
+    use std::sync::Arc;
+    use winit::keyboard::{KeyCode, PhysicalKey};
+
+    fn test_game(resources: &mut Option<Arc<crate::game::Resources>>) -> Option<Game<'_>> {
+        std::env::var_os("HORIZON_TEST_RESOURCES")?;
+        Some(crate::game::game_tests::tests::server_game(resources))
+    }
+
+    /// `EditBox.keyPressed` word-steps on `hasControlDownWithQuirk`, so a
+    /// physically held edit modifier (no modifiers word bit) deletes the
+    /// word from the recipe book's search box, where plain Ctrl would
+    /// delete one character.
+    #[test]
+    fn a_word_modifier_backspace_deletes_the_word_on_the_recipe_search() {
+        let mut resources = None;
+        let Some(mut game) = test_game(&mut resources) else {
+            return;
+        };
+        let mut search = horizon_client::ui::EditBox::new(0.0, 0.0, 174.0, 15.0);
+        search.set_value("hello world");
+        game.recipe_ui.search = Some(search);
+        game.modifiers = winit::keyboard::ModifiersState::empty();
+        if cfg!(target_os = "macos") {
+            game.physical_keys.insert(KeyCode::SuperLeft);
+        } else {
+            game.physical_keys.insert(KeyCode::ControlLeft);
+        }
+        game.recipe_key_code(PhysicalKey::Code(KeyCode::Backspace), None);
+        assert_eq!(
+            game.recipe_ui.search.as_ref().unwrap().value,
+            "hello "
+        );
     }
 }
