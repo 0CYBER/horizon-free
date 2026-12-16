@@ -4084,6 +4084,80 @@ pub fn walk_target_value(m: &Mob, w: &MobWorld, p: [i32; 3]) -> f32 {
     }
     0.0
 }
+/// The highest value [`walk_target_value`] can return for this mob, where
+/// the branches above cap it without reading a block: `Some(10.0)` where a
+/// branch answers 10.0 at most, `Some(0.0)` where every branch answers 0.0,
+/// and the hostile branch's cap, the exact f32 maximum of
+/// `-(brightness - 0.5)` over light levels 0..=15 at the dimension's
+/// ambient — only for an ambient in `[0, 1]`, where that curve rises.
+/// Taking the maximum over the rounded curve, rather than the closed
+/// form `0.5 - ambient`, matters: the curve can round 1 ulp below the
+/// ambient (level 4 at an ambient just below 1), scoring 1 ulp above
+/// `0.5 - ambient`, so the closed form would undershoot the true cap
+/// and let `pick_best` skip that better candidate after an earlier one
+/// reached the closed form. The branches that answer `light()` off
+/// their best block (turtle, mooshroom, other animals) cap at 10.0 only
+/// while that light tops out at 0.5, i.e. an ambient of at most 1 —
+/// brightness runs from the
+/// ambient at level 0 to 1 at level 15, so past 1 a dark cell's light alone
+/// beats 10 once the ambient passes 10.5, and no cap is proven there.
+/// Silverfish (10 on an infested host, else the hostile branch) keeps the
+/// hostile branch's `[0, 1]` gate. `None` for the guardian family's water
+/// branch (`10.0 + light`), whose cap the caller does not need.
+pub fn walk_target_ceiling(m: &Mob, w: &MobWorld) -> Option<f32> {
+    let s = m.species();
+    if family(s) == Family::Guardian {
+        return None;
+    }
+    let ambient = w.dimension_type.ambient_light;
+    if matches!(
+        s,
+        Species::HappyGhast | Species::Strider | Species::Hoglin | Species::Bee
+    ) {
+        return Some(10.0);
+    }
+    if matches!(s, Species::Turtle | Species::Mooshroom) {
+        return (ambient <= 1.0).then_some(10.0);
+    }
+    if s == Species::Silverfish {
+        return (0.0..=1.0).contains(&ambient).then_some(10.0);
+    }
+    if matches!(
+        s,
+        Species::Nautilus
+            | Species::ZombieNautilus
+            | Species::Axolotl
+            | Species::Creaking
+            | Species::Enderman
+            | Species::Pillager
+            | Species::Warden
+    ) {
+        return Some(0.0);
+    }
+    if m.hostile()
+        && !matches!(
+            s,
+            Species::Slime | Species::MagmaCube | Species::Ghast | Species::Phantom
+        )
+    {
+        if !(0.0..=1.0).contains(&ambient) {
+            return None;
+        }
+        // The rounded curve can dip below the ambient (see the doc
+        // comment), so `0.5 - ambient` is not quite an upper bound; the
+        // maximum over every level `brightness` can produce is.
+        let mut ceiling = f32::NEG_INFINITY;
+        for level in 0u8..=15 {
+            let score = -(crate::screen_effects::lightmap_brightness(ambient, level) - 0.5);
+            ceiling = ceiling.max(score);
+        }
+        return Some(ceiling);
+    }
+    if m.kind.flags.animal {
+        return (ambient <= 1.0).then_some(10.0);
+    }
+    Some(0.0)
+}
 /// Species damage filters (LivingEntity.hurtServer overrides).
 pub fn accepts_damage(
     m: &mut Mob,
@@ -7770,6 +7844,59 @@ mod silverfish_walk_target_tests {
             let dirt = walk_target_value(&m, w, [2, 65, 0]);
             assert!(dirt < 10.0, "standing on dirt falls through, got {dirt}");
         });
+        assert!(ran, "vanilla data is missing");
+    }
+}
+
+#[cfg(test)]
+mod walk_target_ceiling_tests {
+    use super::*;
+    use crate::mobs::world::with_built_test_world;
+
+    /// `walk_target_ceiling` gates its light-dependent caps on the ambient
+    /// range they are proven for: past an ambient of 1 a dark cell's
+    /// `light()` alone beats an animal's (or turtle's) 10.0 best-block
+    /// score, and below 0 a silverfish's hostile fallback beats its 10.0
+    /// infested-host score — so both answer no ceiling there, and the
+    /// in-range caps the ceiling skip relies on are unchanged. A hostile's
+    /// ceiling is the rounded curve's true maximum, which can sit 1 ulp
+    /// above the closed form `0.5 - ambient`.
+    #[test]
+    #[ignore = "daily"]
+    fn light_dependent_ceilings_gate_on_the_ambient_range() {
+        let ran = with_built_test_world(
+            &[],
+            |_, _| {},
+            |w, types| {
+                let ceiling = |id: &str, ambient: f32| {
+                    let m = Mob::new(
+                        1,
+                        std::sync::Arc::new(types.types[id].clone()),
+                        Vec3::new(0.5, 64.0, 0.5),
+                        0.0,
+                    );
+                    let mut dimension_type = w.dimension_type.clone();
+                    dimension_type.ambient_light = ambient;
+                    let w = MobWorld {
+                        dimension_type: &dimension_type,
+                        ..w.clone()
+                    };
+                    walk_target_ceiling(&m, &w)
+                };
+                assert_eq!(ceiling("minecraft:cow", 0.0), Some(10.0));
+                assert_eq!(ceiling("minecraft:cow", 100.0), None);
+                assert_eq!(ceiling("minecraft:turtle", 0.0), Some(10.0));
+                assert_eq!(ceiling("minecraft:turtle", 100.0), None);
+                assert_eq!(ceiling("minecraft:silverfish", 0.0), Some(10.0));
+                assert_eq!(ceiling("minecraft:silverfish", -20.0), None);
+                // Just below an ambient of 1 the brightness curve rounds
+                // 1 ulp below the ambient at level 4, so a hostile scores
+                // higher there than at level 0: the ceiling is that true
+                // maximum (-0.49999988), not `0.5 - ambient` (-0.49999994),
+                // which `pick_best` would wrongly treat as unreachable.
+                assert_eq!(ceiling("minecraft:zombie", 0.99999994), Some(-0.49999988));
+            },
+        );
         assert!(ran, "vanilla data is missing");
     }
 }

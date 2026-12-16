@@ -1,0 +1,3 @@
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities.
+horizon-client-lib mobs::goals::random_pos_tests::land_stroll_on_grass_draws_all_ten_attempts lib daily resources
+horizon-client-lib mobs::ai::walk_target_ceiling_tests::light_dependent_ceilings_gate_on_the_ambient_range lib daily resources
