@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+import zlib
 from unittest.mock import patch
 
 from tools import lab
@@ -97,6 +98,18 @@ class IgnoredTestsHomeTest(unittest.TestCase):
             self.assertNotEqual(homes[0], homes[1])
             self.assertTrue(all(not home.parent.exists() for home in homes))
 
+
+class LegsTest(unittest.TestCase):
+    NAMES = ("suite::alpha", "suite::beta", "suite::gamma", "fixture",
+             "sector::tests::survives_harsh_crashes", "sector::tests::conforms")
+
+    def test_every_test_belongs_to_exactly_one_leg(self):
+        # The documented hash contract, derived independently of in_leg: crc32(name) % count is the leg index.
+        for count in (1, 2, 3, 4):
+            for name in self.NAMES:
+                owner = zlib.crc32(name.encode()) % count + 1
+                self.assertEqual([n for n in range(1, count + 1) if ignored_tests.in_leg(name, n, count)], [owner])
+        self.assertTrue(all(ignored_tests.in_leg(name, None, None) for name in self.NAMES))
 
 class FailureDiagnosticsTest(unittest.TestCase):
     def test_latest_panic_for_a_name_wins_and_context_cap_still_bounds_new_names(self):
