@@ -73,12 +73,27 @@ fn neighbours_lit(
     x: i32,
     z: i32,
 ) -> bool {
+    // With no light job in flight (the common case) the second lookup per
+    // neighbour can only pass, so skip all nine.
+    let lighting = if lighting.is_empty() {
+        None
+    } else {
+        Some(lighting)
+    };
     (-1..=1).all(|dz| {
         (-1..=1).all(|dx| {
             let n = (x + dx, z + dz);
-            lit.contains(&n) && !lighting.contains_key(&n)
+            lit.contains(&n) && lighting.is_none_or(|lighting| !lighting.contains_key(&n))
         })
     })
+}
+
+/// The cached `Region` for a column, if one was built for this call. A call
+/// touches at most `IMMEDIATE_MESH_LIMIT` player sections plus as many nearby
+/// ones, i.e. a handful of columns, so a linear scan beats hashing into a map
+/// allocated (and grown) per frame.
+fn region_for(regions: &[((i32, i32), Arc<Region>)], x: i32, z: i32) -> Option<&Arc<Region>> {
+    regions.iter().find(|&&(c, _)| c == (x, z)).map(|(_, r)| r)
 }
 
 /// Take ready columns from `immediate` within `IMMEDIATE_MESH_LIMIT`, removing accepted sections
@@ -98,22 +113,22 @@ fn take_ready_immediate_sections(
         return Vec::new();
     }
     let taken = std::mem::take(immediate);
-    let mut ready_columns = Vec::new();
+    // At most one ready column per accepted section.
+    let mut ready_columns = Vec::with_capacity(total);
     for ((x, z), sections) in taken.columns() {
         if !has_chunk(x, z) || !in_view(x, z) || !neighbours_lit(lit, lighting, x, z) {
             continue;
         }
-        let mut accepted = SectionMask::EMPTY;
-        for sy in sections.iter().map(|sy| sy as i32) {
-            // Remove from `dirty` if still queued; even if streaming already removed it to
-            // dispatch a worker job, accept it so the synchronous rebuild supersedes the
-            // in-flight worker job.
-            dirty.remove((x, sy, z));
-            accepted.insert(sy as usize);
+        // Take the column's dirty mask in one lookup and put back whatever was
+        // not accepted, instead of a hashed remove per section. Accepted
+        // sections are taken even if streaming already removed them to dispatch
+        // a worker job, so the synchronous rebuild supersedes that job.
+        let queued = dirty.take_column(x, z);
+        let remaining = queued & !sections;
+        if !remaining.is_empty() {
+            dirty.insert_column_mask((x, z), remaining);
         }
-        if !accepted.is_empty() {
-            ready_columns.push(((x, z), accepted));
-        }
+        ready_columns.push(((x, z), sections));
     }
     ready_columns
 }
@@ -208,8 +223,13 @@ impl Streaming {
                 |x, z| chunks.contains_key(&(x, z)),
             )
         };
-        let mut regions: FxHashMap<(i32, i32), Arc<Region>> = FxHashMap::default();
-        let mut player = Vec::new();
+        let mut regions: Vec<((i32, i32), Arc<Region>)> = Vec::new();
+        let mut player = Vec::with_capacity(
+            ready_columns
+                .iter()
+                .map(|(_, sections)| sections.len())
+                .sum(),
+        );
         for ((x, z), sections) in ready_columns {
             let Some(region) = Self::region(world, x, z) else {
                 // Keep sections dirty for workers if a neighbour column disappeared.
@@ -218,25 +238,36 @@ impl Streaming {
                 }
                 continue;
             };
-            regions.insert((x, z), region);
+            regions.push(((x, z), region));
             player.extend(sections.iter().map(|sy| (x, sy as i32, z)));
         }
         let nearby: Vec<_> = {
             let ranges = self.ranges();
+            // `neighbours_lit` per section would re-hash the same column for
+            // every section of it in the list; remember the last few columns.
+            let mut lit_cache: Vec<((i32, i32), bool)> = Vec::new();
             nearby
                 .iter()
                 .copied()
                 .filter(|&(x, _, z)| {
-                    ranges.in_view(x, z) && neighbours_lit(&self.lit, &self.lighting, x, z)
+                    if !ranges.in_view(x, z) {
+                        return false;
+                    }
+                    if let Some(&(_, lit)) = lit_cache.iter().find(|&&(c, _)| c == (x, z)) {
+                        return lit;
+                    }
+                    let lit = neighbours_lit(&self.lit, &self.lighting, x, z);
+                    lit_cache.push(((x, z), lit));
+                    lit
                 })
                 .filter(|&(x, _, z)| {
-                    if regions.contains_key(&(x, z)) {
+                    if region_for(&regions, x, z).is_some() {
                         return true;
                     }
                     let Some(region) = Self::region(world, x, z) else {
                         return false;
                     };
-                    regions.insert((x, z), region);
+                    regions.push(((x, z), region));
                     true
                 })
                 .collect()
@@ -246,7 +277,7 @@ impl Streaming {
         }
         let context = self.shared.context.read().unwrap().clone();
         let settings = self.mesh_settings();
-        let mut uploads = Vec::new();
+        let mut uploads = Vec::with_capacity(player.len() + nearby.len());
         mesh_within_budget(
             &player,
             &nearby,
@@ -264,7 +295,7 @@ impl Streaming {
                     &settings,
                     &mut self.immediate_faces,
                     &mut self.immediate_scratch,
-                    &regions[&(x, z)],
+                    region_for(&regions, x, z).expect("region built for every meshed column"),
                     sy,
                     recycled,
                 );
