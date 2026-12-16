@@ -334,16 +334,23 @@ fn run(case: &Value, out: &mut impl Write) -> Result<()> {
         if let Some(r) = step["rot"].as_array() {
             rot = [fl(&r[0]), fl(&r[1])];
         }
-        sway.tick(rot[0], rot[1]);
+        // LocalPlayer.applyInput eases the sway only while the player
+        // controls the camera; a step may script a server-held camera.
+        if step["controlled"].as_bool().unwrap_or(true) {
+            sway.tick(rot[0], rot[1]);
+        }
         let main = probe.stack(Hand::Main).clone();
         strength.tick(held(&main));
         // FirstPersonHandsAndItems.tick: shouldInstantlyReplaceVisibleItem
-        // (ItemStack.matchesIgnoringComponents; every item plays the swap
-        // animation), then the heights.
+        // (ItemStack.matchesIgnoringComponents, or a held stack whose model
+        // plays no swap animation, which a step may script), then the heights.
+        let play_swap = step["swap"].as_bool().unwrap_or(true);
         let mut changed = [false; 2];
         for h in 0..2 {
             let (a, b) = (visible[h], probe.hands[h]);
-            let same = a == b || probe.stacks[a].effective() == probe.stacks[b].effective();
+            let same = a == b
+                || probe.stacks[a].effective() == probe.stacks[b].effective()
+                || (!play_swap && !probe.stacks[b].empty());
             if same {
                 visible[h] = b;
             }

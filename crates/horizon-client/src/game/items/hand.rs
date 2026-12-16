@@ -88,10 +88,11 @@ fn attack_range_contains(range: &serde_json::Value, distance: f64, creative: boo
 
 /// `FirstPersonHandsAndItems.shouldInstantlyReplaceVisibleItem`'s
 /// `ItemStack.matchesIgnoringComponents(visible, held,
-/// DataComponentType::ignoreSwapAnimation)` for one hand (every item plays
-/// the swap animation, `ItemModelResolver.shouldPlaySwapAnimation`): the same
+/// DataComponentType::ignoreSwapAnimation)` for one hand: the same
 /// stack object, or an equal one, whose damage (the one component built
-/// with `ignoreSwapAnimation`) may differ.
+/// with `ignoreSwapAnimation`) may differ. The caller's other half of
+/// vanilla's test — a held stack whose model plays no swap animation
+/// (`ItemModelResolver.shouldPlaySwapAnimation`) — is shown at once too.
 ///
 /// A stack that stays in its slot with the same item is the same object,
 /// whatever its count or damage (vanilla shrinks, grows and damages it in
@@ -805,8 +806,10 @@ impl Game<'_> {
     /// strength and item swap tickers (`Player.tick`), then
     /// `FirstPersonHandsAndItems.tick`.
     pub(super) fn tick_hand(&mut self) {
-        // LocalPlayer.applyInput (the camera is the player's own).
-        if self.player.is_some() {
+        // LocalPlayer.applyInput: while the view is the player's own
+        // (`isControlledCamera`) the hands ease toward it; the branch for a
+        // server-attached camera skips the ease.
+        if self.player.is_some() && self.controls_camera() {
             self.sway.tick_wrapped(self.pitch, self.yaw);
         }
         self.swing.tick();
@@ -833,6 +836,19 @@ impl Game<'_> {
         for h in 0..2 {
             let replaced = self.hands_replaced[h];
             let mut same = shows_held_stack(&self.visible_hands[h], &next[h], replaced);
+            // `shouldInstantlyReplaceVisibleItem`'s other half: a held stack
+            // whose model plays no swap animation is shown at once.
+            if !same
+                && next[h].1.as_ref().is_some_and(|s| {
+                    !self
+                        .pack
+                        .item_renderer
+                        .models
+                        .hand_animation_on_swap(&horizon_client::item_render::stack_view(s))
+                })
+            {
+                same = true;
+            }
             self.reequip_part(h, &next[h], &mut same);
             if same {
                 self.visible_hands[h] = next[h].clone();

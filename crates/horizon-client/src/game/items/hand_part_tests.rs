@@ -303,3 +303,92 @@ fn remote_mining_component_update_restarts_unless_the_part_refuses() {
         },
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn a_model_without_a_swap_animation_replaces_the_held_stack_at_once() {
+    crate::game::in_own_process(
+        "game::hand_part_tests::a_model_without_a_swap_animation_replaces_the_held_stack_at_once",
+        || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                std::sync::Arc::get_mut(&mut game.pack.item_renderer)
+                    .unwrap()
+                    .models
+                    .definitions
+                    .insert(
+                        "test:no_swap".into(),
+                        horizon_assets::item_model::ClientItem::from_json(
+                            r#"{"model":{"type":"minecraft:empty"},"hand_animation_on_swap":false}"#,
+                        )
+                        .unwrap(),
+                    );
+                let no_swap = |count| {
+                    let mut s = ItemStack::new("minecraft:stick", count);
+                    s.data_mut().other.push((
+                        "minecraft:item_model".into(),
+                        horizon_core::nbt::Tag::String("test:no_swap".into()),
+                    ));
+                    s
+                };
+                // A replaced stack under a no-swap model is shown at once:
+                // the hand does not dip.
+                settle(game, no_swap(1));
+                game.inventory[0] = Some(no_swap(2));
+                game.hand_stack_replaced(0);
+                close(&dip(game)[..1], &[(1.0, 2)]);
+                // The same move under the default model (swap animation on)
+                // dips and takes the new stack at the bottom.
+                settle(game, ItemStack::new("minecraft:stick", 1));
+                game.inventory[0] = Some(ItemStack::new("minecraft:stick", 2));
+                game.hand_stack_replaced(0);
+                close(&dip(game)[..2], &[(0.6, 1), (0.2, 1)]);
+            });
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn hand_sway_stays_put_while_the_server_holds_the_camera() {
+    crate::game::in_own_process(
+        "game::hand_part_tests::hand_sway_stays_put_while_the_server_holds_the_camera",
+        || {
+            crate::game::native_entity_refs::tests::with_game(|game| {
+                use crate::game::text_displays::{RemoteTextDisplay, Shows};
+                use horizon_client::motion::PlayerMotion;
+                use horizon_core::geometry::Vec3;
+                let (peer, _writer) = crate::game::remote::tests::connect_menu_test(game);
+                peer.set_read_timeout(Some(std::time::Duration::from_millis(50)))
+                    .unwrap();
+                game.player =
+                    Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 64.0, 3.5)).unwrap());
+                game.inventory[0] = Some(ItemStack::new("minecraft:stick", 1));
+                game.selected = 0;
+                // The player's own view: the sway eases halfway to the yaw.
+                game.pitch = 0.0;
+                game.yaw = 90.0;
+                game.tick_hand();
+                assert_eq!(game.sway.y_bob, 45.0);
+                // The server attaches the camera to a display entity: the
+                // player no longer controls the camera, and the ease stops.
+                game.text_displays.insert(
+                    21,
+                    RemoteTextDisplay::new(Shows::Item, [3.5, 70.0, -8.25], 135.0),
+                );
+                game.remote_set_camera(21);
+                assert!(!game.controls_camera());
+                let held = game.sway;
+                game.pitch = 30.0;
+                game.yaw = -90.0;
+                game.tick_hand();
+                assert_eq!(game.sway, held);
+                // Back on the player, the ease resumes.
+                let own = game.remote.as_ref().unwrap().entity_id;
+                game.remote_set_camera(own);
+                assert!(game.controls_camera());
+                game.tick_hand();
+                assert_ne!(game.sway, held);
+            });
+        },
+    );
+}

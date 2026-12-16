@@ -133,27 +133,32 @@ public final class VanillaFirstPersonOracle {
     }
 
     static final class Resolver extends ItemModelResolver {
+        // The step's scripted answer: no vanilla item model turns
+        // hand_animation_on_swap off, so cases default to playing the swap
+        // animation; only spears (not scripted here) scale it.
+        boolean playSwap = true;
+
         Resolver() {
             super(null);
         }
 
-        // No vanilla item model turns hand_animation_on_swap off, and only
-        // spears (not scripted here) scale the swap animation.
-        @Override public boolean shouldPlaySwapAnimation(ItemStack stack) { return true; }
+        @Override public boolean shouldPlaySwapAnimation(ItemStack stack) { return playSwap; }
         @Override public float swapAnimationScale(ItemStack stack) { return 1.0F; }
     }
 
     static final class Player0 extends LocalPlayer {
         AttributeMap attributes;
         boolean inRange;
+        // The step's scripted answer; the shell Minecraft has no game
+        // renderer, so the player is the camera unless a step says otherwise.
+        boolean controlled = true;
 
         Player0() {
             super(null, null, null, null, null, Input.EMPTY, false, null, null);
         }
 
         @Override public AttributeMap getAttributes() { return attributes; }
-        // The shell Minecraft has no game renderer: the player is the camera.
-        @Override protected boolean isControlledCamera() { return true; }
+        @Override protected boolean isControlledCamera() { return controlled; }
         @Override public boolean isEyeInFluid(TagKey<Fluid> type) { return false; }
         @Override public boolean onGround() { return true; }
         @Override public boolean isWithinEntityInteractionRange(Entity entity, double buffer) { return inRange; }
@@ -293,7 +298,8 @@ public final class VanillaFirstPersonOracle {
                 field(Minecraft.class, "player").set(mc, player);
                 field(Minecraft.class, "level").set(mc, level);
                 field(Minecraft.class, "tutorial").set(mc, make(Tutorial.class));
-                field(Minecraft.class, "itemModelResolver").set(mc, make(Resolver.class));
+                Resolver resolver = make(Resolver.class);
+                field(Minecraft.class, "itemModelResolver").set(mc, resolver);
                 var gameMode = new GameMode0(mc, connection);
                 field(MultiPlayerGameMode.class, "localPlayerMode").set(gameMode, creative ? GameType.CREATIVE : GameType.SURVIVAL);
                 field(Minecraft.class, "gameMode").set(mc, gameMode);
@@ -305,6 +311,8 @@ public final class VanillaFirstPersonOracle {
                 for (var e : c.getAsJsonArray("steps")) {
                     step = e.getAsJsonObject();
                     events.clear();
+                    resolver.playSwap = !step.has("swap") || step.get("swap").getAsBoolean();
+                    player.controlled = !step.has("controlled") || step.get("controlled").getAsBoolean();
                     if (!step.get("set").isJsonNull()) {
                         var set = step.getAsJsonObject("set");
                         if (set.get("hand").getAsString().equals("main")) {

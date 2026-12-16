@@ -40,11 +40,14 @@ TARGETS = [(0, 64, 0), (1, 64, 0), (0, 65, 2)]
 
 
 def step(hit=('miss',), ac=0, uc=0, ad=False, ud=False, busy=False, using=False, uses=None, shrink=False, set=None,
-         rot=None):
-    """rot: the player's (xRot, yRot) from this step on (LocalPlayer.applyInput's hand sway)."""
+         rot=None, swap=True, controlled=True):
+    """rot: the player's (xRot, yRot) from this step on (LocalPlayer.applyInput's hand sway).
+    swap: ItemModelResolver.shouldPlaySwapAnimation for the held stack.
+    controlled: LocalPlayer.isControlledCamera (the player holds the camera)."""
     return dict(hit=list(hit), ac=ac, uc=uc, ad=ad, ud=ud, busy=busy, using=using,
                 uses=uses or dict(entity='pass', block='pass', item='pass'), shrink=shrink, set=set,
-                rot=None if rot is None else [lab.fbits(rot[0]), lab.fbits(rot[1])])
+                rot=None if rot is None else [lab.fbits(rot[0]), lab.fbits(rot[1])],
+                swap=swap, controlled=controlled)
 
 
 def case(steps, creative=False, main=None, off=None, blocks=None, haste=None, fatigue=None):
@@ -121,6 +124,13 @@ def scenarios():
                 steps = [step()] * 25 + [step(set=dict(hand='main', stack=b), busy=busy)] + [step(busy=busy)] * 25
                 steps += [step(set=dict(hand='off', stack=a))] + [step()] * 12 + [step(ac=1)] + [step()] * 30
                 yield case(steps, False, a)
+    # A held stack whose model plays no swap animation (hand_animation_on_swap:
+    # false, which no vanilla model sets) replaces the visible stack at once;
+    # the same replacement under the default model dips (the loop above).
+    steps = [step()] * 25 + [step(set=dict(hand='main', stack=['minecraft:stick', 2]), swap=False)]
+    steps += [step(swap=False)] * 25
+    steps += [step(set=dict(hand='main', stack=['minecraft:stick', 1]))] + [step()] * 25
+    yield case(steps, False, ['minecraft:stick', 1])
     # #4124: mining a block above while jumping into reach: holding the
     # attack button, the aim is lost on the way down and found again on the
     # next jump, several times, and the block never finishes breaking.
@@ -152,6 +162,17 @@ def turning_cases():
         yield case(steps, False, main)
 
 
+def camera_cases():
+    """The sway eases under the player's own view, rests while a server-held
+    camera (isControlledCamera false) holds it, then eases again on return."""
+    steps = [step(rot=(0.0, 0.0))]
+    steps += [step(rot=(0.0, 4.5 * i)) for i in range(1, 20)]
+    steps += [step(rot=(30.0, -90.0), controlled=False)] * 6
+    steps += [step(rot=(30.0, -90.0))] * 6
+    steps += [step(rot=(0.0, 180.0), controlled=False), step(rot=(0.0, 180.0))]
+    yield case(steps, False, ['minecraft:diamond_sword', 1])
+
+
 def random_cases(rng):
     results = ['success', 'server', 'consume', 'pass', 'fail']
     for _ in range(3000):
@@ -178,7 +199,7 @@ def make_cases(build):
     cases.mkdir(exist_ok=True)
     count = 0
     with path.open('w') as out:
-        for generator in (scenarios(), turning_cases(), random_cases(rng)):
+        for generator in (scenarios(), turning_cases(), camera_cases(), random_cases(rng)):
             for c in generator:
                 text = json.dumps(c, separators=(',', ':'))
                 out.write(text + '\n')
@@ -196,8 +217,8 @@ def main():
              'FirstPersonHandsAndItems.tick and itemUsed, on a LocalPlayer shell with a real Inventory, effects and attribute '
              'modifiers, over scripted clicks, held buttons, crosshair targets, item changes and use results. Level effects '
              '(particles, game events), packets and the outcome of using items on blocks, entities and the air are scripted '
-             'or absorbed; every vanilla item plays the swap animation unscaled except spears, which are not scripted. Steps also '
-             'turn the player: the real LocalPlayer.applyInput moves xBob and yBob, the hands\' lag behind the view.')
+             'or absorbed; every vanilla item plays the swap animation unscaled except spears, which are not scripted, and one scripted case with a no-swap held model. Steps also '
+             'turn the player: the real LocalPlayer.applyInput moves xBob and yBob, the hands\' lag behind the view, and rests them while the player does not control the camera.')
     harness.differential(
         'rust-first-person-parity', 'VanillaFirstPersonOracle', 'first_person_probe', make_cases, scope,
         sources=[lab.ROOT / 'crates/horizon-client/src/first_person.rs', lab.ROOT / 'crates/horizon-client/src/attack_strength.rs',

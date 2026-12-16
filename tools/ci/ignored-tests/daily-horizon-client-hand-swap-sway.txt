@@ -1,0 +1,2 @@
+horizon-client game::hand_part_tests::a_model_without_a_swap_animation_replaces_the_held_stack_at_once lib daily resources
+horizon-client game::hand_part_tests::hand_sway_stays_put_while_the_server_holds_the_camera lib daily resources
