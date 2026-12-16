@@ -711,7 +711,7 @@ mod pass_tests {
             game.mobs
                 .push(Mob::new(2, kind.clone(), Vec3::new(65.5, 64.0, 1.5), 0.0));
             // The six-block-wide nausea query, expanded by the zombie's width
-            // plus SeenGrid's margin, spans 3 x 3 four-block grid columns.
+            // plus SeenGrid's margin, spans a few eight-block grid columns.
             // Populate distinct distant columns so candidates uses the grid
             // rather than its small-population scan fallback. Keep mob 2 in slot 1.
             for i in 0..64u32 {

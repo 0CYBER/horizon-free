@@ -5,8 +5,12 @@ use crate::fast_hash::FxHashMap;
 use horizon_core::geometry::{Aabb, Axis};
 use horizon_core::jmath::Floor;
 
-/// Width of a grid column, in blocks.
-const CELL: f64 = 4.0;
+/// Width of a grid column, in blocks. Wide enough that a push query (a mob's
+/// own box, plus the widest-box margin) touches one or two columns per axis
+/// instead of four hash lookups per axis pair, and a mid-range search stays
+/// indexed instead of falling back to a full scan; narrow enough that a
+/// column holds only the handful of ticking mobs standing in it.
+const CELL: f64 = 8.0;
 
 /// Dense cell value for a column with no entries.
 const EMPTY: u32 = u32::MAX;
@@ -538,17 +542,17 @@ mod tests {
 
     #[test]
     fn candidates_merges_multiple_cells_in_strict_order() {
-        // Place boxes across 4 adjacent grid cells: (0, 0), (4, 0), (0, 4), (4, 4)
+        // Place boxes across 4 adjacent grid cells: (0, 0), (8, 0), (0, 8), (8, 8)
         // With interleaving snapshot indices to test 1, 2, 3, and 4-way merges.
         let boxes = vec![
             boxed(0.5, 64.0, 0.5, 0.6), // 0: cell (0, 0)
-            boxed(4.5, 64.0, 0.5, 0.6), // 1: cell (1, 0)
-            boxed(0.5, 64.0, 4.5, 0.6), // 2: cell (0, 1)
-            boxed(4.5, 64.0, 4.5, 0.6), // 3: cell (1, 1)
+            boxed(8.5, 64.0, 0.5, 0.6), // 1: cell (1, 0)
+            boxed(0.5, 64.0, 8.5, 0.6), // 2: cell (0, 1)
+            boxed(8.5, 64.0, 8.5, 0.6), // 3: cell (1, 1)
             boxed(0.8, 64.0, 0.8, 0.6), // 4: cell (0, 0)
-            boxed(4.8, 64.0, 0.8, 0.6), // 5: cell (1, 0)
-            boxed(0.8, 64.0, 4.8, 0.6), // 6: cell (0, 1)
-            boxed(4.8, 64.0, 4.8, 0.6), // 7: cell (1, 1)
+            boxed(8.8, 64.0, 0.8, 0.6), // 5: cell (1, 0)
+            boxed(0.8, 64.0, 8.8, 0.6), // 6: cell (0, 1)
+            boxed(8.8, 64.0, 8.8, 0.6), // 7: cell (1, 1)
         ];
         let grid = SeenGrid::new(boxes.into_iter());
         let mut out = Vec::new();
@@ -559,12 +563,12 @@ mod tests {
         assert_eq!(out, vec![0, 4]);
 
         // Query covering cells (0, 0) and (1, 0): indices 0, 1, 4, 5
-        let q2 = Aabb::new(Vec3::new(0.0, 64.0, 0.0), Vec3::new(6.0, 66.0, 1.5));
+        let q2 = Aabb::new(Vec3::new(0.0, 64.0, 0.0), Vec3::new(10.0, 66.0, 1.5));
         assert!(grid.candidates(q2, &mut out));
         assert_eq!(out, vec![0, 1, 4, 5]);
 
         // Query covering all 4 cells: indices 0..8 in order
-        let q4 = Aabb::new(Vec3::new(0.0, 64.0, 0.0), Vec3::new(6.0, 66.0, 6.0));
+        let q4 = Aabb::new(Vec3::new(0.0, 64.0, 0.0), Vec3::new(10.0, 66.0, 10.0));
         assert!(grid.candidates(q4, &mut out));
         assert_eq!(out, vec![0, 1, 2, 3, 4, 5, 6, 7]);
     }
@@ -578,11 +582,11 @@ mod tests {
             seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
             (seed >> 11) as f64 / (1u64 << 53) as f64 * range
         };
-        // 300 mobs in a 1.5 x 1.5 block pen around (3.5, 64.0, 3.5) crossing cell boundary at 4.0
+        // 300 mobs in a 1.5 x 1.5 block pen around (7.5, 64.0, 7.5) crossing cell boundary at 8.0
         let mut boxes: Vec<Aabb> = (0..n)
             .map(|_| {
-                let x = 3.5 + next(1.5);
-                let z = 3.5 + next(1.5);
+                let x = 7.5 + next(1.5);
+                let z = 7.5 + next(1.5);
                 boxed(x, 64.0, z, 0.6)
             })
             .collect();
@@ -605,8 +609,8 @@ mod tests {
                 }
                 query_dur += t0.elapsed();
                 // small jitter
-                let x = 3.5 + next(1.5);
-                let z = 3.5 + next(1.5);
+                let x = 7.5 + next(1.5);
+                let z = 7.5 + next(1.5);
                 boxes[i] = boxed(x, 64.0, z, 0.6);
                 let t1 = std::time::Instant::now();
                 grid.update(i, boxes[i]);
@@ -642,7 +646,7 @@ mod tests {
         let (mut a, mut b) = (Vec::new(), Vec::new());
         let mut scanned = 0;
         for _ in 0..500 {
-            let side = next(100.0);
+            let side = next(700.0);
             let area = boxed(next(400.0) - 200.0, next(8.0), next(400.0) - 200.0, side);
             let indexed = whole.candidates(area, &mut a);
             assert_eq!(grid.candidates(area, &mut b), indexed, "{side} blocks");

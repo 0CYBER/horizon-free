@@ -934,7 +934,9 @@ impl MobWorld<'_> {
             }
             give_near_buf(slots);
         }
-        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if v.len() > 1 {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         NearbyIter {
             others: self.others,
             entries: v,
@@ -992,7 +994,9 @@ impl MobWorld<'_> {
             }
         }
         give_near_buf(buf);
-        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if v.len() > 1 {
+            v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        }
         NearbyIter {
             others: self.others,
             entries: v,

@@ -601,6 +601,11 @@ impl<'p> NearestPlayers<'p> {
         for ring in 0..=last {
             let mut look = |kx: i64, kz: i64| {
                 looked += 1;
+                // No player stands in a cell outside the bounds the cells
+                // were built from: looking there only hashes an empty key.
+                if kx < x0 || kx > x1 || kz < z0 || kz > z1 {
+                    return;
+                }
                 for &i in self.cells.get(&(kx, kz)).into_iter().flatten() {
                     let d = self.players[i].distance_sqr(x, y, z);
                     if best.is_none_or(|(b, bd)| d < bd || d == bd && i < b) {
@@ -620,12 +625,22 @@ impl<'p> NearestPlayers<'p> {
                     look(qx + ring, qz + k);
                 }
             }
-            // Everyone in a further ring is more than `ring` cells away on one
-            // axis, so further than the one found. The distances are rounded
-            // sums: one at `bound` rounded down to it could tie the one found
-            // and be earlier in the list, so the search stops only for a player
-            // strictly nearer than `bound`.
-            let bound = ring as f64 * Self::CELL;
+            // Everyone outside the block of cells searched so far is at
+            // least the distance to that block's edge away, on one axis at
+            // least that far. The distances are rounded sums: one exactly
+            // at the edge rounded down to it could tie the one found and be
+            // earlier in the list, so the search stops only for a player
+            // strictly nearer than the edge. The edge distance is exact
+            // where the whole-ring bound was not: a question in a cell's
+            // middle is a whole cell from the far edge, not one ring of
+            // cells from everywhere, so a same-cell find often ends the
+            // search without the next ring's lookups.
+            let edge = |q: i64, v: f64| {
+                let lo = (q - ring) as f64 * Self::CELL;
+                let hi = (q + ring + 1) as f64 * Self::CELL;
+                (v - lo).min(hi - v)
+            };
+            let bound = edge(qx, x).min(edge(qz, z));
             if best.is_some_and(|(_, d)| d < bound * bound) {
                 break;
             }

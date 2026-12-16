@@ -2998,16 +2998,22 @@ pub(super) fn push_entities(
     {
         targets.push((Who::Player, p.position, p.passenger, false, false));
     }
-    let root = root_vehicle(w, m.id, m.extra.mount);
+    // The pusher's root vehicle, walked only for a candidate it could
+    // share: most push queries meet nobody, and the walk reads the
+    // snapshot by id for every link of a ridden stack.
+    let mut root: Option<u32> = None;
     for o in w.others_near(bounds) {
         if o.id != m.id && o.alive && o.pushable && o.bounds.intersects(bounds) {
+            let root = *root.get_or_insert_with(|| root_vehicle(w, m.id, m.extra.mount));
             let same = root_vehicle(w, o.id, o.vehicle) == root;
             targets.push((Who::Mob(o.id), o.position, o.passenger, same, o.is_vehicle));
         }
     }
     // EntitySelector.pushableBy(this): the teams' collision rules.
-    let own = w.teams.of(Who::Mob(m.id));
-    targets.retain(|(who, ..)| crate::scoreboard::pushable_by(own, w.teams.of(*who), true));
+    if !targets.is_empty() {
+        let own = w.teams.of(Who::Mob(m.id));
+        targets.retain(|(who, ..)| crate::scoreboard::pushable_by(own, w.teams.of(*who), true));
+    }
     // Cramming: a quarter of the ticks spent with `maxEntityCramming` or more
     // others around that are not riding anything hurts it by 6.
     let limit = w.max_entity_cramming;
