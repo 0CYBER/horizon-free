@@ -929,6 +929,7 @@ The frame, as `frame` in every stage. Positions and directions are in world axes
 | `is_on_ground` | `u32` | 1292 | 1 while the player is on the ground, else 0. |
 | `right_handed` | `u32` | 1296 | 1 when the Main Hand option is right, else 0. |
 | `first_person` | `u32` | 1300 | 1 in the first-person camera view, else 0. |
+| `held_item` | `vec2<u32>` | 1312 | The `[[entity_materials]]` ids of the items held in the main hand (x) and off hand (y), 1..65535, from the pack's first entry whose `items` name them; 0 where a hand is empty or no entry names its item. Only a pack whose files name `held_item` has this field. |
 
 ## Anti-aliasing
 

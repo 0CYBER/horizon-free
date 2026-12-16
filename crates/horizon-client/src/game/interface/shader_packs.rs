@@ -5,13 +5,12 @@
 //! dimension changes (spec 1.2).
 
 use horizon_client::camera::CameraFluid;
+use horizon_client::gfx::native_entity::EntityKind;
 use horizon_client::gfx::pack_uniforms::{PackInputs, PlayerStatus};
 use horizon_client::mod_list::ModList;
 use horizon_client::shader_options::ShaderOptions;
 use horizon_client::text::Text;
-use horizon_shaders::{
-    BlockIds, Macros, Pack, PlainIds, Properties, dimension_folder_named,
-};
+use horizon_shaders::{BlockIds, Macros, Pack, PlainIds, Properties, dimension_folder_named};
 
 use super::native_shaders::{fingerprint, outcome, refused, remember};
 use super::{Dim, Game};
@@ -859,6 +858,7 @@ impl Game<'_> {
             .get(&(at.x >> 4, at.z >> 4))
             .map(|c| c.biome(at.x, at.y, at.z));
         let (held_items, held_light) = self.held_for_pack();
+        let held_item = self.held_material_for_pack();
         let bolts = self.bolt_instances(camera);
         let status = self.pack_player_status();
         let (end_flash, end_flash_direction) = self.end_flash_for_pack(partial);
@@ -926,6 +926,7 @@ impl Game<'_> {
             },
             mood: self.ambience.moodiness,
             boss_battle: self.boss_overlay.boss_battle(),
+            held_item,
             lightning_bolt_position: horizon_client::gfx::pack_uniforms::lightning_bolt_position(
                 camera, &bolts,
             ),
@@ -1080,6 +1081,19 @@ impl Game<'_> {
                 ids.items.id(item),
                 ids.item_file,
             )
+        })
+    }
+
+    /// The running Horizon pack's `[[entity_materials]]` ids for the items in the main hand
+    /// and off hand (`frame.held_item`), 0 where a hand is empty or no entry names its item.
+    fn held_material_for_pack(&self) -> [u32; 2] {
+        let Some(renderer) = self.renderer.as_ref() else {
+            return [0; 2];
+        };
+        [self.selected, super::shield::OFFHAND_SLOT].map(|slot| {
+            self.stack_in(slot).map_or(0, |stack| {
+                renderer.native_entity_material(&stack.item, EntityKind::Item)
+            })
         })
     }
 

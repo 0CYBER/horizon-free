@@ -324,6 +324,10 @@ no shadow into a pack's shadow map yet.
 - 2026-12-16: API 0.2 (addition): `[shadow] entities_option`: a bool option entities cast into the shadow map
   while it is on (#24891). While it is off the map holds the terrain alone and entities draw vanilla's round
   shadows, as without a map. Like the size options it needs no `override`.
+- 2026-12-15: API 0.2 (addition, experimental): `frame.held_item` (`vec2<u32>`) holds the
+  `[[entity_materials]]` ids of the items in the main hand (x) and off hand (y), 1..65535, from
+  the pack's first entry whose `items` name them; 0 where a hand is empty or no entry names its
+  item. Only a pack whose files name `held_item` has the field (#21385).
 - 2026-12-14: API 0.2 (addition, experimental): `Frame` gets the player's state for screen effects (#21389):
   `health`, `food`, `air`, `armor` (0..1, -1 in creative and spectator), `max_health` (-1 in creative and
   spectator), `mood` (cave mood, 0..1), and the `u32` flags `is_hurt`, `is_burning`, `is_sneaking`,

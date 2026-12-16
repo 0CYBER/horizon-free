@@ -96,6 +96,10 @@ pub struct PackInputs {
     /// `bossBattle`: which boss bar shows, 0 none, 1 custom, 2 the Ender Dragon,
     /// 3 the Wither, 4 a raid.
     pub boss_battle: i32,
+    /// The `[[entity_materials]]` ids of the items held in the main hand (x) and off hand (y),
+    /// for a Horizon pack's `frame.held_item`; 0 where a hand is empty or no entry names its
+    /// item.
+    pub held_item: [u32; 2],
     /// `lightningBoltPosition`: the last bolt drawn this frame, camera-relative,
     /// with `w` 1, or all zero when none was drawn (see [`lightning_bolt_position`]).
     pub lightning_bolt_position: [f32; 4],
