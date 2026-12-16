@@ -55,16 +55,14 @@ impl Plan {
         if args.get(rustc_index).map(PathBuf::from).as_ref() != Some(&self.rustc) {
             return Err("rustc adapter: compiler is not the pinned toolchain".into());
         }
-        let value = |key: &str| {
-            args.windows(2)
-                .find(|pair| pair[0] == key)
-                .map(|pair| pair[1].clone())
-        };
-        let target = value("--target");
-        let kind = value("--crate-type");
-        if target.as_deref() == Some(std::ffi::OsStr::new(&self.target))
-            && kind.as_deref() != Some(std::ffi::OsStr::new("proc-macro"))
-        {
+        let rustc_args = &args[rustc_index + 1..];
+        let mut inspected = Vec::with_capacity(rustc_args.len());
+        expand_argfiles(rustc_args, 0, &mut inspected)?;
+        let target = flag_values(&inspected, "--target").pop();
+        let is_proc_macro = flag_values(&inspected, "--crate-type")
+            .iter()
+            .any(|kind| kind == "proc-macro");
+        if target.as_deref() == Some(std::ffi::OsStr::new(&self.target)) && !is_proc_macro {
             if let Some(bindings) = manifest.as_ref().and_then(|path| self.crates.get(path)) {
                 let mut sdk = Vec::new();
                 for path in &self.search {
@@ -106,6 +104,60 @@ impl Plan {
             Ok((PathBuf::from(args.remove(0)), args))
         }
     }
+}
+
+const MAX_ARGFILE_DEPTH: usize = 8;
+
+fn expand_argfiles(args: &[OsString], depth: usize, out: &mut Vec<OsString>) -> Result<(), String> {
+    if depth > MAX_ARGFILE_DEPTH {
+        return Err("rustc adapter: response file nesting limit exceeded".into());
+    }
+    for arg in args {
+        if let Some(path) = arg
+            .to_str()
+            .and_then(|s| s.strip_prefix('@'))
+            .filter(|s| !s.is_empty())
+        {
+            match std::fs::read_to_string(path) {
+                Ok(text) => {
+                    let nested: Vec<OsString> = text
+                        .strip_prefix('\u{feff}')
+                        .unwrap_or(&text)
+                        .lines()
+                        .map(OsString::from)
+                        .collect();
+                    expand_argfiles(&nested, depth + 1, out)?;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    out.push(arg.clone());
+                }
+                Err(error) => {
+                    return Err(format!(
+                        "rustc adapter: could not read response file {path}: {error}"
+                    ));
+                }
+            }
+        } else {
+            out.push(arg.clone());
+        }
+    }
+    Ok(())
+}
+
+fn flag_values(args: &[OsString], key: &str) -> Vec<OsString> {
+    let prefix = format!("{key}=");
+    let mut values = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == key {
+            if let Some(value) = iter.next() {
+                values.push(value.clone());
+            }
+        } else if let Some(rest) = arg.to_str().and_then(|s| s.strip_prefix(&prefix)) {
+            values.push(OsString::from(rest));
+        }
+    }
+    values
 }
 
 pub(super) fn wrapper() -> Option<i32> {
@@ -232,5 +284,76 @@ mod tests {
             .0,
             PathBuf::from("/pinned/rustc")
         );
+    }
+    #[test]
+    fn response_file_args_receive_sdk_bindings_and_skip_proc_macros() {
+        let plan = plan();
+        let dir = std::env::temp_dir().join(format!("registry-rustc-rsp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, content, inject) in [
+            (
+                "target.rsp",
+                "--crate-name\r\nhorizon_patch\r\n--target\r\ngame-target\r\n--crate-type\r\ndylib\r\n",
+                true,
+            ),
+            (
+                "target-eq.rsp",
+                "--target=game-target\n--crate-type=lib\n",
+                true,
+            ),
+            (
+                "proc-macro.rsp",
+                "--target\ngame-target\n--crate-type\nproc-macro\n",
+                false,
+            ),
+            (
+                "host.rsp",
+                "--target\nhost-target\n--crate-type\nlib\n",
+                false,
+            ),
+        ] {
+            let rsp = dir.join(name);
+            std::fs::write(&rsp, content).unwrap();
+            let rsp_arg = OsString::from(format!("@{}", rsp.display()));
+            let args: Vec<OsString> = vec![
+                "/workspace-wrapper".into(),
+                "/pinned/rustc".into(),
+                rsp_arg.clone(),
+            ];
+            let (program, output) = plan
+                .arguments(args.clone(), Some("/mod".into()), &dir)
+                .unwrap();
+            assert_eq!(program, PathBuf::from("/cache"));
+            assert!(output.starts_with(&args));
+            let injected: Vec<&str> = output[args.len()..]
+                .iter()
+                .filter_map(|arg| arg.to_str()?.strip_prefix('@'))
+                .collect();
+            assert_eq!(injected.len(), usize::from(inject), "case {name}");
+            if let Some(argfile) = injected.first() {
+                let text = std::fs::read_to_string(argfile).unwrap();
+                let lines: Vec<&str> = text.lines().collect();
+                assert!(lines
+                    .windows(2)
+                    .any(|pair| pair == ["--extern", "mod_api=/sdk/api.rmeta"]));
+                assert!(lines
+                    .windows(2)
+                    .any(|pair| pair == ["-L", "dependency=/sdk/deps"]));
+            }
+        }
+        let cycle = dir.join("cycle.rsp");
+        std::fs::write(&cycle, format!("@{}\n", cycle.display())).unwrap();
+        let err = plan
+            .arguments(
+                vec![
+                    "/pinned/rustc".into(),
+                    OsString::from(format!("@{}", cycle.display())),
+                ],
+                Some("/mod".into()),
+                &dir,
+            )
+            .unwrap_err();
+        assert!(err.contains("nesting limit"), "unexpected error: {err}");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
