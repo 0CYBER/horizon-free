@@ -2978,6 +2978,7 @@ pub(super) mod initial_history_tests {
             bob: glam::Mat4::IDENTITY,
             spin: glam::Mat4::IDENTITY,
             sky: crate::environment::Sky::default(),
+            celestial_visibility: Default::default(),
             distance: 12.0,
             detail_distance: 12.0,
             world_warp: None,

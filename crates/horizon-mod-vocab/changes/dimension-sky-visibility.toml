@@ -1,0 +1,8 @@
+ids = [
+  "type:DimensionSettings",
+  "type:LevelDimensionType",
+  "call:Backend::level_dimension_type",
+  "call:Registrar::add_dimension",
+]
+why = "Adds per-dimension flags for hiding Horizon's vanilla sun, moon and sunrise/sunset fallback while leaving shader-pack-owned skies and custom celestial geometry under their existing owners."
+migrate = "Rebuild mods against this SDK. The new hide_sun, hide_moon and hide_sunrise fields default to false; set them on a registered dimension to suppress the corresponding vanilla fallback draw."

@@ -223,6 +223,9 @@ impl Game<'_> {
                 Skybox::Overworld => "overworld".to_owned(),
                 Skybox::End => "end".to_owned(),
             },
+            hide_sun: facts.hide_sun,
+            hide_moon: facts.hide_moon,
+            hide_sunrise: facts.hide_sunrise,
             cardinal_light: match facts.cardinal_light {
                 CardinalLight::Default => "default".to_owned(),
                 CardinalLight::Nether => "nether".to_owned(),

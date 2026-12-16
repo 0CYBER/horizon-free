@@ -9362,6 +9362,11 @@ impl Game<'_> {
             bob,
             spin,
             sky,
+            celestial_visibility: horizon_client::gfx::CelestialVisibility {
+                hide_sun: self.dimension_type().hide_sun,
+                hide_moon: self.dimension_type().hide_moon,
+                hide_sunrise: self.dimension_type().hide_sunrise,
+            },
             shadow_scene_revision: (self.world.revision, self.world.chunks.membership_revision()),
             shadow_cache: self.settings.horizon.shadow_cache,
             distance,

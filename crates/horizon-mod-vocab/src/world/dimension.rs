@@ -195,6 +195,12 @@ pub struct DimensionSettings {
     pub monster_spawn_block_light_limit: i32,
     /// The sky drawn: `overworld`, `end` or `none` (`DimensionType.skybox`).
     pub skybox: String,
+    /// Hide the vanilla sun in this dimension's Overworld-style sky fallback.
+    pub hide_sun: bool,
+    /// Hide the vanilla moon in this dimension's Overworld-style sky fallback.
+    pub hide_moon: bool,
+    /// Hide the vanilla sunrise or sunset glow in this dimension's Overworld-style sky fallback.
+    pub hide_sunrise: bool,
     /// How block faces are lit by direction: `default` or `nether` (`DimensionType.cardinalLightType`).
     pub cardinal_light: String,
     /// `minecraft:gameplay/water_evaporates`: water placed here boils away, as in the Nether.
@@ -277,6 +283,9 @@ impl Default for DimensionSettings {
             monster_spawn_light_level: (0, 7),
             monster_spawn_block_light_limit: 0,
             skybox: "overworld".into(),
+            hide_sun: false,
+            hide_moon: false,
+            hide_sunrise: false,
             cardinal_light: "default".into(),
             water_evaporates: false,
             fast_lava: false,
@@ -338,6 +347,12 @@ pub struct LevelDimensionType {
     pub monster_spawn_block_light_limit: i32,
     /// `overworld`, `end` or `none`.
     pub skybox: String,
+    /// Whether the vanilla sun is hidden in an Overworld-style sky fallback.
+    pub hide_sun: bool,
+    /// Whether the vanilla moon is hidden in an Overworld-style sky fallback.
+    pub hide_moon: bool,
+    /// Whether the vanilla sunrise or sunset glow is hidden in an Overworld-style sky fallback.
+    pub hide_sunrise: bool,
     /// `default` or `nether`.
     pub cardinal_light: String,
     /// Whether water placed here boils away.

@@ -1416,7 +1416,8 @@ file = \"material.wgsl\"
     }
 
     /// `[sky] moon = false` reaches the renderer as `hides_moon`, and the celestial pass then
-    /// draws the sun's quad without the moon's; the same sky without the key keeps both.
+    /// draws the sun's quad without the moon's; the same sky without the key keeps both. A
+    /// dimension's mod-owned visibility flags are applied by the outer renderer fallback.
     #[test]
     fn a_pack_sky_without_minecraft_s_moon_leaves_it_out_of_the_celestial_pass() {
         use crate::mesher::{LOW, VERY_BRIGHT, Vertex};

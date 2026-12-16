@@ -47,6 +47,15 @@ fn dimension_type(settings: &DimensionSettings) -> Value {
             },
         },
     });
+    if settings.hide_sun || settings.hide_moon || settings.hide_sunrise {
+        json["horizon"] = json!({
+            "sky": {
+                "hide_sun": settings.hide_sun,
+                "hide_moon": settings.hide_moon,
+                "hide_sunrise": settings.hide_sunrise,
+            }
+        });
+    }
     let attributes = json["attributes"]
         .as_object_mut()
         .expect("attributes is an object");
@@ -889,6 +898,23 @@ mod main_dimension_tests {
             true
         );
         assert_eq!(json["attributes"]["minecraft:gameplay/fast_lava"], false);
+    }
+
+    #[test]
+    fn sky_visibility_settings_reach_the_dimension_type_json() {
+        let settings = DimensionSettings {
+            hide_sun: true,
+            hide_moon: false,
+            hide_sunrise: true,
+            ..Default::default()
+        };
+        let json = dimension_type(&settings);
+        assert_eq!(json["horizon"]["sky"]["hide_sun"], true);
+        assert_eq!(json["horizon"]["sky"]["hide_moon"], false);
+        assert_eq!(json["horizon"]["sky"]["hide_sunrise"], true);
+        assert!(dimension_type(&DimensionSettings::default())
+            .get("horizon")
+            .is_none());
     }
 
     #[test]

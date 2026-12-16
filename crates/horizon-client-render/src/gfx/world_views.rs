@@ -178,8 +178,16 @@ impl Renderer {
     ) {
         let views = self.world_views.sections.take_views();
         let [r, g, b, _] = globals.fog_color.map(f64::from);
+        let view_globals = Globals {
+            sunrise: if frame.celestial_visibility.hide_sunrise {
+                [0.0; 4]
+            } else {
+                globals.sunrise
+            },
+            ..globals
+        };
         let lists = &Lists {
-            globals,
+            globals: view_globals,
             // as the world pass clears, but for a shader pack's own sky
             clear: if frame.end_sky && !frame.underwater && super::sky_open(frame) {
                 wgpu::Color::BLACK
@@ -263,12 +271,8 @@ impl Renderer {
             });
         }
         if !views.views().is_empty() {
-            self.uploads.buffer(
-                encoder,
-                &self.globals,
-                0,
-                bytemuck::bytes_of(&lists.globals),
-            );
+            self.uploads
+                .buffer(encoder, &self.globals, 0, bytemuck::bytes_of(&globals));
         }
         self.world_views.targets = targets;
         self.world_views.capture_target = capture_target;

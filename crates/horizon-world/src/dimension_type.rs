@@ -141,6 +141,12 @@ pub struct DimensionFacts {
     pub monster_spawn_light_level: IntProvider,
     pub monster_spawn_block_light_limit: i32,
     pub skybox: Skybox,
+    /// Hide the vanilla sun in an Overworld-style sky fallback.
+    pub hide_sun: bool,
+    /// Hide the vanilla moon in an Overworld-style sky fallback.
+    pub hide_moon: bool,
+    /// Hide the vanilla sunrise or sunset glow in an Overworld-style sky fallback.
+    pub hide_sunrise: bool,
     pub cardinal_light: CardinalLight,
     pub default_clock: Option<String>,
     pub timelines: Vec<String>,
@@ -187,6 +193,9 @@ static VANILLA: LazyLock<[DimensionFacts; 4]> = LazyLock::new(|| {
         monster_spawn_light_level: IntProvider::Uniform { min: 0, max: 7 },
         monster_spawn_block_light_limit: 0,
         skybox: Skybox::Overworld,
+        hide_sun: false,
+        hide_moon: false,
+        hide_sunrise: false,
         cardinal_light: CardinalLight::Default,
         default_clock: Some("minecraft:overworld".to_owned()),
         timelines: [
@@ -378,6 +387,36 @@ impl DimensionFacts {
         Ok((height, color[3]))
     }
 
+    /// Reads the mod-facing sky fallback flags, which are carried in Horizon's extension object.
+    fn sky_visibility(
+        json: &Value,
+        defaults: (bool, bool, bool),
+    ) -> Result<(bool, bool, bool), String> {
+        let Some(horizon) = json.get("horizon") else {
+            return Ok(defaults);
+        };
+        let Some(horizon) = horizon.as_object() else {
+            return Err("horizon must be an object".into());
+        };
+        let Some(sky) = horizon.get("sky") else {
+            return Ok(defaults);
+        };
+        let Some(sky) = sky.as_object() else {
+            return Err("horizon.sky must be an object".into());
+        };
+        let flag = |name: &str, default: bool| match sky.get(name) {
+            None => Ok(default),
+            Some(value) => value
+                .as_bool()
+                .ok_or_else(|| format!("horizon.sky.{name} must be a boolean")),
+        };
+        Ok((
+            flag("hide_sun", defaults.0)?,
+            flag("hide_moon", defaults.1)?,
+            flag("hide_sunrise", defaults.2)?,
+        ))
+    }
+
     /// Reads a dimension type's JSON; `timeline_tag` expands a timeline tag id to its timelines.
     pub fn from_json(
         id: &str,
@@ -414,6 +453,8 @@ impl DimensionFacts {
             Value::Object(o) => o.get("id").and_then(Value::as_str).map(str::to_owned),
             _ => None,
         };
+        let (hide_sun, hide_moon, hide_sunrise) =
+            Self::sky_visibility(json, (false, false, false))?;
         Ok(Self {
             id: id.to_owned(),
             has_fixed_time: flag("has_fixed_time", false),
@@ -440,6 +481,9 @@ impl DimensionFacts {
                 "end" => Skybox::End,
                 other => return Err(format!("unknown skybox {other:?}")),
             },
+            hide_sun,
+            hide_moon,
+            hide_sunrise,
             cardinal_light: match name("cardinal_light").unwrap_or("default") {
                 "default" => CardinalLight::Default,
                 "nether" => CardinalLight::Nether,
@@ -475,6 +519,11 @@ impl DimensionFacts {
         let attributes = &json["attributes"];
         let attribute = |k: &str| &attributes[format!("minecraft:gameplay/{k}")];
         let bool_attr = |k: &str| attribute(k).as_bool();
+        let (hide_sun, hide_moon, hide_sunrise) =
+            Self::sky_visibility(json, (out.hide_sun, out.hide_moon, out.hide_sunrise))?;
+        out.hide_sun = hide_sun;
+        out.hide_moon = hide_moon;
+        out.hide_sunrise = hide_sunrise;
         if let Some(v) = flag("has_fixed_time") {
             out.has_fixed_time = v;
         }
@@ -798,6 +847,43 @@ mod level_type_tests {
         // untouched fields stay the Overworld's
         assert_eq!(facts.infiniburn, "#minecraft:infiniburn_overworld");
         assert!(facts.piglins_zombify && facts.can_start_raid && !facts.respawn_anchor_works);
+    }
+
+    /// Horizon's sky fallback flags inherit through partial dimension types and require booleans.
+    #[test]
+    fn horizon_sky_visibility_flags_are_inherited_and_validated() {
+        let json = serde_json::json!({
+            "min_y": -32,
+            "height": 128,
+            "horizon": {
+                "sky": {
+                    "hide_sun": true,
+                    "hide_sunrise": true,
+                }
+            }
+        });
+        let facts =
+            DimensionFacts::patched(DimensionFacts::overworld(), "test:sky", &json).unwrap();
+        assert!(facts.hide_sun && !facts.hide_moon && facts.hide_sunrise);
+        let inherited = DimensionFacts::patched(
+            &facts,
+            "test:sky_child",
+            &serde_json::json!({"min_y": 0, "height": 64}),
+        )
+        .unwrap();
+        assert!(inherited.hide_sun && !inherited.hide_moon && inherited.hide_sunrise);
+        assert!(
+            DimensionFacts::patched(
+                DimensionFacts::overworld(),
+                "test:bad_sky",
+                &serde_json::json!({
+                    "min_y": 0,
+                    "height": 64,
+                    "horizon": {"sky": {"hide_sun": "yes"}}
+                }),
+            )
+            .is_err()
+        );
     }
 
     /// A type that names `timelines` takes them and its clock; one that does not keeps the base's.

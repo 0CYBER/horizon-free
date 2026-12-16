@@ -421,11 +421,34 @@ pub(super) fn parts(
         return vec![part("SKY", false, fan)];
     }
     let mut parts = vec![part("SKY", false, sky)];
-    if frame.sky.sunrise_color[3] > 0.001 {
+    if frame.sky.sunrise_color[3] > 0.001
+        && (frame.end_sky || !frame.celestial_visibility.hide_sunrise)
+    {
         parts.push(part("SUNSET", false, sunset));
     }
-    for (i, stage) in ["SUN", "MOON"].into_iter().enumerate().take(quads) {
-        parts.push(part(stage, true, i as u32 * 6..i as u32 * 6 + 6));
+    for (i, quad) in frame
+        .celestial
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .take(quads)
+        .enumerate()
+    {
+        // The moon is the low-tier quad; identify it by the vertex, since the sun sprite may be absent.
+        let stage = if (quad[0].layer >> 16) & 0xff == u32::from(crate::mesher::LOW) {
+            "MOON"
+        } else {
+            "SUN"
+        };
+        let hidden = !frame.end_sky
+            && match stage {
+                "SUN" => frame.celestial_visibility.hide_sun,
+                "MOON" => frame.celestial_visibility.hide_moon,
+                _ => false,
+            };
+        if !hidden {
+            parts.push(part(stage, true, i as u32 * 6..i as u32 * 6 + 6));
+        }
     }
     if frame.stars.is_some() {
         parts.push(part("STARS", false, stars));

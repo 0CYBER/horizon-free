@@ -2773,7 +2773,10 @@ fn client_handles_reach_a_custom_level() {
         let mut registries = (*game.remote.as_ref().unwrap().registries).clone();
         let json = serde_json::json!({"min_y": 0, "height": 256,
             "coordinate_scale": 4.0, "ambient_light": 0.3,
-            "attributes": {"minecraft:gameplay/fast_lava": true}});
+            "attributes": {"minecraft:gameplay/fast_lava": true},
+            "horizon": {"sky": {
+                "hide_sun": true, "hide_moon": true, "hide_sunrise": true
+            }}});
         registries.registries.insert(
             "minecraft:dimension_type".into(),
             vec![(
@@ -2807,6 +2810,7 @@ fn client_handles_reach_a_custom_level() {
         assert_eq!(facts.coordinate_scale, 4.0);
         assert_eq!(facts.ambient_light, 0.3);
         assert!(facts.fast_lava);
+        assert!(facts.hide_sun && facts.hide_moon && facts.hide_sunrise);
         assert_eq!(game.dimension_type().coordinate_scale, 4.0);
         let overworld = LevelRef::new(level.epoch(), DimensionKey::OVERWORLD);
         assert_eq!(overworld.height(game), None);
