@@ -254,6 +254,14 @@ impl MenuCursor {
         self.pending = None;
         self.armed = None;
     }
+
+    /// Tab past the last widget of an editor overlay returns to text editing:
+    /// the focus goes, and `pos` must go too, or the next poll refocuses the
+    /// nearest target (`pad_follow_focus`).
+    pub(super) fn clear_keyboard_focus(&mut self) {
+        self.focus = None;
+        self.pos = None;
+    }
 }
 
 /// The target of the one widget called `name` (`widgets::slug`). None when several are: the
@@ -449,7 +457,17 @@ impl Game<'_> {
                 self.screen,
                 Screen::Inventory | Screen::Creative | Screen::Advancements | Screen::Stats
             );
-        key_focus::keyboard_targets(self.pad_visible_targets(), inventory)
+        let targets = key_focus::keyboard_targets(self.pad_visible_targets(), inventory);
+        // When the sign editor overlay is active, keyboard targets filter out
+        // Kind::Field (controller-only), keeping only Done and other widgets.
+        if self.active_editor_overlay() == Some(EditorOverlay::Sign) {
+            targets
+                .into_iter()
+                .filter(|t| !matches!(t.kind, Kind::Field))
+                .collect()
+        } else {
+            targets
+        }
     }
 
     fn pad_visible_targets(&self) -> Vec<Target> {
@@ -2597,6 +2615,21 @@ mod tests {
         assert!(menu.focus.is_none());
         assert!(menu.origin.is_none());
         assert!(!menu.slider_edit);
+    }
+
+    #[test]
+    fn clear_keyboard_focus_clears_pos_too() {
+        let mut menu = MenuCursor {
+            focus: Some(Target {
+                rect: [229.0, 98.0, 20.0, 18.0],
+                kind: Kind::Button,
+            }),
+            pos: Some((100.0, 120.0)),
+            ..MenuCursor::default()
+        };
+        menu.clear_keyboard_focus();
+        assert!(menu.focus.is_none());
+        assert!(menu.pos.is_none());
     }
 
     #[test]

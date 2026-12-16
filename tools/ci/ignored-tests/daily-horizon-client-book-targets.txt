@@ -1,0 +1,4 @@
+horizon-client game::books::book_target_draw_tests::edit_targets_gate_page_back_on_the_page lib daily resources
+horizon-client game::books::book_target_draw_tests::lectern_targets_gate_take_book_on_build_permission lib daily resources
+horizon-client game::books::book_target_draw_tests::signing_targets_gate_sign_on_a_non_blank_title lib daily resources
+horizon-client game::books::book_target_draw_tests::view_targets_gate_page_buttons_on_the_page lib daily resources

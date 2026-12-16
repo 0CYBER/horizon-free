@@ -58,6 +58,9 @@ pub(super) enum Act {
     ToggleSlider,
     /// Left (-1) or right (1) on a slider that can change: one step.
     Nudge(f32),
+    /// Clear keyboard focus back to the editor (Tab past the only target,
+    /// e.g. sign Done, returns to text editing).
+    ClearFocus,
 }
 
 /// Where the screen is: what `act` reads besides the focus.
@@ -74,6 +77,11 @@ pub(super) struct Context {
     pub rows_take_enter: bool,
     /// The GUI size: an arrow from no focus starts at the screen's edge.
     pub gui: (f32, f32),
+    /// Whether an editor overlay (book or sign) is active.
+    pub editor: bool,
+    /// The editor overlay takes text input (sign or book edit): false for
+    /// book view/lectern.
+    pub editor_editing: bool,
 }
 
 fn horizontal(button: Button) -> bool {
@@ -83,6 +91,11 @@ fn horizontal(button: Button) -> bool {
 /// What `nav` does, `focus` being the focused target (the one a click
 /// focused counts) among `targets`.
 pub(super) fn act(nav: Nav, focus: Option<Target>, targets: &[Target], ctx: Context) -> Act {
+    // When an editor overlay is active, handle keyboard navigation specially
+    // so arrows pass to the editor and Select presses/fields are filtered.
+    if ctx.editor {
+        return editor_act(nav, focus, targets, ctx);
+    }
     match (nav, focus) {
         (Nav::Tab { forward }, _) => {
             tab_step(targets, focus.map(|t| t.rect), forward).map_or(Act::Pass, Act::Focus)
@@ -115,6 +128,37 @@ pub(super) fn act(nav: Nav, focus: Option<Target>, targets: &[Target], ctx: Cont
         // Space and Enter are the box's `charTyped` (a space, say) — never a
         // press of the widget the keyboard's focus was left on from before
         // (`AbstractButton.keyPressed` only hears the focused widget).
+        (Nav::Select, _) if ctx.typing => Act::Pass,
+        (Nav::Select, None) => Act::Pass,
+        (Nav::Select, Some(t)) => match t.kind {
+            Kind::Field => Act::Pass,
+            Kind::Row if ctx.rows_take_enter => Act::Pass,
+            Kind::Slider { .. } => Act::ToggleSlider,
+            _ => Act::Press,
+        },
+    }
+}
+
+/// Editor overlay handling: when an editor (book or sign) is active,
+/// arrow keys pass to the editor when focus is None/Field, and step focus
+/// when a non-field widget (e.g. Button) is focused. Select presses the
+/// focused button, passes on Field/none (typing, sign newline, book enter).
+fn editor_act(nav: Nav, focus: Option<Target>, targets: &[Target], ctx: Context) -> Act {
+    match (nav, focus) {
+        (Nav::Tab { forward }, _) => match tab_step(targets, focus.map(|t| t.rect), forward) {
+            // Tab from the only keyboard target (sign Done) clears focus
+            // back to text editing instead of landing on Done again.
+            Some(i) if focus.is_some_and(|f| same(targets[i].rect, f.rect)) => Act::ClearFocus,
+            Some(i) => Act::Focus(i),
+            None => Act::Pass,
+        },
+        (Nav::Arrow(_), Some(t)) if matches!(t.kind, Kind::Field) => Act::Pass,
+        (Nav::Arrow(b), Some(_)) => Act::Step(b),
+        (Nav::Arrow(_), None) if ctx.editor_editing => Act::Pass,
+        (Nav::Arrow(b), None) => {
+            let rects: Vec<Rect> = targets.iter().map(|t| t.rect).collect();
+            gamepad::focus_step_rect(edge(ctx.gui, b), b, &rects).map_or(Act::Pass, Act::Focus)
+        }
         (Nav::Select, _) if ctx.typing => Act::Pass,
         (Nav::Select, None) => Act::Pass,
         (Nav::Select, Some(t)) => match t.kind {
@@ -288,6 +332,13 @@ pub(super) fn draw_white_outline(atlas: &HudAtlas, batch: &mut HudBatch, [x, y, 
     batch.fill(atlas, x + w - 1.0, y, 1.0, h, white);
 }
 
+pub(super) fn editor_typing_allowed(keyboard: bool, focus: Option<Kind>) -> bool {
+    // Without keyboard navigation (pad or on-screen keyboard), typing is
+    // always allowed. With it, a focused button takes Space and Enter, so
+    // typing is allowed only when focus is not on a Button.
+    !keyboard || !matches!(focus, Some(Kind::Button))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +375,8 @@ mod tests {
         typing: false,
         rows_take_enter: false,
         gui: (427.0, 240.0),
+        editor: false,
+        editor_editing: false,
     };
 
     #[test]
@@ -543,5 +596,259 @@ mod tests {
     #[test]
     fn a_field_is_clicked_at_its_end() {
         assert_eq!(field_click([10.0, 20.0, 200.0, 20.0]), (208.0, 30.0));
+    }
+
+    /// Editor overlay act tests.
+    #[test]
+    fn editor_act_tab_steps() {
+        let b = button(0.0, 0.0);
+        let targets = [b];
+        let ctx = Context {
+            editor: true,
+            editor_editing: true,
+            ..CTX
+        };
+        // Tab forward from no focus lands on first target
+        assert_eq!(
+            act(Nav::Tab { forward: true }, None, &targets, ctx),
+            Act::Focus(0)
+        );
+        // Tab backward from first goes to last (wraps)
+        assert_eq!(
+            act(Nav::Tab { forward: false }, None, &targets, ctx),
+            Act::Focus(0)
+        );
+    }
+
+    #[test]
+    fn editor_act_arrows_pass_none_field() {
+        let f = field();
+        let b = button(0.0, 0.0);
+        let targets = [f, b];
+        let ctx = Context {
+            editor: true,
+            editor_editing: true,
+            ..CTX
+        };
+        // Arrow with Field focus passes
+        assert_eq!(
+            act(Nav::Arrow(Button::DPadRight), Some(f), &targets, ctx),
+            Act::Pass
+        );
+        // Arrow with None focus passes (editor owns arrows)
+        assert_eq!(
+            act(Nav::Arrow(Button::DPadRight), None, &targets, ctx),
+            Act::Pass
+        );
+        // Arrow with Button focus steps
+        assert_eq!(
+            act(Nav::Arrow(Button::DPadRight), Some(b), &targets, ctx),
+            Act::Step(Button::DPadRight)
+        );
+    }
+
+    #[test]
+    fn editor_act_select_press_button_pass_field_none() {
+        let b = button(0.0, 0.0);
+        let f = field();
+        let targets = [b, f];
+        let ctx = Context {
+            editor: true,
+            editor_editing: true,
+            ..CTX
+        };
+        // Select presses button when focused
+        assert_eq!(act(Nav::Select, Some(b), &targets, ctx), Act::Press);
+        // Select passes on Field
+        assert_eq!(act(Nav::Select, Some(f), &targets, ctx), Act::Pass);
+        // Select passes with no focus
+        assert_eq!(act(Nav::Select, None, &targets, ctx), Act::Pass);
+    }
+
+    #[test]
+    fn editor_view_arrow_from_no_focus_starts_at_edge_but_editing_passes() {
+        let targets = [
+            button(164.0, 60.0),
+            button(164.0, 84.0),
+            button(10.0, 200.0),
+        ];
+        let view = Context {
+            editor: true,
+            editor_editing: false,
+            ..CTX
+        };
+        assert_eq!(
+            act(Nav::Arrow(Button::DPadDown), None, &targets, view),
+            Act::Focus(0)
+        );
+        assert_eq!(
+            act(Nav::Arrow(Button::DPadUp), None, &targets, view),
+            Act::Focus(2)
+        );
+        assert_eq!(
+            act(Nav::Arrow(Button::DPadRight), None, &targets, view),
+            Act::Focus(2)
+        );
+        let editing = Context {
+            editor: true,
+            editor_editing: true,
+            ..CTX
+        };
+        for b in [
+            Button::DPadDown,
+            Button::DPadUp,
+            Button::DPadLeft,
+            Button::DPadRight,
+        ] {
+            assert_eq!(act(Nav::Arrow(b), None, &targets, editing), Act::Pass);
+        }
+    }
+}
+
+/// Book screen target tab orders.
+#[cfg(test)]
+mod book_target_tests {
+    use super::*;
+    use horizon_client::widgets::Kind;
+
+    fn signing_back() -> Target {
+        Target {
+            rect: [0.0, 196.0, 98.0, 20.0],
+            kind: Kind::Button,
+        }
+    }
+    fn signing_cancel() -> Target {
+        Target {
+            rect: [98.0, 196.0, 98.0, 20.0],
+            kind: Kind::Button,
+        }
+    }
+    fn page_back() -> Target {
+        Target {
+            rect: [43.0, 157.0, 23.0, 13.0],
+            kind: Kind::Button,
+        }
+    }
+    fn page_forward() -> Target {
+        Target {
+            rect: [116.0, 157.0, 23.0, 13.0],
+            kind: Kind::Button,
+        }
+    }
+    fn done_target() -> Target {
+        Target {
+            rect: [98.0, 196.0, 98.0, 20.0],
+            kind: Kind::Button,
+        }
+    }
+    fn wide_done_target() -> Target {
+        Target {
+            rect: [0.0, 196.0, 200.0, 20.0],
+            kind: Kind::Button,
+        }
+    }
+    fn field_target() -> Target {
+        Target {
+            rect: [0.0, 0.0, 200.0, 20.0],
+            kind: Kind::Field,
+        }
+    }
+
+    /// Signing screen: Tab order is title field, Sign, Cancel.
+    /// After removing duplicate field targets, only the BOOK_TEXT field exists
+    /// at the top, then the button targets.
+    #[test]
+    fn signing_screen_tab_order() {
+        // Title field (BOOK_TEXT at top) then buttons
+        let targets = [field_target(), signing_back(), signing_cancel()];
+        assert_eq!(tab_order(&targets), [0, 1, 2]);
+        // Tab forward cycles through all targets
+        assert_eq!(tab_step(&targets, None, true), Some(0));
+        assert_eq!(tab_step(&targets, None, false), Some(2));
+        // Wraps around
+        assert_eq!(tab_step(&targets, Some(targets[2].rect), true), Some(0));
+        assert_eq!(tab_step(&targets, Some(targets[0].rect), false), Some(2));
+    }
+
+    /// Edit screen (pages): Tab order is page field, page back, page forward,
+    /// Sign, Done. Back target only when page > 0, forward always.
+    #[test]
+    fn edit_screen_tab_order() {
+        let targets = [
+            field_target(), // page edit field (y=0)
+            page_back(),    // back: only when page > 0 (y=157)
+            page_forward(), // forward: always (y=157)
+            signing_back(), // Sign button (y=196)
+            done_target(),  // Done button (y=196)
+        ];
+        assert_eq!(tab_order(&targets), [0, 1, 2, 3, 4]);
+        // Tab forward from field goes to first button
+        assert_eq!(tab_step(&targets, None, true), Some(0));
+        // Tab backward from last button goes to field
+        assert_eq!(tab_step(&targets, None, false), Some(4));
+    }
+
+    /// View screen (non-lectern): Tab order is page back, page forward,
+    /// Done (wide). Back only when page > 0, forward only when not last.
+    #[test]
+    fn view_screen_tab_order() {
+        let targets = [
+            page_back(),        // back: only when page > 0 (y=157)
+            page_forward(),     // forward: only when not last (y=157)
+            wide_done_target(), // wide Done (y=196)
+        ];
+        assert_eq!(tab_order(&targets), [0, 1, 2]);
+    }
+
+    #[test]
+    fn editor_tab_past_only_target_clears_focus() {
+        let done = done_target();
+        let ctx = Context {
+            slider_edit: false,
+            typing: false,
+            rows_take_enter: false,
+            gui: (427.0, 240.0),
+            editor: true,
+            editor_editing: true,
+        };
+        assert_eq!(
+            act(Nav::Tab { forward: true }, Some(done), &[done], ctx),
+            Act::ClearFocus
+        );
+        assert_eq!(
+            act(Nav::Tab { forward: false }, Some(done), &[done], ctx),
+            Act::ClearFocus
+        );
+        assert_eq!(
+            act(Nav::Tab { forward: true }, None, &[done], ctx),
+            Act::Focus(0)
+        );
+    }
+
+    #[test]
+    fn editor_typing_allowed_cases() {
+        // Define targets inline without using helper functions
+        let field = Target {
+            rect: [0.0, 0.0, 200.0, 20.0],
+            kind: Kind::Field,
+        };
+        let button = Target {
+            rect: [0.0, 0.0, 98.0, 20.0],
+            kind: Kind::Button,
+        };
+        let row = Target {
+            rect: [0.0, 0.0, 200.0, 36.0],
+            kind: Kind::Row,
+        };
+        // No keyboard navigation: typing allowed regardless of focus
+        assert!(editor_typing_allowed(false, None));
+        assert!(editor_typing_allowed(false, Some(field.kind)));
+        assert!(editor_typing_allowed(false, Some(button.kind)));
+        // Keyboard navigation: typing allowed when focus is not on a Button
+        assert!(editor_typing_allowed(true, None));
+        assert!(editor_typing_allowed(true, Some(field.kind)));
+        assert!(!editor_typing_allowed(true, Some(button.kind)));
+        // Focus on Row allows typing
+        assert!(editor_typing_allowed(true, Some(row.kind)));
     }
 }
