@@ -121,6 +121,72 @@ spacing and UV inset. This applies to ordinary, polygon-offset, and see-through 
 With no replacement shader those draws still use Horizon's shared glyph atlas. Font rasterization
 and glyph selection are unchanged.
 
+## Polytone packs
+
+[Polytone](https://github.com/MehVahdJukaar/polytone) is a Java mod whose resource packs change colours,
+particles, biome and dimension attributes and more from plain JSON. Horizon reads those packs too
+(`horizon-polytone`, written clean-room from the public wiki): install one like any other pack and its
+files load with it. Without one, nothing changes.
+
+### File layout
+
+A pack's files live under `assets/<namespace>/polytone/` (one pack may use several namespaces):
+
+| Path | What Horizon reads |
+| --- | --- |
+| `colors.json`, `color.properties` | Custom colours: dye, sheep and redstone colours, mob effect colours, particle colours, the experience bar, entity shadows, effect fog distances, and the four biome colour functions (`biome_colors.grass` / `foliage` / `dry_foliage` / `water`: a colormap id or a flat colour). JSON nests the keys the properties form joins with dots, and wins over properties in the same namespace. |
+| `fluid_modifiers/**.json` | Water and lava fog: a flat `fog_colormap` colour with `fog_radius` and `fog_fade` (colormap ids and expressions are not read yet). |
+| `biome_modifiers/**.json`, `dimension_modifiers/**.json` | Environment attribute layers (`attributes_modifiers`, in `base` / `post_process`, and a dimension modifier's `rain` / `thunder`), with `targets` and `priority`. |
+| `colormaps/**.png` (+ `.json`), `biome_id_mappers/**.json` | Colormaps sampled by expressions for attributes and block/fluid colours; a `biome_id` sampler maps biome ids to columns through a mapper. |
+| `config_entries/**.json` | Pack options: sliders, cycle buttons and toggles with defaults, sections, presets and display order. Read from the pack's base, not its overlays; shown in the pack's Options screen and saved in `polytone-configs.json` beside `options.txt`. |
+| `custom_particles/**.json` | Particle types whose spawn, every tick and death are expressions, with emitters, sound emitters, physics, limits and render types (including GPU particles). |
+| `particle_modifiers/**.json` | Expressions run once on each new particle of the targeted types (`color`, `size`, `life`, `speed`...), plus a colormap and filter. |
+| `block_modifiers/**.json`, `entity_modifiers/**.json` | Emitters (particles and sounds) on blocks and particle emitters on entity model bones, block particle suppression, and block colormaps. |
+| `item_modifiers/**.json` (+ `_bar.png`) | Durability bar colours by damage. |
+| `overlay_modifiers/**.json` | Screen (GUI) sprites moved, resized, recoloured, re-UV'd or replaced, with overlays. |
+| `creative_tab_modifiers/**.json` | A creative tab's icon and name, and the items it drops or gains. |
+| `post_chains/**.json`, `post_targets/**.json` | Vanilla `post_effect` chains run while an `activation_condition` holds, with expression uniforms, `PolyGlobals`, and persistent targets of their own. |
+
+Beyond that folder, a pack's `pack.mcmeta` overlay entries and `sounds.json` entries may carry a
+`polytone_condition`, and files may set `polytone_ignore`. Not every file kind honours it: fluid fog,
+item damage bars, and block and fluid colormaps ignore it.
+
+### Order and precedence
+
+- Polytone files resolve through the same merged pack view as every other resource, so where two packs
+  carry the same file the later pack wins, exactly as for vanilla files.
+- A modifier changes only what its `targets` match: an id, `#tag` or regular expression, or the id its
+  file path names when it has no `targets`. Block and fluid colormap modifiers match ids and regular
+  expressions only, not tags. The highest `priority` wins where several apply; modifiers apply lowest
+  first. Block and fluid colormap modifiers don't read `priority`: each matching file applies in load
+  order, so the last one wins.
+- A Polytone setting replaces vanilla's value only where the pack sets it; entries it doesn't name keep
+  vanilla's (or the texture pack's) value. `REMOVE` drops the game's own attribute layer.
+- For the four biome colour functions, `biome_colors` sets the tinted blocks' colormap first. A block
+  modifier's colormap then replaces it for the blocks it targets, while other blocks tinted by that
+  function keep the biome colour; a fluid modifier's water colormap applies only when `biome_colors`
+  doesn't set water. Either wins over the pack's `textures/colormap` texture.
+
+### Expressions
+
+Polytone files' values are scripting expressions (wiki "Scripting Expressions"), parsed once when the
+pack loads and evaluated against the thing they describe. Roots:
+
+| Root | Reads |
+| --- | --- |
+| `o` / `object` | The block, particle or entity: `o.x()`, `o.y()`, `o.z()`, `o.biome()`, `o.temperature()`, `o.downfall()`, `o.skyLight()`, `o.blockLight()`, plus per-kind methods: a particle's `o.age()`, `o.life()`, `o.xd()` and setters (`o.setX(v)`, `o.setSize(v)`, `o.setRed(v)`...), `o.custom(name[, value])`, and block queries (`o.block()`, `o.fluid()`, `o.hasFluid()`, `o.north()` and the other neighbours). |
+| `p` / `player` | `p.x()`, `p.y()`, `p.z()`, `p.biome()`, `p.inWater()`, `p.onGround()`, `p.speed()`, `p.speedSq()`, `p.skyLight()`, `p.blockLight()`. |
+| `c` / `camera` | `c.x()`, `c.y()`, `c.z()`, `c.biome()`, `c.viewDistance()`. |
+| `g` / `global` | `g.time()` (ticks), `g.dayTime()`, `g.rain()`, `g.skyType()`, `g.dimensionType()`, `g.renderDistance()`, `g.moonPhase()`, `g.seaLevel()`. |
+| `r` / `random` | `r.rand([min, max])`, `r.gaussian(...)`, `r.noise(x, y)`. |
+| `v` / `value` | The value so far, in attribute layers. |
+
+Which roots and methods a file gets depends on what it describes (for example `v` belongs to attribute
+layers, and `o.setSize()` to particles). `config('namespace:id')` reads a pack option. Operators are the
+usual arithmetic, comparison, `&&`, `||` and the ternary; local variables, `if` blocks and the math and
+colour functions (`sin`, `clamp`, `lerp`, `hsb`, `red`...) are supported. Older packs' uppercase dialect
+(`AGE`, `SIZE`, `POS_X`, `TIME`...) runs through the same evaluator.
+
 ## Testing a pack
 
 `tools/test_resource_pack_parity.py` builds small packs (folder and zip, overlays, a filter, textures, languages,
