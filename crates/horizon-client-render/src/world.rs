@@ -1149,7 +1149,8 @@ impl World {
         if (lo[1] < bottom || hi[1] > top) && matches(BlockStateId(0)) {
             return true;
         }
-        let sections = (lo[1].max(bottom) - bottom) >> 4..=(hi[1].min(top) - bottom) >> 4;
+        let sections = (i64::from(lo[1].max(bottom)) - i64::from(bottom)) >> 4
+            ..=(i64::from(hi[1].min(top)) - i64::from(bottom)) >> 4;
         for cx in lo[0] >> 4..=hi[0] >> 4 {
             for cz in lo[2] >> 4..=hi[2] >> 4 {
                 let Some(chunk) = self.chunks.get_chunk(cx, cz) else {
@@ -1797,6 +1798,9 @@ mod tests {
         // Past the top, and the palette of air below it.
         assert!(!world.may_hold([0, 400, 0], [0, 401, 0], nine));
         assert!(world.may_hold([0, 400, 0], [0, 401, 0], |s| s.0 == 0));
+        // An extreme height must not overflow the section arithmetic.
+        assert!(!world.may_hold([0, i32::MAX, 0], [0, i32::MAX, 0], nine));
+        assert!(world.may_hold([0, i32::MAX, 0], [0, i32::MAX, 0], |s| s.0 == 0));
     }
 }
 

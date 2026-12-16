@@ -227,6 +227,28 @@ fn bubble_columns_touching(
         f64::from(1.0e-5f32),
     ));
     let (lo, hi) = (b.min_position(), b.max_position());
+    // Most boxes are in sections without a bubble column: their palettes say
+    // so without reading a cell (a missing chunk reads as air there too).
+    let cells = (
+        [
+            lo.x.floor() as i32,
+            lo.y.floor() as i32,
+            lo.z.floor() as i32,
+        ],
+        [
+            hi.x.ceil() as i32 - 1,
+            hi.y.ceil() as i32 - 1,
+            hi.z.ceil() as i32 - 1,
+        ],
+    );
+    if (0..3)
+        .all(|i| cells.0[i] <= cells.1[i] && i64::from(cells.1[i]) - i64::from(cells.0[i]) <= 64)
+        && !world.may_hold(cells.0, cells.1, |s| {
+            &*facts.get(s).name == "minecraft:bubble_column"
+        })
+    {
+        return;
+    }
     for x in lo.x.floor() as i32..=(hi.x.ceil() as i32 - 1) {
         for y in lo.y.floor() as i32..=(hi.y.ceil() as i32 - 1) {
             for z in lo.z.floor() as i32..=(hi.z.ceil() as i32 - 1) {
