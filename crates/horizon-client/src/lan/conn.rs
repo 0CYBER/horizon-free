@@ -1993,11 +1993,14 @@ fn serve_login(
     let result = login_and_configure(&mut c, shared, uuid, &name, &user, properties);
     match result {
         Ok(Some(parts)) => {
+            // Asked while the admission still releases the uuid if the mod's factory panics.
+            let rewriter = super::clientbound_rewriter::clientbound_rewriter_for(uuid);
             admitted.disarm();
             play(
                 c,
                 shared,
                 parts,
+                rewriter,
                 address,
                 typed,
                 counted,
@@ -2970,6 +2973,7 @@ fn play(
     c: Connection,
     shared: &Arc<Shared>,
     parts: Parts,
+    rewriter: Option<Arc<dyn horizon_protocol::connection::ClientboundRewriter>>,
     address: std::net::SocketAddr,
     typed: Option<(Arc<str>, u16)>,
     counted: Option<super::Counted>,
@@ -3094,7 +3098,13 @@ fn play(
     } else {
         READ_TIMEOUT
     };
-    let (socket, reader, writer) = c.detach();
+    let (socket, reader, mut writer) = c.detach();
+    if let Some(rewriter) = rewriter {
+        writer.set_rewriter(
+            rewriter,
+            Some(Arc::new(shared.payload_local.codecs.clone())),
+        );
+    }
     io_pool::adopt(socket, (reader, writer), outbox, session, timeout);
     // The minute's report, if reaching play made it due, waits until the socket is posted.
     if let Some(report) = report {
@@ -3755,8 +3765,8 @@ pub(super) fn frame_body(
 ) -> horizon_protocol::Result<()> {
     // Renumbered first for a client of an older release; one with no such packet gets nothing, and what a packet
     // brought with it (a boat's wood, an experience orb's value) follows it.
-    // A client of this release takes the body as it is: no allocation per packet.
-    if !writer.serves_older_client() {
+    // A client of this release no mod rewrites for takes the body as it is: no allocation per packet.
+    if writer.for_client_is_plain() {
         return frame_one(writer, body, out, shared);
     }
     for body in writer.for_client(body)? {

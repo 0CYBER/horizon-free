@@ -42,9 +42,10 @@ pub mod world {
 pub mod protocol {
     pub use horizon_protocol::crypto::offline_uuid;
     /// What a server that logs players in on behalf of another (`horizon-server`'s `[proxy]`) speaks: the
-    /// codecs, packets, ids, connection framing, encryption and the account-service hash.
+    /// codecs, packets, ids, connection framing, encryption and the account-service hash; and the
+    /// places a play packet names, for a mod's `connection::ClientboundRewriter`.
     pub use horizon_protocol::{
-        Error, PROTOCOL_VERSION, buf, connection, crypto, ids, packets, rsa,
+        Error, PROTOCOL_VERSION, buf, connection, crypto, ids, packets, places, rsa,
     };
     pub use horizon_protocol::{resolve_server_addresses, server_redirect};
 }

@@ -208,6 +208,14 @@ pub(super) fn write_in_client_ids(write: impl FnOnce(&mut Writer)) -> Vec<u8> {
 
 impl ClientSession {
     /// A client whose login handshake stated `version`'s protocol: both directions are in login.
+    /// A session already in play both ways, as a play connection's is, for tests.
+    #[cfg(test)]
+    pub(crate) fn in_play(version: ServerVersion) -> Self {
+        let session = Self::new(version);
+        session.reading.store(to_u8(State::Play), Ordering::Release);
+        session.writing.store(to_u8(State::Play), Ordering::Release);
+        session
+    }
     pub fn new(version: ServerVersion) -> Self {
         Self {
             version,

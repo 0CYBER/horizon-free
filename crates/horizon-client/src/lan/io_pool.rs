@@ -838,8 +838,13 @@ impl Conn {
             // A run's packets are framed one by one, each as a body of its own was: the
             // same frames in the same order, shared as a shared body was.
             let (result, _framed) = if body.prepared {
-                self.writer.frame_into(&body.body, &mut self.out);
-                (Ok(()), 1)
+                // A mod's rewriter sees published payloads too (`ConnWriter::rewritten_contents`).
+                let result = self.writer.rewritten_contents(&body.body).map(|contents| {
+                    for contents in contents {
+                        self.writer.frame_into(&contents, &mut self.out);
+                    }
+                });
+                (result, 1)
             } else if let super::Body::Run(run) = &body.body {
                 let mut result = Ok(());
                 let mut framed = 0;
