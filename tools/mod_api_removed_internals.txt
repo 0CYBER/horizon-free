@@ -264,6 +264,7 @@ horizon_client::game::lan_far::Game<'_>::guest_far_terrain  #21227
 horizon_client::game::lan_far::send  #21227
 horizon_client_lib::lan::far::Brake  #21227
 horizon_client_lib::lod_net::server::Pool  #21227
+horizon_client::game::books::Game<'_>::set_lectern_has_book  kind=method  #21872
 horizon_client_lib::crafting::Facts  #21894
 horizon_world::item_defaults::Prototypes  #21894
 horizon_client::game::server_travel::HEIGHT  #21928
