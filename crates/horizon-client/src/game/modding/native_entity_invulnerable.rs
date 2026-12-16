@@ -118,6 +118,62 @@ impl Game<'_> {
         }
     }
 
+    /// `LivingEntity.hurtTime` (#19578): ticks left of the red hurt flash,
+    /// its own field on a mob, a player, the ender dragon and an armor
+    /// stand, and counted down by each one's base tick on both sides. On a
+    /// client, reads the local player or a tracked entity Horizon
+    /// simulates; None for a stale, untracked, or unsupported handle.
+    pub(super) fn entity_hurt_time(&self, entity: EntityRef) -> Option<i32> {
+        match self.native_entity_read_target(entity)? {
+            Target::Mob(id) => Some(self.mobs.iter().find(|m| m.id == id)?.hurt_time),
+            t @ (Target::Player | Target::Guest(_)) => {
+                Some(self.native_player_body(t)?.health.hurt.hurt_time)
+            }
+            Target::Dragon(id) => Some(self.dragon.as_ref().filter(|d| d.id == id)?.hurt_time),
+            Target::Stand(id) => Some(self.armor_stands.iter().find(|s| s.id == id)?.hurt_time),
+            _ => None,
+        }
+    }
+    /// `LivingEntity.setHurtTime` (#19578): the write side of
+    /// `entity_hurt_time`. A negative count is 0, as the countdown only
+    /// runs above 0. False where the entity is gone or keeps no such
+    /// timer, and on a client.
+    pub(super) fn entity_set_hurt_time(&mut self, entity: EntityRef, ticks: i32) -> bool {
+        let ticks = ticks.max(0);
+        match self.native_entity_target(entity) {
+            Some(Target::Mob(id)) => match self.mobs.iter_mut().find(|m| m.id == id) {
+                Some(m) => {
+                    m.hurt_time = ticks;
+                    true
+                }
+                None => false,
+            },
+            Some(t @ (Target::Player | Target::Guest(_))) => {
+                self.native_player_body_mut(t).is_some_and(|p| {
+                    p.health.hurt.hurt_time = ticks;
+                    true
+                })
+            }
+            Some(Target::Dragon(id)) => {
+                self.dragon
+                    .as_mut()
+                    .filter(|d| d.id == id)
+                    .is_some_and(|d| {
+                        d.hurt_time = ticks;
+                        true
+                    })
+            }
+            Some(Target::Stand(id)) => match self.armor_stands.iter_mut().find(|s| s.id == id) {
+                Some(s) => {
+                    s.hurt_time = ticks;
+                    true
+                }
+                None => false,
+            },
+            _ => false,
+        }
+    }
+
     /// A non-mob kind's saved invulnerability (arismoko/horizon#916), the one parse of its
     /// entity data: the `Invulnerable` flag and the `invulnerable_time`
     /// window. `(false, 0)` where its data has neither.
@@ -683,6 +739,55 @@ mod tests {
                 raw.get("invulnerable_time"),
                 Some(horizon_core::nbt::Tag::Int(12))
             ));
+        });
+    }
+
+    /// #19578: hurt time reads and writes per living kind (mob, player,
+    /// armor stand, dragon), a negative write counts as 0, and a stale
+    /// handle answers nothing.
+    #[test]
+    #[ignore = "daily"]
+    fn hurt_time_reads_and_writes_per_living_kind() {
+        use horizon_client::motion::PlayerMotion;
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs.push(Mob::new(300001, pig, Vec3::ZERO, 0.0));
+            let mob = game.entity(300001).unwrap();
+            assert_eq!(game.entity_hurt_time(mob), Some(0));
+            assert!(game.entity_set_hurt_time(mob, 7));
+            assert_eq!(game.mobs[0].hurt_time, 7);
+            assert_eq!(game.entity_hurt_time(mob), Some(7));
+            assert!(game.entity_set_hurt_time(mob, -3));
+            assert_eq!(game.entity_hurt_time(mob), Some(0));
+
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            crate::game::native_entity_refs::tests::bind_local_player(game, 20, 123);
+            let player = game.entity(20).unwrap();
+            assert!(game.entity_set_hurt_time(player, 10));
+            assert_eq!(game.player.as_ref().unwrap().health.hurt.hurt_time, 10);
+            assert_eq!(game.entity_hurt_time(player), Some(10));
+
+            game.armor_stands
+                .push(horizon_client::entities::ArmorStand::new(
+                    14,
+                    Vec3::ZERO,
+                    0.0,
+                ));
+            let stand = game.entity(14).unwrap();
+            assert!(game.entity_set_hurt_time(stand, 5));
+            assert_eq!(game.entity_hurt_time(stand), Some(5));
+
+            let mut dragon = super::super::dragon::Dragon::new(Vec3::ZERO, 0.0, 0);
+            dragon.id = 15;
+            game.dragon.replace(dragon);
+            let dragon = game.entity(15).unwrap();
+            assert!(game.entity_set_hurt_time(dragon, 9));
+            assert_eq!(game.entity_hurt_time(dragon), Some(9));
+            assert_eq!(game.dragon.as_ref().unwrap().hurt_time, 9);
+
+            let stale = EntityRef::new(WorldEpoch::new(player.epoch().get() + 1), 300001);
+            assert_eq!(game.entity_hurt_time(stale), None);
+            assert!(!game.entity_set_hurt_time(stale, 1));
         });
     }
 

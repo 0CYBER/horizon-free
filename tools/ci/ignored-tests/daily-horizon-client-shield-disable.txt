@@ -1,0 +1,2 @@
+# A shield-disable listener changes or cancels the stun window, and a window past the signed cooldown is clamped.
+horizon-client game::shield::durability_tests::shield_disable_listener_changes_or_cancels_the_cooldown lib daily resources

@@ -79,6 +79,7 @@ pub(super) const GOAL_VIEW_READS: &[&str] = &[
     "entity_permanently_invulnerable",
     "entity_invulnerable_time",
     "entity_damage_cooldown_time",
+    "entity_hurt_time",
     "entity_invulnerable_to_piercing_weapon",
     "entity_no_physics",
     "entity_spectator",

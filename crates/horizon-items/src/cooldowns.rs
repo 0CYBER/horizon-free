@@ -104,6 +104,10 @@ impl Cooldowns {
     pub fn is_on_cooldown(&self, group: &str) -> bool {
         self.percent(group, 0.0) > 0.0
     }
+    /// Largest non-negative duration `add` can store without `tick_count + ticks` wrapping.
+    pub fn max_duration(&self) -> i32 {
+        i32::MAX.saturating_sub(self.tick_count.max(0))
+    }
     /// `addCooldown`.
     pub fn add(&mut self, group: Arc<str>, ticks: i32) {
         self.entries.insert(

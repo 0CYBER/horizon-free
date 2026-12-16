@@ -117,6 +117,10 @@ impl GoalCx<'_, '_> {
         Some(self.entity_mob(entity)?.invulnerable)
     }
 
+    pub(super) fn r_entity_hurt_time(&self, entity: EntityRef) -> Option<i32> {
+        Some(self.entity_mob(entity)?.hurt_time)
+    }
+
     pub(super) fn r_entity_invulnerable_to_piercing_weapon(
         &self,
         entity: EntityRef,

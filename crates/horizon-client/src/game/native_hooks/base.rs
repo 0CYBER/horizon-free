@@ -2529,6 +2529,21 @@ impl Game<'_> {
     ) {
         self.fire_player_shield_disable(player, name, ticks);
     }
+    /// A server player's shield was disabled by a blocked melee hit, after the
+    /// `player_shield_disable` hook: change `ticks` to lengthen or shorten the
+    /// shield stun window (0 starts no cooldown), or set `cancel` to skip
+    /// starting it; the cooldown is set immediately after this call. Helpers
+    /// looking up the guest through `self.lan` may find nothing during packet
+    /// handling. Server-side.
+    pub(in crate::game) fn native_player_shield_disable_v2(
+        &mut self,
+        player: u128,
+        name: &str,
+        ticks: &mut u32,
+        cancel: &mut bool,
+    ) {
+        self.fire_player_shield_disable_v2(player, name, ticks, cancel);
+    }
     /// A server player selected a loom pattern, after the loom menu accepted the button. `pattern` is
     /// the zero-based button index. Server-side.
     pub(in crate::game) fn native_player_loom_pattern_select(

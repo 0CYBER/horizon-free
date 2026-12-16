@@ -1,0 +1,2 @@
+# Per-living-kind hurt time reads and writes, including the negative clamp and a stale handle.
+horizon-client game::native_entity_invulnerable::tests::hurt_time_reads_and_writes_per_living_kind lib daily resources
