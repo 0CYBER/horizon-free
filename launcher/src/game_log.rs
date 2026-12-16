@@ -5,6 +5,7 @@
 //! 90 days unread, and the uploader gets a token that deletes the paste. Before anything leaves
 //! the computer, [`private`] takes out the player's home folder, their user name and their
 //! account names.
+use std::borrow::Cow;
 use std::path::Path;
 
 /// mclo.gs's API; `HORIZON_LAUNCHER_PASTE_URL` points it elsewhere for tests.
@@ -23,10 +24,170 @@ fn api() -> String {
 
 /// Whether a console line matches the search: every word, in any case.
 pub fn matches(line: &str, search: &str) -> bool {
+    let mut words = search.split_whitespace();
+    let Some(first) = words.next() else {
+        return true;
+    };
+    // ASCII is the common case (game logs, typed searches) and `to_lowercase` on ASCII is
+    // ASCII lowercasing, so a byte-wise case-insensitive search is the same test with no
+    // allocation per line. Anything else takes the general Unicode path.
+    if line.is_ascii() && search.is_ascii() {
+        return contains_ascii_ci(line.as_bytes(), first.as_bytes())
+            && words.all(|w| contains_ascii_ci(line.as_bytes(), w.as_bytes()));
+    }
     let line = line.to_lowercase();
-    search
-        .split_whitespace()
-        .all(|w| line.contains(&w.to_lowercase()))
+    line.contains(&first.to_lowercase()) && words.all(|w| line.contains(&w.to_lowercase()))
+}
+
+/// Whether `haystack` contains `needle`, ASCII case aside. `needle` is a search word, never
+/// empty.
+///
+/// The Two-Way algorithm (Crochemore & Perrin, 1991) over ASCII-lowercased bytes:
+/// O(haystack + needle) time and O(1) extra space for every needle length, so the ASCII
+/// path never allocates, however long the search word is (a window scan is
+/// O(haystack * needle) when every window almost matches). It splits the needle at a
+/// critical factorization into a left and a right half, scans for the right half first,
+/// and shifts by amounts justified by that factorization's period; the short-period case
+/// also remembers how much of the needle the last shift already matched. A 64-bit
+/// fingerprint of the needle's bytes skips windows whose last byte cannot occur in the
+/// needle at all. All comparisons are case-insensitive on the underlying bytes, which is
+/// an equivalence relation, so the algorithm behaves exactly as it would on lowercased
+/// copies of both inputs.
+fn contains_ascii_ci(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    if needle.len() > haystack.len() {
+        return false;
+    }
+    if needle.len() == 1 {
+        return haystack.iter().any(|&b| b.eq_ignore_ascii_case(&needle[0]));
+    }
+    // Preprocess: the later of the two maximal-suffix cuts is a critical factorization.
+    let (crit_false, period_false) = maximal_suffix_ascii_ci(needle, false);
+    let (crit_true, period_true) = maximal_suffix_ascii_ci(needle, true);
+    let (crit_pos, candidate_period) = if crit_false > crit_true {
+        (crit_false, period_false)
+    } else {
+        (crit_true, period_true)
+    };
+    // Short period (exact) when the left half repeats inside the right half's first
+    // period; otherwise only a lower bound on the period is known and the search keeps
+    // no memory between windows.
+    let short_period = candidate_period + crit_pos <= needle.len()
+        && needle[..crit_pos]
+            .eq_ignore_ascii_case(&needle[candidate_period..candidate_period + crit_pos]);
+    let (period, byteset) = if short_period {
+        (
+            candidate_period,
+            byteset_ascii_ci(&needle[..candidate_period]),
+        )
+    } else {
+        (
+            crit_pos.max(needle.len() - crit_pos) + 1,
+            byteset_ascii_ci(needle),
+        )
+    };
+    let mut position = 0usize;
+    // Index into the needle before which the previous window already matched; only the
+    // short-period case uses it.
+    let mut memory = 0usize;
+    'search: loop {
+        if position + needle.len() > haystack.len() {
+            return false;
+        }
+        let tail = haystack[position + needle.len() - 1];
+        if !byteset_contains_ascii_ci(byteset, tail) {
+            position += needle.len();
+            if short_period {
+                memory = 0;
+            }
+            continue 'search;
+        }
+        // The right half, left to right.
+        let start = if short_period {
+            crit_pos.max(memory)
+        } else {
+            crit_pos
+        };
+        for i in start..needle.len() {
+            if !haystack[position + i].eq_ignore_ascii_case(&needle[i]) {
+                position += i - crit_pos + 1;
+                if short_period {
+                    memory = 0;
+                }
+                continue 'search;
+            }
+        }
+        // The left half, right to left.
+        let start = if short_period { memory } else { 0 };
+        for i in (start..crit_pos).rev() {
+            if !haystack[position + i].eq_ignore_ascii_case(&needle[i]) {
+                position += period;
+                if short_period {
+                    memory = needle.len() - period;
+                }
+                continue 'search;
+            }
+        }
+        return true;
+    }
+}
+
+#[inline]
+fn lower_ascii(b: u8) -> u8 {
+    b.to_ascii_lowercase()
+}
+
+/// A 64-bit fingerprint: bit `lower(b) & 63` is set for every byte `b` in `bytes`. Lossy
+/// (bytes sharing those six bits collide), so it can only decline to skip a window, never
+/// skip one that could match.
+fn byteset_ascii_ci(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(0u64, |a, &b| (1u64 << (lower_ascii(b) & 0x3f)) | a)
+}
+
+#[inline]
+fn byteset_contains_ascii_ci(byteset: u64, byte: u8) -> bool {
+    (byteset >> (lower_ascii(byte) & 0x3f)) & 1 != 0
+}
+
+/// The maximal suffix of `arr` under ASCII-lowercased byte order (`order_greater` picks
+/// the reversed order; both are needed, and the later cut wins). Returns the suffix's
+/// starting index and its period. Runs in O(arr.len()) with O(1) extra space.
+fn maximal_suffix_ascii_ci(arr: &[u8], order_greater: bool) -> (usize, usize) {
+    use std::cmp::Ordering;
+    let mut left = 0usize;
+    let mut right = 1usize;
+    let mut offset = 0usize;
+    let mut period = 1usize;
+    while let Some(&a) = arr.get(right + offset) {
+        // `left` is inbounds whenever `right` is, because `left < right`.
+        let ord = lower_ascii(a).cmp(&lower_ascii(arr[left + offset]));
+        if (ord == Ordering::Less && !order_greater) || (ord == Ordering::Greater && order_greater)
+        {
+            // This suffix is smaller: skip past everything compared so far.
+            right += offset + 1;
+            offset = 0;
+            period = right - left;
+        } else if ord == Ordering::Equal {
+            // Advance through a repetition of the current period.
+            if offset + 1 == period {
+                right += offset + 1;
+                offset = 0;
+            } else {
+                offset += 1;
+            }
+        } else {
+            // This suffix is larger: it becomes the candidate.
+            left = right;
+            right += 1;
+            offset = 0;
+            period = 1;
+        }
+    }
+    (left, period)
 }
 
 /// The names to take out of a log: the account names, the offline player name kept in each game
@@ -58,48 +219,81 @@ pub fn names(homes: &[&Path]) -> Vec<String> {
 /// The log without the home folder (`~` instead, with either slash) and without `names` (each
 /// becomes `<player>`), as whole words in any case.
 pub fn private(text: &str, home: Option<&Path>, names: &[String]) -> String {
-    let mut out = text.to_string();
+    // Borrowed until something actually changes: a name that never occurs in the log must
+    // not cost a copy of the whole log per name.
+    let mut out: Cow<'_, str> = Cow::Borrowed(text);
     if let Some(home) = home
         .map(|h| h.to_string_lossy().into_owned())
         .filter(|h| h.len() > 1)
     {
-        out = out.replace(&home, "~");
-        out = out.replace(&home.replace('\\', "/"), "~");
-        out = out.replace(&home.replace('/', "\\"), "~");
+        out = replace_all(out, &home, "~");
+        out = replace_all(out, &home.replace('\\', "/"), "~");
+        out = replace_all(out, &home.replace('/', "\\"), "~");
     }
     for name in names {
-        out = replace_word(&out, name, "<player>");
+        out = replace_word(out, name, "<player>");
     }
-    out
+    out.into_owned()
+}
+
+/// `text.replace(from, to)`, borrowing `text` unchanged when `from` never occurs in it.
+fn replace_all<'a>(text: Cow<'a, str>, from: &str, to: &str) -> Cow<'a, str> {
+    if from.is_empty() || !text.contains(from) {
+        text
+    } else {
+        Cow::Owned(text.replace(from, to))
+    }
 }
 
 /// Replaces `word` (any case) where it isn't part of a longer name.
-fn replace_word(text: &str, word: &str, with: &str) -> String {
+fn replace_word<'a>(text: Cow<'a, str>, word: &str, with: &str) -> Cow<'a, str> {
     if word.is_empty() {
-        return text.to_owned();
+        return text;
+    }
+    // ASCII fast path, as in [`matches`]: the same scan on bytes (see
+    // [`replace_word_ascii`]), with no copies of the text until a whole-word match is found.
+    if text.is_ascii() && word.is_ascii() {
+        return replace_word_ascii(text, word.as_bytes(), with);
     }
     let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    let mut out = String::with_capacity(text.len());
+    let mut out: Option<String> = None;
     let mut at = 0;
-    while at < text.len() {
+    let mut pos = 0;
+    while pos < text.len() {
         // Each character is compared in any case in place, so a character
         // whose case mapping changes its byte length (rare scripts) never
         // shifts the offsets the way a lowercased copy would.
-        match matches_at(text, at, word) {
+        match matches_at(&text, pos, word) {
             Some(end)
-                if !part(text[..at].chars().next_back()) && !part(text[end..].chars().next()) =>
+                if !part(text[..pos].chars().next_back()) && !part(text[end..].chars().next()) =>
             {
-                out.push_str(with);
+                match &mut out {
+                    Some(s) => {
+                        s.push_str(&text[at..pos]);
+                        s.push_str(with);
+                    }
+                    None => {
+                        let mut s = String::with_capacity(text.len());
+                        s.push_str(&text[..pos]);
+                        s.push_str(with);
+                        out = Some(s);
+                    }
+                }
                 at = end;
+                pos = end;
             }
             _ => {
-                let c = text[at..].chars().next().unwrap();
-                out.push(c);
-                at += c.len_utf8();
+                pos += text[pos..].chars().next().unwrap().len_utf8();
             }
         }
     }
-    out
+    match out {
+        Some(mut s) => {
+            s.push_str(&text[at..]);
+            Cow::Owned(s)
+        }
+        None => text,
+    }
 }
 
 /// Where `word` ends when it starts at byte `at` of `text`, each character compared in any case.
@@ -114,6 +308,52 @@ fn matches_at(text: &str, at: usize, word: &str) -> Option<usize> {
         end += h.len_utf8();
     }
     Some(end)
+}
+
+/// [`replace_word`] for ASCII text and word: the same scan on bytes, borrowing `text`
+/// unchanged when there is no whole-word match.
+fn replace_word_ascii<'a>(text: Cow<'a, str>, word: &[u8], with: &str) -> Cow<'a, str> {
+    let part = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+    let replaced: Option<String> = {
+        let bytes = text.as_bytes();
+        let mut out: Option<String> = None;
+        let mut at = 0;
+        let mut pos = 0;
+        while pos + word.len() <= bytes.len() {
+            let end = pos + word.len();
+            let whole = bytes[pos..end].eq_ignore_ascii_case(word)
+                && (pos == 0 || !part(bytes[pos - 1]))
+                && (end == bytes.len() || !part(bytes[end]));
+            if whole {
+                match &mut out {
+                    Some(s) => {
+                        s.push_str(&text[at..pos]);
+                        s.push_str(with);
+                    }
+                    None => {
+                        let mut s = String::with_capacity(text.len());
+                        s.push_str(&text[..pos]);
+                        s.push_str(with);
+                        out = Some(s);
+                    }
+                }
+                at = end;
+                pos = end;
+            } else {
+                // Not a whole-word match here: step one byte, so a whole-word
+                // match overlapping this one is still found.
+                pos += 1;
+            }
+        }
+        out.map(|mut s| {
+            s.push_str(&text[at..]);
+            s
+        })
+    };
+    match replaced {
+        Some(s) => Cow::Owned(s),
+        None => text,
+    }
 }
 
 /// The end of the log that fits what mclo.gs keeps.
