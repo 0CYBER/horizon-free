@@ -203,10 +203,7 @@ pub(super) fn loading_renderer(
             ray_tracing,
             ..Default::default()
         },
-        horizon_client::gfx::FrameRequest {
-            ray_tracing: rays,
-            ..Default::default()
-        },
+        horizon_client::gfx::FrameRequest::new().with_ray_tracing(rays),
         previous.map(|r| r.display_reading()).unwrap_or_default(),
     ))?;
     if let Some(atlas) = atlas {
