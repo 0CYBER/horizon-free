@@ -3169,7 +3169,7 @@ impl OptionsUi {
             Page::ModBrowser => self.mod_browser_rows(),
             Page::ModProject => self.mod_project_rows(),
             Page::NativeMod(i) => self.native_rows(s, i),
-            Page::Added(i) => self.added_rows(i),
+            Page::Added(i) => self.added_rows(s, i),
             _ => {
                 let _ = s;
                 Vec::new()
@@ -3380,11 +3380,13 @@ impl OptionsUi {
         if self.page() == Page::ControllerRadialName {
             return self.click_radial_name(s, atlas, (x, y), size, drag || right);
         }
+        // Waiting on a controller button: a click cancels the wait, on a registered
+        // page as on a shell one, and the waiting highlight leaves the layout.
+        if !drag && self.selected_pad_action.take().is_some() {
+            self.relayout();
+            return Vec::new();
+        }
         if self.shell().is_some() {
-            // Waiting on a controller button: a click cancels the wait.
-            if !drag && self.selected_pad_action.take().is_some() {
-                return Vec::new();
-            }
             // Waiting on a key: a mouse button binds, as on Key Binds.
             if self.selected_key.is_some() && !drag {
                 let button = if right {

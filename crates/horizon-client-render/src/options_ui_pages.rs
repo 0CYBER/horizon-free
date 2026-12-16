@@ -2,6 +2,7 @@
 //! buttons), and the pages crates above the engine register (`horizon_hooks::pages`, docs/layers.md
 //! "Platform registries") with their entries on Horizon Settings. Kept out of options_ui.rs.
 use super::*;
+use crate::pad_glyph::Glyph;
 use horizon_hooks::pages as added;
 
 /// `selected_key` while a registered page's key waits (`selected_page_key`: page, row).
@@ -158,7 +159,7 @@ impl OptionsUi {
     }
 
     /// A registered page's rows, asked of it each time the page is drawn.
-    pub(super) fn added_rows(&self, page: usize) -> Vec<Row> {
+    pub(super) fn added_rows(&self, s: &Settings, page: usize) -> Vec<Row> {
         let Some(registered) = registered().get(page) else {
             return Vec::new();
         };
@@ -191,14 +192,14 @@ impl OptionsUi {
                     half_open = !half_open;
                     continue;
                 }
-                row => out.push(self.added_row(page, r, row)),
+                row => out.push(self.added_row(s, page, r, row)),
             }
             half_open = false;
         }
         out
     }
 
-    fn added_row(&self, page: usize, r: usize, row: added::Row) -> Row {
+    fn added_row(&self, s: &Settings, page: usize, r: usize, row: added::Row) -> Row {
         let act = Act::PageRow(page, r);
         let wide = |label: Text| Row::Buttons(button(0.0, 0.0, 310.0, label, act.clone()), None);
         match row {
@@ -224,6 +225,29 @@ impl OptionsUi {
                 let change = button(0.0, 0.0, 150.0, message, act);
                 Row::Buttons(inactive(caption), Some(change))
             }
+            added::Row::PadBind { label, action } => {
+                // The family the connected pad shows, as the game resolved it this frame.
+                let glyphs = self.pad_glyphs;
+                let mut message = Glyph::of(gamepad::GlyphOf::Bound(action), &s.controller, glyphs)
+                    .map_or_else(
+                        || Text::literal(lang::get("key.keyboard.unknown")),
+                        |glyph| Text::literal(glyph.text().into_owned()),
+                    );
+                if self.selected_pad_action == Some(action) {
+                    message = Text::literal("> ")
+                        .append(message.with_color(text::WHITE))
+                        .append(" <")
+                        .with_color(text::YELLOW);
+                }
+                let caption = button(0.0, 0.0, 150.0, tr(label), Act::None);
+                let change = button(0.0, 0.0, 150.0, message, act);
+                Row::Buttons(inactive(caption), Some(change))
+            }
+            added::Row::Read { label, value } => {
+                let caption = button(0.0, 0.0, 150.0, tr(label), Act::None);
+                let value = button(0.0, 0.0, 150.0, label_text(value), Act::None);
+                Row::Buttons(inactive(caption), Some(inactive(value)))
+            }
             // A row kind newer than this engine: shown empty.
             _ => Row::Note(String::new()),
         }
@@ -240,6 +264,11 @@ impl OptionsUi {
             Some(added::Row::Key { .. }) => {
                 self.selected_key = Some(PAGE_KEY);
                 self.selected_page_key = Some((page, r));
+                Vec::new()
+            }
+            // The game binds the next controller button, as on the controller settings.
+            Some(added::Row::PadBind { action, .. }) => {
+                self.selected_pad_action = Some(*action);
                 Vec::new()
             }
             Some(_) => {
@@ -469,7 +498,7 @@ mod tests {
         let mut s = Settings::default();
         TEST_PAGES.set(Some(&SHAPED_PAGES));
         let ui = OptionsUi::default();
-        let rows = ui.added_rows(0);
+        let rows = ui.added_rows(&s, 0);
         // The two texts as notes (space shows nothing here), the halves on one row, the
         // footer button below them (the settings shell has no footer of its own).
         assert!(matches!(&rows[0], Row::Note(t) if t == "ABCDE-FGHIJ"));
@@ -513,5 +542,57 @@ mod tests {
             [3, 5],
             "the inactive half heard nothing"
         );
+    }
+
+    /// A pad bind row waits for a controller button (the game binds it), and a read row only
+    /// shows its value: neither hears the page.
+    struct PadRows;
+
+    impl added::Page for PadRows {
+        fn id(&self) -> &'static str {
+            "test.pad"
+        }
+        fn title(&self) -> &'static str {
+            "test.pad.title"
+        }
+        fn place(&self) -> added::Place {
+            added::Place::HorizonSettings
+        }
+        fn rows(&self, rows: &mut Vec<added::Row>) {
+            rows.push(added::Row::pad_bind("test.pad.bind", "key.jump"));
+            rows.push(added::Row::read(
+                "test.pad.device",
+                added::Label::Value("Pad".to_owned()),
+            ));
+        }
+        fn act(&self, row: usize, act: added::Act) {
+            panic!("the engine handles row {row} and {act:?}");
+        }
+    }
+
+    static PAD_ROWS: PadRows = PadRows;
+    static PAD_ROWS_PAGES: [&dyn added::Page; 1] = [&PAD_ROWS];
+
+    #[test]
+    fn a_pad_bind_row_waits_for_a_button_and_a_read_row_only_shows() {
+        let mut s = Settings::default();
+        TEST_PAGES.set(Some(&PAD_ROWS_PAGES));
+        let mut ui = OptionsUi::default();
+        ui.show(Page::Added(0));
+        let rows = ui.added_rows(&s, 0);
+        assert!(matches!(
+            &rows[0],
+            Row::Buttons(_, Some(change))
+                if matches!(&change.kind, WKind::Button { active: true, .. })
+        ));
+        let Row::Buttons(caption, Some(value)) = &rows[1] else {
+            panic!("a read row has a caption and a value");
+        };
+        let greyed = |w: &Widget| matches!(&w.kind, WKind::Button { active: false, .. });
+        assert!(greyed(caption) && greyed(value));
+        let events = press(&mut ui, &mut s, Act::PageRow(0, 0), false);
+        assert_eq!(events, [Event::ButtonClick]);
+        assert_eq!(ui.selected_pad_action, Some("key.jump"));
+        TEST_PAGES.set(None);
     }
 }

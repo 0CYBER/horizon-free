@@ -95,6 +95,16 @@ pub enum Row {
     /// A key binding, as Key Binds shows one: `key` is its key name (`key.keyboard.z`,
     /// `key.mouse.left`). A press waits for the next key or mouse button ([`Act::Bind`]).
     Key { label: &'static str, key: String },
+    /// A controller binding ([`Row::pad_bind`]): `action` is a gameplay action (`key.jump`),
+    /// showing the pad button bound to it. A press waits for the next controller button, as the
+    /// controller settings do: the game binds it.
+    PadBind {
+        label: &'static str,
+        action: &'static str,
+    },
+    /// A value to read beside its label ([`Row::read`]): the player's name, a device's. Nothing
+    /// acts on it.
+    Read { label: &'static str, value: Label },
     /// A text field ([`Row::field`]) on a page drawn as its own screen, as vanilla's `EditBox`:
     /// its label above it, focus by click or Tab, typing, the caret keys, selection, copy and
     /// paste, at most `max` characters. `text` is its value when the page opens; the engine then
@@ -134,6 +144,16 @@ impl Row {
             text: text.into(),
             max: 32,
         }
+    }
+
+    /// A controller binding for `action`, rebound by pressing it.
+    pub fn pad_bind(label: &'static str, action: &'static str) -> Self {
+        Self::PadBind { label, action }
+    }
+
+    /// A row that only reads: `label` and its `value`.
+    pub fn read(label: &'static str, value: Label) -> Self {
+        Self::Read { label, value }
     }
 
     /// A text field taking at most `chars` characters.
