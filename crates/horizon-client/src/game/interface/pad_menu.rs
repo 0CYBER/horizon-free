@@ -28,7 +28,10 @@ mod mods_list_keyboard_tests;
 mod tab_drop_tests;
 
 use super::event_loop::EventLoopCtl;
-use super::{Game, Screen, books::BookScreen, editor_overlay::EditorOverlay, key_focus};
+use super::{
+    Game, Screen, books::BookScreen, editor_overlay::EditorOverlay, key_focus,
+    text_entry::TextEntry,
+};
 use horizon_client::actions::Action;
 use horizon_client::{
     Result,
@@ -744,7 +747,7 @@ impl Game<'_> {
 
     /// A text field of the open mod's screen had the focus in the last drawn frame (or the one
     /// being drawn): the on-screen keyboard types into it.
-    fn pad_mod_field_focused(&self) -> bool {
+    pub(super) fn pad_mod_field_focused(&self) -> bool {
         let at = self.pad.menu.mod_field_drawn.get();
         self.mod_screen().is_some() && at != 0 && at >= widgets::generation()
     }
@@ -2304,150 +2307,32 @@ impl Game<'_> {
     }
 
     /// What a key of the on-screen keyboard does: the same as a typed key in
-    /// the field that has focus.
+    /// the field that has focus. Maps OSK output to `TextEntry` and dispatches
+    /// through the same sinks; closing rule below is pad-side and unchanged.
     fn pad_osk_output(&mut self, out: osk::Output) {
         use osk::Output;
-        let (key, text) = match &out {
-            Output::Text(t) => (None, Some(t.as_str())),
-            Output::Backspace => (Some(KeyCode::Backspace), None),
-            Output::Enter => (Some(KeyCode::Enter), None),
-            Output::Done if self.pad_enter_keeps_typing() => {
-                self.pad_osk_done_lines();
-                return;
-            }
-            Output::Done => (Some(KeyCode::Enter), None),
-            // Chat's suggestions (CommandSuggestions.keyPressed): Tab, Up and Down.
-            Output::Complete | Output::Previous | Output::Next => {
-                if self.screen == Screen::Chat
-                    && !self.prompt_open()
-                    && self.active_editor_overlay().is_none()
-                {
-                    let key = match out {
-                        Output::Complete => KeyCode::Tab,
-                        Output::Previous => KeyCode::ArrowUp,
-                        _ => KeyCode::ArrowDown,
-                    };
-                    self.chat_key_code(key, None);
-                }
-                return;
-            }
+        let is_enter = matches!(out, Output::Enter | Output::Done);
+        let check_keyboard_close = match out {
             Output::Close => {
                 self.pad.menu.osk = None;
                 self.pad.menu.osk_dismissed = true;
                 return;
             }
-        };
-        let backspace = key == Some(KeyCode::Backspace);
-        if self.dialog_open() {
-            // Over whatever else is open. Enter only ends the typing, but for a new line.
-            let result = match text {
-                Some(t) => {
-                    self.dialog_type(t);
-                    Ok(())
-                }
-                None if backspace || self.dialog_typing_lines() => {
-                    self.dialog_key(key.expect("a key"), None, None)
-                }
-                None => Ok(()),
-            };
-            if let Err(e) = result {
-                log::warn!("Horizon: on-screen keyboard: {e}");
-            }
-        } else if self.prompt_open() {
-            // The keyboard can still be up for one poll after a prompt covers its field.
-            return;
-        } else if let Some(editor) = self.active_editor_overlay() {
-            if key.is_some_and(|key| self.screen_key_pressed(key, false)) {
+            Output::Done if self.pad_enter_keeps_typing() => {
+                self.pad_osk_done_lines();
                 return;
             }
-            let text = text.and_then(|text| self.editor_text_pre(text));
-            if key.is_some() || text.is_some() {
-                self.editor_input(editor, key, text.as_deref());
-            }
-        } else if self.pad_mod_field_focused() {
-            // A mod's own screen hears its typing through the hooks, as the keyboard's.
-            match text {
-                Some(t) => self.screen_chars_typed(Some(t)),
-                None => {
-                    self.screen_key_pressed(key.expect("a key"), false);
-                }
-            }
-        } else if self.screen == Screen::Chat && self.title.is_none() {
-            match text {
-                Some(t) => self.chat_type(t),
-                None => self.chat_key_code(key.expect("a key"), None),
-            }
-        } else if self.screen == Screen::Creative && self.creative_screen.tab().search {
-            if backspace {
-                self.creative_search_backspace(false);
-            } else if key != Some(KeyCode::Enter) {
-                self.creative_search_edit(text);
-            }
-        } else if self.mod_browser_typing() {
-            if key != Some(KeyCode::Enter) {
-                self.mod_browser_text(text, backspace);
-            }
-        } else if self.recipe_search_focused() {
-            if key != Some(KeyCode::Enter) {
-                self.recipe_text(text, backspace);
-            }
-        } else if self.station_typing() {
-            if key != Some(KeyCode::Enter) {
-                self.station_text(text, backspace);
-            }
-        } else if self.screen == Screen::WorldOptions {
-            if key != Some(KeyCode::Enter) {
-                self.world_options_text(text);
-            }
-        } else if self.screen == Screen::CommandBlock {
-            // Enter is its Done, as on the keyboard.
-            match text {
-                Some(t) => self.command_block_type(t),
-                None => self.command_block_key_code(key.expect("a key"), None, None),
-            }
-        } else if self.screen == Screen::BlockEditor {
-            match text {
-                Some(t) => self.block_editor_type(t),
-                None => self.block_editor_key_code(key.expect("a key"), None, None),
-            }
-        } else if self.screen == Screen::Social {
-            match text {
-                Some(t) => self.social_type(t),
-                None if backspace => self.social_backspace(),
-                None => {}
-            }
-        } else if self.screen == Screen::DebugOptions {
-            match text {
-                Some(t) => self.debug_options_type(t),
-                None if backspace => self.debug_options_backspace(),
-                None => {}
-            }
-        } else if self.screen == Screen::Options {
-            let result = match text {
-                Some(t) => {
-                    self.ui.options.type_text(&self.gui.atlas, t);
-                    Ok(())
-                }
-                None => self.options_key(key.expect("a key"), None),
-            };
-            if let Err(e) = result {
-                log::warn!("Horizon: on-screen keyboard: {e}");
-            }
-        } else if self.title.is_some() {
-            match key {
-                Some(KeyCode::Enter) => {
-                    if let Some(t) = self.title.as_mut() {
-                        t.confirm_edit();
-                    }
-                }
-                Some(KeyCode::Backspace) => self.title_edit(None, true),
-                _ => self.title_edit(text, false),
-            }
-        }
+            Output::Done | Output::Enter => self.text_entry(TextEntry::Enter),
+            Output::Text(t) => self.text_entry(TextEntry::Text(&t)),
+            Output::Backspace => self.text_entry(TextEntry::Backspace),
+            Output::Complete => self.text_entry(TextEntry::Complete),
+            Output::Previous => self.text_entry(TextEntry::Previous),
+            Output::Next => self.text_entry(TextEntry::Next),
+        };
         // Enter ends the typing, but for a new line; a field that closed with it closes the
         // keyboard.
-        if (key == Some(KeyCode::Enter) && !self.pad_enter_keeps_typing())
-            || !self.pad_has_typing_screen()
+        if check_keyboard_close
+            && ((is_enter && !self.pad_enter_keeps_typing()) || !self.pad_has_typing_screen())
         {
             self.pad.menu.osk = None;
         }
