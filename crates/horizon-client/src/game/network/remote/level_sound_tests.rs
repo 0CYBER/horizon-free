@@ -437,6 +437,52 @@ fn crafter_slot_toggle_clicks_as_the_players_own_sound() {
     });
 }
 
+/// `BucketItem.use`'s powder-snow pickup plays its fill through
+/// `player.playSound` on this client (`Player.getSoundSource` is PLAYERS):
+/// the actor hears its own prediction on Players, not the Blocks fallback
+/// an empty bucket's empty sound uses.
+#[test]
+#[ignore = "daily"]
+fn a_powder_snow_fill_prediction_plays_on_the_players_source() {
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let mods = vec![mod_api::ModEntry::new(
+        "local_tuner",
+        Box::new(LocalTuner(requests.clone())),
+    )]
+    .into();
+    mod_platform::testing::with_mods(mods, || {
+        with_client_game(|game| {
+            let _server = logged_client(game);
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::new(0.5, 65.0, 3.5)).unwrap());
+            game.yaw = 0.0;
+            game.pitch = 90.0;
+            game.streaming
+                .insert_remote(&mut game.world, Chunk::empty(0, 0));
+            let snow = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:powder_snow")
+                .unwrap();
+            game.world.set(0, 63, 3, snow).unwrap();
+            game.inventory[game.selected] = Some(ItemStack::new("minecraft:bucket", 1));
+            assert!(
+                game.remote_use_item(Hand::Main),
+                "the powder snow is picked up"
+            );
+            assert_eq!(
+                *requests.lock().unwrap(),
+                [Request {
+                    sound: "minecraft:item.bucket.fill_powder_snow".into(),
+                    source: SoundSource::Players,
+                    emitter: None,
+                    position: Some([0.5, 63.5, 3.5]),
+                }]
+            );
+        });
+    });
+}
+
 #[test]
 #[ignore = "daily"]
 fn client_hooks_and_local_sounds_share_level_random_in_order() {

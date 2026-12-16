@@ -84,12 +84,21 @@ impl Game<'_> {
                 } else {
                     format!("minecraft:{sound}")
                 };
-                let source = contents
-                    .and_then(|(content, empty, _)| {
-                        let mob = content == horizon_world::level::BucketContent::MobWater;
-                        Game::bucket_sound_source(&name, empty, mob)
-                    })
-                    .unwrap_or(mod_api::SoundSource::Blocks);
+                // `BucketItem.use`'s pickup is `player.playSound(...)`: the
+                // Players source (`Player.getSoundSource`), powder snow's
+                // fill included. An empty bucket has no contents entry to
+                // ask for its empty sound's category, so the powder fill
+                // names Players here instead of falling back to Blocks.
+                let source = if name == "minecraft:item.bucket.fill_powder_snow" {
+                    mod_api::SoundSource::Players
+                } else {
+                    contents
+                        .and_then(|(content, empty, _)| {
+                            let mob = content == horizon_world::level::BucketContent::MobWater;
+                            Game::bucket_sound_source(&name, empty, mob)
+                        })
+                        .unwrap_or(mod_api::SoundSource::Blocks)
+                };
                 self.play_client_local_sound(
                     LevelSound::new(&name, at, volume, pitch).in_source(source),
                 );

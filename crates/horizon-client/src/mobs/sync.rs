@@ -17,8 +17,8 @@
 //!   with the server's `ai_step` where the server computes the same.
 use super::{
     Mob, MobEvent, Species, allay, armadillo, axolotl, breeze, camel, copper_golem, creaking,
-    equine, frog, goat, golem, guardian, piglin, ravager, shulker, sniffer, tame, undead, villager,
-    warden,
+    equine, frog, goat, golem, guardian, phantom, piglin, ravager, shulker, sniffer, tame, undead,
+    villager, warden,
 };
 
 // `Pose.id` of the poses mobs take.
@@ -100,6 +100,9 @@ pub fn client_tick(m: &mut Mob, game_time: i64, events: &mut Vec<MobEvent>) {
             m.anim.vo = m.anim.v;
             guardian::tail_and_spikes(m);
         }
+        // Phantom.tick's flap is a local sound: a server never sends it, so
+        // this copy plays its own when a wingbeat begins.
+        Species::Phantom => phantom::flap_sound(m, events),
         // The head spin's sound is the server's.
         Species::CopperGolem if !m.no_ai => {
             copper_golem::animate(m);

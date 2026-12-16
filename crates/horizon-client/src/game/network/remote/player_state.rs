@@ -45,20 +45,17 @@ impl Game<'_> {
     /// (`shouldEmitParticlesAndSounds`; the sounds come from the server).
     pub(super) fn remote_player_eating_body(
         &mut self,
-        item: &str,
+        stack: &ItemStack,
         ticks: u32,
         at: [f64; 3],
         eye: f64,
         pitch: f32,
         yaw: f32,
     ) {
-        let Some(consumable) = self
-            .res
-            .items()
-            .get(item)
-            .and_then(|i| i.consumable.as_ref())
-            .filter(|c| c.particles)
-        else {
+        // The stack's effective consumable: a component override on the
+        // equipped stack wins over the item default.
+        let info = self.res.items().get(&stack.item);
+        let Some(consumable) = stack.consumable(info).filter(|c| c.particles) else {
             return;
         };
         let duration = consumable.ticks().max(0) as u32;
@@ -66,7 +63,7 @@ impl Game<'_> {
         if !consumable.should_emit(remaining as i32) {
             return;
         }
-        let options = self.item_particle(&ItemStack::new(item, 1));
+        let options = self.item_particle(stack);
         let mut spawned = Vec::new();
         horizon_client::particles::item_use_particles(
             &mut self.world.random,

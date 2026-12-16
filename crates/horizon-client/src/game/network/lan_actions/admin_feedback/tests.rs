@@ -322,6 +322,82 @@ fn a_level_zero_splitscreen_seat_hears_no_admin_line() {
     );
 }
 
+/// Probe for the burp-on-remote-consume verdict: `FoodProperties.onConsume`
+/// burps with `level.playSound(null, ...)` — a packet to everyone in range,
+/// the eater included (vanilla's client-side copy of the call is a
+/// `ClientLevel` no-op) — so a guest finishing a bite on this host must be
+/// sent the burp sound packet. States the same claim as a regression test:
+/// if the guest receives no sound packet, the burp is missing for them.
+#[test]
+#[ignore = "daily"]
+fn a_guests_burp_reaches_the_guest_eater() {
+    use horizon_client::items::ItemStack;
+    use horizon_client::motion::PlayerMotion;
+    use horizon_core::geometry::Vec3;
+
+    let mut resources = None;
+    let mut game = crate::game::native_machines::tests::server_game(&mut resources);
+    host(&mut game, false, 2, &[]);
+    let mut host = game.lan.take().unwrap();
+    let (eater, eater_rx) = guest(ISSUER, "Eater", 0, [8.5, 200.0, 8.5]);
+    host.hub.guests.extend([eater]);
+    game.lan = Some(host);
+    game.player = Some(PlayerMotion::new(game.motion, Vec3::new(8.5, 200.0, 8.5)).unwrap());
+    game.inventory[game.selected] = Some(ItemStack::new("minecraft:apple", 1));
+    let _ = eater_rx.try_iter().count();
+    let stack = ItemStack::new("minecraft:apple", 1);
+    let info = game.items().get("minecraft:apple").unwrap().clone();
+    let consumable = game.consumable(&stack).expect("apple consumable");
+    game.audio.capture = Some(Vec::new());
+    game.lan_acting = Some(ISSUER);
+    game.finish_consuming(&info, &consumable, &stack);
+    let captured = game.audio.capture.take().unwrap();
+    assert!(
+        captured
+            .iter()
+            .any(|s| s.event == "minecraft:entity.player.burp" && s.except_entity.is_none()),
+        "burp captured without an exclusion: {captured:?}"
+    );
+    game.audio.capture = Some(captured);
+    // The burp's own holder, as the hub's packet for it carries it: only a
+    // packet naming this sound counts. Finishing the bite also sends the
+    // eat sound, and counting any Sound packet would pass on that alone if
+    // the burp itself were dropped from the broadcast.
+    let burp = match game.lan.as_ref().unwrap().hub.sound_packet(
+        "minecraft:entity.player.burp",
+        [8.5, 200.0, 8.5],
+        0.5,
+        1.0,
+        0,
+        0,
+    ) {
+        C::Sound(s) => s.sound,
+        _ => unreachable!("sound_packet builds a Sound packet"),
+    };
+    game.lan_broadcast_effects();
+    let mut sounds = 0;
+    for out in eater_rx.try_iter() {
+        let bodies = match out {
+            Out::Packet(body) => vec![body],
+            Out::Packets(bodies) => bodies,
+            Out::Disconnect(_) => panic!("unexpected disconnect"),
+        };
+        for body in bodies {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            if let Ok(C::Sound(s)) = C::decode(id, reader.rest())
+                && s.sound == burp
+            {
+                sounds += 1;
+            }
+        }
+    }
+    assert!(
+        sounds >= 1,
+        "the eater guest was sent no burp sound packet (holder {burp:?})"
+    );
+}
+
 /// The `translate` key of every system-chat line a guest was sent.
 fn system_translates(rx: &mpsc::Receiver<Out>) -> Vec<String> {
     let mut keys = Vec::new();

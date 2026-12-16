@@ -96,6 +96,10 @@ impl Game<'_> {
                 1.0,
                 1.0,
             );
+            // `player.playSound(pickupSound)`: the actor's own client played
+            // it from its prediction, so a guest actor is left out of the
+            // resend (see `keep_guest_actor_sound`).
+            self.keep_guest_actor_sound("minecraft:item.bucket.fill_powder_snow");
         }
         self.post_block_game_event("minecraft:fluid_pickup", pos, Some(Who::Player), None);
         let filled = ItemStack::new(filled, 1);

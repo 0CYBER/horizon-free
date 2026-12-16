@@ -521,6 +521,20 @@ impl Game<'_> {
                     | horizon_client::mobs::Species::ElderGuardian
             ) {
                 horizon_client::mobs::guardian::client_tick(m);
+                // `Guardian.aiStep`'s client flop: a local sound the server
+                // never sends, made here from the synced velocity.
+                let below = horizon_core::position::BlockPos::new(
+                    m.position.x.floor() as i32,
+                    m.position.y.floor() as i32 - 1,
+                    m.position.z.floor() as i32,
+                );
+                let can_stand = horizon_client::collisions::projectile_can_stand_on(
+                    &self.world,
+                    self.collision,
+                    below,
+                    m.position.y,
+                );
+                horizon_client::mobs::guardian::client_flop(m, can_stand, &mut mob_fx);
             }
             // PolarBear.tick: the stand animation follows the synched flag.
             if m.species() == horizon_client::mobs::Species::PolarBear {
@@ -615,33 +629,34 @@ impl Game<'_> {
                 horizon_client::mobs::parrot::flap(m);
             }
             // LivingEntity.updatingUsingItem: the ticks the item has been
-            // used before this one. Another player's use particles; a mob's
-            // drawn bow only needs the count (its pull follows it).
+            // used before this one, for the use crumbs of every living copy
+            // (a drawn bow has no consumable crumbs; its pull follows it).
             if player {
                 // AvatarRenderer.getArmPose: the used item's use animation
                 // poses the arm.
                 m.extra.use_animation = animation;
             }
             if m.extra.using_item > 0 {
-                if player {
-                    let item = if m.extra.using_off_hand {
-                        m.extra.slot_stack(horizon_items::equipment::OFFHAND)
-                    } else {
-                        m.extra.slot_stack(horizon_items::equipment::MAINHAND)
-                    }
-                    .map(|s| s.item.clone());
-                    if let Some(item) = item {
-                        let eye = m.eye_height();
-                        let at = [m.position.x, m.position.y, m.position.z];
-                        using.push((
-                            item,
-                            m.extra.using_item as u32 - 1,
-                            at,
-                            eye,
-                            m.head_pitch,
-                            m.yaw,
-                        ));
-                    }
+                // `LivingEntity.updateUsingItem` on a client draws the use
+                // crumbs for every living copy, a wandering trader's drink
+                // included; the server's copies are host-window only.
+                let stack = if m.extra.using_off_hand {
+                    m.extra.slot_stack(horizon_items::equipment::OFFHAND)
+                } else {
+                    m.extra.slot_stack(horizon_items::equipment::MAINHAND)
+                }
+                .cloned();
+                if let Some(stack) = stack {
+                    let eye = m.eye_height();
+                    let at = [m.position.x, m.position.y, m.position.z];
+                    using.push((
+                        stack,
+                        m.extra.using_item as u32 - 1,
+                        at,
+                        eye,
+                        m.head_pitch,
+                        m.yaw,
+                    ));
                 }
                 m.extra.using_item += 1;
             }
@@ -814,8 +829,8 @@ impl Game<'_> {
             r.tick_standings = standings;
             r.tick_water_fx = mob_fx;
         }
-        for (item, ticks, at, eye, pitch, yaw) in using {
-            self.remote_player_eating(&item, ticks, at, eye, pitch, yaw);
+        for (stack, ticks, at, eye, pitch, yaw) in using {
+            self.remote_player_eating(&stack, ticks, at, eye, pitch, yaw);
         }
         // ClientLevel.tick: the sky flash fades in a frozen level too.
         self.flash = self.flash.saturating_sub(1);

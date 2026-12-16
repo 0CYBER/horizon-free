@@ -90,6 +90,41 @@ impl Game<'_> {
         *capture = keep;
     }
 
+    /// A fill sound this guest's client already played from its prediction
+    /// (`BucketItem.use`'s pickup sound, `BeehiveBlock.useItemOn`'s bottle
+    /// fill: `level.playSound(player, ...)`) leaves the capture for the
+    /// guest's own list, so the others hear it and the guest is not sent it
+    /// back. The sound keeps the category it was captured with. Only the
+    /// entry this action just played leaves: the capture is shared across
+    /// the tick's guest turns (it broadcasts once, after every guest), so
+    /// an earlier guest's same-named fill from this tick stays in it for
+    /// that guest's own resend instead of being stolen by this drain. This
+    /// action's play appended its entry last, so the last same-named entry
+    /// is this guest's.
+    pub(in crate::game) fn keep_guest_actor_sound(&mut self, name: &str) {
+        if self.lan_acting.is_none() {
+            return;
+        }
+        let Some(capture) = self.audio.capture.as_mut() else {
+            return;
+        };
+        let Some(at) = capture.iter().rposition(|entry| entry.event == name) else {
+            return;
+        };
+        let entry = capture.remove(at);
+        let source = SoundSource::ALL
+            .get(entry.source)
+            .copied()
+            .unwrap_or(SoundSource::Master);
+        self.guest_level_sounds.push((
+            entry.event,
+            entry.position,
+            entry.volume,
+            entry.pitch,
+            source,
+        ));
+    }
+
     /// `bucket_contents` for the pour a server's client predicts: none for an
     /// item whose `empty_contents` Part answers on the server, whose result
     /// stands.

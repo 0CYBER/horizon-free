@@ -1478,14 +1478,14 @@ impl Game<'_> {
     }
     fn remote_player_eating(
         &mut self,
-        item: &str,
+        stack: &ItemStack,
         ticks: u32,
         at: [f64; 3],
         eye: f64,
         pitch: f32,
         yaw: f32,
     ) {
-        self.remote_player_eating_body(item, ticks, at, eye, pitch, yaw)
+        self.remote_player_eating_body(stack, ticks, at, eye, pitch, yaw)
     }
     pub(in crate::game) fn send_export_view_position(&mut self) {
         if !self.replay.playing()

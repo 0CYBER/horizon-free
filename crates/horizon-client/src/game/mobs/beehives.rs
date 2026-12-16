@@ -399,6 +399,10 @@ impl Game<'_> {
                 1.0,
                 1.0,
             );
+            // `level.playSound(player, BOTTLE_FILL)`: the actor's own client
+            // played it from its prediction, so a guest actor is left out
+            // of the resend (see `keep_guest_actor_sound`).
+            self.keep_guest_actor_sound("minecraft:item.bottle.fill");
             self.edit_block_use_stack(|cell| {
                 if let Some(s) = cell.as_mut() {
                     s.count -= 1;

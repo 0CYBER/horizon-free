@@ -1,3 +1,6 @@
 # A guest's level sounds keep the category vanilla's caller names (#20948).
 horizon-client game::bucket_empty::guest_sound_source_tests::a_guests_axe_strip_is_heard_on_blocks lib daily resources
+horizon-client game::bucket_empty::guest_sound_source_tests::a_guests_beehive_bottle_fill_is_not_sent_back_to_the_guest lib daily resources
 horizon-client game::bucket_empty::guest_sound_source_tests::a_guests_bucket_empty_sounds_keep_their_vanilla_category lib daily resources
+horizon-client game::bucket_empty::guest_sound_source_tests::a_guests_powder_snow_fill_is_not_sent_back_to_the_guest lib daily resources
+horizon-client game::bucket_empty::guest_sound_source_tests::a_second_guests_fill_does_not_steal_the_first_guests_from_the_capture lib daily resources

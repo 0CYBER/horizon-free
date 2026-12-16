@@ -1,0 +1,8 @@
+# Remote-client local sounds a vanilla server never sends (phantom/guardian/illusioner family):
+# bucket fill, beehive bottle, use crumbs and the guest burp, each on a prepared-resources game.
+horizon-client game::lan_actions::admin_feedback::tests::a_guests_burp_reaches_the_guest_eater lib daily resources
+horizon-client game::remote::interaction_event_tests::glass_bottle_on_a_full_hive_predicts_fill_sound_and_emptying lib daily resources
+horizon-client game::remote::interaction_event_tests::powder_snow_bucket_fill_predicts_the_fill_sound lib daily resources
+horizon-client game::remote::level_sound_tests::a_powder_snow_fill_prediction_plays_on_the_players_source lib daily resources
+horizon-client game::remote::tests::a_remote_mobs_use_draws_its_crumbs lib daily resources
+horizon-client game::remote::tests::a_remote_mobs_use_with_particles_overridden_off_draws_no_crumbs lib daily resources

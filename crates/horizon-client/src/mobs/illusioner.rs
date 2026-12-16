@@ -184,7 +184,10 @@ pub fn tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
             at: [m.position.x, m.position.y + 0.9, m.position.z],
             count: 16,
         });
-        events.push(MobEvent::Sound(
+        // `Illusioner.aiStep`'s client branch: `playLocalSound`, which a
+        // server never sends, so this copy stepping the images is a
+        // `LocalSound` (guests make their own in `client_tick`).
+        events.push(MobEvent::LocalSound(
             "entity.illusioner.mirror_move",
             m.center(),
             1.0,
@@ -194,8 +197,9 @@ pub fn tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
 }
 
 /// `Illusioner.aiStep` on a client of a server: invisible is the synched
-/// shared flag. The puff is drawn here exactly (sixteen `addParticle`s); the
-/// sound comes from the server.
+/// shared flag. The puff is drawn here exactly (sixteen `addParticle`s), and
+/// the mirror sound is this copy's own `playLocalSound`: a server's is empty
+/// and sends nothing, so Horizon guests hear it from here at the jump.
 pub fn client_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
     if !m.invisible || !step(m) {
         return;
@@ -211,6 +215,12 @@ pub fn client_tick(m: &mut Mob, events: &mut Vec<MobEvent>) {
             velocity: [0.0; 3],
         });
     }
+    events.push(MobEvent::LocalSound(
+        "entity.illusioner.mirror_move",
+        m.center(),
+        1.0,
+        1.0,
+    ));
 }
 
 /// The image offsets' clock of an invisible illusioner. True when the images
@@ -286,6 +296,40 @@ mod tests {
     #[test]
     fn wobble_is_small() {
         assert!(wobble(1, 10.0).iter().all(|c| c.abs() <= 0.025));
+    }
+
+    /// `Illusioner.aiStep` on a client: at the once-a-minute jump the puff
+    /// is sixteen clouds and the mirror sound is this copy's local sound —
+    /// a server never sends it. Visible, no jump and no sound.
+    #[test]
+    fn an_invisible_illusioner_plays_its_mirror_jump_locally() {
+        let mut kind = crate::mobs::sensor_scan_tests::kind();
+        let illusioner = std::sync::Arc::make_mut(&mut kind);
+        illusioner.id = "minecraft:illusioner".into();
+        illusioner.species = Species::Illusioner;
+        let mut m = Mob::new(
+            1,
+            kind,
+            horizon_core::geometry::Vec3::new(0.5, 64.0, 0.5),
+            0.0,
+        );
+        let mut events = Vec::new();
+        client_tick(&mut m, &mut events);
+        assert!(events.is_empty(), "visible: {events:?}");
+        m.invisible = true;
+        client_tick(&mut m, &mut events);
+        let clouds = events
+            .iter()
+            .filter(|e| matches!(e, MobEvent::ParticleAt { kind: "cloud", .. }))
+            .count();
+        assert_eq!(clouds, 16, "{events:?}");
+        assert!(matches!(
+            &events[..],
+            [
+                ..,
+                MobEvent::LocalSound("entity.illusioner.mirror_move", _, 1.0, 1.0)
+            ]
+        ));
     }
 
     /// `SpellcasterIllager.customServerAiStep` counts a cast down once a
