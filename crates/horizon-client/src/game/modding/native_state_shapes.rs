@@ -102,6 +102,44 @@ impl Game<'_> {
                     .map(|shape| super::native_block_state_reads::voxel_shape_boxes(&shape))
                     .unwrap_or_default()
             }
+            BlockShapeKind::Visual => {
+                match horizon_client::mobs::visual_shape(self.res.facts(), state) {
+                    horizon_client::mobs::VisualShape::Empty => Vec::new(),
+                    horizon_client::mobs::VisualShape::Block => {
+                        vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
+                    }
+                    // The boxes `getVisualShape` supplies, with the outline
+                    // offset: the empty-context query must not pick up an
+                    // actual-entity (`Other`) outline override the way the
+                    // Outline kind's traversal can.
+                    horizon_client::mobs::VisualShape::Outline(boxes) => {
+                        let f = self.res.facts().get(state);
+                        let o = perspective::outline_offset(
+                            &self.pack.context.tables,
+                            state,
+                            pos[0],
+                            pos[2],
+                            f.outline_offset,
+                        );
+                        boxes
+                            .iter()
+                            .map(|b| {
+                                [
+                                    b[0] + o[0],
+                                    b[1] + o[1],
+                                    b[2] + o[2],
+                                    b[3] + o[0],
+                                    b[4] + o[1],
+                                    b[5] + o[2],
+                                ]
+                            })
+                            .collect()
+                    }
+                    horizon_client::mobs::VisualShape::Collision => {
+                        self.state_shape_boxes(world, anims, state, pos, BlockShapeKind::Collision)
+                    }
+                }
+            }
             _ => unreachable!("BlockShapeKind: unhandled variant"),
         }
     }

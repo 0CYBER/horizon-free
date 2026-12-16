@@ -369,6 +369,32 @@ fn explosion_interactions_cross_in_vanillas_order() {
 }
 
 #[test]
+fn visual_shape_enums_keep_existing_tags_and_add_visual_at_two() {
+    use crate::block::types::BlockShapeKind;
+    use crate::world::types::ClipBlock;
+    for (kind, bytes) in [
+        (BlockShapeKind::Outline, [0, 0, 0, 0]),
+        (BlockShapeKind::Collision, [1, 0, 0, 0]),
+        (BlockShapeKind::Visual, [2, 0, 0, 0]),
+    ] {
+        let mut out = Writer::new();
+        out.put(&kind);
+        assert_eq!(out.bytes(), bytes);
+        assert_eq!(Reader::decode::<BlockShapeKind>(&bytes).unwrap(), kind);
+    }
+    for (mode, bytes) in [
+        (ClipBlock::Collider, [0, 0, 0, 0]),
+        (ClipBlock::Outline, [1, 0, 0, 0]),
+        (ClipBlock::Visual, [2, 0, 0, 0]),
+    ] {
+        let mut out = Writer::new();
+        out.put(&mode);
+        assert_eq!(out.bytes(), bytes);
+        assert_eq!(Reader::decode::<ClipBlock>(&bytes).unwrap(), mode);
+    }
+}
+
+#[test]
 fn boxed_ingredient_metadata_preserves_its_value_encoding() {
     let rule = Some(crate::item::crafting::IngredientRule::Components {
         patch: [("minecraft:damage".into(), Tag::Int(5))].into(),

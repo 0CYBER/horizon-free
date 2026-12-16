@@ -602,11 +602,11 @@ pub trait LevelsBackend {
     #[access(WorldOnly)]
     fn level_fluid_flow(&self, level: LevelRef, pos: [i32; 3]) -> Option<Vec3>;
     /// Side: server.
-    /// The supplied state's block-local outline or collision boxes at `pos`,
-    /// with an empty context (`BlockState.getShape` / `getCollisionShape`).
+    /// The supplied state's block-local outline, collision or visual boxes at `pos`,
+    /// with an empty context (`BlockState.getShape` / `getCollisionShape` / `getVisualShape`).
     /// The state need not be the block stored there; level-dependent shapes
     /// still read the real level. Pass `block_state(host, pos)` to query the
-    /// state at that position. Interaction, visual, occlusion and support shapes
+    /// state at that position. Interaction, occlusion and support shapes
     /// are not exposed. Returns None on a client, for an unknown state, a stale
     /// handle or a closed level. Collision errors return no boxes.
     #[access(WorldOnly)]
@@ -617,7 +617,7 @@ pub trait LevelsBackend {
         pos: [i32; 3],
         kind: BlockShapeKind,
     ) -> Option<Vec<[f64; 6]>>;
-    /// Side: both. Clip a ray against collider or outline shapes, without fluids, with an
+    /// Side: both. Clip a ray against collider, outline or visual shapes, without fluids, with an
     /// empty collision context. A miss answers the miss hit; a stale level, a non-finite ray
     /// or a ray entering an unloaded column answers None. Works on viewed client levels.
     #[access(WorldOnly)]
@@ -629,10 +629,10 @@ pub trait LevelsBackend {
         blocks: ClipBlock,
         fluids: ClipFluid,
     ) -> Option<ClipHit>;
-    /// Side: both. Clip a ray against collider or outline shapes, without fluids, under `context`.
-    /// Returns `Hit`, `Miss` (out-of-height cells in loaded columns read as air), `Unloaded { at }`
-    /// at the first unloaded column, or a `ClipError` if the level is stale, coordinates are
-    /// non-finite or shape evaluation fails. Works on viewed client levels.
+    /// Side: both. Clip a ray against collider, outline or visual shapes, without fluids, under
+    /// `context`. Returns `Hit`, `Miss` (out-of-height cells in loaded columns read as air),
+    /// `Unloaded { at }` at the first unloaded column, or a `ClipError` if the level is stale,
+    /// coordinates are non-finite or shape evaluation fails. Works on viewed client levels.
     #[access(WorldOnly)]
     fn level_clip_typed(
         &self,

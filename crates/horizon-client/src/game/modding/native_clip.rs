@@ -117,6 +117,26 @@ impl RayWorld for LevelClipRays<'_, '_> {
                 .map_err(|_| ClipRayError::Shape)?;
             return Ok(shape.moved(Vec3::new(offset[0], offset[1], offset[2])));
         }
+        if mode == RayBlockMode::Visual {
+            match horizon_client::mobs::visual_shape(self.facts, state) {
+                horizon_client::mobs::VisualShape::Empty => return Ok(VoxelShape::empty()),
+                horizon_client::mobs::VisualShape::Block => return Ok(VoxelShape::block()),
+                horizon_client::mobs::VisualShape::Outline(boxes) => {
+                    let facts = self.facts.get(state);
+                    let shape =
+                        perspective::ray_shape_from_boxes(boxes).map_err(|_| ClipRayError::Shape)?;
+                    let offset = perspective::outline_offset(
+                        self.tables,
+                        state,
+                        p.x,
+                        p.z,
+                        facts.outline_offset,
+                    );
+                    return Ok(shape.moved(Vec3::new(offset[0], offset[1], offset[2])));
+                }
+                horizon_client::mobs::VisualShape::Collision => {}
+            }
+        }
         let binding = self.scene.binding;
         binding
             .collision_shape_with_context(&mut self.scene, state, p, &self.context)
@@ -189,7 +209,7 @@ fn clip_outcome(
 }
 
 impl Game<'_> {
-    /// Clip a ray against collider or outline shapes, without fluids, in the world
+    /// Clip a ray against collider, outline or visual shapes, without fluids, in the world
     /// `native_level_view_world` reads, under `context`.
     pub(super) fn level_clip_typed(
         &self,
@@ -251,6 +271,7 @@ impl Game<'_> {
         let mode = match blocks {
             ClipBlock::Collider => RayBlockMode::Collider,
             ClipBlock::Outline => RayBlockMode::Outline,
+            ClipBlock::Visual => RayBlockMode::Visual,
             _ => return Err(ClipError::EvaluationFailed),
         };
         let fluid = match fluids {

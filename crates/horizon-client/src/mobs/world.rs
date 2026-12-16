@@ -1035,23 +1035,21 @@ pub enum VisualShape<'a> {
 }
 
 /// The visual shape of `state`, by the block class that overrides
-/// `getVisualShape`.
+/// `getVisualShape`: the class chain is most specific first, so the first
+/// overriding class in it decides, as in vanilla dispatch. Selecting by
+/// class (not registry name) keeps template-expanded blocks on their
+/// template's behaviour under their new name.
 pub fn visual_shape(facts: &BlockFacts, state: BlockStateId) -> VisualShape<'_> {
     let f = facts.get(state);
-    let name = f.name.trim_start_matches("minecraft:");
-    if name.ends_with("glass")
-        || name.ends_with("glass_pane")
-        || name.ends_with("_bars")
-        || name.ends_with("copper_grate")
-        || name == "powder_snow"
-    {
-        return VisualShape::Empty;
-    }
-    if matches!(name, "mud" | "soul_sand") {
-        return VisualShape::Block;
-    }
-    if name == "snow" || name.ends_with("_fence") {
-        return VisualShape::Outline(&f.outline);
+    for class in f.classes.iter() {
+        match &**class {
+            "TransparentBlock" | "IronBarsBlock" | "PowderSnowBlock" => {
+                return VisualShape::Empty;
+            }
+            "SoulSandBlock" | "MudBlock" => return VisualShape::Block,
+            "FenceBlock" | "SnowLayerBlock" => return VisualShape::Outline(&f.outline),
+            _ => {}
+        }
     }
     VisualShape::Collision
 }

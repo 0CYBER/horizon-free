@@ -83,8 +83,10 @@
     {
       "name": "BlockShapeKind",
       "path": "crate::block::types::BlockShapeKind",
-      "hash": "14430ed2bc77c8d0",
-      "canonical_path": "crate::block::types::BlockShapeKind"
+      "hash": "26b35dc13795f0c0",
+      "canonical_path": "crate::block::types::BlockShapeKind",
+      "baseline_hash": "14430ed2bc77c8d0",
+      "contract_change": "#22357 adds Visual at ordinal 2; ordinals 0 and 1 remain unchanged. Hash independently mixed from the three literal variant names using the original FNV layout algorithm."
     },
     {
       "name": "BonemealSource",
@@ -137,8 +139,10 @@
     {
       "name": "ClipBlock",
       "path": "crate::world::types::ClipBlock",
-      "hash": "7debbb35f44e1e9a",
-      "canonical_path": "crate::world::types::ClipBlock"
+      "hash": "ccf9fdc4c2ef70b5",
+      "canonical_path": "crate::world::types::ClipBlock",
+      "baseline_hash": "7debbb35f44e1e9a",
+      "contract_change": "#22357 adds Visual at ordinal 2; ordinals 0 and 1 remain unchanged. Hash independently mixed from the three literal variant names using the original FNV layout algorithm."
     },
     {
       "name": "ClipFluid",

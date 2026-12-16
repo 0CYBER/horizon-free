@@ -1270,6 +1270,8 @@ pub enum ClipBlock {
     Collider,
     /// Outline.
     Outline,
+    /// Visual.
+    Visual,
 }
 
 /// Fluid mode for a level ray. Only the listed modes are supported.

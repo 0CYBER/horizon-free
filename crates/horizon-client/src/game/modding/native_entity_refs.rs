@@ -1173,7 +1173,7 @@ impl Game<'_> {
             && self.world.loaded(pos[0], pos[2])
             && self.world.shape.contains_y(pos[1])
     }
-    /// The supplied state's block-local outline or collision boxes at a level
+    /// The supplied state's block-local outline, collision or visual boxes at a level
     /// position with an empty context. The world is never modified. Returns None
     /// on a client, for a stale handle or for a closed level. Unloaded neighbors
     /// read as air; collision errors return no boxes, like `block_collision`.
@@ -1202,7 +1202,7 @@ impl Game<'_> {
         };
         Some(self.state_shape_boxes(world, anims, state, pos, kind))
     }
-    /// Clip a ray against collider or outline shapes, without fluids, in the world
+    /// Clip a ray against collider, outline or visual shapes, without fluids, in the world
     /// `native_level_view_world` reads, with an empty collision context. The legacy
     /// form of `level_clip_typed`: a miss answers the miss hit, and an unloaded
     /// column, a stale level or a non-finite ray answers None.
@@ -4744,7 +4744,7 @@ pub(super) mod tests {
             game.world.set(1, 64, 0, stone).unwrap();
             let from = [0.5, 64.5, 0.5];
             let to = [2.5, 64.5, 0.5];
-            for mode in [Block::Collider, Block::Outline] {
+            for mode in [Block::Collider, Block::Outline, Block::Visual] {
                 let ClipOutcome::Hit(hit) = level
                     .clip_typed(game, from, to, mode, Fluid::None, CollisionContext::Empty)
                     .unwrap()
@@ -4757,6 +4757,67 @@ pub(super) mod tests {
                 assert_eq!(hit.location, [1.0, 64.5, 0.5]);
                 assert!(!hit.inside && !hit.world_border);
             }
+            let glass = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:glass")
+                .unwrap();
+            game.world.set(1, 65, 0, glass).unwrap();
+            let glass_from = [0.5, 65.5, 0.5];
+            let glass_to = [2.5, 65.5, 0.5];
+            let collider_glass = level
+                .clip(game, glass_from, glass_to, Block::Collider, Fluid::None)
+                .unwrap();
+            assert!(!collider_glass.miss);
+            assert_eq!(collider_glass.block, [1, 65, 0]);
+            let visual_glass = level
+                .clip(game, glass_from, glass_to, Block::Visual, Fluid::None)
+                .unwrap();
+            assert!(visual_glass.miss);
+            // Soul sand's visual shape is the full cube though its collision
+            // shape stops at 0.875: a ray at 0.95 hits only visually.
+            let soul_sand = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:soul_sand")
+                .unwrap();
+            game.world.set(1, 66, 0, soul_sand).unwrap();
+            let sand_from = [0.5, 66.95, 0.5];
+            let sand_to = [2.5, 66.95, 0.5];
+            let collider_sand = level
+                .clip(game, sand_from, sand_to, Block::Collider, Fluid::None)
+                .unwrap();
+            assert!(collider_sand.miss);
+            let visual_sand = level
+                .clip(game, sand_from, sand_to, Block::Visual, Fluid::None)
+                .unwrap();
+            assert!(!visual_sand.miss);
+            assert_eq!(visual_sand.block, [1, 66, 0]);
+            // Four snow layers: the outline (visual shape) reaches 0.5, the
+            // collision shape only 0.375, so a ray at 0.45 hits visually only.
+            let snow = {
+                let registry = &game.pack.assets.registry;
+                let mut state = registry
+                    .state(registry.default_state("minecraft:snow").unwrap())
+                    .unwrap()
+                    .clone();
+                state.properties.insert("layers".into(), "4".into());
+                registry.id(&state).unwrap()
+            };
+            game.world.set(1, 68, 0, snow).unwrap();
+            let snow_from = [0.5, 68.45, 0.5];
+            let snow_to = [2.5, 68.45, 0.5];
+            let collider_snow = level
+                .clip(game, snow_from, snow_to, Block::Collider, Fluid::None)
+                .unwrap();
+            assert!(collider_snow.miss);
+            let visual_snow = level
+                .clip(game, snow_from, snow_to, Block::Visual, Fluid::None)
+                .unwrap();
+            assert!(!visual_snow.miss);
+            assert_eq!(visual_snow.block, [1, 68, 0]);
             assert_eq!(
                 level.clip_typed(
                     game,
@@ -5099,6 +5160,19 @@ pub(super) mod tests {
         let lectern = shape(&mut game, "minecraft:lectern", BlockShapeKind::Collision);
         assert!(contains(&lectern, [0.5, 0.5, 0.5]));
         assert!(!contains(&lectern, [0.1, 0.5, 0.1]));
+        assert!(shape(&mut game, "minecraft:powder_snow", BlockShapeKind::Visual).is_empty());
+        assert_eq!(
+            shape(&mut game, "minecraft:oak_fence", BlockShapeKind::Visual),
+            fence
+        );
+        assert_eq!(
+            shape(&mut game, "minecraft:mud", BlockShapeKind::Visual),
+            vec![[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
+        );
+        assert_eq!(
+            shape(&mut game, "minecraft:stone_slab", BlockShapeKind::Visual),
+            vec![[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]]
+        );
     }
 
     #[test]

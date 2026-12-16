@@ -121,3 +121,12 @@ at ordinal 3; `Word` (0) and `Greedy` (1) retain their ordinals.
 `command_argument_kind_contract_keeps_existing_tags_and_adds_id_at_three` checks their literal
 bytes. The pin records the four-variant contract, independently mixing the literal variant names
 with the original FNV layout algorithm; the captured hash remains in `baseline_hash`.
+
+## Intentional visual-block-shape contract change
+
+Issue horizon-rust/horizon#22357 adds `BlockShapeKind::Visual` at ordinal 2 (`Outline` 0,
+`Collision` 1 remain unchanged) and `ClipBlock::Visual` at ordinal 2 (`Collider` 0,
+`Outline` 1 remain unchanged). `visual_shape_enums_keep_existing_tags_and_add_visual_at_two`
+checks their literal bytes. Both pins record their three-variant contracts,
+independently mixing the literal variant names with the original FNV layout
+algorithm; their captured hashes remain in `baseline_hash`.
