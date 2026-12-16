@@ -197,6 +197,13 @@ impl LevelHost for ReadLevel<'_, '_> {
     fn block_state_default(&self, block: mod_api::BlockKey) -> Option<mod_api::BlockState> {
         self.game.block_state_default(block)?.try_into_api().ok()
     }
+    fn state_property(&self, state: mod_api::BlockState, key: &str) -> Option<&str> {
+        super::native_hooks::state_property(
+            self.game.pack.assets.registry,
+            state.try_into_engine(&()).ok()?,
+            key,
+        )
+    }
     fn state_string(&self, state: mod_api::BlockState) -> Option<String> {
         self.game
             .block_state_string(state.try_into_engine(&()).ok()?)

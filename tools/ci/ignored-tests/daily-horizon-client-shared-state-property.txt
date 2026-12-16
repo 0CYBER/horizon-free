@@ -1,0 +1,1 @@
+horizon-client game::native_shared_state_property_tests::a_part_reached_through_a_shared_read_reads_its_own_state_property lib daily resources

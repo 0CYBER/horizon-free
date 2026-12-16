@@ -133,6 +133,14 @@ impl mod_api::LevelHost for FireOddsView<'_, '_> {
         use super::api_values::TryIntoApi;
         self.game.block_state_default(block)?.try_into_api().ok()
     }
+    fn state_property(&self, state: mod_api::BlockState, key: &str) -> Option<&str> {
+        use super::api_values::TryIntoEngine;
+        super::native_hooks::state_property(
+            self.game.pack.assets.registry,
+            state.try_into_engine(&()).ok()?,
+            key,
+        )
+    }
     fn state_string(&self, state: mod_api::BlockState) -> Option<String> {
         use super::api_values::TryIntoEngine;
         self.game
