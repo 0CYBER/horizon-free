@@ -90,11 +90,86 @@ pub(super) fn search_url(query: &Query) -> String {
 }
 
 fn strings(v: &Value) -> Vec<String> {
-    v.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|s| s.as_str().map(str::to_owned))
-        .collect()
+    let arr = v.as_array();
+    // Sized to the source array: `collect` from a filter_map grows by doubling and
+    // retains the overshoot for the result's whole life in a browse list.
+    let mut out = Vec::with_capacity(arr.map_or(0, Vec::len));
+    for s in arr.into_iter().flatten() {
+        if let Some(s) = s.as_str() {
+            out.push(s.to_owned());
+        }
+    }
+    out
+}
+
+/// The game versions a `Project` must retain. Nothing displays the full list: its only
+/// reader is `support`, which observes whether [`GAME`] is listed, the newest plain
+/// release (`browser::newest_release`: every dotted part digits, last of equals wins),
+/// and whether any version is portable (`super::portable_version`). Keeping exactly
+/// those entries leaves every verdict (and its wording) unchanged while a long-lived
+/// page of results drops the rest.
+fn project_game_versions(v: &Value) -> Vec<String> {
+    let Some(arr) = v.as_array() else {
+        return Vec::new();
+    };
+    let mut kept: Vec<String> = Vec::with_capacity(3);
+    let mut keep = |s: &str| {
+        if !kept.iter().any(|k| k == s) {
+            kept.push(s.to_owned());
+        }
+    };
+    let mut newest: Option<(Vec<u32>, &str)> = None;
+    let mut portable = None;
+    for s in arr {
+        let Some(s) = s.as_str() else { continue };
+        if s == GAME {
+            keep(s);
+        }
+        if portable.is_none() && super::portable_version(s) {
+            portable = Some(s);
+        }
+        if s.split('.')
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        {
+            let key: Vec<u32> = s.split('.').map(|p| p.parse().unwrap_or(0)).collect();
+            if newest.as_ref().is_none_or(|(k, _)| key >= *k) {
+                newest = Some((key, s));
+            }
+        }
+    }
+    if let Some((_, s)) = newest {
+        keep(s);
+    }
+    if let Some(s) = portable {
+        keep(s);
+    }
+    kept
+}
+
+/// The loaders a `Project` must retain, for the same reason: `support` and the install
+/// paths only ever ask whether specific loaders are present — Horizon's own, the Java
+/// loaders, `datapack` (`install_datapack`, `OptionalDependency::is_java_mod`), and
+/// `modded`/`core-shaders` for resource packs. The other categories a hit carries
+/// (`optimization`, `16x`, …) are never read off a `Project`, so they are not retained.
+fn loader_kept(s: &str) -> bool {
+    matches!(s, "modded" | "core-shaders" | "datapack")
+        || s == super::horizon::LOADER
+        || super::java::LOADERS.contains(&s)
+}
+
+fn project_loaders<'a>(lists: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    let mut kept = Vec::new();
+    for v in lists {
+        for s in v.as_array().into_iter().flatten() {
+            let Some(s) = s.as_str().filter(|s| loader_kept(s)) else {
+                continue;
+            };
+            if !kept.iter().any(|k| k == s) {
+                kept.push(s.to_owned());
+            }
+        }
+    }
+    kept
 }
 
 fn text(v: &Value) -> String {
@@ -120,8 +195,8 @@ pub(super) fn parse_hit(hit: &Value) -> Option<Project> {
             .map(str::to_owned),
         license: text(&hit["license"]),
         kind,
-        game_versions: strings(&hit["versions"]),
-        loaders: strings(&hit["categories"]),
+        game_versions: project_game_versions(&hit["versions"]),
+        loaders: project_loaders([&hit["categories"]]),
         built_for: None,
         blocked: None,
     })
@@ -131,10 +206,12 @@ pub(super) fn parse_hit(hit: &Value) -> Option<Project> {
 pub(super) fn parse_project(p: &Value) -> Option<Project> {
     let kind = kind_of(p["project_type"].as_str()?)?;
     let slug = text(&p["slug"]);
-    let mut loaders = strings(&p["loaders"]);
+    let mut loaders = project_loaders([&p["loaders"]]);
     if kind == Kind::ResourcePack {
-        loaders.extend(strings(&p["categories"]));
-        loaders.extend(strings(&p["additional_categories"]));
+        loaders.extend(project_loaders([
+            &p["categories"],
+            &p["additional_categories"],
+        ]));
     }
     Some(Project {
         source: SourceId::Modrinth,
@@ -151,7 +228,7 @@ pub(super) fn parse_project(p: &Value) -> Option<Project> {
             .map(str::to_owned),
         license: text(&p["license"]["id"]),
         kind,
-        game_versions: strings(&p["game_versions"]),
+        game_versions: project_game_versions(&p["game_versions"]),
         loaders,
         built_for: None,
         blocked: None,
@@ -159,21 +236,19 @@ pub(super) fn parse_project(p: &Value) -> Option<Project> {
 }
 
 pub(super) fn parse_version(v: &Value) -> Option<Version> {
-    let files = v["files"]
-        .as_array()?
-        .iter()
-        .filter_map(|f| {
-            Some(FileRef {
-                url: f["url"].as_str()?.to_owned(),
-                name: f["filename"].as_str()?.to_owned(),
-                size: f["size"].as_u64().unwrap_or(0),
-                sha512: f["hashes"]["sha512"].as_str().map(str::to_ascii_lowercase),
-                sha256: None,
-                sha1: f["hashes"]["sha1"].as_str().map(str::to_ascii_lowercase),
-                primary: f["primary"].as_bool().unwrap_or(false),
-            })
+    let files_arr = v["files"].as_array()?;
+    let mut files = Vec::with_capacity(files_arr.len());
+    files.extend(files_arr.iter().filter_map(|f| {
+        Some(FileRef {
+            url: f["url"].as_str()?.to_owned(),
+            name: f["filename"].as_str()?.to_owned(),
+            size: f["size"].as_u64().unwrap_or(0),
+            sha512: f["hashes"]["sha512"].as_str().map(str::to_ascii_lowercase),
+            sha256: None,
+            sha1: f["hashes"]["sha1"].as_str().map(str::to_ascii_lowercase),
+            primary: f["primary"].as_bool().unwrap_or(false),
         })
-        .collect();
+    }));
     let dependencies = v["dependencies"].as_array().into_iter().flatten();
     let required = dependencies
         .clone()
@@ -309,14 +384,17 @@ fn parse_search_page(found: &Value, query: &Query) -> Result<SearchPage, String>
         && found["total_hits"]
             .as_u64()
             .is_none_or(|total| (offset as u64) < total);
-    let projects = hits
-        .iter()
-        .filter_map(parse_hit)
-        .map(|project| match query.kind {
-            Kind::DataPack => project.as_datapack(),
-            _ => project,
-        })
-        .collect();
+    // Sized to the page: a `Project` is hundreds of bytes, so collect's doubling
+    // overshoot (800 results into a 1024-capacity vec) is retained RAM too.
+    let mut projects = Vec::with_capacity(hits.len());
+    projects.extend(
+        hits.iter()
+            .filter_map(parse_hit)
+            .map(|project| match query.kind {
+                Kind::DataPack => project.as_datapack(),
+                _ => project,
+            }),
+    );
     Ok(SearchPage {
         projects,
         next_offset: more.then_some(offset),
@@ -344,13 +422,15 @@ impl Source for Modrinth {
 
     fn versions(&self, project: &Project) -> Result<Vec<Version>, String> {
         let found = get(&format!("{API}/project/{}/version", encode(&project.id)))?;
-        let mut all: Vec<Version> = found
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|v| v["status"].as_str().is_none_or(|s| s == "listed"))
-            .filter_map(parse_version)
-            .collect();
+        let mut all: Vec<Version> = Vec::with_capacity(found.as_array().map_or(0, Vec::len));
+        all.extend(
+            found
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|v| v["status"].as_str().is_none_or(|s| s == "listed"))
+                .filter_map(parse_version),
+        );
         if project.kind == Kind::Shader {
             for version in &mut all {
                 version.files.retain(|file| {
@@ -424,14 +504,23 @@ fn get(url: &str) -> Result<Value, String> {
 
 /// Percent-encoding for a query value or a path segment.
 pub(super) fn encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    const fn plain(b: u8) -> bool {
+        matches!(b, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~')
+    }
+    let cap: usize = s.bytes().map(|b| if plain(b) { 1 } else { 3 }).sum();
+    // One exact-sized buffer instead of a one-char `String` (or a `format!`) per byte.
+    let mut out = String::with_capacity(cap);
+    for b in s.bytes() {
+        if plain(b) {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0xf) as usize] as char);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
