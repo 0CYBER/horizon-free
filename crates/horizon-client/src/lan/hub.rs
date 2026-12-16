@@ -2133,20 +2133,10 @@ impl Hub {
     }
 
     /// SayCommand from a source without a player: a disguised chat of type
-    /// say_command named after the source.
+    /// say_command named after the source, reaching both local guests and
+    /// players held by other regions via the shared roster.
     pub fn say(&self, source: &str, text: &str) {
-        let chat_type = self
-            .sync
-            .id("minecraft:chat_type", "minecraft:say_command")
-            .unwrap_or(self.chat_type);
-        self.broadcast(&C::DisguisedChat(play::DisguisedChat {
-            message: literal(text),
-            chat_type: play::ChatTypeBound {
-                chat_type: play::ChatTypeHolder::Registry(chat_type),
-                name: literal(source),
-                target: None,
-            },
-        }));
+        self.broadcast_source_chat("say_command", literal(source), literal(text), None, &[]);
     }
     /// Disconnect a guest with a reason (ServerGamePacketListenerImpl.disconnect), once
     /// ([`Guest::begin_disconnect`]): a guest already on the way out keeps its first reason.
@@ -3078,9 +3068,14 @@ impl Hub {
     /// half of [`Hub::resend_commands`].
     pub fn refresh_permissions(&mut self) {
         for i in 0..self.guests.len() {
-            {
-                let value = self.default_permission(self.guests[i].uuid);
-                self.guests.update(i, |guest| guest.permission = value);
+            let value = self.default_permission(self.guests[i].uuid);
+            let changed = self.guests.update(i, |guest| {
+                let changed = guest.permission != value;
+                guest.permission = value;
+                changed
+            });
+            if changed && self.guests[i].placed && self.guests[i].participates_online() {
+                self.publish_guest(&self.guests[i]);
             }
         }
     }

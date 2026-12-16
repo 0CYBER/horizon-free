@@ -388,10 +388,13 @@ impl RegionCell {
 
     /// The region's thread: a tick whenever one is due and the game is parked, until it is let go.
     fn run(self: Arc<Self>) {
-        // The mods' phase is each thread's own: a region ticks an open world, as the server's thread does, so the
-        // native mods it calls may use the world's API here (`check_access`). The pool thread's own phase comes
-        // back when the region lets it go.
+        // The mods' phase and load-bound block-state index are each thread's own: a region ticks
+        // an open world, as the server's thread does, so native hooks converting `BlockStateId` or
+        // querying `block_state::current()` / `block_listens()` work on every worker thread. Both
+        // TLS slots (plus `change_cause::active()`) are restored when the region lets the pool
+        // thread go.
         let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        let mut block_states = BlockStateScope::enter();
         horizon_threads::release_if_asked();
         loop {
             let (mut w, work) = {
@@ -433,6 +436,8 @@ impl RegionCell {
                 let game = st.game.take().expect("parked");
                 (game, std::mem::take(&mut st.inbox))
             };
+            block_states.sync(w.pack.assets.registry);
+            Game::sync_block_change_causes();
             #[cfg(test)]
             // A one-shot fault is taken when the tick starts: one set while a tick runs hits the next, not none.
             let fault = {
@@ -549,5 +554,99 @@ impl Game<'_> {
             .abandoned
             .as_ref()
             .is_some_and(|a| a.load(Ordering::Acquire))
+    }
+}
+
+/// RAII guard for the worker thread's `api_values::block_state` index and `change_cause::active`
+/// flag. Restores the thread's previous values on exit so pool threads and tests never leak TLS.
+struct BlockStateScope {
+    prev_index: Option<Arc<crate::game::api_values::block_state::Index>>,
+    prev_cause_active: bool,
+    installed: *const crate::game::api_values::block_state::Index,
+}
+
+impl BlockStateScope {
+    fn enter() -> Self {
+        let prev_index = crate::game::api_values::block_state::current().ok();
+        let installed = prev_index.as_ref().map_or(std::ptr::null(), Arc::as_ptr);
+        let prev_cause_active = horizon_world::level::change_cause::active();
+        Self {
+            prev_index,
+            prev_cause_active,
+            installed,
+        }
+    }
+
+    /// Ensures the worker thread's `block_state` TLS matches `registry`'s `WorkerResources`
+    /// index, doing zero allocations on steady-state ticks when the `Arc<Index>` pointer is
+    /// unchanged.
+    fn sync(&mut self, registry: &horizon_world::registry::BlockRegistry) {
+        if let Ok(worker) = crate::game::native_worldgen::WorkerResources::get(registry) {
+            let ptr = Arc::as_ptr(&worker.index);
+            if self.installed != ptr {
+                crate::game::api_values::block_state::install(Arc::clone(&worker.index));
+                self.installed = ptr;
+            }
+        }
+    }
+}
+
+impl Drop for BlockStateScope {
+    fn drop(&mut self) {
+        match self.prev_index.take() {
+            Some(index) => crate::game::api_values::block_state::install(index),
+            None => crate::game::api_values::block_state::clear(),
+        }
+        horizon_world::level::change_cause::set_active(self.prev_cause_active);
+    }
+}
+
+#[cfg(test)]
+mod block_state_scope_tests {
+    use super::BlockStateScope;
+    use crate::game::api_values::block_state;
+    use crate::game::native_worldgen::WorkerResources;
+    use horizon_world::registry::{BlockRegistry, BlockStateId};
+    use std::sync::Arc;
+
+    #[test]
+    fn block_state_scope_syncs_and_restores_previous_tls_on_drop() {
+        let _phase = mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::World);
+        mod_platform::__private::part_tests::install_parts_fixture(&[]).unwrap();
+        let facts = r#"{"defaults":{"minecraft:air":0,"minecraft:stone":1},"states":[["a",true,false,"","minecraft:air"],["s",false,false,"","minecraft:stone"]]}"#;
+        let registry = Arc::new(BlockRegistry::from_facts_json(facts.as_bytes()).unwrap());
+        crate::game::api_values::resolve_block_definitions(&registry).unwrap();
+        let expected_index = WorkerResources::get(&registry).unwrap().index.clone();
+
+        // Run on a fresh thread where `block_state::INDEX` starts as `None` and
+        // `change_cause::active()` starts as `false`, matching a region worker thread.
+        std::thread::spawn(move || {
+            assert!(block_state::current().is_err());
+            assert!(!horizon_world::level::change_cause::active());
+            {
+                let mut scope = BlockStateScope::enter();
+                scope.sync(&registry);
+                let bound = block_state::current().expect("worker TLS bound");
+                assert!(Arc::ptr_eq(&bound, &expected_index));
+                assert!(
+                    crate::game::api_values::TryIntoApi::try_into_api(&BlockStateId(1)).is_ok()
+                );
+                // Steady-state re-sync keeps the same Arc without panicking or changing pointers.
+                scope.sync(&registry);
+                assert!(Arc::ptr_eq(&block_state::current().unwrap(), &expected_index));
+                horizon_world::level::change_cause::set_active(true);
+                assert!(horizon_world::level::change_cause::active());
+            }
+            assert!(
+                block_state::current().is_err(),
+                "BlockStateScope drop must restore prior None TLS"
+            );
+            assert!(
+                !horizon_world::level::change_cause::active(),
+                "BlockStateScope drop must restore prior change_cause::active()"
+            );
+        })
+        .join()
+        .unwrap();
     }
 }

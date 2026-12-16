@@ -1,0 +1,3 @@
+# Region worker block-state TLS + hooks and canceled guest break correction (reads prepared 26.3 data).
+horizon-client game::native_player_break::tests::canceled_guest_break_block_sends_block_update_correction lib daily resources
+horizon-client game::regions::tests::region_worker_thread_installs_block_state_tls_and_fires_block_hooks lib daily resources

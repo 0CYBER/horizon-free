@@ -67,12 +67,21 @@ impl Game<'_> {
         {
             self.record_provenance_block_departure(first_entity, &before);
         }
-        if matches!(broken, Ok(true))
-            && let Some(conn) = self.lan_acting
+        if let Some(conn) = self.lan_acting
             && let Some(host) = self.lan.as_mut()
         {
-            host.hub
-                .reveal_terrain_after_break(conn, &mut self.world, pos);
+            match broken {
+                Ok(true) => {
+                    host.hub
+                        .reveal_terrain_after_break(conn, &mut self.world, pos);
+                }
+                Ok(false) => {
+                    // ServerPlayerGameMode.destroyAndAck: tell the client the block stayed
+                    // whenever destroyBlock refused or canceled the break.
+                    host.hub.send_block_correction(conn, &self.world, pos);
+                }
+                Err(_) => {}
+            }
         }
         broken
     }

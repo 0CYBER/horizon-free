@@ -926,3 +926,77 @@ fn broadcast_system_all_reaches_remote_region_guests_with_empty_local_hub() {
     }
     assert_eq!(texts, vec!["Server restart in 5m"]);
 }
+
+/// `Hub::say` (console `/say`) delivers disguised chat to remote-region guests even when the
+/// server hub has zero local guests, while honoring client `chat_visibility`.
+#[test]
+fn hub_say_reaches_remote_region_guests_with_empty_local_hub() {
+    use crate::lan::Out;
+
+    let (mut region_a, out_a) = hub_with_a_guest();
+    region_a.publish_roster();
+
+    // Global server hub has zero local guests, sharing the same roster.
+    let global = region_a.region_shell();
+    assert!(global.guests.is_empty());
+    global.say("Server", "hello across regions");
+
+    let mut messages = Vec::new();
+    for item in out_a.try_iter() {
+        let bodies = match item {
+            Out::Packet(b) => vec![b],
+            Out::Packets(bs) => bs,
+            Out::Disconnect(_) => continue,
+        };
+        for body in bodies {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            let id = reader.varint().unwrap();
+            if let C::DisguisedChat(p) = C::decode(id, reader.rest()).unwrap() {
+                messages.push((
+                    horizon_protocol::text::plain(&p.chat_type.name, &Default::default()),
+                    horizon_protocol::text::plain(&p.message, &Default::default()),
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        messages,
+        vec![("Server".to_owned(), "hello across regions".to_owned())]
+    );
+
+    // Remote player with chat hidden (`chat_visibility != 0`) is skipped.
+    region_a.guests.update(0, |g| g.info.chat_visibility = 2);
+    region_a.publish_roster();
+    global.say("Server", "hidden line");
+    assert!(out_a.try_iter().next().is_none());
+}
+
+/// `Hub::refresh_permissions` immediately republishes changed operator permissions to the shared
+/// roster so server-thread permission checks (`online_level` / `operator_level` / async mod
+/// replies) observe the updated level without waiting for the 601-tick roster refresh.
+#[test]
+fn refresh_permissions_updates_shared_roster_for_remote_regions() {
+    let (mut region_a, _out_a) = hub_with_a_guest();
+    let uuid = region_a.guests[0].uuid;
+    region_a.guests.update(0, |g| g.permission = 0);
+    region_a.publish_roster();
+
+    let global = region_a.region_shell();
+    assert_eq!(global.far_player(uuid).unwrap().permission, 0);
+
+    region_a.ops.insert(uuid, 4);
+    region_a.refresh_permissions();
+    assert_eq!(
+        global.far_player(uuid).unwrap().permission,
+        4,
+        "shared roster must reflect the refreshed op level immediately"
+    );
+
+    region_a.ops.remove(&uuid);
+    region_a.refresh_permissions();
+    assert_eq!(
+        global.far_player(uuid).unwrap().permission,
+        0,
+        "shared roster must reflect deop immediately"
+    );
+}

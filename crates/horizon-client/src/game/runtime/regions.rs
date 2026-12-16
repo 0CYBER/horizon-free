@@ -2801,6 +2801,9 @@ impl Game<'_> {
 
     /// One region game's phases of the tick: the level's entities and blocks in its chunks, around its players.
     pub(super) fn tick_region_phases(&mut self) -> Result<()> {
+        // Keep `change_cause::active()` synced on the worker thread before any tasks, hooks,
+        // player packets, or block ticks run (including tick 1).
+        Self::sync_block_change_causes();
         // The level's clock, weather, rules and border as the global tick last published them, and the server's
         // scoreboard, boss bars and storage.
         self.read_global();
@@ -7461,6 +7464,199 @@ pub(super) mod tests {
                     "resolved_exits entry must expire after RESOLVED_EXIT_TTL ticks"
                 );
             });
+        });
+    }
+
+    /// A `RegionCell` worker thread binds `api_values::block_state::INDEX` and syncs
+    /// `change_cause::active()`, so `block_state::current()`, `BreakBlockEvent` cancellation, and
+    /// `BlockChangedByEvent` all execute on the worker thread.
+    #[test]
+    #[ignore = "daily"]
+    fn region_worker_thread_installs_block_state_tls_and_fires_block_hooks() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        const PROTECTED: [i32; 3] = [2, 64, 2];
+        const ALLOWED: [i32; 3] = [4, 64, 2];
+
+        struct ClaimAndLog;
+        static BREAK_HEARD: AtomicUsize = AtomicUsize::new(0);
+        static CHANGED_HEARD: AtomicUsize = AtomicUsize::new(0);
+
+        #[mod_api::__subscriptions]
+        impl mod_api::Hooks for ClaimAndLog {
+            fn break_block(
+                &self,
+                _: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::BreakBlockEvent<'_>,
+            ) -> mod_api::Flow {
+                BREAK_HEARD.fetch_add(1, Ordering::Relaxed);
+                if event.pos == PROTECTED {
+                    mod_api::Flow::Cancel
+                } else {
+                    mod_api::Flow::Continue
+                }
+            }
+
+            fn block_changed_by(
+                &self,
+                _: &dyn mod_api::LevelHost,
+                event: &mut mod_api::BlockChangedByEvent<'_>,
+            ) {
+                if [event.pos.x, event.pos.y, event.pos.z] == ALLOWED {
+                    CHANGED_HEARD.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+
+        BREAK_HEARD.store(0, Ordering::Relaxed);
+        CHANGED_HEARD.store(0, Ordering::Relaxed);
+
+        with_worker_region(Dim::Overworld, |a, _| {
+            crate::game::api_values::resolve_block_definitions(a.pack.assets.registry).unwrap();
+            let stone = a
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:stone")
+                .unwrap();
+            let air = a
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:air")
+                .unwrap();
+
+            let mut worker = spare_game(a);
+            worker.dim = Dim::Overworld;
+            worker.streaming.paused = true;
+            worker.regions.worker = true;
+            for dx in -1..=1 {
+                for dz in -1..=1 {
+                    let mut chunk = horizon_client::chunk::Chunk::empty(dx, dz);
+                    chunk.lit = true;
+                    worker.world.chunks.insert((dx, dz), Arc::new(chunk));
+                }
+            }
+            worker
+                .world
+                .set(PROTECTED[0], PROTECTED[1], PROTECTED[2], stone)
+                .unwrap();
+            worker
+                .world
+                .set(ALLOWED[0], ALLOWED[1], ALLOWED[2], stone)
+                .unwrap();
+            let mut shell = a.lan.as_ref().unwrap().region_shell();
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let mut guest = horizon_client::lan::guest::Guest::new(
+                horizon_client::lan::Joined {
+                    conn: 77,
+                    uuid: 77,
+                    name: "WorkerGuest".into(),
+                    properties: Vec::new(),
+                    info: horizon_protocol::packets::configuration::ClientInformation::new(8),
+                    brand: String::new(),
+                    sender: horizon_client::lan::PlayerSender::new(
+                        tx,
+                        Arc::new(AtomicUsize::new(0)),
+                    ),
+                    latency: Arc::new(std::sync::atomic::AtomicI32::new(0)),
+                    address: "127.0.0.1:1".parse().unwrap(),
+                    expected: false,
+                },
+                7700,
+                [3.5, 64.0, 2.5],
+                0,
+            );
+            guest.placed = true;
+            guest.loaded = true;
+            guest.game_mode = 1; // creative instant break
+            shell.hub.guests.push(guest);
+            worker.lan = Some(shell);
+            worker.bind_lan_residents();
+
+            let main_thread = std::thread::current().id();
+            let ran_on_worker = Arc::new(AtomicBool::new(false));
+            let tls_ok = Arc::new(AtomicBool::new(false));
+            let cause_ok = Arc::new(AtomicBool::new(false));
+            let protected_broken = Arc::new(AtomicBool::new(true));
+            let allowed_broken = Arc::new(AtomicBool::new(false));
+
+            let mut slot = Slot::new(worker, 91);
+            // Run on the real `Region worker` thread (`RegionCell::run`). `testing::with_mods`
+            // installs test mods into a thread-local (`TEST_MODS`), so bind it on the worker
+            // thread while leaving `block_state::INDEX` bound solely by `RegionCell::run`.
+            let (done_tx, done_rx) = std::sync::mpsc::channel();
+            let r_worker = Arc::clone(&ran_on_worker);
+            let r_tls = Arc::clone(&tls_ok);
+            let r_cause = Arc::clone(&cause_ok);
+            let r_prot = Arc::clone(&protected_broken);
+            let r_allow = Arc::clone(&allowed_broken);
+            slot.cell.post(move |w| {
+                r_worker.store(std::thread::current().id() != main_thread, Ordering::Relaxed);
+                r_tls.store(
+                    crate::game::api_values::block_state::current().is_ok(),
+                    Ordering::Relaxed,
+                );
+                let mods: mod_api::Mods =
+                    vec![mod_api::ModEntry::new("claim-and-log", Box::new(ClaimAndLog))].into();
+                mod_platform::testing::with_mods(mods, || {
+                    w.tick_region_phases().unwrap();
+                    r_cause.store(
+                        horizon_world::level::change_cause::active(),
+                        Ordering::Relaxed,
+                    );
+                    let p_res = w.as_guest(77, |g| g.player_break_block(PROTECTED));
+                    r_prot.store(matches!(p_res, Some(Ok(true))), Ordering::Relaxed);
+                    let a_res = w.as_guest(77, |g| g.player_break_block(ALLOWED));
+                    r_allow.store(matches!(a_res, Some(Ok(true))), Ordering::Relaxed);
+                });
+                let _ = done_tx.send(());
+            });
+            slot.release().unwrap();
+            done_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("worker thread must run job");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            assert!(
+                slot.home(Some(deadline)).unwrap(),
+                "worker region must finish tick"
+            );
+
+            let w = slot.game.as_ref().expect("worker returned home");
+            assert!(
+                ran_on_worker.load(Ordering::Relaxed),
+                "job must execute on a Region worker thread, not the test thread"
+            );
+            assert!(
+                tls_ok.load(Ordering::Relaxed),
+                "block_state::current() must succeed on the Region worker thread"
+            );
+            assert!(
+                cause_ok.load(Ordering::Relaxed),
+                "change_cause::active() must be synced on the Region worker thread"
+            );
+            assert!(
+                !protected_broken.load(Ordering::Relaxed),
+                "protected block break must be canceled by BreakBlockEvent on worker thread"
+            );
+            assert!(
+                allowed_broken.load(Ordering::Relaxed),
+                "allowed block break must succeed on worker thread"
+            );
+            assert_eq!(
+                w.world.block(PROTECTED[0], PROTECTED[1], PROTECTED[2]),
+                stone
+            );
+            assert_eq!(w.world.block(ALLOWED[0], ALLOWED[1], ALLOWED[2]), air);
+            assert!(
+                BREAK_HEARD.load(Ordering::Relaxed) >= 2,
+                "BreakBlockEvent must fire on worker thread"
+            );
+            assert!(
+                CHANGED_HEARD.load(Ordering::Relaxed) >= 1,
+                "BlockChangedByEvent must fire on worker thread"
+            );
         });
     }
 }

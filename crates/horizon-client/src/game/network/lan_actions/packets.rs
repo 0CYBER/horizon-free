@@ -262,6 +262,9 @@ impl Game<'_> {
                         canceled
                     });
                     if canceled == Some(true) {
+                        if let Some(host) = self.lan.as_mut() {
+                            host.hub.send_block_correction(conn, &self.world, a.pos);
+                        }
                         return;
                     }
                     // ServerPlayerGameMode.handleBlockBreakAction: a creative START
