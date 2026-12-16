@@ -10,8 +10,9 @@
 //! their shared `MobType`, which the game's types never replace while it runs), item frames
 //! (`minecraft:item_frame` and `minecraft:glow_item_frame`), whose renderer draws in place of the
 //! built-in model and layers, primed TNT (`minecraft:tnt`), experience orbs
-//! (`minecraft:experience_orb`), and declared general entity types (`GeneralRow`, by
-//! [`GeneralTypeCatalog::slot`]). Each other entity family becomes a route of its own; until then a
+//! (`minecraft:experience_orb`), declared general entity types (`GeneralRow`, by
+//! [`GeneralTypeCatalog::slot`]), and dropped items (`minecraft:item`), whose renderer draws in
+//! place of the vanilla item. Each other entity family becomes a route of its own; until then a
 //! registration for one of its types is kept and the type keeps its drawing.
 //! Each load also asks for the layers of the living renderers (`native_entity_layers`), which draw
 //! through the same guard ([`Game::guarded_entity_draw`]).
@@ -63,6 +64,9 @@ static ANY_TNT: AtomicBool = AtomicBool::new(false);
 /// Whether the last load resolved a renderer for experience orbs (`minecraft:experience_orb`): a
 /// frame checks only this when none was registered.
 static ANY_EXPERIENCE_ORB: AtomicBool = AtomicBool::new(false);
+/// Whether the last load resolved a renderer for `minecraft:item`: a frame checks only this
+/// when none was registered.
+static ANY_ITEM: AtomicBool = AtomicBool::new(false);
 
 /// The player's entity type: its model goes by its skin, not by entity type.
 const PLAYER: &str = "minecraft:player";
@@ -70,6 +74,7 @@ const ITEM_FRAME: &str = "minecraft:item_frame";
 const GLOW_ITEM_FRAME: &str = "minecraft:glow_item_frame";
 const TNT: &str = "minecraft:tnt";
 const EXPERIENCE_ORB: &str = "minecraft:experience_orb";
+const ITEM: &str = "minecraft:item";
 
 /// Keeps the mods' registrations, once per process (false when they already were).
 pub(super) fn register(renderers: BTreeMap<String, Arc<dyn EntityRenderer>>) -> bool {
@@ -84,6 +89,10 @@ pub(in crate::game) struct Resolved<T: ?Sized> {
 }
 
 impl<T: ?Sized> Resolved<T> {
+    pub(in crate::game) fn is_failed(&self) -> bool {
+        self.failed.load(Ordering::Relaxed)
+    }
+
     pub(super) fn new(inner: Arc<T>) -> Self {
         Self {
             inner,
@@ -108,6 +117,8 @@ pub(super) struct EntityRendererTable {
     tnt: Option<Arc<Resolved<dyn EntityRenderer>>>,
     /// Registered renderer for `minecraft:experience_orb`.
     experience_orb: Option<Arc<Resolved<dyn EntityRenderer>>>,
+    /// Registered renderer for `minecraft:item`.
+    item: Option<Arc<Resolved<dyn EntityRenderer>>>,
 }
 
 impl EntityRendererTable {
@@ -131,6 +142,7 @@ impl EntityRendererTable {
             general: (0..general.len()).map(|_| None).collect(),
             tnt: None,
             experience_orb: None,
+            item: None,
         };
         let mut unknown = Vec::new();
         for (id, renderer) in registered {
@@ -147,6 +159,8 @@ impl EntityRendererTable {
                 table.tnt = Some(resolved());
             } else if id == EXPERIENCE_ORB {
                 table.experience_orb = Some(resolved());
+            } else if id == ITEM {
+                table.item = Some(resolved());
             } else if let Some(kind) = mobs.get(id).filter(|_| id != PLAYER) {
                 table.living.insert(Arc::as_ptr(kind) as usize, resolved());
             } else if !known(id) {
@@ -189,6 +203,11 @@ impl EntityRendererTable {
     /// The renderer of `minecraft:experience_orb`, when a mod registered one for it.
     pub(super) fn experience_orb(&self) -> Option<&Arc<Resolved<dyn EntityRenderer>>> {
         self.experience_orb.as_ref()
+    }
+
+    /// The renderer of `minecraft:item`, when a mod registered one for it.
+    pub(super) fn item(&self) -> Option<&Arc<Resolved<dyn EntityRenderer>>> {
+        self.item.as_ref()
     }
 }
 
@@ -259,6 +278,16 @@ pub(in crate::game) fn experience_orb_renderer() -> Option<Arc<Resolved<dyn Enti
     table.as_ref()?.experience_orb().cloned()
 }
 
+/// The renderer the last resource load resolved for `minecraft:item`, when a mod registered
+/// one: with none registered, one flag check, with no lock and no lookup.
+pub(in crate::game) fn item_renderer() -> Option<Arc<Resolved<dyn EntityRenderer>>> {
+    if !ANY_ITEM.load(Ordering::Relaxed) {
+        return None;
+    }
+    let table = TABLE.read().unwrap_or_else(PoisonError::into_inner);
+    table.as_ref()?.item().cloned()
+}
+
 impl Game<'_> {
     /// Resolves the registered renderers against the entity types of the resources now loaded, then
     /// asks for the living renderers' layers: at the first load and on every reload after it. A
@@ -291,12 +320,14 @@ impl Game<'_> {
         let any_general = table.general.iter().any(Option::is_some);
         let any_tnt = table.tnt.is_some();
         let any_experience_orb = table.experience_orb.is_some();
+        let any_item = table.item.is_some();
         *TABLE.write().unwrap_or_else(PoisonError::into_inner) = Some(table);
         ANY_LIVING.store(any_living, Ordering::Relaxed);
         ANY_ITEM_FRAME.store(any_item_frame, Ordering::Relaxed);
         ANY_GENERAL.store(any_general, Ordering::Relaxed);
         ANY_TNT.store(any_tnt, Ordering::Relaxed);
         ANY_EXPERIENCE_ORB.store(any_experience_orb, Ordering::Relaxed);
+        ANY_ITEM.store(any_item, Ordering::Relaxed);
         self.resolve_entity_layers(&rows, registered);
     }
 
@@ -457,6 +488,7 @@ impl Game<'_> {
                 pitch: row.previous_rotation[1]
                     + partial * (row.rotation[1] - row.previous_rotation[1]),
                 living: None,
+                item: None,
                 values: Default::default(),
             }
             .into();

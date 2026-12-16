@@ -98,6 +98,7 @@ fn wire_loopback_entity_renderers_register_and_draw_alike_for_native_and_guest_m
                     yaw: 90.0,
                     pitch: -10.0,
                     living: None,
+                    item: None,
                     values: Default::default(),
                 }
                 .into();
@@ -138,6 +139,7 @@ fn wire_loopback_entity_renderers_register_and_draw_alike_for_native_and_guest_m
                     yaw: 90.0,
                     pitch: -10.0,
                     living: Some(living.into()),
+                    item: None,
                     values: Default::default(),
                 }
                 .into();

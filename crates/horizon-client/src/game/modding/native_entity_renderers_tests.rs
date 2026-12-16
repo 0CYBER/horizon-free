@@ -1,7 +1,8 @@
 //! `register_entity_renderers` on the client (arismoko/horizon#860's acceptance): a content mod's thrown type with
 //! a renderer draws that renderer's geometry in place of its flying item, one without keeps its
 //! item, a vanilla boat is unchanged, the later registration for a type wins, an unknown type is
-//! refused by name, and a resource reload keeps the registered renderer in use.
+//! refused by name, a resource reload keeps the registered renderer in use, a dropped item draws
+//! its registered renderer with its item state and a failing one falls through to the vanilla item.
 use super::Game;
 use super::native_entity_renderers::EntityRendererTable;
 use horizon_client::{mesher::Vertex, projectiles::ThrownType};
@@ -67,6 +68,60 @@ impl EntityRenderer for Flaky {
         raised_quad(draw, 400.0);
         if first {
             return Err("refused its first frame".into());
+        }
+        Ok(())
+    }
+}
+
+/// Records the item state it was asked with, draws one stone quad 700 blocks above the entity and,
+/// with `fail` set, draws then refuses so the frame must drop the quad and draw the vanilla item.
+#[derive(Default)]
+struct ItemProbe {
+    fail: AtomicBool,
+    calls: AtomicU32,
+    id: AtomicU32,
+    age: AtomicU32,
+    partial: AtomicU32,
+    has_living: AtomicBool,
+    stack_item: std::sync::Mutex<Option<String>>,
+    count: AtomicU32,
+    bob_offset: AtomicU32,
+    despawn_in: AtomicU32,
+}
+impl EntityRenderer for ItemProbe {
+    fn submit(
+        &self,
+        state: &EntityRenderState,
+        draw: &mut dyn BlockEntityDrawContext,
+    ) -> Result<(), String> {
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        self.id.store(state.id, Ordering::Relaxed);
+        self.age.store(state.age.to_bits(), Ordering::Relaxed);
+        self.partial
+            .store(state.partial.to_bits(), Ordering::Relaxed);
+        self.has_living
+            .store(state.living.is_some(), Ordering::Relaxed);
+        let (item, count, bob_offset, despawn_in) = match state.item.as_ref() {
+            Some(item) => (
+                item.stack
+                    .as_ref()
+                    .and_then(|stack| mod_api::__private::item_key_id(stack.item()))
+                    .map(str::to_owned),
+                item.stack.as_ref().map_or(0, |stack| stack.count()),
+                item.bob_offset,
+                item.despawn_in.unwrap_or(f32::NAN),
+            ),
+            None => (None, 0, 0.0, f32::NAN),
+        };
+        *self.stack_item.lock().unwrap() = item;
+        self.count.store(count, Ordering::Relaxed);
+        self.bob_offset
+            .store(bob_offset.to_bits(), Ordering::Relaxed);
+        self.despawn_in
+            .store(despawn_in.to_bits(), Ordering::Relaxed);
+        raised_quad(draw, 700.0);
+        if self.fail.load(Ordering::Relaxed) {
+            return Err("refused the dropped item".into());
         }
         Ok(())
     }
@@ -260,10 +315,27 @@ fn tnt_and_experience_orb_resolve_to_their_own_slots() {
     ));
 }
 
+#[test]
+fn minecraft_item_resolves_to_its_own_slot() {
+    let (empty, unknown) = resolve(&[]);
+    assert!(unknown.is_empty());
+    assert!(empty.item().is_none());
+
+    // The known list in `resolve` does not name `minecraft:item`, so an empty unknown list
+    // also proves the item arm runs before the known type check.
+    let (table, unknown) = resolve(&["minecraft:item"]);
+    assert!(unknown.is_empty());
+    assert!(table.item().is_some());
+    assert!(table.thrown(&TYPES[0]).is_none());
+    assert!(table.item_frame(false).is_none());
+    assert!(table.item_frame(true).is_none());
+}
+
 /// The renderers the scene's mod registers: `ruby:bolt` twice (`first` 100 blocks up, then
 /// `second` 200 up), `minecraft:oak_boat` (`boat`, 300 up), `ruby:spike` (`spike`, failing its
-/// first call), `minecraft:tnt` (`tnt`, 500 up) and `minecraft:experience_orb` (`experience_orb`,
-/// 600 up). `ruby:dart` has none.
+/// first call), `minecraft:tnt` (`tnt`, 500 up), `minecraft:experience_orb` (`experience_orb`,
+/// 600 up) and `minecraft:item` (`item`, 700 up, recording its item state, can be set to fail).
+/// `ruby:dart` has none.
 struct Scene {
     first: Arc<Raised>,
     second: Arc<Raised>,
@@ -271,6 +343,7 @@ struct Scene {
     spike: Arc<Flaky>,
     tnt: Arc<Raised>,
     experience_orb: Arc<Raised>,
+    item: Arc<ItemProbe>,
 }
 
 /// The camera, south of the entities and looking at them.
@@ -300,6 +373,32 @@ fn thrown_frame(game: &mut Game<'_>, kinds: &[&str]) -> Vec<Vertex> {
     let mut out = Vec::new();
     game.mob_geometry(CAMERA, 1.0, &mut out);
     out
+}
+
+/// The vertices one frame of dropped items draws.
+fn dropped_frame(game: &mut Game<'_>) -> Vec<Vertex> {
+    let mut out = Vec::new();
+    game.dropped_item_geometry(CAMERA, 0.5, &mut out);
+    out
+}
+
+/// Spawns a stack of three diamonds at the scene's feet and ages it 41 ticks, bobbing; returns its
+/// id.
+fn spawn_dropped_diamond(game: &mut Game<'_>) -> u32 {
+    game.dropped.clear();
+    let stack = horizon_client::items::ItemStack::new("minecraft:diamond", 3);
+    let id = game
+        .spawn_item(stack, FEET, [0.0; 3], 0)
+        .expect("the dropped item spawns");
+    let entry = game
+        .dropped
+        .iter_mut()
+        .find(|entry| entry.id == id)
+        .expect("the spawned item is listed");
+    entry.age = 41;
+    entry.bob_offset = 1.25;
+    entry.previous = entry.position;
+    id
 }
 
 /// Runs `check` on a client game with prepared resources, the thrown types `ruby:bolt`,
@@ -333,6 +432,7 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         spike: Arc::default(),
         tnt: Raised::new(500.0),
         experience_orb: Raised::new(600.0),
+        item: Arc::default(),
     };
     struct Renderers(
         Arc<Raised>,
@@ -341,6 +441,7 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         Arc<Flaky>,
         Arc<Raised>,
         Arc<Raised>,
+        Arc<ItemProbe>,
     );
     #[mod_api::__subscriptions]
     impl Hooks for Renderers {
@@ -363,6 +464,9 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
             event
                 .renderers
                 .register("minecraft:experience_orb".into(), self.5.clone());
+            event
+                .renderers
+                .register("minecraft:item".into(), self.6.clone());
         }
     }
     let renderers = Renderers(
@@ -372,6 +476,7 @@ fn in_scene(test: &str, check: impl FnOnce(&mut Game<'_>, &Scene)) {
         scene.spike.clone(),
         scene.tnt.clone(),
         scene.experience_orb.clone(),
+        scene.item.clone(),
     );
     let mods = vec![mod_api::ModEntry::new("ruby", Box::new(renderers))].into();
     mod_platform::testing::with_mods(mods, || {
@@ -503,6 +608,75 @@ fn a_failed_renderer_draws_the_item_until_a_resource_reload_resolves_it_again() 
             assert_eq!(scene.spike.calls(), 2, "the reload resolved it again");
             assert_eq!(spike.len(), 4, "one quad and no item: {spike:?}");
             assert!(spike.iter().all(|v| (400.0..=401.0).contains(&above(v))));
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_dropped_item_draws_its_registered_renderer_with_its_item_state() {
+    in_scene(
+        "a_dropped_item_draws_its_registered_renderer_with_its_item_state",
+        |game, scene| {
+            let id = spawn_dropped_diamond(game);
+            let out = dropped_frame(game);
+            assert_eq!(out.len(), 4, "one quad and no vanilla item: {out:?}");
+            assert!(out.iter().all(|v| (700.0..=701.0).contains(&above(v))));
+            assert_eq!(scene.item.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(scene.item.id.load(Ordering::Relaxed), id);
+            assert_eq!(scene.item.age.load(Ordering::Relaxed), 41.5_f32.to_bits());
+            assert_eq!(
+                scene.item.partial.load(Ordering::Relaxed),
+                0.5_f32.to_bits()
+            );
+            assert!(!scene.item.has_living.load(Ordering::Relaxed));
+            assert_eq!(
+                *scene.item.stack_item.lock().unwrap(),
+                Some("minecraft:diamond".to_owned())
+            );
+            assert_eq!(scene.item.count.load(Ordering::Relaxed), 3);
+            assert_eq!(
+                scene.item.bob_offset.load(Ordering::Relaxed),
+                1.25_f32.to_bits()
+            );
+            assert_eq!(
+                scene.item.despawn_in.load(Ordering::Relaxed),
+                5958.5_f32.to_bits()
+            );
+        },
+    );
+}
+
+#[test]
+#[ignore = "daily"]
+fn a_failed_dropped_item_renderer_falls_through_to_the_vanilla_item() {
+    in_scene(
+        "a_failed_dropped_item_renderer_falls_through_to_the_vanilla_item",
+        |game, scene| {
+            scene.item.fail.store(true, Ordering::Relaxed);
+            spawn_dropped_diamond(game);
+            for frame in ["the failing frame", "the next frame"] {
+                let out = dropped_frame(game);
+                assert!(!out.is_empty(), "{frame}: its vanilla item");
+                assert!(
+                    out.iter().all(|v| above(v) < 2.0),
+                    "{frame}: no raised quad kept: {out:?}"
+                );
+                assert_eq!(
+                    scene.item.calls.load(Ordering::Relaxed),
+                    1,
+                    "{frame}: asked once, then no more"
+                );
+            }
+            assert_eq!(
+                *scene.item.stack_item.lock().unwrap(),
+                Some("minecraft:diamond".to_owned())
+            );
+            assert_eq!(scene.item.count.load(Ordering::Relaxed), 3);
+            assert_eq!(
+                scene.item.despawn_in.load(Ordering::Relaxed),
+                5958.5_f32.to_bits()
+            );
         },
     );
 }

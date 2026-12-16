@@ -1,0 +1,2 @@
+horizon-client game::native_entity_renderers_tests::a_dropped_item_draws_its_registered_renderer_with_its_item_state lib daily child-process
+horizon-client game::native_entity_renderers_tests::a_failed_dropped_item_renderer_falls_through_to_the_vanilla_item lib daily child-process

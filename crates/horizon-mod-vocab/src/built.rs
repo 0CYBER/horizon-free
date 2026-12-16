@@ -482,6 +482,7 @@ pub struct EntityRenderState {
     pub yaw: f32,
     pub pitch: f32,
     pub living: Option<super::LivingRenderState>,
+    pub item: Option<super::ItemRenderState>,
     pub values: super::EntityRenderStateValues,
 }
 impl From<EntityRenderState> for super::EntityRenderState {
@@ -493,6 +494,7 @@ impl From<EntityRenderState> for super::EntityRenderState {
             yaw,
             pitch,
             living,
+            item,
             values,
         } = v;
         Self {
@@ -502,6 +504,7 @@ impl From<EntityRenderState> for super::EntityRenderState {
             yaw,
             pitch,
             living,
+            item,
             values,
         }
     }
@@ -557,6 +560,27 @@ impl From<LivingRenderState> for super::LivingRenderState {
             has_red_overlay,
             pose,
             bed_orientation,
+        }
+    }
+}
+// exhaustive: the game builds it with a literal; mods only read it
+#[derive(horizon_mod_api_macros::Wire)]
+pub struct ItemRenderState {
+    pub stack: Option<ItemStack>,
+    pub bob_offset: f32,
+    pub despawn_in: Option<f32>,
+}
+impl From<ItemRenderState> for super::ItemRenderState {
+    fn from(v: ItemRenderState) -> Self {
+        let ItemRenderState {
+            stack,
+            bob_offset,
+            despawn_in,
+        } = v;
+        Self {
+            stack,
+            bob_offset,
+            despawn_in,
         }
     }
 }

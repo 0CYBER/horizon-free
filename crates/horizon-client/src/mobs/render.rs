@@ -264,6 +264,7 @@ pub fn entity_render_state(m: &Mob, id: u32, partial: f32) -> mod_api::EntityRen
         yaw: m.previous_yaw + super::living::wrap(m.yaw - m.previous_yaw) * partial,
         pitch: pose.x_rot,
         living: Some(living.into()),
+        item: None,
         values: Default::default(),
     }
     .into()

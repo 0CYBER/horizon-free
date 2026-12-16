@@ -4,8 +4,8 @@
 //! A renderer draws every entity of one entity type, named by its id (`mymod:bolt`). The game
 //! keeps the registrations from start and resolves each type's renderer on every resource load, so
 //! a frame hands an entity to the renderer of its type's slot and to no other mod.
-use crate::{BlockEntityDrawContext, ClientHost, EntityRef};
 use crate::wire::{Reader, Wire, WireError, Writer};
+use crate::{BlockEntityDrawContext, ClientHost, EntityRef};
 use std::{collections::BTreeMap, sync::Arc};
 
 /// Values a mod adds to one entity's extracted render state.
@@ -123,6 +123,9 @@ pub struct EntityRenderState {
     pub pitch: f32,
     /// A living entity's own frame (`LivingEntityRenderState`); none for any other entity.
     pub living: Option<LivingRenderState>,
+    /// A dropped item entity's own frame; none for any other entity. Set only on the
+    /// `minecraft:item` route.
+    pub item: Option<ItemRenderState>,
     /// Values supplied by render-state modifiers for this entity and view.
     pub values: EntityRenderStateValues,
 }
@@ -166,6 +169,29 @@ pub struct LivingRenderState {
     pub pose: crate::Pose,
     /// `bedOrientation`: the way the bed it sleeps in faces, while it sleeps in one.
     pub bed_orientation: Option<crate::Direction>,
+}
+/// What a dropped item entity's frame adds to [`EntityRenderState`]: the stack it shows and
+/// the numbers a redraw needs to match the vanilla dropped item. Plain values shared by
+/// native and wasm mods alike.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, horizon_mod_api_macros::Wire)]
+pub struct ItemRenderState {
+    /// The stack the item entity carries. `None` when it is empty or cannot be converted;
+    /// the renderer is still asked, and drawing nothing then hides the item.
+    pub stack: Option<crate::ItemStack>,
+    /// `bobOffset`: the item's random phase. Vanilla bobs it by
+    /// `sin(age / 10 + bob_offset) * 0.1 + 0.1` blocks and spins it by
+    /// `age / 20 + bob_offset` radians, with `age` the state's age, so a redraw under the
+    /// same pose keeps the vanilla phase. The pose a renderer starts from is the item's
+    /// feet, not bobbed and not spun.
+    pub bob_offset: f32,
+    /// Ticks until the item entity is discarded at age 6000, the partial tick included,
+    /// clamped at 0. `None` when its age is -32768, the never despawns sentinel.
+    ///
+    /// This is a client-side estimate derived from the item's tracked age since it first
+    /// appeared. It cannot reliably match the server's discard decision for items first
+    /// tracked after spawning, unless the server's lifetime information is available in code.
+    pub despawn_in: Option<f32>,
 }
 
 /// A mod's entity renderer: NeoForge's `EntityRenderer`, held by the game for every entity of the
@@ -277,6 +303,7 @@ mod tests {
             yaw: 0.0,
             pitch: 0.0,
             living: None,
+            item: None,
             values: EntityRenderStateValues::default(),
         };
         let (mut bolt, mut dart) = (Light::default(), Light::default());

@@ -25,16 +25,18 @@ impl Game<'_> {
             && let Some(resolved) = super::native_entity_renderers::thrown_renderer(t)
         {
             let partial = alpha as f32;
-            let mut entity: mod_api::EntityRenderState = mod_api::__private::built::EntityRenderState {
-                id: a.id,
-                partial,
-                age: a.age as f32 + partial,
-                yaw: a.previous_yaw + partial * (a.yaw - a.previous_yaw),
-                pitch: a.previous_pitch + partial * (a.pitch - a.previous_pitch),
-                living: None,
-                values: Default::default(),
-            }
-            .into();
+            let mut entity: mod_api::EntityRenderState =
+                mod_api::__private::built::EntityRenderState {
+                    id: a.id,
+                    partial,
+                    age: a.age as f32 + partial,
+                    yaw: a.previous_yaw + partial * (a.yaw - a.previous_yaw),
+                    pitch: a.previous_pitch + partial * (a.pitch - a.previous_pitch),
+                    living: None,
+                    item: None,
+                    values: Default::default(),
+                }
+                .into();
             if let Some(entity_ref) = self.entity(a.id) {
                 super::native_entity_render_state_modifiers::apply(
                     self,
