@@ -161,6 +161,7 @@ fn axe_disabled_shield_posts_finish() {
                 knockback: false,
                 canceled: false,
                 dealt: 0.0,
+                shoulders_to_remove: false,
             },
             (None, false),
             HurtSource {

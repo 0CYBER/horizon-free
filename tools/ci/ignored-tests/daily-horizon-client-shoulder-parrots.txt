@@ -1,0 +1,5 @@
+horizon-client game::potions::potion_contents_tests::a_harming_splash_spares_the_shoulder_parrot_it_just_released lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::a_hit_refused_by_the_hurt_cooldown_still_takes_the_shoulder_parrot_off lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::a_hit_within_twenty_ticks_of_landing_keeps_the_shoulder_parrot lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::a_normal_hit_takes_the_shoulder_parrot_off_inside_the_hit lib daily resources
+horizon-client game::shoulders::mod_parrot_tests::a_peaceful_hit_scaled_to_zero_still_takes_the_shoulder_parrot_off lib daily resources

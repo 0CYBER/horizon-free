@@ -99,6 +99,13 @@ impl Game<'_> {
                     armor_weapon,
                 )?
         };
+        // `Player.hurtServer` offset 48, before difficulty scaling and
+        // `super.hurtServer`: the shoulder parrots come off inside the hit,
+        // before the helmet/armour wear and the finish that broadcasts the
+        // damage, even when the hit is refused later or scaled to zero.
+        if hit.shoulders_to_remove() {
+            self.remove_entities_on_shoulder();
+        }
         if let Some(damage) = hit.helmet_damage() {
             let hit_source = hit.source(attack);
             self.hurt_helmet(&hit_source, damage);

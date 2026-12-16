@@ -504,3 +504,50 @@ fn a_splash_potion_keeps_ambient_and_particles_and_ties_the_icon_to_them() {
     assert_eq!(flags(&game, "speed"), Some((false, false, false, 900)));
     assert_eq!(flags(&game, "haste"), Some((true, true, true, 900)));
 }
+
+/// A harming splash hurts its player, whose shoulder parrot comes off
+/// inside that hurt (`Player.hurtServer` offset 48). The splash gathered
+/// its mob targets before the player pass, as vanilla does, so the
+/// just-released parrot is not a target of the same splash.
+#[test]
+#[ignore = "daily"]
+fn a_harming_splash_spares_the_shoulder_parrot_it_just_released() {
+    let mut resources = None;
+    let mut game = player_game(&mut resources);
+    game.set_game_mode(horizon_client::command::args::GameMode::Survival);
+    game.world.game_time = 100;
+    let parrot = Tag::compound([("id", Tag::String("minecraft:parrot".into()))]);
+    game.level.player_extra = Some(Tag::compound([("ShoulderEntityLeft", parrot)]));
+    let stack = ItemStack::new("minecraft:splash_potion", 1).with_potion("minecraft:harming");
+    game.splash(
+        &stack,
+        Vec3::new(0.5, 64.0, 0.5),
+        None,
+        None,
+        0,
+        &PotionOwner::default(),
+        true,
+        Vec3::ZERO,
+    );
+    assert!(
+        game.player.as_ref().unwrap().health.health() < 20.0,
+        "the splash hurt the player"
+    );
+    assert!(
+        game.level
+            .player_extra
+            .as_ref()
+            .and_then(|e| e.get("ShoulderEntityLeft"))
+            .is_none_or(|t| matches!(t, Tag::Compound(c) if c.is_empty())),
+        "the parrot came off inside the hurt"
+    );
+    let back = game
+        .mobs
+        .iter()
+        .find(|m| !m.removed && m.species() == horizon_client::mobs::Species::Parrot)
+        .expect("the parrot is back in the world");
+    assert_eq!(
+        back.health, back.attrs.max_health,
+        "the same splash did not also hit the parrot it released"
+    );
+}
