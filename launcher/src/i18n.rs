@@ -7,6 +7,7 @@
 //! (`Settings::language`). Translations are Horizon's own, written for this launcher.
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::OnceLock;
 
@@ -602,42 +603,109 @@ impl Language {
     }
 }
 
+// `set`/`table` index by discriminant alone, so the declaration order must
+// stay `Language::ALL`'s order; fail compilation if a variant moves.
+const _: () = {
+    let mut i = 0;
+    while i < Language::ALL.len() {
+        assert!(Language::ALL[i] as usize == i);
+        i += 1;
+    }
+};
+
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
 /// Shows the launcher in `language` from now on.
 pub fn set(language: Language) {
-    let i = Language::ALL
-        .iter()
-        .position(|l| *l == language)
-        .unwrap_or(0);
-    CURRENT.store(i as u8, Ordering::Relaxed);
+    // The fieldless discriminants follow `Language::ALL`'s order (the same
+    // sequence as the enum's declarations), so the discriminant is the index.
+    CURRENT.store(language as u8, Ordering::Relaxed);
 }
 
 pub fn current() -> Language {
     Language::ALL[CURRENT.load(Ordering::Relaxed) as usize % Language::ALL.len()]
 }
 
-type Table = HashMap<String, &'static str>;
+/// FxHash (the rustc hash): rotate, xor, multiply. The tables are only ever
+/// looked up by key, never iterated in an observable order, and keys here are
+/// the launcher's own strings, so a fast non-cryptographic hash is safe and
+/// much cheaper per insert and lookup than SipHash.
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl FxHasher {
+    #[inline]
+    fn add(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+
+impl Hasher for FxHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        let (chunks, remainder) = bytes.as_chunks::<8>();
+        for chunk in chunks {
+            self.add(u64::from_le_bytes(*chunk));
+        }
+        if !remainder.is_empty() {
+            let mut buf = [0u8; 8];
+            buf[..remainder.len()].copy_from_slice(remainder);
+            self.add(u64::from_le_bytes(buf));
+        }
+    }
+
+    #[inline]
+    fn write_u8(&mut self, n: u8) {
+        self.add(u64::from(n));
+    }
+
+    #[inline]
+    fn write_u16(&mut self, n: u16) {
+        self.add(u64::from(n));
+    }
+
+    #[inline]
+    fn write_u32(&mut self, n: u32) {
+        self.add(u64::from(n));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, n: u64) {
+        self.add(n);
+    }
+
+    #[inline]
+    fn write_usize(&mut self, n: usize) {
+        self.add(n as u64);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type Table = HashMap<String, &'static str, BuildHasherDefault<FxHasher>>;
 
 fn table(language: Language) -> &'static Table {
-    static TABLES: OnceLock<Vec<Table>> = OnceLock::new();
+    // Each language's table loads on first use of that language only: the
+    // player sees one language, so parsing all 87 catalogs (~12 MB of JSON)
+    // at the first lookup put every other language's parse on startup.
+    static TABLES: OnceLock<Vec<OnceLock<Table>>> = OnceLock::new();
     let tables = TABLES.get_or_init(|| {
         Language::ALL
             .iter()
-            .map(|l| {
-                serde_json::from_str::<HashMap<String, String>>(l.source())
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(en, said)| (en, &*Box::leak(said.into_boxed_str())))
-                    .collect()
-            })
-            .collect()
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
     });
-    let i = Language::ALL
-        .iter()
-        .position(|l| *l == language)
-        .unwrap_or(0);
-    &tables[i]
+    debug_assert_eq!(Language::ALL[language as usize], language);
+    tables[language as usize].get_or_init(|| {
+        serde_json::from_str::<HashMap<String, String, BuildHasherDefault<FxHasher>>>(
+            language.source(),
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(en, said)| (en, &*Box::leak(said.into_boxed_str())))
+        .collect()
+    })
 }
 
 /// `en` in `language`, or `en` itself where the table lacks it.
