@@ -24,6 +24,7 @@ attribute and a row per target; both rows find it. The limit: rows carry no file
 name. Two marked functions of one name in one package are satisfied by one row naming either; the daily run, which
 runs each row by its exact path, still fails a row whose test does not run.
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -73,24 +74,94 @@ def target_kind(member, path):
     return "bin" if inside == "src/main.rs" else "lib"
 
 
+# An `#[ignore...]` attribute as `rust_tests.functions` sees it in blanked text (comments and strings
+# already blank to spaces there, so no raw-text search is needed before it).
+IGNORE_ATTR = re.compile(r"#\s*\[\s*ignore(?![\w:])")
+_WHITESPACE = re.compile(r"\s+")
+
+
+def ignored_in_file(path, source, packages, kind):
+    """The unconditionally `#[ignore]`d test functions of one file, exactly as
+    `rust_tests.functions(source, DAILY_KEEP)` reports them: only a function an `#[ignore...]` attribute
+    precedes can be one, so build just those (body and attributes read as in `rust_tests.functions`) in
+    function order, instead of rebuilding every function in the file."""
+    text = rust_tests.blank(source, rust_tests.DAILY_KEEP)
+    candidates = {}
+    seen = set()
+    for attribute in IGNORE_ATTR.finditer(text):
+        # The attributed function is the first `fn` outside any attribute's arguments: an intervening
+        # attribute can carry a `fn` token tree (`#[cfg_attr(any(), custom(fn fake()))]` before the real
+        # `#[test] fn`), which is inside that attribute's `[...]` and must not be taken for it.
+        match = None
+        depth = 0
+        position = attribute.start()
+        for candidate in rust_tests.FN.finditer(text, attribute.start()):
+            for char in text[position:candidate.start()]:
+                if char == "[":
+                    depth += 1
+                elif char == "]" and depth:
+                    depth -= 1
+            position = candidate.start()
+            if depth:
+                continue
+            match = candidate
+            break
+        if match is None or match.start() in seen:
+            continue
+        seen.add(match.start())
+        brace = -1
+        depth = 0
+        for index in range(match.end(), len(text)):
+            char = text[index]
+            if char == ">" and text[index - 1] == "-":
+                continue  # `->`, not a closing angle bracket
+            if char in "(<[":
+                depth += 1
+            elif char in ")>]" and depth:
+                depth -= 1
+            elif char == ";" and not depth:
+                break
+            elif char == "{" and not depth:
+                brace = index
+                break
+        if brace < 0:
+            continue
+        start = match.start()
+        index = start - 1
+        bracket = 0
+        while index >= 0:
+            char = text[index]
+            if char == "]":
+                bracket += 1
+            elif char == "[":
+                bracket -= 1
+            elif char in "{};" and not bracket:
+                break
+            index -= 1
+        prefix = text[index + 1:start]
+        attributes = tuple(_WHITESPACE.sub("", attribute_path)
+                           for attribute_path in rust_tests.ATTRIBUTE.findall(prefix))
+        candidates[start] = rust_tests.Function(match[1], text.count("\n", 0, start) + 1, attributes, prefix, "")
+    return [(path, function.line, function.name, packages, kind, function.is_daily)
+            for _, function in sorted(candidates.items()) if function.is_test and function.is_ignored]
+
+
 def ignored_functions(root=ROOT):
     """(path, line, function name, packages, target kind, daily) of every unconditionally `#[ignore]`d test
     function in the tracked sources of every workspace."""
     owners = source_packages()
+    folders = sorted(owners, key=len, reverse=True)  # longest first: the first match is the deepest folder
     listing = subprocess.run(["git", "ls-files", "-z", "--", "*.rs"], cwd=root, capture_output=True, text=True,
                              check=True)
     found = []
     for path in filter(None, listing.stdout.split("\0")):
-        folder = max((member for member in owners if path.startswith(member + "/")), key=len, default=None)
+        folder = next((member for member in folders if path.startswith(member + "/")), None)
         if folder is None:
             continue
         source = (root / path).read_text(errors="replace")
         if "ignore" not in source:
             continue
-        for function in rust_tests.functions(source, rust_tests.DAILY_KEEP):
-            if function.is_test and function.is_ignored:
-                found.append((path, function.line, function.name, owners[folder], target_kind(folder, path),
-                              function.is_daily))
+        found.extend(ignored_in_file(path, source, owners[folder], target_kind(folder, path)))
     return found
 
 
