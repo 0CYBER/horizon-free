@@ -316,11 +316,13 @@ when 0.2 went on by default ([hdr-linear-light.md](../design/hdr-linear-light.md
 
 ## Not there yet
 
-An overlay showing what each pass draws (F3 already shows what each costs). Block entities kept on the GPU (chests, banners) cast
-no shadow into a pack's shadow map yet.
+An overlay showing what each pass draws (F3 already shows what each costs).
 
 ## Changelog
 
+- 2026-12-16: API 0.2 (fix): block entities kept on the GPU (chests, signs, banners, shulker boxes and the
+  other cached ones) cast into a pack's `shadow_map` like the rest of the entities, in view or not (#24899, step 5 of #14583).
+  No WGSL name changes.
 - 2026-12-16: API 0.2 (addition): `[shadow] entities_option`: a bool option entities cast into the shadow map
   while it is on (#24891). While it is off the map holds the terrain alone and entities draw vanilla's round
   shadows, as without a map. Like the size options it needs no `override`.

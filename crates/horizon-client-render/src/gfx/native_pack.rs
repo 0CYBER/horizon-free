@@ -1959,11 +1959,27 @@ file = \"material.wgsl\"
             label: None,
             entries: &super::super::entity_binding_entries(),
         });
+        // And the retained block entities' draw, their place (the renderer's static entity
+        // group 1).
+        let retained = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
         let shape = TerrainShape {
             pbr: Some(&pbr),
             entity_maps: [None, None],
             looks: Some(&looks),
             entities: &entities,
+            retained_entities: &retained,
             ..terrain_shape(&globals, &empty)
         };
         let report = pack("[material]\nfile = \"material.wgsl\"\n[shadow]\n[displacement]\n");
