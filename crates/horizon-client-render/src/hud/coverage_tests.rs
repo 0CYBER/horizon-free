@@ -1073,3 +1073,112 @@ fn loaded_gui_textured_blit_samples_and_rescales_the_original_inventory_texture(
         ),
     );
 }
+
+/// Installing a `HudAtlas` wires its pack core GUI shaders (`position_tex_color`, `gui`, `text`)
+/// alongside its sprite animations so startup menus draw with the pack's shaders before the world
+/// renderer handoff.
+#[test]
+fn installing_a_hud_atlas_enables_its_pack_core_gui_shaders() {
+    let _gpu = crate::gfx::test_gpu::lock();
+    let base = tempfile::tempdir().unwrap();
+    let bg_path = base
+        .path()
+        .join("assets/minecraft/textures/gui/menu_background.png");
+    std::fs::create_dir_all(bg_path.parent().unwrap()).unwrap();
+    let mut bg = png::Encoder::new(std::fs::File::create(&bg_path).unwrap(), 1, 1);
+    bg.set_color(png::ColorType::Rgba);
+    bg.set_depth(png::BitDepth::Eight);
+    bg.write_header()
+        .unwrap()
+        .write_image_data(&[0, 255, 0, 255])
+        .unwrap();
+    let source = crate::resource_source::ResourceSource::directory(base.path().to_owned());
+
+    let pack = tempfile::tempdir().unwrap();
+    let pack_bg_path = pack
+        .path()
+        .join("assets/minecraft/textures/gui/menu_background.png");
+    std::fs::create_dir_all(pack_bg_path.parent().unwrap()).unwrap();
+    std::fs::copy(&bg_path, &pack_bg_path).unwrap();
+    write_gui_fixture_shader(
+        pack.path(),
+        "position_tex_color",
+        "#version 330\n\
+         layout(std140) uniform Projection { mat4 ProjMat; };\n\
+         layout(std140) uniform DynamicTransforms { mat4 ModelViewMat; };\n\
+         in vec3 Position; in vec4 Color; in vec2 UV0;\n\
+         void main() { gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0); }\n",
+        "#version 330\n\
+         uniform sampler2D Sampler0; out vec4 frag;\n\
+         void main() { vec4 s = texture(Sampler0, vec2(0.5)); frag = vec4(s.g, 0.0, s.a, 1.0); }\n",
+    );
+    write_gui_fixture_shader(
+        pack.path(),
+        "gui",
+        "#version 330\n\
+         layout(std140) uniform Projection { mat4 ProjMat; };\n\
+         layout(std140) uniform DynamicTransforms { mat4 ModelViewMat; };\n\
+         in vec3 Position; in vec4 Color;\n\
+         void main() { gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0); }\n",
+        "#version 330\n\
+         out vec4 frag;\n\
+         void main() { frag = vec4(0.0, 0.0, 1.0, 1.0); }\n",
+    );
+    write_gui_fixture_shader(
+        pack.path(),
+        "text",
+        "#version 330\n\
+         layout(std140) uniform Projection { mat4 ProjMat; };\n\
+         layout(std140) uniform DynamicTransforms { mat4 ModelViewMat; };\n\
+         in vec3 Position; in vec4 Color; in vec2 UV0;\n\
+         void main() { gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0); }\n",
+        "#version 330\n\
+         uniform sampler2D Sampler0; out vec4 frag;\n\
+         void main() { frag = texture(Sampler0, vec2(0.5)); }\n",
+    );
+
+    let atlas = HudAtlas::build_over(
+        &crate::resource_source::ResourceSource::directory(pack.path().to_owned()),
+        &source,
+    )
+    .unwrap();
+    assert!(atlas.blit_shader.is_some());
+    assert!(atlas.gui_shader.is_some());
+    assert!(atlas.text_shaders.gui.is_some());
+
+    let Some(mut gpu) = Gpu::with_pixels(atlas.width, atlas.height, &atlas.pixels()) else {
+        return;
+    };
+    gpu.hud.install_atlas(&gpu.device, &atlas);
+
+    // Menu background must use the pack's `position_tex_color` shader (magenta), not native tiles (green).
+    let mut bg_batch = HudBatch::scratch([4, 2]);
+    crate::ui::menu_background(&mut bg_batch, &atlas, 0.0, 0.0, 4.0, 2.0, false);
+    gpu.prepare(&bg_batch);
+    let (bg_pixels, _) = gpu.draw(&bg_batch, 0.0, 0.0, true);
+    assert!(
+        bg_pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [255, 0, 255, 255]),
+        "expected pack position_tex_color output, got {bg_pixels:?}"
+    );
+
+    // GUI fills must use the pack's `core/gui` shader (blue), not the native fill (red).
+    let mut fill_batch = HudBatch::scratch([4, 2]);
+    fill_batch.fill(&atlas, 0.0, 0.0, 4.0, 2.0, rgba(255, 0, 0, 255));
+    gpu.prepare(&fill_batch);
+    let (fill_pixels, _) = gpu.draw(&fill_batch, 0.0, 0.0, true);
+    assert!(
+        fill_pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [0, 0, 255, 255]),
+        "expected pack core/gui output, got {fill_pixels:?}"
+    );
+
+    assert!(gpu.hud.pack_text.is_some());
+    assert!(gpu.hud.font_pages().is_some());
+}

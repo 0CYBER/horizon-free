@@ -179,6 +179,23 @@ pub(super) fn load_shaders(
     atlas.lightmap_shader = load_lightmap(root, defaults);
 }
 
+impl super::HudRenderer {
+    /// Install an atlas's sprite animations and pack core GUI shaders (`core/text`,
+    /// `core/gui`, `core/position_tex_color`). Shared by the startup loading renderer
+    /// and the world renderer so startup menus render with the pack's shaders before
+    /// the world handoff.
+    pub fn install_atlas(&mut self, device: &wgpu::Device, atlas: &super::HudAtlas) {
+        self.sprite_animations = atlas
+            .sprite_animations
+            .iter()
+            .map(|(rect, animation)| (*rect, animation.clone(), (usize::MAX, 0, 0)))
+            .collect();
+        self.set_text_shaders(device, &atlas.text_shaders);
+        self.set_gui_shader(device, atlas.gui_shader.as_deref());
+        self.set_blit_shader(device, atlas.blit_shader.as_deref());
+    }
+}
+
 /// The packs' `core/lightmap` shader, when a pack replaces either stage. The pipeline's vertex
 /// stage is `core/screenquad.vsh` (`RenderPipelines.LIGHTMAP`): there is no `lightmap.vsh` for
 /// the defaults to fall back to, so a pack that ships only the fragment stage — how fullbright

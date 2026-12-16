@@ -91,20 +91,7 @@ pub(super) fn build_renderer(
     // adopted. Configure the world swapchain before its first gameplay frame instead of
     // waiting for `Game::apply_settings` after the handoff.
     renderer.set_present_mode(vsync, settings.present_mode);
-    renderer.hud.sprite_animations = atlas
-        .sprite_animations
-        .iter()
-        .map(|(rect, animation)| (*rect, animation.clone(), (usize::MAX, 0, 0)))
-        .collect();
-    renderer
-        .hud
-        .set_text_shaders(&renderer.device, &atlas.text_shaders);
-    renderer
-        .hud
-        .set_gui_shader(&renderer.device, atlas.gui_shader.as_deref());
-    renderer
-        .hud
-        .set_blit_shader(&renderer.device, atlas.blit_shader.as_deref());
+    renderer.hud.install_atlas(&renderer.device, atlas);
     pack.item_renderer
         .prepare_glint_atlas(renderer.device.limits().max_texture_dimension_2d, filtering)?;
     renderer.set_lines_shader(atlas.lines_shader.as_deref());
@@ -207,11 +194,7 @@ pub(super) fn loading_renderer(
         previous.map(|r| r.display_reading()).unwrap_or_default(),
     ))?;
     if let Some(atlas) = atlas {
-        renderer.hud.sprite_animations = atlas
-            .sprite_animations
-            .iter()
-            .map(|(rect, animation)| (*rect, animation.clone(), (usize::MAX, 0, 0)))
-            .collect();
+        renderer.hud.install_atlas(&renderer.device, atlas);
     }
     Ok(renderer)
 }
