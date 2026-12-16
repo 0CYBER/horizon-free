@@ -342,6 +342,7 @@ impl Title {
             return screen.draw(batch, atlas, cursor, phases);
         }
         let mut fade_from = None;
+        let mut main_fade = None;
         let mut row_tooltip = Vec::new();
         if crate::widgets::narrating()
             && let Some(info) = self.narration()
@@ -351,13 +352,21 @@ impl Title {
         match &self.mode {
             Mode::Main => {
                 phases(crate::screen_draw::RenderPhase::Background, batch);
+                // `TitleScreen.extractRenderState`: the panorama behind this
+                // is not faded; the logo takes `ARGB.white(fade)` unless kept
+                // through the fade, and everything drawn from here — splash,
+                // version text, credits button, the menu buttons below —
+                // takes the fade as its widget alpha.
+                let fade = self.title_fade(self.fade_now());
+                let logo_tint = self.logo_tint(fade);
                 if self.title_banner_parallax.get()
                     && crate::options_ui::HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
                 {
-                    self.draw_main_logo(atlas, batch, w, h, cursor);
+                    self.draw_main_logo(atlas, batch, w, h, cursor, logo_tint);
                 } else {
-                    draw_logo(atlas, batch, w);
+                    draw_logo(atlas, batch, w, logo_tint);
                 }
+                main_fade = Some((batch.vertices.len(), fade));
                 if let Some(splash) = self.splash_text(hide_splash) {
                     let tw = HudBatch::text_width(atlas, splash);
                     let start = batch.vertices.len();
@@ -1052,6 +1061,9 @@ impl Title {
         }
         if let Some(from) = fade_from {
             self.draw_onboarding_logo(atlas, batch, w, from);
+        }
+        if let Some((from, fade)) = main_fade {
+            fade_vertices_since(batch, from, fade);
         }
         phases(crate::screen_draw::RenderPhase::Foreground, batch);
         if let Mode::Create {

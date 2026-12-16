@@ -46,7 +46,7 @@ impl Onboarding {
     }
 
     /// `Mth.clampedMap(fade, 0.5, 1, 0, 1)`.
-    fn widget_alpha(fade: f32) -> f32 {
+    pub(super) fn widget_alpha(fade: f32) -> f32 {
         ((fade.clamp(0.0, 1.0) - 0.5) / 0.5).clamp(0.0, 1.0)
     }
 
@@ -300,13 +300,8 @@ impl Title {
             return;
         };
         let alpha = screen.alpha.get();
-        if alpha < 1.0 {
-            for vertex in &mut batch.vertices[from..] {
-                let a = (f32::from((vertex.color >> 24) as u8) * alpha).round() as u32;
-                vertex.color = vertex.color & 0x00FF_FFFF | a << 24;
-            }
-        }
-        super::draw_logo(atlas, batch, w);
+        super::fade_vertices_since(batch, from, alpha);
+        super::draw_logo(atlas, batch, w, u32::MAX);
     }
 }
 

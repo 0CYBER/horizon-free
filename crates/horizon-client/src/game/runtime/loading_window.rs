@@ -511,10 +511,14 @@ pub(super) fn start_game<'a>(
                 .with_user(|| game.options.player_name());
             title.last_server = game.settings.file.string("lastServer");
             title.skip_multiplayer_warning = game.settings.file.bool("skipMultiplayerWarning");
-            // Gui.addInitialScreens: the accessibility onboarding comes first.
-            if game.settings.file.bool("onboardAccessibility") {
+            // Gui.addInitialScreens: the accessibility onboarding comes first,
+            // and having queued it makes the initial title keep its logo
+            // through the fade-in (`new TitleScreen(true, LogoRenderer(keep))`).
+            let onboarding = game.settings.file.bool("onboardAccessibility");
+            if onboarding {
                 title.start_onboarding();
             }
+            title.start_title_fade(onboarding);
             game.show_title(title);
         }
     }

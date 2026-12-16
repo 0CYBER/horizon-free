@@ -298,7 +298,21 @@ impl HudBatch {
         source: [f32; 2],
         dims: [f32; 2],
     ) {
-        self.texture_blit_cut(atlas, texture, dest, source, dims, false);
+        self.texture_blit_tinted(atlas, texture, dest, source, dims, u32::MAX);
+    }
+
+    /// [`Self::texture_blit`] tinted with `color` (`GuiGraphicsExtractor.blit`'s
+    /// last argument, as `LogoRenderer` passes `ARGB.white(fade)`).
+    pub fn texture_blit_tinted(
+        &mut self,
+        atlas: &HudAtlas,
+        texture: &str,
+        dest: [f32; 4],
+        source: [f32; 2],
+        dims: [f32; 2],
+        color: u32,
+    ) {
+        self.texture_blit_cut(atlas, texture, dest, source, dims, false, color);
     }
 
     /// [`Self::texture_blit`] whose fallback cuts the baked sprite by its own pixel size
@@ -311,7 +325,7 @@ impl HudBatch {
         source: [f32; 2],
         dims: [f32; 2],
     ) {
-        self.texture_blit_cut(atlas, texture, dest, source, dims, true);
+        self.texture_blit_cut(atlas, texture, dest, source, dims, true, u32::MAX);
     }
 
     fn texture_blit_cut(
@@ -322,31 +336,24 @@ impl HudBatch {
         [u, v]: [f32; 2],
         dims: [f32; 2],
         baked: bool,
+        color: u32,
     ) {
         let [x, y, w, h] = dest;
-        self.pack_blit(
-            atlas,
-            texture,
-            dest,
-            [u, v, w, h],
-            dims,
-            u32::MAX,
-            |batch| {
-                if let Some(mut r) = atlas.sprites.get(texture).copied() {
-                    let [tw, th] = if baked {
-                        [r.w as f32, r.h as f32]
-                    } else {
-                        dims
-                    };
-                    let (du, dv) = ((r.u1 - r.u0) / tw, (r.v1 - r.v0) / th);
-                    r.u0 += u * du;
-                    r.v0 += v * dv;
-                    r.u1 = r.u0 + w * du;
-                    r.v1 = r.v0 + h * dv;
-                    batch.rect_uv(x, y, w, h, r, u32::MAX);
-                }
-            },
-        );
+        self.pack_blit(atlas, texture, dest, [u, v, w, h], dims, color, |batch| {
+            if let Some(mut r) = atlas.sprites.get(texture).copied() {
+                let [tw, th] = if baked {
+                    [r.w as f32, r.h as f32]
+                } else {
+                    dims
+                };
+                let (du, dv) = ((r.u1 - r.u0) / tw, (r.v1 - r.v0) / th);
+                r.u0 += u * du;
+                r.v0 += v * dv;
+                r.u1 = r.u0 + w * du;
+                r.v1 = r.v0 + h * dv;
+                batch.rect_uv(x, y, w, h, r, color);
+            }
+        });
     }
 }
 
