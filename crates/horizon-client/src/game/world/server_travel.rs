@@ -276,6 +276,12 @@ impl Trip {
     fn holds_movement(&self) -> bool {
         self.hold || self.respawn.is_some() || self.world_spawn
     }
+
+    /// A trip carrying a parked vehicle from another level needs the server thread's level table
+    /// (`arrive_vehicle`) and stays on the server until it lands.
+    fn needs_server(&self) -> bool {
+        self.vehicle.is_some()
+    }
 }
 
 impl Game<'_> {
@@ -355,13 +361,15 @@ impl Game<'_> {
 
     /// Release movement after completed or replaced arrivals. A spawn search can requeue
     /// itself while a candidate chunk loads: that still owns the hold until it finishes.
+    /// Any guest with `g.landing` set and no matching trip left in `server_trips` is also
+    /// released so a dropped or transferred trip can never freeze movement permanently.
     fn release_held_arrivals(&mut self) {
         let Some(host) = self.lan.as_mut() else {
             return;
         };
         for i in 0..host.hub.guests.len() {
             let g = &host.hub.guests[i];
-            if !g.tp_held {
+            if !g.tp_held && !g.landing {
                 continue;
             }
             let conn = g.conn;
@@ -394,6 +402,13 @@ impl Game<'_> {
     /// alone until it arrives.
     pub(super) fn on_server_trip(&self, conn: u32) -> bool {
         self.server_trips.iter().any(|t| t.conn == conn)
+    }
+
+    /// Whether `conn` has an active trip that requires the server thread's level table.
+    pub(super) fn server_trip_needs_server(&self, conn: u32) -> bool {
+        self.server_trips
+            .iter()
+            .any(|t| t.is(conn) && t.needs_server())
     }
 
     /// Moves any in-flight `server_trips` belonging to `conns` from this game into `dest`:
@@ -441,7 +456,6 @@ impl Game<'_> {
             .iter()
             .any(|t| t.dim == dim && t.vehicle.is_some())
     }
-
     /// Whether a vehicle waits in `dim` for its rider to arrive elsewhere:
     /// that level stays open until it has moved.
     pub(super) fn vehicle_waits_in(&self, dim: Dim) -> bool {

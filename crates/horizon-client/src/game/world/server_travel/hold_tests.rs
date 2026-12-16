@@ -750,3 +750,20 @@ fn a_gateway_jump_holds_the_player_until_its_exit_is_found() {
         "unheld, the same falling step is accepted"
     );
 }
+
+#[test]
+#[ignore = "daily"]
+fn orphaned_landing_without_a_trip_is_released_on_the_next_travel_tick() {
+    let mut resources = None;
+    let (mut game, _rx) = server(&mut resources);
+    game.lan.as_mut().unwrap().hub.guests.update(0, |g| {
+        g.landing = true;
+        g.tp_held = false;
+    });
+    assert!(game.server_trips.is_empty());
+    game.tick_server_travel();
+    assert!(
+        !landing(game.lan.as_ref().unwrap()),
+        "an orphaned g.landing with no active server trip must be cleared"
+    );
+}

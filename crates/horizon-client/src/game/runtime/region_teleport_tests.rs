@@ -4352,3 +4352,88 @@ fn a_native_mod_reaches_players_in_every_region_and_its_tasks_run_where_their_pl
         });
     });
 }
+
+/// Dying in a non-Overworld resident region with no bed and respawning into a newly created Overworld region
+/// at world spawn must leave movement unlocked so walking away updates the server-side position and digging
+/// blocks does not trip reach checks.
+#[test]
+#[ignore = "daily"]
+fn respawning_from_another_region_into_a_new_overworld_region_updates_position_and_allows_digging()
+{
+    on_server_stack(|| {
+        let mut resources = None;
+        let (mut game, bots) = alpha_in_a_region(&mut resources, "region-respawn-freeze", true);
+        let alpha = &bots[0];
+        let bravo = &bots[1];
+        // Move Alpha into the End far from spawn (with no bed) and keep Bravo in a distant Overworld region
+        // so Overworld stays split and world spawn (0, 0) has no owning region yet.
+        alpha.command("setworldspawn 0 64 0");
+        ticks(&mut game, "world spawn set", 10);
+        alpha.command("execute in minecraft:the_end run tp @s 3254.5 118.0 -2090.5");
+        until(&mut game, "Alpha in the End", 240, |g| {
+            find(g, "Alpha").is_some_and(|h| h.dimension == Dim::End.id() && h.moves)
+        });
+        let deaths = alpha.seen.lock().unwrap().deaths;
+        let respawns = alpha.seen.lock().unwrap().respawns;
+        alpha.command("kill @s");
+        until(&mut game, "Alpha died in the End", 120, |_| {
+            alpha.seen.lock().unwrap().deaths > deaths
+        });
+        alpha.respawn();
+        until(
+            &mut game,
+            "Alpha respawned in a new Overworld region ready to move",
+            240,
+            |g| {
+                alpha.seen.lock().unwrap().respawns > respawns
+                    && find(g, "Alpha").is_some_and(|h| {
+                        h.dimension == Dim::Overworld.id() && h.region.is_some() && h.moves
+                    })
+            },
+        );
+        // Enable flight so step_to can walk 20 blocks smoothly across any terrain without colliding.
+        alpha.command("gamemode creative @s");
+        ticks(&mut game, "creative mode applied", 10);
+        let start = find(&mut game, "Alpha").unwrap().position;
+        let target_x = start[0] - 20.0;
+        let target_y = start[1] + 5.0;
+        let target_z = start[2] - 15.0;
+        for step in 1..=40 {
+            let t = f64::from(step) / 40.0;
+            alpha.step_to(
+                start[0] + (target_x - start[0]) * t,
+                start[1] + (target_y - start[1]) * t,
+                start[2] + (target_z - start[2]) * t,
+            );
+            ticks(&mut game, "walk step", 1);
+        }
+        until(&mut game, "Alpha's server position moved away from spawn", 60, |g| {
+            find(g, "Alpha").is_some_and(|h| (h.position[0] - target_x).abs() < 2.0)
+        });
+        let after = find(&mut game, "Alpha").unwrap().position;
+        assert!(
+            (after[0] - start[0]).hypot(after[2] - start[2]) > 15.0,
+            "server position stayed frozen at {start:?} (after: {after:?})"
+        );
+        // Dig a block next to the new position: must not trip reach anticheat or kick.
+        let dig_pos = [
+            after[0].floor() as i32,
+            (after[1] - 1.0).floor() as i32,
+            after[2].floor() as i32,
+        ];
+        alpha.send(S::PlayerAction(play::PlayerAction {
+            action: 0,
+            pos: dig_pos,
+            direction: 1,
+            sequence: 1,
+        }));
+        ticks(&mut game, "dig processed", 10);
+        for b in [alpha, bravo] {
+            assert!(
+                b.seen.lock().unwrap().left.is_none(),
+                "{} was kicked after respawn + walk + dig",
+                b.name
+            );
+        }
+    });
+}

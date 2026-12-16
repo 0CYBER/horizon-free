@@ -6119,6 +6119,24 @@ impl Hub {
                 | S::SpectatorAction(_)
                 | S::PlayerCommand(_)
                     if !self.guests[i].client_loaded() => {}
+                // While landing on a server trip (matching `move_player`), block
+                // gameplay actions, but preserve sprint-state reports (1 = START_SPRINTING,
+                // 2 = STOP_SPRINTING) and acknowledge discarded predicted block/item
+                // interactions so client predictions do not stay unresolved.
+                S::PlayerAction(p) if self.guests[i].landing => {
+                    if matches!(p.action, 0..=3) {
+                        self.ack(conn, p.sequence);
+                    }
+                }
+                S::UseItemOn(p) if self.guests[i].landing => {
+                    self.ack(conn, p.sequence);
+                }
+                S::UseItem(p) if self.guests[i].landing => {
+                    self.ack(conn, p.sequence);
+                }
+                S::Attack(_) | S::Interact(_) | S::SpectatorAction(_) if self.guests[i].landing => {
+                }
+                S::PlayerCommand(p) if self.guests[i].landing && !matches!(p.action, 1 | 2) => {}
                 // handleAcceptTeleportPacket.
                 S::AcceptTeleportation(p) => {
                     let recording = self.recording();
@@ -7536,9 +7554,11 @@ impl Hub {
             g.collision_exclusions.clear();
             g.claim_blocks = ghost_blocks::ClaimBlocks::entered(&g.dimension);
             // restartClientLoadTimerAfterRespawn: the client loads a whole new level before it
-            // reports it loaded.
+            // reports it loaded. A previous landing hold does not survive respawn.
             g.load_timeout = super::guest::CLIENT_LOADED_TIMEOUT;
             g.loading = true;
+            g.landing = false;
+            g.tp_held = false;
             // The new player hovers over nothing until its chunks come (a respawn out of the End
             // is no death, which would have ended the floating).
             g.client_is_floating = false;
@@ -7794,6 +7814,10 @@ impl Hub {
                 g.teleport_counter = (g.teleport_counter + 1) & 0x7FFF_FFFF;
             });
         } else {
+            self.guests.update(i, |g| {
+                g.landing = false;
+                g.tp_held = false;
+            });
             self.resend_teleport(i, None);
         }
         let g = &self.guests[i];

@@ -147,7 +147,11 @@ impl Game<'_> {
             .hub
             .guests
             .iter()
-            .filter(|g| host.hub.here(g) && !set.games.iter().any(|s| s.conns.contains(&g.conn)))
+            .filter(|g| {
+                host.hub.here(g)
+                    && !set.games.iter().any(|s| s.conns.contains(&g.conn))
+                    && !self.server_trip_needs_server(g.conn)
+            })
             .map(|g| g.conn)
             .collect();
         for conn in strays {
@@ -261,7 +265,11 @@ impl Game<'_> {
             .hub
             .guests
             .iter()
-            .filter(|g| host.hub.here(g) && layout.of_chunk(g.chunk()).is_some())
+            .filter(|g| {
+                host.hub.here(g)
+                    && layout.of_chunk(g.chunk()).is_some()
+                    && !self.server_trip_needs_server(g.conn)
+            })
             .map(|g| g.conn)
             .collect();
         let mut guests = Vec::new();
