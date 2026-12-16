@@ -94,12 +94,15 @@ pub trait ItemsHost {
     #[access(WorldOnly)]
     fn item_from_snbt(&self, snbt: &str) -> Option<ItemStack>;
     /// Side: both.
-    /// The stack as an SNBT item compound, the inverse of `item_from_snbt`: `{id:"...",count:n}`
-    /// plus `components` when the stack has its own. It refuses with None air, an item this
-    /// world does not have, a count outside 1 to 99 (the codec's range), a string that is not
-    /// valid UTF-16, a NaN or infinite number, and a text longer than `item_from_snbt` reads.
-    /// The text is the stack as the item's prototype normalizes it (a zero damage on a durable
-    /// item is not written), so it reads back to that normalized stack.
+    /// `stack` written as an SNBT item compound (`id`, `count` and, when it has any,
+    /// `components`), as `ItemStack.CODEC` saves an item and `Tag.toString` prints it — the
+    /// inverse of [`item_from_snbt`](Self::item_from_snbt). Components the item has by
+    /// default are left out (for example a zero damage on a durable item is not written), so
+    /// it reads back to that normalized stack. Returns None for what the codec does not write
+    /// or this world cannot read back: air, an item this world does not have, a count outside
+    /// 1 to 99, and components the text cannot carry (a string that is not valid UTF-16, an
+    /// infinity, NaN or negative zero anywhere in them, text over 2 MiB, or nesting past 512
+    /// levels).
     #[access(WorldOnly)]
     fn item_to_snbt(&self, stack: &ItemStack) -> Option<String>;
     /// Side: both.

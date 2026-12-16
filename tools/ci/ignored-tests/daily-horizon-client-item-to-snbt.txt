@@ -1,0 +1,5 @@
+# Daily resource-backed tests for ItemsHost::item_to_snbt.
+# PACKAGE TEST TARGET daily REASON; exact logical libtest identities, sorted.
+horizon-client game::native_give_stack_tests::item_to_snbt_reads_back_to_the_same_stack lib daily resources
+horizon-client game::native_give_stack_tests::item_to_snbt_refuses_components_its_text_cannot_carry lib daily resources
+horizon-client game::native_give_stack_tests::item_to_snbt_refuses_what_cannot_be_read_back lib daily resources

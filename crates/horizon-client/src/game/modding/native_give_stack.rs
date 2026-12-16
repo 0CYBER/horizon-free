@@ -1,7 +1,9 @@
 //! Whole stacks for server mods: one given to a player as `/give` gives it
-//! (`player_give_stack`), and one read from SNBT as a saved item is (`item_from_snbt`).
+//! (`player_give_stack`), and one read from SNBT as a saved item is (`item_from_snbt`) or
+//! written back to it (`item_to_snbt`).
 use super::Game;
 use horizon_client::{items::ItemStack, lan::playerdata};
+use horizon_core::nbt::Tag;
 use mod_api::{PlayerDataRefusal, PlayerRef};
 
 /// The most SNBT text `item_from_snbt` reads: `NbtAccounter`'s default quota, 2 MiB.
@@ -48,13 +50,11 @@ impl Game<'_> {
     /// neither limit (deep text ends in a stack overflow); they are this API's bound so
     /// mod-supplied text cannot overflow the parser.
     pub(super) fn item_from_snbt(&self, snbt: &str) -> Option<ItemStack> {
-        if snbt.len() > MAX_SNBT_BYTES {
-            return None;
-        }
-        let (tag, end) = horizon_core::nbt::parse_snbt(snbt).ok()?;
-        if !snbt.as_bytes()[end..].iter().all(u8::is_ascii_whitespace) {
-            return None;
-        }
+        self.item_from_saved(&read_snbt(snbt)?)
+    }
+
+    /// The stack `tag` saves, of an item this world has.
+    fn item_from_saved(&self, tag: &Tag) -> Option<ItemStack> {
         // `ItemStack.CODEC`'s `count` is 1 to 99 and is refused outside it: a stack read here
         // is never a different count from the one written.
         if let Some(count) = tag.get("count")
@@ -63,16 +63,17 @@ impl Game<'_> {
         {
             return None;
         }
-        let stack = horizon_items::item_nbt::item_from_nbt(&tag)?;
+        let stack = horizon_items::item_nbt::item_from_nbt(tag)?;
         self.items().get(&stack.item).is_some().then_some(stack)
     }
 
-    /// `ItemStack.CODEC` written as SNBT, the inverse of `item_from_snbt`: the compound
-    /// `{id, count, components}`. None for air, an item this world lacks, and a count the codec
-    /// does not read (outside 1 to 99), and for a stack with a string that is not valid UTF-16
-    /// (SNBT text cannot hold it), a NaN or infinite number, nesting deeper than `item_from_snbt` reads (512), or text longer than it reads. The text is the stack after the item prototype's
-    /// normalization (for example a zero damage on a durable item is not written), so reading
-    /// it back gives that normalized stack, not always an identical one.
+    /// `ItemStack.CODEC` writing `stack` as a saved item, as SNBT (`Tag.toString`), the
+    /// inverse of `item_from_snbt`: the compound `{id, count, components}` (with defaults
+    /// from the item's prototype normalized out). None for what the codec does not write or
+    /// this world cannot read back: air, an item this world lacks, a count outside 1 to 99,
+    /// and components SNBT text cannot carry (a string that is not valid UTF-16, a number
+    /// SNBT has no literal for such as NaN, infinity, or negative zero, nesting deeper than
+    /// 512, text over 2 MiB, or any tag that does not read back identically).
     pub(super) fn item_to_snbt(&self, stack: &ItemStack) -> Option<String> {
         if !(1..=99).contains(&stack.count)
             || &*stack.item == "minecraft:air"
@@ -84,9 +85,8 @@ impl Game<'_> {
         if !writes_as_snbt(&tag) || nesting(&tag) > MAX_SNBT_DEPTH {
             return None;
         }
-        // The text must stay within what `item_from_snbt` reads.
-        let text = horizon_client::snbt::to_snbt(&tag);
-        (text.len() <= MAX_SNBT_BYTES).then_some(text)
+        let snbt = horizon_client::snbt::to_snbt(&tag);
+        (read_snbt(&snbt)? == tag && self.item_from_saved(&tag).is_some()).then_some(snbt)
     }
 
     /// Encode an optional stack as vanilla `ItemStack.OPTIONAL_CODEC` JSON over `JsonOps`.
@@ -126,13 +126,24 @@ impl Game<'_> {
     }
 }
 
+/// The one tag `snbt` stands for, with only whitespace after it, within this API's limits.
+fn read_snbt(snbt: &str) -> Option<Tag> {
+    if snbt.len() > MAX_SNBT_BYTES {
+        return None;
+    }
+    let (tag, end) = horizon_core::nbt::parse_snbt(snbt).ok()?;
+    snbt.as_bytes()[end..]
+        .iter()
+        .all(u8::is_ascii_whitespace)
+        .then_some(tag)
+}
+
 /// How deep the SNBT parser reads containers (`nbt_snbt.rs` stops at 512): a deeper tag is text
 /// `item_from_snbt` refuses.
 const MAX_SNBT_DEPTH: usize = 512;
 
 /// The nesting of compounds and lists in `tag`: 0 for a value, 1 for a compound or list holding values.
-fn nesting(tag: &horizon_core::nbt::Tag) -> usize {
-    use horizon_core::nbt::Tag;
+fn nesting(tag: &Tag) -> usize {
     match tag {
         Tag::List(items) => 1 + items.iter().map(nesting).max().unwrap_or(0),
         Tag::Compound(entries) => 1 + entries.values().map(nesting).max().unwrap_or(0),
@@ -143,8 +154,7 @@ fn nesting(tag: &horizon_core::nbt::Tag) -> usize {
 /// Whether `tag` survives SNBT text: every string and key is valid UTF-16 (a lone surrogate
 /// would be written as U+FFFD), and no float or double is NaN or infinite (the reader takes
 /// `NaNf` for a string).
-fn writes_as_snbt(tag: &horizon_core::nbt::Tag) -> bool {
-    use horizon_core::nbt::Tag;
+fn writes_as_snbt(tag: &Tag) -> bool {
     match tag {
         Tag::String(s) => s.to_string().is_ok(),
         Tag::Float(bits) => f32::from_bits(*bits).is_finite(),

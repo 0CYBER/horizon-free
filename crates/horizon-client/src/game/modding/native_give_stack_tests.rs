@@ -100,6 +100,111 @@ fn item_from_snbt_refuses_what_is_not_one_item_compound() {
     });
 }
 
+/// A stack written with `item_to_snbt` reads back to the same stack with `item_from_snbt`,
+/// and is the compound `ItemStack.CODEC` saves for it.
+#[test]
+#[ignore = "daily"]
+fn item_to_snbt_reads_back_to_the_same_stack() {
+    with_guests(|game| {
+        let host: &dyn Host = game;
+        for snbt in [
+            r#"{id:"minecraft:diamond_sword",count:1,components:{"minecraft:damage":5,"minecraft:enchantments":{"minecraft:sharpness":3},"minecraft:custom_name":"Blade","minecraft:lore":["one","two"],"minecraft:custom_data":{husksync:{v:1b}}}}"#,
+            r#"{id:"minecraft:stone",count:64}"#,
+            r#"{id:"stone",count:99}"#,
+            r#"{id:"minecraft:potion",count:1,components:{"minecraft:potion_contents":{potion:"minecraft:strong_healing"}}}"#,
+            r#"{id:"minecraft:written_book",count:1,components:{"minecraft:written_book_content":{title:{raw:"Log"},author:"guest13",pages:[{raw:"one"}]}}}"#,
+            r#"{id:"minecraft:shield",count:1,components:{"!minecraft:max_damage":{}}}"#,
+        ] {
+            let stack = host.item_from_snbt(snbt).unwrap_or_else(|| panic!("{snbt}"));
+            let written = host.item_to_snbt(&stack).unwrap_or_else(|| panic!("{snbt}"));
+            assert_eq!(host.item_from_snbt(&written).as_ref(), Some(&stack), "{written}");
+            let engine = game.item_from_snbt(snbt).unwrap();
+            assert_eq!(
+                parse_snbt(&written).unwrap().0,
+                horizon_items::item_nbt::item_to_nbt_with_items(&engine, game.items()),
+                "{written}"
+            );
+            assert_eq!(host.item_to_snbt(&host.item_from_snbt(&written).unwrap()), Some(written));
+        }
+    });
+}
+
+/// `item_to_snbt` writes nothing for a stack the codec does not write or this world cannot
+/// read back: air, an item the world lacks, and a count outside 1 to 99.
+#[test]
+#[ignore = "daily"]
+fn item_to_snbt_refuses_what_cannot_be_read_back() {
+    with_guests(|game| {
+        let stone = game.item_from_snbt(r#"{id:"minecraft:stone"}"#).unwrap();
+        let with = |item: &str, count: u32| {
+            let mut stack = stone.clone();
+            stack.item = item.into();
+            stack.count = count;
+            game.item_to_snbt(&stack)
+        };
+        assert!(with("minecraft:stone", 1).is_some());
+        assert!(with("minecraft:stone", 99).is_some());
+        assert_eq!(with("minecraft:stone", 0), None);
+        assert_eq!(with("minecraft:stone", 100), None);
+        assert_eq!(with("minecraft:air", 1), None);
+        assert_eq!(with("nomod:thing", 1), None);
+    });
+}
+
+/// `item_to_snbt` writes nothing when its text would not read back to the same item: numbers
+/// SNBT has no literal for (at any depth), text over 2 MiB, and nesting past 512 levels.
+#[test]
+#[ignore = "daily"]
+fn item_to_snbt_refuses_components_its_text_cannot_carry() {
+    use horizon_core::nbt::{JavaString, Tag};
+    with_guests(|game| {
+        let host: &dyn Host = game;
+        let written = |value: Tag| {
+            let mut stack = api_item(game, r#"{id:"minecraft:stone"}"#).unwrap();
+            let data = Tag::compound([("x", value)]);
+            stack
+                .set_components([(JavaString::from("minecraft:custom_data"), data)].into())
+                .unwrap();
+            let text = host.item_to_snbt(&stack)?;
+            assert_eq!(host.item_from_snbt(&text), Some(stack), "reads back");
+            Some(text.len())
+        };
+        let float = |v: f32| Tag::Float(v.to_bits());
+        let double = |v: f64| Tag::Double(v.to_bits());
+        for value in [
+            float(1.5),
+            float(f32::MAX),
+            double(f64::MIN_POSITIVE),
+            Tag::String("Infinityf".into()),
+        ] {
+            assert!(written(value.clone()).is_some(), "{value:?}");
+        }
+        for value in [
+            float(f32::INFINITY),
+            float(f32::NEG_INFINITY),
+            float(f32::NAN),
+            float(-0.0),
+            double(f64::INFINITY),
+            double(f64::NAN),
+            double(-0.0),
+            Tag::String(JavaString(vec![0xD800])),
+            Tag::List(vec![Tag::compound([("deep", float(f32::INFINITY))])]),
+        ] {
+            assert_eq!(written(value.clone()), None, "{value:?}");
+        }
+
+        let text = |len: usize| Tag::String("a".repeat(len).as_str().into());
+        let max = 2 * 1024 * 1024;
+        let around = written(text(0)).unwrap();
+        assert_eq!(written(text(max - around)), Some(max), "2 MiB is written");
+        assert_eq!(written(text(max - around + 1)), None, "one byte more is not");
+
+        let nested = |levels: usize| (0..levels).fold(Tag::Int(0), |tag, _| Tag::List(vec![tag]));
+        assert!(written(nested(8)).is_some());
+        assert_eq!(written(nested(600)), None, "nested past 512 levels");
+    });
+}
+
 /// A given stack goes into the inventory where it fits, components and all; the rest is
 /// thrown for the player alone, with no pickup delay.
 #[test]
