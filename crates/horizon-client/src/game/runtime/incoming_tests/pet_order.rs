@@ -66,7 +66,7 @@ fn game<'a>(resources: &'a mut Option<std::sync::Arc<crate::game::Resources>>) -
     game
 }
 
-fn use_on_wolf(game: &mut Game<'_>, item: &str) -> (bool, u8, u32) {
+fn use_on_wolf(game: &mut Game<'_>, item: &str) -> (bool, bool, u8, u32) {
     game.inventory[0] = Some(ItemStack::new(item, 1));
     let target = Some(InteractTarget {
         id: WOLF as i32,
@@ -75,7 +75,12 @@ fn use_on_wolf(game: &mut Game<'_>, item: &str) -> (bool, u8, u32) {
     game.interact_mob(target).unwrap();
     let wolf = game.mobs.iter().find(|m| m.id == WOLF).unwrap();
     let left = game.inventory[0].as_ref().map_or(0, |s| s.count);
-    (wolf.extra.sitting, wolf.extra.color, left)
+    (
+        wolf.extra.sitting,
+        wolf.extra.sitting_pose,
+        wolf.extra.color,
+        left,
+    )
 }
 
 #[test]
@@ -90,10 +95,14 @@ fn the_collars_own_dye_leaves_a_wolf_as_it_was() {
         "a tamed wolf's collar starts red"
     );
     // The colour it already has: nothing happens, and the dye stays.
-    assert_eq!(use_on_wolf(&mut game, "minecraft:red_dye"), (false, red, 1));
+    assert_eq!(
+        use_on_wolf(&mut game, "minecraft:red_dye"),
+        (false, false, red, 1)
+    );
     // Another colour dyes the collar and is used up; the wolf keeps standing.
-    let (sitting, color, left) = use_on_wolf(&mut game, "minecraft:blue_dye");
+    let (sitting, sitting_pose, color, left) = use_on_wolf(&mut game, "minecraft:blue_dye");
     assert!(!sitting);
+    assert!(!sitting_pose);
     assert_eq!(
         horizon_client::mobs::render::DYE_NAMES[usize::from(color)],
         "blue"
@@ -103,4 +112,16 @@ fn the_collars_own_dye_leaves_a_wolf_as_it_was() {
     assert!(use_on_wolf(&mut game, "minecraft:stick").0);
     // And the collar's own dye leaves a sitting wolf sitting.
     assert!(use_on_wolf(&mut game, "minecraft:blue_dye").0);
+    // Standing a loaded sitting pose up clears the pose too.
+    game.mobs[0].extra.sitting = true;
+    game.mobs[0].extra.sitting_pose = true;
+    game.inventory[0] = None;
+    let target = Some(InteractTarget {
+        id: WOLF as i32,
+        location: [0.0, 0.5, 0.0],
+    });
+    game.interact_mob(target).unwrap();
+    let wolf = game.mobs.iter().find(|m| m.id == WOLF).unwrap();
+    assert!(!wolf.extra.sitting);
+    assert!(!wolf.extra.sitting_pose);
 }

@@ -59,6 +59,35 @@ fn ordering_a_pet_to_sit_in_water_leaves_the_pose_alone() {
             goal.stop(&mut m, &mut cx);
             assert!(!m.extra.sitting_pose, "{id}: stood up but still posed");
             assert!(m.extra.sitting, "{id}: standing up dropped the order");
+            // A loaded order restores the pose too: a NoAI pet whose goal never
+            // runs keeps its sitting pose.
+            m.no_ai = true;
+            restore_sitting(&mut m, true);
+            assert!(m.extra.sitting, "{id}: restore dropped the order");
+            assert!(
+                m.extra.sitting_pose,
+                "{id}: restore dropped the NoAI pet's sitting pose"
+            );
+            // A retained-goal reload keeps the pose while the goal continues.
+            goal.start(&mut m, &mut cx);
+            restore_sitting(&mut m, true);
+            assert!(
+                m.extra.sitting_pose,
+                "{id}: reload cleared the sitting pose"
+            );
+            assert!(
+                goal.can_continue(&mut m, &mut cx),
+                "{id}: the retained goal stopped continuing after reload"
+            );
+            // Standing up clears both the order and the pose, and an ownerless
+            // tame pet does not sit without the order.
+            restore_sitting(&mut m, false);
+            assert!(!m.extra.sitting, "{id}: standing up kept the order");
+            assert!(!m.extra.sitting_pose, "{id}: standing up kept the pose");
+            assert!(
+                !goal.can_use(&mut m, &mut cx),
+                "{id}: an ownerless standing pet sits"
+            );
         }
     });
     if !ran {

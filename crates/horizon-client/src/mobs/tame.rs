@@ -405,14 +405,14 @@ impl Goal for SitWhenOrdered {
         JUMP | MOVE
     }
     fn can_use(&mut self, m: &mut Mob, cx: &mut Cx) -> bool {
-        if !m.extra.sitting && !m.extra.tame {
+        if !m.extra.tame {
             return false;
         }
         if m.fluids.in_water || !m.on_ground {
             return false;
         }
         match owner_distance_sqr(m, cx.w) {
-            None => true,
+            None => m.extra.sitting,
             Some(d) => {
                 let attacked = owner_view(m, cx.w).is_some_and(|p| p.hurt_by.is_some());
                 !(d < 144.0 && attacked) && m.extra.sitting
@@ -1395,6 +1395,8 @@ impl Goal for OcelotAvoid {
     }
 }
 /// `TamableAnimal.readAdditionalSaveData`: the saved order sets the pose too.
+/// NoAI pets and retained-goal reloads keep it; goal start and stop maintain
+/// it after, and the owner standing the pet clears it explicitly.
 pub fn restore_sitting(m: &mut Mob, ordered: bool) {
     m.extra.sitting = ordered;
     m.extra.sitting_pose = ordered;
