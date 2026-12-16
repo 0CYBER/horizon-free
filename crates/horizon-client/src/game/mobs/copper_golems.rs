@@ -79,8 +79,17 @@ impl Game<'_> {
         slot: usize,
         stack: Option<ItemStack>,
     ) {
+        let name = self
+            .res
+            .facts()
+            .get(self.world.block(chest[0], chest[1], chest[2]))
+            .name
+            .clone();
+        if !horizon_client::containers::is_chest_block(&name) {
+            return;
+        }
         let key = (chest[0], chest[1], chest[2]);
-        if let Some(e) = self.world.block_entities.get_mut(&key)
+        if let Some(e @ BlockEntity::Chest(_)) = self.world.block_entities.get_mut(&key)
             && let Some(s) = e.slots_mut().get_mut(slot)
         {
             *s = stack;
