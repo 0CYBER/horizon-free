@@ -14,6 +14,16 @@
   swapped in by renaming, then restarted); a bare `horizon-launcher` binary, as launchers before
   the app shipped, finds the binary inside the zip and replaces only itself.
 
+## The command line tool
+
+Horizon.app is the command line too: `Horizon.app/Contents/MacOS/horizon-launcher versions` does
+what `horizon-launcher versions` does anywhere else. Dragging the app to Applications puts nothing
+on Terminal's PATH, so when the launcher starts from the app it links `horizon-launcher` into
+`~/.local/bin` and, if that folder isn't on the PATH already, adds one marked line to the startup
+file of your shell (`~/.zshrc` on macOS, `~/.bash_profile`, fish's `conf.d/horizon.fish`, else
+`~/.profile`). Open a new Terminal to use it. `horizon-launcher cli-path --remove`, or the switch
+in Settings › About, takes the link and the line away.
+
 ## Signing and notarization
 
 ### Launcher

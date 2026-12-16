@@ -45,6 +45,30 @@ impl Launcher {
                 cx.notify();
             }),
         );
+        // macOS: the launcher's command line tool on the PATH (`horizon_launcher::cli_path`).
+        let cli_path = switch("cli-path", self.settings.cli_path(), &t).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                let on = !this.settings.cli_path();
+                this.settings.cli_path = Some(on);
+                this.save_settings();
+                let done = if on {
+                    horizon_launcher::cli_path::install(backend::exe_path()).map(|_| ())
+                } else {
+                    horizon_launcher::cli_path::remove().map(|_| ())
+                };
+                if let Err(error) = done {
+                    // The switch shows what happened, not what was asked: the old
+                    // preference comes back and the error says why, so a click retries.
+                    this.settings.cli_path = Some(!on);
+                    this.save_settings();
+                    crate::glass_toast::say(trf(
+                        "Could not change the command line tool: {error}",
+                        &[("error", &error)],
+                    ));
+                }
+                cx.notify();
+            },
+        ));
         let horizon = horizon_row_status(
             self.updates.horizon.as_ref().map(update_name),
             self.update_error.as_deref(),
@@ -185,6 +209,7 @@ impl Launcher {
                     prune,
                     show_outdated,
                     menu_entry,
+                    cli_path,
                     horizon,
                     horizon_action,
                     launcher,
@@ -317,6 +342,19 @@ impl Launcher {
                                 "Not in your desktop's menu."
                             })),
                             Some(menu_entry.into_any_element()),
+                            &t,
+                        ))
+                    })
+                    .when(cfg!(target_os = "macos"), |d| {
+                        d.child(index_row(
+                            n + 11,
+                            tr("Command line"),
+                            Some(plain(if self.settings.cli_path() {
+                                "Horizon sets up the command line tool automatically."
+                            } else {
+                                "Horizon does not set up the command line tool."
+                            })),
+                            Some(cli_path.into_any_element()),
                             &t,
                         ))
                     }),

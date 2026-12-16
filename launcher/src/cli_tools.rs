@@ -15,6 +15,8 @@ const NOT_TOOLS: &[&str] = &[
     "agent-config",
     "no-ai",
     "native-build",
+    // It writes the player's shell profile: the player's decision.
+    "cli-path",
     // It installs a program nothing signed: the player's decision.
     "import-build",
     "developer-install",
@@ -327,6 +329,7 @@ fn session_tool(words: &str) -> &'static str {
         "mcp" => "none: this command is the MCP server",
         "agent-config" => "none: it prints how to connect a client to `mcp`",
         "account session" => "none: the game's own session handoff",
+        "cli-path" => "none: it writes the player's shell profile",
         _ => "none: the player's switch",
     }
 }
@@ -485,6 +488,7 @@ mod tests {
             "server",
             "account_sign_in",
             "account_session",
+            "cli_path",
         ] {
             assert!(!names.iter().any(|n| n == not), "{not}");
         }

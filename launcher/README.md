@@ -405,7 +405,11 @@ Elvish and PowerShell are also supported (`completions elvish` and
 or install it in your shell’s completion directory. Packagers can generate these
 files at build time and install them in the corresponding system directories.
 
-The same binary is a command-line tool; without a subcommand it opens the window. On Windows it
+The same binary is a command-line tool; without a subcommand it opens the window. On
+macOS, Horizon.app's first start links `horizon-launcher` into `~/.local/bin` and puts that folder
+on your shell's PATH (one marked line in `~/.zshrc`, `~/.bash_profile`, fish's
+`conf.d/horizon.fish` or else `~/.profile`), so Terminal finds it; `horizon-launcher cli-path
+--remove`, or the switch in Settings › About, takes it away again. On Windows it
 is a windowed program, so a desktop start opens no terminal; a subcommand writes to the terminal
 it was typed in, or to the pipes and files it was given (MCP keeps its stdio). Interactive `cmd`
 and PowerShell don't wait for a windowed program: they show the prompt again before its output

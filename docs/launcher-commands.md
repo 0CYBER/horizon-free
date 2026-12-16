@@ -321,6 +321,16 @@ Linux: put Horizon in the applications menu (an entry and the icon, under $XDG_D
 
 MCP: `desktop_entry`.
 
+## `horizon-launcher cli-path`
+
+macOS: put the launcher's command line tool on your PATH (a link in ~/.local/bin and one line in your shell's startup file), or take it off with --remove.
+
+    horizon-launcher cli-path
+
+- `--remove`: Remove the link and the PATH line, and stop adding them back
+
+MCP: none: it writes the player's shell profile.
+
 ## `horizon-launcher bug-report`
 
 Write a bug report to a file you attach to the issue by hand; nothing is sent (docs/telemetry.md).

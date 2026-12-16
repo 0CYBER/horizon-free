@@ -83,6 +83,7 @@ const INDEX: [&[&str]; 10] = [
         "Data folder",
         "Logs",
         "Applications menu",
+        "Command line",
     ],
 ];
 
@@ -113,6 +114,7 @@ pub(super) struct Built {
     pub prune: Stateful<Div>,
     pub show_outdated: Stateful<Div>,
     pub menu_entry: Stateful<Div>,
+    pub cli_path: Stateful<Div>,
     pub horizon: String,
     pub horizon_action: Option<AnyElement>,
     pub launcher: String,
@@ -723,6 +725,19 @@ impl Launcher {
                         "Not in your desktop's menu."
                     }),
                     Some(b.menu_entry.into_any_element()),
+                    &t,
+                ))
+            })
+            .when(cfg!(target_os = "macos"), |d| {
+                d.child(index_row(
+                    0,
+                    tr("Command line"),
+                    note(if self.settings.cli_path() {
+                        "Horizon sets up the command line tool automatically."
+                    } else {
+                        "Horizon does not set up the command line tool."
+                    }),
+                    Some(b.cli_path.into_any_element()),
                     &t,
                 ))
             });
