@@ -675,7 +675,9 @@ pub use staged::{MODS_STAGE, mob_turn, staged_mods};
 /// Generate the dispatch test fixture without preventing xtask from filling new placeholders.
 #[doc(hidden)]
 pub fn generate_test_hooks(root: &Path, out_dir: &Path) -> Result<(), String> {
-    build::track(root, true)?;
+    // The fixture reads what `sources` reads: the native-hook files, widened
+    // by `track` itself if a named hook ever lives outside them.
+    build::track(root, false)?;
     dispatch_fixtures::generate(root, out_dir)?;
     // These fixtures deliberately substitute dispatch-only stub values for API
     // types. Encoding is exercised by the real mod_api's Wire tests, not stubs.

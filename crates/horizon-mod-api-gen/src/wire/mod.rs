@@ -998,6 +998,11 @@ fn codecs(root: &Path) -> Result<(u64, Vec<std::path::PathBuf>), String> {
     for dir in &dirs {
         walk(dir, &mut files)?;
     }
+    // Every `.rs` file the scan reads, individually: a directory entry would
+    // fingerprint the whole `src` trees recursively, docs and fixtures
+    // included. A new codec file arrives with an edit to its tracked `mod`
+    // parent.
+    let mut sources = files.clone();
     let mut keyed: Vec<(String, std::path::PathBuf)> = files
         .into_iter()
         .map(|path| {
@@ -1076,8 +1081,6 @@ fn codecs(root: &Path) -> Result<(u64, Vec<std::path::PathBuf>), String> {
     if found != 2 {
         return Err(format!("{NBT}: no `Tag::id` or `Limits::default` to hash"));
     }
-    // The directories, so a codec in a new file reruns the build script too.
-    let mut sources = dirs.to_vec();
     sources.push(nbt);
     Ok((hash, sources))
 }
@@ -1124,6 +1127,11 @@ mod tests {
         let with_shape = json(shape);
         assert_eq!(with_shape, json(&shape.replace("fn helper", "fn other")));
         assert_ne!(with_shape, json(&shape.replace("size", "width")));
+        // The reported sources are the files the scan reads, not the `src`
+        // directory roots, whose recursive fingerprint would subsume them.
+        let sources = super::codecs(&root).unwrap().1;
+        assert!(sources.contains(&wire.join("tag_tree.rs")), "{sources:?}");
+        assert!(sources.iter().all(|path| path.is_file()), "{sources:?}");
         std::fs::remove_dir_all(&root).ok();
     }
 

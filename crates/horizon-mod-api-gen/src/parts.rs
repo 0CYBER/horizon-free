@@ -68,7 +68,13 @@ pub(crate) fn source(root: &Path) -> Result<String, String> {
             }
         }
     }
-    let mut template = fs::read_to_string(dir.join("unions.rs.in")).map_err(|e| e.to_string())?;
+    // Registered here, not only by Vocab's `track_inner`: Api and Client
+    // reach this template indirectly through `exports::expand` when the
+    // index resolves `Registrar`, so their per-target lists must not be
+    // what decides whether an edit here reruns their generation.
+    let template_path = dir.join("unions.rs.in");
+    crate::rerun_if_changed(&template_path.display());
+    let mut template = fs::read_to_string(&template_path).map_err(|e| e.to_string())?;
     for (owner, members) in ["Registrar", "CapabilityProviders"].iter().zip(unions) {
         let declaration = format!("pub trait {owner} {{}}");
         let bounds = if members.is_empty() {
