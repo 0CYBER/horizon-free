@@ -11,6 +11,8 @@ mod friction_tests;
 mod lifetime_tests;
 #[cfg(test)]
 mod paddle_sound_tests;
+#[cfg(test)]
+mod rider_fall_tests;
 mod placement;
 pub(super) use placement::OutlineFluidRay;
 

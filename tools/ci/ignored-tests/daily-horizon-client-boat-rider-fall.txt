@@ -1,0 +1,2 @@
+# A server player's fall ends in a boat or minecart, using prepared vanilla resources (#24871).
+horizon-client game::boats::rider_fall_tests::riding_a_boat_or_a_minecart_ends_a_server_players_fall lib daily resources

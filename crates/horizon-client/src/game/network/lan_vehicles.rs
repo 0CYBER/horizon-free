@@ -367,6 +367,11 @@ impl Game<'_> {
             host.hub.guests.update(gi, |g| {
                 g.previous_position = g.position;
                 g.position = at;
+                // LivingEntity.rideTick: no vehicle's rider keeps a fall, so one that
+                // boards in mid-air gets out unhurt. A rider getting out skips it.
+                if let Some(m) = g.motion.as_mut() {
+                    m.fall_distance = 0.0;
+                }
             });
         }
     }
