@@ -51,4 +51,5 @@ The same Rust, built to `mod.wasm` and run in the game's sandbox.
   [API reference](reference/api.md), which documents every hook, event and `Host` method.
 
 An example mod lives at <https://github.com/arismoko/horizon-machine-sample>.
-A coding agent can start from [`llms.txt`](llms.txt).
+A coding agent can start from [`llms.txt`](llms.txt). To port a Java mod, give it the
+[porting skill](https://github.com/horizon-rust/horizon/tree/main/.claude/skills/port-mod-to-horizon).

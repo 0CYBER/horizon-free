@@ -20,3 +20,5 @@ Rules for a coding agent making a Horizon mod. They are short on purpose; each l
 7. **Freshness errors:** a changed internal's hash refuses the mod; run `cargo horizon-mod update` or `internals add` again. Never substitute a different function.
 8. **Data and assets** are read through a reload hook, once per reload, never on the tick.
 9. **Missing hook?** File a [hook request](https://github.com/horizon-rust/horizon/issues) on horizon-rust/horizon.
+10. **Porting a Java mod?** Follow the [porting skill](../../.claude/skills/port-mod-to-horizon/SKILL.md): what the original does
+   comes from its pages, its data and the running game, never from its code.
