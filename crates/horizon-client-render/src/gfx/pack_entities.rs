@@ -94,31 +94,33 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
         t1 = corner(1, "uv"),
         t2 = corner(2, "uv"),
     );
-    let attributes = [
-        ("at_tangent", "hz_tangent"),
-        ("mc_midTexCoord", "vec4(hz_mid, 0.0, 1.0)"),
-        ("vaPosition", "hz_Vertex.xyz"),
-        ("vaUV0", "hz_v_uv"),
-        ("vaUV1", "ivec2(0, 10)"),
-        ("vaUV2", "ivec2(hz_MultiTexCoord1.xy)"),
-        ("vaColor", "hz_Color"),
-        ("vaNormal", "hz_Normal"),
+    let attributes = vec![
+        ("at_tangent", "vec4", "hz_tangent"),
+        ("mc_midTexCoord", "vec2", "vec4(hz_mid, 0.0, 1.0)"),
+        ("vaPosition", "vec3", "hz_Vertex.xyz"),
+        ("vaUV0", "vec2", "hz_v_uv"),
+        ("vaUV1", "ivec2", "ivec2(0, 10)"),
+        ("vaUV2", "ivec2", "ivec2(hz_MultiTexCoord1.xy)"),
+        ("vaColor", "vec4", "hz_Color"),
+        ("vaNormal", "vec3", "hz_Normal"),
         (
             "at_velocity",
+            "vec3",
             "hz_velocity(gbufferModelView, gbufferPreviousModelView)",
         ),
         // Horizon's own, as for terrain: the HDR tier of a light-giving item, particle or glowing
         // text (`mesher::hdr_tier`, the overlay's high bits), 0 for none, 1 to 4 for low to very
         // bright.
-        ("horizonTier", "float((hz_v_overlay >> 16u) & 255u)"),
+        (
+            "horizonTier",
+            "float",
+            "float((hz_v_overlay >> 16u) & 255u)",
+        ),
     ];
     horizon_shaders::GbuffersInputs {
         declarations,
         body,
-        attributes: attributes
-            .iter()
-            .map(|&(n, v)| (n.to_owned(), v.to_owned()))
-            .collect(),
+        attributes,
         after: String::new(),
         // Cutout, as vanilla's entity types mostly are (OQ-23): the loader's test at 0.1.
         alpha_test: Some(horizon_shaders::AlphaTest {
@@ -177,20 +179,17 @@ pub fn cloud_inputs() -> horizon_shaders::GbuffersInputs {
          hz_Color = hz_cloud_colors[min(hz_v_light.x, 3u)];\n    \
          hz_Normal = dot(hz_v_normal.xyz, hz_v_normal.xyz) > 0.01 ? normalize(hz_v_normal.xyz) : vec3(0.0, 1.0, 0.0);\n"
         .to_owned();
-    let attributes = [
-        ("vaPosition", "hz_Vertex.xyz"),
-        ("vaUV0", "hz_v_uv"),
-        ("vaUV2", "ivec2(240, 240)"),
-        ("vaColor", "hz_Color"),
-        ("vaNormal", "hz_Normal"),
+    let attributes = vec![
+        ("vaPosition", "vec3", "hz_Vertex.xyz"),
+        ("vaUV0", "vec2", "hz_v_uv"),
+        ("vaUV2", "ivec2", "ivec2(240, 240)"),
+        ("vaColor", "vec4", "hz_Color"),
+        ("vaNormal", "vec3", "hz_Normal"),
     ];
     horizon_shaders::GbuffersInputs {
         declarations,
         body,
-        attributes: attributes
-            .iter()
-            .map(|&(n, v)| (n.to_owned(), v.to_owned()))
-            .collect(),
+        attributes,
         after: String::new(),
         alpha_test: None,
         parts: None,
@@ -2013,7 +2012,7 @@ mod tier_translate_tests {
             ("entities", super::inputs()),
             ("hand", super::super::pack_hand::inputs()),
         ] {
-            let attribute = inputs.attributes.iter().find(|(n, _)| n == "horizonTier");
+            let attribute = inputs.attributes.iter().find(|a| a.0 == "horizonTier");
             assert!(attribute.is_some(), "{who}");
             horizon_shaders::translate_gbuffers(
                 &vsh,

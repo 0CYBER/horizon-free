@@ -93,6 +93,21 @@ fn pack(renderer: &mut Renderer, folder: &Path, valid: bool) {
         )
         .unwrap();
     }
+    // The outline above the entities reads both implicit edge inputs. Its green
+    // channel comes from a pack constant, not the renderer's colour attribute.
+    std::fs::write(
+        shaders.join("gbuffers_line.vsh"),
+        "#version 330 core\nout vec4 edge;\nconst float vaColor = 0.25;\n\
+         void main() {\n\
+         gl_Position = projectionMatrix * modelViewMatrix * vec4(vaPosition + vaNormal * 0.01, 1.0);\n\
+         edge = vec4(vaNormal.x, vaColor, vaPosition.z / 5.0, 1.0);\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        shaders.join("gbuffers_line.fsh"),
+        "#version 330 core\nin vec4 edge; out vec4 c; void main() { c = edge; }\n",
+    )
+    .unwrap();
     std::fs::write(shaders.join("final.vsh"), vertex).unwrap();
     std::fs::write(shaders.join("final.fsh"), "#version 120\nvarying vec2 uv; uniform sampler2D colortex0; void main(){gl_FragColor=texture2D(colortex0,uv);}\n").unwrap();
     std::fs::write(
@@ -224,6 +239,7 @@ fn fixture(window: Arc<Window>, out: &Path) -> Result<(), Box<dyn std::error::Er
     frame.camera = glam::DVec3::ZERO;
     frame.eye = glam::DVec3::ZERO;
     frame.pitch = 0.;
+    frame.outline.push([-2., 1.5, 5., 2., 1.5, 5.]);
     frame.entities = &cpu;
     frame.entity_spans = &spans;
     renderer.screenshot = Some(ScreenshotRequest {
@@ -239,6 +255,13 @@ fn fixture(window: Arc<Window>, out: &Path) -> Result<(), Box<dyn std::error::Er
         .expect("CPU readback")?
         .save()?;
     let expected = read(&out.join("cpu.png"));
+    let outline = expected
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[..3] == [255, 64, 255])
+        .count();
+    assert!(outline > 100, "pack outline: got {outline} pixels");
     let matches = expected
         .as_chunks::<4>()
         .0
@@ -386,6 +409,7 @@ fn fixture(window: Arc<Window>, out: &Path) -> Result<(), Box<dyn std::error::Er
             "cpu_gpu_pixels_equal": true, "entity_id_hurt_pixels": matches, "hidden_subject_pixels": 0,
             "terrain_frame_and_block_id_pixels": terrain_pixels,
                 "entity_id_white_flash_pixels": white,
+                "pack_outline_pixels": outline,
                 "graphics_adapter": client::crash::system_details("fixture").into_iter()
                     .find(|(name, _)| name == "Graphics Adapter").map(|(_, detail)| detail),
             "native_observer_frames": OBSERVED.load(Ordering::Relaxed), "player_game_started": false,

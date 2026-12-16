@@ -24,20 +24,17 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
          hz_Color = hz_v_color;\n    \
          hz_Normal = vec3(0.0, 1.0, 0.0);\n"
         .to_owned();
-    let attributes = [
-        ("vaPosition", "hz_Vertex.xyz"),
-        ("vaUV0", "hz_v_uv"),
-        ("vaUV2", "ivec2(hz_MultiTexCoord1.xy)"),
-        ("vaColor", "hz_Color"),
-        ("vaNormal", "hz_Normal"),
+    let attributes = vec![
+        ("vaPosition", "vec3", "hz_Vertex.xyz"),
+        ("vaUV0", "vec2", "hz_v_uv"),
+        ("vaUV2", "ivec2", "ivec2(hz_MultiTexCoord1.xy)"),
+        ("vaColor", "vec4", "hz_Color"),
+        ("vaNormal", "vec3", "hz_Normal"),
     ];
     horizon_shaders::GbuffersInputs {
         declarations,
         body,
-        attributes: attributes
-            .iter()
-            .map(|&(n, v)| (n.to_owned(), v.to_owned()))
-            .collect(),
+        attributes,
         after: String::new(),
         // Vanilla's weather drops texels below 0.1, as Horizon's own weather shader does.
         alpha_test: Some(horizon_shaders::AlphaTest {

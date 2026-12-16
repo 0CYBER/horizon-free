@@ -910,41 +910,41 @@ impl PackAtlas {
         // The mesher's owning cell, even for inset, offset, multipart or extended faces;
         // w is the source's emitted light, independent of sprite and smooth light.
         let mid_block = "(hz_known_source ? vec4((vec3(float(hz_source.y & 15u), float((hz_source.y >> 4u) & 15u), float((hz_source.y >> 8u) & 15u)) + 0.5 - hz_v_pos) * 64.0, float((hz_source.y >> 14u) & 15u)) : vec4(0.0))";
-        let attributes = [
+        let attributes = vec![
             // section_instance stores 1 - visibility in a positive origin's mantissa.
             // Negative origins encode a distant-terrain handover, fully visible here
             // just as terrain.wgsl's instance_visibility treats them.
             (
                 "mc_chunkFade",
+                "float",
                 "(hz_origin.w > 0.0 ? 1.0 - float(floatBitsToUint(hz_origin.w) & 0x7fffffu) / 8388608.0 : 1.0)",
             ),
-            ("mc_Entity", entity),
-            ("at_midBlock", mid_block),
+            ("mc_Entity", "vec4", entity),
+            ("at_midBlock", "vec4", mid_block),
             // Horizon's own: the face's HDR tier (`mesher::emitting`'s code in the colour's low
             // alpha nibble): 0 for none, 1 to 4 for low to very bright, plus 4 when the whole
             // face shines (`mesher::WHOLE`).
             (
                 "horizonTier",
+                "float",
                 "float(15u - (uint(round(hz_v_color.a * 255.0)) & 15u))",
             ),
             (
                 "mc_midTexCoord",
+                "vec4",
                 "vec4((hz_cell + hz_mid) * hz_scale, 0.0, 1.0)",
             ),
-            ("at_tangent", "hz_tangent"),
-            ("vaPosition", "hz_Vertex.xyz"),
-            ("vaUV0", "hz_MultiTexCoord0.xy"),
-            ("vaUV2", "hz_MultiTexCoord1.xy"),
-            ("vaColor", "hz_Color"),
-            ("vaNormal", "hz_Normal"),
+            ("at_tangent", "vec4", "hz_tangent"),
+            ("vaPosition", "vec3", "hz_Vertex.xyz"),
+            ("vaUV0", "vec2", "hz_MultiTexCoord0.xy"),
+            ("vaUV2", "ivec2", "hz_MultiTexCoord1.xy"),
+            ("vaColor", "vec4", "hz_Color"),
+            ("vaNormal", "vec3", "hz_Normal"),
         ];
         horizon_shaders::GbuffersInputs {
             declarations,
             body,
-            attributes: attributes
-                .iter()
-                .map(|&(n, v)| (n.to_owned(), v.to_owned()))
-                .collect(),
+            attributes,
             after: String::new(),
             alpha_test: None,
             parts: None,

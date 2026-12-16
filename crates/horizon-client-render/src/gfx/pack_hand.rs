@@ -21,9 +21,9 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
     let mut inputs = super::pack_entities::inputs();
     // No last frame's hand to measure from: the hand's `at_velocity` reads zero (and its set 1
     // has no previous vertices).
-    for (name, value) in &mut inputs.attributes {
-        if name == "at_velocity" {
-            *value = "vec3(0.0)".to_owned();
+    for (name, _, value) in &mut inputs.attributes {
+        if *name == "at_velocity" {
+            *value = "vec3(0.0)";
         }
     }
     // Iris 1.11.7 declares `currentRenderedItemId` in the hand's programs (observed).

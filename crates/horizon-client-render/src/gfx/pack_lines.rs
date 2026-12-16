@@ -26,10 +26,10 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
          hz_MultiTexCoord2 = hz_MultiTexCoord1;\n"
         .to_owned();
     // ARGB in a little-endian u32 reads as B, G, R, A.
-    let attributes = [
-        ("vaPosition", "hz_Vertex.xyz"),
-        ("vaColor", "hz_Color"),
-        ("vaNormal", "hz_Normal"),
+    let attributes = vec![
+        ("vaPosition", "vec3", "hz_Vertex.xyz"),
+        ("vaColor", "vec4", "hz_Color"),
+        ("vaNormal", "vec3", "hz_Normal"),
     ];
     let after = "    {\n        \
          vec4 hz_l_a = hz_ModelViewProjectionMatrix * vec4(hz_l_start, 1.0);\n        \
@@ -44,10 +44,7 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
     horizon_shaders::GbuffersInputs {
         declarations,
         body,
-        attributes: attributes
-            .iter()
-            .map(|&(n, v)| (n.to_owned(), v.to_owned()))
-            .collect(),
+        attributes,
         after,
         alpha_test: None,
         parts: None,

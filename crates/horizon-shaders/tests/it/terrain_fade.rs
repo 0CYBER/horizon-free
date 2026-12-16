@@ -25,7 +25,7 @@ fn terrain_vertex_reads_renderer_fade_without_a_pack_declaration() {
     let fragment =
         pp("varying float seen;\nvoid main() { gl_FragColor = vec4(seen, 0.0, 0.0, 1.0); }");
     let inputs = GbuffersInputs {
-        attributes: vec![("mc_chunkFade".into(), "0.375".into())],
+        attributes: vec![("mc_chunkFade", "float", "0.375")],
         ..Default::default()
     };
     let result = translate_gbuffers(&vertex, &fragment, Target::Buffers, &inputs);
@@ -57,7 +57,7 @@ fn missing_terrain_value_is_an_error_instead_of_an_invented_fade() {
     );
     assert!(translate_composite(&vertex, &fragment, Target::Buffers).is_err());
     let supplied = GbuffersInputs {
-        attributes: vec![("mc_chunkFade".into(), "0.25".into())],
+        attributes: vec![("mc_chunkFade", "float", "0.25")],
         ..Default::default()
     };
     let fragment = Preprocessed {
@@ -74,7 +74,7 @@ fn missing_terrain_value_is_an_error_instead_of_an_invented_fade() {
 #[test]
 fn authored_fade_globals_keep_their_own_meaning() {
     let inputs = GbuffersInputs {
-        attributes: vec![("mc_chunkFade".into(), "0.25".into())],
+        attributes: vec![("mc_chunkFade", "float", "0.25")],
         ..Default::default()
     };
     let fragment = Preprocessed {
@@ -149,7 +149,7 @@ fn geometry_vertex_reads_the_provided_fade_and_requires_its_provider() {
     let mut inputs = GeometryInputs {
         inputs: GbuffersInputs {
             body: "float hz_probe_transition = 0.375;".into(),
-            attributes: vec![("mc_chunkFade".into(), "hz_probe_transition".into())],
+            attributes: vec![("mc_chunkFade", "float", "hz_probe_transition")],
             ..Default::default()
         },
         index: "@".into(),
@@ -166,7 +166,7 @@ fn geometry_vertex_reads_the_provided_fade_and_requires_its_provider() {
 fn geometry_vertex_keeps_authored_fade_globals() {
     let inputs = GeometryInputs {
         inputs: GbuffersInputs {
-            attributes: vec![("mc_chunkFade".into(), "0.25".into())],
+            attributes: vec![("mc_chunkFade", "float", "0.25")],
             ..Default::default()
         },
         index: "@".into(),

@@ -18,7 +18,7 @@
 //! Composite-style programs draw one quad from (0,0) to (1,1) with an identity model-view and an
 //! orthographic projection onto it, the texture coordinate equal to the position (OQ-6).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use naga::ShaderStage;
@@ -165,10 +165,9 @@ pub struct GbuffersInputs {
     /// GLSL statements that set `hz_Vertex`, `hz_Color`, `hz_MultiTexCoord0`,
     /// `hz_MultiTexCoord1` and `hz_Normal` (the compatibility inputs), run first in `main`.
     pub body: String,
-    /// The value of each attribute a pack may declare (`mc_Entity`, `vaPosition`...), as a GLSL
-    /// expression of the declared type's size; an attribute not listed reads zero. Terrain
-    /// also supplies `mc_chunkFade`, an implicit float input rather than a declared attribute.
-    pub attributes: Vec<(String, String)>,
+    /// Name, implicit GLSL type and value expression for each game vertex attribute.
+    /// A pack declaration chooses its own type; a declared attribute not listed reads zero.
+    pub attributes: Vec<(&'static str, &'static str, &'static str)>,
     /// GLSL statements run last in `main`, with `gl_Position` in wgpu's clip space.
     pub after: String,
     /// The alpha test applied to output 0 (`gl_FragData[0]`, `gl_FragColor`), the loader's
@@ -196,6 +195,48 @@ pub struct GbuffersInputs {
     /// (`horizonWaterPatch*`, camera-relative boxes) is discarded, so no water casts its light
     /// into a hull. Not with a geometry stage.
     pub water_patches: bool,
+}
+
+#[derive(Default)]
+struct VertexAttributes {
+    implicit: Vec<(&'static str, &'static str, &'static str)>,
+    previous_matrices: BTreeSet<&'static str>,
+}
+
+impl GbuffersInputs {
+    /// Resolve against the original vertex stage, before a geometry program folds it
+    /// into the same scope as a second stage with its own globals.
+    fn vertex_attributes(&self, vertex: &Stage<'_>) -> VertexAttributes {
+        let mut attributes = VertexAttributes::default();
+        for &(name, ty, value) in &self.attributes {
+            if !vertex.attributes.iter().any(|a| a.0 == name) {
+                if vertex.globals.contains(name)
+                    || !vertex
+                        .tokens
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &t)| t == name && vertex.attribute_reference(i))
+                {
+                    continue;
+                }
+                attributes.implicit.push((name, ty, value));
+            }
+            // `at_velocity` on entities reads the previous view, but on the hand it is zero.
+            for matrix in ["gbufferPreviousModelView", "gbufferPreviousProjection"] {
+                if uses_name(value, matrix) {
+                    attributes.previous_matrices.insert(matrix);
+                }
+            }
+        }
+        attributes
+    }
+
+    fn attribute_value(&self, name: &str) -> &'static str {
+        self.attributes
+            .iter()
+            .find(|a| a.0 == name)
+            .map_or("0", |a| a.2)
+    }
 }
 
 /// Terrain's two parts drawn in one pass (`GbuffersInputs::parts`).
@@ -402,19 +443,11 @@ fn translate(
             }
         }
     }
-    // A game-given attribute may read the previous frame's matrices (`at_velocity`): they join
-    // the block when the pack declares that attribute, whether or not it declares them.
-    if let Some(inputs) = gbuffers {
-        for (name, _, _) in &v.attributes {
-            let Some((_, given)) = inputs.attributes.iter().find(|a| &a.0 == name) else {
-                continue;
-            };
-            for matrix in ["gbufferPreviousModelView", "gbufferPreviousProjection"] {
-                if given.contains(matrix) {
-                    uniforms.insert(matrix.to_owned(), "mat4".to_owned());
-                }
-            }
-        }
+    let attributes = gbuffers
+        .map(|inputs| inputs.vertex_attributes(&v))
+        .unwrap_or_default();
+    for matrix in attributes.previous_matrices {
+        uniforms.insert(matrix.to_owned(), "mat4".to_owned());
     }
     let mut samplers: BTreeMap<String, String> = BTreeMap::new();
     for stage in [&v, &f] {
@@ -517,12 +550,6 @@ fn translate(
         private,
     } = varyings::assign(&v, &f, &mut errors);
 
-    // Terrain's fade input is supplied without a pack declaration. Inject it only when
-    // the renderer provides the actual value; other geometry and authored globals keep
-    // their existing behavior.
-    let chunk_fade = gbuffers
-        .and_then(|g| g.attributes.iter().find(|(n, _)| n == "mc_chunkFade"))
-        .filter(|_| uses_name(&vertex.code, "mc_chunkFade") && !v.globals.contains("mc_chunkFade"));
     let header = |stage: &Stage| {
         let mut h = resources(&uniforms, &samplers, &images);
         match (alpha_test_ref, &part_ref) {
@@ -574,8 +601,8 @@ fn translate(
         if let (Some(inputs), ShaderStage::Vertex) = (gbuffers, stage.kind) {
             h.push_str(&inputs.declarations);
             h.push('\n');
-            if chunk_fade.is_some() {
-                h.push_str("float mc_chunkFade;\n");
+            for (name, ty, _) in &attributes.implicit {
+                writeln!(h, "{ty} {name};").unwrap();
             }
         }
         h.push_str(&stage.prelude());
@@ -595,24 +622,20 @@ fn translate(
             vertex_main.push_str(&inputs.body);
         }
     }
-    if let Some((_, value)) = chunk_fade {
-        writeln!(vertex_main, "    mc_chunkFade = {value};").unwrap();
+    for (name, ty, value) in &attributes.implicit {
+        writeln!(vertex_main, "    {name} = {ty}({value});").unwrap();
     }
     if let Some((solid, _)) = parts {
         writeln!(vertex_main, "    hz_cutout = ({solid}) ? 0u : 1u;").unwrap();
         vertex_main.push_str(part_ref.as_deref().unwrap_or_default());
     }
     for (name, value, ty) in &v.attributes {
-        let value = match gbuffers {
-            // Our quad's values for a composite.
-            None => value.clone(),
-            // The game's, or zero for anything it doesn't provide.
-            Some(inputs) => match inputs.attributes.iter().find(|a| &a.0 == name) {
-                Some((_, given)) => format!("{ty}({given})"),
-                None => format!("{ty}(0)"),
-            },
-        };
-        writeln!(vertex_main, "    {name} = {value};").unwrap();
+        if let Some(inputs) = gbuffers {
+            let given = inputs.attribute_value(name);
+            writeln!(vertex_main, "    {name} = {ty}({given});").unwrap();
+        } else {
+            writeln!(vertex_main, "    {name} = {value};").unwrap();
+        }
     }
     vertex_main.push_str(fog);
     for name in &v.inits {
@@ -1945,7 +1968,7 @@ mod tests {
         let fragment = preprocess(&pack, "gbuffers_line.fsh", &macros);
         let inputs = GbuffersInputs {
             body: "hz_Vertex = vec4(0.25, 0.5, -2.0, 1.0);".into(),
-            attributes: vec![("vaPosition".into(), "hz_Vertex.xyz".into())],
+            attributes: vec![("vaPosition", "vec3", "hz_Vertex.xyz")],
             ..Default::default()
         };
         if shadow {
@@ -2644,18 +2667,38 @@ in VertexData {{ {member} }} vIn;
         }
     }
 
-    /// `at_velocity`, given by the game from the previous frame's view, brings
-    /// `gbufferPreviousModelView` into the block when the pack declares the attribute, and only
-    /// then.
+    #[test]
+    fn uninstanced_buffer_members_are_not_game_attributes() {
+        let inputs = GbuffersInputs {
+            attributes: vec![
+                ("vaPosition", "vec3", "hz_Vertex.xyz"),
+                ("at_velocity", "vec3", "gbufferPreviousModelView[3].xyz"),
+            ],
+            ..Default::default()
+        };
+        let pp = |code: &str| Preprocessed {
+            code: code.into(),
+            ..Default::default()
+        };
+        let vertex = pp(
+            "layout(std430, binding=0) readonly buffer B { vec3 vaPosition; float at_velocity[2]; };\n\
+             void main() { gl_Position = vec4(vaPosition, at_velocity[1]); }",
+        );
+        let fragment = pp("void main() { gl_FragColor = vec4(1.0); }");
+        let p = translate_gbuffers(&vertex, &fragment, Target::Buffers, &inputs).unwrap();
+        assert_eq!(p.interface.buffers, [0]);
+        assert!(
+            !p.interface
+                .uniforms
+                .iter()
+                .any(|u| u.name == "gbufferPreviousModelView")
+        );
+    }
+
+    /// Only game-provided velocity needs the previous frame, not a pack's own variable.
     #[test]
     fn a_game_attribute_brings_the_previous_view_it_reads() {
-        let translate = |declares: bool| {
-            let attribute = if declares {
-                "attribute vec3 at_velocity;\n"
-            } else {
-                ""
-            };
-            let read = if declares { "at_velocity" } else { "vec3(0.0)" };
+        let translate = |attribute: &str, read: &str| {
             let vsh = format!(
                 "#version 120\n{attribute}varying vec3 v;\nvoid main() {{\n    gl_Position = ftransform();\n    v = {read};\n}}\n"
             );
@@ -2672,8 +2715,9 @@ in VertexData {{ {member} }} vIn;
                     .into(),
                 body: "    hz_Vertex = vec4(game_pos, 1.0);\n    hz_Color = vec4(1.0);\n".into(),
                 attributes: vec![(
-                    "at_velocity".into(),
-                    "game_velocity(gbufferModelView, gbufferPreviousModelView)".into(),
+                    "at_velocity",
+                    "vec3",
+                    "game_velocity(gbufferModelView, gbufferPreviousModelView)",
                 )],
                 ..Default::default()
             };
@@ -2689,11 +2733,13 @@ in VertexData {{ {member} }} vIn;
                 .iter()
                 .any(|u| u.name == "gbufferPreviousModelView")
         };
-        assert!(
-            translate(true),
-            "declared at_velocity: the previous view is in the block"
-        );
-        assert!(!translate(false), "no at_velocity: no previous view");
+        assert!(translate("attribute vec3 at_velocity;", "at_velocity"));
+        assert!(translate("", "at_velocity"));
+        assert!(!translate("", "vec3(0.0)"));
+        assert!(!translate(
+            "const float at_velocity = 0.5;",
+            "vec3(at_velocity)"
+        ));
     }
 
     #[test]
@@ -2721,7 +2767,7 @@ in VertexData {{ {member} }} vIn;
             body: "    hz_Vertex = vec4(game_pos, 1.0);\n    hz_MultiTexCoord0 = vec4(vec2(game_uv) / 32768.0, 0.0, 1.0);\n    \
                    hz_MultiTexCoord1 = vec4(240.0, 240.0, 0.0, 1.0);\n    hz_Color = vec4(1.0);\n    hz_Normal = vec3(0.0, 1.0, 0.0);\n"
                 .into(),
-            attributes: vec![("mc_midTexCoord".into(), "vec2(game_uv) / 32768.0".into())],
+            attributes: vec![("mc_midTexCoord", "vec2", "vec2(game_uv) / 32768.0")],
             ..Default::default()
         };
         let p = translate_gbuffers(

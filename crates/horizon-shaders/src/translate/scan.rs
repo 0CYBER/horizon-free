@@ -98,6 +98,9 @@ pub(super) struct Stage<'p> {
     in_order: bool,
     /// Authored global names; automatic core matrix inputs must not hide them.
     pub(super) globals: BTreeSet<String>,
+    /// Vertex-stage struct and interface block bodies: their field names are not
+    /// references to game attributes, even when a bare attribute has the same name.
+    member_ranges: Vec<std::ops::Range<usize>>,
     /// Their captured array size constants and declarator ends: `.length()` stays type-only.
     pub(super) runtime_array_lengths: HashMap<String, (String, usize)>,
     pub(super) errors: Vec<Error>,
@@ -370,10 +373,14 @@ fn reversed_array_dimensions(ty: &str) -> String {
 
 impl<'p> Stage<'p> {
     pub(super) fn scan(pp: &'p Preprocessed, kind: ShaderStage) -> Self {
+        Self::scan_code(pp, kind, &pp.code)
+    }
+
+    pub(super) fn scan_code(pp: &'p Preprocessed, kind: ShaderStage, code: &'p str) -> Self {
         let mut s = Stage {
             kind,
             pp,
-            tokens: lex(&pp.code),
+            tokens: lex(code),
             removed: Vec::new(),
             uniforms: Vec::new(),
             defaults: Vec::new(),
@@ -405,6 +412,7 @@ impl<'p> Stage<'p> {
             prototype: false,
             in_order: false,
             globals: BTreeSet::new(),
+            member_ranges: Vec::new(),
             runtime_array_lengths: HashMap::new(),
             errors: Vec::new(),
         };
@@ -650,6 +658,12 @@ impl<'p> Stage<'p> {
         let mut words: Vec<usize> = (from..to)
             .filter(|&i| significant(self.tokens[i]))
             .collect();
+        if body && self.kind == ShaderStage::Vertex {
+            let buffer = words.iter().any(|&i| self.tokens[i] == "buffer");
+            if buffer || words.iter().any(|&i| self.tokens[i] == "struct") {
+                self.vertex_members(to, buffer);
+            }
+        }
         // A struct defined in an interface declaration (GLSL 4.60, 4.1.8): `flat out struct S
         // { .. } s;` declares `s` as `flat out S s;` would, after the definition.
         let pending = std::mem::take(&mut self.struct_qualifiers);
@@ -1167,6 +1181,47 @@ impl<'p> Stage<'p> {
         self.replaced.extend(replaced);
         self.inits.extend(names);
         self.literal_globals.extend(literal);
+    }
+
+    pub(super) fn attribute_reference(&self, i: usize) -> bool {
+        !self.member_ranges.iter().any(|range| range.contains(&i))
+            && self.tokens[..i]
+                .iter()
+                .rfind(|t| significant(t))
+                .is_none_or(|&t| t != ".")
+    }
+
+    fn vertex_members(&mut self, open: usize, buffer: bool) {
+        let Some(close) = (open + 1..self.tokens.len()).find(|&i| self.tokens[i] == "}") else {
+            return;
+        };
+        self.member_ranges.push(open + 1..close);
+        let instance = self.tokens[close + 1..].iter().find(|t| significant(t));
+        if let Some(&name) = instance.filter(|t| is_ident(t)) {
+            self.globals.insert(name.to_owned());
+            return;
+        }
+        if !buffer {
+            return;
+        }
+        // An SSBO without an instance exports each member into the global scope.
+        // The last identifier of each declarator outside layout/array expressions
+        // is its name, including in `vec3 a, b[N];`.
+        let mut name = None;
+        let mut depth = 0usize;
+        for &t in &self.tokens[open + 1..close] {
+            match t {
+                "(" | "[" => depth += 1,
+                ")" | "]" => depth = depth.saturating_sub(1),
+                "," | ";" if depth == 0 => {
+                    if let Some(n) = name.take() {
+                        self.globals.insert(String::from(n));
+                    }
+                }
+                _ if depth == 0 && is_ident(t) => name = Some(t),
+                _ => {}
+            }
+        }
     }
 
     /// `layout(std430, binding = n) buffer Name {`: an SSBO, in set 4 at its binding. Its
