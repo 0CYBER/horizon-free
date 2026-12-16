@@ -44,20 +44,23 @@ def restore_and_snapshot(root, snapshot):
         ["git", "ls-tree", "-r", "-t", "-z", "HEAD"], cwd=root,
     )
     previous = load(snapshot)
+    root = str(root)
     current = {}
     restored = 0
     for entry in entries.split(b"\0"):
         if not entry:
             continue
-        metadata, name = entry.decode("utf-8").split("\t", 1)
+        # Parse mode/kind/oid on bytes (ASCII); only names need decoding.
+        metadata, name = entry.split(b"\t", 1)
         mode, kind, oid = metadata.split()
         # Do not follow symlinks or enter submodules. Cargo's source files and
         # directory watches live in the checkout, not wherever a link points.
-        if kind == "commit" or mode == "120000":
+        if kind == b"commit" or mode == b"120000":
             continue
-        path = root / name
-        identity = f"{mode} {oid}"
-        stat = path.stat()
+        name = name.decode("utf-8")
+        identity = f"{mode.decode()} {oid.decode()}"
+        path = os.path.join(root, name)
+        stat = os.stat(path)
         old = previous.get(name)
         if old is not None and old[0] == identity:
             mtime = old[1]
@@ -67,8 +70,11 @@ def restore_and_snapshot(root, snapshot):
             # Changed inputs must be newer than its artifacts, not merely new
             # relative to this checkout's start time.
             mtime = time.time_ns()
-        os.utime(path, ns=(stat.st_atime_ns, mtime))
-        current[name] = [identity, path.stat().st_mtime_ns]
+        if stat.st_mtime_ns != mtime:
+            os.utime(path, ns=(stat.st_atime_ns, mtime))
+        # Record the mtime just set (or already present) instead of re-statting:
+        # the snapshot only feeds the next run's utime, which requests it again.
+        current[name] = [identity, mtime]
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     snapshot.write_text(json.dumps(current, sort_keys=True) + "\n")
     print(f"Restored mtimes for {restored} unchanged Git files and trees out of {len(current)}")
