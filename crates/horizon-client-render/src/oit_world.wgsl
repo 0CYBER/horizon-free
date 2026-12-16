@@ -99,6 +99,12 @@ struct OitFragment {
     if b.r <= 0.0 { discard; }
     return bitcast<f32>(bitcast<u32>(b.r) - 4u);
 }
+// Horizon: where the bounds stage kept no see-through fragment, the nearest depth, so the
+// weather's later stages fail the depth test there instead of shading and discarding.
+@fragment fn fs_oit_empty(@builtin(position) pos: vec4<f32>) -> @builtin(frag_depth) f32 {
+    if textureLoad(oit_bounds, vec2<i32>(pos.xy), 0).g != 0.0 { discard; }
+    return 1.0;
+}
 // The sum over the world, renormalized to the coverage the transform gives.
 @fragment fn fs_oit_composite(@builtin(position) pos: vec4<f32>) -> OitFragment {
     let p = vec2<i32>(pos.xy);

@@ -12996,7 +12996,7 @@ impl Renderer {
                 &mut encoder,
                 &views.primary().projection,
                 !self.fullbright && self.pack_lightmap.is_some(),
-                [water_mask_quads > 0, oit_clouds_visible],
+                [water_mask_quads > 0, oit_clouds_visible, weather_quads > 0],
             );
         }
         let oit = self.oit.as_ref().filter(|_| oit_on);
@@ -14525,7 +14525,6 @@ impl Renderer {
                         item_quads: translucent_item_quads,
                         entity_quads: oit_entity_quads,
                         additive_quads,
-                        weather_quads,
                         lightning_bolts: !frame.lightning.bolts.is_empty(),
                         world_border: frame
                             .border
@@ -14533,7 +14532,9 @@ impl Renderer {
                             .is_some_and(|b| !frame.title && !b.sides.is_empty()),
                     }
                     .any();
-                    if has_oit_terrain || has_oit_features || oit_clouds_visible {
+                    let has_oit_weather = weather_quads > 0;
+                    if has_oit_terrain || has_oit_features || has_oit_weather || oit_clouds_visible
+                    {
                         drop(pass);
                         // LevelRenderer.executeOitWaterMask and CloudRenderer.renderOit.
                         let mask = |pass: &mut wgpu::RenderPass<'_>| {
@@ -14645,8 +14646,6 @@ impl Renderer {
                                 }
                                 quads(pass, &f.additive[s], additive_quads, world_quads);
                             }
-                            self.weather
-                                .draw_with(pass, &f.weather[s], &self.entity_group);
                             if stage != oit::Stage::Transmittance
                                 && let Some(b) = frame
                                     .border
@@ -14662,10 +14661,22 @@ impl Renderer {
                                 }
                             }
                         };
+                        let weather = |pass: &mut wgpu::RenderPass<'_>, stage: oit::Stage| {
+                            pass.set_index_buffer(
+                                self.indices.slice(..),
+                                wgpu::IndexFormat::Uint32,
+                            );
+                            self.weather.draw_with(
+                                pass,
+                                &oit.features().weather[stage as usize],
+                                &self.entity_group,
+                            );
+                        };
                         let extras = oit::Extras {
                             water_mask: (water_mask_quads > 0).then_some(&mask as _),
                             clouds: oit_clouds_visible.then_some(&clouds as _),
                             features: has_oit_features.then_some(&features as _),
+                            weather: has_oit_weather.then_some(&weather as _),
                         };
                         // The draw closure below borrows all of `self`, so the timer is taken out.
                         let mut own_timing = self.own_timing.take();
@@ -14676,6 +14687,7 @@ impl Renderer {
                             has_oit_terrain,
                             any_opaque_translucent
                                 || has_oit_features
+                                || has_oit_weather
                                 || (oit_clouds_visible && cloud_alpha > 0.99),
                             &|pass, stage| {
                                 pass.set_bind_group(0, &self.group, &[]);
