@@ -439,10 +439,14 @@ impl Game<'_> {
         if !self.tick_chunks.synchronize(&self.world.chunks) {
             return;
         }
-        // Move only the added keys out so registration can borrow all of Game.
+        // Move only the added/returned keys out so registration can borrow all of Game.
         let added = self.tick_chunks.take_added();
+        let returned = self.tick_chunks.take_returned();
         for &key in &added {
             self.register_chunk_ticks(key);
+        }
+        for &key in &returned {
+            self.register_returned_chunk_ticks(key);
         }
         for &key in self.tick_chunks.removed() {
             self.random_tick_sections.remove(&key);
@@ -463,6 +467,7 @@ impl Game<'_> {
             self.world.inhabited.remove(&key);
         }
         self.tick_chunks.recycle_added(added);
+        self.tick_chunks.recycle_returned(returned);
     }
 
     /// `ServerLevel.tick`: moving block entities push after entity travel.

@@ -68,6 +68,7 @@ pub(super) struct PlayerKit {
     pose: Option<horizon_client::pose::Pose>,
     mob_player: Option<(u32, u32)>,
     mob_state: Option<(u32, (i32, bool, Option<i32>))>,
+    pub combat: Option<super::combat::CombatTracker>,
 }
 
 pub(super) struct LanHost {
@@ -225,6 +226,7 @@ impl LanHost {
                 .get_mut(&dim)
                 .and_then(|s| s.remove(&id))
                 .map(|s| (id, s)),
+            combat: None,
             guest,
         })
     }

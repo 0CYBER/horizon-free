@@ -64,11 +64,13 @@ impl Game<'_> {
         for h in list {
             let conn = h.kit.guest.conn;
             self.forget_away_conn(conn);
-            let Some(host) = self.lan.as_mut() else {
+            if self.lan.is_none() {
                 continue;
-            };
-            host.give_player_kit(h.kit, h.from);
-            host.hub.release_away_conns(&[conn]);
+            }
+            self.give_player_kit(h.kit, h.from);
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.release_away_conns(&[conn]);
+            }
             self.bind_lan_residents();
             self.guest_respawn(conn);
         }
@@ -89,11 +91,13 @@ impl Game<'_> {
             forget_conn(set, conn);
         }
         self.forget_away_conn(conn);
-        let Some(host) = self.lan.as_mut() else {
+        if self.lan.is_none() {
             return;
-        };
-        host.give_player_kit(kit, from);
-        host.hub.release_away_conns(&[conn]);
+        }
+        self.give_player_kit(kit, from);
+        if let Some(host) = self.lan.as_mut() {
+            host.hub.release_away_conns(&[conn]);
+        }
         self.bind_lan_residents();
         if let Some(trip) = trip {
             self.make_portal_trip(conn, from, arrival, trip);

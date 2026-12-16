@@ -184,7 +184,12 @@ impl Game<'_> {
             return table.contains(id);
         }
         if registry == "minecraft:dimension" {
-            return self.level(id).is_some();
+            return self.level(id).is_some()
+                || self
+                    .regions
+                    .dim_borders
+                    .keys()
+                    .any(|dimension| dimension.id() == id);
         }
         if registry == "minecraft:trial_spawner" {
             return horizon_client::mobs::trial_spawner::registry_contains(id).unwrap_or(false);
@@ -252,10 +257,18 @@ impl Game<'_> {
             return identifiers(table.ids());
         }
         if registry == "minecraft:dimension" {
-            return identifiers(
+            let mut extra: Vec<&str> = self
+                .regions
+                .dim_borders
+                .keys()
+                .map(|dimension| dimension.id())
+                .collect();
+            extra.sort_unstable();
+            return Some(identifiers_ordered(
                 std::iter::once(self.dim.id())
-                    .chain(self.levels.parked.keys().map(|dimension| dimension.id())),
-            );
+                    .chain(self.levels.parked.keys().map(|dimension| dimension.id()))
+                    .chain(extra),
+            ));
         }
         if registry == "minecraft:trial_spawner" {
             return identifiers(horizon_client::mobs::trial_spawner::registry_ids()?);

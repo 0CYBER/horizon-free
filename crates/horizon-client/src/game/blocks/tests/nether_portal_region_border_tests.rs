@@ -138,3 +138,41 @@ fn region_worker_border_of_tracks_global_updates_and_spares_clears_it() {
         assert!(recycled.regions.dim_borders.is_empty());
     });
 }
+
+#[test]
+#[ignore = "daily"]
+fn region_worker_dimension_registry_includes_synced_dimensions() {
+    crate::game::region_teleport_tests::on_server_stack(|| {
+        let mut resources = None;
+        let (_server, mut worker) =
+            server_and_worker(&mut resources, Dim::Nether, 100_000.0, 5_000.0);
+        worker
+            .native_lifecycle
+            .begin_open(mod_api::Authority::IntegratedServer);
+
+        assert!(worker.levels.parked.is_empty());
+        let entries = worker
+            .registry_entries("minecraft:dimension")
+            .expect("dimension registry available on worker");
+        let names: Vec<String> = entries.iter().map(ToString::to_string).collect();
+        assert!(
+            names.iter().any(|id| id == "minecraft:the_nether"),
+            "worker's own dimension must be listed: {names:?}"
+        );
+        assert!(
+            names.iter().any(|id| id == "minecraft:overworld"),
+            "synced open dimension must be listed on worker: {names:?}"
+        );
+        assert_eq!(
+            names.len(),
+            names
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            "dimension entries must be deduplicated: {names:?}"
+        );
+        assert!(worker.registry_has_entry("minecraft:dimension", "minecraft:overworld"));
+        assert!(worker.registry_has_entry("minecraft:dimension", "minecraft:the_nether"));
+        assert!(!worker.registry_has_entry("minecraft:dimension", "minecraft:nonexistent"));
+    });
+}

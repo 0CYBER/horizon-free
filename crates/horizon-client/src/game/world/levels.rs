@@ -848,7 +848,15 @@ impl Levels {
                 + l.cushions.len()
                 + l.tridents.len()
                 + l.rockets.len()
-                + l.tnts.len(),
+                + l.tnts.len()
+                + l.crystals.len()
+                + l.breath_clouds.len()
+                + l.ominous_spawners.len()
+                + l.others.len()
+                + l.bolts.len()
+                + l.fangs.list.len()
+                + usize::from(l.dragon.as_ref().is_some())
+                + l.knots.len(),
         )
     }
 

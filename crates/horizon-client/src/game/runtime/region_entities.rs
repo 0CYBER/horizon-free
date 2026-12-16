@@ -1521,7 +1521,7 @@ impl Game<'_> {
             else {
                 continue;
             };
-            let Some(kit) = self.lan.as_mut().and_then(|h| h.take_player_kit(conn, dim)) else {
+            let Some(kit) = self.take_player_kit(conn, dim) else {
                 continue;
             };
             self.bind_lan_residents();

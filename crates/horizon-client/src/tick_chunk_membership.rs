@@ -11,6 +11,7 @@ pub struct TickChunkMembership {
     keys: FxHashSet<Key>,
     revision: Option<u64>,
     added: Vec<Key>,
+    returned: Vec<Key>,
     removed: Vec<Key>,
     /// Loaded chunks with saved ticks that have not started ticking yet
     /// (`LevelChunkTicks.pendingTicks`, unpacked by `startTickingChunk`).
@@ -24,6 +25,7 @@ impl TickChunkMembership {
         self.keys.clear();
         self.revision = None;
         self.added.clear();
+        self.returned.clear();
         self.removed.clear();
         self.waiting.clear();
     }
@@ -36,6 +38,7 @@ impl TickChunkMembership {
             return false;
         }
         self.added.clear();
+        self.returned.clear();
         self.removed.clear();
 
         if let Some(deltas) = self.revision.and_then(|rev| chunks.deltas_since(rev)) {
@@ -55,9 +58,26 @@ impl TickChunkMembership {
                             self.added.push(key);
                         }
                     }
+                    ChunkMembershipDelta::Returned(key) => {
+                        if let Some(pos) = self.removed.iter().position(|&k| k == key) {
+                            // Same-batch lend + return before synchronize ran:
+                            // cancel the removal; live state is already in place.
+                            self.removed.swap_remove(pos);
+                            self.keys.insert(key);
+                            if removed_waiting.remove(&key) {
+                                self.waiting.insert(key);
+                            }
+                        } else if self.keys.insert(key) {
+                            self.returned.push(key);
+                        }
+                    }
                     ChunkMembershipDelta::Removed(key) => {
                         if let Some(pos) = self.added.iter().position(|&k| k == key) {
                             self.added.swap_remove(pos);
+                            self.keys.remove(&key);
+                            self.waiting.remove(&key);
+                        } else if let Some(pos) = self.returned.iter().position(|&k| k == key) {
+                            self.returned.swap_remove(pos);
                             self.keys.remove(&key);
                             self.waiting.remove(&key);
                         } else if self.keys.remove(&key) {
@@ -85,7 +105,11 @@ impl TickChunkMembership {
         });
         for &key in chunks.keys() {
             if self.keys.insert(key) {
-                self.added.push(key);
+                if chunks.is_transferred(&key) {
+                    self.returned.push(key);
+                } else {
+                    self.added.push(key);
+                }
             }
         }
         self.revision = Some(revision);
@@ -101,6 +125,17 @@ impl TickChunkMembership {
     pub fn recycle_added(&mut self, mut added: Vec<Key>) {
         added.clear();
         self.added = added;
+    }
+
+    /// Live chunks returned via region transfer (`ChunkMap::take_back` / `lend`).
+    pub fn take_returned(&mut self) -> Vec<Key> {
+        std::mem::take(&mut self.returned)
+    }
+
+    /// Retain scratch capacity after returned-chunk registration.
+    pub fn recycle_returned(&mut self, mut returned: Vec<Key>) {
+        returned.clear();
+        self.returned = returned;
     }
 
     pub fn removed(&self) -> &[Key] {
@@ -338,5 +373,50 @@ mod tests {
         assert!(cache.synchronize(&map));
         assert_eq!(cache.removed(), &[key]);
         assert!(!cache.keys.contains(&key));
+    }
+
+    #[test]
+    fn take_back_reports_returned_instead_of_added_via_deltas_and_fallback() {
+        let mut map = ChunkMap::default();
+        let mut cache = TickChunkMembership::default();
+        let key = (2, -3);
+        map.insert(key, Arc::new(Chunk::empty(key.0, key.1)));
+        assert!(cache.synchronize(&map));
+        assert_eq!(cache.take_added(), vec![key]);
+        assert!(cache.take_returned().is_empty());
+
+        // Departure observed on a tick before landing.
+        let mut lent = map.lend(1, |_| Some(0), None);
+        assert!(cache.synchronize(&map));
+        assert_eq!(cache.removed(), &[key]);
+        assert!(cache.take_added().is_empty());
+        assert!(cache.take_returned().is_empty());
+
+        // Delta-replay path: take_back reports Returned, not Added.
+        map.take_back(lent.remove(0));
+        assert!(cache.synchronize(&map));
+        assert!(cache.take_added().is_empty());
+        assert_eq!(cache.take_returned(), vec![key]);
+        assert!(cache.keys.contains(&key));
+
+        // Full-scan fallback path (> 256 chunks overflows the delta ring):
+        // returned chunks still classify as returned, fresh inserts as added.
+        let mut big = ChunkMap::default();
+        let mut big_cache = TickChunkMembership::default();
+        for x in 0..300 {
+            big.insert((x, 0), Arc::new(Chunk::empty(x, 0)));
+        }
+        assert!(big_cache.synchronize(&big));
+        let _ = big_cache.take_added();
+
+        let mut big_lent = big.lend(1, |_| Some(0), None);
+        assert!(big_cache.synchronize(&big));
+        assert_eq!(big_cache.removed().len(), 300);
+
+        big.take_back(big_lent.remove(0));
+        big.insert((999, 0), Arc::new(Chunk::empty(999, 0)));
+        assert!(big_cache.synchronize(&big));
+        assert_eq!(big_cache.take_added(), vec![(999, 0)]);
+        assert_eq!(big_cache.take_returned().len(), 300);
     }
 }

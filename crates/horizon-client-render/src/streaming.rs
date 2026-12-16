@@ -1241,7 +1241,12 @@ impl GenerationScan {
             let Some(mut changes) = input.world.chunks.deltas_since(self.chunk_revision) else {
                 return false;
             };
-            if !changes.all(|(_, change)| matches!(change, ChunkMembershipDelta::Added(_))) {
+            if !changes.all(|(_, change)| {
+                matches!(
+                    change,
+                    ChunkMembershipDelta::Added(_) | ChunkMembershipDelta::Returned(_)
+                )
+            }) {
                 return false;
             }
             self.chunk_revision = revision;

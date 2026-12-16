@@ -865,6 +865,21 @@ impl Game<'_> {
             }
         });
     }
+    /// Register a chunk returned from a live region transfer (`ChunkMap::take_back` / `lend`)
+    /// with the tick scheduler without overwriting live `inhabited`, `hoppers`,
+    /// `comparator_outputs`, or `moving_pistons` state from stale saved NBT.
+    pub(super) fn register_returned_chunk_ticks(&mut self, key: (i32, i32)) {
+        let pos = ChunkPos::new(key.0, key.1);
+        if self.block_ticks.blocks.chunk(pos).is_none()
+            && self.block_ticks.fluids.chunk(pos).is_none()
+        {
+            let _ = self.block_ticks.add_chunk(
+                pos,
+                ChunkTicks::from_saved(Vec::new()),
+                ChunkTicks::from_saved(Vec::new()),
+            );
+        }
+    }
     /// `PistonMovingBlockEntity.loadAdditional`, for a `minecraft:piston`
     /// entity whose block is still a moving piston.
     fn moving_piston_from_nbt(&self, tag: &Tag) -> Option<(BlockPos, MovingPiston)> {

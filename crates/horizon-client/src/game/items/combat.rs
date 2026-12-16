@@ -270,6 +270,14 @@ impl CombatTracker {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn arm_death_leave_for_test(&mut self, duration: i32) {
+        self.in_combat = false;
+        self.combat_start = 0;
+        self.combat_end = i64::from(duration);
+        self.death_leave_pending = true;
+    }
+
     /// Whether the blast now hurting entities visits `id`: the storages are
     /// the walk, unless a listening `explosion_detonate` left a list, and
     /// then only what that list names is.

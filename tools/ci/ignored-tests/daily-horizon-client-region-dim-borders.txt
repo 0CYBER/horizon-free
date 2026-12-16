@@ -2,3 +2,4 @@
 horizon-client game::nether_portal::region_border_tests::nether_region_worker_portal_plan_clamps_to_overworld_border lib daily resources
 horizon-client game::nether_portal::region_border_tests::overworld_region_worker_portal_plan_clamps_to_nether_border lib daily resources
 horizon-client game::nether_portal::region_border_tests::region_worker_border_of_tracks_global_updates_and_spares_clears_it lib daily resources
+horizon-client game::nether_portal::region_border_tests::region_worker_dimension_registry_includes_synced_dimensions lib daily resources

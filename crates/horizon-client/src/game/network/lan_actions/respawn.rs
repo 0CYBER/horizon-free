@@ -32,7 +32,7 @@ impl Game<'_> {
             let dim = self.dim;
             let position = host.hub.guests[i].position;
             self.guest_close_menus_and_tell(conn);
-            let Some(kit) = self.lan.as_mut().and_then(|h| h.take_player_kit(conn, dim)) else {
+            let Some(kit) = self.take_player_kit(conn, dim) else {
                 return;
             };
             self.bind_lan_residents();

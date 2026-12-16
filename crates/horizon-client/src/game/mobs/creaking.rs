@@ -566,7 +566,7 @@ impl CreakingState {
             Some(deltas) => {
                 for (_, delta) in deltas {
                     match delta {
-                        ChunkMembershipDelta::Added(key) => {
+                        ChunkMembershipDelta::Added(key) | ChunkMembershipDelta::Returned(key) => {
                             if chunks.contains_key(&key) && !self.scanned.contains(&key) {
                                 self.unscanned.insert(key);
                             }

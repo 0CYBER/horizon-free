@@ -309,34 +309,14 @@ impl Game<'_> {
             return Ok(1);
         }
         // PlayerList.getPlayerByName, then ServerPlayer.getIpAddress.
-        let address = |name: &str| {
-            let hub = &self.lan.as_ref()?.hub;
-            hub.online_players()
-                .find(|g| g.name.eq_ignore_ascii_case(name))
-                .map(|g| g.address.ip().to_string())
-        };
-        let ip = if is_ip {
-            Some(target)
-        } else {
-            address(&target)
-        };
+        let ip = self.ban_ip_target(&target);
         let Some(ip) = ip else {
             return Err(err("commands.banip.invalid", &[]));
         };
         if lists.lock().unwrap().ip_bans.contains(&ip) {
             return Err(err("commands.banip.failed", &[]));
         }
-        let players: Vec<(u128, String)> = self
-            .lan
-            .as_ref()
-            .map(|h| {
-                h.hub
-                    .online_players()
-                    .filter(|g| g.address.ip().to_string() == ip)
-                    .map(|g| (g.uuid, g.name.clone()))
-                    .collect()
-            })
-            .unwrap_or_default();
+        let players = self.ip_ban_player_names(&ip);
         let reason = match ctx.get("reason") {
             Some(Arg::Str(raw)) => {
                 let raw = raw.clone();

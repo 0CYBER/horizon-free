@@ -827,7 +827,7 @@ impl Game<'_> {
         }
         self.guest_close_menus_and_tell(conn);
         let dim = self.dim;
-        let Some(kit) = self.lan.as_mut().and_then(|h| h.take_player_kit(conn, dim)) else {
+        let Some(kit) = self.take_player_kit(conn, dim) else {
             return;
         };
         self.bind_lan_residents();
@@ -852,12 +852,14 @@ impl Game<'_> {
         let conn = kit.guest.conn;
         let dim = self.dim;
         let on_server = self.regions.link.is_none();
-        let Some(host) = self.lan.as_mut() else {
+        if self.lan.is_none() {
             return;
-        };
-        host.give_player_kit(kit, dim);
+        }
+        self.give_player_kit(kit, dim);
         if on_server {
-            host.hub.release_away_conns(&[conn]);
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.release_away_conns(&[conn]);
+            }
             self.forget_away_conn(conn);
         }
         self.bind_lan_residents();

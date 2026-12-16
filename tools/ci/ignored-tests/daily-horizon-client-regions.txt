@@ -86,3 +86,6 @@ horizon-client game::regions::tests::nether_worker_respawn_without_bed_hands_off
 horizon-client game::regions::tests::night_skip_across_worker_regions_advances_one_morning_and_reaches_overworld_only lib daily resources
 horizon-client game::regions::tests::cross_region_teleport_dismounts_vehicle_discards_hook_and_closes_menu lib daily resources
 horizon-client game::regions::tests::carve_into_skips_sections_taken_by_another_region_and_requests_merge lib daily resources
+horizon-client game::regions::tests::console_ban_ip_reaches_away_worker_players lib daily resources
+horizon-client game::regions::tests::guest_combat_survives_region_handoff_split_merge_and_clears_on_spare_give lib daily resources
+horizon-client game::regions::tests::take_region_back_reregisters_tick_and_sculk_while_preserving_live_state lib daily resources
