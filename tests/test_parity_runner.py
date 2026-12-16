@@ -323,22 +323,34 @@ class ParityRunnerTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "process groups and signals")
     def test_a_second_signal_hurries_the_watchdogs_group_stop(self):
         # The limit fires; Cargo dies on SIGTERM, its child (stderr closed, SIGTERM ignored) lives on into the
-        # watchdog's grace, the normal 10 s. A first SIGTERM to parity.py starts its own cleanup, which waits for the
-        # watchdog; a second one ends the cleanup at once, not when the grace ends, and the child is gone. (That the
-        # watchdog's own group stop is hurried is tested in test_compile_lock.)
+        # watchdog's grace. A first SIGTERM to parity.py starts its own cleanup, which waits for the
+        # watchdog; a second one, once that cleanup is waiting, ends it at once, not when the grace ends,
+        # and the child is gone. (That the watchdog's own group stop is hurried is tested in
+        # test_compile_lock.) The grace is lengthened here so a shared machine's scheduling delays stay far
+        # from it: what is checked is that the second signal ends the wait, not how fast the machine is.
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
         pid_file = folder / "child.pid"
+        waiting_file = folder / "waiting"
         child = ("import os, signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); os.close(2); "
-                 f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(60)")
-        cargo = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(60)"
+                 f"open({str(pid_file)!r}, 'w').write(str(os.getpid())); time.sleep(120)")
+        cargo = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', {child!r}]); time.sleep(120)"
         script = textwrap.dedent(f"""
-            import sys
+            import sys, threading
             from unittest import mock
             sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r})
             from tools import parity
             parity.exit_on_termination()
             assert parity.compile_lock.GRACE == 10
+            parity.compile_lock.GRACE = 60  # the second signal, not the grace, must end the wait
+            waiting_file = {str(waiting_file)!r}
+            enter = parity.compile_lock.Hurry.__enter__
+            def enter_and_note(self):
+                result = enter(self)
+                if threading.current_thread() is threading.main_thread():
+                    open(waiting_file, "w").close()
+                return result
+            parity.compile_lock.Hurry.__enter__ = enter_and_note
             parity.PREBUILD_LIMIT = {{"main": 1}}
             with mock.patch.object(parity, "target_packages", return_value={{}}), \\
                     mock.patch.object(parity, "prebuild_commands", return_value=[[sys.executable, "-c", {cargo!r}]]), \\
@@ -354,14 +366,20 @@ class ParityRunnerTests(unittest.TestCase):
                 break
             time.sleep(0.1)
         pid = int(pid_file.read_text())
-        time.sleep(2)  # past the 1 s limit: the watchdog is about 1 s into its 10 s grace
+        time.sleep(2)  # past the 1 s limit: the watchdog is in its grace
         process.send_signal(signal.SIGTERM)
-        time.sleep(0.5)
+        # The cleanup waits for the watchdog only once it is in Hurry, where a second signal sets the
+        # escalation instead of interrupting it: wait for that rather than guessing a delay.
+        for _ in range(300):
+            if waiting_file.exists():
+                break
+            time.sleep(0.1)
+        self.assertTrue(waiting_file.exists(), "the cleanup never waited on the watchdog")
         second = time.monotonic()
         process.send_signal(signal.SIGTERM)
-        self.assertEqual(process.wait(timeout=30), 128 + signal.SIGTERM)
-        # Without the second signal reaching the watchdog, the exit would come ~8.5 s later, at the grace's end.
-        self.assertLess(time.monotonic() - second, 4)
+        self.assertEqual(process.wait(timeout=120), 128 + signal.SIGTERM)
+        # Without the second signal reaching the watchdog, the exit would come at the grace's end, 60 s on.
+        self.assertLess(time.monotonic() - second, 30)
         from tests.test_compile_lock import process_gone
         gone = process_gone(pid)
         if not gone:

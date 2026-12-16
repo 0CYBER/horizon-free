@@ -42,7 +42,7 @@ impl FakeGame {
 
     /// On `port` (0: any), as a game restarted where the last one was.
     pub fn start_on(port: u16, secret: &[u8]) -> Self {
-        let listener = TcpListener::bind(("127.0.0.1", port)).unwrap();
+        let listener = bind_retrying(port);
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(Mutex::new(Seen::default()));
         let streams: Arc<Mutex<Vec<TcpStream>>> = Arc::default();
@@ -250,6 +250,28 @@ pub fn join(port: u16, name: &str, said: &[(i32, Vec<u8>)]) -> Connection {
         (ids::play::clientbound::LOGIN, &b"login"[..])
     );
     c
+}
+
+/// Bind `port` (0: any), waiting out a restart's old sockets.
+///
+/// A restarted game rebinds the port its predecessor listened on: that game's
+/// connection threads can still hold sockets on it for a moment, and once it is
+/// free another test's ephemeral bind can take it. Both clear on their own, so
+/// retry rather than failing the run on the first `AddrInUse`.
+fn bind_retrying(port: u16) -> TcpListener {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        match TcpListener::bind(("127.0.0.1", port)) {
+            Ok(listener) => return listener,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AddrInUse
+                    && std::time::Instant::now() < deadline =>
+            {
+                thread::sleep(std::time::Duration::from_millis(10))
+            }
+            Err(error) => panic!("could not bind the game's port {port}: {error}"),
+        }
+    }
 }
 
 pub fn free_port() -> u16 {

@@ -433,6 +433,9 @@ fn an_entry_over_64_kib_is_not_kept() {
 
 #[test]
 fn cached_saves_write_byte_identical_region_files() {
+    // The two writes below must pick the same codec: another test in this process
+    // switches the selected one, so hold it for reading until both are compared.
+    let _codec = super::compression_pool::holding_selected_codec();
     let mut w = world();
     let write_region =
         |path: &std::path::Path, chunks: &[Arc<Chunk>], cache: Option<Arc<BlockEntityCache>>| {

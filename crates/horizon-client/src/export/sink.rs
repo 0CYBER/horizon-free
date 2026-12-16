@@ -527,6 +527,22 @@ mod tests {
 
     const SUPPORTS_FD: &str = "printf 'Input:\n  file\nOutput:\n  fd\n'";
 
+    /// Probe the fixture encoder once it is safe to exec: another test's fork can
+    /// still hold the script's write handle until it execs, and the probe then fails
+    /// with ETXTBSY. Retry that one error; after one exec no holder is left, as this
+    /// process closed the handle before the probe (see native_export's encoder helper).
+    fn check_encoder(config: &EncoderConfig) -> io::Result<()> {
+        for _ in 0..50 {
+            match EncoderPipe::check_config(config) {
+                Err(error) if error.kind() == io::ErrorKind::ExecutableFileBusy => {
+                    thread::sleep(Duration::from_millis(20))
+                }
+                result => return result,
+            }
+        }
+        EncoderPipe::check_config(config)
+    }
+
     fn encoder_fixture(game: &Path, probe: &str, encode: &str, options: &str) -> EncoderConfig {
         let script = game.join("test-encoder");
         fs::write(
@@ -558,7 +574,7 @@ mod tests {
         let pixels = vec![19; 16 * 16 * 3];
         let budget = Arc::new(ByteBudget::new((1 << 20) + pixels.len() as u64));
         let charge = budget.reserve(1 << 20).unwrap();
-        EncoderPipe::check_config(&config).unwrap();
+        check_encoder(&config).unwrap();
         let (folder, mut output) =
             EncoderPipe::spawn_for_mod(game.path(), &spec, &config, Arc::clone(&budget), charge)
                 .unwrap();
