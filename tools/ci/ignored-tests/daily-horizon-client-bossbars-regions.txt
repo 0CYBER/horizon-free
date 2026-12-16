@@ -1,0 +1,3 @@
+# Region boss-bar transfer and raid victory removal regression tests (require prepared resources).
+horizon-client game::bossbars::audience_tests::guest_moving_to_quiet_region_receives_boss_event_remove lib daily resources
+horizon-client game::bossbars::audience_tests::raid_victory_bar_removed_on_celebration_end_and_region_transfer lib daily resources

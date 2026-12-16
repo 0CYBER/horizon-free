@@ -601,6 +601,7 @@ impl Spares {
         game.persist.restored.clear();
         game.postprocess_ready = Default::default();
         game.end.clear_region_state();
+        game.bosses.clear_transient();
         game.streaming.extra.clear();
         game.world.block_log_held.clear();
         game.sculk.swap_level(&mut Default::default());
@@ -6140,6 +6141,8 @@ pub(super) mod tests {
                 spare.lan = Some(shell);
 
                 spare.persist.uuids.insert(501, [1, 2, 3, 4]);
+                spare.bosses.set_test_transient_state();
+                assert!(spare.bosses.has_transient_state());
                 spare
                     .persist
                     .raw
@@ -6179,6 +6182,10 @@ pub(super) mod tests {
                 assert!(reused.lead_killers.is_empty());
                 assert!(reused.portals.entities.is_empty());
                 assert!(reused.stand_states.is_empty());
+                assert!(
+                    !reused.bosses.has_transient_state(),
+                    "Spares::give must clear transient boss-bar state"
+                );
 
                 // Reset cleared pending journal events and rebound owners to the fresh epoch.
                 let producer = reused.resident_entities.table.borrow().producer();

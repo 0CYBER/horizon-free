@@ -352,3 +352,16 @@ horizon_client::game::Game<'_>::lever_puff  kind=method  #11857
 # Terrain view state split from per-hub Views into SharedViews + per-hub terrain_resident for [regions] anti-xray sharing (#24896).
 horizon_client_lib::lan::hub::Hub::terrain  #24890
 horizon_client_lib::lan::terrain_view::Views  #24890
+# Renamed to SentBossBar/SentBossBarScope in lan::guest for the #24894 region-transfer fix (#24889).
+horizon_client::game::bossbars::Offer  #24889
+horizon_client::game::bossbars::Offer::color  #24889
+horizon_client::game::bossbars::Offer::darken  #24889
+horizon_client::game::bossbars::Offer::fog  #24889
+horizon_client::game::bossbars::Offer::id  #24889
+horizon_client::game::bossbars::Offer::music  #24889
+horizon_client::game::bossbars::Offer::name  #24889
+horizon_client::game::bossbars::Offer::overlay  #24889
+horizon_client::game::bossbars::Offer::progress  #24889
+horizon_client::game::bossbars::Offer::scope  #24889
+horizon_client::game::bossbars::Scope  #24889
+horizon_client::game::bossbars::Scope::Level::0  #24889

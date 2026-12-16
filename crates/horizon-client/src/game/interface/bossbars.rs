@@ -7,6 +7,7 @@ use horizon_client::{
     boss_overlay,
     bossbar::{self, BossBars},
     command::{Arg, Context},
+    lan::guest::{SentBossBar, SentBossBarScope},
     mobs::Species,
     save,
     scoreboard::{self as sb, Comp, canonical_component, json_to_tag},
@@ -23,23 +24,45 @@ pub(super) struct BossState {
     /// CustomBossEvents' default HashMap order, used only by the list reply.
     listing: JavaHashMap<Identifier, usize>,
     loaded: bool,
-    /// What each viewer was last sent, so a change becomes one packet.
-    sent: HashMap<u128, HashMap<u128, Offer>>,
+    /// What the local viewer was last sent, so a change becomes one packet.
+    /// Remote guests store their own sent boss bars on `Guest::sent_boss_bars`
+    /// so client HUD state follows them across region transitions.
+    sent: HashMap<u128, HashMap<u128, SentBossBar>>,
     /// The last custom name of the fight dragon.
     dragon_name: Option<Tag>,
 }
 
 impl BossState {
-    /// What a viewer was last sent for a bar: progress, color, overlay and
-    /// the darken, music and fog flags.
+    /// Clears transient per-region and per-viewer boss-bar state when a region
+    /// game is returned to the spare pool. Custom `bars` stay in sync with
+    /// `regions.scores`.
+    pub(super) fn clear_transient(&mut self) {
+        self.sent.clear();
+        self.dragon_name = None;
+    }
+
     #[cfg(test)]
-    pub(super) fn sent_state(
-        &self,
-        viewer: u128,
-        bar: u128,
-    ) -> Option<(f32, i32, i32, bool, bool, bool)> {
-        let o = self.sent.get(&viewer)?.get(&bar)?;
-        Some((o.progress, o.color, o.overlay, o.darken, o.music, o.fog))
+    pub(super) fn has_transient_state(&self) -> bool {
+        !self.sent.is_empty() || self.dragon_name.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_test_transient_state(&mut self) {
+        self.sent.entry(1).or_default().insert(
+            2,
+            SentBossBar {
+                id: 2,
+                name: translate_tag("entity.minecraft.ender_dragon"),
+                progress: 1.0,
+                color: 0,
+                overlay: 0,
+                darken: false,
+                music: true,
+                fog: true,
+                scope: SentBossBarScope::Level(Dim::End.id().to_owned()),
+            },
+        );
+        self.dragon_name = Some(translate_tag("entity.minecraft.ender_dragon"));
     }
 
     pub(super) fn add_bar(&mut self, id: &str, name: Comp) -> bool {
@@ -525,6 +548,51 @@ impl Game<'_> {
                 .any(|m| !m.removed && m.alive() && m.species() == Species::Wither)
     }
 
+    /// Whether any local or online remote viewer currently has sent boss bars
+    /// that may need updating or removal even when this region has no local
+    /// boss-bar sources.
+    fn has_sent_boss_bars(&self) -> bool {
+        !self.bosses.sent.is_empty()
+            || self.lan.as_ref().is_some_and(|host| {
+                host.hub
+                    .guests
+                    .iter()
+                    .any(|g| g.placed && g.participates_online() && !g.sent_boss_bars.is_empty())
+            })
+    }
+
+    /// What a viewer (local player or remote guest) was last sent for a bar:
+    /// progress, color, overlay and the darken, music and fog flags.
+    #[cfg(test)]
+    pub(super) fn boss_sent_state(
+        &self,
+        viewer: u128,
+        bar: u128,
+    ) -> Option<(f32, i32, i32, bool, bool, bool)> {
+        let sent = self
+            .bosses
+            .sent
+            .get(&viewer)
+            .and_then(|bars| bars.get(&bar))
+            .or_else(|| {
+                self.lan.as_ref().and_then(|host| {
+                    host.hub
+                        .guests
+                        .iter()
+                        .find(|g| g.uuid == viewer)
+                        .and_then(|g| g.sent_boss_bars.get(&bar))
+                })
+            })?;
+        Some((
+            sent.progress,
+            sent.color,
+            sent.overlay,
+            sent.darken,
+            sent.music,
+            sent.fog,
+        ))
+    }
+
     /// Tell every viewer the boss events they should be seeing. The window
     /// that simulates the world applies them to its own overlay; everyone
     /// else gets `ClientboundBossEventPacket`s.
@@ -533,14 +601,17 @@ impl Game<'_> {
             return;
         }
         self.load_bossbars();
-        if !self.has_boss_bar_sources() && self.bosses.sent.is_empty() {
+        if !self.has_boss_bar_sources() && !self.has_sent_boss_bars() {
             return;
         }
         self.update_dragon_bar_name();
         let now = boss_overlay::now_millis();
         let viewers = self.boss_viewers();
-        let live: HashSet<u128> = viewers.iter().map(|v| v.uuid).collect();
-        self.bosses.sent.retain(|id, _| live.contains(id));
+        if self.lan_acting.is_none() {
+            let live_local: HashSet<u128> =
+                viewers.iter().filter(|v| v.local).map(|v| v.uuid).collect();
+            self.bosses.sent.retain(|id, _| live_local.contains(id));
+        }
         let mut packets = Vec::new();
         for viewer in &viewers {
             let desired = self.boss_events_for(viewer);
@@ -601,16 +672,15 @@ impl Game<'_> {
                 here: true,
                 local: true,
                 conn: None,
+                guest_index: None,
                 view_chunks: self.settings.render_distance,
             });
         }
         if let Some(host) = &self.lan {
-            for g in host
-                .hub
-                .guests
-                .iter()
-                .filter(|g| g.placed && g.participates_online())
-            {
+            for (index, g) in host.hub.guests.iter().enumerate() {
+                if !g.placed || !g.participates_online() {
+                    continue;
+                }
                 if out.iter().any(|v| v.uuid == g.uuid) {
                     continue;
                 }
@@ -622,6 +692,7 @@ impl Game<'_> {
                     here: g.dimension == self.dim.id(),
                     local: false,
                     conn: Some(g.conn),
+                    guest_index: Some(index),
                     view_chunks: g.view_distance,
                 });
             }
@@ -630,13 +701,13 @@ impl Game<'_> {
     }
     /// Custom bars (`CustomBossEvents.onPlayerConnect` sends them as a player
     /// joins), then the dragon, withers and the raid.
-    fn boss_events_for(&self, viewer: &Viewer) -> Vec<Offer> {
+    fn boss_events_for(&self, viewer: &Viewer) -> Vec<SentBossBar> {
         let mut out = Vec::new();
         for b in &self.bosses.bars.bars {
             if !b.visible || !b.players.contains(&viewer.ints) {
                 continue;
             }
-            out.push(Offer {
+            out.push(SentBossBar {
                 id: b.uuid,
                 name: json_to_tag(&b.name),
                 progress: b.progress(),
@@ -645,13 +716,13 @@ impl Game<'_> {
                 darken: b.darken,
                 music: b.music,
                 fog: b.fog,
-                scope: Scope::Global,
+                scope: SentBossBarScope::Global,
             });
         }
         if viewer.here
             && let Some(progress) = self.dragon_boss_progress(viewer.at, viewer.alive)
         {
-            out.push(Offer {
+            out.push(SentBossBar {
                 id: bossbar::stable_uuid("minecraft:ender_dragon"),
                 name: self
                     .bosses
@@ -664,7 +735,7 @@ impl Game<'_> {
                 darken: false,
                 music: true,
                 fog: true,
-                scope: Scope::Level(self.dim),
+                scope: SentBossBarScope::Level(self.dim.id().to_owned()),
             });
         }
         if viewer.here {
@@ -690,7 +761,7 @@ impl Game<'_> {
                 } else {
                     translate_tag("entity.minecraft.wither")
                 };
-                out.push(Offer {
+                out.push(SentBossBar {
                     id: super::lan::entity_uuid(m.id),
                     name,
                     progress,
@@ -699,13 +770,13 @@ impl Game<'_> {
                     darken: true,
                     music: false,
                     fog: false,
-                    scope: Scope::Level(self.dim),
+                    scope: SentBossBarScope::Level(self.dim.id().to_owned()),
                 });
             }
         }
         if viewer.here {
             for (id, name, progress) in self.raid_bars_at(viewer.uuid) {
-                out.push(Offer {
+                out.push(SentBossBar {
                     id: bossbar::stable_uuid(&format!("raid:{id}")),
                     name,
                     progress,
@@ -714,7 +785,7 @@ impl Game<'_> {
                     darken: false,
                     music: false,
                     fog: false,
-                    scope: Scope::Level(self.dim),
+                    scope: SentBossBarScope::Level(self.dim.id().to_owned()),
                 });
             }
         }
@@ -722,64 +793,29 @@ impl Game<'_> {
     }
     /// The packets that take `viewer` from what it was last sent to `desired`
     /// (`ServerBossEvent`'s broadcasts).
-    fn diff_boss_events(&mut self, viewer: &Viewer, desired: Vec<Offer>) -> Vec<play::BossEvent> {
+    fn diff_boss_events(
+        &mut self,
+        viewer: &Viewer,
+        desired: Vec<SentBossBar>,
+    ) -> Vec<play::BossEvent> {
+        let dim = self.dim.id().to_owned();
+        if let Some(index) = viewer.guest_index {
+            let Some(host) = self.lan.as_mut() else {
+                return Vec::new();
+            };
+            if desired.is_empty() && host.hub.guests[index].sent_boss_bars.is_empty() {
+                return Vec::new();
+            }
+            return host.hub.guests.update_nameless(index, |g| {
+                diff_sent_boss_bars(&mut g.sent_boss_bars, desired, &dim, viewer.here)
+            });
+        }
         if desired.is_empty() && !self.bosses.sent.contains_key(&viewer.uuid) {
             return Vec::new();
         }
         let sent = self.bosses.sent.entry(viewer.uuid).or_default();
-        let mut out = Vec::new();
-        let event = |id, action| play::BossEvent { id, action };
-        // Every offer in this Game's `sent` map was issued by this Game;
-        // `sent` survives a level swap, so a level-scoped bar whose level is
-        // no longer current must still be removed, not silently kept.
-        sent.retain(|id, _| {
-            let keep = desired.iter().any(|e| e.id == *id);
-            if !keep {
-                out.push(event(*id, BossAction::Remove));
-            }
-            keep
-        });
-        for offer in desired {
-            let Some(prev) = sent.get(&offer.id) else {
-                out.push(event(
-                    offer.id,
-                    BossAction::Add {
-                        name: offer.name.clone(),
-                        progress: offer.progress,
-                        color: offer.color,
-                        overlay: offer.overlay,
-                        darken: offer.darken,
-                        music: offer.music,
-                        fog: offer.fog,
-                    },
-                ));
-                sent.insert(offer.id, offer);
-                continue;
-            };
-            let id = offer.id;
-            if prev.progress != offer.progress {
-                let progress = offer.progress;
-                out.push(event(id, BossAction::UpdateProgress { progress }));
-            }
-            if prev.name != offer.name {
-                let name = offer.name.clone();
-                out.push(event(id, BossAction::UpdateName { name }));
-            }
-            if (prev.color, prev.overlay) != (offer.color, offer.overlay) {
-                let (color, overlay) = (offer.color, offer.overlay);
-                out.push(event(id, BossAction::UpdateStyle { color, overlay }));
-            }
-            if (prev.darken, prev.music, prev.fog) != (offer.darken, offer.music, offer.fog) {
-                let (darken, music, fog) = (offer.darken, offer.music, offer.fog);
-                out.push(event(
-                    id,
-                    BossAction::UpdateProperties { darken, music, fog },
-                ));
-            }
-            sent.insert(id, offer);
-        }
-        let empty = sent.is_empty();
-        if empty {
+        let out = diff_sent_boss_bars(sent, desired, &dim, viewer.here);
+        if sent.is_empty() {
             self.bosses.sent.remove(&viewer.uuid);
         }
         out
@@ -806,11 +842,81 @@ fn style_index(style: &str) -> i32 {
         .unwrap_or(0) as i32
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Scope {
-    Global,
-    Level(Dim),
+fn diff_sent_boss_bars(
+    sent: &mut HashMap<u128, SentBossBar>,
+    desired: Vec<SentBossBar>,
+    dim: &str,
+    viewer_here: bool,
+) -> Vec<play::BossEvent> {
+    if desired.is_empty() && sent.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let event = |id, action| play::BossEvent { id, action };
+    sent.retain(|id, prev| {
+        if desired.iter().any(|e| e.id == *id) {
+            return true;
+        }
+        // When this tick is for the viewer's current dimension, `desired` is
+        // authoritative for every bar (including stale bars carried over from
+        // another dimension or region). When ticking a different dimension than
+        // the viewer's current one, remove global bars and bars belonging to
+        // this dimension, but leave level-scoped bars from other dimensions
+        // alone so they do not flicker off and back on across level ticks.
+        let should_remove = viewer_here
+            || match &prev.scope {
+                SentBossBarScope::Global => true,
+                SentBossBarScope::Level(bar_dim) => bar_dim == dim,
+            };
+        if should_remove {
+            out.push(event(*id, BossAction::Remove));
+            false
+        } else {
+            true
+        }
+    });
+    for offer in desired {
+        let Some(prev) = sent.get(&offer.id) else {
+            out.push(event(
+                offer.id,
+                BossAction::Add {
+                    name: offer.name.clone(),
+                    progress: offer.progress,
+                    color: offer.color,
+                    overlay: offer.overlay,
+                    darken: offer.darken,
+                    music: offer.music,
+                    fog: offer.fog,
+                },
+            ));
+            sent.insert(offer.id, offer);
+            continue;
+        };
+        let id = offer.id;
+        if prev.progress != offer.progress {
+            let progress = offer.progress;
+            out.push(event(id, BossAction::UpdateProgress { progress }));
+        }
+        if prev.name != offer.name {
+            let name = offer.name.clone();
+            out.push(event(id, BossAction::UpdateName { name }));
+        }
+        if (prev.color, prev.overlay) != (offer.color, offer.overlay) {
+            let (color, overlay) = (offer.color, offer.overlay);
+            out.push(event(id, BossAction::UpdateStyle { color, overlay }));
+        }
+        if (prev.darken, prev.music, prev.fog) != (offer.darken, offer.music, offer.fog) {
+            let (darken, music, fog) = (offer.darken, offer.music, offer.fog);
+            out.push(event(
+                id,
+                BossAction::UpdateProperties { darken, music, fog },
+            ));
+        }
+        sent.insert(id, offer);
+    }
+    out
 }
+
 struct Viewer {
     uuid: u128,
     ints: [i32; 4],
@@ -819,22 +925,8 @@ struct Viewer {
     here: bool,
     local: bool,
     conn: Option<u32>,
+    guest_index: Option<usize>,
     view_chunks: i32,
-}
-/// A boss event as one viewer should see it, and as it was last sent.
-struct Offer {
-    id: u128,
-    name: Tag,
-    progress: f32,
-    /// `BossBarColor` and `BossBarOverlay` ordinals.
-    color: i32,
-    overlay: i32,
-    darken: bool,
-    music: bool,
-    fog: bool,
-    /// Kept for the offer's recorded scope; removal no longer keys on it.
-    #[allow(dead_code)]
-    scope: Scope,
 }
 
 #[cfg(test)]
@@ -995,6 +1087,284 @@ pub(super) mod audience_tests {
             );
         });
     }
+
+    fn drain_boss_events(
+        rx: &std::sync::mpsc::Receiver<horizon_client::lan::Out>,
+    ) -> Vec<horizon_protocol::packets::play::BossEvent> {
+        use horizon_client::lan::Out;
+        use horizon_protocol::packets::play::Clientbound as C;
+
+        let mut events = Vec::new();
+        let mut push_body = |body: Vec<u8>| {
+            let mut reader = horizon_protocol::buf::Reader::new(&body);
+            if let Ok(id) = reader.varint()
+                && let Ok(C::BossEvent(ev)) = C::decode(id, reader.rest())
+            {
+                events.push(ev);
+            }
+        };
+        for out in rx.try_iter() {
+            match out {
+                Out::Packet(body) => push_body(body),
+                Out::Packets(batch) => {
+                    for body in batch {
+                        push_body(body);
+                    }
+                }
+                Out::Disconnect(_) => {}
+            }
+        }
+        events
+    }
+
+    fn setup_lan_guest(
+        game: &mut super::super::Game<'_>,
+        uuid: u128,
+        at: [f64; 3],
+    ) -> (u32, std::sync::mpsc::Receiver<horizon_client::lan::Out>) {
+        game.player = None;
+        let config = HubConfig {
+            default_game_mode: 0,
+            guest_commands: false,
+            force_game_mode: false,
+            hardcore: false,
+            view_distance: 10,
+            simulation_distance: 10,
+            dimension: "minecraft:overworld".into(),
+            allow_flight: false,
+            seed: 0,
+            max_players: 20,
+            integrated: false,
+            levels: Default::default(),
+            level_seeds: Default::default(),
+        };
+        game.lan_host(
+            super::super::lan::LanSettings {
+                port: 0,
+                guest_commands: false,
+                force_game_mode: false,
+            },
+            NetConfig {
+                announce: false,
+                ..NetConfig::lan(0, "bossbar-region-test".into(), 20)
+            },
+            config,
+        )
+        .unwrap();
+        let host = game.lan.as_mut().unwrap();
+        let conn = host.hub.lan.shared.next_id().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut guest = Guest::new(
+            Joined {
+                conn,
+                uuid,
+                name: "guest".into(),
+                properties: Vec::new(),
+                info: ClientInformation::new(8),
+                brand: String::new(),
+                sender: PlayerSender::new(tx, Arc::default()),
+                latency: Arc::default(),
+                address: ([127, 0, 0, 1], 1).into(),
+                expected: false,
+            },
+            1,
+            at,
+            10,
+        );
+        guest.placed = true;
+        host.hub.guests.push(guest);
+        game.next_entity = game.next_entity.max(1);
+        (conn, rx)
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn guest_moving_to_quiet_region_receives_boss_event_remove() {
+        use horizon_core::geometry::Vec3;
+        use horizon_protocol::packets::play::BossAction;
+
+        super::super::native_entity_refs::tests::with_game(|region_a| {
+            let (conn, rx) = setup_lan_guest(region_a, 101, [0.5, 64.0, 0.5]);
+            let mut region_b = super::super::regions::tests::spare_game(region_a);
+            region_b.player = None;
+            region_b.lan = Some(region_a.lan.as_ref().unwrap().region_shell());
+            region_b.load_bossbars();
+
+            // Spawn a Wither in Region A and publish boss bars to the guest.
+            let wither_kind = region_a
+                .res
+                .mob_types()
+                .get("minecraft:wither")
+                .unwrap()
+                .clone();
+            let wither =
+                horizon_client::mobs::Mob::new(55, wither_kind, Vec3::new(4.5, 64.0, 4.5), 0.0);
+            let wither_bar_id = super::super::lan::entity_uuid(wither.id);
+            region_a.mobs.push(wither);
+
+            region_a.publish_boss_bars();
+            let added = drain_boss_events(&rx);
+            assert!(
+                added
+                    .iter()
+                    .any(|e| e.id == wither_bar_id && matches!(e.action, BossAction::Add { .. })),
+                "guest should receive Wither BossAction::Add in Region A"
+            );
+
+            // Transfer the guest to Region B, which has no boss-bar sources.
+            let dim = region_a.dim;
+            let kit = region_a
+                .lan
+                .as_mut()
+                .unwrap()
+                .take_player_kit(conn, dim)
+                .expect("guest kit");
+            region_b.lan.as_mut().unwrap().give_player_kit(kit, dim);
+
+            assert!(!region_b.has_boss_bar_sources());
+            assert!(
+                region_b.has_sent_boss_bars(),
+                "transferred guest must carry sent boss-bar state so quiet Region B does not skip"
+            );
+
+            // Region A ticking after the guest left must not emit anything stale.
+            region_a.publish_boss_bars();
+            assert!(drain_boss_events(&rx).is_empty());
+
+            // Region B's next publish_boss_bars must emit BossAction::Remove.
+            region_b.publish_boss_bars();
+            let removed = drain_boss_events(&rx);
+            assert!(
+                removed
+                    .iter()
+                    .any(|e| e.id == wither_bar_id && matches!(e.action, BossAction::Remove)),
+                "quiet Region B must emit BossAction::Remove for stale boss bar carried from Region A"
+            );
+            assert!(
+                !region_b.has_sent_boss_bars(),
+                "after removal, Region B must re-enable the fast-path skip"
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn raid_victory_bar_removed_on_celebration_end_and_region_transfer() {
+        use horizon_client::{bossbar, chunk::Chunk, raid::Status};
+        use horizon_core::{geometry::Vec3, position::ChunkPos};
+        use horizon_protocol::packets::play::BossAction;
+
+        super::super::native_entity_refs::tests::with_game(|region_a| {
+            let (conn, rx) = setup_lan_guest(region_a, 202, [8.5, 200.0, 8.5]);
+            for x in -5..5 {
+                for z in -5..5 {
+                    region_a
+                        .world
+                        .chunks
+                        .insert((x, z), Arc::new(Chunk::empty(x, z)));
+                    let _ = region_a.block_ticks.add_empty_chunk(ChunkPos::new(x, z));
+                }
+            }
+            let villager_kind = region_a
+                .res
+                .mob_types()
+                .get("minecraft:villager")
+                .unwrap()
+                .clone();
+            let mut villager =
+                horizon_client::mobs::Mob::new(162, villager_kind, Vec3::new(3.5, 200.0, 2.5), 0.0);
+            villager.no_ai = true;
+            villager.extra.bed = Some([2, 200, 1]);
+            region_a.mobs.push(villager);
+
+            // Create a raid and put it into Victory celebration.
+            let raid_id = region_a
+                .create_or_extend_raid([8, 200, 8], Some(0))
+                .expect("raid created");
+            let raid_bar_id = bossbar::stable_uuid(&format!("raid:{raid_id}"));
+            {
+                let raid = region_a.raiding.raids.get_mut(raid_id).unwrap();
+                raid.started = true;
+                raid.status = Status::Victory;
+                raid.celebration_ticks = 19;
+            }
+            // Tick hits celebration_ticks == 20: update_players adds guest and sets Victory bar.
+            region_a.tick_raids();
+            region_a.publish_boss_bars();
+            let added = drain_boss_events(&rx);
+            assert!(
+                added
+                    .iter()
+                    .any(|e| e.id == raid_bar_id && matches!(e.action, BossAction::Add { .. })),
+                "guest should receive Raid Victory BossAction::Add"
+            );
+
+            // Case 1: Guest stays in the same region until celebration ends (600 ticks).
+            region_a
+                .raiding
+                .raids
+                .get_mut(raid_id)
+                .unwrap()
+                .celebration_ticks = 599;
+            region_a.tick_raids();
+            region_a.publish_boss_bars();
+            let ended = drain_boss_events(&rx);
+            assert!(
+                ended
+                    .iter()
+                    .any(|e| e.id == raid_bar_id && matches!(e.action, BossAction::Remove)),
+                "ending Raid Victory celebration must emit BossAction::Remove"
+            );
+
+            // Case 2: Guest sees a Raid Victory bar in Region A, then transfers to quiet Region B.
+            // Tick once to reap the stopped raid first, then create a fresh Victory raid.
+            region_a.tick_raids();
+            let raid_id_2 = region_a
+                .create_or_extend_raid([8, 200, 8], Some(0))
+                .expect("second raid created");
+            let raid_bar_id_2 = bossbar::stable_uuid(&format!("raid:{raid_id_2}"));
+            {
+                let raid = region_a.raiding.raids.get_mut(raid_id_2).unwrap();
+                raid.started = true;
+                raid.status = Status::Victory;
+                raid.celebration_ticks = 19;
+            }
+            region_a.tick_raids();
+            region_a.publish_boss_bars();
+            let added_2 = drain_boss_events(&rx);
+            assert!(
+                added_2
+                    .iter()
+                    .any(|e| e.id == raid_bar_id_2 && matches!(e.action, BossAction::Add { .. })),
+                "guest should receive second Raid Victory BossAction::Add"
+            );
+
+            let mut region_b = super::super::regions::tests::spare_game(region_a);
+            region_b.player = None;
+            region_b.lan = Some(region_a.lan.as_ref().unwrap().region_shell());
+            region_b.load_bossbars();
+
+            let dim = region_a.dim;
+            let kit = region_a
+                .lan
+                .as_mut()
+                .unwrap()
+                .take_player_kit(conn, dim)
+                .expect("guest kit");
+            region_b.lan.as_mut().unwrap().give_player_kit(kit, dim);
+
+            assert!(!region_b.has_boss_bar_sources());
+            region_b.publish_boss_bars();
+            let removed_2 = drain_boss_events(&rx);
+            assert!(
+                removed_2
+                    .iter()
+                    .any(|e| e.id == raid_bar_id_2 && matches!(e.action, BossAction::Remove)),
+                "quiet Region B must emit BossAction::Remove for Raid Victory bar carried from Region A"
+            );
+            assert!(!region_b.has_sent_boss_bars());
+        });
+    }
 }
 
 #[cfg(test)]
@@ -1057,6 +1427,37 @@ mod listing_tests {
         state.bars.add("audit:second", sb::literal("Second"));
         state.rebuild_listing();
         assert_eq!(ids(&state), ["audit:second", "audit:test"]);
+    }
+
+    #[test]
+    fn diff_sent_boss_bars_respects_dimension_scope_and_removes_stale_bars() {
+        let mut sent = HashMap::new();
+        let end_bar = SentBossBar {
+            id: 1,
+            name: translate_tag("entity.minecraft.ender_dragon"),
+            progress: 0.75,
+            color: 0,
+            overlay: 0,
+            darken: false,
+            music: true,
+            fog: true,
+            scope: SentBossBarScope::Level(Dim::End.id().to_owned()),
+        };
+        sent.insert(end_bar.id, end_bar);
+
+        // Overworld ticking while the guest is still in the End (`viewer_here == false`)
+        // must not remove the End's dragon bar.
+        let events = diff_sent_boss_bars(&mut sent, Vec::new(), Dim::Overworld.id(), false);
+        assert!(events.is_empty());
+        assert!(sent.contains_key(&1));
+
+        // Once the guest is in the Overworld (`viewer_here == true`), the Overworld tick
+        // is authoritative and removes the stale End dragon bar.
+        let events = diff_sent_boss_bars(&mut sent, Vec::new(), Dim::Overworld.id(), true);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].id, 1);
+        assert!(matches!(events[0].action, BossAction::Remove));
+        assert!(sent.is_empty());
     }
 }
 

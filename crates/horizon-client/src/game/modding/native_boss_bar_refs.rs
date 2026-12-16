@@ -354,7 +354,7 @@ mod tests {
 
             // Nobody sees it until a player is added.
             let seen =
-                |game: &Game<'_>, uuid: u128| game.bosses.sent_state(uuid, bar_uuid(game, bar));
+                |game: &Game<'_>, uuid: u128| game.boss_sent_state(uuid, bar_uuid(game, bar));
             assert_eq!(seen(game, 123), None);
             assert!(bar.add_player(game, a));
             assert!(bar.add_player(game, a));
