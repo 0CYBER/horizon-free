@@ -1,0 +1,3 @@
+ids = ["method:Hooks::client_pick"]
+why = "Client mods can observe, cancel, or redirect the pick action (middle-click pick) through the new client_pick hook, carrying the aimed block position or entity; on the integrated client a listener may also replace the picked stack. It fires before block_clone_item and clone_item_stack answer for the final target."
+migrate = "Additive. Hooks::client_pick has a default implementation that continues, so existing mod implementations are unaffected."

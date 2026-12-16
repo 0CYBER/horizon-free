@@ -1,0 +1,2 @@
+# client_pick hook dispatch: observe, cancel, redirect.
+horizon-client game::native_hooks::client_pick::tests::client_pick_observe_cancel_and_redirect lib daily resources
