@@ -377,6 +377,11 @@ pub(super) fn sort_parts(solid: &mut [TerrainVertex], grouped: bool) -> Sides {
 #[derive(Default)]
 struct SortScratch {
     slots: Vec<u8>,
+    /// Each quad's single-cell Morton key (2D for axis buckets, 3D for `Other`),
+    /// computed in `sort_with`'s first loop where `bucket` already loaded the
+    /// positions, so the scatter loop reuses it instead of recomputing bounds.
+    /// `256` (axis) / `4096` (`Other`) marks a quad crossing a cell boundary.
+    morton_keys: Vec<u16>,
     order: Vec<u32>,
     keys: Vec<u64>,
     crosser_keys: Vec<u64>,
@@ -911,6 +916,7 @@ fn sort_with_compact_limit(
 ) -> Sides {
     let SortScratch {
         slots,
+        morton_keys,
         order,
         keys,
         crosser_keys,
@@ -928,6 +934,10 @@ fn sort_with_compact_limit(
     };
     slots.clear();
     slots.reserve(quads_len);
+    morton_keys.clear();
+    if use_compact {
+        morton_keys.reserve(quads_len);
+    }
     let mut counts = [0u32; 7];
     let mut slot_counts = [0u32; 14];
     let mut planes = [0f32; 7];
@@ -938,6 +948,13 @@ fn sort_with_compact_limit(
         let is_cutout = cutout(quad);
         let part = position(b, is_cutout);
         slots.push(part as u8);
+        if use_compact {
+            let key = match BUCKETS[b] {
+                Bucket::Side(axis, _) => single_cell_morton2d(quad, axis).map_or(256, u16::from),
+                Bucket::Other => single_cell_morton3d(quad).unwrap_or(4096),
+            };
+            morton_keys.push(key);
+        }
         slot_counts[part] += 1;
         if let Bucket::Side(axis, positive) = BUCKETS[b] {
             let p = canonical_plane(quad[0].pos[axis]);
@@ -1024,12 +1041,12 @@ fn sort_with_compact_limit(
                 };
                 let plane_idx = canonical_plane(quad[0].pos[axis]) as usize;
                 let bin = if positive { 16 - plane_idx } else { plane_idx };
-                let m2 = match single_cell_morton2d(quad, axis) {
-                    Some(m) => m,
-                    None => {
-                        bin_has_crosser[p] |= 1u32 << bin;
-                        0
-                    }
+                let stored = morton_keys[i];
+                let m2 = if stored == 256 {
+                    bin_has_crosser[p] |= 1u32 << bin;
+                    0
+                } else {
+                    stored as u8
                 };
                 let dst = bin_write[p][bin] as usize;
                 order[dst] = (u32::from(m2) << 24) | (i as u32);
@@ -1042,22 +1059,22 @@ fn sort_with_compact_limit(
                     Bucket::Side(axis, positive) => {
                         let plane = total_order_key(canonical_plane(quad[0].pos[axis]));
                         let plane = if positive { !plane } else { plane };
-                        let m2 = match single_cell_morton2d(quad, axis) {
-                            Some(m) => m,
-                            None => {
-                                part_has_crosser[p] = true;
-                                0
-                            }
+                        let stored = morton_keys[i];
+                        let m2 = if stored == 256 {
+                            part_has_crosser[p] = true;
+                            0
+                        } else {
+                            stored as u8
                         };
                         (u64::from(plane) << 32) | (u64::from(m2) << 24) | (i as u64)
                     }
                     Bucket::Other => {
-                        let m3 = match single_cell_morton3d(quad) {
-                            Some(m) => m,
-                            None => {
-                                part_has_crosser[p] = true;
-                                0
-                            }
+                        let stored = morton_keys[i];
+                        let m3 = if stored == 4096 {
+                            part_has_crosser[p] = true;
+                            0
+                        } else {
+                            stored
                         };
                         (u64::from(m3) << 24) | (i as u64)
                     }
