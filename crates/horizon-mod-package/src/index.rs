@@ -179,6 +179,14 @@ pub struct Project {
     /// it. None: unsigned (the SHA-256 still pins the reviewed file).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The primary project this package is grouped under as a companion
+    /// ([`Index::companions_of`]): the packages of one experience (a data
+    /// pack, a native mod, resources, a shader) keep their own ids, versions
+    /// and installs, and the primary's card lists them. None: a primary
+    /// project. An older reader ignores the field and lists each package
+    /// on its own, so it comes without a new schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_of: Option<String>,
     /// Newest first.
     pub versions: Vec<Version>,
     /// Its files' downloads from their releases, all versions together:
@@ -381,7 +389,9 @@ impl Index {
     /// Every rule a reader relies on: unique valid ids, at least one
     /// version each, plain file names with the kind's extension, `https`
     /// URLs, hex hashes, keys and signatures that decode, and each
-    /// modpack's mods present in the index with the same hash.
+    /// modpack's mods present in the index with the same hash, and each
+    /// companion package grouped under a primary project its owners also
+    /// own ([`Project::companion_of`]).
     pub fn check(&self) -> Result<(), String> {
         self.check_with(false)
     }
@@ -403,6 +413,11 @@ impl Index {
                 self.check_requires(p, v)?;
             }
         }
+        for p in &self.projects {
+            if let Some(e) = companion_problem(self, p) {
+                return Err(format!("{}: {e}", p.id));
+            }
+        }
         for r in &self.revoked {
             check_revoked(r)?;
         }
@@ -412,7 +427,10 @@ impl Index {
     /// What a reader keeps of an index that fails [`Index::check`]: each project, version and
     /// takedown that fails its own rule is left out with its reason ([`Index::left_out`]), and
     /// the rest loads. A modpack version whose mod was left out goes too, and so does a project
-    /// left with no version. An id listed twice leaves out every project with that id.
+    /// left with no version. An id listed twice leaves out every project with that id. A
+    /// companion link to a project that is gone, is itself a companion, or another
+    /// publisher's is dropped instead: grouping is presentation, so the package
+    /// stays installable on its own.
     fn keep_valid(&mut self, local_files: bool) {
         let mut left_out = Vec::new();
         let mut listed: std::collections::HashMap<String, usize> = Default::default();
@@ -472,6 +490,20 @@ impl Index {
             }
             !p.versions.is_empty()
         });
+        // Grouping is presentation only (see above): drop a link that no
+        // longer names a primary project of the same publisher, judged
+        // against the projects as they now stand, all at once.
+        let ungrouped: Vec<String> = self
+            .projects
+            .iter()
+            .filter(|p| companion_problem(self, p).is_some())
+            .map(|p| p.id.clone())
+            .collect();
+        for p in &mut self.projects {
+            if ungrouped.contains(&p.id) {
+                p.companion_of = None;
+            }
+        }
         self.revoked.retain(|r| match check_revoked(r) {
             Ok(()) => true,
             Err(reason) => {
@@ -537,6 +569,42 @@ impl Index {
         self.projects.iter().find(|p| p.id == id)
     }
 
+    /// The primary project `p` is grouped under: itself when it has no
+    /// companion link, or when the link names no primary project in this
+    /// index ([`Index::parse`] drops such links; a hand-built index may
+    /// still carry one).
+    pub fn primary_project<'a>(&'a self, p: &'a Project) -> &'a Project {
+        p.companion_of
+            .as_deref()
+            .and_then(|id| self.project(id))
+            .filter(|primary| primary.companion_of.is_none())
+            .unwrap_or(p)
+    }
+
+    /// The companion packages grouped under the primary project `primary_id`,
+    /// in the index's order; empty when `primary_id` is no primary project
+    /// here. Each keeps its own id, versions and installs: grouping only
+    /// changes which cards a reader shows.
+    pub fn companions_of<'a>(&'a self, primary_id: &str) -> Vec<&'a Project> {
+        match self.project(primary_id) {
+            Some(primary) if primary.companion_of.is_none() => self
+                .projects
+                .iter()
+                .filter(|p| p.companion_of.as_deref() == Some(primary_id))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The group `p` belongs to: its primary project first, then its
+    /// companion packages in the index's order.
+    pub fn group_of<'a>(&'a self, p: &'a Project) -> Vec<&'a Project> {
+        let primary = self.primary_project(p);
+        let mut group = vec![primary];
+        group.extend(self.companions_of(primary.id.as_str()));
+        group
+    }
+
     /// Why the file of `id` with this hash was taken down, if it was.
     pub fn revoked(&self, id: &str, sha256: &str) -> Option<&Revoked> {
         self.revoked.iter().find(|r| {
@@ -546,6 +614,43 @@ impl Index {
                     .is_none_or(|h| h.eq_ignore_ascii_case(sha256))
         })
     }
+}
+
+/// Whether two projects share a publisher: a GitHub login both list as an
+/// owner (logins are case-insensitive). The index carries no owner ids, so
+/// this is the control a reader can check; the registry's review checks
+/// the accounts themselves when a group changes.
+fn same_publisher(a: &Project, b: &Project) -> bool {
+    a.owners
+        .iter()
+        .any(|o| b.owners.iter().any(|p| o.eq_ignore_ascii_case(p)))
+}
+
+/// Why `p`'s companion link is no good in `index`, if it is: the primary
+/// must be another project in the index, must itself be a primary (no
+/// chains, so no cycles), and the two must share a publisher.
+fn companion_problem(index: &Index, p: &Project) -> Option<String> {
+    let primary_id = p.companion_of.as_ref()?;
+    if !valid_id(primary_id) {
+        return Some(format!("companion_of {primary_id:?} is not a project id"));
+    }
+    if primary_id == &p.id {
+        return Some("companion_of is its own id".to_string());
+    }
+    let Some(primary) = index.project(primary_id) else {
+        return Some(format!("companion_of {primary_id} is not in the index"));
+    };
+    if primary.companion_of.is_some() {
+        return Some(format!(
+            "companion_of {primary_id} is itself a companion package"
+        ));
+    }
+    if !same_publisher(p, primary) {
+        return Some(format!(
+            "companion_of {primary_id} does not share an owner with it"
+        ));
+    }
+    None
 }
 
 /// A project's own fields: a valid id, a name and a licence, `https` addresses and a key that

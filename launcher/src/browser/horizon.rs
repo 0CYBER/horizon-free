@@ -365,7 +365,7 @@ fn tags_of(index: &Index, kind: Kind) -> Vec<String> {
     for p in index
         .projects
         .iter()
-        .filter(|p| kind_of(&p.kind) == Some(kind))
+        .filter(|p| p.companion_of.is_none() && kind_of(&p.kind) == Some(kind))
     {
         let mut own: Vec<&str> = p
             .tags
@@ -508,7 +508,21 @@ fn installable<'a>(index: &Index, p: &'a index::Project) -> Option<&'a index::Ve
     }
 }
 
+/// Why a group cannot install for this game: every member is blocked, and the
+/// reason is the primary's when it has one, else the first blocked member's.
+/// A group with any installable member, primary or companion, is not blocked.
 fn blocked(index: &Index, p: &index::Project) -> Option<Blocked> {
+    if p.companion_of.is_some() {
+        return blocked_single(index, p);
+    }
+    let group = index.group_of(p);
+    if group.iter().any(|m| installable(index, m).is_some()) {
+        return None;
+    }
+    blocked_single(index, p).or_else(|| group.iter().find_map(|m| blocked_single(index, m)))
+}
+
+fn blocked_single(index: &Index, p: &index::Project) -> Option<Blocked> {
     let for_game: Vec<&index::Version> = p.versions.iter().filter(|v| v.game == GAME).collect();
     if for_game.is_empty() || installable(index, p).is_some() {
         return None;
@@ -558,8 +572,21 @@ fn built_for(index: &Index, p: &index::Project, blocked: Option<&Blocked>) -> Op
 }
 
 fn project_of(index: &Index, p: &index::Project) -> Option<Project> {
-    let mut game_versions: Vec<String> = p.versions.iter().map(|v| v.game.clone()).collect();
-    game_versions.dedup();
+    // A primary card's versions are its group's: a companion's game version
+    // counts toward the one card.
+    let group = if p.companion_of.is_none() {
+        index.group_of(p)
+    } else {
+        vec![p]
+    };
+    let mut game_versions = Vec::new();
+    for m in group {
+        for v in &m.versions {
+            if !game_versions.contains(&v.game) {
+                game_versions.push(v.game.clone());
+            }
+        }
+    }
     // Versions for this game, none of which this Horizon may install: say why, once, here.
     let why = blocked(index, p);
     let built_for = built_for(index, p, why.as_ref());
@@ -579,7 +606,13 @@ fn project_of(index: &Index, p: &index::Project) -> Option<Project> {
         title: p.name.clone(),
         summary: summary(&p.summary),
         author: p.authors.join(", "),
-        downloads: p.downloads,
+        // A primary card's downloads are its group's: every companion
+        // package's files count toward the one card.
+        downloads: if p.companion_of.is_none() {
+            index.group_of(p).iter().map(|m| m.downloads).sum()
+        } else {
+            p.downloads
+        },
         page: format!("{SITE}/{}", p.id),
         icon: p.icon.clone(),
         license: p.license.clone(),
@@ -686,10 +719,23 @@ pub const SORTS: [super::details::Sort; 3] = [
 /// left out, or last with `everything`.
 fn search(index: &Index, query: &Query) -> Vec<Project> {
     use super::details::Sort;
-    let mut found: Vec<&index::Project> = index
+    // One card per group: only primary projects are listed, and a group's
+    // words are every member's, so a companion's name finds its primary's
+    // card in the primary's kind. A companion package is reached from
+    // that card (its page), never as a card of its own here; looking one
+    // up by id still works for old links ([`Registry::project`]).
+    let found: Vec<&index::Project> = index
         .projects
         .iter()
-        .filter(|p| kind_of(&p.kind) == Some(query.kind) && matches(p, &query.text))
+        .filter(|p| {
+            p.companion_of.is_none()
+                && kind_of(&p.kind) == Some(query.kind)
+                && (matches(p, &query.text)
+                    || index
+                        .companions_of(p.id.as_str())
+                        .iter()
+                        .any(|c| matches(c, &query.text)))
+        })
         .filter(|p| {
             query
                 .filters
@@ -698,29 +744,57 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
                 .all(|c| p.categories.contains(c))
                 && query.filters.tags.iter().all(|t| p.tags.contains(t))
         })
-        .filter(|p| query.everything || p.versions.iter().any(|v| v.game == GAME))
+        // A group stays listed while any member supports the game: a primary
+        // with no version for it may still have a companion that does.
+        .filter(|p| {
+            query.everything
+                || index
+                    .group_of(p)
+                    .iter()
+                    .any(|m| m.versions.iter().any(|v| v.game == GAME))
+        })
         .collect();
     let day = |p: &index::Project, newest: bool| {
-        let days = p.versions.iter().map(|v| v.published.as_str());
+        let days = index
+            .group_of(p)
+            .into_iter()
+            .flat_map(|m| m.versions.iter().map(|v| v.published.as_str()));
         if newest { days.min() } else { days.max() }
             .unwrap_or("")
             .to_string()
     };
+    let downloads = |p: &index::Project| index.group_of(p).iter().map(|m| m.downloads).sum::<u64>();
     match query.filters.sort {
-        Some(Sort::Newest) => found.sort_by_cached_key(|p| {
-            (
-                std::cmp::Reverse(day(p, true)),
-                std::cmp::Reverse(p.downloads),
-            )
-        }),
-        Some(Sort::Updated) => found.sort_by_cached_key(|p| {
-            (
-                std::cmp::Reverse(day(p, false)),
-                std::cmp::Reverse(p.downloads),
-            )
-        }),
-        _ => found.sort_by_key(|p| std::cmp::Reverse(p.downloads)),
+        Some(Sort::Newest) => {
+            let mut found = found;
+            found.sort_by_cached_key(|p| {
+                (
+                    std::cmp::Reverse(day(p, true)),
+                    std::cmp::Reverse(downloads(p)),
+                )
+            });
+            return finish_search(index, query, found);
+        }
+        Some(Sort::Updated) => {
+            let mut found = found;
+            found.sort_by_cached_key(|p| {
+                (
+                    std::cmp::Reverse(day(p, false)),
+                    std::cmp::Reverse(downloads(p)),
+                )
+            });
+            return finish_search(index, query, found);
+        }
+        _ => {}
     }
+    let mut found = found;
+    found.sort_by_cached_key(|p| std::cmp::Reverse(downloads(p)));
+    finish_search(index, query, found)
+}
+
+/// The rest of [`search`] on its sorted primary projects: the build filter
+/// and blocked handling, then paging.
+fn finish_search(index: &Index, query: &Query, found: Vec<&index::Project>) -> Vec<Project> {
     // Filter before paging. Compare the version Install would pick, not an older pin
     // the user would never receive. An unknown local revision cannot rule a mod out.
     let plays = query
@@ -769,6 +843,121 @@ fn gallery_of(p: &index::Project) -> Vec<super::details::Image> {
             featured: false,
         })
         .collect()
+}
+
+/// A registry project's page body: its description, what it may do, a
+/// modpack's mods, and its companion group: a companion package says which
+/// primary project it belongs to, and a primary lists its components (each
+/// installed on its own, from this page).
+fn details_body(index: &Index, p: &index::Project) -> String {
+    let newest = p.versions.first();
+    let mut body = String::new();
+    if let Some(primary) = p.companion_of.as_deref().and_then(|id| index.project(id)) {
+        body.push_str(&format!(
+            "{}.\n\n",
+            trf("Part of {title}", &[("title", &primary.name)])
+        ));
+    }
+    body.push_str(&p.description);
+    if let Some(v) = newest.filter(|v| !v.capabilities.is_empty()) {
+        body.push_str("\n\n## What it may do\n\n");
+        for c in v.capabilities.known() {
+            body.push_str(&format!("- May {}\n", c.describe()));
+        }
+    }
+    if let Some(v) = newest.filter(|v| !v.requires.is_empty()) {
+        body.push_str(
+            "\n\n## Its mods\n\nInstalled with it into its own profile, each checked:\n\n",
+        );
+        for r in &v.requires {
+            let found = index
+                .project(&r.id)
+                .and_then(|m| Some((m, m.versions.iter().find(|w| w.version == r.version)?)));
+            let Some((m, w)) = found else { continue };
+            let may: Vec<&str> = w
+                .capabilities
+                .known()
+                .iter()
+                .map(|c| c.describe())
+                .collect();
+            let may = match may.is_empty() {
+                true => String::new(),
+                false => format!(": may {}", may.join(", ")),
+            };
+            body.push_str(&format!("- {} {}{may}\n", m.name, w.version));
+        }
+    }
+    if p.companion_of.is_none() {
+        let companions = index.companions_of(p.id.as_str());
+        if !companions.is_empty() {
+            body.push_str(&format!(
+                "\n\n## {}\n\n{}\n\n",
+                tr("Components"),
+                tr("Companion packages of this project, each installed on its own:")
+            ));
+            for c in companions {
+                let version = c
+                    .versions
+                    .first()
+                    .map(|v| {
+                        format!(
+                            " {}",
+                            trf(
+                                "{version} for {game}",
+                                &[("version", &v.version), ("game", &v.game)]
+                            )
+                        )
+                    })
+                    .unwrap_or_default();
+                body.push_str(&format!("- {} ({}){version}\n", c.name, c.kind.name()));
+            }
+        }
+    }
+    body
+}
+
+/// The companion packages grouped under the primary project `id`, as
+/// browser projects, by the index already read (never the network); empty
+/// when `id` is no primary project, or none was read. Each installs on its
+/// own, exactly as a card of its own would.
+pub fn companion_projects(id: &str) -> Vec<Project> {
+    known_index()
+        .map(|i| companion_projects_in(&i, id))
+        .unwrap_or_default()
+}
+
+fn companion_projects_in(index: &Index, id: &str) -> Vec<Project> {
+    index
+        .companions_of(id)
+        .iter()
+        .filter_map(|p| project_of(index, p))
+        .collect()
+}
+
+/// The titles of the companion packages grouped under `id` (see
+/// [`companion_projects`]).
+pub fn companion_titles(id: &str) -> Vec<String> {
+    companion_projects(id)
+        .iter()
+        .map(|p| p.title.clone())
+        .collect()
+}
+
+/// The primary project `id` is a companion of, when it is one, as a browser
+/// project (see [`companion_projects`]).
+pub fn companion_primary(id: &str) -> Option<Project> {
+    let index = known_index()?;
+    let p = index.project(id)?;
+    let primary = index.primary_project(p);
+    (primary.id != p.id)
+        .then(|| project_of(&index, primary))
+        .flatten()
+}
+
+/// The title of the primary project `id` is a companion of, when it is one:
+/// what a row for the package says beside its own name.
+pub fn primary_title(id: &str) -> Option<String> {
+    companion_primary(id).map(|p| p.title)
 }
 
 /// The registry as a browser source.
@@ -833,35 +1022,7 @@ impl Source for Registry {
             .project(&project.id)
             .ok_or_else(|| format!("{} isn't in Horizon's registry.", project.title))?;
         let newest = p.versions.first();
-        let mut body = p.description.clone();
-        if let Some(v) = newest.filter(|v| !v.capabilities.is_empty()) {
-            body.push_str("\n\n## What it may do\n\n");
-            for c in v.capabilities.known() {
-                body.push_str(&format!("- May {}\n", c.describe()));
-            }
-        }
-        if let Some(v) = newest.filter(|v| !v.requires.is_empty()) {
-            body.push_str(
-                "\n\n## Its mods\n\nInstalled with it into its own profile, each checked:\n\n",
-            );
-            for r in &v.requires {
-                let found = index
-                    .project(&r.id)
-                    .and_then(|m| Some((m, m.versions.iter().find(|w| w.version == r.version)?)));
-                let Some((m, w)) = found else { continue };
-                let may: Vec<&str> = w
-                    .capabilities
-                    .known()
-                    .iter()
-                    .map(|c| c.describe())
-                    .collect();
-                let may = match may.is_empty() {
-                    true => String::new(),
-                    false => format!(": may {}", may.join(", ")),
-                };
-                body.push_str(&format!("- {} {}{may}\n", m.name, w.version));
-            }
-        }
+        let body = details_body(&index, p);
         // Who publishes it: the GitHub accounts the registry checked at submission.
         let owners = p.owners.iter().filter(|o| github_login(o)).map(|o| Link {
             label: format!("@{o}"),

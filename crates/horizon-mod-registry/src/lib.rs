@@ -1031,6 +1031,10 @@ pub fn publish(
                 authors: form.authors.clone(),
                 owners: vec![login.to_owned()],
                 owner_ids: vec![user_id],
+                // The submission form names no primary project: companion
+                // groups are declared in the entry (= mods/<id>.toml) by
+                // hand, like a key change.
+                companion_of: None,
                 license: form.license.trim().to_owned(),
                 source: form.source.trim().to_owned(),
                 icon: None,

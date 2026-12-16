@@ -476,6 +476,19 @@ impl Launcher {
                     .text_color(tone)
                     .child(tr(support.label()))
             };
+            let mut summary_line = match &p.built_for {
+                Some(target) => format!("{target} · {}", p.summary),
+                None => p.summary.clone(),
+            };
+            if p.source == SourceId::Horizon {
+                let n = browser::horizon::companion_titles(&p.id).len();
+                if n > 0 {
+                    summary_line.push_str(&format!(
+                        " · {}",
+                        trf("{count} companion packages", &[("count", &n.to_string())])
+                    ));
+                }
+            }
             let id = p.id.clone();
             ui::row(
                 SharedString::from(format!("mods-row-{}", p.id)),
@@ -517,12 +530,11 @@ impl Launcher {
                                 },
                             )),
                     )
-                    .child(ui::text(13., FontWeight::NORMAL, 0.6).truncate().child(
-                        match &p.built_for {
-                            Some(target) => format!("{target} · {}", p.summary),
-                            None => p.summary.clone(),
-                        },
-                    )),
+                    .child(
+                        ui::text(13., FontWeight::NORMAL, 0.6)
+                            .truncate()
+                            .child(summary_line),
+                    ),
             )
             .child(right.flex_none())
             .child(action)
@@ -656,6 +668,53 @@ impl Launcher {
                 .opacity(0.5)
                 .into_any_element()
         };
+        let part_of = (p.source == SourceId::Horizon)
+            .then(|| browser::horizon::primary_title(&p.id))
+            .flatten();
+        let mut components: Vec<Div> = Vec::new();
+        if p.source == SourceId::Horizon {
+            for c in browser::horizon::companion_projects(&p.id) {
+                let mut right = div().flex_none();
+                if m.entry(&c).is_some() {
+                    right = right.child(
+                        ui::text(13., FontWeight::MEDIUM, ink::FULL)
+                            .text_color(ui::live())
+                            .child(tr("Installed")),
+                    );
+                } else if m.support(&c).installable() {
+                    let known = c.clone();
+                    let install = ui::quiet(
+                        SharedString::from(format!("mods-detail-companion-{}", c.id)),
+                        tr("Install"),
+                        32.,
+                        &t,
+                    )
+                    .when(busy.is_some(), |d| d.opacity(0.5))
+                    .when(busy.is_none(), |d| {
+                        d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.mods_install(InstallRequest::Companion(Box::new(known.clone())));
+                            cx.notify();
+                        }))
+                    })
+                    .into_any_element();
+                    right = right.child(install);
+                }
+                components.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .mt(px(8.))
+                        .child(
+                            ui::text(13., FontWeight::NORMAL, 0.75)
+                                .flex_1()
+                                .min_w_0()
+                                .child(c.title.clone()),
+                        )
+                        .child(right),
+                );
+            }
+        }
         let open = p.clone();
         Some(
             crate::glass::plate(radius::PANEL)
@@ -684,6 +743,12 @@ impl Launcher {
                         .mt(px(4.))
                         .child(by.join(" · ")),
                 )
+                .children(part_of.map(|title| {
+                    ui::text(13., FontWeight::NORMAL, 0.55)
+                        .mt(px(4.))
+                        .child(trf("Part of {title}", &[("title", &title)]))
+                }))
+                .children(components)
                 .children(
                     (p.source == SourceId::Horizon)
                         .then(|| stars(&p.id, &t))

@@ -172,6 +172,44 @@ fn builds_the_sample_index() {
 }
 
 #[test]
+fn a_companion_package_builds_under_its_primary() {
+    let s = Scratch::new("companion");
+    s.write(
+        "mods/glow.toml",
+        &GLOW.replace(
+            "owners = [\"ludovic111\"]",
+            "owners = [\"ludovic111\"]\ncompanion_of = \"coords_hud\"",
+        ),
+    );
+    let built = s.build().unwrap();
+    assert_eq!(
+        built.project("glow").unwrap().companion_of.as_deref(),
+        Some("coords_hud")
+    );
+    assert_eq!(
+        built
+            .companions_of("coords_hud")
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["glow"]
+    );
+    // Another publisher's package cannot join the group.
+    s.write(
+        "mods/glow.toml",
+        &GLOW.replace(
+            "owners = [\"ludovic111\"]",
+            "owners = [\"someone\"]\ncompanion_of = \"coords_hud\"",
+        ),
+    );
+    let errors = s.build().unwrap_err();
+    assert!(
+        errors.iter().any(|e| e.contains("does not share an owner")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn lists_every_problem_of_a_registry() {
     let s = Scratch::new("bad");
     // A file that isn't the one its hash names, an unsigned version of a
@@ -261,6 +299,46 @@ fn owners_and_owner_ids_must_name_the_same_accounts() {
     assert!(mismatch(&entry(
         "owner_ids = [136255825, 583231]\nowners = [\"ludovic111\"]"
     )));
+}
+
+#[test]
+fn companion_of_must_name_another_project() {
+    let base: Entry = toml::from_str(&hud_entry()).unwrap();
+    let mut grouped = base.clone();
+    grouped.companion_of = Some("glow".into());
+    assert!(
+        grouped
+            .check_fields()
+            .iter()
+            .all(|m| !m.contains("companion_of"))
+    );
+    let mut own = base.clone();
+    own.companion_of = Some("coords_hud".into());
+    assert!(
+        own.check_fields()
+            .iter()
+            .any(|m| m.contains("companion_of is its own id"))
+    );
+    let mut invalid = base.clone();
+    invalid.companion_of = Some("Glow!".into());
+    assert!(
+        invalid
+            .check_fields()
+            .iter()
+            .any(|m| m.contains("companion_of"))
+    );
+    // A change of group is pointed out to reviewers (like owners and keys).
+    let r = review(
+        std::slice::from_ref(&base),
+        std::slice::from_ref(&grouped),
+        "ludovic111",
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("its companion group (none) -> glow")),
+        "{r:?}"
+    );
 }
 
 #[test]

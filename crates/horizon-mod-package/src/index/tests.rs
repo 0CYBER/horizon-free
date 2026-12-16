@@ -50,6 +50,78 @@ fn reads_the_sample_and_keeps_unknown_kinds() {
 }
 
 #[test]
+fn companion_packages_group_under_their_primary() {
+    let mut index = sample();
+    let glow = index.projects.iter_mut().find(|p| p.id == "glow").unwrap();
+    glow.companion_of = Some("coords_hud".into());
+    index.check().unwrap();
+    fn ids<'a>(ps: &[&'a Project]) -> Vec<&'a str> {
+        ps.iter().map(|p| p.id.as_str()).collect()
+    }
+    let hud = index.project("coords_hud").unwrap();
+    assert_eq!(ids(&index.group_of(hud)), ["coords_hud", "glow"]);
+    assert_eq!(ids(&index.companions_of("coords_hud")), ["glow"]);
+    assert!(index.companions_of("glow").is_empty());
+    let glow = index.project("glow").unwrap();
+    assert_eq!(ids(&index.group_of(glow)), ["coords_hud", "glow"]);
+    assert_eq!(index.primary_project(glow).id, "coords_hud");
+    // Written only when set, and read back the same.
+    let text = serde_json::to_string(&index).unwrap();
+    assert!(text.contains("\"companion_of\":\"coords_hud\""), "{text}");
+    assert_eq!(Index::parse(&text).unwrap(), index);
+    assert!(
+        !serde_json::to_string(&sample())
+            .unwrap()
+            .contains("companion_of")
+    );
+
+    let broken = |edit: &dyn Fn(&mut Index)| {
+        let mut index = sample();
+        edit(&mut index);
+        index.check().unwrap_err()
+    };
+    fn set<'a>(id: &'a str, primary: &'a str) -> impl Fn(&mut Index) + 'a {
+        move |i: &mut Index| {
+            i.projects
+                .iter_mut()
+                .find(|p| p.id == id)
+                .unwrap()
+                .companion_of = Some(primary.to_string());
+        }
+    }
+    let e = broken(&set("glow", "glow"));
+    assert!(e.contains("its own id"), "{e}");
+    let e = broken(&set("glow", "missing"));
+    assert!(e.contains("not in the index"), "{e}");
+    let e = broken(&set("glow", "Coords"));
+    assert!(e.contains("is not a project id"), "{e}");
+    // No chains (and so no cycles): a companion cannot be a primary.
+    let e = broken(&|i| {
+        set("glow", "cozy")(i);
+        set("cozy", "coords_hud")(i);
+    });
+    assert!(e.contains("itself a companion"), "{e}");
+    // Group membership needs the same publisher on both entries.
+    let e = broken(&|i| {
+        set("glow", "coords_hud")(i);
+        i.projects
+            .iter_mut()
+            .find(|p| p.id == "glow")
+            .unwrap()
+            .owners = vec!["someone".into()];
+    });
+    assert!(e.contains("does not share an owner"), "{e}");
+
+    // A reader drops a link that no longer holds; the package itself stays.
+    let mut index = sample();
+    set("glow", "missing")(&mut index);
+    let parsed = Index::parse(&serde_json::to_string(&index).unwrap()).unwrap();
+    let glow = parsed.project("glow").unwrap();
+    assert_eq!(glow.companion_of, None);
+    assert!(parsed.installable(glow, &glow.versions[0].game).is_some());
+}
+
+#[test]
 fn a_capability_this_build_does_not_know_blocks_only_its_version() {
     // LF whatever the checkout made of it (Git for Windows' core.autocrlf), for the edit below.
     let text = std::fs::read_to_string(fixtures().join("index-v1.json"))

@@ -47,6 +47,7 @@ entry leaves out.
 | `categories` | 1–3 from the kind’s category list for a listed project. |
 | `tags` | Up to 10 lowercase tags. |
 | `screenshots` | Optional, up to 8 HTTPS PNG or JPEG URLs in the generated index, from files kept in the registry under `screenshots/<id>/`. |
+| `companion_of` | The id of the primary project this package is grouped under (one card lists its companion packages), or absent for a primary project. The primary must itself have no `companion_of`, and the two projects must share an owner; the registry refuses the index otherwise, and a reader drops a link that no longer holds instead of the package. Each package keeps its id, versions, signature and installs, so existing links and modpack references keep working by id. |
 | `key` | The author's [minisign](https://jedisct1.github.io/minisign/) public key. When set, every version must be signed with it; an update signed with another key is refused. Absent: the project is unsigned and the launcher says so. |
 | `versions` | Newest first, at least one. |
 | `downloads` | How many times its files were downloaded, every version together: GitHub's count of each release asset, summed across release assets. Absent when no file has been downloaded. Read-only: never in an entry. |
@@ -58,6 +59,8 @@ entry leaves out.
 | `requires` | A modpack's mods: `{ id, version, sha256 }`, each a version in this index with that hash. |
 | `file` | A plain name with the kind's extension (`.hmod`, `.hpack`, `.zip`, `.hshader`), an `https://` URL (the registry's release `https://github.com/horizon-rust/horizon-mods/releases/download/<id>-<version>/<name>`, or an asset of the project's own repository, `https://github.com/<owner>/<repo>/releases/download/<tag>/<name>`: the launcher accepts exactly these shapes), the size (at most 64 MiB), the lowercase hex SHA-256, and the `.minisig` text when the project has a key. |
 | `revoked` | Files taken down: one file by `sha256`, or every version of `id` without it. The launcher refuses to install them and turns installed copies off with the reason. |
+
+Companion packages are declared the same way in a registry entry (`mods/<id>.toml` in horizon-mods): set `companion_of = "<primary id>"` there, and the generated index carries it. Changing a project's group is pointed out to reviewers like an owners or key change.
 
 Readers ignore fields they don't know, so an optional field can be added to schema 1. Renaming or removing a field, or
 changing what one means, makes schema 2.

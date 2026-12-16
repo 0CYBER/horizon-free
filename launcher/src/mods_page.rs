@@ -137,6 +137,9 @@ pub(super) enum Checking {
 
 pub(super) enum InstallRequest {
     Browse(Box<Project>),
+    /// A companion package reached from its primary's page: installed as its
+    /// own kind, whatever tab is open.
+    Companion(Box<Project>),
     Palette(Box<Project>),
     Installed(SourceId, String),
 }
@@ -144,15 +147,19 @@ pub(super) enum InstallRequest {
 impl InstallRequest {
     pub(super) fn item(&self) -> (SourceId, &str) {
         match self {
-            Self::Browse(p) | Self::Palette(p) => (p.source, &p.id),
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p) => (p.source, &p.id),
             Self::Installed(source, id) => (*source, id),
         }
     }
 
     pub(super) fn display_name(&self) -> &str {
         match self {
-            Self::Browse(p) | Self::Palette(p) if !p.title.trim().is_empty() => p.title.trim(),
-            Self::Browse(p) | Self::Palette(p) => &p.id,
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p)
+                if !p.title.trim().is_empty() =>
+            {
+                p.title.trim()
+            }
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p) => &p.id,
             Self::Installed(_, id) => id,
         }
     }
@@ -392,6 +399,9 @@ impl Mods {
             {
                 Some(p.kind)
             }
+            // A companion installs as its own kind (a shader companion of a
+            // mod, say), from its primary's page: the open tab is not its.
+            InstallRequest::Companion(p) if p.source == SourceId::Horizon => Some(p.kind),
             InstallRequest::Installed(source, id) => self
                 .installed
                 .iter()
@@ -1388,7 +1398,9 @@ impl Launcher {
         }
         let id = id.to_owned();
         let known = match request {
-            InstallRequest::Browse(p) | InstallRequest::Palette(p) => Some(*p),
+            InstallRequest::Browse(p)
+            | InstallRequest::Companion(p)
+            | InstallRequest::Palette(p) => Some(*p),
             InstallRequest::Installed(..) => None,
         };
         self.mods.message = None;
@@ -2301,7 +2313,30 @@ impl Launcher {
                     let needed = e
                         .dependency
                         .then(|| tr("needed by another pack").to_string());
-                    let origin: Vec<String> = from.into_iter().chain(needed).collect();
+                    let part = (e.source == SourceId::Horizon)
+                        .then(|| horizon::primary_title(&e.project))
+                        .flatten()
+                        .map(|title| trf("part of {title}", &[("title", &title)]));
+                    let with = (e.source == SourceId::Horizon)
+                        .then(|| {
+                            let n = horizon::companion_projects(&e.project)
+                                .iter()
+                                .filter(|c| self.mods.installed.iter().any(|x| x.project == c.id))
+                                .count();
+                            (n > 0).then(|| {
+                                trf(
+                                    "with {count} companion packages installed",
+                                    &[("count", &n.to_string())],
+                                )
+                            })
+                        })
+                        .flatten();
+                    let origin: Vec<String> = from
+                        .into_iter()
+                        .chain(needed)
+                        .chain(part)
+                        .chain(with)
+                        .collect();
                     e.verdict
                         .iter()
                         .map(|v| tr(v).to_string())
@@ -2499,6 +2534,15 @@ impl Launcher {
                 by.push(trf("by {author}", &[("author", &p.author)]));
             }
             by.push(trf("{count} downloads", &[("count", &count(p.downloads))]));
+            if p.source == SourceId::Horizon {
+                let n = horizon::companion_titles(&p.id).len();
+                if n > 0 {
+                    by.push(trf(
+                        "{count} companion packages",
+                        &[("count", &n.to_string())],
+                    ));
+                }
+            }
             if let Some(source) = p.source.shown_for(&p.id) {
                 by.push(trf("from {source}", &[("source", source)]));
             }

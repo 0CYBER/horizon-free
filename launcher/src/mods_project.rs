@@ -1065,6 +1065,55 @@ impl Launcher {
             }
             page = page.child(links);
         }
+        if p.source == SourceId::Horizon {
+            let companions = browser::horizon::companion_projects(&p.id);
+            if !companions.is_empty() {
+                let mut section = div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(caps(tr("Components")).text_color(t.muted));
+                for c in &companions {
+                    let mut row = div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(div().flex_1().child(text(theme::UI).child(c.title.clone())));
+                    if self.mods.entry(c).is_some() {
+                        row = row.child(caps(tr("Installed")).text_color(t.muted));
+                    } else if self.mods.support(c).installable() {
+                        let mut install = button(
+                            format!("mods-companion-install-{}", c.id),
+                            "Install",
+                            Kind::Secondary,
+                            &t,
+                        );
+                        if self.mods.busy.is_some() {
+                            install = disabled(install);
+                        } else {
+                            let known = c.clone();
+                            install = install.on_click(cx.listener(
+                                move |this, _: &ClickEvent, _, cx| {
+                                    this.mods_install(crate::mods_page::InstallRequest::Companion(
+                                        Box::new(known.clone()),
+                                    ));
+                                    cx.notify();
+                                },
+                            ));
+                        }
+                        row = row.child(install);
+                    }
+                    section = section.child(row);
+                }
+                page = page.child(section);
+            } else if let Some(primary) = browser::horizon::companion_primary(&p.id) {
+                page = page.child(
+                    text(theme::UI)
+                        .text_color(t.ink_soft)
+                        .child(trf("Part of {title}", &[("title", &primary.title)])),
+                );
+            }
+        }
         let this = cx.entity().downgrade();
         // No Gallery tab for a project without images.
         let no_gallery = matches!(&details, Some(Ok(d)) if d.gallery.is_empty());
