@@ -3,8 +3,7 @@
 //! add (`horizon_hooks::pages::Place::Extras`) keep theirs.
 use crate::{
     extras::{self, Item},
-    gamepad::{self, GlyphStyle},
-    lang,
+    gamepad, lang,
     options_ui::{Event, Page},
     pad_glyph::{Glyph, Glyphs},
     settings::Settings,
@@ -75,87 +74,107 @@ fn group_named<'a>(
     &mut groups[at]
 }
 
+/// One registered row as a shell row; a heading is the caller's group change, not a row.
+fn added_shell_row(
+    page: usize,
+    r: usize,
+    row: added::Row,
+    s: &Settings,
+    section: &dyn added::Page,
+    glyphs: Glyphs,
+) -> Vec<Row<ExtraRow>> {
+    let id = ExtraRow::Added(page, r);
+    let rows = match row {
+        added::Row::Heading(_) => return Vec::new(),
+        added::Row::Note(text) => vec![Row::new(id, text, Value::Note).live(false)],
+        added::Row::Toggle { label, on } => {
+            vec![Row::new(id, lang::get(label), Value::Switch(on))]
+        }
+        added::Row::Cycle { label, value } => {
+            vec![Row::new(
+                id,
+                lang::get(label),
+                Value::Choice(label_text(value)),
+            )]
+        }
+        added::Row::Slider { label, value, text } => {
+            let value = Value::Slider {
+                position: value.clamp(0.0, 1.0),
+                steps: None,
+                text: label_text(text),
+            };
+            vec![Row::new(id, lang::get(label), value)]
+        }
+        added::Row::Button { label, active, .. } => {
+            vec![Row::new(id, lang::get(label), Value::Press).live(active)]
+        }
+        added::Row::Text { text, .. } => crate::options_ui::wrap(&text, 64)
+            .into_iter()
+            .map(|line| Row::new(id, line, Value::Note).live(false))
+            .collect(),
+        added::Row::Key { label, key } => {
+            let key = crate::keybinds::display_name(&key).plain();
+            vec![Row::new(
+                id,
+                lang::get(label),
+                Value::Binding(Binding::key(crate::options_ui::pages::PAGE_KEY, key)),
+            )]
+        }
+        added::Row::PadBind { label, action } => {
+            let shared = match s.controller.binding(action) {
+                Some(button) if s.controller.conflicts(action) => s
+                    .controller
+                    .actions_of(button)
+                    .into_iter()
+                    .filter(|other| *other != action)
+                    .map(|other| lang::get(gamepad::action_caption(other)))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let binding = Binding {
+                capture: Capture::Pad(action),
+                shown: Shown::Pad {
+                    glyph: Glyph::of(gamepad::GlyphOf::Bound(action), &s.controller, glyphs),
+                },
+                shared,
+                reset: Reset::None,
+            };
+            vec![Row::new(id, lang::get(label), Value::Binding(binding))]
+        }
+        added::Row::Read { label, value } => {
+            vec![Row::new(
+                id,
+                lang::get(label),
+                Value::Read(label_text(value)),
+            )]
+        }
+        _ => return Vec::new(),
+    };
+    match section.tooltip(r) {
+        Some(about) => {
+            let about = label_text(about);
+            rows.into_iter()
+                .map(|row| row.about(about.clone()))
+                .collect()
+        }
+        None => rows,
+    }
+}
+
 /// The sections' rows, in the groups their titles and headings name.
-fn add_sections(groups: &mut Vec<Group<ExtraRow>>, s: &Settings) {
+fn add_sections(groups: &mut Vec<Group<ExtraRow>>, s: &Settings, glyphs: Glyphs) {
     for (page, section) in sections() {
         let mut rows = Vec::new();
         section.rows(&mut rows);
         let mut name = section.title();
         for (r, row) in rows.into_iter().enumerate() {
-            let id = ExtraRow::Added(page, r);
-            let row = match row {
-                added::Row::Heading(key) => {
-                    name = key;
-                    continue;
-                }
-                added::Row::Note(text) => Row::new(id, text, Value::Note).live(false),
-                added::Row::Toggle { label, on } => {
-                    Row::new(id, lang::get(label), Value::Switch(on))
-                }
-                added::Row::Cycle { label, value } => {
-                    Row::new(id, lang::get(label), Value::Choice(label_text(value)))
-                }
-                added::Row::Slider { label, value, text } => {
-                    let position = value.clamp(0.0, 1.0);
-                    let text = label_text(text);
-                    let value = Value::Slider {
-                        position,
-                        steps: None,
-                        text,
-                    };
-                    Row::new(id, lang::get(label), value)
-                }
-                added::Row::Button {
-                    label,
-                    active: true,
-                    ..
-                } => Row::new(id, lang::get(label), Value::Press),
-                added::Row::Key { label, key } => {
-                    let key = crate::keybinds::display_name(&key).plain();
-                    Row::new(
-                        id,
-                        lang::get(label),
-                        Value::Binding(Binding::key(crate::options_ui::pages::PAGE_KEY, key)),
-                    )
-                }
-                added::Row::PadBind { label, action } => {
-                    let glyphs = Glyphs::of(&s.controller, GlyphStyle::Auto);
-                    let shared = match s.controller.binding(action) {
-                        Some(button) if s.controller.conflicts(action) => s
-                            .controller
-                            .actions_of(button)
-                            .into_iter()
-                            .filter(|other| *other != action)
-                            .map(|other| lang::get(gamepad::action_caption(other)))
-                            .collect(),
-                        _ => Vec::new(),
-                    };
-                    let binding = Binding {
-                        capture: Capture::Pad(action),
-                        shown: Shown::Pad {
-                            glyph: Glyph::of(
-                                gamepad::GlyphOf::Bound(action),
-                                &s.controller,
-                                glyphs,
-                            ),
-                        },
-                        shared,
-                        // The page's own row resets a binding: this shell has no reset of its own.
-                        reset: Reset::None,
-                    };
-                    Row::new(id, lang::get(label), Value::Binding(binding))
-                }
-                added::Row::Read { label, value } => {
-                    Row::new(id, lang::get(label), Value::Read(label_text(value)))
-                }
-                // A row kind newer than this engine.
-                _ => continue,
-            };
-            let row = match section.tooltip(r) {
-                Some(about) => row.about(label_text(about)),
-                None => row,
-            };
-            group_named(groups, name).rows.push(row);
+            if let added::Row::Heading(key) = row {
+                name = key;
+                continue;
+            }
+            group_named(groups, name)
+                .rows
+                .extend(added_shell_row(page, r, row, s, section, glyphs));
         }
     }
 }
@@ -220,9 +239,11 @@ fn zoom_rows(s: &Settings) -> Vec<Row<ExtraRow>> {
     rows
 }
 
-/// The page itself holds nothing: everything it shows is in the settings.
+/// The page itself holds only the glyphs its pad rows show: the rest is in the settings.
 #[derive(Default)]
-pub(crate) struct ExtrasScreen;
+pub(crate) struct ExtrasScreen {
+    pub(crate) glyphs: Glyphs,
+}
 
 impl Screen for ExtrasScreen {
     type Page = ();
@@ -240,7 +261,7 @@ impl Screen for ExtrasScreen {
         for (_, section) in sections() {
             section.rows(&mut added);
         }
-        shell::stamp_of(&(&s.extras, &s.mods, &s.controller, added))
+        shell::stamp_of(&(&s.extras, &s.mods, &s.controller, self.glyphs, added))
     }
     fn sheets(&self, s: &Settings) -> Vec<Sheet<(), ExtraRow>> {
         let mut groups = vec![Group {
@@ -260,7 +281,7 @@ impl Screen for ExtrasScreen {
                 }
             }
         }
-        add_sections(&mut groups, s);
+        add_sections(&mut groups, s, self.glyphs);
         // A heading whose rows all come from sections (Third person's own name tag) shows only
         // when a section fills it: the plain executable registers none.
         groups.retain(|g| !g.rows.is_empty());
@@ -308,6 +329,91 @@ impl Screen for ExtrasScreen {
     }
 }
 
+/// A registered page of its own (`Place::HorizonSettings` or `Place::Pause`), on the settings
+/// shell as the Extras sections are: headings start groups, a toggle is a switch, a cycle a
+/// choice, and the tooltip goes in the about strip.
+#[derive(Default)]
+pub(crate) struct AddedScreen {
+    /// Its index among the registered pages; the host sets it when the page opens.
+    pub(crate) page: usize,
+    pub(crate) glyphs: Glyphs,
+}
+
+impl AddedScreen {
+    fn registered(&self) -> Option<&'static dyn added::Page> {
+        pages().get(self.page).copied()
+    }
+}
+
+impl Screen for AddedScreen {
+    type Page = ();
+    type Row = ExtraRow;
+    fn title(&self) -> &'static str {
+        self.registered().map_or(TITLE, |page| page.title())
+    }
+    fn note_lines(&self) -> usize {
+        NOTE_LINES
+    }
+    fn stamp(&self, s: &Settings) -> u64 {
+        let mut rows = Vec::new();
+        if let Some(page) = self.registered() {
+            page.rows(&mut rows);
+        }
+        shell::stamp_of(&(self.page, &s.controller, self.glyphs, rows))
+    }
+    fn sheets(&self, s: &Settings) -> Vec<Sheet<(), ExtraRow>> {
+        let Some(page) = self.registered() else {
+            return vec![Sheet::new((), lang::get(TITLE), String::new(), Vec::new())];
+        };
+        let mut rows = Vec::new();
+        page.rows(&mut rows);
+        let mut groups: Vec<Group<ExtraRow>> = Vec::new();
+        let mut name = page.title();
+        for (r, row) in rows.into_iter().enumerate() {
+            if let added::Row::Heading(key) = row {
+                name = key;
+                continue;
+            }
+            group_named(&mut groups, name).rows.extend(added_shell_row(
+                self.page,
+                r,
+                row,
+                s,
+                page,
+                self.glyphs,
+            ));
+        }
+        groups.retain(|g| !g.rows.is_empty());
+        vec![Sheet::new(
+            (),
+            lang::get(page.title()),
+            String::new(),
+            groups,
+        )]
+    }
+    fn press(&mut self, _s: &mut Settings, row: ExtraRow, back: bool) -> Vec<Output> {
+        match row {
+            ExtraRow::Added(page, r) => {
+                act(page, r, if back { Act::PressBack } else { Act::Press })
+            }
+            _ => Vec::new(),
+        }
+    }
+    fn slide(&mut self, _s: &mut Settings, row: ExtraRow, position: f32) {
+        if let ExtraRow::Added(page, r) = row {
+            act(page, r, Act::Slide(position));
+        }
+    }
+    fn wheel_step(&mut self, _s: &mut Settings, row: ExtraRow, back: bool) -> Option<Vec<Output>> {
+        match row {
+            ExtraRow::Added(page, r) if steps(page, r) => {
+                Some(act(page, r, if back { Act::PressBack } else { Act::Press }))
+            }
+            _ => None,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,7 +422,7 @@ mod tests {
     const SIZE: (f32, f32) = (854.0, 480.0);
 
     fn rows_of(s: &Settings) -> Vec<Row<ExtraRow>> {
-        let sheets = ExtrasScreen.sheets(s);
+        let sheets = ExtrasScreen::default().sheets(s);
         let groups = sheets.into_iter().flat_map(|sheet| sheet.groups);
         groups.flat_map(|group| group.rows).collect()
     }
@@ -368,7 +474,7 @@ mod tests {
                 Output::Bind(Capture::Key(extras::SORT_KEY))
             ]
         );
-        ExtrasScreen.wheel_step(&mut s, row, true);
+        ExtrasScreen::default().wheel_step(&mut s, row, true);
         assert_eq!(s.extras.sort_key, key);
 
         let shader_row = ExtraRow::Item(Item::ShaderPackKey);
@@ -381,7 +487,7 @@ mod tests {
                 Output::Bind(Capture::Key(extras::SHADER_PACK_KEY))
             ]
         );
-        ExtrasScreen.wheel_step(&mut s, shader_row, true);
+        ExtrasScreen::default().wheel_step(&mut s, shader_row, true);
         assert_eq!(s.extras.shader_pack_key, shader_key);
     }
 
@@ -426,7 +532,7 @@ mod tests {
     #[test]
     fn the_wheel_flips_a_switch_and_leaves_the_mod_to_scroll() {
         let mut s = Settings::default();
-        let mut screen = ExtrasScreen;
+        let mut screen = ExtrasScreen::default();
         let row = ExtraRow::Item(Item::Sort);
         assert_eq!(
             screen.wheel_step(&mut s, row, true),
@@ -602,7 +708,7 @@ mod tests {
     fn a_section_joins_the_group_its_title_names_and_heads_its_own() {
         with_section();
         let s = Settings::default();
-        let sheets = ExtrasScreen.sheets(&s);
+        let sheets = ExtrasScreen::default().sheets(&s);
         let groups = &sheets[0].groups;
         let ids = |name: &str| -> Vec<ExtraRow> {
             let group = groups.iter().find(|g| g.name == name).unwrap();
@@ -640,7 +746,7 @@ mod tests {
         let value = |s: &Settings, id| rows_of(s).into_iter().find(|r| r.id == id).unwrap().value;
         assert_eq!(value(&s, switch), Value::Switch(true));
         let step = ExtraRow::Added(1, 2);
-        let mut screen = ExtrasScreen;
+        let mut screen = ExtrasScreen::default();
         screen.press(&mut s, step, true);
         assert_eq!(value(&s, step), Value::Choice("-1".into()));
         assert!(screen.wheel_step(&mut s, step, false).is_some());
