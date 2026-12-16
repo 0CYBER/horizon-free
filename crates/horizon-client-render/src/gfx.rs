@@ -2950,36 +2950,68 @@ fn mip_chain(
     let layer_bytes = (size * size * 4) as usize;
     // Exactly the chain's size: cached animation frames count their capacity.
     let chain_bytes: usize = (0..levels).map(|l| layer_bytes >> (2 * l)).sum();
-    let mut out = Vec::with_capacity(chain_bytes * layers as usize);
+    let mut out = vec![0u8; chain_bytes * layers as usize];
     // Every layer makes its own mips from its own pixels, and a pack's array holds
     // thousands of them: the layers run on every thread, in chunks so a worker
-    // allocates one chain per chunk rather than one per layer. The chunks are
-    // appended in order, so the chain stays layer major.
-    const LAYERS_PER_CHUNK: u32 = 16;
-    let chunks: Vec<(u32, u32)> = (0..layers)
-        .step_by(LAYERS_PER_CHUNK as usize)
-        .map(|start| (start, (layers - start).min(LAYERS_PER_CHUNK)))
-        .collect();
-    let parts = crate::par::par_map(&chunks, |&(start, count)| {
-        mip_chain_layers(
-            &pixels[start as usize * layer_bytes..],
-            size,
-            settings,
-            first + start,
-            count,
-            levels - 1,
-            layer_bytes,
-        )
-    });
-    for part in parts {
-        out.extend_from_slice(&part);
+    // takes one chunk at a time. Each chunk writes straight into its slice of
+    // `out`, so no chunk chain is built only to be copied into it; the chunks
+    // are layer major by construction.
+    if !out.is_empty() {
+        const LAYERS_PER_CHUNK: u32 = 16;
+        let queue = std::sync::Mutex::new(
+            out.chunks_mut(chain_bytes * LAYERS_PER_CHUNK as usize)
+                .enumerate()
+                .map(|(chunk, slice)| (chunk as u32 * LAYERS_PER_CHUNK, slice))
+                .collect::<Vec<_>>(),
+        );
+        let process = |start: u32, slice: &mut [u8]| {
+            mip_chain_layers(
+                &pixels[start as usize * layer_bytes..],
+                size,
+                settings,
+                first + start,
+                (layers - start).min(LAYERS_PER_CHUNK),
+                levels - 1,
+                layer_bytes,
+                chain_bytes,
+                slice,
+            );
+        };
+        let threads =
+            horizon_threads::worker_count().min(layers.div_ceil(LAYERS_PER_CHUNK) as usize);
+        if threads <= 1 {
+            let queue = queue
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for (start, slice) in queue {
+                process(start, slice);
+            }
+        } else {
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|| {
+                        loop {
+                            let next = queue
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .pop();
+                            let Some((start, slice)) = next else {
+                                break;
+                            };
+                            process(start, slice);
+                        }
+                    });
+                }
+            });
+        }
     }
     debug_assert_eq!(out.len(), chain_bytes * layers as usize);
     (out, levels)
 }
 
-/// The mip chain of `layers` layers from `pixels` that start at layer `first`:
-/// `layers`' base levels followed by their reductions, layer major.
+/// The mip chain of `layers` layers from `pixels` that start at layer `first`,
+/// written into `out` (exactly `chain_bytes` per layer): each layer's base
+/// level followed by its reductions, layer major.
 fn mip_chain_layers(
     pixels: &[u8],
     size: u32,
@@ -2988,36 +3020,38 @@ fn mip_chain_layers(
     layers: u32,
     levels: u32,
     layer_bytes: usize,
-) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        (0..=levels).map(|l| layer_bytes >> (2 * l)).sum::<usize>() * layers as usize,
-    );
+    chain_bytes: usize,
+    out: &mut [u8],
+) {
     for layer in 0..layers as usize {
-        let base = crate::mipmap::Image {
-            width: size,
-            height: size,
-            pixels: pixels[layer * layer_bytes..(layer + 1) * layer_bytes]
-                .as_chunks::<4>()
-                .0
-                .to_vec(),
-        };
+        let src = &pixels[layer * layer_bytes..(layer + 1) * layer_bytes];
         let s = settings
             .get(first as usize + layer)
             .copied()
             .unwrap_or_default();
-        let has_transparent = s.has_transparent || base.pixels.iter().any(|p| p[3] == 0);
-        for image in crate::mipmap::generate(
-            base,
-            levels,
-            crate::mipmap::Settings {
-                has_transparent,
-                ..s
-            },
-        ) {
-            out.extend(image.pixels.iter().flatten());
+        let has_transparent = s.has_transparent || src.as_chunks::<4>().0.iter().any(|p| p[3] == 0);
+        let settings = crate::mipmap::Settings {
+            has_transparent,
+            ..s
+        };
+        let dst = &mut out[layer * chain_bytes..(layer + 1) * chain_bytes];
+        if crate::mipmap::generate_mean_into(src, size, levels, settings, dst) {
+            continue;
         }
+        let base = crate::mipmap::Image {
+            width: size,
+            height: size,
+            pixels: src.as_chunks::<4>().0.to_vec(),
+        };
+        let mut cursor = 0;
+        for image in crate::mipmap::generate(base, levels, settings) {
+            for px in &image.pixels {
+                dst[cursor..cursor + 4].copy_from_slice(px);
+                cursor += 4;
+            }
+        }
+        debug_assert_eq!(cursor, dst.len());
     }
-    out
 }
 mod device;
 pub use device::*;

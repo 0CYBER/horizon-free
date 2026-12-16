@@ -306,6 +306,57 @@ pub fn generate(base: Image, levels: u32, settings: Settings) -> Vec<Image> {
     generate_native(base, levels, settings)
 }
 
+/// The base level and `levels` mean reductions of a square power-of-two image,
+/// written straight into `out` (exactly the chain's bytes, level by level)
+/// without the per-level `Image`s [`generate`] builds. `false` when
+/// [`generate`] would enlarge from the native size or use a cutout strategy,
+/// so the caller keeps using it; nothing is written then.
+pub(crate) fn generate_mean_into(
+    pixels: &[u8],
+    size: u32,
+    levels: u32,
+    settings: Settings,
+    out: &mut [u8],
+) -> bool {
+    let native = settings.native_size;
+    if !size.is_power_of_two() || (native.is_power_of_two() && native < size) {
+        return false;
+    }
+    let strategy = match settings.strategy {
+        Strategy::Auto if settings.has_transparent => Strategy::Cutout,
+        Strategy::Auto => Strategy::Mean,
+        strategy => strategy,
+    };
+    if strategy != Strategy::Mean {
+        return false;
+    }
+    let layer_bytes = (size * size * 4) as usize;
+    let chain_bytes: usize = (0..=levels).map(|level| layer_bytes >> (2 * level)).sum();
+    if pixels.len() < layer_bytes || out.len() != chain_bytes {
+        return false;
+    }
+    out[..layer_bytes].copy_from_slice(&pixels[..layer_bytes]);
+    let (mut src_side, mut src_offset) = (size as usize, 0usize);
+    for _ in 0..levels {
+        let dst_side = src_side / 2;
+        let src_bytes = src_side * src_side * 4;
+        let dst_bytes = dst_side * dst_side * 4;
+        let (src, dst) =
+            out[src_offset..src_offset + src_bytes + dst_bytes].split_at_mut(src_bytes);
+        let src = src.as_chunks::<4>().0;
+        let dst = dst.as_chunks_mut::<4>().0;
+        for y in 0..dst_side {
+            for x in 0..dst_side {
+                let at = |dx: usize, dy: usize| src[(2 * y + dy) * src_side + 2 * x + dx];
+                dst[y * dst_side + x] = mean_linear([at(0, 0), at(1, 0), at(0, 1), at(1, 1)]);
+            }
+        }
+        src_offset += src_bytes;
+        src_side = dst_side;
+    }
+    true
+}
+
 fn generate_native(mut base: Image, levels: u32, settings: Settings) -> Vec<Image> {
     let Settings {
         strategy,
