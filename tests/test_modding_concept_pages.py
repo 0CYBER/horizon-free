@@ -244,7 +244,7 @@ class ConceptPages(unittest.TestCase):
                          ["hello-world", "foo_bar-baz-42", "duplicate", "duplicate-1"])
 
     def test_unicode_fragment_links_are_accepted_but_folded_ones_rejected(self):
-        (self.src / "concepts/parts/b-block.md").write_text("# Café guide\n")
+        (self.src / "concepts/parts/b-block.md").write_text("# Café guide\n", encoding="utf-8")
         link = "concepts/parts/a-item.md"
         for fragment in ("café-guide", "caf%C3%A9-guide"):
             pages.validate(f"[x](b-block.md#{fragment})", link, self.src, {})
@@ -262,6 +262,16 @@ class ConceptPages(unittest.TestCase):
         text = "{{#include ../../code.rs:missing}}"
         with self.assertRaisesRegex(AssertionError, "missing include anchor"):
             pages.validate(text, "concepts/parts/a-item.md", self.src, {})
+
+    def test_rendered_unicode_anchor_in_utf8_files(self):
+        src = self.src / "source"
+        output = self.src / "html"
+        src.mkdir()
+        output.mkdir()
+        (src / "index.md").touch()
+        (output / "index.html").write_text('<a href="guide.html#caf%C3%A9">Guide</a>', encoding="utf-8")
+        (output / "guide.html").write_text('<h1 id="café">Café</h1>', encoding="utf-8")
+        pages.check_html(output, src)
 
     def test_rendered_links_must_stay_in_the_book(self):
         output = self.src / "html"

@@ -309,18 +309,19 @@ def validate(text, path, src, contents):
         target = target.resolve()
         assert target in contents or target.is_file(), f"{path}: missing link target {match[2]}"
         if url.fragment and target.suffix == ".md":
-            target_text = contents[target] if target in contents else target.read_text()
+            target_text = contents[target] if target in contents else target.read_text(encoding="utf-8")
             assert unquote(url.fragment) in {a for _, a in headings(target_text)}, f"{path}: missing anchor {match[2]}"
     for match in INCLUDE.finditer(text):
         name, _, anchor = match[2].partition(":")
         target = (src / path).parent / name
         assert target.is_file(), f"{path}: missing include {name}"
         if anchor and not anchor[0].isdigit():
-            assert f"ANCHOR: {anchor}" in target.read_text(), f"{path}: missing include anchor {anchor}"
+            source = target.read_text(encoding="utf-8")
+            assert f"ANCHOR: {anchor}" in source, f"{path}: missing include anchor {anchor}"
 
 
 def chapter(src, relative, number, parents):
-    text = (src / relative).read_text()
+    text = (src / relative).read_text(encoding="utf-8")
     title = page_title(text, src / relative)
     return dict(name=title.replace("`", ""), content=text, path=relative, source_path=relative,
                 number=number, parent_names=parents, sub_items=[])
@@ -436,7 +437,7 @@ def check_html(directory, src=SRC):
               if (directory / p).with_suffix(".html").is_file()]
     for page in pages:
         path = directory / Path(page).with_suffix(".html")
-        html = HtmlLinks(path.read_text())
+        html = HtmlLinks(path.read_text(encoding="utf-8"))
         for link in html.links:
             url = urlsplit(link)
             if url.scheme or url.netloc:
@@ -446,7 +447,8 @@ def check_html(directory, src=SRC):
             assert target.is_relative_to(directory.resolve()) and target.is_file(), (
                 f"{page}: missing rendered link {link} (link to repository files with a GitHub URL)")
             if url.fragment:
-                assert unquote(url.fragment) in HtmlLinks(target.read_text()).ids, f"{page}: missing rendered anchor {link}"
+                ids = HtmlLinks(target.read_text(encoding="utf-8")).ids
+                assert unquote(url.fragment) in ids, f"{page}: missing rendered anchor {link}"
     print(f"Rendered relative links and anchors: valid in {len(pages)} chapters")
 
 
