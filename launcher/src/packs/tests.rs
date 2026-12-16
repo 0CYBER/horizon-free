@@ -176,6 +176,28 @@ fn lists_what_the_game_reads_and_which_are_on() {
     fs::remove_dir_all(&home).unwrap();
 }
 
+/// Title order is by whole-string lowercase, as before final-sigma handling: `ΟΣ` lowers to
+/// `ος` (a prefix of `Οςα`'s `οςα`), so it sorts first; lowercasing character by character
+/// would give `οσ` and flip them.
+#[test]
+fn title_order_keeps_whole_string_lowercase_for_final_sigma() {
+    let home = scratch("final-sigma");
+    let rp = home.join("resourcepacks");
+    for name in ["ΟΣ", "Οςα"] {
+        let pack = rp.join(name);
+        fs::create_dir_all(&pack).unwrap();
+        fs::write(
+            pack.join("pack.mcmeta"),
+            br#"{"pack":{"description":"Mine"}}"#,
+        )
+        .unwrap();
+    }
+    let packs = list(&home, Kind::Resource);
+    let files: Vec<&str> = packs.iter().map(|p| p.file.as_str()).collect();
+    assert_eq!(files, ["ΟΣ", "Οςα"]);
+    fs::remove_dir_all(&home).unwrap();
+}
+
 /// A pack's picture reaches the list made small, and one wider than any GPU's texture limit
 /// (20000 × 1, under a kilobyte) not at all: GPUI's atlas added a max-size texture for it on
 /// every frame.

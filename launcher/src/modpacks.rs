@@ -37,21 +37,36 @@ pub fn downloads() -> Result<tempfile::TempDir, String> {
 
 /// A pack's folder name: its name in lowercase words joined by dashes.
 pub fn slug(name: &str) -> String {
-    let words: Vec<String> = name
+    // Built in the one string it returns, word by word, instead of a `String` per word
+    // held in a vec beside the joined result.
+    let mut slug = String::with_capacity(name.len());
+    for word in name
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect();
-    let slug = if words.is_empty() {
+    {
+        if !slug.is_empty() {
+            slug.push('-');
+        }
+        slug.extend(word.chars().map(|c| c.to_ascii_lowercase()));
+    }
+    let slug = if slug.is_empty() {
         "pack".to_string()
     } else {
-        words.join("-")
+        slug
     };
     if crate::servers::device_slug(&slug) {
         format!("{slug}-1")
     } else {
         slug
     }
+}
+
+/// Reads a whole JSON file of `work`'s reports without holding its text beside the parsed
+/// value, in `pipeline::read_json`'s error words.
+fn read_json_stream<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let file = fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_reader(std::io::BufReader::new(file))
+        .map_err(|e| format!("{}: {e}", path.display()))
 }
 
 /// An imported pack, as its work folder has it.
@@ -286,10 +301,8 @@ pub fn row_plain(row: &Row) -> String {
 pub fn load(work: &Path) -> Result<Imported, String> {
     #[cfg(test)]
     tests::LOADS.with(|loads| loads.set(loads.get() + 1));
-    let pack: Pack = pipeline::read_json(&work.join("pack.json"))?;
-    let rows: Vec<Row> = pipeline::read_json(&work.join("coverage.json")).unwrap_or_default();
-    let records: Vec<horizon_port_pack::inventory::Record> =
-        pipeline::read_json(&work.join("inventory.json")).unwrap_or_default();
+    let pack: Pack = read_json_stream(&work.join("pack.json"))?;
+    let rows: Vec<Row> = read_json_stream(&work.join("coverage.json")).unwrap_or_default();
     let (mods, mut left_off) = pipeline::loadable(&carried(work));
     let fetched = Fetched::load(work);
     left_off.extend(
@@ -299,15 +312,19 @@ pub fn load(work: &Path) -> Result<Imported, String> {
             .filter(|o| o.how == How::NeedsKey)
             .map(|o| format!("{}: CurseForge downloads coming soon", o.key)),
     );
-    let resources = ResourceReport::load(work);
-    let profile: ResourceReport =
-        pipeline::read_json(&work.join("profile-resourcepacks.json")).unwrap_or_default();
-    for (path, outcome) in resources.files.iter().chain(&profile.files) {
-        if matches!(
-            outcome.state,
-            State::Conflict | State::Failed | State::Missing | State::Unsupported
-        ) {
-            left_off.push(format!("{path}: {:?}: {}", outcome.state, outcome.detail));
+    // The resource reports are read here, for the outcomes they leave off only, and dropped
+    // before the inventory below is read: none of them is kept in what `load` returns.
+    {
+        let resources = ResourceReport::load(work);
+        let profile: ResourceReport =
+            read_json_stream(&work.join("profile-resourcepacks.json")).unwrap_or_default();
+        for (path, outcome) in resources.files.iter().chain(&profile.files) {
+            if matches!(
+                outcome.state,
+                State::Conflict | State::Failed | State::Missing | State::Unsupported
+            ) {
+                left_off.push(format!("{path}: {:?}: {}", outcome.state, outcome.detail));
+            }
         }
     }
     left_off.sort();
@@ -319,15 +336,29 @@ pub fn load(work: &Path) -> Result<Imported, String> {
         .filter(|f| f.kind() == "resourcepacks" && f.client != "unsupported")
         .count();
     // A mod the carry found made for 1.20 or older is not one the port step can carry over.
-    let old: std::collections::BTreeSet<&str> = rows
-        .iter()
-        .filter(|r| r.old_layout)
-        .map(|r| r.key.as_str())
-        .collect();
-    let portable = records
-        .iter()
-        .filter(|r| pipeline::portable(r) && !old.contains(r.key.as_str()))
-        .count();
+    // The inventory is read for this count alone, so it is parsed into just the fields the
+    // count reads (the same class and tier `pipeline::portable` reads), streamed from the
+    // file, and dropped here: the full records, with their jar facts and dependency lists,
+    // are never built.
+    let portable = {
+        #[derive(serde::Deserialize)]
+        struct PortableRecord {
+            key: String,
+            class: String,
+            tier: String,
+        }
+        let old: std::collections::BTreeSet<&str> = rows
+            .iter()
+            .filter(|r| r.old_layout)
+            .map(|r| r.key.as_str())
+            .collect();
+        let records: Vec<PortableRecord> =
+            read_json_stream(&work.join("inventory.json")).unwrap_or_default();
+        records
+            .iter()
+            .filter(|r| r.class == "content" && r.tier == "data" && !old.contains(r.key.as_str()))
+            .count()
+    };
     Ok(Imported {
         resourcepacks,
         indexed_resources,
@@ -358,7 +389,14 @@ pub(crate) fn list_in(ports: &Path) -> Vec<Imported> {
         .flatten()
         .filter_map(|e| load(&e.path()).ok())
         .collect();
-    packs.sort_by_key(|p| p.title().to_ascii_lowercase());
+    // The same order `sort_by_key` on an ASCII-lowercased title gives, compared character
+    // by character instead of building a lowercased `String` per comparison.
+    packs.sort_by(|a, b| {
+        a.title()
+            .chars()
+            .map(|c| c.to_ascii_lowercase())
+            .cmp(b.title().chars().map(|c| c.to_ascii_lowercase()))
+    });
     packs
 }
 
@@ -391,7 +429,15 @@ fn listed_results(
 }
 
 pub(crate) fn read_listed(work: PathBuf) -> Result<Listed, String> {
-    let pack: Pack = pipeline::read_json(&work.join("pack.json"))?;
+    // Only the name is listed, so only it is read: the pack's whole file list beside it,
+    // streamed past instead of built, is the tens of thousands of entries a list used to
+    // parse and drop for every pack.
+    #[derive(serde::Deserialize)]
+    struct PackName {
+        #[serde(default)]
+        name: String,
+    }
+    let pack: PackName = read_json_stream(&work.join("pack.json"))?;
     let slug = work
         .file_name()
         .unwrap_or_default()

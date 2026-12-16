@@ -12,7 +12,7 @@
 //! Every other line of both files is written back as it was.
 use crate::i18n::trf;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 const OPTIONS: &str = "options.txt";
@@ -120,18 +120,31 @@ fn migrate_shader_values(home: &Path, pack: &Path, key: &str) -> std::io::Result
 pub fn list(home: &Path, kind: Kind) -> Vec<Pack> {
     let _game = crate::game_shader_api::for_home(home);
     let on = enabled(home, kind);
-    let mut packs: Vec<Pack> = fs::read_dir(home.join(kind.folder()))
+    // The shader identity each pack's read already worked out, kept beside it so the dedup
+    // below does not open and reparse every shader pack a second time.
+    let served = (kind == Kind::Shader).then(crate::game_shader_api::served);
+    let mut keyed: Vec<(Pack, Option<String>)> = fs::read_dir(home.join(kind.folder()))
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|e| read(&e.path(), kind, &on, true))
+        .filter_map(|e| read_keyed(&e.path(), kind, &on, true, served.as_deref()))
         .collect();
-    packs.sort_by(|a, b| a.file.cmp(&b.file));
-    let mut keys = std::collections::HashSet::new();
-    packs.retain(|p| {
-        kind != Kind::Shader || keys.insert(shader_key(&p.path).unwrap_or_else(|| p.file.clone()))
-    });
-    packs.sort_by_key(|p| p.title.to_lowercase());
+    keyed.sort_by(|a, b| a.0.file.cmp(&b.0.file));
+    let mut packs: Vec<Pack> = Vec::with_capacity(keyed.len());
+    if kind == Kind::Shader {
+        let mut keys = std::collections::HashSet::new();
+        for (pack, key) in keyed {
+            let key = key.unwrap_or_else(|| pack.file.clone());
+            if keys.insert(key) {
+                packs.push(pack);
+            }
+        }
+    } else {
+        packs.extend(keyed.into_iter().map(|(pack, _)| pack));
+    }
+    // One whole-string lowercased key per pack, cached for the sort: character-wise
+    // lowercasing would lose `str::to_lowercase`'s context (e.g. Greek final sigma).
+    packs.sort_by_cached_key(|p| p.title.to_lowercase());
     packs
 }
 
@@ -179,6 +192,20 @@ fn enabled(home: &Path, kind: Kind) -> Vec<String> {
 /// The pack at `path`; its picture made only when `picture` is set (a list draws it, an add
 /// doesn't, and decoding one is slow).
 fn read(path: &Path, kind: Kind, on: &[String], picture: bool) -> Option<Pack> {
+    read_keyed(path, kind, on, picture, None).map(|(pack, _)| pack)
+}
+
+/// [`read`], with the pack's shader identity (`horizon:<id>`) beside it when the manifest
+/// parses as one: a list reuses it for the enabled check and its dedup instead of opening
+/// and parsing the pack again. `served` is the shader API lines the game serves, when the
+/// caller already asked (`list` asks once for every pack); `None` asks here.
+fn read_keyed(
+    path: &Path,
+    kind: Kind,
+    on: &[String],
+    picture: bool,
+    served: Option<&[String]>,
+) -> Option<(Pack, Option<String>)> {
     let file = path.file_name()?.to_str()?.to_string();
     if file.starts_with('.') {
         return None;
@@ -186,34 +213,77 @@ fn read(path: &Path, kind: Kind, on: &[String], picture: bool) -> Option<Pack> {
     let ext =
         |x: &str| path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case(x));
     let mut unsupported = None;
+    let mut key = None;
     let (title, description, icon) = match kind {
         Kind::Resource => {
-            let meta = entry(path, "pack.mcmeta")?;
-            let meta: serde_json::Value = serde_json::from_slice(&meta).ok()?;
-            (
-                file.clone(),
-                plain(&meta["pack"]["description"]),
-                picture
-                    .then(|| entry(path, "pack.png"))
+            // A zip is opened once for both files, not once per file: opening one builds
+            // its whole entry table.
+            let (meta, icon) = if path.is_dir() {
+                (
+                    entry(path, "pack.mcmeta")?,
+                    picture
+                        .then(|| entry(path, "pack.png"))
+                        .flatten()
+                        .and_then(crate::pictures::list_picture),
+                )
+            } else {
+                let mut zip =
+                    horizon_port_pack::zip_intake::open(fs::File::open(path).ok()?).ok()?;
+                let meta = entry_from_zip(&mut zip, "pack.mcmeta")?;
+                let icon = picture
+                    .then(|| entry_from_zip(&mut zip, "pack.png"))
                     .flatten()
-                    .and_then(crate::pictures::list_picture),
-            )
+                    .and_then(crate::pictures::list_picture);
+                (meta, icon)
+            };
+            let meta: serde_json::Value = serde_json::from_slice(&meta).ok()?;
+            (file.clone(), plain(&meta["pack"]["description"]), icon)
         }
         Kind::Shader if path.join(SHADER_MANIFEST).is_file() || ext(SHADER_PACKAGE) => {
-            let manifest =
-                entry(path, SHADER_MANIFEST).and_then(|t| toml::from_slice::<toml::Table>(&t).ok());
-            let name = manifest
-                .as_ref()
-                .and_then(|t| t.get("name")?.as_str().map(str::to_string));
-            unsupported = manifest
-                .as_ref()
-                .and_then(|t| t.get("api")?.as_str())
-                .filter(|api| {
-                    !crate::game_shader_api::served()
-                        .iter()
-                        .any(|line| line == api)
-                })
-                .map(crate::browser::horizon::made_for_other_shader_api);
+            // The manifest bytes read here are the only copy: a manifest this build parses
+            // gives the title, the identity and the served-API check, and only one it
+            // refuses (another API line, an older schema, over the size the parser holds
+            // to) falls back to reading its name and API out of the raw table, as before.
+            let bytes = entry(path, SHADER_MANIFEST);
+            let parsed = bytes.as_deref().and_then(|bytes| {
+                (bytes.len() <= (1 << 20))
+                    .then(|| std::str::from_utf8(bytes).ok())
+                    .flatten()
+            });
+            let parsed = parsed.and_then(|text| horizon_shader_api::Manifest::parse(text).ok());
+            let served_owned: Vec<String>;
+            let served: &[String] = match served {
+                Some(lines) => lines,
+                None => {
+                    served_owned = crate::game_shader_api::served();
+                    &served_owned
+                }
+            };
+            let name = match parsed {
+                Some(manifest) => {
+                    if !served.iter().any(|line| line == horizon_shader_api::API) {
+                        unsupported = Some(crate::browser::horizon::made_for_other_shader_api(
+                            horizon_shader_api::API,
+                        ));
+                    }
+                    if horizon_shader_api::package::is_pack(path) {
+                        key = Some(format!("horizon:{}", manifest.id));
+                    }
+                    Some(manifest.name)
+                }
+                None => {
+                    let table = bytes.and_then(|t| toml::from_slice::<toml::Table>(&t).ok());
+                    let name = table
+                        .as_ref()
+                        .and_then(|t| t.get("name")?.as_str().map(str::to_string));
+                    unsupported = table
+                        .as_ref()
+                        .and_then(|t| t.get("api")?.as_str())
+                        .filter(|api| !served.iter().any(|line| line == api))
+                        .map(crate::browser::horizon::made_for_other_shader_api);
+                    name
+                }
+            };
             (
                 name.unwrap_or_else(|| file.clone()),
                 "Horizon shader pack".into(),
@@ -225,17 +295,21 @@ fn read(path: &Path, kind: Kind, on: &[String], picture: bool) -> Option<Pack> {
         }
         Kind::Shader => return None,
     };
-    Some(Pack {
-        kind,
-        enabled: on.contains(&file)
-            || (kind == Kind::Shader && shader_key(path).is_some_and(|k| on.contains(&k))),
-        path: path.to_path_buf(),
-        file,
-        title,
-        description,
-        icon,
-        unsupported,
-    })
+    let enabled = on.contains(&file)
+        || (kind == Kind::Shader && key.as_deref().is_some_and(|k| on.iter().any(|i| i == k)));
+    Some((
+        Pack {
+            kind,
+            enabled,
+            path: path.to_path_buf(),
+            file,
+            title,
+            description,
+            icon,
+            unsupported,
+        },
+        key,
+    ))
 }
 
 /// A file at the root of a pack folder or zip, at most 4 MB.
@@ -249,56 +323,90 @@ pub(crate) fn entry(path: &Path, name: &str) -> Option<Vec<u8>> {
             .ok()?;
     } else {
         let mut zip = horizon_port_pack::zip_intake::open(fs::File::open(path).ok()?).ok()?;
-        let entry = zip.by_name(name).ok()?;
-        entry.take(4 << 20).read_to_end(&mut out).ok()?;
+        return entry_from_zip(&mut zip, name);
     }
+    Some(out)
+}
+
+/// [`entry`]'s zip half, on an archive the caller already opened.
+fn entry_from_zip<R: Read + Seek>(
+    zip: &mut horizon_port_pack::zip_intake::Archive<R>,
+    name: &str,
+) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let entry = zip.by_name(name).ok()?;
+    entry.take(4 << 20).read_to_end(&mut out).ok()?;
     Some(out)
 }
 
 /// A text component as plain text: its strings, without `§` formatting codes.
 pub(crate) fn plain(component: &serde_json::Value) -> String {
-    fn walk(v: &serde_json::Value, out: &mut String) {
-        match v {
-            serde_json::Value::String(s) => out.push_str(s),
-            serde_json::Value::Array(a) => a.iter().for_each(|v| walk(v, out)),
-            serde_json::Value::Object(o) => {
-                if let Some(t) = o.get("text").or_else(|| o.get("translate")) {
-                    walk(t, out);
+    // One string built as the component is walked, `§` codes stripped (and newlines made
+    // spaces) as each piece lands: no raw copy of the whole text kept beside the result,
+    // and none made for the trim at the end.
+    struct Walker {
+        out: String,
+        skip: bool,
+    }
+    impl Walker {
+        fn push(&mut self, text: &str) {
+            for c in text.chars() {
+                if self.skip {
+                    self.skip = false;
+                    continue;
                 }
-                if let Some(extra) = o.get("extra") {
-                    walk(extra, out);
+                match c {
+                    '§' => self.skip = true,
+                    '\n' => self.out.push(' '),
+                    c => self.out.push(c),
                 }
             }
-            _ => {}
         }
-    }
-    let mut raw = String::new();
-    walk(component, &mut raw);
-    let mut out = String::new();
-    let mut chars = raw.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '§' => {
-                chars.next();
+        fn walk(&mut self, v: &serde_json::Value) {
+            match v {
+                serde_json::Value::String(s) => self.push(s),
+                serde_json::Value::Array(a) => a.iter().for_each(|v| self.walk(v)),
+                serde_json::Value::Object(o) => {
+                    if let Some(t) = o.get("text").or_else(|| o.get("translate")) {
+                        self.walk(t);
+                    }
+                    if let Some(extra) = o.get("extra") {
+                        self.walk(extra);
+                    }
+                }
+                _ => {}
             }
-            '\n' => out.push(' '),
-            c => out.push(c),
         }
     }
-    out.trim().to_string()
+    let mut walker = Walker {
+        out: String::new(),
+        skip: false,
+    };
+    walker.walk(component);
+    let mut out = walker.out;
+    let start = out.len() - out.trim_start().len();
+    let end = start + out.trim().len();
+    if start > 0 {
+        out.drain(..start);
+    }
+    out.truncate(end - start);
+    out
 }
 
-/// `key:value` in a `key:value` per line file.
-fn line_value(text: &str, key: &str) -> Option<String> {
+/// `key:value`'s value in a `key:value` per line file, borrowed from the text.
+fn line_slice<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.lines()
         .find_map(|l| l.strip_prefix(key)?.strip_prefix(':'))
-        .map(str::to_string)
+}
+
+fn line_value(text: &str, key: &str) -> Option<String> {
+    line_slice(text, key).map(str::to_string)
 }
 
 /// `resourcePacks:["vanilla","file/x.zip"]` in options.txt.
 fn option_list(options: &str) -> Vec<String> {
-    line_value(options, "resourcePacks")
-        .and_then(|v| serde_json::from_str(&v).ok())
+    line_slice(options, "resourcePacks")
+        .and_then(|v| serde_json::from_str(v).ok())
         .unwrap_or_default()
 }
 
@@ -361,24 +469,31 @@ fn set_line(path: &Path, key: &str, value: &str) -> Result<(), String> {
             ));
         }
     };
+    // Written back as one string built line by line, not a `String` per line joined after.
     let mut found = false;
-    let mut out: Vec<String> = text
-        .lines()
-        .map(
-            |l| match l.strip_prefix(key).and_then(|r| r.strip_prefix(':')) {
-                Some(_) if !found => {
-                    found = true;
-                    format!("{key}:{value}")
-                }
-                _ => l.to_string(),
-            },
-        )
-        .collect();
-    if !found {
-        out.push(format!("{key}:{value}"));
+    let mut out = String::with_capacity(text.len() + key.len() + value.len() + 2);
+    for line in text.lines() {
+        if !found
+            && line
+                .strip_prefix(key)
+                .and_then(|r| r.strip_prefix(':'))
+                .is_some()
+        {
+            found = true;
+            out.push_str(key);
+            out.push(':');
+            out.push_str(value);
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
     }
-    let mut text = out.join("\n");
-    text.push('\n');
+    if !found {
+        out.push_str(key);
+        out.push(':');
+        out.push_str(value);
+        out.push('\n');
+    }
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -389,7 +504,7 @@ fn set_line(path: &Path, key: &str, value: &str) -> Result<(), String> {
     let mut tmp =
         tempfile::NamedTempFile::new_in(dir).map_err(|e| format!("{}: {e}", path.display()))?;
     use std::io::Write as _;
-    tmp.write_all(text.as_bytes())
+    tmp.write_all(out.as_bytes())
         .and_then(|()| tmp.as_file().sync_all())
         .map_err(|e| format!("{}: {e}", path.display()))?;
     tmp.persist(path)
@@ -481,18 +596,22 @@ pub fn kind_of(file: &Path) -> Result<Kind, String> {
         Ok(Kind::Shader)
     } else if zip.index_for_name("pack.mcmeta").is_some() {
         Ok(Kind::Resource)
-    } else if zip
-        .file_names()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| format!("{name} has an entry whose name can't be read: {e}"))?
-        .iter()
-        .any(|n| n.starts_with("shaders/"))
-    {
-        Ok(Kind::Shader)
     } else {
-        Err(format!(
-            "{name} has neither a pack.mcmeta (a resource pack) nor a shaders folder (a shader pack)."
-        ))
+        // Every entry name checked as it comes, none kept: an unreadable name is still
+        // the error a full scan would have given, shaders/ or not.
+        let mut shaders = false;
+        for entry in zip.file_names() {
+            let entry =
+                entry.map_err(|e| format!("{name} has an entry whose name can't be read: {e}"))?;
+            shaders |= entry.starts_with("shaders/");
+        }
+        if shaders {
+            Ok(Kind::Shader)
+        } else {
+            Err(format!(
+                "{name} has neither a pack.mcmeta (a resource pack) nor a shaders folder (a shader pack)."
+            ))
+        }
     }
 }
 
