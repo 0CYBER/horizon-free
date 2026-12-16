@@ -1,2 +1,3 @@
-# DragonDeathPhase.doClientTick's puff on the integrated dragon, using prepared vanilla resources.
+# DragonDeathPhase.doClientTick's puff on the integrated and remote dragons, using prepared vanilla resources.
 horizon-client game::dragon::tests::a_dying_integrated_dragon_puffs_every_ten_ticks lib daily resources
+horizon-client game::dragon::tests::a_dying_remote_dragon_puffs_every_ten_ticks lib daily resources
