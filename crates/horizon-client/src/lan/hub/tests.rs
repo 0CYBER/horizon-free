@@ -1,3 +1,4 @@
+mod anticheat_lag_alerts_tests;
 mod anticheat_stream_tests;
 mod block_send_bench;
 mod bundle_sound_tests;

@@ -2755,8 +2755,12 @@ impl Game<'_> {
                 self.kick_idle(idle_timeout);
             }
             // MinecraftServer.tickServer records each tick's time, for /tick query (and the status).
-            self.clock.record(tick_start.elapsed());
-            super::health::record_tick(tick_start.elapsed());
+            let took = tick_start.elapsed();
+            self.clock.record(took);
+            super::health::record_tick(took);
+            if let Some(host) = self.lan.as_mut() {
+                host.hub.anticheat_record_tick_duration(took);
+            }
             let whole = stretch.span("tick");
             if let Some(detail) = tick_detail.as_mut() {
                 horizon_client::server_perf::spans::complete_tick(

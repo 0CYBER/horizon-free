@@ -487,6 +487,9 @@ impl RegionCell {
             drop(scope);
             let took = began.elapsed();
             super::region_profile::record_region_tick(took);
+            if let Some(host) = w.lan.as_mut() {
+                host.hub.anticheat_record_tick_duration(took);
+            }
             let interval = w.region_tick_interval();
             let mut st = self.lock();
             let now = Instant::now();

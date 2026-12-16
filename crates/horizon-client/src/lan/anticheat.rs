@@ -25,6 +25,11 @@ const KICK_COOLDOWN_WINDOW: Duration = Duration::from_secs(30 * 60);
 /// [`AFTER_STALL`] hub ticks after it (2 s at 20 a second), while the backlog it left is heard.
 const STALL: Duration = Duration::from_millis(250);
 const AFTER_STALL: u64 = 40;
+/// Rolling MSPT above this threshold (ms) suppresses anticheat kicks and bans so server or
+/// region lag does not punish honest players.
+const LAG_MSPT_THRESHOLD_MS: f64 = 40.0;
+/// Number of recent tick durations averaged for rolling MSPT (1 s at 20 TPS).
+const MSPT_WINDOW: usize = 20;
 
 #[derive(Clone, Copy)]
 struct KickCooldown {
@@ -51,9 +56,18 @@ pub struct Anticheat {
     lag_credits: Arc<Mutex<HashMap<u128, (LagCredit, u64)>>>,
     /// When the previous server tick started, for the timer's balance.
     pub(super) last_tick: Option<Instant>,
-    /// The hub tick up to which the timer flags nothing: a server tick over [`STALL`] has just
-    /// handed the client's ticks of the stall in a heap.
+    /// Number of ticks this hub's anticheat has observed via [`Hub::anticheat_tick`].
+    /// Tracked per-hub so post-stall grace expires on resident regions too, where `Hub::ticks`
+    /// does not advance via `Hub::poll`.
+    ticks: u64,
+    /// The anticheat tick up to which the timer flags nothing and kicks/bans are suppressed:
+    /// a server or region tick over [`STALL`] has just handed the client's ticks of the stall
+    /// in a heap.
     stalled_until: u64,
+    /// Rolling window of recent tick execution durations (ms) for lag-based kick/ban suppression.
+    tick_ms_samples: [f64; MSPT_WINDOW],
+    tick_ms_len: usize,
+    tick_ms_cursor: usize,
     tick_rate: f32,
     /// `[anticheat.recorder]`, when it is on.
     pub recorder: Option<Box<super::recorder::Recorder>>,
@@ -79,7 +93,11 @@ impl Anticheat {
             kick_cooldowns: Arc::default(),
             lag_credits: Arc::default(),
             last_tick: None,
+            ticks: 0,
             stalled_until: 0,
+            tick_ms_samples: [0.0; MSPT_WINDOW],
+            tick_ms_len: 0,
+            tick_ms_cursor: 0,
             tick_rate: 20.0,
         }
     }
@@ -94,14 +112,54 @@ impl Anticheat {
             tick_rate: self.tick_rate,
             kick_cooldowns: Arc::clone(&self.kick_cooldowns),
             lag_credits: Arc::clone(&self.lag_credits),
-            // Stall state is this hub's own ticking: a region's ticks are its own.
+            // Stall and MSPT state are this hub's own ticking: a region's ticks are its own.
             last_tick: None,
+            ticks: 0,
             stalled_until: 0,
+            tick_ms_samples: [0.0; MSPT_WINDOW],
+            tick_ms_len: 0,
+            tick_ms_cursor: 0,
             // One recorder per server, in the server hub's anticheat (main's AC-4): a region's
             // flags are not windowed, and its turns fall back to each guest's own record
             // (`lan::recorder::play_turn`), so prediction checks still run there.
             recorder: None,
         }
+    }
+
+    /// Records the execution duration of a completed server or region tick.
+    pub(super) fn record_tick_duration(&mut self, duration: Duration) {
+        let ms = duration.as_secs_f64() * 1000.0;
+        self.tick_ms_samples[self.tick_ms_cursor] = ms;
+        self.tick_ms_cursor = (self.tick_ms_cursor + 1) % MSPT_WINDOW;
+        if self.tick_ms_len < MSPT_WINDOW {
+            self.tick_ms_len += 1;
+        }
+        if duration > STALL {
+            self.stalled_until = self
+                .stalled_until
+                .max(self.ticks.saturating_add(AFTER_STALL));
+        }
+    }
+
+    /// Rolling average tick execution time in milliseconds over the last [`MSPT_WINDOW`] ticks,
+    /// or `0.0` before any tick duration has been recorded.
+    pub(super) fn mspt_ms(&self) -> f64 {
+        if self.tick_ms_len == 0 {
+            return 0.0;
+        }
+        let sum: f64 = self.tick_ms_samples[..self.tick_ms_len].iter().sum();
+        sum / self.tick_ms_len as f64
+    }
+
+    /// Whether this hub is currently stalled (`> 250 ms`) or inside the post-stall grace window.
+    pub(super) fn is_stalled(&self) -> bool {
+        self.ticks < self.stalled_until || self.last_tick.is_some_and(|t| t.elapsed() > STALL)
+    }
+
+    /// Whether this hub is lagging enough to suppress anticheat kicks and bans
+    /// (`MSPT > 40.0 ms`, an active `> 250 ms` stall, or the post-stall grace window).
+    pub(super) fn is_lagging(&self) -> bool {
+        self.is_stalled() || self.mspt_ms() > LAG_MSPT_THRESHOLD_MS
     }
 
     /// A guest admitted at hub tick `now`: one that left within [`prediction::LAG_FLOOR_EVERY`]
@@ -389,10 +447,11 @@ impl Hub {
         let Some(ac) = self.anticheat.as_deref_mut() else {
             return;
         };
+        ac.ticks = ac.ticks.saturating_add(1);
         let now = Instant::now();
         let elapsed = ac.last_tick.replace(now).map(|t| now - t);
         if elapsed.is_some_and(|e| e > STALL) {
-            ac.stalled_until = self.ticks + AFTER_STALL;
+            ac.stalled_until = ac.stalled_until.max(ac.ticks.saturating_add(AFTER_STALL));
         }
         if !ac.config.runs(Check::Timer) {
             return;
@@ -412,6 +471,14 @@ impl Hub {
             }
             g.anticheat.timer.elapse(ms, &ac.config.timer);
         });
+    }
+
+    /// Records how long this hub's server or region tick took to execute, for lag-based
+    /// anticheat kick/ban suppression.
+    pub fn anticheat_record_tick_duration(&mut self, duration: Duration) {
+        if let Some(ac) = self.anticheat.as_deref_mut() {
+            ac.record_tick_duration(duration);
+        }
     }
 
     /// ServerboundClientTickEndPacket: one client tick spent.
@@ -453,8 +520,7 @@ impl Hub {
         let (rate, config) = (ac.tick_rate, &ac.config.timer);
         // A tick end heard while the server is stuck in a tick (the client's ticks of a stall
         // handled before the next tick credits its time), or just after one, is no fast client.
-        let stalled =
-            self.ticks < ac.stalled_until || ac.last_tick.is_some_and(|t| t.elapsed() > STALL);
+        let stalled = ac.is_stalled();
         if let Some(ahead) = self
             .guests
             .update(i, |g| g.anticheat.timer.tick_end(rate, config))
@@ -835,12 +901,14 @@ impl Hub {
                 g.name.clone(),
             )
         });
+        let lag_suppressed = v.kick && ac.is_lagging();
+        let kick = v.kick && !lag_suppressed;
         if let Some(recorder) = ac.recorder.as_deref_mut() {
             let conn = self.guests[i].conn;
-            recorder.flag(conn, check.name(), weight, v.vl, v.setback, v.kick, ticks);
+            recorder.flag(conn, check.name(), weight, v.vl, v.setback, kick, ticks);
         }
         let ban_after = ac.config.actions(check).ban_after;
-        let (kicks, ban, cooldown) = if v.kick {
+        let (kicks, ban, cooldown) = if kick {
             let (k, b) = ac.strike(uuid, check);
             let wait = if b {
                 Duration::ZERO
@@ -854,11 +922,21 @@ impl Hub {
         let warned;
         let action = if ban {
             ", banned"
-        } else if v.kick && ban_after > 0 {
+        } else if kick && ban_after > 0 {
             warned = format!(", kicked ({kicks} of {ban_after} before a ban)");
             &warned
-        } else if v.kick {
+        } else if kick {
             ", kicked"
+        } else if lag_suppressed {
+            if v.setback && check == Check::Combat {
+                ", attacks dropped, kick suppressed (server lag)"
+            } else if v.setback && check == Check::Ground {
+                ", claim dropped, kick suppressed (server lag)"
+            } else if v.setback {
+                ", sent back, kick suppressed (server lag)"
+            } else {
+                ", kick suppressed (server lag)"
+            }
         } else if v.setback && check == Check::Combat {
             ", attacks dropped"
         } else if v.setback && check == Check::Ground {
@@ -874,29 +952,22 @@ impl Hub {
             v.vl
         );
         ac.write_log(&line);
+        let send_alerts = ac.config.alerts;
+        let alert_level = ac.config.alert_level;
         // A kick or a ban is always told, so an operator can undo one that was wrong.
         if v.alert || v.kick {
             events.push(HostEvent::Warn(format!("[Anticheat] {line}")));
-            if ac.config.alerts {
-                let level = ac.config.alert_level;
+            if send_alerts {
                 let content = Tag::compound([
                     ("text", Tag::String(JavaString::from("[Anticheat] "))),
                     ("color", Tag::String(JavaString::from("red"))),
                     ("extra", Tag::List(vec![text(&line, "gray")])),
                 ]);
-                let packet = horizon_protocol::packets::play::Clientbound::SystemChat(
-                    horizon_protocol::packets::play::SystemChat {
-                        content,
-                        overlay: false,
-                    },
+                self.system_message_to_guests(
+                    content,
+                    |o| o.permission >= alert_level,
+                    |e| e.permission >= alert_level && e.chat_visibility != 2,
                 );
-                for op in self
-                    .guests
-                    .iter()
-                    .filter(|o| o.placed && o.permission >= level)
-                {
-                    op.send(&packet);
-                }
             }
         }
         if ban {
@@ -906,7 +977,7 @@ impl Hub {
                 name,
                 reason: format!("Horizon anticheat: {}", check.name()),
             });
-        } else if v.kick {
+        } else if kick {
             self.anticheat_kick_with_wait(self.guests[i].conn, Some(check), cooldown);
         } else if v.setback
             && !matches!(check, Check::Combat | Check::Ground)
@@ -947,7 +1018,7 @@ impl Hub {
             }
             self.resend_teleport(i, back.map(|(at, _)| at));
         }
-        v.setback || v.kick
+        v.setback || kick
     }
 
     /// Disconnects `conn` for the anticheat.
