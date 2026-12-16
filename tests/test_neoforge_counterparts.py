@@ -99,6 +99,8 @@ fn draw();
         root = Path(__file__).resolve().parents[1]
         config = tomllib.loads((root / "docs/modding/book.toml").read_text())
         command = shlex.split(config["preprocessor"]["neoforge-counterparts"]["command"])
+        if command and command[0] == "python3":
+            command[0] = sys.executable
         context = {"root": str(root / "docs/modding")}
         with tempfile.TemporaryDirectory() as elsewhere:
             supported = subprocess.run([*command, "supports", "html"], cwd=elsewhere,

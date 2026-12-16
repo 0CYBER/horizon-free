@@ -3,6 +3,7 @@ import importlib.util
 import io
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
@@ -23,7 +24,7 @@ def git(repo, *args):
 
 
 def check(repo, *args):
-    return subprocess.run(["python3", str(SCRIPT), *args], cwd=repo, capture_output=True, text=True)
+    return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=repo, capture_output=True, text=True)
 
 
 class HistoryScopeTests(unittest.TestCase):
@@ -204,7 +205,7 @@ class CleanBlobRecordTests(unittest.TestCase):
     def push(self, directory):
         head = subprocess.run(["git", "-C", directory, "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True).stdout.strip()
-        return subprocess.run(["python3", str(SCRIPT), "--pre-push"], cwd=directory,
+        return subprocess.run([sys.executable, str(SCRIPT), "--pre-push"], cwd=directory,
                               input=f"refs/heads/feature {head} refs/heads/feature {'0' * 40}\n",
                               capture_output=True, text=True)
 
@@ -213,7 +214,7 @@ class CleanBlobRecordTests(unittest.TestCase):
 
     def rule_key(self):
         # The key holds the Python version: compute it with the interpreter the pushes run under.
-        return subprocess.run(["python3", "-c", "import importlib.util, sys; "
+        return subprocess.run([sys.executable, "-c", "import importlib.util, sys; "
                                "s = importlib.util.spec_from_file_location('c', sys.argv[1]); "
                                "m = importlib.util.module_from_spec(s); s.loader.exec_module(m); "
                                "print(m.table_rule_key())", str(SCRIPT)],
@@ -258,7 +259,7 @@ class CleanBlobRecordTests(unittest.TestCase):
             self.assertEqual(self.push(directory).returncode, 0)
             for args in (["--history"], ["--range", "HEAD~1..HEAD"]):
                 with self.subTest(args=args):
-                    result = subprocess.run(["python3", str(SCRIPT), *args], cwd=directory, capture_output=True,
+                    result = subprocess.run([sys.executable, str(SCRIPT), *args], cwd=directory, capture_output=True,
                                             text=True)
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("data.json", result.stderr)
@@ -269,7 +270,7 @@ class CleanBlobRecordTests(unittest.TestCase):
             self.commit(directory, "readme.md", "public\n")
             self.commit(directory, "notes.md", "notes\n")
             for args in (["--history"], ["--range", "HEAD~1..HEAD"]):
-                self.assertEqual(subprocess.run(["python3", str(SCRIPT), *args], cwd=directory,
+                self.assertEqual(subprocess.run([sys.executable, str(SCRIPT), *args], cwd=directory,
                                                 capture_output=True).returncode, 0)
             self.assertFalse(self.record(directory).exists())
 
