@@ -1484,6 +1484,15 @@ pub fn prepared_in(tag: &str) -> String {
     crate::native_mods::about(tag).map_or_else(|| tag.to_owned(), |about| about.base)
 }
 
+/// The version `prepare --version <tag>` prepares, and the native build it prepares it for when
+/// they differ: a native build reads its base's prepared files ([prepared_in]), so preparing the
+/// build prepares the base, and the command names both.
+pub fn prepare_target(tag: &str) -> (String, Option<String>) {
+    let prepared = prepared_in(tag);
+    let native = (prepared != tag).then(|| tag.to_owned());
+    (prepared, native)
+}
+
 fn resources_at(dir: &Path) -> PathBuf {
     dir.join(".local/horizon-client").join(game_version_at(dir))
 }
@@ -1850,10 +1859,18 @@ pub(crate) fn copy_dir_except(from: &Path, to: &Path, skip: Option<&Path>) -> st
 fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
     let target = versions.join(tag);
     let to = resources_at(&target);
+    let version = game_version_at(&target);
+    // The staging folders killed copies left beside it, from earlier starts: removed, so they
+    // neither pile up nor make the next copy start beside one. A copy still running is left be.
+    let copying = sweep_copy_partials(to.parent().unwrap_or(&to), &version, process_alive);
+    // A native build reads its base's prepared files (`resources`): its own folder is never
+    // opened, so copying into it would only repeat every start until one copy finishes.
+    if crate::native_mods::is_native(tag) || copying {
+        return None;
+    }
     if to.join(RESOURCES_MANIFEST).exists() {
         return None;
     }
-    let version = game_version_at(&target);
     for other in installed_in(versions).into_iter().filter(|t| t != tag) {
         let source = versions.join(&other);
         if game_version_at(&source) != version {
@@ -1875,6 +1892,56 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
         static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let partial = to.with_file_name(format!(".{version}.partial-{}-{n}", std::process::id()));
+        let lock = partial.with_file_name(format!(
+            "{}.lock",
+            partial.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        if let Some(parent) = to.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return None;
+            }
+        }
+        // Held for the copy's lifetime, so a sweep tells this copy from a killed one by its
+        // lock, not by its pid (which another process may reuse). Skip the copy if the lock
+        // cannot be taken rather than proceeding unlocked.
+        let Ok(held) = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock)
+        else {
+            return None;
+        };
+        if held.try_lock().is_err() {
+            return None;
+        }
+        // Removed however this copy ends, a panic included: a failed copy never stays behind.
+        struct RemoveOnDrop {
+            partial: PathBuf,
+            lock: PathBuf,
+            held: Option<fs::File>,
+        }
+        impl Drop for RemoveOnDrop {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.partial);
+                #[cfg(unix)]
+                {
+                    let _ = fs::remove_file(&self.lock);
+                    self.held.take();
+                }
+                #[cfg(not(unix))]
+                {
+                    // Closed first: Windows refuses to remove a file still open.
+                    self.held.take();
+                    let _ = fs::remove_file(&self.lock);
+                }
+            }
+        }
+        let _staged = RemoveOnDrop {
+            partial: partial.clone(),
+            lock,
+            held: Some(held),
+        };
         let _ = fs::remove_dir_all(&partial);
         // Without the data file: it names its own root, so the copy could not use it.
         let data_file = from.join(prepared_files::FILE_NAME);
@@ -1885,7 +1952,6 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
             let _ = fs::remove_dir_all(&to);
             fs::rename(&partial, &to).map(|_| true)
         });
-        let _ = fs::remove_dir_all(&partial);
         match copied {
             Ok(true) => return Some(other),
             Ok(false) => return None,
@@ -1893,6 +1959,68 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Removes the staging folders a killed copy of `version`'s resources left beside it
+/// (`.<version>.partial-<pid>-<n>` and any orphaned `.lock` files), whose copy is gone. Returns
+/// whether a copy of a running process is there, which this start leaves alone.
+fn sweep_copy_partials(parent: &Path, version: &str, alive: impl Fn(u32) -> bool) -> bool {
+    let prefix = format!(".{version}.partial-");
+    let mut partials = std::collections::BTreeSet::new();
+    for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(&prefix) {
+            continue;
+        }
+        let stem = name.strip_suffix(".lock").unwrap_or(&name);
+        partials.insert(stem.to_owned());
+    }
+    let mut running = false;
+    for name in partials {
+        let rest = &name[prefix.len()..];
+        let partial = parent.join(&name);
+        let lock = parent.join(format!("{name}.lock"));
+        // A copy holds its lock file while it runs; a killed copy's is free. One from an older
+        // launcher has none, and its pid is all there is to go on.
+        match fs::File::open(&lock) {
+            Ok(file) => {
+                if file.try_lock().is_err() {
+                    running = true;
+                    continue;
+                }
+                // Keep the lock held while removing the staging folder so a new copy with a
+                // recycled pid and counter cannot recreate it in the gap.
+                let _ = fs::remove_dir_all(&partial);
+                #[cfg(unix)]
+                {
+                    let _ = fs::remove_file(&lock);
+                    drop(file);
+                }
+                #[cfg(not(unix))]
+                {
+                    // Closed first: Windows refuses to remove a file still open.
+                    drop(file);
+                    let _ = fs::remove_file(&lock);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let copying = rest
+                    .split('-')
+                    .next()
+                    .and_then(|pid| pid.parse::<u32>().ok())
+                    .is_some_and(&alive);
+                if copying {
+                    running = true;
+                } else {
+                    let _ = fs::remove_dir_all(&partial);
+                }
+            }
+            Err(_) => {
+                running = true;
+            }
+        }
+    }
+    running
 }
 
 /// What an install does once its folder is in place (an imported build's too, `build_import`):
@@ -6201,6 +6329,12 @@ pub fn {f}("
             "preparing the build prepares its base"
         );
         assert_eq!(prepared_in(&base), base);
+        // What `prepare --version` resolves to: the base it prepares, and the build it names.
+        assert_eq!(
+            prepare_target(&native),
+            (base.clone(), Some(native.clone()))
+        );
+        assert_eq!(prepare_target(&base), (base.clone(), None));
         assert!(crate::native_mods::resource_dependents(&base));
         assert!(remove_version(&base).is_err());
         assert!(base_dir.join(COMPLETE).exists());
@@ -8689,6 +8823,236 @@ pub fn {f}("
         assert_eq!(at("v0.2.65"), None);
         // A folder without the preparer's sources has no number.
         assert_eq!(output_version_in(&versions.join("missing"), &legacy), None);
+        let _ = fs::remove_dir_all(&versions);
+    }
+
+    #[test]
+    fn an_interrupted_copy_is_swept_and_the_next_one_completes() {
+        let versions = std::env::temp_dir().join(format!(
+            "horizon-launcher-sweep-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&versions);
+        let write = |tag: &str, path: &str, text: &str| {
+            let path = versions.join(tag).join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let release = |tag: &str| {
+            write(tag, COMPLETE, "");
+            let lock = serde_json::json!({
+                "minecraft": {"version": "26.3", "client_sha1": "c", "server_sha1": "s"}
+            });
+            write(tag, "research-lock.json", &lock.to_string());
+        };
+        let oracle = "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java";
+        release("v1");
+        write("v1", oracle, "heightmap");
+        write(
+            "v1",
+            &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
+            r#"{"schema": 7}"#,
+        );
+        write(
+            "v1",
+            ".local/horizon-client/26.3/worldgen/biomes.json",
+            "{}",
+        );
+        release("v2");
+        write("v2", oracle, "heightmap");
+        // Copies killed before they renamed their folder, from earlier starts.
+        let parent = versions.join("v2/.local/horizon-client");
+        fs::create_dir_all(&parent).unwrap();
+        // A copy of a running process is left alone.
+        let live = parent.join(format!(".26.3.partial-{}-9", std::process::id()));
+        fs::create_dir_all(&live).unwrap();
+        assert!(sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(live.exists());
+        fs::remove_dir_all(&live).unwrap();
+        for partial in [
+            format!(".26.3.partial-{}-0", u32::MAX),
+            format!(".26.3.partial-{}-1", u32::MAX - 1),
+        ] {
+            fs::create_dir_all(parent.join(&partial)).unwrap();
+            fs::write(parent.join(&partial).join("half"), b"half").unwrap();
+        }
+        assert_eq!(reuse_prepared(&versions, "v2"), Some("v1".into()));
+        assert!(resources_at(&versions.join("v2"))
+            .join("worldgen/biomes.json")
+            .is_file());
+        let left: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["26.3"]);
+        // One left beside an already prepared version goes too, and nothing is copied again.
+        fs::create_dir_all(parent.join(format!(".26.3.partial-{}-0", u32::MAX))).unwrap();
+        assert_eq!(reuse_prepared(&versions, "v2"), None);
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&versions);
+    }
+
+    #[test]
+    fn a_native_build_never_copies_resources_into_its_own_folder() {
+        let versions = std::env::temp_dir().join(format!(
+            "horizon-launcher-native-copy-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&versions);
+        let write = |tag: &str, path: &str, text: &str| {
+            let path = versions.join(tag).join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let lock = serde_json::json!({
+            "minecraft": {"version": "26.3", "client_sha1": "c", "server_sha1": "s"}
+        });
+        for tag in ["v1", "native-test"] {
+            write(tag, COMPLETE, "");
+            write(tag, "research-lock.json", &lock.to_string());
+            // A donor the preparer sources match, or it is rejected for another reason and the
+            // test can't tell the native guard from that.
+            write(
+                tag,
+                "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java",
+                "",
+            );
+        }
+        write(
+            "v1",
+            &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
+            r#"{"schema": 7}"#,
+        );
+        write(
+            "v1",
+            ".local/horizon-client/26.3/worldgen/biomes.json",
+            "{}",
+        );
+        // A native build reads its base's files: its own folder is neither filled nor kept.
+        let parent = versions.join("native-test/.local/horizon-client");
+        fs::create_dir_all(parent.join(format!(".26.3.partial-{}-0", u32::MAX))).unwrap();
+        assert_eq!(reuse_prepared(&versions, "native-test"), None);
+        assert!(!parent.join("26.3").exists());
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+        assert!(resources_at(&versions.join("v1"))
+            .join("worldgen/biomes.json")
+            .is_file());
+        // The control: the same donor is compatible with an ordinary version, so the None above
+        // is the native guard, not a rejected donor.
+        write("ordinary", COMPLETE, "");
+        write("ordinary", "research-lock.json", &lock.to_string());
+        write(
+            "ordinary",
+            "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java",
+            "",
+        );
+        assert_eq!(reuse_prepared(&versions, "ordinary"), Some("v1".into()));
+        assert!(resources_at(&versions.join("ordinary"))
+            .join("worldgen/biomes.json")
+            .is_file());
+        let _ = fs::remove_dir_all(&versions);
+    }
+
+    #[test]
+    fn a_recycled_pid_does_not_block_resource_reuse() {
+        let versions = std::env::temp_dir().join(format!(
+            "horizon-launcher-copy-lock-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&versions);
+        let parent = versions.join("v2/.local/horizon-client");
+        fs::create_dir_all(&parent).unwrap();
+        let lock_of = |partial: &Path| {
+            partial.with_file_name(format!(
+                "{}.lock",
+                partial.file_name().unwrap().to_string_lossy()
+            ))
+        };
+        // A killed copy leaves its folder behind, and a live process may have reused its pid.
+        let stale = parent.join(format!(".26.3.partial-{}-0", std::process::id()));
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("half"), b"half").unwrap();
+        // Its lock is free, so it is not a running copy: swept despite the live pid.
+        fs::File::create(lock_of(&stale)).unwrap();
+        assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(!stale.exists());
+        assert!(!lock_of(&stale).exists());
+        // A copy that is really running holds its lock.
+        let running = parent.join(format!(".26.3.partial-{}-1", std::process::id()));
+        fs::create_dir_all(&running).unwrap();
+        let lock = fs::File::create(lock_of(&running)).unwrap();
+        lock.try_lock().unwrap();
+        assert!(sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(running.exists());
+        drop(lock);
+        assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(!running.exists());
+        assert!(!lock_of(&running).exists());
+        // An orphaned lock whose staging folder was never created is swept once unlocked, and
+        // treated as a live copy while held.
+        let orphan_lock = parent.join(format!(".26.3.partial-{}-2.lock", std::process::id()));
+        let held_orphan = fs::File::create(&orphan_lock).unwrap();
+        held_orphan.try_lock().unwrap();
+        assert!(sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(orphan_lock.exists());
+        drop(held_orphan);
+        assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(!orphan_lock.exists());
+        let _ = fs::remove_dir_all(&versions);
+    }
+
+    #[test]
+    fn reuse_prepared_creates_missing_parent_before_locking() {
+        let versions = std::env::temp_dir().join(format!(
+            "horizon-launcher-missing-parent-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&versions);
+        let write = |tag: &str, path: &str, text: &str| {
+            let path = versions.join(tag).join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let lock = serde_json::json!({
+            "minecraft": {"version": "26.3", "client_sha1": "c", "server_sha1": "s"}
+        });
+        let oracle = "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java";
+        for tag in ["v1", "fresh"] {
+            write(tag, COMPLETE, "");
+            write(tag, "research-lock.json", &lock.to_string());
+            write(tag, oracle, "heightmap");
+        }
+        write(
+            "v1",
+            &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
+            r#"{"schema": 7}"#,
+        );
+        write(
+            "v1",
+            ".local/horizon-client/26.3/worldgen/biomes.json",
+            "{}",
+        );
+        // Fresh target has no `.local/horizon-client` parent yet.
+        let parent = versions.join("fresh/.local/horizon-client");
+        assert!(!parent.exists());
+        assert_eq!(reuse_prepared(&versions, "fresh"), Some("v1".into()));
+        assert!(resources_at(&versions.join("fresh"))
+            .join("worldgen/biomes.json")
+            .is_file());
+        let left: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["26.3"]);
+        // When the parent cannot be created (blocked by a file), the copy is skipped rather than
+        // proceeding unlocked.
+        write("blocked", COMPLETE, "");
+        write("blocked", "research-lock.json", &lock.to_string());
+        write("blocked", oracle, "heightmap");
+        write("blocked", ".local", "not a dir");
+        assert_eq!(reuse_prepared(&versions, "blocked"), None);
         let _ = fs::remove_dir_all(&versions);
     }
 

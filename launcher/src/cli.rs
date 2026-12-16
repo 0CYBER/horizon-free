@@ -1578,7 +1578,7 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             } else {
                 backend::MinecraftFrom::Install
             };
-            let tag = backend::prepared_in(&tag);
+            let (tag, native) = backend::prepare_target(&tag);
             let (preparer, minecraft) =
                 backend::preparer(&tag, &minecraft, from, &|line| eprintln!("{line}"))?;
             backend::sounds(&tag, &minecraft, &|line| println!("{line}"));
@@ -1596,10 +1596,19 @@ fn execute(command: Cmd, as_json: bool) -> Result<i32, String> {
             if !backend::check_prepared(&tag) {
                 return Err(trf(
                     "The preparation of {version} ended, but its files are still not ready, so the game can't start.",
-                    &[("version", &tag)],
+                    &[("version", native.as_deref().unwrap_or(tag.as_str()))],
                 ));
             }
-            println!("{tag} is prepared.");
+            match &native {
+                Some(build) => println!(
+                    "{}",
+                    trf(
+                        "{build} is prepared: it reads the prepared files of {tag}.",
+                        &[("build", build.as_str()), ("tag", tag.as_str())],
+                    )
+                ),
+                None => println!("{tag} is prepared."),
+            }
         }
         Cmd::Play {
             allow_jar_downloads,

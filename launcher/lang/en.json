@@ -1712,6 +1712,7 @@
   "your Horizon version": "your Horizon version",
   "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may have to sign in again next time.": "{account}'s renewed sign-in couldn't be saved in the keychain ({error}): you may have to sign in again next time.",
   "{build} built and selected for its instance.": "{build} built and selected for its instance.",
+  "{build} is prepared: it reads the prepared files of {tag}.": "{build} is prepared: it reads the prepared files of {tag}.",
   "{carried} of {total} mods that need porting come over as content (blocks, items and structures); their own code does not run.": "{carried} of {total} mods that need porting come over as content (blocks, items and structures); their own code does not run.",
   "{client} adds it with this command (it runs only when you click):": "{client} adds it with this command (it runs only when you click):",
   "{code}: {owners}: {target}: {why}": "{code}: {owners}: {target}: {why}",

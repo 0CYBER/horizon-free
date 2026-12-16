@@ -1273,6 +1273,7 @@
   "worldgen": "世界生成",
   "yesterday": "昨天",
   "{build} built and selected for its instance.": "{build} 已构建并为其实例选中。",
+  "{build} is prepared: it reads the prepared files of {tag}.": "{build} 已准备好：它读取 {tag} 的已准备文件。",
   "{carried} of {total} mods that need porting come over as content (blocks, items and structures); their own code does not run.": "在需要移植的 {total} 个模组中，有 {carried} 个以内容形式（方块、物品和结构）移植过来；它们自身的代码不会运行。",
   "{client} adds it with this command (it runs only when you click):": "{client} 通过以下命令添加它（仅当您点击时运行）：",
   "{count} downloads": "{count} 次下载",
