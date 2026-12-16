@@ -10,6 +10,7 @@ use mod_api::{
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
 /// The mod whose screen is open.
 const PROBE: &str = "pad_probe";

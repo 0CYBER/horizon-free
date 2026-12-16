@@ -400,3 +400,22 @@ horizon_client::game::bossbars::Scope  #24889
 horizon_client::game::bossbars::Scope::Level::0  #24889
 # Replaced by existing_dropped dropped-ID snapshot in PlayerObservation (#24888, PR #24895).
 horizon_client::game::lan_actions::interaction::PlayerObservation::first_entity  #24888
+
+# Pad synthetic pointer surface moved into pad_menu::pointer (#15394).
+horizon_client::game::pad_menu::Game<'_>::pad_click_at  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_glide_to  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_mod_field_drawn  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_mod_field_focused  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_mod_screen_input  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_over_target  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_pointer_button  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_pointer_to  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_step_scroll  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_step_wheel  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_stick_scroll  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_stick_wheel  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_synthetic_event  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_synthetic_input  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_take_pointer  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_wheel  kind=method  #15394
+horizon_client::game::pad_menu::Game<'_>::pad_with_modifier  kind=method  #15394
