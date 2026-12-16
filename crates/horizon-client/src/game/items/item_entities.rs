@@ -533,11 +533,15 @@ impl Game<'_> {
         gone: Vec<(horizon_core::provenance::Destroy, u32, ItemStack)>,
     ) {
         use horizon_core::provenance::{Cause, Destroy, Location};
-        let first_entity = self.next_entity;
+        let existing_dropped =
+            (!gone.is_empty() && self.provenance_on()).then(|| self.provenance_dropped_snapshot());
         self.spawn_destroyed_contents(contents);
         if gone.is_empty() {
             return;
         }
+        let Some(existing_dropped) = existing_dropped else {
+            return;
+        };
         let mut by_reason: [Vec<_>; 5] = Default::default();
         for (reason, id, stack) in gone {
             let bucket = match reason {
@@ -577,7 +581,7 @@ impl Game<'_> {
                 view.finish()
             };
             self.record_provenance_departure(
-                first_entity,
+                &existing_dropped,
                 &before,
                 &before,
                 Cause::Destroy(reason),

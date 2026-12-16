@@ -3558,7 +3558,10 @@ fn upgrade_record<'a>(
 /// Chunk and entity records waiting for the writer thread, by (entities?,
 /// x, z): reads see them before the region files do.
 type PendingWrites = Mutex<HashMap<(Folder, i32, i32), (u64, Record)>>;
-type WriteBatch = (Folder, Vec<((i32, i32), Record, u64)>);
+/// Callback invoked on the writer thread once a region record is durably persisted.
+type PersistCallback = Box<dyn FnOnce() + Send>;
+type WriteBatchItem = ((i32, i32), Record, u64, Option<PersistCallback>);
+type WriteBatch = (Folder, Vec<WriteBatchItem>);
 /// The region folders of a dimension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Folder {
@@ -4596,18 +4599,64 @@ impl SaveDir {
         fence: Option<&std::sync::atomic::AtomicBool>,
         poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
     ) -> Result<usize> {
+        self.save_later_with_poi_claims_on_persisted(
+            chunks, registry, biomes, fence, poi_taken, None,
+        )
+    }
+    /// `save_later_with_poi_claims`, invoking `on_persisted` on the writer thread only after
+    /// all region records in this call are durably written to disk. Never invoked if any
+    /// record fails, is fenced, or is superseded before reaching disk.
+    pub fn save_later_with_poi_claims_on_persisted(
+        &self,
+        chunks: &[Arc<Chunk>],
+        registry: &'static BlockRegistry,
+        biomes: &Arc<Biomes>,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+        poi_taken: Option<Arc<HashMap<[i32; 3], i32>>>,
+        on_persisted: Option<Box<dyn FnOnce() + Send>>,
+    ) -> Result<usize> {
         let encoding = self.encoding_for_save_later(chunks, registry, biomes)?;
-        let records = chunks
-            .iter()
-            .map(|c| {
-                let blending = self.calculated_blending(c.x, c.z);
-                (
-                    (c.x, c.z),
-                    Record::Chunk(c.clone(), encoding.clone(), blending),
-                )
-            })
-            .collect();
-        self.queue_fenced(Folder::Region, records, false, fence)?;
+        let mut on_persisted = on_persisted;
+        let records = if chunks.len() <= 1 {
+            chunks
+                .iter()
+                .map(|c| {
+                    let blending = self.calculated_blending(c.x, c.z);
+                    (
+                        (c.x, c.z),
+                        Record::Chunk(c.clone(), encoding.clone(), blending),
+                        on_persisted.take(),
+                    )
+                })
+                .collect()
+        } else {
+            let gate = on_persisted.map(|cb| Arc::new(Mutex::new((chunks.len(), Some(cb)))));
+            chunks
+                .iter()
+                .map(|c| {
+                    let blending = self.calculated_blending(c.x, c.z);
+                    let cb = gate.as_ref().map(|gate| {
+                        let gate = Arc::clone(gate);
+                        Box::new(move || {
+                            let callback = {
+                                let mut state = gate.lock().unwrap_or_else(|e| e.into_inner());
+                                state.0 = state.0.saturating_sub(1);
+                                if state.0 == 0 { state.1.take() } else { None }
+                            };
+                            if let Some(callback) = callback {
+                                callback();
+                            }
+                        }) as PersistCallback
+                    });
+                    (
+                        (c.x, c.z),
+                        Record::Chunk(c.clone(), encoding.clone(), blending),
+                        cb,
+                    )
+                })
+                .collect()
+        };
+        self.queue_fenced_with_callbacks(Folder::Region, records, false, fence)?;
         self.save_poi_fenced_with_claims(chunks, false, fence, poi_taken)?;
         Ok(chunks.len())
     }

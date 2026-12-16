@@ -13,7 +13,7 @@ pub(in crate::game) struct PlayerObservation {
     before: Vec<Held>,
     menu_inputs: Vec<Held>,
     token: std::sync::Arc<()>,
-    first_entity: u32,
+    existing_dropped: horizon_client::fast_hash::FxHashSet<u32>,
     pickup: Option<(u32, u128)>,
     blocks: Vec<(i32, i32, i32)>,
     mount: Option<(u32, u128)>,
@@ -215,7 +215,7 @@ impl Game<'_> {
             before,
             menu_inputs: Vec::new(),
             token,
-            first_entity: self.next_entity,
+            existing_dropped: self.provenance_dropped_snapshot(),
             pickup,
             blocks: Vec::new(),
             mount: None,
@@ -479,7 +479,7 @@ impl Game<'_> {
         let mut entities: Vec<_> = self
             .dropped
             .iter()
-            .filter(|item| item.age != 5999 && item.id > before.first_entity)
+            .filter(|item| item.age != 5999 && !before.existing_dropped.contains(&item.id))
             .map(|item| item.id)
             .collect();
         let mut locations: horizon_client::fast_hash::FxHashMap<_, _> = entities
@@ -2937,6 +2937,83 @@ mod display_provenance_tests {
                 "{left:?} stay, and the payment is {paid}"
             );
             assert_ne!(paid, 0);
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_closed_menu_click_ignores_higher_id_ground_items_from_other_regions() {
+        use crate::game::ItemEntity;
+        use horizon_core::{geometry::Vec3, provenance::AlertKind};
+        use horizon_protocol::packets::play;
+        let dir = tempfile::tempdir().unwrap();
+        let Loaded::Active(sink) =
+            horizon_antidupe::load_from_server_toml("[antidupe]\nenabled=true\nlog=''", dir.path())
+        else {
+            panic!("expected ledger")
+        };
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            // Seed a pre-existing ground item with an entity ID higher than this region's
+            // `next_entity` (as happens after region merge or entity handoff between regions with
+            // disjoint entity ID blocks).
+            let higher_id = game.next_entity.saturating_add(5000);
+            game.dropped.push(ItemEntity::new(
+                higher_id,
+                ItemStack::new("minecraft:bone", 4),
+                Vec3::new(0.5, 64.0, 0.5),
+                Vec3::ZERO,
+                0.0,
+            ));
+            game.as_guest(12, |game| {
+                game.inventory[0] = Some(ItemStack::new("minecraft:wheat_seeds", 3));
+            })
+            .unwrap();
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "{alerts:?}");
+
+            // Pick up the stack in menu 0 (slot 36 = hotbar 0): a closed survival transaction.
+            let click = play::ContainerClick {
+                container: 0,
+                state: 0,
+                slot: 36,
+                button: 0,
+                input: 0,
+                changed: Vec::new(),
+                carried: None,
+            };
+            assert!(game.lan_inventory_click(12, &click));
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts.is_empty(),
+                "pre-existing higher-ID ground items must not inflate menu 0 clicks: {alerts:?}"
+            );
+
+            // Genuine count inflation inside a closed menu 0 transaction must still trigger.
+            let mut obs = game.provenance_click_before(12, &click).unwrap();
+            obs.closed = true;
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .update_guest(12, |guest| {
+                    guest.inventory[1] = Some(ItemStack::new("minecraft:bone", 2));
+                })
+                .unwrap();
+            game.provenance_click_after(Some(obs), &click);
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts.iter().any(|a| {
+                    matches!(a.kind, AlertKind::CountInflation)
+                        && a.item.as_ref() == "minecraft:bone"
+                }),
+                "genuine closed-transaction inflation must still alert: {alerts:?}"
+            );
         });
     }
 }

@@ -197,10 +197,10 @@ impl Game<'_> {
         self.handle_dropped_sections();
         horizon_client::spans::time("prepare_lod", || self.prepare_lod());
         self.apply_handoff_lod_edits();
-        let (uploads, unloaded) = self.advance_chunk_streaming();
+        let (uploads, mut unloaded) = self.advance_chunk_streaming();
         self.finish_loaded_chunks();
         self.mesh_viewed_levels();
-        self.persist_unloaded_chunks(&unloaded);
+        self.persist_unloaded_chunks(&mut unloaded);
         self.observe_lod_unloaded(&uploads, &unloaded);
         self.unload_chunk_contents(&unloaded);
         self.present_chunks(uploads, &unloaded);
@@ -464,9 +464,12 @@ impl Game<'_> {
     /// (`unload_chunk_contents`): vanilla saves the chunk before its unload
     /// hook and drops its block entities afterwards. On a remote client the
     /// dirty set is empty and nothing is saved; the hooks still run.
-    fn persist_unloaded_chunks(&mut self, unloaded: &[Arc<horizon_client::chunk::Chunk>]) {
+    pub(in crate::game) fn persist_unloaded_chunks(
+        &mut self,
+        unloaded: &mut [Arc<horizon_client::chunk::Chunk>],
+    ) {
         self.sync_dirty_tick_chunks_with(unloaded);
-        let census = self.collect_chunk_provenance(unloaded.iter().map(|c| (c.x, c.z)));
+        let census = self.collect_unloaded_chunk_provenance(unloaded);
         let dirty: Vec<_> = unloaded
             .iter()
             .filter(|c| self.world.modified.remove(&(c.x, c.z)))
@@ -479,7 +482,15 @@ impl Game<'_> {
             .add(super::region_profile::Step::StreamEntities, timing);
         self.native_full_chunk_snapshots(&modified);
         let saved: Result<()> = if modified.is_empty() {
-            Ok(())
+            if census.is_some()
+                && unloaded
+                    .iter()
+                    .any(|chunk| self.save.has_pending_region_write((chunk.x, chunk.z)))
+            {
+                self.save.flush()
+            } else {
+                Ok(())
+            }
         } else {
             horizon_client::spans::time("save_chunks", || {
                 let poi_claims = self.poi_claim_snapshot();

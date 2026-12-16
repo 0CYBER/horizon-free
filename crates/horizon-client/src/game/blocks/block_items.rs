@@ -1601,6 +1601,368 @@ mod styled_name_model_tests {
             );
         });
     }
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_eager_save_seals_chunk_before_unload_and_still_flags_inflation() {
+        use horizon_client::containers::BlockEntity;
+        use horizon_core::provenance::{AlertKind, Loaded, Pass};
+        let dir = tempfile::tempdir().unwrap();
+        let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+            "[antidupe]\nenabled=true\ntrack='valuables'\nlog=''",
+            dir.path(),
+        ) else {
+            panic!("expected ledger")
+        };
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.world_root = dir.path().to_path_buf();
+            game.save.set_provenance(true);
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            let mut chunk = horizon_client::chunk::Chunk::empty(0, 0);
+            chunk.lit = true;
+            game.world.chunks.insert((0, 0), Arc::new(chunk));
+            let chest_state = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:chest")
+                .unwrap();
+            game.world.set(2, 64, 2, chest_state).unwrap();
+            game.world
+                .block_entities
+                .insert((2, 64, 2), BlockEntity::for_block("minecraft:chest").unwrap());
+            // Initial save seals the chunk at 0 diamonds.
+            let initial = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Save, &initial);
+
+            // Deposit 24 diamonds and let `save_chunks_eagerly` write the chunk and clear `modified`.
+            game.world
+                .block_entities
+                .get_mut(&(2, 64, 2))
+                .unwrap()
+                .slots_mut()[0] = Some(ItemStack::new("minecraft:diamond", 24));
+            game.world.mark_dirty((0, 0));
+            game.save_chunks_eagerly();
+            assert!(
+                !game.world.modified.contains(&(0, 0)),
+                "eager save should clear the dirty mark"
+            );
+
+            // Unloading an unmodified chunk publishes Pass::Unload without another Pass::Save.
+            let mut unloaded = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
+            game.persist_unloaded_chunks(&mut unloaded);
+
+            // Reloading the chunk with its 24 diamonds must raise no false CountInflation.
+            game.world.chunks.insert((0, 0), unloaded.pop().unwrap());
+            let reloaded = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Load, &reloaded);
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "unexpected alerts: {alerts:?}");
+
+            // Genuine inflation (disk reloads 48 diamonds after sealing 24) must still alert.
+            let mut unloaded = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
+            game.persist_unloaded_chunks(&mut unloaded);
+            game.world.chunks.insert((0, 0), unloaded.pop().unwrap());
+            game.world
+                .block_entities
+                .get_mut(&(2, 64, 2))
+                .unwrap()
+                .slots_mut()[0] = Some(ItemStack::new("minecraft:diamond", 48));
+            let inflated = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Load, &inflated);
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts
+                    .iter()
+                    .any(|a| matches!(a.kind, AlertKind::CountInflation) && a.item.as_ref() == "minecraft:diamond"),
+                "genuine chunk diamond inflation must still alert: {alerts:?}"
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_unloaded_chunk_census_preserves_placed_shulker_and_flags_stale_reload() {
+        use horizon_core::provenance::{Actor, AlertKind, Loaded, Location, Pass};
+        let dir = tempfile::tempdir().unwrap();
+        let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+            "[antidupe]\nenabled=true\ntrack='valuables'\nlog=''",
+            dir.path(),
+        ) else {
+            panic!("expected ledger")
+        };
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+            game.build_registries();
+            game.set_allow_commands(true);
+            game.world
+                .chunks
+                .insert((0, 0), Arc::new(horizon_client::chunk::Chunk::empty(0, 0)));
+            game.block_ticks
+                .add_empty_chunk(BlockPos::new(0, 0, 0).chunk())
+                .unwrap();
+            let pos = [4, 64, 5];
+            assert!(game.run_command("setblock 4 64 5 minecraft:shulker_box"));
+            game.as_guest(12, |game| {
+                game.selected = 0;
+                game.inventory[0] = Some(ItemStack::new("minecraft:shulker_box", 1));
+            })
+            .unwrap();
+            let shell = game.lan.as_ref().unwrap().hub.guest(12).unwrap().inventory[0]
+                .clone()
+                .unwrap();
+            let id = shell.stack_id;
+            game.as_guest(12, |game| {
+                game.consume_held_for_transfer();
+                game.provenance_place_shulker(
+                    pos,
+                    Location::PlayerSlot {
+                        player: 12,
+                        slot: 0,
+                    },
+                    shell,
+                    Actor::Player {
+                        uuid: 12,
+                        creative: false,
+                        op: 0,
+                    },
+                );
+            })
+            .unwrap();
+            assert!(id.is_tracked() && game.world.block_stack_id((4, 64, 5)).same_id(id));
+
+            // Simulate `streaming.complete_commit` removing `(0, 0)` from `world.chunks` before
+            // `persist_unloaded_chunks` runs.
+            game.world.mark_dirty((0, 0));
+            let mut unloaded = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
+            game.persist_unloaded_chunks(&mut unloaded);
+
+            // Re-inserting and loading the chunk must see the placed shulker as saved (no Resurrection).
+            let chunk = unloaded.pop().unwrap();
+            game.world.chunks.insert((0, 0), Arc::clone(&chunk));
+            let reloaded = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Load, &reloaded);
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "unexpected alerts: {alerts:?}");
+
+            // Genuine stale reload after the shulker was removed and saved must still raise Resurrection.
+            game.world.clear_block_stack_id((4, 64, 5));
+            game.world.mark_dirty((0, 0));
+            let mut empty_unload = vec![game.world.chunks.remove(&(0, 0)).unwrap()];
+            game.persist_unloaded_chunks(&mut empty_unload);
+            game.world.chunks.insert((0, 0), chunk);
+            let stale = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Load, &stale);
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts
+                    .iter()
+                    .any(|a| matches!(a.kind, AlertKind::Resurrection) && a.id.same_id(id)),
+                "stale reload of removed shulker must still raise Resurrection: {alerts:?}"
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "daily"]
+    fn provenance_eager_save_defers_seal_until_write_persists_and_skips_failed_write() {
+        use horizon_client::save::{
+            Backend, BackendChunk, BackendContext, BackendRecord, SaveDir,
+        };
+        use horizon_core::provenance::{AlertKind, Loaded, Pass};
+        use std::sync::{Condvar, Mutex};
+
+        struct GatedSaveBackend {
+            started: Mutex<usize>,
+            started_cv: Condvar,
+            release: Mutex<Option<std::result::Result<(), String>>>,
+            release_cv: Condvar,
+        }
+
+        impl GatedSaveBackend {
+            fn new() -> Self {
+                Self {
+                    started: Mutex::new(0),
+                    started_cv: Condvar::new(),
+                    release: Mutex::new(None),
+                    release_cv: Condvar::new(),
+                }
+            }
+            fn wait_for_write_start(&self, expected: usize) {
+                let mut started = self.started.lock().unwrap();
+                while *started < expected {
+                    started = self.started_cv.wait(started).unwrap();
+                }
+            }
+            fn release_next(&self, result: std::result::Result<(), String>) {
+                let mut release = self.release.lock().unwrap();
+                *release = Some(result);
+                self.release_cv.notify_all();
+            }
+        }
+
+        impl Backend for GatedSaveBackend {
+            fn load_chunk(
+                &self,
+                _x: i32,
+                _z: i32,
+                _context: &BackendContext<'_>,
+            ) -> horizon_client::Result<Option<BackendChunk>> {
+                Ok(None)
+            }
+            fn read_tag(
+                &self,
+                _folder: &str,
+                _x: i32,
+                _z: i32,
+            ) -> horizon_client::Result<Option<horizon_core::nbt::NamedTag>> {
+                Ok(None)
+            }
+            fn write(
+                &self,
+                folder: &str,
+                records: &[((i32, i32), BackendRecord<'_>)],
+            ) -> horizon_client::Result<()> {
+                if folder != "region" || records.is_empty() {
+                    return Ok(());
+                }
+                {
+                    let mut started = self.started.lock().unwrap();
+                    *started += 1;
+                    self.started_cv.notify_all();
+                }
+                let mut release = self.release.lock().unwrap();
+                while release.is_none() {
+                    release = self.release_cv.wait(release).unwrap();
+                }
+                match release.take().unwrap() {
+                    Ok(()) => Ok(()),
+                    Err(msg) => Err(msg.into()),
+                }
+            }
+            fn region_chunks(&self, _rx: i32, _rz: i32) -> horizon_client::Result<Vec<(i32, i32)>> {
+                Ok(Vec::new())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let Loaded::Active(sink) = horizon_antidupe::load_from_server_toml(
+            "[antidupe]\nenabled=true\ntrack='valuables'\nlog=''",
+            dir.path(),
+        ) else {
+            panic!("expected ledger")
+        };
+        crate::game::native_guest_turn_tests::with_guests(|game| {
+            let backend = Arc::new(GatedSaveBackend::new());
+            let save = Arc::new(SaveDir::with_backend(
+                dir.path().to_path_buf(),
+                game.save.shape,
+                backend.clone(),
+            ));
+            save.set_provenance(true);
+            game.save = save;
+            game.world_root = dir.path().to_path_buf();
+            game.lan
+                .as_mut()
+                .unwrap()
+                .hub
+                .set_provenance(Some(sink.clone()));
+
+            let mut chunk = horizon_client::chunk::Chunk::empty(0, 0);
+            chunk.lit = true;
+            game.world.chunks.insert((0, 0), Arc::new(chunk));
+            let chest_state = game
+                .pack
+                .assets
+                .registry
+                .default_state("minecraft:chest")
+                .unwrap();
+            game.world.set(2, 64, 2, chest_state).unwrap();
+            game.world
+                .block_entities
+                .insert((2, 64, 2), BlockEntity::for_block("minecraft:chest").unwrap());
+
+            // Initial save seals the chunk at 48 diamonds.
+            game.world
+                .block_entities
+                .get_mut(&(2, 64, 2))
+                .unwrap()
+                .slots_mut()[0] = Some(ItemStack::new("minecraft:diamond", 48));
+            let initial_48 = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Save, &initial_48);
+
+            // Withdraw 24 diamonds (chest now has 24) and trigger async eager save.
+            game.world
+                .block_entities
+                .get_mut(&(2, 64, 2))
+                .unwrap()
+                .slots_mut()[0] = Some(ItemStack::new("minecraft:diamond", 24));
+            game.world.mark_dirty((0, 0));
+            game.save_chunks_eagerly();
+            backend.wait_for_write_start(1);
+
+            // While the write is still in flight, the ledger must still be sealed at 48:
+            // simulating a crash-reload of the old 48-diamond disk chunk must not alert.
+            game.publish_provenance_census(Pass::Load, &initial_48);
+            let mut alerts = Vec::new();
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts.is_empty(),
+                "queued (uncompleted) eager save must not seal lower total prematurely: {alerts:?}"
+            );
+
+            // Fail the disk write: the ledger must STILL not seal 24.
+            backend.release_next(Err("simulated region write error".into()));
+            assert!(game.save.flush().is_err());
+            game.publish_provenance_census(Pass::Load, &initial_48);
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts.is_empty(),
+                "failed eager save must not publish Pass::Save census: {alerts:?}"
+            );
+
+            // Now complete an eager save cleanly with a succeeding backend.
+            let ok_backend = Arc::new(GatedSaveBackend::new());
+            let ok_save = Arc::new(SaveDir::with_backend(
+                dir.path().to_path_buf(),
+                game.save.shape,
+                ok_backend.clone(),
+            ));
+            ok_save.set_provenance(true);
+            game.save = ok_save;
+            game.world.mark_dirty((0, 0));
+            game.save_chunks_eagerly();
+            ok_backend.wait_for_write_start(1);
+            ok_backend.release_next(Ok(()));
+            game.save.flush().unwrap();
+
+            // After durable completion, the ledger is sealed at 24: reloading 24 is clean,
+            // while reloading 48 raises CountInflation.
+            let current_24 = game.collect_chunk_provenance([(0, 0)]).unwrap();
+            game.publish_provenance_census(Pass::Load, &current_24);
+            sink.alerts(&mut alerts);
+            assert!(alerts.is_empty(), "unexpected alerts after completed save: {alerts:?}");
+
+            game.publish_provenance_census(Pass::Load, &initial_48);
+            sink.alerts(&mut alerts);
+            assert!(
+                alerts
+                    .iter()
+                    .any(|a| matches!(a.kind, AlertKind::CountInflation) && a.item.as_ref() == "minecraft:diamond"),
+                "completed eager save must seal 24 so reloading 48 raises CountInflation: {alerts:?}"
+            );
+        });
+    }
 }
 
 #[cfg(test)]

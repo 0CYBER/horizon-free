@@ -2218,11 +2218,11 @@ impl Game<'_> {
                     hit += 1;
                 }
             }
-            let first_entity = self.next_entity;
             let before = std::mem::take(&mut drops.departures);
+            let existing_dropped = (!before.is_empty()).then(|| self.provenance_dropped_snapshot());
             self.spawn_explosion_drops(drops);
-            if !before.is_empty() {
-                self.record_provenance_block_departure(first_entity, &before);
+            if let Some(existing_dropped) = existing_dropped {
+                self.record_provenance_block_departure(&existing_dropped, &before);
             }
         }
         if fire {

@@ -365,3 +365,5 @@ horizon_client::game::bossbars::Offer::progress  #24889
 horizon_client::game::bossbars::Offer::scope  #24889
 horizon_client::game::bossbars::Scope  #24889
 horizon_client::game::bossbars::Scope::Level::0  #24889
+# Replaced by existing_dropped dropped-ID snapshot in PlayerObservation (#24888, PR #24895).
+horizon_client::game::lan_actions::interaction::PlayerObservation::first_entity  #24888

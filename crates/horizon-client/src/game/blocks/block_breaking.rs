@@ -57,15 +57,17 @@ impl Game<'_> {
             }
             return Ok(false);
         }
-        let first_entity = self.next_entity;
         let provenance = self.provenance_block_departure(pos);
+        let existing_dropped = provenance
+            .as_ref()
+            .map(|_| self.provenance_dropped_snapshot());
         let outer = self.lan_break_pos.replace(pos);
         let broken = self.with_player_actor(|game| game.break_block_as_player(pos));
         self.lan_break_pos = outer;
-        if let Some(before) = provenance
+        if let (Some(before), Some(existing_dropped)) = (provenance, existing_dropped)
             && matches!(broken, Ok(true))
         {
-            self.record_provenance_block_departure(first_entity, &before);
+            self.record_provenance_block_departure(&existing_dropped, &before);
         }
         if let Some(conn) = self.lan_acting
             && let Some(host) = self.lan.as_mut()
